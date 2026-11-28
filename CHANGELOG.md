@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.0.1-alpha.4 (unreleased)
+
+### Levee
+- The generator writes each operation's contract into its assembly (`LeveeContractAttribute`, public for generated code
+  alone): its input, its result, and every type they reach, each member with its wire name, its type, whether it's
+  required, and whether the wire takes null there. It's read from the source, where a reference's nullability still is,
+  so `dotnet levee catalog` reads it from a build without running the app.
+- LEVEE020 refuses the generator's assembly attributes written by hand (`LeveeHandles`, `LeveeAdapts`, `LeveeRefuses`,
+  `LeveeContract`, ...): the composition and the published catalog take each as the assembly's word.
+
+### Levee.Cli
+- The published catalog: `dotnet levee catalog --write` writes the build's catalog to `catalog.json` beside the project
+  (by default, the app's one Host), committed with the code, so a change to it is reviewed as a diff. `--json` prints
+  exactly that: now indented and ordered, one way, where it was one line. Each operation carries `errors` (sorted),
+  `refusals`, its input's and result's `types`, and `result` as the catalog names a type (`list<Acme.NoteView?>`; it was
+  the CLR type's short name, ``IReadOnlyList`1``).
+- `dotnet levee diff [PROJECT] [--no-build] [--json]`: the project's build against the `catalog.json` beside it. It fails
+  on every change the file doesn't record, and names each one that strands a client built on it or a job queued under it,
+  with its fix: an operation removed or renamed, its access, scope or streaming changed, a repeat less safe than it
+  promised, an error code or a refusal removed; an input member added without a default, removed, losing its default or
+  no longer taking null; an answer's member added, removed without a default, or now taking null; a type changed; an
+  input's enum value or choice case removed, or an answer's added. No flag passes a breaking change: recording it, in the
+  same change, is the deliberate act. [docs/catalog.md](docs/catalog.md) has the table.
+- `dotnet levee check` holds every solution project that publishes a catalog to it, once the app compiles. In `--json`,
+  each change is an entry of rule `catalog` whose file is the catalog, and every entry has `breaking` (null but for those).
+- `dotnet levee new` publishes the scaffold's catalog (`src/<Name>.Host/catalog.json`), so a new app is held to it from
+  its first change, and its `AGENTS.md` says what holds it.
+
 ## 0.0.1-alpha.3.1 (unreleased)
 
 Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md).

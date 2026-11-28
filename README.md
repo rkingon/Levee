@@ -17,7 +17,7 @@ pipeline: authorize, scope, open the unit of work, run the handler, audit, commi
 | `Levee.Client` | A typed client for `/ops`: send an operation, get its `Result`, typed by a Contracts project's `LeveeCatalog`; a write retried under one idempotency key. For Client and Host projects; the core roles can't reference it. |
 | `Levee.Mcp` | The catalog over MCP: a tool per operation a client may call, through the dispatcher, no logic of its own. |
 | `Levee.Testing` | Postgres for pipeline tests as production has it (Testcontainers): Levee's schema run by the owner, the app's role held to row-level security. Test and TestSupport projects only. |
-| `Levee.Cli` | `dotnet levee`: scaffold an app, generate operations, list the catalog, print the database's SQL. Pinned per app. |
+| `Levee.Cli` | `dotnet levee`: scaffold an app, generate operations, list and publish the catalog and hold the build to it, print the database's SQL. Pinned per app. |
 
 `MapLeveeOperations` (`/ops`) is the platform's own surface, for its own clients and agents, which reach it through
 `Levee.Client`:
@@ -38,6 +38,8 @@ dotnet levee new Acme.Billing                     # a project per role, one oper
 dotnet levee generate operation notes.create CreateNote --access member --summary "Writes a note." \
     --scoped-by Tenant --writes --idempotency conflicts --result NoteView --errors notes.too_long
 dotnet levee catalog                              # builds the Host and lists what it serves (--json)
+dotnet levee catalog --write                      # publishes it: catalog.json beside the Host, committed with the code
+dotnet levee diff                                 # the build's catalog against catalog.json: fails on what it doesn't record
 dotnet levee check                                # every LEVEE rule the app breaks or suppresses, by rule and project (--json)
 dotnet levee explain LEVEE004                     # a rule's why, the shape it refuses, the shape to write
 dotnet levee db schema --jobs                     # the owner's DDL: Levee's functions and audit, Oxbow's tables
@@ -55,6 +57,14 @@ it's green only once none is left. A suppression builds at all only while the ap
 rest still checked. A project whose analyzed build fails on anything but a LEVEE rule (a CA rule its `.editorconfig` makes an
 error) is named with its errors and its analysis is incomplete: the check isn't green until it builds. `--json` lists each
 such project beside the findings, as an entry with `"incomplete": true` and no rule.
+
+`catalog.json`, beside the Host, is the published catalog: what clients and queued jobs were built against, written one
+way (ordered, indented) so a change to it reads as a diff in review. `dotnet levee diff` fails on every change the build
+makes that it doesn't record, as a public API change fails until it's recorded, and names each that strands a client or a
+queued job, with its fix: a new required input, a removed member or error code, a renamed operation, an answer that grows
+a member or may now be null. Recording a breaking change, in the same change, is the deliberate act; no flag passes one.
+`check` holds every project that publishes a catalog to it (in `--json`, each change is an entry of rule `catalog`), and
+`new` publishes the scaffold's. [docs/catalog.md](docs/catalog.md) has what strands whom, and why.
 
 `generate` asks up front for everything the build would otherwise refuse (scope, idempotency of a write) and what the
 scaffolded app's tests check (a summary),
