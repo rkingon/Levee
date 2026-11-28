@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.1-alpha.3.1 (unreleased)
+
+Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md).
+
+### Levee
+
+### Levee.EntityFrameworkCore
+
+### Generator and analyzers
+
+### Levee.Cli
+
 ## 0.0.1-alpha.3 (2026-11-28)
 
 Writes that hold under retries and races.
