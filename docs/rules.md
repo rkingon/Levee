@@ -738,7 +738,8 @@ and chosen by setting:
 
 - One adapter: unnamed, no `SelectedBy`.
 - Several, one at a time: `[Port(SelectedBy = "Section:Key")]`, every adapter named, the setting naming one. Always
-  set, never inferred.
+  set, never inferred: a Host's start refuses every one that's missing or names no adapter, and a Tool, which binds only
+  what it uses, is refused one as the port resolves.
 - Several, all at once: `[Port(Many = true)]`, taken as `IEnumerable<TPort>`; name every adapter (or none) to route
   by name with `IAdapters<TPort>`. A set has no `SelectedBy` and no `Default`: every adapter serves, so there's no one
   for a setting to choose or a fallback to stand in for.

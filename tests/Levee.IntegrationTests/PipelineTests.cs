@@ -324,11 +324,29 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     [Theory]
     [InlineData(null)]
     [InlineData("shouty")]
-    public void A_port_without_a_valid_setting_fails_at_startup(string? bannedWords)
+    public async Task A_port_without_a_valid_setting_fails_at_startup(string? bannedWords)
     {
-        var refused = Assert.Throws<InvalidOperationException>(() => Build(bannedWords: bannedWords));
+        using var host = Build(bannedWords: bannedWords);
+
+        var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
 
         Assert.Contains("Sample:BannedWords chooses the adapter for Sample.Application.IBannedWords: one of list, none", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A process that never starts a host (a Tool reusing the app's composition) needs only the settings of what it uses.</summary>
+    [Fact]
+    public async Task A_port_never_resolved_needs_no_setting()
+    {
+        using var host = Build(bannedWords: null);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (acme, ada) = NewTenant();
+
+        var listed = await dispatcher.SendAsync(new ListNotes(acme), ada, Ct);
+        await using var scope = host.Services.CreateAsyncScope();
+        var refused = Assert.Throws<InvalidOperationException>(() => scope.ServiceProvider.GetRequiredService<Sample.Application.IBannedWords>());
+
+        Assert.True(listed.IsSuccess);
+        Assert.Contains("Sample:BannedWords chooses the adapter for Sample.Application.IBannedWords", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

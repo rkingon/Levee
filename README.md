@@ -87,7 +87,7 @@ Every project that references Levee declares one, or the build fails (LEVEE001):
 | `Host` | everything but Host, Tool and Test | A process: it composes (or takes the Composition project's) and drives. It names nothing of Application's or Domain's. A Host that sees no Application (it calls one through an SDK) composes nothing. |
 | `Client` | Kernel, Contracts, Client | Thin consumers over the wire, through `Levee.Client`. |
 | `Projection` | Kernel, Contracts, Projection | The app's own public API: routes it designs (resources, versions), mapped onto operations and sent through the `Dispatcher`, failing through `LeveeProblems`. It can't see Application, Domain or adapters, so it holds no logic of theirs. A Host or Composition maps it, supplying the caller as a delegate (`MapStatusPage(http => ...)`, as `MapLeveeOperations` takes one): a Projection makes no principal (LEVEE021), even for a link's token, which the delegate turns into a principal scoped to what it opens. |
-| `Tool` | what a Host sees but Client and Projection | A process run as the database's owner: migrations, the role bootstrap. Owns its transaction (LEVEE004 doesn't apply); otherwise held like a Host, but binds only the ports it references, as a test does. One that sends the app's operations references the Composition and calls its registration (`AddX`) alone, never its mapping (`MapX`): a Composition that maps a Projection is still the Tool's to reference, so long as the Tool names nothing of the Projection's (LEVEE002). Nothing references it (LEVEE017). |
+| `Tool` | what a Host sees but Client and Projection | A process run as the database's owner: migrations, the role bootstrap. Owns its transaction (LEVEE004 doesn't apply); otherwise held like a Host, but binds only the ports it references, as a test does, and needs the setting only of a port it resolves. One that sends the app's operations references the Composition and calls its registration (`AddX`) alone, never its mapping (`MapX`): a Composition that maps a Projection is still the Tool's to reference, so long as the Tool names nothing of the Projection's (LEVEE002). Nothing references it (LEVEE017). |
 | `Test` | everything | Also a composition root. |
 | `TestSupport` | everything but Test | What several test projects share: fixtures, fakes, a harness. Held to no code rule, like a test, and referenced by tests alone, so nothing that ships carries it. |
 
@@ -121,8 +121,9 @@ public interface IHomePrices { Task<Result<HomePrice>> FindAsync(Zip3 area, Canc
 [Adapter("embedded")] internal sealed class EmbeddedHomePrices : IHomePrices { ... }
 ```
 
-`Providers:HomePrices` names the adapter, checked at startup (`AddLeveeOperations(configuration)`): set, never
-inferred. An optional port names its null object as the fallback, `[Port(SelectedBy = "App:Mail", Default = "none")]`,
+`Providers:HomePrices` names the adapter: set, never inferred. A Host checks every port's setting as it starts (with
+`AddLeveePostgres`'s checks), naming each one that's wrong; a Tool checks only a port it resolves, as it resolves it, so one
+that reuses the app's composition needn't set what it never uses. An optional port names its null object as the fallback, `[Port(SelectedBy = "App:Mail", Default = "none")]`,
 so a deployment that doesn't use it needn't say so; the null object is the domain's own answer to "not here". A port without `SelectedBy` has exactly one adapter; a repository (`IRepository<T>`) is a port without the
 attribute, and only an aggregate root has one. `[Port(Many = true)]` is a set every adapter serves (integrations,
 channels), taken as `IEnumerable<TPort>`; name its adapters (`[Adapter("ecs")]`) and it's routed too: `IAdapters<TPort>`

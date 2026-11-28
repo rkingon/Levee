@@ -19,10 +19,25 @@ public sealed class PortSelectionTests
     }
 
     [Fact]
-    public void Without_a_default_an_unset_setting_is_still_refused_at_startup()
+    public void Without_a_default_an_unset_setting_is_refused()
     {
         var refused = Assert.Throws<InvalidOperationException>(() => PortSelection.Select(With(null), "App:Mail", "IMail", ["none", "ses"]));
 
         Assert.Contains("App:Mail chooses the adapter for IMail", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("Host", true)]
+    [InlineData("Tool", false)]
+    public void A_Hosts_start_checks_every_ports_setting_and_a_Tools_none(string? role, bool refused)
+    {
+        var entry = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(new($"Entry.{role ?? "None"}"), System.Reflection.Emit.AssemblyBuilderAccess.Run,
+            role is null ? [] : [new(typeof(LeveeRoleAttribute).GetConstructor([typeof(string)])!, [role])]);
+        var choices = new[] { new PortChoice(With(null), "App:Mail", "IMail", ["none", "ses"], null), new PortChoice(With("ses"), "App:Mail", "IMail", ["none", "ses"], null) };
+
+        var problems = PortChoice.Problems(choices, entry);
+
+        Assert.Equal(refused ? ["App:Mail chooses the adapter for IMail: one of none, ses, not nothing."] : [], problems);
     }
 }

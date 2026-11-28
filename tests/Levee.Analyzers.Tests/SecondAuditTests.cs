@@ -127,7 +127,8 @@ public sealed class SecondAuditTests
     [InlineData("Composition", """_ = new OperationCatalog([]);""", true)]
     [InlineData("Test", """_ = new OperationCatalog([]);""", false)]
     [InlineData("Composition", """Levee.Generated.LeveeRegistration_App.Register(null!, null);""", true)]
-    [InlineData("Composition", """_ = PortSelection.Select(null, "P", "IPrices", ["a"]);""", true)]
+    [InlineData("Composition", """PortSelection.Bind<Ping>(null!, null, "P", "IPrices", new System.Collections.Generic.Dictionary<string, AdapterLifetime>(), null);""", true)]
+    [InlineData("Composition", """_ = PortSelection.Wants(null, "P", "a");""", true)]
     public async Task The_catalog_is_built_only_by_generated_code(string role, string statement, bool refused)
     {
         var output = await Compile(role, $$"""

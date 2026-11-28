@@ -5,6 +5,12 @@
 Fixes to alpha.3.1, from its published repair shop trial (docs/trials/repair-shop.alpha3.1-published.md).
 
 ### Levee
+- **Breaking (generated code only):** a port's `SelectedBy` setting is read as the port is first resolved, not as
+  `AddLeveeOperations` registers it, so a Tool that reuses the app's Composition needs the settings only of the ports it
+  uses: the operator CLI needed `Providers:PartsHub` though it never prices a part. A Host still fails at start, now
+  naming every wrong setting at once (`AddLeveePostgres`'s start checks run it), and a Tool's start checks none. The
+  generated binding calls `PortSelection.Bind<TPort>(services, configuration, setting, port, adapters, fallback)`;
+  `PortSelection.Select` and the old `Bind` are gone (the analyzers refused them by hand, LEVEE020).
 
 ### Levee.EntityFrameworkCore
 - A root whose version a naming pass renamed (a snake_case loop over every property, or `HasColumnName`) is refused at

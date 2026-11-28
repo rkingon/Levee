@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Npgsql;
 
@@ -37,6 +38,9 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddSingleton<IValidateOptions<VersionedOperations>>(provider =>
             new VersionedOperationsValidation(typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>()));
         services.AddOptions<VersionedOperations>().ValidateOnStart();
+        // Beside the unit of work's own checks, since Levee's core holds no hosting: every port's setting, at a Host's start.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<PortSettings>, PortSettingsValidation>());
+        services.AddOptions<PortSettings>().ValidateOnStart();
         return services;
     }
 }
@@ -112,6 +116,14 @@ public static class LeveeOwner
 }
 
 internal sealed class OneContext;
+
+internal sealed class PortSettings;
+
+internal sealed class PortSettingsValidation(IEnumerable<PortChoice> choices) : IValidateOptions<PortSettings>
+{
+    public ValidateOptionsResult Validate(string? name, PortSettings options) =>
+        PortChoice.Problems(choices, Assembly.GetEntryAssembly()) is { Count: > 0 } problems ? ValidateOptionsResult.Fail(problems) : ValidateOptionsResult.Success;
+}
 
 internal sealed class VersionedOperations;
 
