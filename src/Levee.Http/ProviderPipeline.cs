@@ -12,7 +12,8 @@ namespace Levee.Http;
 /// retries held to each action's declaration, each attempt's timeout), the app's own handlers (its authentication) inside
 /// it, so they run for every attempt, and the attempts' handler innermost, next to the wire. Any other resilience handler
 /// (one added to the builder, or to every client by <c>ConfigureHttpClientDefaults</c>) is taken out, since its retries
-/// wouldn't be held to what each action declares.
+/// wouldn't be held to what each action declares. A primary handler of .NET's own, however it's configured, follows no
+/// redirect.
 /// </summary>
 internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> providers, TimeProvider time) : IHttpMessageHandlerBuilderFilter
 {
@@ -34,6 +35,18 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
         }
         builder.AdditionalHandlers.Insert(0, new ResilienceHandler(Resilience(provider.Options)));
         builder.AdditionalHandlers.Add(new ProviderAttempts());
+        // A redirect followed would take the request's body and every header but Authorization (a vendor's API key among
+        // them) wherever the vendor's answer pointed, past the origin each request is held to. A vendor's API redirects no
+        // call it documents, so a redirect is an answer its action doesn't read: unexpected.
+        switch (builder.PrimaryHandler)
+        {
+            case SocketsHttpHandler sockets:
+                sockets.AllowAutoRedirect = false;
+                break;
+            case HttpClientHandler client:
+                client.AllowAutoRedirect = false;
+                break;
+        }
     };
 
     private ResiliencePipeline<HttpResponseMessage> Resilience(ProviderOptions options)
@@ -70,8 +83,8 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
 }
 
 /// <summary>
-/// Each attempt as it goes over the wire, its answer read whole within the attempt (so an attempt's timeout and its retry
-/// cover a body that stalls or breaks off), and told to its call.
+/// Each attempt as it goes over the wire, told to its call. An answer the action will read is read whole within the attempt,
+/// so an attempt's timeout and its retry cover a body that stalls or breaks off.
 /// </summary>
 internal sealed class ProviderAttempts : DelegatingHandler
 {
@@ -87,7 +100,12 @@ internal sealed class ProviderAttempts : DelegatingHandler
         try
         {
             response = await base.SendAsync(request, cancellationToken);
-            await response.Content.LoadIntoBufferAsync(cancellationToken);
+            // Decided by its status and headers alone: a refusal's body is never read, so one that stalls or breaks off can't
+            // cost the wait its headers name.
+            if (!ProviderCall.AnswersItself(response.StatusCode))
+            {
+                await response.Content.LoadIntoBufferAsync(cancellationToken);
+            }
             call.Answered(attempt, response.StatusCode, since);
             return response;
         }

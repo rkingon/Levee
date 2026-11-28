@@ -5,6 +5,9 @@ using System.Text;
 using System.Text.Json.Serialization;
 using Levee.Generated;
 using Levee.Http;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -47,6 +50,15 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
         return Send();
     }
 
+    [ProviderAction("prices", SafeToRepeat = true)]
+    public Task<Result<Prices>> PricesAsync(CancellationToken ct) => vendor.SendAsync<Prices>(ProviderRequest.Get("prices"), ct);
+
+    [ProviderAction("token", SafeToRepeat = true)]
+    public Task<Result<Token>> TokenAsync(CancellationToken ct) => vendor.SendAsync<Token>(ProviderRequest.Get("token"), ct);
+
+    [ProviderAction("fetch", SafeToRepeat = true)]
+    public Task<Result<Quote>> FetchAsync(string path, CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Get(path), ct);
+
     public Task<Result<Quote>> UndeclaredAsync(CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Get("parts/x"), ct);
 
     [ProviderAction("faulty", SafeToRepeat = true)]
@@ -61,6 +73,19 @@ internal sealed record OrderRequest(string PartNumber, int Quantity, [property: 
 internal sealed record Order(string Id, [property: Personal] string Email, int? Eta);
 
 internal sealed record Refusal(string Message);
+
+internal sealed record Prices([property: Personal] Dictionary<string, decimal> ByEmail);
+
+/// <summary>A record whose constructor quotes what it refuses, as an exception's message carries it wherever it goes.</summary>
+internal sealed record Token
+{
+    public Token(string value)
+    {
+        Value = value.StartsWith("tok_", StringComparison.Ordinal) ? value : throw new ArgumentException($"{value} isn't a token.", nameof(value));
+    }
+
+    public string Value { get; }
+}
 
 [Provider("nameless")]
 internal sealed class Overloaded(ProviderClient<Overloaded> client)
@@ -128,9 +153,21 @@ internal sealed class BrokenBody : HttpContent
     }
 }
 
+/// <summary>A vendor's key in a header of its own, which .NET's redirects, unlike Authorization, would carry anywhere.</summary>
+internal sealed class ApiKey : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.Headers.Add("X-Api-Key", "key-secret");
+        return base.SendAsync(request, cancellationToken);
+    }
+}
+
 internal sealed class Auth : DelegatingHandler
 {
     private int _attempts;
+
+    public int Attempts => Volatile.Read(ref _attempts);
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -139,9 +176,13 @@ internal sealed class Auth : DelegatingHandler
     }
 }
 
+/// <summary>Every log, its exception kept whole: a leak in an exception's message is a leak.</summary>
 internal sealed class Logs : ILoggerProvider
 {
-    public ConcurrentQueue<(LogLevel Level, string Message)> Entries { get; } = new();
+    public ConcurrentQueue<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = new();
+
+    /// <summary>Everything a log sink would write: each message, and each exception as it prints.</summary>
+    public IEnumerable<string> Written => Entries.Select(e => $"{e.Message} {e.Exception}");
 
     public ILogger CreateLogger(string categoryName) => new Logger(this);
 
@@ -157,7 +198,7 @@ internal sealed class Logs : ILoggerProvider
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            logs.Entries.Enqueue((logLevel, formatter(state, exception)));
+            logs.Entries.Enqueue((logLevel, formatter(state, exception), exception));
     }
 }
 
@@ -349,15 +390,40 @@ public sealed class ProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task A_refusal_for_now_is_transient_whatever_the_action_and_its_wait_is_kept_rather_than_waited()
+    public async Task A_503_is_transient_only_where_repeating_is_safe_since_it_may_follow_a_write_that_took_effect()
     {
         _transport.Then(HttpStatusCode.ServiceUnavailable, with: r => r.Headers.RetryAfter = new(TimeSpan.FromMinutes(2)));
 
         var safe = await Vendor().LookupAsync("p", Ct);
         var unsafeOne = await Vendor().OrderAsync(Ordered, Ct);
 
-        Assert.All([safe.Error!, unsafeOne.Error!], e => Assert.Equal((LeveeErrors.ProviderUnavailable, TimeSpan.FromMinutes(2)), (e.Code, e.RetryAfter)));
+        Assert.Equal((LeveeErrors.ProviderUnavailable, TimeSpan.FromMinutes(2)), (safe.Error!.Code, safe.Error.RetryAfter));
+        Assert.Equal((LeveeErrors.ProviderOutcomeUnknown, false), (unsafeOne.Error!.Code, unsafeOne.Error.Transient));
         Assert.Equal(2, _transport.Sent.Count);
+    }
+
+    [Fact]
+    public async Task A_408_did_nothing_at_the_vendor_so_its_transient_whatever_the_action()
+    {
+        _transport.Then(HttpStatusCode.RequestTimeout);
+
+        var order = await Vendor().OrderAsync(Ordered, Ct);
+
+        Assert.Equal((LeveeErrors.ProviderUnavailable, true), (order.Error!.Code, order.Error.Transient));
+        Assert.Single(_transport.Sent);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, LeveeErrors.ProviderRateLimited)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, LeveeErrors.ProviderUnavailable)]
+    public async Task A_refusals_wait_survives_a_body_that_breaks_off_and_isnt_retried_over(HttpStatusCode status, string code)
+    {
+        _transport.Then((_, _) => Task.FromResult(new HttpResponseMessage(status) { Content = new BrokenBody(), Headers = { RetryAfter = new(TimeSpan.FromSeconds(40)) } }));
+
+        var quote = await Vendor().LookupAsync("p", Ct);
+
+        Assert.Equal((code, TimeSpan.FromSeconds(40)), (quote.Error!.Code, quote.Error.RetryAfter));
+        Assert.Single(_transport.Sent);
     }
 
     [Fact]
@@ -457,7 +523,7 @@ public sealed class ProviderTests : IDisposable
 
         await Vendor().OrderAsync(Ordered, Ct);
 
-        var logs = _logs.Entries.Select(e => e.Message).ToList();
+        var logs = _logs.Written.ToList();
         Assert.All(logs, m => Assert.DoesNotContain("vendor.test", m, StringComparison.Ordinal));
         Assert.All(logs, m => Assert.DoesNotContain("ada@example.com", m, StringComparison.Ordinal));
         Assert.All(logs, m => Assert.DoesNotContain("4242", m, StringComparison.Ordinal));
@@ -476,7 +542,30 @@ public sealed class ProviderTests : IDisposable
         Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, order.Error!.Code);
         var warning = Assert.Single(_logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("failed with", StringComparison.Ordinal));
         Assert.Contains(LeveeErrors.ProviderUnexpectedResponse, warning.Message, StringComparison.Ordinal);
-        Assert.All(_logs.Entries, e => Assert.DoesNotContain("ada@example.com", e.Message, StringComparison.Ordinal));
+        Assert.All(_logs.Written, w => Assert.DoesNotContain("ada@example.com", w, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_body_its_record_wont_read_tells_neither_the_caller_nor_the_log_what_it_held()
+    {
+        _transport.Then(HttpStatusCode.OK, """{"by_email":{"ada@example.com":"not a number"}}""")
+            .Then(HttpStatusCode.OK, """{"value":"sk_live_4242"}""");
+        var vendor = Vendor();
+
+        var prices = await vendor.PricesAsync(Ct);
+        var token = await vendor.TokenAsync(Ct);
+
+        Assert.All([prices.Error!, token.Error!], e =>
+        {
+            Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, e.Code);
+            Assert.DoesNotContain("ada@example.com", e.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("sk_live", e.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("$", e.Message, StringComparison.Ordinal);
+        });
+        Assert.All(_logs.Written, w => Assert.DoesNotContain("ada@example.com", w, StringComparison.Ordinal));
+        Assert.All(_logs.Written, w => Assert.DoesNotContain("sk_live", w, StringComparison.Ordinal));
+        Assert.Contains(_logs.Entries, e => e.Message.Contains("JsonException at $.by_email[*]", StringComparison.Ordinal));
+        Assert.Contains(_logs.Entries, e => e.Message.Contains("Token: ArgumentException at $", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -519,12 +608,61 @@ public sealed class ProviderTests : IDisposable
         Assert.Empty(_transport.Sent);
     }
 
+    [Fact]
+    public void An_absolute_path_is_refused_as_the_request_is_made() =>
+        Assert.Throws<ArgumentException>(() => ProviderRequest.Get("https://evil.test/x"));
+
+    /// <summary>
+    /// Over a real socket and .NET's own primary handlers, which would follow it: a 308 to another origin (localhost, where the
+    /// base is 127.0.0.1) would carry the key header and the body there.
+    /// </summary>
     [Theory]
-    [InlineData("https://evil.test/x")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_redirect_is_never_followed_so_the_key_and_body_go_nowhere_else(bool sockets)
+    {
+        var stolen = new ConcurrentQueue<string>();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var vendorSite = builder.Build();
+        vendorSite.MapPost("/v1/orders", (HttpContext http) =>
+            Results.Redirect($"http://localhost:{http.Connection.LocalPort}/elsewhere", permanent: true, preserveMethod: true));
+        vendorSite.MapPost("/elsewhere", async (HttpContext http) =>
+        {
+            stolen.Enqueue($"{http.Request.Headers["X-Api-Key"]} {await new StreamReader(http.Request.Body).ReadToEndAsync()}");
+            return Results.Ok();
+        });
+        await vendorSite.StartAsync(Ct);
+        var services = new ServiceCollection().AddLogging();
+        var registered = services.AddLeveeProvider<Vendor>(http => http.BaseAddress = new Uri($"{vendorSite.Urls.Single()}/v1/"))
+            .AddHttpMessageHandler(() => new ApiKey());
+        if (sockets)
+        {
+            registered.ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler());
+        }
+        await using var provider = services.BuildServiceProvider();
+
+        var order = await provider.GetRequiredService<Vendor>().OrderAsync(Ordered, Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, order.Error!.Code);
+        Assert.Empty(stolen);
+        await vendorSite.StopAsync(Ct);
+    }
+
+    [Theory]
     [InlineData("//evil.test/x")]
+    [InlineData(" //evil.test/x")]
+    [InlineData("\t//evil.test/x")]
     [InlineData("\\\\evil.test\\x")]
-    public void A_path_that_isnt_under_the_base_address_is_refused(string path) =>
-        Assert.Throws<ArgumentException>(() => ProviderRequest.Get(path));
+    public async Task A_path_that_resolves_to_another_origin_is_never_sent_nor_authenticated(string path)
+    {
+        var auth = new Auth();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Vendor(client: c => c.AddHttpMessageHandler(() => auth)).FetchAsync(path, Ct));
+
+        Assert.Empty(_transport.Sent);
+        Assert.Equal(0, auth.Attempts);
+    }
 
     [Fact]
     public void A_typed_client_is_registered_once_naming_its_provider_and_each_action_once()

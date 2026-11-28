@@ -60,12 +60,16 @@ the declaration reaches the retries for every request without the call restating
 that names its action by hand, fails the build (LEVEE023), and fails at run time if it gets past it.
 
 `SafeToRepeat` is knowledge about the vendor's contract, so it's declared once, on the action: a read, an upsert by key,
-or a write the vendor holds to an idempotency key the action sends (`.WithHeader("Idempotency-Key", ...)`, the key
-stable across the action's retries, which re-send the same request) is safe; a charge without one isn't.
+or a write the vendor holds to an idempotency key the action sends (`.WithHeader("Idempotency-Key", ...)`) is safe; a
+charge without one isn't. The key is the same however often the work is done again: taken from the operation's or the
+job's own input (its id), never minted per send, since a job's retry or a process's replayed step sends the action again
+as a new call, and only a key that stays the same makes that a repeat.
 
 `ProviderRequest` is what an action sends: `Get`, `Post`, `Put`, `Patch`, `Delete`, with a path under the base address
-(never an absolute or `//host` one: a value put into it could send the provider's credentials elsewhere), `.WithQuery`
-(escaped) and `.WithHeader`, and a body that's one of the vendor's records.
+(never an absolute one), `.WithQuery` (escaped) and `.WithHeader`, and a body that's one of the vendor's records. A
+request is sent only to its provider's origin, held on the address as it resolves, not the path as written: a path that
+leads elsewhere (`" //host"`, which resolves to another host) is a bug of the action, thrown before anything is sent.
+Escape what's put into a path (`Uri.EscapeDataString`).
 
 ## Reading the answer
 
@@ -103,15 +107,20 @@ caller their input was wrong.
 | What happened | Code | Kind | Transient |
 |---|---|---|---|
 | A 429 | `provider.rate_limited`, with the vendor's `Retry-After` | Unavailable | yes |
-| A 503 or 408 (refused for now, done nothing) | `provider.unavailable`, with its `Retry-After` | Unavailable | yes |
-| Never reached (its name, the connection or TLS failed) | `provider.unavailable` | Unavailable | yes |
-| A 5xx, a timeout, an answer cut off, for an action safe to repeat | `provider.unavailable`, with any `Retry-After` | Unavailable | yes |
+| A 408 (the vendor never had the request whole) | `provider.unavailable`, with its `Retry-After` | Unavailable | yes |
+| Never reached (its name, the connection, TLS or a proxy's tunnel failed, before a byte was written) | `provider.unavailable` | Unavailable | yes |
+| A 5xx (a 503 included), a timeout, an answer cut off, for an action safe to repeat | `provider.unavailable`, with any `Retry-After` | Unavailable | yes |
 | The same, for an action not safe to repeat | `provider.outcome_unknown` | Conflict | no |
 | An answer the action doesn't read (a status, a body that isn't its record) | `provider.unexpected_response` | Conflict | no |
 
 A transient failure is one a job tries again, so it's transient only when repeating is safe: for an action not safe to
 repeat, a failure after the request may have reached the vendor leaves whether it happened unknown, and nothing tries it
-again. The codes are Levee's own (`LeveeErrors`), so an operation whose port a vendor serves declares none of them, and
+again. Only what proves nothing happened is transient for every action. A 503 doesn't: a vendor, or a gateway in front of
+it, may answer one after the write took effect.
+
+A body the record wouldn't read tells no one what it held: the error says only that it wasn't read, and the log the
+exception's type and where it broke, with the vendor's own keys masked (`$.prices[*]`), never the exception's message,
+which may quote a value. The codes are Levee's own (`LeveeErrors`), so an operation whose port a vendor serves declares none of them, and
 nothing in its contract says its port is a vendor. The caller's cancellation is thrown, never answered; an exception of
 anything else's (a read that throws, an auth handler's bug) is a bug, answered `internal` by the dispatcher.
 
@@ -126,6 +135,11 @@ Only an action declared safe to repeat is retried, and only for what may succeed
 that names no wait, a transport's failure, an attempt's timeout. A rate limit, or any answer that names its wait
 (`Retry-After`), isn't waited for inside the call: it's answered with the wait, so its caller (a job) comes back then
 (see [jobs.md](jobs.md)).
+
+No redirect is followed: .NET's own primary handler, however it's configured, has redirects off for a provider, since one
+followed carries the body and every header but `Authorization` (a vendor's API key) wherever the vendor pointed. A
+redirect is an answer its action doesn't read. A rate limit's or a 5xx's body is never read, so one that stalls or breaks
+off doesn't cost the wait its headers name.
 
 The provider's pipeline is Levee's: any other resilience handler is taken out of it (one added to the builder, or every
 client's from `ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler())`, as Aspire's service defaults

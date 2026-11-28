@@ -80,9 +80,14 @@ internal sealed partial class ProviderCall
         LogFailed(_log, Provider.Name, Action.Name, attempt, kind, elapsed, Id, Operation);
     }
 
+    /// <summary>The statuses Levee answers itself, from the status and headers alone: the action never reads their bodies.</summary>
+    public static bool AnswersItself(HttpStatusCode status) => (int)status is 429 or 408 or >= 500;
+
     /// <summary>
-    /// What Levee answers itself, before the action reads anything: a refusal for now (429, 503, 408), which did nothing at the
-    /// vendor, or a 5xx, which may have done anything, transient only when the action is safe to repeat.
+    /// What Levee answers itself, before the action reads anything. A rate limit (429) and a request the server never had
+    /// whole (408) did nothing at the vendor, so they're transient for any action. Anything else of the server's (a 503
+    /// included: a vendor or a gateway may answer it after the write took effect) may have done anything, so it's transient
+    /// only when the action is safe to repeat.
     /// </summary>
     public Error? Refused(HttpResponseMessage response)
     {
@@ -91,15 +96,16 @@ internal sealed partial class ProviderCall
         return status switch
         {
             429 => Unavailable(LeveeErrors.ProviderRateLimited, $"{Named} was refused by {Provider.Name}'s rate limit.", wait),
-            503 or 408 => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named} was refused for now ({status}).", wait),
+            408 => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named} wasn't received whole by {Provider.Name} (408).", wait),
             >= 500 => MaybeReached($"{Named} failed at {Provider.Name} ({status}).", wait),
             _ => null,
         };
     }
 
     /// <summary>
-    /// A send that ended in an exception the call can name: not reached (the address, the connection or its security failed
-    /// first), or ended after it may have reached the vendor (a timeout, an answer cut off). Anything else is a bug, thrown.
+    /// A send that ended in an exception the call can name: not reached (its name, its connection, its TLS or its proxy's
+    /// tunnel failed, each before a byte of the request is written), or ended after it may have reached the vendor (a timeout,
+    /// an answer cut off). Anything else is a bug, thrown.
     /// </summary>
     public Error? Failure(Exception exception) => exception switch
     {
@@ -118,7 +124,14 @@ internal sealed partial class ProviderCall
     public Error Unexpected(HttpStatusCode status, string? why) =>
         Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, $"{Named} was answered {(int)status}{(why is null ? "" : $": {why}")}, which isn't its contract.");
 
-    public void Unread(Type record, Exception exception) => LogUnread(_log, exception, Provider.Name, Action.Name, record.Name, Id);
+    /// <summary>
+    /// A body its record wouldn't read, logged by what's safe to say of it: the exception's type and where it broke, the keys
+    /// the vendor's data chose masked. Never the exception itself, whose message and path carry what the body held (a key of
+    /// a personal dictionary, a value a record's constructor quoted).
+    /// </summary>
+    public void Unread(Type record, Exception exception) =>
+        LogUnread(_log, Provider.Name, Action.Name, record.Name, exception.GetType().Name,
+            exception is JsonException { Path: { } path } ? ProviderPaths.Masked(path, record, Provider.Wire) : "$", Id);
 
     /// <summary>How the call ended: its span's outcome, a warning for a failure, and what was sent and read, redacted, for debugging.</summary>
     public void Ended<T>(Result<T> result, ProviderRequest request, ProviderReply? reply)
@@ -183,8 +196,8 @@ internal sealed partial class ProviderCall
     [LoggerMessage(Message = "{Provider} {Action} failed with {Code}: {Reason} (call {Call}, operation {Operation})")]
     private static partial void LogEnded(ILogger logger, LogLevel level, string provider, string action, string code, string reason, string call, string operation);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Provider} {Action}'s answer isn't its {Record} (call {Call})")]
-    private static partial void LogUnread(ILogger logger, Exception exception, string provider, string action, string record, string call);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Provider} {Action}'s answer isn't its {Record}: {Failure} at {At} (call {Call})")]
+    private static partial void LogUnread(ILogger logger, string provider, string action, string record, string failure, string at, string call);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "{Provider} {Action} sent {Sent} and read {Read} (call {Call})")]
     private static partial void LogExchanged(ILogger logger, string provider, string action, string sent, string read, string call);

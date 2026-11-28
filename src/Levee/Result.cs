@@ -151,8 +151,8 @@ public static class LeveeErrors
     public const string Unreachable = "platform.unreachable";
 
     /// <summary>
-    /// A vendor couldn't be reached, refused for now (503, 408), or failed or didn't answer in time where its action is safe to
-    /// repeat: try again, after the error's <see cref="Error.RetryAfter"/> when the vendor said.
+    /// A vendor couldn't be reached, never had the request whole (408), or failed or didn't answer in time where its action is
+    /// safe to repeat: try again, after the error's <see cref="Error.RetryAfter"/> when the vendor said.
     /// </summary>
     public const string ProviderUnavailable = "provider.unavailable";
 

@@ -12,9 +12,9 @@ namespace Levee.Http;
 /// in, which says whether it's safe to repeat. Made only by its registration, so no other HttpClient reaches the vendor.
 /// </summary>
 /// <remarks>
-/// Failures: a rate limit is <see cref="LeveeErrors.ProviderRateLimited"/>, and a vendor unreached or refusing for now (503,
-/// 408) <see cref="LeveeErrors.ProviderUnavailable"/>, each with the vendor's wait when it says. A 5xx, a timeout or an answer
-/// cut off is <see cref="LeveeErrors.ProviderUnavailable"/> when the action is safe to repeat, and
+/// Failures: a rate limit is <see cref="LeveeErrors.ProviderRateLimited"/>, and a vendor unreached or that never had the
+/// request whole (408) <see cref="LeveeErrors.ProviderUnavailable"/>, each with the vendor's wait when it says. A 5xx (a 503
+/// included), a timeout or an answer cut off is <see cref="LeveeErrors.ProviderUnavailable"/> when the action is safe to repeat, and
 /// <see cref="LeveeErrors.ProviderOutcomeUnknown"/> when it isn't, which nothing retries. An answer the action doesn't read is
 /// <see cref="LeveeErrors.ProviderUnexpectedResponse"/>. The caller's cancellation is thrown, never answered.
 /// </remarks>
@@ -61,7 +61,7 @@ public sealed class ProviderClient<TClient>
         HttpResponseMessage response;
         try
         {
-            response = await _http.SendAsync(message, HttpCompletionOption.ResponseContentRead, ct);
+            response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

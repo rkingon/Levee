@@ -53,8 +53,9 @@ public sealed class ProviderReply
         // A record that validates in its constructor refuses the value as an argument, or a format.
         catch (Exception e) when (e is JsonException or ArgumentException or FormatException or OverflowException)
         {
+            // The caller hears only that it wasn't read: where, and why, may hold the body's data, so only the log has them, masked.
             _call.Unread(typeof(T), e);
-            return Unexpected($"its body isn't {typeof(T).Name}{(e is JsonException { Path: { } path } ? $" (at {path})" : "")}");
+            return Unexpected($"its body isn't {typeof(T).Name}");
         }
         if (value is null)
         {

@@ -12,33 +12,44 @@
   returns, run for every attempt; a client without `[Provider]`, registered twice, with two actions of one method's or one
   action's name, or with timeouts out of bounds, fails as it's registered.
 - Timeouts and retries from `Microsoft.Extensions.Http.Resilience`: a total timeout (30 seconds), retries (3, from 2 seconds,
-  doubling, with jitter) and each attempt's timeout (10 seconds), set by `ProviderOptions`, each attempt's answer read
-  whole within it. Only an action declared safe to repeat is retried, after a 5xx or 408 that names no wait, a transport's
-  failure, or an attempt's timeout; a rate limit, or any answer naming its wait, is answered with the wait. The provider's
-  resilience handler is Levee's alone: any other (added to the builder, or to every client by `ConfigureHttpClientDefaults`)
-  is taken out of its pipeline.
+  doubling, with jitter) and each attempt's timeout (10 seconds), set by `ProviderOptions`. An answer the action reads is
+  read whole within its attempt; a rate limit's or a 5xx's body is never read, so its wait survives a body that breaks off.
+  Only an action declared safe to repeat is retried, after a 5xx or 408 that names no wait, a transport's failure, or an
+  attempt's timeout; a rate limit, or any answer naming its wait, is answered with the wait. The provider's resilience
+  handler is Levee's alone: any other (added to the builder, or to every client by `ConfigureHttpClientDefaults`) is taken
+  out of its pipeline.
+- A request goes only to its provider's origin (scheme, host and port), held on the address as it resolves, so no path
+  (`" //host"`) sends the provider's credentials elsewhere; one that would is thrown before it's sent. .NET's own primary
+  handler, however it's configured, follows no redirect for a provider, since one followed carries the body and every
+  header but `Authorization` (a vendor's API key) wherever the vendor pointed: a redirect is an answer the action doesn't
+  read.
 - An answer is read strictly into one of the vendor's records (`SendAsync<T>` for a 2xx's body, or a read of the action's own
   over `ProviderReply`: `Read<T>`, `Header`, `Unexpected`), with required members, nullability, members sent once and numbers
   as numbers enforced; a member the record doesn't name is skipped. Its failures are Levee's: a 429 is
-  `provider.rate_limited`, a 503, a 408 or a vendor never reached `provider.unavailable`, each with the vendor's wait when it
-  says; a 5xx, a timeout or an answer cut off is `provider.unavailable` for an action safe to repeat and
-  `provider.outcome_unknown`, not transient, for one that isn't, so a job never repeats it; an answer the action doesn't read
-  is `provider.unexpected_response`. The caller's cancellation is thrown.
+  `provider.rate_limited`, a 408 or a vendor never reached (before a byte of the request was written) `provider.unavailable`,
+  each with the vendor's wait when it says; a 5xx (a 503 included, which may follow a write that took effect), a timeout or
+  an answer cut off is `provider.unavailable` for an action safe to repeat and `provider.outcome_unknown`, not transient, for
+  one that isn't, so a job never repeats it; an answer the action doesn't read is `provider.unexpected_response`. A body its
+  record won't read tells no caller and no log what it held: the error says only that it wasn't read, and the log the
+  exception's type and where it broke, the vendor's keys masked. The caller's cancellation is thrown.
 - Logged under `Levee.Http` with no address (the factory's own request logs are off for a provider): each attempt at
   Information, a failed call at Warning (at Information when its code is the action's own, a refusal the vendor
-  documents), and what a call sent and read at Debug, redacted by `[Secret]` and `[Personal]`. Each call is a span of the `Levee` source, linked to the operation whose handler made it, and each attempt an event on it.
+  documents), and what a call sent and read at Debug, redacted by `[Secret]` and `[Personal]`. Each call is a span of the
+  `Levee` source, linked to the operation whose handler made it, and each attempt an event on it.
 
 ### Levee
 - `LeveeErrors.ProviderUnavailable`, `ProviderRateLimited`, `ProviderUnexpectedResponse` and `ProviderOutcomeUnknown`:
   Levee's own codes, so an operation whose port a vendor serves declares none of them.
 - The dispatcher makes an operation current around its handler, for Levee's own packages alone (the provider client links
-  a call to it); nothing public reads it.
+  a call to it), and no longer current once it ends, even to a task the handler left running; nothing public reads it.
 
 ### Generator and analyzers
 - LEVEE023: a vendor is called only through its typed provider client. An Adapter or Infrastructure project makes, asks
-  the factory for, or is handed no `HttpClient` of its own (nor an `HttpMessageInvoker`, `WebClient`, `WebRequest`, or the
-  handler factory); a `ProviderClient<T>` sends only from one of `T`'s `[ProviderAction]` methods, never naming its action by
-  hand or as a method group; no two actions share a method's or an action's name.
+  the factory for, is handed (a constructor's or a method's parameter, a field, a property, a delegate that returns one) or
+  sends through no `HttpClient` of its own (nor an `HttpMessageInvoker`, `WebClient`, `WebRequest`, or the handler factory);
+  a delegate that only takes one (a registration's `http => http.BaseAddress = ...`) is fine. A `ProviderClient<T>` sends
+  only from one of `T`'s `[ProviderAction]` methods (a helper over a `ProviderClient<T>` of a type parameter is refused),
+  never naming its action by hand or as a method group; no two actions share a method's or an action's name.
 - LEVEE002 holds `Levee.Http` to Adapter and Infrastructure projects and what composes them: a Kernel, Contracts, Domain,
   Application, Client or Projection project referencing it fails the build.
 

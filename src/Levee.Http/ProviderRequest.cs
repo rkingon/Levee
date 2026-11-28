@@ -65,22 +65,29 @@ public sealed class ProviderRequest
         return new(method, Relative(path), body, typeof(TBody), [], []);
     }
 
-    /// <summary>
-    /// Under the base address, whatever it holds: an absolute address, or a protocol-relative one (<c>//host</c>), would send the
-    /// provider's credentials wherever a value put into it pointed.
-    /// </summary>
     private static string Relative(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        return path.StartsWith("//", StringComparison.Ordinal) || path.StartsWith('\\') || !Uri.TryCreate(path, UriKind.Relative, out _)
-            ? throw new ArgumentException($"'{path}' isn't a path under the provider's base address: an action names a relative path, and its provider's registration the address.", nameof(path))
-            : path;
+        return Uri.TryCreate(path, UriKind.Relative, out _)
+            ? path
+            : throw new ArgumentException($"'{path}' isn't a path under the provider's base address: an action names a relative path, and its provider's registration the address.", nameof(path));
     }
 
+    /// <summary>
+    /// The request, sent only to its provider's origin. Held on the address as resolved, not the path as written: a path
+    /// becomes another host in ways no reading of the text foresees (<c>" //host"</c>, trimmed and resolved), and the
+    /// provider's credentials go wherever the request does.
+    /// </summary>
     internal HttpRequestMessage ToMessage(Uri baseAddress, JsonSerializerOptions wire)
     {
         var query = string.Join('&', _query.Select(q => $"{Uri.EscapeDataString(q.Key)}={Uri.EscapeDataString(q.Value)}"));
-        var message = new HttpRequestMessage(_method, new Uri(baseAddress, query.Length == 0 ? _path : $"{_path}{(_path.Contains('?', StringComparison.Ordinal) ? '&' : '?')}{query}"));
+        var target = new Uri(baseAddress, query.Length == 0 ? _path : $"{_path}{(_path.Contains('?', StringComparison.Ordinal) ? '&' : '?')}{query}");
+        if (Uri.Compare(target, baseAddress, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) != 0)
+        {
+            throw new InvalidOperationException(
+                $"An action's path leads away from its provider's origin, {baseAddress.GetLeftPart(UriPartial.Authority)}: escape what's put into a path (Uri.EscapeDataString).");
+        }
+        var message = new HttpRequestMessage(_method, target);
         message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         foreach (var (name, value) in _headers)
         {
