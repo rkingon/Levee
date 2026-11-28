@@ -103,7 +103,7 @@ app has checked isn't seen until it restarts.
    the handler again. An equal request still in flight is waited for, so equal requests at once make one write.
 4. The handler, with `IFlush` to make pending writes visible to a later query in the same transaction. An aggregate is
    its root's row, parts included, and EF checks its version (`xmin`) as it writes it. A versioned operation
-   (`IVersionedOperation<TId>`) is held to the root it names: that root loaded at any version but its caller's is refused
+   (`IVersionedOperation<TId>`) is held to the root it names: that root loaded, tracked or not, at any version but its caller's is refused
    as `store.stale` by the load itself, before the handler acts on it, and its writes are held to the version in their
    `where`; it changes that aggregate alone. Its `TId` is the type the root is keyed by, which keys no other root (start
    refuses one that keys none, or several: give the root a typed id in Kernel). A flush that fails fails

@@ -192,7 +192,7 @@ internal static class VersionedRoots
 /// <see cref="SaveAsync"/>, each with one ticket for EF's save, and the first that fails fails the unit: nothing it wrote,
 /// nor anything after it, commits; a load refused as stale fails it the same way.
 /// </summary>
-internal sealed class Aggregates : SaveChangesInterceptor
+internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInterceptor
 {
     public const string VersionName = "Version";
 
@@ -207,8 +207,6 @@ internal sealed class Aggregates : SaveChangesInterceptor
 
         /// <summary>The named root's version: its caller's, until a save of this unit moves it.</summary>
         public uint Expected { get; set; }
-
-        public EventHandler<EntityTrackedEventArgs>? Loaded { get; set; }
 
         public ExceptionDispatchInfo? Failure { get; set; }
 
@@ -245,8 +243,8 @@ internal sealed class Aggregates : SaveChangesInterceptor
 
     /// <summary>
     /// Holds the unit of work to the root <paramref name="operation"/> names, from before its handler runs: that root loaded at
-    /// any version but its caller's fails the unit as stale, thrown from the load itself, so nothing the handler would do
-    /// after it (a vendor's call) runs on what its caller never saw.
+    /// any version but its caller's, tracked or not, fails the unit as stale, thrown from the load itself, so nothing the
+    /// handler would do after it (a vendor's call) runs on what its caller never saw.
     /// </summary>
     public static void Expect(DbContext db, IVersionedOperation operation)
     {
@@ -258,33 +256,34 @@ internal sealed class Aggregates : SaveChangesInterceptor
         }
         unit.Named = new Identity(root!, [VersionedRoots.RootId(operation)]);
         unit.Expected = operation.ExpectedVersion;
-        unit.Loaded = (_, e) => Loaded(unit, e);
-        db.ChangeTracker.Tracked += unit.Loaded;
     }
 
-    public static void End(DbContext db)
-    {
-        if (Units.TryGetValue(db, out var unit) && unit.Loaded is { } loaded)
-        {
-            db.ChangeTracker.Tracked -= loaded;
-        }
-        Units.Remove(db);
-    }
+    public static void End(DbContext db) => Units.Remove(db);
 
-    private static void Loaded(Unit unit, EntityTrackedEventArgs e)
+    /// <summary>
+    /// Every row a query reads into an entity, with no tracking too (a tracked query that finds the root already tracked
+    /// reads nothing new): the root an operation names, read at a version but the one it's held to, fails the unit.
+    /// </summary>
+    public object InitializedInstance(MaterializationInterceptionData materializationData, object entity)
     {
-        if (!e.FromQuery || !IsRoot(e.Entry.Metadata) || !unit.Named!.Same(Identity.Of(e.Entry)))
+        if (!Units.TryGetValue(materializationData.Context, out var unit) || unit.Named is not { } named || materializationData.EntityType != named.Type)
         {
-            return;
+            return entity;
         }
-        var version = (uint)Token(e.Entry).OriginalValue!;
+        var key = named.Type.FindPrimaryKey()!.Properties[0];
+        if (!key.GetKeyValueComparer().Equals(materializationData.GetPropertyValue(key), named.Key[0]))
+        {
+            return entity;
+        }
+        var version = materializationData.GetPropertyValue<uint>(VersionOf(named.Type));
         if (version != unit.Expected)
         {
             var stale = new DbUpdateConcurrencyException(
-                $"{e.Entry.Metadata.ClrType.Name} was at version {version} when it was loaded, not {unit.Expected}, the one its caller saw: it changed since.");
+                $"{named.Type.ClrType.Name} was at version {version} when it was loaded, not {unit.Expected}, the one its caller saw: it changed since.");
             unit.Failure ??= ExceptionDispatchInfo.Capture(stale);
             throw stale;
         }
+        return entity;
     }
 
     private static Unit UnitOf(DbContext db) =>
@@ -442,9 +441,11 @@ internal sealed class Aggregates : SaveChangesInterceptor
         + "Fix: an IVersionedOperation changes the one root it names; what follows in another aggregate is an operation of its own, "
         + "enqueued as a job in this one.");
 
-    private static PropertyEntry Token(EntityEntry root)
+    private static PropertyEntry Token(EntityEntry root) => root.Property(VersionOf(root.Metadata).Name);
+
+    private static IProperty VersionOf(IEntityType root)
     {
-        var table = TableOf(root.Metadata);
-        return root.Property(root.Metadata.GetProperties().First(p => IsVersion(p, p.GetColumnName(table))).Name);
+        var table = TableOf(root);
+        return root.GetProperties().First(p => IsVersion(p, p.GetColumnName(table)));
     }
 }

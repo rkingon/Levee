@@ -174,9 +174,11 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
         var (tenant, ada) = NewTenant();
         var order = Guid.CreateVersion7();
         Assert.True((await dispatcher.SendAsync(new OpenOrder(tenant, order), ada, Ct)).IsSuccess);
-        var stale = uint.Parse(await postgres.TextAsync("select xmin::text from orders where id = $1", order), System.Globalization.CultureInfo.InvariantCulture) - 1;
+        var version = uint.Parse(await postgres.TextAsync("select xmin::text from orders where id = $1", order), System.Globalization.CultureInfo.InvariantCulture);
+        // Loaded at the version its caller saw, then moved by another before its save: the write's WHERE refuses it.
+        Competing.Writes[order] = () => postgres.ExecuteAsync($"update orders set label = 'theirs-{order:N}' where id = '{order}'");
 
-        var added = await dispatcher.SendAsync(new AddLineVersioned(tenant, order, stale, "after a failed save"), ada, Ct);
+        var added = await dispatcher.SendAsync(new AddLineVersioned(tenant, order, version, "after a failed save"), ada, Ct);
 
         Assert.Equal(LeveeErrors.Stale, added.Error!.Code);
         Assert.Equal(0, await postgres.CountAsync("select jsonb_array_length(lines)::bigint from orders where id = $1", order));
@@ -191,9 +193,11 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
         var (tenant, ada) = NewTenant();
         var order = Guid.CreateVersion7();
         Assert.True((await dispatcher.SendAsync(new OpenOrder(tenant, order), ada, Ct)).IsSuccess);
-        var stale = uint.Parse(await postgres.TextAsync("select xmin::text from orders where id = $1", order), System.Globalization.CultureInfo.InvariantCulture) - 1;
+        var version = uint.Parse(await postgres.TextAsync("select xmin::text from orders where id = $1", order), System.Globalization.CultureInfo.InvariantCulture);
+        // Loaded at the version its caller saw, then moved by another before its save: the write's WHERE refuses it.
+        Competing.Writes[order] = () => postgres.ExecuteAsync($"update orders set label = 'theirs-{order:N}' where id = '{order}'");
 
-        var added = await dispatcher.SendAsync(new AddLineVersioned(tenant, order, stale, "reloaded after a failed save"), ada, Ct);
+        var added = await dispatcher.SendAsync(new AddLineVersioned(tenant, order, version, "reloaded after a failed save"), ada, Ct);
 
         Assert.Equal(LeveeErrors.Stale, added.Error!.Code);
         Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_audit where scope = $1 and operation = 'probe.order_add_line_versioned'", tenant));
@@ -417,6 +421,79 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
         Assert.Equal(0, priced);
         Assert.True(current.IsSuccess, current.Error?.Message);
         Assert.Equal(1, CountingVendor.Calls(order));
+    }
+
+    [Fact]
+    public async Task A_stale_load_caught_by_its_handler_fails_the_operation()
+    {
+        await OrdersAsync();
+        using var host = Build<OrdersDb>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var order = Guid.CreateVersion7();
+        Assert.True((await dispatcher.SendAsync(new OpenOrder(tenant, order), ada, Ct)).IsSuccess);
+        var stale = uint.Parse(await postgres.TextAsync("select xmin::text from orders where id = $1", order), System.Globalization.CultureInfo.InvariantCulture) - 1;
+
+        var caught = await dispatcher.SendAsync(new AddLineVersioned(tenant, order, stale, "caught at load"), ada, Ct);
+
+        Assert.Equal(LeveeErrors.Stale, caught.Error!.Code);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_audit where scope = $1 and operation = 'probe.order_add_line_versioned'", tenant));
+    }
+
+    [Fact]
+    public async Task A_stale_root_read_without_tracking_is_refused_as_it_loads()
+    {
+        await OrdersAsync();
+        using var host = Build<OrdersDb>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var order = Guid.CreateVersion7();
+        Assert.True((await dispatcher.SendAsync(new OpenOrder(tenant, order), ada, Ct)).IsSuccess);
+        var version = uint.Parse(await postgres.TextAsync("select xmin::text from orders where id = $1", order), System.Globalization.CultureInfo.InvariantCulture);
+
+        var stale = await dispatcher.SendAsync(new PriceLine(tenant, order, version - 1, Untracked: true), ada, Ct);
+
+        Assert.Equal(LeveeErrors.Stale, stale.Error!.Code);
+        Assert.Equal(0, CountingVendor.Calls(order));
+    }
+
+    [Fact]
+    public async Task A_typed_id_holds_its_root_and_not_another_read_beside_it()
+    {
+        if (await postgres.CountAsync("select count(*) from pg_class where relname = 'bins'") == 0)
+        {
+            await postgres.ExecuteAsync($"""
+                create table bins (id uuid primary key);
+                create table trays (id uuid primary key);
+                {LeveeSchema.Shared("bins")}
+                {LeveeSchema.Shared("trays")}
+                """);
+        }
+        var (bin, tray) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await postgres.ExecuteAsync($"insert into bins values ('{bin}'); insert into trays values ('{tray}');");
+        var version = uint.Parse(await postgres.TextAsync("select xmin::text from bins where id = $1", bin), System.Globalization.CultureInfo.InvariantCulture);
+        using var host = Build<BinsDb>();
+        await using var scope = host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BinsDb>();
+        using var owner = LeveeOwner.Run();
+
+        async Task<Exception?> LoadAsync(uint expected)
+        {
+            Levee.EntityFrameworkCore.Aggregates.Begin(db);
+            try
+            {
+                Levee.EntityFrameworkCore.Aggregates.Expect(db, new EditBin(new BinId(bin), expected));
+                await db.Set<Tray>().AsNoTracking().SingleAsync(t => t.Id == new TrayId(tray), Ct);
+                return await Record.ExceptionAsync(() => db.Set<Bin>().AsNoTracking().SingleAsync(b => b.Id == new BinId(bin), Ct));
+            }
+            finally
+            {
+                Levee.EntityFrameworkCore.Aggregates.End(db);
+            }
+        }
+
+        Assert.Null(await LoadAsync(version));
+        Assert.IsType<DbUpdateConcurrencyException>(await LoadAsync(version - 1));
     }
 
     [Fact]
@@ -996,6 +1073,9 @@ public interface IOrders : IRepository<Order>
 
     Task<Order> FindAsync(Guid id, CancellationToken ct);
 
+    /// <summary>Reads an order without tracking it.</summary>
+    Task<Order> ReadAsync(Guid id, CancellationToken ct);
+
     Task SaveAsync(CancellationToken ct);
 
     /// <summary>Lets go of what's loaded, as a repository that reads afresh would.</summary>
@@ -1027,6 +1107,8 @@ internal sealed class EfOrders(OrdersDb db, IFlush flush) : IOrders
 
     public Task<Order> FindAsync(Guid id, CancellationToken ct) => db.Set<Order>().SingleAsync(o => o.Id == id, ct);
 
+    public Task<Order> ReadAsync(Guid id, CancellationToken ct) => db.Set<Order>().AsNoTracking().SingleAsync(o => o.Id == id, ct);
+
     public Task SaveAsync(CancellationToken ct) => flush.FlushAsync(ct);
 
     public void Forget() => db.ChangeTracker.Clear();
@@ -1045,6 +1127,14 @@ internal sealed class EfOrders(OrdersDb db, IFlush flush) : IOrders
 
 }
 
+/// <summary>Another transaction's write to an order, committed once a handler has loaded it at the version its caller saw.</summary>
+internal static class Competing
+{
+    public static readonly ConcurrentDictionary<Guid, Func<Task>> Writes = new();
+
+    public static Task WriteAsync(Guid order) => Writes.TryRemove(order, out var write) ? write() : Task.CompletedTask;
+}
+
 /// <summary>Held to a version, adds a line and saves; then, as <see cref="Again"/> says, saves again after a failed save, or reloads and adds another.</summary>
 [Operation("probe.order_add_line_versioned", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record AddLineVersioned(string Tenant, Guid Order, uint Version, string Again) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
@@ -1060,7 +1150,21 @@ internal sealed class AddLineVersionedHandler(IOrders orders) : IOperationHandle
 {
     public async Task<Result<Unit>> HandleAsync(AddLineVersioned operation, OperationContext context, CancellationToken ct)
     {
+        if (operation.Again == "caught at load")
+        {
+            try
+            {
+                await orders.FindAsync(operation.Order, ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // Caught, and let go of: the commit must still refuse what the load refused.
+                orders.Forget();
+            }
+            return Unit.Value;
+        }
         (await orders.FindAsync(operation.Order, ct)).Add(context.NewId(), 1);
+        await Competing.WriteAsync(operation.Order);
         if (operation.Again is "after a failed save" or "reloaded after a failed save")
         {
             try
@@ -1411,7 +1515,7 @@ internal sealed class OpenYardHandler(IYards yards, IPallets pallets) : IOperati
 
 /// <summary>Prices a line with a vendor once it has loaded the order, then adds it.</summary>
 [Operation("probe.order_price_line", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
-public sealed record PriceLine(string Tenant, Guid Order, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
+public sealed record PriceLine(string Tenant, Guid Order, uint Version, bool Untracked = false) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
 {
     string IScopedOperation.ScopeKey => Tenant;
 
@@ -1441,6 +1545,13 @@ internal sealed class PriceLineHandler(IOrders orders, IPartsVendor vendor) : IO
 {
     public async Task<Result<Unit>> HandleAsync(PriceLine operation, OperationContext context, CancellationToken ct)
     {
+        if (operation.Untracked)
+        {
+            // Read only, to price: what's held is the load, whatever follows it.
+            await orders.ReadAsync(operation.Order, ct);
+            await vendor.PriceAsync(operation.Order, ct);
+            return Unit.Value;
+        }
         var order = await orders.FindAsync(operation.Order, ct);
         order.Add(context.NewId(), await vendor.PriceAsync(operation.Order, ct));
         return Unit.Value;
@@ -1559,8 +1670,16 @@ internal sealed class BinsDb(DbContextOptions<BinsDb> options) : DbContext(optio
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.Entity<Bin>().Property(b => b.Id).HasConversion(id => id.Value, value => new BinId(value));
-        modelBuilder.Entity<Tray>().Property(t => t.Id).HasConversion(id => id.Value, value => new TrayId(value));
+        modelBuilder.Entity<Bin>(e =>
+        {
+            e.ToTable("bins");
+            e.Property(b => b.Id).HasColumnName("id").HasConversion(id => id.Value, value => new BinId(value));
+        });
+        modelBuilder.Entity<Tray>(e =>
+        {
+            e.ToTable("trays");
+            e.Property(t => t.Id).HasColumnName("id").HasConversion(id => id.Value, value => new TrayId(value));
+        });
     }
 }
 
