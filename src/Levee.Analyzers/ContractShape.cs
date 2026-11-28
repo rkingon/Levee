@@ -112,10 +112,8 @@ internal sealed class ContractShape
         }
         var members = Positional(type).Select(p =>
         {
-            var property = type.GetMembers(p.Name).OfType<IPropertySymbol>().FirstOrDefault();
-            var name = (property is null ? null : Argument(property, "System.Text.Json.Serialization.JsonPropertyNameAttribute")) ?? CamelCase(property?.Name ?? p.Name);
             var fallback = p.HasExplicitDefaultValue ? $",\"default\":{Default(p)}" : "";
-            return $"{{\"name\":{Json(name)},\"type\":{Json(Member(p))}{fallback}}}";
+            return $"{{\"name\":{Json(WireName(type, p))},\"type\":{Json(Member(p))}{fallback}}}";
         });
         return $"{{\"kind\":\"record\",\"members\":[{string.Join(",", members)}]}}";
     }
@@ -127,20 +125,39 @@ internal sealed class ContractShape
             .OrderByDescending(c => c.Parameters.Length)
             .FirstOrDefault()?.Parameters ?? [];
 
+    /// <summary>A member's type, <c>?</c> where the wire takes null (<see cref="TakesNull"/>).</summary>
+    private string Member(IParameterSymbol member) =>
+        member.Type.IsReferenceType ? Core(member.Type, register: true) + (TakesNull(member) ? "?" : "") : Ref(member.Type, held: true, register: true);
+
     /// <summary>
-    /// A member's type. One its record declares as a type parameter, the wire reads by the parameter, not its argument (which
-    /// isn't in the type at run time): it refuses null only where the parameter is constrained <c>class</c> or <c>notnull</c>
-    /// and the member isn't <c>T?</c>, as System.Text.Json's <c>RespectNullableAnnotations</c> does.
+    /// Whether the wire takes null for a record's member, as <c>RespectNullableAnnotations</c> reads it: a <c>Nullable</c>
+    /// value, a reference unless annotated not null, and a member its record declares as a type parameter by the parameter,
+    /// not its argument (which isn't in the type at run time), so unless the parameter is constrained <c>class</c> or
+    /// <c>notnull</c> and the member isn't <c>T?</c>.
     /// </summary>
-    private string Member(IParameterSymbol member)
+    internal static bool TakesNull(IParameterSymbol member)
     {
-        if (member.OriginalDefinition.Type is not ITypeParameterSymbol parameter || !member.Type.IsReferenceType)
+        if (member.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T })
         {
-            return Ref(member.Type, held: true, register: true);
+            return true;
         }
-        var notNull = (parameter.HasReferenceTypeConstraint && parameter.ReferenceTypeConstraintNullableAnnotation == NullableAnnotation.NotAnnotated
-            || parameter.HasNotNullConstraint) && member.OriginalDefinition.NullableAnnotation != NullableAnnotation.Annotated;
-        return Core(member.Type, register: true) + (notNull ? "" : "?");
+        if (!member.Type.IsReferenceType)
+        {
+            return false;
+        }
+        if (member.OriginalDefinition.Type is not ITypeParameterSymbol parameter)
+        {
+            return member.Type.NullableAnnotation != NullableAnnotation.NotAnnotated;
+        }
+        return !(parameter.HasReferenceTypeConstraint && parameter.ReferenceTypeConstraintNullableAnnotation == NullableAnnotation.NotAnnotated
+            || parameter.HasNotNullConstraint) || member.OriginalDefinition.NullableAnnotation == NullableAnnotation.Annotated;
+    }
+
+    /// <summary>A record's member as the wire names it: its <c>[JsonPropertyName]</c>, or its name camel cased.</summary>
+    internal static string WireName(INamedTypeSymbol record, IParameterSymbol member)
+    {
+        var property = record.GetMembers(member.Name).OfType<IPropertySymbol>().FirstOrDefault();
+        return (property is null ? null : Argument(property, "System.Text.Json.Serialization.JsonPropertyNameAttribute")) ?? CamelCase(property?.Name ?? member.Name);
     }
 
     /// <summary>
@@ -169,7 +186,7 @@ internal sealed class ContractShape
         enumType.GetMembers().OfType<IFieldSymbol>().Single(f => f.HasConstantValue && Equals(f.ConstantValue, value));
 
     /// <summary>An enum's member as the wire writes it: its <c>[JsonStringEnumMemberName]</c>, or its name camel cased.</summary>
-    private static string EnumName(IFieldSymbol member) =>
+    internal static string EnumName(IFieldSymbol member) =>
         Argument(member, "System.Text.Json.Serialization.JsonStringEnumMemberNameAttribute") ?? CamelCase(member.Name);
 
     private static string? Argument(ISymbol symbol, string attribute) =>

@@ -4,6 +4,39 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Levee;
 
+/// <summary>
+/// What sent a call from inside another: an operation's handler, or a call's check (its access policy, an admission, an
+/// authorization asked alone). What an operation does is what it declares, with everything it sends: an effect of what it
+/// sends is its own, and a repeat of it (a client's, a job's, a process's next run) sends again what it sent, which committed
+/// on its own. A check has no effects, so what it sends is held as a read's is.
+/// </summary>
+internal sealed record Sender(string Name, Effects Effects, bool MayRunAgain, bool IsCheck)
+{
+    public static Sender Check { get; } = new("a check (an access policy or an admission)", Effects.Read, MayRunAgain: true, IsCheck: true);
+
+    public static Sender Of(OperationDescriptor operation) => new(operation.Name, operation.Effects, operation.MayRunAgain, IsCheck: false);
+
+    /// <summary>Why <paramref name="sent"/> would do what its sender doesn't declare; null when it wouldn't.</summary>
+    public string? Exceeds(OperationDescriptor sent)
+    {
+        var beyond = sent.Effects & ~Effects & ~Effects.Read;
+        if (beyond != Effects.None)
+        {
+            return IsCheck
+                ? $"{sent.Name}, which declares {beyond}, was sent from {Name}: a check has no effects, and the call it checks is retried as "
+                    + $"what that call declares. Fix: send {sent.Name} from the handler of an operation that declares {beyond}."
+                : $"{Name} sends {sent.Name}, which declares {beyond}, and {Name} doesn't: what an operation sends is what it does, and "
+                    + $"{Name}'s callers retry it as what it declares. Fix: declare {beyond} on {Name}, or send {sent.Name} from an operation that does.";
+        }
+        return MayRunAgain && !sent.MayRunAgain
+            ? $"{Name} may be run again and {sent.Name}, which it sends, may not ({sent.Idempotency}"
+                + ((sent.Effects & Effects.External) != 0 ? ", acting outside the platform" : "") + $"): a repeat of {Name} would send {sent.Name} "
+                + $"again, and what it did committed on its own. Fix: declare {Name} no safer to repeat than {sent.Name}, or make {sent.Name} as safe "
+                + $"to repeat as {Name}."
+            : null;
+    }
+}
+
 /// <summary>One operation's contract: what the pipeline enforces and every projection shows. Built by the generator.</summary>
 public abstract class OperationDescriptor
 {
@@ -263,6 +296,13 @@ public sealed class OperationCatalog
                     return $"{type.Name} names {string.Join(" and ", alias.Select(f => f.Name))} the one value, which the wire writes by one name. "
                         + "Fix: give each member a value of its own (LEVEE104).";
                 }
+                // As the wire writes each, and reads it back whatever its case.
+                if (Enum.GetValues(type).Cast<object>().GroupBy(v => JsonSerializer.Serialize(v, type, LeveeJson.Options), StringComparer.OrdinalIgnoreCase)
+                    .FirstOrDefault(g => g.Count() > 1) is { } same)
+                {
+                    return $"{type.Name} writes {string.Join(" and ", same)} by one name, {same.Key}, which the wire reads whatever its case. "
+                        + "Fix: give each member a wire name of its own, [JsonStringEnumMemberName] (LEVEE104).";
+                }
                 continue;
             }
             if (ContractLanguage.Scalars.Contains(name) || LeveeJson.IsValueObject(type)
@@ -336,10 +376,47 @@ public sealed class OperationCatalog
             }
             foreach (var member in info.Properties)
             {
+                if (Unwritable(member) is { } problem)
+                {
+                    return $"{type.Name}.{member.AssociatedParameter!.Name} {problem} (LEVEE104).";
+                }
                 next.Push(member.PropertyType);
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// Why a member's default isn't one the wire writes and reads back as itself, or null: what a caller who leaves the member
+    /// out is read as must be a value the catalog can show and the wire can answer again.
+    /// </summary>
+    private static string? Unwritable(System.Text.Json.Serialization.Metadata.JsonPropertyInfo member)
+    {
+        if (member.AssociatedParameter is not { HasDefaultValue: true } parameter)
+        {
+            return null;
+        }
+        var value = parameter.DefaultValue;
+        var type = Nullable.GetUnderlyingType(member.PropertyType) ?? member.PropertyType;
+        if (value is not null && type.IsEnum && !type.IsInstanceOfType(value))
+        {
+            value = Enum.ToObject(type, value);
+        }
+        if (value is null)
+        {
+            return parameter.IsNullable ? null : "defaults to null, which the member doesn't take, so what a caller that leaves it out is read as can't be written back. Fix: make it nullable, or default to a value";
+        }
+        try
+        {
+            var written = JsonSerializer.SerializeToElement(value, member.PropertyType, LeveeJson.Options);
+            return Equals(written.Deserialize(member.PropertyType, LeveeJson.Options), value)
+                ? null
+                : $"defaults to {value}, which the wire writes as {written.GetRawText()} and reads back as something else. Fix: a default the wire writes as itself, or none";
+        }
+        catch (Exception e) when (e is JsonException or NotSupportedException or ArgumentException or InvalidOperationException)
+        {
+            return $"defaults to a value the wire can't write and read back ({e.Message}). Fix: a default the wire writes as itself, or none";
+        }
     }
 
     private static bool JsonMember(System.Reflection.ICustomAttributeProvider? member) =>

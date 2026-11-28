@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Oxbow;
 
@@ -261,20 +262,20 @@ internal sealed class SealedOperationJobWorker(Dispatcher dispatcher, IEnumerabl
 /// Runs a process as the caller that started it, in its scope: each step it sends is an operation of its own. A snooze runs
 /// it again later; an exception is a failed run, retried by Oxbow until its attempts run out.
 /// </summary>
-internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals, LeveeOptions levee,
-    ProcessInputs inputs) : IWorker<ProcessJob>
+internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals, ProcessInputs inputs,
+    ILogger<ProcessJobWorker> log) : IWorker<ProcessJob>
 {
     public Task WorkAsync(Job<ProcessJob> job, CancellationToken cancellationToken) =>
-        Run.ProcessAsync(scopes, dispatcher, principals, levee, inputs, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
+        Run.ProcessAsync(scopes, dispatcher, principals, inputs, log, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
             job.Args.Unscoped, job.Attempt, new Attempt(job.StepAsync, job.LockAttemptAsync, Sealed: false), EnqueuedBy.Read(job.Args.TraceParent),
             cancellationToken);
 }
 
-internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals, LeveeOptions levee,
-    ProcessInputs inputs) : IWorker<SealedProcessJob>
+internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals, ProcessInputs inputs,
+    ILogger<SealedProcessJobWorker> log) : IWorker<SealedProcessJob>
 {
     public Task WorkAsync(Job<SealedProcessJob> job, CancellationToken cancellationToken) =>
-        Run.ProcessAsync(scopes, dispatcher, principals, levee, inputs, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
+        Run.ProcessAsync(scopes, dispatcher, principals, inputs, log, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
             job.Args.Unscoped, job.Attempt, new Attempt(job.StepAsync, job.LockAttemptAsync, Sealed: true), EnqueuedBy.Read(job.Args.TraceParent),
             cancellationToken);
 }
@@ -308,73 +309,103 @@ internal sealed class ProcessInputs(IServiceCollection services)
     public Func<IServiceProvider, object, ProcessContext, CancellationToken, Task> RunOf(string name) => _runs.Value[name];
 }
 
-internal static class Run
+internal static partial class Run
 {
-    public static async Task ProcessAsync(IServiceScopeFactory scopes, Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals, LeveeOptions levee,
-        ProcessInputs inputs, string process, JsonElement input, string subject, bool system, string? scope, bool unscoped, int attempt, Attempt current,
+    public static async Task ProcessAsync(IServiceScopeFactory scopes, Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals, ProcessInputs inputs,
+        ILogger log, string process, JsonElement input, string subject, bool system, string? scope, bool unscoped, int attempt, Attempt current,
         ActivityContext startedBy, CancellationToken ct)
     {
         var type = inputs.Find(process) ?? throw new JobCancelException($"No process takes {process}: renamed or removed since it was started.");
         // A run is no dispatched call, so its span is here: each step it sends is a child, and the run links to what started it.
-        using var activity = Dispatcher.Source.StartActivity(type.Name, ActivityKind.Internal, parentContext: default, links: Telemetry.Links(startedBy));
+        var before = Activity.Current;
+        var activity = Telemetry.Start(type.Name, Telemetry.Links(startedBy), before, log);
         activity?.SetTag(Telemetry.Tag.Process, type.FullName);
-        var job = new JobPrincipal(subject, system, scope);
-        var principal = principals.FirstOrDefault() is { } restore ? await restore.RestoreAsync(job, ct) : job;
-        if (principal.Subject != subject)
-        {
-            throw new JobCancelException($"Restored as {principal.Subject}, not {subject}, who started it.");
-        }
-        // This run's own copy: an IJobPrincipals that hands every run of one user the same object would otherwise let a later
-        // run's confinement replace this one's.
-        principal = principal with { };
-        // Held to where it was started, the platform's work aside, whichever way the principal reaches the dispatcher.
-        if (scope is not null || unscoped)
-        {
-            Dispatcher.Confine(principal, new WorkScope(scope, ReadOnly: false) { Unscoped = unscoped });
-        }
-        // Each write the run sends, through its context or a helper it hands the principal to, is held to this attempt, so a run
-        // the rescuer has since taken over can't commit one.
-        async Task Lock(IServiceProvider services, CancellationToken token)
-        {
-            var (_, transaction) = services.GetRequiredService<IAmbientTransaction>().Current
-                ?? throw new InvalidOperationException("A process's write has no transaction to hold to its attempt.");
-            try
-            {
-                await current.Lock(transaction, token);
-            }
-            catch (JobAttemptSupersededException superseded)
-            {
-                throw new AttemptSuperseded(superseded);
-            }
-        }
-        Dispatcher.HoldToAttempt(principal, Lock);
-        // A failure of an operation that can't run again (one that acted outside the platform, not declared harmless to repeat)
-        // is answered to the run, which may carry on; but it's the process's last run, since the next starts from the top and
-        // would send it again.
-        var last = new LastRun();
-        Dispatcher.EndRunsOn(principal, last.Met);
-        var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Sealed);
-        var value = input.Deserialize(type, LeveeJson.Options)
-            ?? throw new JobCancelException($"{type.Name}'s stored input is empty.");
-        await using var services = scopes.CreateAsyncScope();
         try
         {
-            await inputs.RunOf(process)(services.ServiceProvider, value, context, ct);
+            var job = new JobPrincipal(subject, system, scope);
+            var principal = principals.FirstOrDefault() is { } restore ? await restore.RestoreAsync(job, ct) : job;
+            if (principal.Subject != subject)
+            {
+                throw new JobCancelException($"Restored as {principal.Subject}, not {subject}, who started it.");
+            }
+            // This run's own copy: an IJobPrincipals that hands every run of one user the same object would otherwise let a
+            // later run's confinement replace this one's.
+            principal = principal with { };
+            // Held to where it was started, the platform's work aside, whichever way the principal reaches the dispatcher.
+            if (scope is not null || unscoped)
+            {
+                Dispatcher.Confine(principal, new WorkScope(scope, ReadOnly: false) { Unscoped = unscoped });
+            }
+            // Each write the run sends, through its context or a helper it hands the principal to, is held to this attempt, so a
+            // run the rescuer has since taken over can't commit one.
+            async Task Lock(IServiceProvider services, CancellationToken token)
+            {
+                var (_, transaction) = services.GetRequiredService<IAmbientTransaction>().Current
+                    ?? throw new InvalidOperationException("A process's write has no transaction to hold to its attempt.");
+                try
+                {
+                    await current.Lock(transaction, token);
+                }
+                catch (JobAttemptSupersededException superseded)
+                {
+                    throw new AttemptSuperseded(superseded);
+                }
+            }
+            Dispatcher.HoldToAttempt(principal, Lock);
+            // A failure of an operation that can't run again (one that acted outside the platform, not declared harmless to
+            // repeat) is answered to the run, which may carry on; but it's the process's last run, since the next starts from
+            // the top and would send it again.
+            var last = new LastRun();
+            Dispatcher.EndRunsOn(principal, last.Met);
+            var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Sealed);
+            var value = input.Deserialize(type, LeveeJson.Options)
+                ?? throw new JobCancelException($"{type.Name}'s stored input is empty.");
+            // Its scope's disposal is the run's too, so it's decided only once both are over: a cleanup that throws can't turn a
+            // last run into a retry, nor hide that the attempt was superseded.
+            Exception? ran = null;
+            var services = scopes.CreateAsyncScope();
+            try
+            {
+                await inputs.RunOf(process)(services.ServiceProvider, value, context, ct);
+            }
+            catch (Exception e)
+            {
+                ran = e;
+            }
+            try
+            {
+                await services.DisposeAsync();
+            }
+            catch (Exception e)
+            {
+                LogCleanupFailed(log, e, type.Name);
+            }
+            if (Ending(ran, last.Reason) is { } ending)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(ending);
+            }
         }
-        catch (Exception e) when (e is not AttemptSuperseded && last.Reason is { } reason)
+        finally
         {
-            throw new JobCancelException(reason, e);
-        }
-        catch (ProcessSnoozed snoozed)
-        {
-            throw new JobSnoozeException(snoozed.Delay);
-        }
-        catch (AttemptSuperseded superseded)
-        {
-            // Oxbow's own, so it ignores this attempt from here: its rescuer's run is the process now.
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(superseded.InnerException!);
+            Telemetry.Stop(activity, before, log);
         }
     }
+
+    /// <summary>
+    /// What Oxbow is told of a process's run, from how it ran (<paramref name="ran"/>: null when it returned): null when it's
+    /// done. A run whose attempt was superseded is its rescuer's, whatever else happened; one that met a failure that can't run
+    /// again (<paramref name="last"/>) and didn't return is cancelled; a snooze runs it later; any other failure is retried. A
+    /// run's cleanup decides nothing: one that returned is done, since running it again would send again what it sent.
+    /// </summary>
+    internal static Exception? Ending(Exception? ran, string? last) => ran switch
+    {
+        null => null,
+        // Oxbow's own, so it ignores this attempt from here: its rescuer's run is the process now.
+        AttemptSuperseded superseded => superseded.InnerException!,
+        _ when last is not null => new JobCancelException(last, ran),
+        ProcessSnoozed snoozed => new JobSnoozeException(snoozed.Delay),
+        _ => ran,
+    };
 
     /// <summary>Why a failure of <paramref name="operation"/> isn't run again (<see cref="OperationDescriptor.MayRunAgain"/>).</summary>
     internal static string NotAgain(OperationDescriptor operation) =>
@@ -400,23 +431,31 @@ internal static class Run
         }
         // The dispatcher compares the scope it reads, once, with the one stored, and refuses a caller-scoped job moved elsewhere.
         var result = await dispatcher.SendJsonAsync(operation, input, principal, scope, enqueuedBy, ct);
-        if (result.IsSuccess)
+        if (!result.IsSuccess)
         {
-            return;
+            throw Ending(result.Error, dispatcher.Catalog.Find(operation));
         }
-        var refusal = $"{result.Error.Code}: {result.Error.Message}";
-        if (!result.Error.Transient)
-        {
-            throw new JobCancelException(refusal);
-        }
-        // Its writes in the platform rolled back; what it did outside may have happened, so a repeat is only as safe as it declares.
-        if (dispatcher.Catalog.Find(operation) is { } descriptor && !descriptor.MayRunAgain)
-        {
-            throw new JobCancelException($"{refusal} ({Run.NotAgain(descriptor)}: it isn't tried again)");
-        }
-        // The cause knew when to come back (a vendor's Retry-After): that, not Oxbow's backoff.
-        throw result.Error.RetryAfter is { } after ? new JobRetryException(after, refusal) : new OperationUnavailableException(refusal);
     }
+
+    /// <summary>
+    /// What Oxbow is told of a job whose operation failed: a refusal is final; a transient failure is retried, after the cause's
+    /// own wait when it names one, only as far as the operation declares a repeat safe, since its writes in the platform rolled
+    /// back and what it did outside may have happened.
+    /// </summary>
+    internal static Exception Ending(Error error, OperationDescriptor? operation)
+    {
+        var refusal = $"{error.Code}: {error.Message}";
+        return error switch
+        {
+            { Transient: false } => new JobCancelException(refusal),
+            _ when operation is { MayRunAgain: false } => new JobCancelException($"{refusal} ({NotAgain(operation)}: it isn't tried again)"),
+            { RetryAfter: { } after } => new JobRetryException(after, refusal),
+            _ => new OperationUnavailableException(refusal),
+        };
+    }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Disposing the services of a run of {Process} failed; the run's own outcome stands")]
+    private static partial void LogCleanupFailed(ILogger logger, Exception exception, string process);
 }
 
 internal sealed class OperationUnavailableException(string message) : Exception(message);

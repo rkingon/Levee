@@ -27,7 +27,12 @@ its contract is found: input refused as it's read, or a scope that can't be read
 A vendor's call through `Levee.Http` is a span of the same source, under its operation's, with an event per attempt
 ([providers.md](providers.md)). Its operation is the one whose handler is running, a subscription's as its handler makes
 each item: a call's own admissions and policy run as no operation, as does a policy a handler asks alone (a job's enqueue),
-so an operation sent from inside another's handler never counts as that handler's until its own runs.
+so an operation sent from inside another's handler never counts as that handler's until its own runs. That holds from
+before its span starts until after it stops, so a listener told of either never sees the sender's operation.
+
+What's told to an app's listeners never changes a call: one that throws as it's told a span started or stopped, or a
+measurement, is logged as a warning, and the call ends as it would have, everything decided on it (its result, whether
+a process may run again) decided first.
 
 | Attribute | What it says |
 |---|---|
@@ -55,10 +60,12 @@ no.
 answers it; no caller reports it. `committed` is the store's answer to COMMIT, taken on the connection itself: EF's
 interceptors and diagnostics would run after that answer, inside the same call, so one failing there could make a durable
 commit look rolled back ([postgres.md](postgres.md)). An ERROR answered to COMMIT (a deferred constraint, a serialization
-failure) is `rolled_back`, confirmed. No answer (a connection that broke or timed out mid-COMMIT), or one that ends the
-session, is `unknown`: a backend terminated as it waits on a synchronous replica has committed locally and says so only in
-a FATAL. The caller is answered as before, `store.unavailable` and transient, so a retry under the same idempotency key
-learns which it was: its first result, if it committed, or a first run, if it didn't.
+failure) is `rolled_back`, confirmed, and so is a transaction the store had already aborted: Postgres answers COMMIT there
+with ROLLBACK and no error, so the statement before COMMIT in the same round trip asks, and is refused (a statement failed
+and its handler carried on; the caller is answered `internal`, a bug). No answer (a connection that broke or timed out
+mid-COMMIT), or one that ends the session, is `unknown`: a backend terminated as it waits on a synchronous replica has
+committed locally and says so only in a FATAL. The caller is answered as before, `store.unavailable` and transient, so a
+retry under the same idempotency key learns which it was: its first result, if it committed, or a first run, if it didn't.
 
 ## The metric
 
@@ -156,5 +163,6 @@ dotnet test tests/Levee.IntegrationTests --filter "FullyQualifiedName~handler_ne
 ## What's next
 
 The observation each span and the metric are written from (who refused, whether the handler ran, the transaction's
-outcome) is what alpha.5's product analytics reads too: one event per dispatched call. A subscription's close and a
-stream's failure mid-way are logged under the request's trace, and become observations with it.
+outcome) is what alpha.5's product analytics reads too: one event per dispatched call. A subscription's close isn't
+observed or logged today; a stream's failure mid-way is logged under the request's trace. Both become observations with
+alpha.5.

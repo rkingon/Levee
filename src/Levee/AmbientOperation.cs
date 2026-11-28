@@ -15,6 +15,12 @@ internal static class AmbientOperation
     public static ICallContext? Current => Running.Value?.Context;
 
     /// <summary>
+    /// Whether a call's checks are running (its access policy, its admissions, an authorization asked alone): no operation is
+    /// current, and what they send is bounded as a read's is, since a check has no effects.
+    /// </summary>
+    public static bool Checking => Running.Value is { Checking: true };
+
+    /// <summary>
     /// Makes <paramref name="context"/> current until the result is disposed, and the one before it current again after: around
     /// a handler's code, and nothing else of the call's.
     /// </summary>
@@ -26,24 +32,31 @@ internal static class AmbientOperation
         return new Restore(outer, holder);
     }
 
-    /// <summary>Makes no operation current until the result is disposed: for a call of its own, whose handler hasn't run yet.</summary>
+    /// <summary>
+    /// Makes no operation current until the result is disposed, for a call of its own whose handler hasn't run yet: what runs
+    /// meanwhile is its checks.
+    /// </summary>
     public static Restore Suspend()
     {
         var outer = Running.Value;
-        Running.Value = null;
-        return new Restore(outer, ended: null);
+        var holder = new Holder { Checking = true };
+        Running.Value = holder;
+        return new Restore(outer, holder);
     }
 
     internal sealed class Holder
     {
         public ICallContext? Context { get; set; }
+
+        public bool Checking { get; set; }
     }
 
-    public readonly struct Restore(Holder? outer, Holder? ended) : IDisposable
+    public readonly struct Restore(Holder? outer, Holder ended) : IDisposable
     {
         public void Dispose()
         {
-            ended?.Context = null;
+            ended.Context = null;
+            ended.Checking = false;
             Running.Value = outer;
         }
     }

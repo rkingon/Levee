@@ -278,67 +278,6 @@ public static class LeveeJson
     }
 
     /// <summary>
-    /// <paramref name="json"/>, already written as <paramref name="type"/>, as the audit would keep it: marked by the type's
-    /// contract rather than by writing the value again, so what's logged of a value is the bytes that were sent or read, and
-    /// none of its getters runs twice. Only the contract's own members are kept, so a member a reader skipped isn't logged; a
-    /// member whose mark only the value's own type could tell (behind an interface, or overridden) is written as unredactable.
-    /// </summary>
-    internal static string RedactWritten(ReadOnlySpan<byte> json, Type type, JsonSerializerOptions options)
-    {
-        var node = JsonNode.Parse(json, new JsonNodeOptions { PropertyNameCaseInsensitive = options.PropertyNameCaseInsensitive });
-        return Written(node, options.GetTypeInfo(type), options)?.ToJsonString(options) ?? "null";
-    }
-
-    private const string Unredactable = "[unredactable]";
-
-    private static JsonNode? Written(JsonNode? node, JsonTypeInfo info, JsonSerializerOptions options)
-    {
-        if (node is null)
-        {
-            return null;
-        }
-        if (Nullable.GetUnderlyingType(info.Type) is { } underlying)
-        {
-            info = options.GetTypeInfo(underlying);
-        }
-        return (info.Kind, node) switch
-        {
-            (JsonTypeInfoKind.None, _) => CarriedMark(info.Type) is { } carried ? JsonValue.Create(carried) : node.DeepClone(),
-            (JsonTypeInfoKind.Enumerable, JsonArray items) when info.ElementType is { } element =>
-                new JsonArray([.. items.Select(i => Written(i, options.GetTypeInfo(element), options))]),
-            (JsonTypeInfoKind.Dictionary, JsonObject entries) when info.ElementType is { } value =>
-                new JsonObject(entries.Select(e => KeyValuePair.Create(e.Key, Written(e.Value, options.GetTypeInfo(value), options)))),
-            (JsonTypeInfoKind.Object, JsonObject members) => Members(members, info, options),
-            _ => JsonValue.Create(Unredactable),
-        };
-    }
-
-    private static JsonObject Members(JsonObject members, JsonTypeInfo info, JsonSerializerOptions options)
-    {
-        var written = new JsonObject();
-        // A polymorphic base is written as the derived type its discriminator names, which is the contract to mark it by.
-        if (info.PolymorphismOptions is { } polymorphic && members.TryGetPropertyValue(polymorphic.TypeDiscriminatorPropertyName, out var tag)
-            && tag is JsonValue discriminator
-            && polymorphic.DerivedTypes.FirstOrDefault(d => d.TypeDiscriminator?.ToString() == discriminator.ToString()) is { DerivedType: { } derived })
-        {
-            written[polymorphic.TypeDiscriminatorPropertyName] = discriminator.DeepClone();
-            info = options.GetTypeInfo(derived);
-        }
-        foreach (var property in info.Properties.Where(p => !p.IsExtensionData))
-        {
-            if (!members.TryGetPropertyValue(property.Name, out var value))
-            {
-                continue;
-            }
-            written[property.Name] = Mark(property.AttributeProvider, info.Type) is { } mark ? JsonValue.Create(mark)
-                : property.CustomConverter is not null && CarriedMark(property.PropertyType) is { } carried ? JsonValue.Create(carried)
-                : MayMarkAtRunTime(info, property) ? JsonValue.Create(Unredactable)
-                : Written(value, options.GetTypeInfo(property.PropertyType), options);
-        }
-        return written;
-    }
-
-    /// <summary>
     /// The first <see cref="SecretAttribute"/> member <paramref name="value"/> carries, by its type and by the types its
     /// members actually have (an implementation behind an interface), or null: what decides whether a job's input is sealed.
     /// </summary>

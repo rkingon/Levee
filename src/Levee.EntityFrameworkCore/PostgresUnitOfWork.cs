@@ -217,9 +217,14 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
                 + $"DbContextOptions<{name}> in its constructor and configure it in AddDbContext, not OnConfiguring.";
         }
         // Its commit is the connection's, not EF's (PostgresUnitOfWork.CommitAsync): an interceptor of EF's transactions would
-        // see them open and never see them commit.
-        if (interceptors.OfType<Microsoft.EntityFrameworkCore.Diagnostics.IDbTransactionInterceptor>().FirstOrDefault() is { } around)
+        // see them open and never see them commit. EF's own aggregate is what runs, whether an interceptor came in the options
+        // or was registered in EF's internal service provider.
+        if (db.GetService<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptors>()
+                .Aggregate<Microsoft.EntityFrameworkCore.Diagnostics.IDbTransactionInterceptor>() is { } effective)
         {
+            var around = interceptors.Concat(db.GetService<IEnumerable<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor>>())
+                .OfType<Microsoft.EntityFrameworkCore.Diagnostics.IDbTransactionInterceptor>()
+                .FirstOrDefault() ?? effective;
             return $"{name} carries {around.GetType().Name}, an interceptor of EF's transactions: Levee's unit of work commits each operation's "
                 + "transaction on the connection itself, so it would never see a commit. Fix: remove it; what follows a commit is a job the "
                 + "operation enqueues, which commits with it.";
@@ -579,27 +584,52 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
                 $"select {Schema}.levee_idempotency_complete({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
                 key.Subject, key.Operation, key.Key, new NpgsqlParameter<string?>("result", NpgsqlTypes.NpgsqlDbType.Text) { TypedValue = result }, key.Lifetime), ct);
         }
-        // The connection's own transaction, not EF's around it: EF runs its interceptors and diagnostics after the store
-        // answered, inside the same call, so one throwing there would make a durable commit look like a failed one.
-        var transaction = tx.GetDbTransaction();
+        var answer = await CommitOnServerAsync(ct);
+        _committed = answer.Outcome == TransactionOutcome.Committed;
+        witness.TransactionEnded(answer.Outcome);
+        if (answer.Failure is { } failure)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+        }
+    }
+
+    /// <summary>
+    /// What the server answered to COMMIT, the one source of how the transaction ended. Postgres answers COMMIT in an aborted
+    /// transaction with ROLLBACK, and no error, so the statement before it in the same round trip asks first: in an aborted
+    /// transaction it's refused (25P02) and COMMIT never runs. It's the connection's own batch, not EF's transaction, since EF
+    /// runs its interceptors and diagnostics after the server answered, inside the same call.
+    /// </summary>
+    private async Task<(TransactionOutcome Outcome, Exception? Failure)> CommitOnServerAsync(CancellationToken ct)
+    {
+        var transaction = (NpgsqlTransaction)tx.GetDbTransaction();
+        await using var commit = new NpgsqlBatch(transaction.Connection, transaction)
+        {
+            BatchCommands = { new NpgsqlBatchCommand("SELECT 1"), new NpgsqlBatchCommand("COMMIT") },
+        };
         try
         {
-            await transaction.CommitAsync(ct);
+            await commit.ExecuteNonQueryAsync(ct);
+            return (TransactionOutcome.Committed, null);
         }
-        // An ERROR answered to COMMIT (a deferred constraint, a serialization failure) is its rollback, confirmed. No answer, or
-        // one that ends the session, confirms nothing: a backend terminated as it waits on a synchronous replica has already
-        // committed locally, and says so only in a FATAL.
-        catch (Exception e) when (e is not PostgresException { InvariantSeverity: "ERROR" })
+        catch (PostgresException aborted) when (aborted.SqlState == PostgresErrorCodes.InFailedSqlTransaction)
         {
-            witness.TransactionEnded(TransactionOutcome.Unknown);
-            if (e is NpgsqlException)
-            {
-                throw new CommitUnconfirmedException(e);
-            }
-            throw;
+            return (TransactionOutcome.RolledBack, new TransactionAbortedException(aborted));
         }
-        _committed = true;
-        witness.TransactionEnded(TransactionOutcome.Committed);
+        // An ERROR answered to COMMIT (a deferred constraint, a serialization failure) is its rollback, confirmed.
+        catch (PostgresException refused) when (refused.InvariantSeverity == "ERROR")
+        {
+            return (TransactionOutcome.RolledBack, refused);
+        }
+        // No answer, or one that ends the session, confirms nothing: a backend terminated as it waits on a synchronous replica
+        // has already committed locally, and says so only in a FATAL.
+        catch (NpgsqlException lost)
+        {
+            return (TransactionOutcome.Unknown, new CommitUnconfirmedException(lost));
+        }
+        catch (Exception other)
+        {
+            return (TransactionOutcome.Unknown, other);
+        }
     }
 
     public async ValueTask DisposeAsync()

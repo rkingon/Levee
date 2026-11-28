@@ -5,8 +5,7 @@ namespace Levee.Http;
 
 /// <summary>
 /// A vendor's answer, handed to its action to read: whatever Levee doesn't answer itself (a rate limit, a refusal for now, a
-/// 5xx). Its body is read only into one of the vendor's records, never as text, so what's logged of it is what the record's
-/// marks redact.
+/// 5xx). Its body is read only into one of the vendor's records, never as text, so the record is what the vendor is held to.
 /// </summary>
 public sealed class ProviderReply
 {
@@ -44,7 +43,7 @@ public sealed class ProviderReply
         {
             return (T)(object)Unit.Value;
         }
-        VendorRecords.Hold(typeof(T), _call.Provider.Wire);
+        VendorRecords.Hold(typeof(T));
         T? value;
         try
         {
@@ -53,7 +52,7 @@ public sealed class ProviderReply
         // A record that validates in its constructor refuses the value as an argument, or a format.
         catch (Exception e) when (e is JsonException or ArgumentException or FormatException or OverflowException)
         {
-            // The caller hears only that it wasn't read: where, and why, may hold the body's data, so only the log has them, masked.
+            // Where, and why, may hold the body's data: the caller hears only that it wasn't read, and the log only its record and the failure's type.
             _call.Unread(typeof(T), e);
             return Unexpected($"its body isn't {typeof(T).Name}");
         }
@@ -61,7 +60,6 @@ public sealed class ProviderReply
         {
             return Unexpected($"its body is null, not {typeof(T).Name}");
         }
-        _call.Read(_body, typeof(T));
         return value;
     }
 

@@ -18,6 +18,11 @@ change.
 
 ## What's in it
 
+What a target serves is every roled assembly it references, transitively, which is what its composition saw: a project
+is its build's assembly and what that references, found beside it or where its `deps.json` says restore put it (an app's
+Contracts restored as a package included); an assembly is the same; a directory is every assembly in it, each with what it
+references. An assembly that's only beside a project's build, referenced by nothing in it, isn't the project's.
+
 One entry per operation the Host serves, internal ones included (a job runs them by name): its name, access, effects,
 idempotency, scope, summary, the codes it declares, the refusals every operation may answer with, its input, its result,
 and every type they reach, by name. It's read from the build: the generator writes each operation's contract into its
@@ -40,24 +45,30 @@ A type is named as the wire sees it:
   and the member isn't `T?`, as the wire reads it (by the parameter, not its argument); a value type is `?` when it's
   `Nullable`.
 
-A default is a value the wire writes: LEVEE104 refuses one it can't (a struct's zero, `= default`; an enum value no member
-names; a number that isn't finite), and an enum with two members of one value, which the wire writes by one name.
+A default is a value the wire writes and reads back as itself: LEVEE104, and the start check, refuse one it can't (a
+struct's zero, `= default`; null where the member takes none, `string Note = null!`; an enum value no member names; a
+number that isn't finite; text with half a surrogate pair). A name is the wire's, read whatever its case, so they refuse
+two an enum's members or a record's are written by: two members of one value, `Pro` and `PRO`, or a
+`[JsonStringEnumMemberName]` or `[JsonPropertyName]` another member already has.
 
 ## What strands whom
 
-`diff` judges each change by what the wire does to a caller built on the published catalog, and to a job queued under it:
+`diff` judges an operation's name, access, scope and effects by what a caller and a job call it by, and its input and
+result by who writes them on one side of the deploy and reads them on the other:
 
-- a caller sends every member it knows, and the platform refuses one it doesn't know (`UnmappedMemberHandling.Disallow`);
-- a member without a default is required, and a member is held to its nullability (`RespectRequiredConstructorParameters`,
-  `RespectNullableAnnotations`);
-- a caller reads an answer tolerantly of what the platform adds: `LeveeClient` skips a member it doesn't know, but
-  refuses one missing that it requires, null where it was promised a value, and a value it can't name (an enum's, a
-  choice's case);
-- the platform reads an answer it kept the same way: an idempotency key's replay, and a process's recorded step, read
-  back after a deploy;
-- names are read whatever their case;
-- a job keeps its input as the wire wrote it, every member included, and runs its operation by name;
-- `LeveeClient` retries a read, and a write by its declared idempotency, and a job runs at least once.
+| Where | Written by | Read by | How it's read |
+|---|---|---|---|
+| An input | a caller built on the published catalog, which may leave out a member with a default | the platform you're deploying | strictly: a member it doesn't know is refused (`UnmappedMemberHandling.Disallow`) |
+| An input | a job queued under the published catalog, every member as the wire wrote it | the platform you're deploying | strictly |
+| A result | the platform you're deploying, every member | a client built on the published catalog | tolerantly: `LeveeClient` skips a member it doesn't know |
+| A result | the published platform, every member: an answer it kept (an idempotency key's replay, a process's recorded step) | the platform you're deploying | tolerantly, as a client reads |
+
+A change is breaking when any reader can't read what its writer wrote. Every reader, strict or tolerant, holds a member
+without a default as required, holds a member to its nullability (`RespectRequiredConstructorParameters`,
+`RespectNullableAnnotations`), refuses a value it can't name (an enum's, a choice's case), and reads names whatever their
+case. A default is read only when a writer leaves its member out, which a caller may and a serializer never does. Who reads
+across the deploy follows from the operation: an internal one has no caller or client outside the build, only its jobs
+and what it kept; a subscription is never queued, and its items aren't kept, so its caller and its client are all.
 
 Every difference fails `diff`, breaking or not: a change left out of `catalog.json` would hide the next one, which the file
 would no longer see as a change (an optional member added unrecorded, then removed). A breaking one is named with whom it
@@ -86,32 +97,38 @@ there's no flag that passes one otherwise.
 
 ### Members, values and cases
 
-An input is what a caller sends and a job keeps; a result (or a stream's item) is what a caller reads, and what the
-platform kept of it reads back. A type both carry is judged from each side: a new value in an enum both carry is
-breaking, from its result.
+Each row follows from the readers above, for an operation answered once that clients call; a type both input and result
+carry is judged from each, so a new value in an enum both carry is breaking, from its result.
 
 | Change | In an input | In a result | Why |
 |---|---|---|---|
-| A member added, without a default | breaking | breaking | An input refuses a caller that doesn't send it; an answer kept before it (a key's replay, a process's recorded step) is read back without it. |
-| A member added, with a default | no | no | A caller skips an answer's member it doesn't know, and an answer kept before it reads it as its default. |
-| A member removed | breaking | breaking without a default, not with one | A caller sends every member it knows, refused once it's unknown; a caller requires an answer's member that had no default, and fills in one that did, and an answer kept with it skips it. A member renamed is one removed and one added. |
-| A member gains a default | no | no | An answer writes every member. |
-| A member loses its default | breaking | no | A caller that left it out, as it could, is refused. |
-| Its default changed | breaking | no | A caller that leaves it out is sent as something else; an answer writes every member, so its default is never read. |
-| Takes null now | no | breaking | A caller refuses null where it was promised a value. |
-| No longer takes null | breaking | no | A caller that sends null is refused. |
-| Its type changed | breaking | breaking | A caller sends and reads the old one. The diff holds a member to its type, so a widening (`int` to `long`) counts too. |
-| Renamed only in case | no | no | Names are read whatever their case. |
-| An enum value added | no | breaking | A caller skips a member it doesn't know, but can't read a value it doesn't know. |
-| An enum value removed | breaking | no | A caller that sends it is refused. |
+| A member added, without a default | breaking | breaking | A caller and a job are without it; an answer kept before it is read back without it. |
+| A member added, with a default | no | no | A reader without it reads its default; a client skips an answer's member it doesn't know. |
+| A member removed, that had no default | breaking | breaking | A caller and a job carry it, refused once it's unknown; a client requires it, and it isn't answered. |
+| A member removed, that had a default | breaking | no | A caller and a job carry it; a client fills in its default, and an answer kept with it skips it. |
+| A member gains a default | no | no | No writer left it out while it had none. |
+| A member loses its default | breaking | no | A caller that left it out, as it could, is refused; an answer writes every member. |
+| Its default changed | breaking | no | A caller that leaves it out is read as something else; an answer writes every member. |
+| Takes null now | no | breaking | A client refuses the null it may be answered. |
+| No longer takes null | breaking | breaking | A caller or a job may hold null there, and so may an answer kept before. |
+| Its type changed | breaking | breaking | A writer writes the old one. The diff holds a member to its type, so a widening (`int` to `long`) counts too. |
+| Renamed only in case, a member or an enum value | no | no | Names are read whatever their case. |
+| An enum value added | no | breaking | A client can't read a value it has no name for. |
+| An enum value removed | breaking | breaking | A caller or a job may hold it, and so may an answer kept before. |
 | A choice's case added | no | breaking | As an enum's value. |
-| A choice's case removed | breaking | no | |
+| A choice's case removed | breaking | breaking | As an enum's value. |
 | A value object for the scalar it writes, or back | no | no | Its type's name isn't on the wire. |
 | A value object's format or pattern changed | breaking | breaking | Its converter holds it to them, which the diff can't see. |
 | A record renamed or moved | no | no | Its name isn't on the wire. The file's text changed, so it still fails until recorded. |
 
-An answer's new enum value or choice case is breaking because a caller can't read a value it has no name for. To add one,
-every client first takes a contract that has it; then the server answers with it, and the change is recorded.
+With fewer readers, fewer changes strand anyone: an internal operation's result is read only from what it kept, so a
+value added to it, or null taken now, strands no one, and its input only by its jobs, so a default changed doesn't either;
+a subscription's item is read only by its client, so a member added to it without a default, or a value removed, is safe.
+
+An answer's new enum value or choice case is breaking because a client can't read a value it has no name for. To add one,
+every client first takes a contract that has it; then the server answers with it, and the change is recorded. One removed
+from an answer, or a member that no longer takes null, waits for what was kept with it to be gone: an idempotency key's
+lifetime, a process's run.
 
 A client older than alpha.4 reads answers strictly, so a member added to an answer, with a default or not, is one it
 refuses. Its rollout runs in three steps: upgrade the client's Levee package, with the contracts unchanged; deploy the

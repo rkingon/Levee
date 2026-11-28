@@ -392,13 +392,13 @@ public sealed class CliTests : IDisposable
     }
 
     /// <summary>A project whose build is the Sample beside these tests, for what reads a project's build with --no-build.</summary>
-    private string StandIn(string name = "Host")
+    private string StandIn(string name = "Host", string? build = null)
     {
         Directory.CreateDirectory(Path.Combine(_dir, name));
         var project = Path.Combine(_dir, name, $"{name}.csproj");
         File.WriteAllText(project, $"""
             <Project>
-              <PropertyGroup><TargetPath>{Path.Combine(AppContext.BaseDirectory, "Sample.Application.dll")}</TargetPath></PropertyGroup>
+              <PropertyGroup><TargetPath>{build ?? Path.Combine(AppContext.BaseDirectory, "Sample.Application.dll")}</TargetPath></PropertyGroup>
               <Target Name="Restore" />
               <Target Name="Build" />
             </Project>
@@ -438,8 +438,8 @@ public sealed class CliTests : IDisposable
         Assert.Equal(1, code);
         Assert.Equal([
             "Host/catalog.json doesn't record 2 changes the build makes, 1 of them breaking.",
-            "Breaking: each strands a client built on Host/catalog.json, or a job queued before this deploys.",
-            "  notes.create: input.priority is gone, and the wire refuses a member it doesn't know: a caller sends every member it knows, and a job keeps every member it was queued with, so each is refused. Fix: keep it, unused if need be, until nothing sends it.",
+            "Breaking: each strands a client built on Host/catalog.json, a job queued before this deploys, or an answer the platform kept.",
+            "  notes.create: input.priority is gone: a caller built on catalog.json carries it, and a member the platform doesn't know is refused; a job queued under catalog.json carries it, and a member the platform doesn't know is refused. Fix: keep it, unused if need be, until nothing written or read with it is left.",
             "Not breaking:",
             "  notes.edit: added.",
             "Fix: keep what each breaking change strands, as its Fix says. To strand it on purpose, and for the rest, dotnet levee catalog Host/Host.csproj --write records the build's catalog, committed with the change, where its diff is reviewed.",
@@ -517,6 +517,31 @@ public sealed class CliTests : IDisposable
 
         Assert.Equal(0, code);
         Assert.Contains("notes.create ", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Catalog_of_a_project_reads_what_its_build_references_not_every_roled_assembly_beside_it()
+    {
+        using var stray = new Generated();
+        var strayed = stray.Compile("Contracts", "Stray.Contracts", [.. Generated.Framework(Generated.Runtime), .. stray.Levee()], Generated.Usings,
+            """using Levee; namespace Stray; [Operation("stray.ping", "member", Platform = true)] public sealed record Ping() : IOperation<int>;""");
+        // The Sample's build, and beside it a roled assembly nothing in that build references.
+        var output = Directory.CreateDirectory(Path.Combine(_dir, "bin")).FullName;
+        foreach (var dll in Directory.GetFiles(AppContext.BaseDirectory, "*.dll"))
+        {
+            File.Copy(dll, Path.Combine(output, Path.GetFileName(dll)));
+        }
+        File.Copy(strayed, Path.Combine(output, "Stray.Contracts.dll"));
+        var project = StandIn(build: Path.Combine(output, "Sample.Application.dll"));
+
+        var (code, served, _) = await Run(_dir, "catalog", project, "--no-build", "--json");
+        var (_, beside, _) = await Run(_dir, "catalog", output, "--json");
+
+        Assert.Equal(0, code);
+        Assert.Contains(CatalogFile.Parse(served, "the build"), o => o.Name == "notes.create");
+        Assert.DoesNotContain(CatalogFile.Parse(served, "the build"), o => o.Name == "stray.ping");
+        // A directory is every assembly in it.
+        Assert.Contains(CatalogFile.Parse(beside, "the directory"), o => o.Name == "stray.ping");
     }
 
     [Fact]

@@ -240,8 +240,9 @@ internal interface IUnitOfWork : IAsyncDisposable
     void Keep(IdempotencyKey key, string? result);
 
     /// <summary>
-    /// Returns once the store confirmed the commit. A refusal the store answers (a deferred constraint) rolled it back; one
-    /// whose answer never came is <see cref="CommitUnconfirmedException"/>. Either way its witness was told first.
+    /// Returns once the store answered that it committed. A refusal the store answers (a deferred constraint) rolled it
+    /// back; a transaction the store had already aborted is <see cref="TransactionAbortedException"/>; one whose answer never
+    /// came is <see cref="CommitUnconfirmedException"/>. Each way, its witness was told first.
     /// </summary>
     Task CommitAsync(CancellationToken ct);
 }
@@ -292,6 +293,16 @@ internal sealed class Unwitnessed : ITransactionWitness
 /// </summary>
 internal sealed class CommitUnconfirmedException(Exception cause)
     : Exception("The commit was sent and its answer lost: it may have committed.", cause);
+
+/// <summary>
+/// The store had aborted the transaction before COMMIT: one of its statements failed and the code that sent it carried on, so
+/// nothing it wrote committed, though it answered as if it had. A bug, the handler's (or an adapter's it calls): its store's
+/// failure was the answer, and a statement after a failed one runs only past a savepoint.
+/// </summary>
+internal sealed class TransactionAbortedException(Exception cause)
+    : Exception("Its transaction was aborted by a statement that failed, and the code that sent it carried on: nothing it wrote committed. "
+        + "Fix: let the store's failure end the operation (the dispatcher answers it); a statement that may fail and be recovered from "
+        + "runs inside a savepoint.", cause);
 
 /// <summary>
 /// Resolved from the operation's DI scope, so the unit of work shares that scope's instances with the handler. Levee's

@@ -24,7 +24,7 @@ internal static class Diff
         {
             throw new CliException($"There's no {published}, so nothing is published to compare with. Fix: {write}, and commit it.");
         }
-        var built = CatalogCommand.Read(Path.GetDirectoryName(await CatalogCommand.BuildAsync(project, args.Flag("no-build")))!);
+        var built = CatalogCommand.Read(await CatalogCommand.BuildAsync(project, args.Flag("no-build")));
         var changes = CatalogDiff.Of(await File.ReadAllTextAsync(published), published, built);
         if (args.Flag("json"))
         {
@@ -51,7 +51,7 @@ internal static class Diff
         await output.WriteLineAsync($"{published} doesn't record {Count(changes.Count)} the build makes{(breaking.Count == 0 ? "" : $", {breaking.Count} of them breaking")}.");
         if (breaking.Count > 0)
         {
-            await output.WriteLineAsync($"Breaking: each strands a client built on {published}, or a job queued before this deploys.");
+            await output.WriteLineAsync($"Breaking: each strands a client built on {published}, a job queued before this deploys, or an answer the platform kept.");
             foreach (var change in breaking)
             {
                 await output.WriteLineAsync($"  {Line(change)}");

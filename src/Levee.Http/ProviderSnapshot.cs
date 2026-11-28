@@ -1,13 +1,12 @@
 using System.Net.Http.Headers;
-using System.Text.Json;
 
 namespace Levee.Http;
 
 /// <summary>
-/// A request as its action sent it, taken once: its body written once, so each attempt sends the same bytes and the log
-/// redacts those bytes, never running a record's getter again; and the origin it's held to.
+/// A request as its action sent it, taken once: its body written once, so each attempt sends the same bytes and no record's
+/// getter runs again; its headers, a keyed action's key among them, the same on every attempt; and the origin it's held to.
 /// </summary>
-internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin, KeyValuePair<string, string>[] headers, byte[]? body, Type? bodyType)
+internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin, KeyValuePair<string, string>[] headers, byte[]? body)
 {
     /// <summary>The message the typed client hands its <c>HttpClient</c>, which the provider's handlers send a copy of per attempt.</summary>
     public HttpRequestMessage Message()
@@ -40,7 +39,4 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
 
     internal static bool OnOrigin(Uri? address, Uri origin) =>
         address is { IsAbsoluteUri: true } && Uri.Compare(address, origin, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) == 0;
-
-    /// <summary>The body as the log keeps it, from the bytes that were sent: every <see cref="SecretAttribute"/> and <see cref="PersonalAttribute"/> value replaced.</summary>
-    public string? Redacted(JsonSerializerOptions wire) => body is null ? null : LeveeJson.RedactWritten(body, bodyType!, wire);
 }

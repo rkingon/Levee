@@ -168,7 +168,19 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     /// <summary>Observed from the moment its contract is found, so what's refused before it runs (its input, its scope) is a call too.</summary>
     private Observation Observe(Call call, OperationDescriptor descriptor, Principal? principal, ActivityContext enqueuedBy = default) =>
-        Observation.Start(call, descriptor, principal, catalog, time, enqueuedBy);
+        Observation.Start(call, descriptor, principal, catalog, time, log, enqueuedBy);
+
+    /// <summary>
+    /// A call sent from inside another (its handler, or a check) does nothing its sender doesn't declare: a bug, thrown before
+    /// its handler runs (see <see cref="Sender.Exceeds"/>).
+    /// </summary>
+    private static void HoldToSender(OperationDescriptor descriptor, Observation observed)
+    {
+        if (observed.SentFrom?.Exceeds(descriptor) is { } exceeds)
+        {
+            throw new InvalidOperationException(exceeds);
+        }
+    }
 
     /// <summary>The input of a call by name, its refusal ending the call: sent when it streams, opened when it answers once, or not its contract.</summary>
     private Result<IOperation> ReadInput(OperationDescriptor descriptor, JsonElement input, Observation observed)
@@ -257,6 +269,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         Error? denied;
         try
         {
+            HoldToSender(descriptor, observed);
             denied = scoped.IsSuccess ? await AuthorizeAsync(descriptor, subscription, principal, scoped.Value, observed, ct) : scoped.Error;
             if (denied is null && scoped.IsSuccess)
             {
@@ -457,6 +470,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         Result<object?> result;
         try
         {
+            HoldToSender(descriptor, observed);
             result = refused ?? (scoped.IsSuccess
                 ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire, sent, key, enlist, observed, ct)
                 : scoped.Error);
@@ -484,14 +498,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // Rolled back already: the unit of work was disposed on the way out.
             result = Unexpected(e, descriptor);
         }
-        // After the commit, the caller's cancel can't undo the operation, so it doesn't stop it being told either.
-        await RecordOutcomeAsync(new OperationOutcome(descriptor, input ?? SafeRedact(operation), scoped.IsSuccess ? scoped.Value : null, principal,
-            result.IsSuccess ? null : result.Error), CancellationToken.None);
-        observed.End(result.IsSuccess ? null : result.Error);
+        // What's decided on the result comes first: what's told of it (the outcome's recorders, the telemetry) can't skip it.
         if (!result.IsSuccess && !descriptor.MayRunAgain && LastRuns.TryGetValue(principal, out var last))
         {
             last(descriptor, result.Error);
         }
+        // After the commit, the caller's cancel can't undo the operation, so it doesn't stop it being told either.
+        await RecordOutcomeAsync(new OperationOutcome(descriptor, input ?? SafeRedact(operation), scoped.IsSuccess ? scoped.Value : null, principal,
+            result.IsSuccess ? null : result.Error), CancellationToken.None);
+        observed.End(result.IsSuccess ? null : result.Error);
         return result;
     }
 

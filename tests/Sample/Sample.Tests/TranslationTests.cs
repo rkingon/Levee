@@ -59,7 +59,7 @@ public sealed class TranslationTests : IDisposable
         services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => _lingo));
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
-        return await scope.ServiceProvider.GetRequiredService<ITranslations>().TranslateAsync(text, Language.From(language).Value, Ct);
+        return await scope.ServiceProvider.GetRequiredService<ITranslations>().TranslateAsync(NoteText.From(text).Value, Language.From(language).Value, Ct);
     }
 
     [Fact]

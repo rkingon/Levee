@@ -560,12 +560,13 @@ isn't seen, and is the trust model's to answer.
 
 ## LEVEE023: A vendor is called only through its typed provider client
 
-A vendor's call is where an app loses money and data the quiet way: a charge retried after a timeout runs twice, a
+A vendor's call is where an app loses money and data the quiet way: a charge sent again after a timeout runs twice, a
 request with no total timeout holds the operation's transaction open, a log line writes a customer's email in the URL, a
-vendor's 503 thrown by `EnsureSuccessStatusCode` is a bug (answered `internal`, and retried by every job) instead of a
-failure a client can read. A raw `HttpClient` has none of what holds those. A typed provider client (`Levee.Http`, see
-[providers.md](providers.md)) has all of it: its total timeout and retries, retries only for an action declared safe to
-repeat, its failures as Levee's kinds, its logs redacted by `[Secret]` and `[Personal]`, an event per attempt.
+vendor's 503 thrown by `EnsureSuccessStatusCode` is a bug (answered `internal`) instead of a failure a client can read.
+A raw `HttpClient` has none of what holds those. A typed provider client (`Levee.Http`, see
+[providers.md](providers.md)) has all of it: its total timeout and retries, every action safe to send again by what it
+is or by the vendor's idempotency key, its failures as Levee's kinds, an event per attempt, and logs of each exchange's
+shape, never its body.
 
 In an Adapter or Infrastructure project, then, nothing holds or uses a type that sends HTTP: an `HttpClient` or the
 `HttpMessageInvoker` under it, `WebClient` and `WebRequest` (and every type derived from them), and what hands one out
@@ -579,27 +580,27 @@ setting a property of the one a provider's registration configures (`http => htt
 it; anything else done with it (a call) is a use.
 
 ```csharp
-// Wrong: a client of its own; a 504 on a charge is an exception, retried by the job as a bug
+// Wrong: a client of its own; a 504 on a charge is an exception, and sending it again charges twice
 internal sealed class StripePayments(HttpClient http) : IPayments
 {
     public async Task<Result<Receipt>> ChargeAsync(Charge charge, CancellationToken ct) =>
         Map(await http.PostAsJsonAsync("v1/charges", charge, ct));
 }
 
-// Right: the vendor's API as the vendor writes it, each action declared once
+// Right: the vendor's API as the vendor writes it, each action declared once, a charge keyed by its order
 [Provider("stripe", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class StripeApi(ProviderClient<StripeApi> stripe)
 {
-    [ProviderAction("charges.create")]
-    public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, CancellationToken ct) =>
-        stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request), ct);
+    [ProviderAction("charges.create", Repeats.ByKey)]
+    public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string orderId, CancellationToken ct) =>
+        stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey($"order-{orderId}"), ct);
 }
 
 // Right: the adapter maps the vendor's records into the app's own
 internal sealed class StripePayments(StripeApi stripe) : IPayments
 {
     public async Task<Result<Receipt>> ChargeAsync(Charge charge, CancellationToken ct) =>
-        (await stripe.ChargeAsync(new StripeChargeRequest(charge.Cents, charge.Currency), ct)).Map(c => new Receipt(c.Id));
+        (await stripe.ChargeAsync(new StripeChargeRequest(charge.Cents, charge.Currency), charge.OrderId, ct)).Map(c => new Receipt(c.Id));
 }
 
 // Its registration: the base address and authentication, once
@@ -610,33 +611,56 @@ A typed client sends only from its own actions: a method of the class `ProviderC
 `[ProviderAction]`, calling `SendAsync` itself, so the compiler names the action it sends as. A send from anywhere else
 (an adapter holding `ProviderClient<T>`, a method of the client's that isn't an action, a helper over a
 `ProviderClient<T>` of a type parameter, which names no client's actions), one that passes its action by hand, and
-`SendAsync` taken as a method group are refused in every role: each sends as an action whose declaration it
-isn't, so whether it's safe to repeat would be a guess. Two actions sharing a method's name (overloads) or an action's
-name are refused too: a send finds its action by its method's name, and its calls are logged by the action's. An overload
-that's the same action calls the one marked.
+`SendAsync` taken as a method group are refused in every role: each sends as an action whose declaration it isn't, so
+why sending it again does nothing twice would be a guess. Two actions sharing a method's name (overloads) or an
+action's name are refused too: a send finds its action by its method's name, and its calls are logged by the action's.
+An overload that's the same action calls the one marked.
 
-A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`) or read (`ProviderReply.Read<T>`, or the 2xx body
-`SendAsync<T>(request, ct)` reads), is one of the vendor's records, in every role: the provider's log redacts a body by
-its record's `[Secret]` and `[Personal]` marks, and a `string`, a `JsonElement` or a collection at the root has no
-members to mark, so it would be logged as the vendor's data has it. A record that gathers what the vendor sent into
-`[JsonExtensionData]`, anywhere in it, is refused too: those members no record declares, so no mark can name them. A
-body with nothing to read is `Unit`; what an action's own read answers (a header's value) needn't be a record.
+Every action is sent again (Levee's retries, a job's, a process's next run, a run after a crash), so each is declared
+`Repeats.Safely`, harmless to send again by what it is, or `Repeats.ByKey`, held by the vendor to the idempotency key it
+carries. A keyed action sends its key (`.WithIdempotencyKey(key)`, anywhere in the action, its local functions and
+lambdas included), one it was handed rather than one it makes: a key built from `Guid.NewGuid()`, `Guid.CreateVersion7()`
+or a random number is a new act at the vendor each run, so it's refused. An action that repeats safely sends no key,
+which it has no header for. Taking the key from what the operation was asked (an order's id) is the action's to do: the
+rule sees that it's handed in, not where from.
 
 ```csharp
-// Wrong: text, which no mark redacts
-[ProviderAction("status", SafeToRepeat = true)]
+// Wrong: a key made where it's sent, a new one each run
+[ProviderAction("charges.create", Repeats.ByKey)]
+public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, CancellationToken ct) =>
+    stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey(Guid.NewGuid().ToString()), ct);
+
+// Right: the key handed in, from the order the operation was asked to charge
+[ProviderAction("charges.create", Repeats.ByKey)]
+public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string orderId, CancellationToken ct) =>
+    stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey($"order-{orderId}"), ct);
+```
+
+A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`) or read (`ProviderReply.Read<T>`, or the 2xx body
+`SendAsync<T>(request, ct)` reads), is a record class of the vendor's, in every role: a record's members are its
+constructor's, required as declared, so the provider's strict wire holds the vendor to them, and the record is the
+vendor's schema. A `string`, a `JsonElement`, a collection at the root, a class with settable members or a record
+struct holds the vendor to nothing of its own. The rule is one definition (`VendorBodies`), compiled into this analyzer
+and into the client's check before a send, so the build and the wire can't disagree. A body with nothing to read is
+`Unit`; what an action's own read answers (a header's value) needn't be a record.
+
+```csharp
+// Wrong: text, which holds the vendor to nothing
+[ProviderAction("status", Repeats.Safely)]
 public Task<Result<string>> StatusAsync(CancellationToken ct) => acme.SendAsync(ProviderRequest.Get("status"), r => r.Read<string>(), ct);
 
-// Right: the vendor's record, its members marked
-internal sealed record AcmeStatus(string State, [property: Personal] string Contact);
+// Right: the vendor's record
+internal sealed record AcmeStatus(string State, string? Note);
 
-[ProviderAction("status", SafeToRepeat = true)]
+[ProviderAction("status", Repeats.Safely)]
 public Task<Result<AcmeStatus>> StatusAsync(CancellationToken ct) => acme.SendAsync<AcmeStatus>(ProviderRequest.Get("status"), ct);
 ```
 
 A vendor's SDK that builds its own transport isn't seen, so it isn't refused, and has none of this; one that asks to be
 handed an `HttpClient` is refused, since the client would be one of its own. The rule doesn't hold a vendor's types inside
-its adapter: Application can't reference an adapter (LEVEE002), so they can't leave it.
+its adapter: Application can't reference an adapter (LEVEE002), so they can't leave it. Nor does it refuse a record that
+gathers what the vendor sent beyond its members (`[JsonExtensionData]`): no log holds a body, so what it gathers goes
+nowhere but the adapter's mapping.
 
 ## LEVEE101: Every operation has a handler
 
@@ -685,14 +709,20 @@ sees Application; a test may declare its own), as a public, top-level, non-gener
   checked value (an email, a positive quantity) is a value object, its converter the check. The catalog holds the same
   rule where it's made, from the wire's own metadata.
 - **What the published catalog shows is what the wire does**: an enum's members each have a value of their own (an
-  alias, `Big = Large`, is written by one name, so what a caller means by the other is lost), and a member's default is a
-  value the wire writes, since `catalog.json` records it as what a caller that leaves the member out is read as: not a
-  struct's zero (`Guid Id = default`, whose JSON only its converter knows; make it `Guid? Id = null`), not an enum value
-  no member names, not a number JSON has none for (`double.NaN`).
+  alias, `Big = Large`, is written by one name, so what a caller means by the other is lost) and a wire name of their own,
+  told apart whatever its case, since the wire reads it so (`Pro` and `PRO` are both `pro`; so is a
+  `[JsonStringEnumMemberName("pro")]` on another); a record's members are each written under a name of their own the same
+  way; and a member's default is a value the wire writes and reads back as itself, since `catalog.json` records it as what
+  a caller that leaves the member out is read as: not a struct's zero (`Guid Id = default`, whose JSON only its converter
+  knows; make it `Guid? Id = null`), not null where the member takes none (`string Note = null!`, read in as a null the
+  wire refuses to write back out), not an enum value no member names, not a number JSON has none for (`double.NaN`), not
+  text with half a surrogate pair.
 
 ```csharp
 public enum Plan { Free, Pro, Premium = Pro }                // refused: Pro and Premium are written by one name
-public sealed record Order(int Copies = 1, Plan Plan = Plan.Free, Guid? Batch = null); // in the language
+public enum Tier { Pro, PRO }                                // refused: both are pro on the wire
+public sealed record Note(string Text = null!);              // refused: null where the member takes none
+public sealed record Order(int Copies = 1, Plan Plan = Plan.Free, Guid? Batch = null, string Note = ""); // in the language
 ```
 - **Value objects say what they write**: a type of the app's that a converter of its own writes, in the input or the
   result, declares the primitive it's written as. No schema can read a converter, so without it every client and agent

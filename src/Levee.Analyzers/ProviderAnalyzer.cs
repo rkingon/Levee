@@ -9,8 +9,9 @@ namespace Levee.Analyzers;
 /// LEVEE023: a vendor is called only through its typed provider client. In an Adapter or Infrastructure project nothing
 /// holds or uses a type that sends HTTP, but a provider's registration setting its client's properties; a
 /// <c>ProviderClient&lt;T&gt;</c> sends only from one of the declared actions of a <c>T</c> it names (a type parameter
-/// names none), the compiler naming the action; no two actions share a method's or an action's name; and a vendor's body
-/// is one of its records, gathering nothing into extension data.
+/// names none), the compiler naming the action; no two actions share a method's or an action's name; a keyed action sends
+/// a key, one it's handed rather than one it makes, and an action that repeats safely sends none; and a vendor's body is a
+/// record class of the vendor's (<see cref="VendorBodies"/>).
 /// </summary>
 /// <remarks>
 /// Held by the type, not by how a value of it was come by: whatever makes, hands over, keeps or calls a sender is the same
@@ -24,10 +25,23 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     private const string ProviderReply = "Levee.Http.ProviderReply";
     private const string Registration = "Levee.Http.LeveeProviderServiceCollectionExtensions";
     private const string ActionAttribute = "Levee.Http.ProviderActionAttribute";
-    private const string ExtensionData = "System.Text.Json.Serialization.JsonExtensionDataAttribute";
+    private const string WithKey = "WithIdempotencyKey";
+
+    // Levee.Http.Repeats' values.
+    private const int Safely = 0;
+    private const int ByKey = 1;
+
+    /// <summary>What makes a value afresh each run (a new Guid, a random number): a key made of one is a new act at the vendor every time.</summary>
+    private static bool Fresh(IMethodSymbol method) => method.ContainingType.ToDisplayString() switch
+    {
+        "System.Guid" => method.Name is "NewGuid" or "CreateVersion7",
+        "System.Random" or "System.Security.Cryptography.RandomNumberGenerator" => true,
+        _ => false,
+    };
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.RawHttp, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.VendorExtensionData);
+        ImmutableArray.Create(Descriptors.RawHttp, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.KeyMissing,
+            Descriptors.KeyUnneeded, Descriptors.KeyFresh);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -52,6 +66,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             {
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnSend(c, client)), OperationKind.Invocation, OperationKind.MethodReference);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnBody(c, client)), OperationKind.Invocation);
+                start.RegisterOperationAction(c => Known.Unless(c, () => OnKey(c)), OperationKind.Invocation);
+                start.RegisterOperationBlockAction(OnKeyed);
                 start.RegisterSymbolAction(OnActions, SymbolKind.NamedType);
             }
         });
@@ -118,7 +134,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
 
     /// <summary>
     /// A vendor's body, sent (<c>ProviderRequest.Post</c>, <c>Put</c>, <c>Patch</c>) or read (<c>ProviderReply.Read</c>, or
-    /// the 2xx's body <c>SendAsync&lt;T&gt;</c> reads): one of the vendor's records, or <c>Unit</c> for nothing read.
+    /// the 2xx's body <c>SendAsync&lt;T&gt;</c> reads): a record class of the vendor's, or <c>Unit</c> for nothing read, the
+    /// rule the client holds again before a send.
     /// </summary>
     private static void OnBody(OperationAnalysisContext context, INamedTypeSymbol client)
     {
@@ -132,62 +149,59 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             _ when SymbolEqualityComparer.Default.Equals(owner, client) && method.Name == "SendAsync" && method.Parameters.Length == 3 => method.TypeArguments[0],
             _ => null,
         };
-        if (body is null || body.ToDisplayString() == "Levee.Unit")
+        if (body is not null && body.ToDisplayString() != VendorBodies.Unit && body is not INamedTypeSymbol { IsRecord: true, TypeKind: TypeKind.Class })
         {
-            return;
-        }
-        var takes = $"{method.ContainingType.Name}.{method.Name}";
-        if (body is not INamedTypeSymbol { IsRecord: true } record)
-        {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorBody, context.Operation.Syntax.GetLocation(), takes, body.ToDisplayString()));
-        }
-        else if (Gathered(record, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default)) is { } member)
-        {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorExtensionData, context.Operation.Syntax.GetLocation(), takes, record.Name, member));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorBody, context.Operation.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}",
+                body.ToDisplayString()));
         }
     }
 
-    /// <summary>A member marked <c>[JsonExtensionData]</c> anywhere in what <paramref name="type"/> writes, by its owner's name.</summary>
-    private static string? Gathered(ITypeSymbol type, HashSet<ITypeSymbol> seen)
+    /// <summary>A key sent: only by a keyed action, and never one made where it's sent.</summary>
+    private static void OnKey(OperationAnalysisContext context)
     {
-        if (!seen.Add(type) || type.SpecialType != SpecialType.None)
+        var invocation = (IInvocationOperation)context.Operation;
+        if (!SendsKey(invocation))
         {
-            return null;
+            return;
         }
-        if (type is IArrayTypeSymbol array)
+        var caller = Caller(context.ContainingSymbol);
+        var named = $"{caller?.ContainingType?.Name}.{caller?.Name}";
+        if (Repeats(caller) == Safely)
         {
-            return Gathered(array.ElementType, seen);
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyUnneeded, invocation.Syntax.GetLocation(), named));
         }
-        if (type is not INamedTypeSymbol named)
+        var made = invocation.Arguments.SelectMany(a => a.Value.DescendantsAndSelf()).OfType<IInvocationOperation>()
+            .FirstOrDefault(i => Fresh(i.TargetMethod));
+        if (made is not null)
         {
-            return null;
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyFresh, invocation.Syntax.GetLocation(), named,
+                $"{made.TargetMethod.ContainingType.Name}.{made.TargetMethod.Name}"));
         }
-        foreach (var argument in named.TypeArguments)
-        {
-            if (Gathered(argument, seen) is { } inArgument)
-            {
-                return inArgument;
-            }
-        }
-        // What's declared by the app is walked; the framework's types gather nothing of a vendor's.
-        if (!named.Locations.Any(l => l.IsInSource))
-        {
-            return null;
-        }
-        foreach (var member in named.GetMembers().Where(m => m is IPropertySymbol or IFieldSymbol { IsImplicitlyDeclared: false } && !m.IsStatic))
-        {
-            if (member.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == ExtensionData))
-            {
-                return $"{named.Name}.{member.Name}";
-            }
-            var memberType = member is IPropertySymbol p ? p.Type : ((IFieldSymbol)member).Type;
-            if (Gathered(memberType, seen) is { } nested)
-            {
-                return nested;
-            }
-        }
-        return null;
     }
+
+    /// <summary>A keyed action whose body, its lambdas and local functions included, sends no key.</summary>
+    private static void OnKeyed(OperationBlockAnalysisContext context)
+    {
+        if (context.OwningSymbol is not IMethodSymbol action || Repeats(action) != ByKey
+            || action.Locations.FirstOrDefault() is not { IsInSource: true } location || Known.IsLeveeGenerated(location.SourceTree))
+        {
+            return;
+        }
+        if (!context.OperationBlocks.SelectMany(b => b.DescendantsAndSelf()).OfType<IInvocationOperation>().Any(SendsKey))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyMissing, location, $"{action.ContainingType?.Name}.{action.Name}"));
+        }
+    }
+
+    private static bool SendsKey(IInvocationOperation invocation) =>
+        invocation.TargetMethod.Name == WithKey && invocation.TargetMethod.ContainingType.ToDisplayString() == ProviderRequest;
+
+    /// <summary>How <paramref name="method"/> is declared to repeat (a value of <c>Levee.Http.Repeats</c>), or null when it isn't an action.</summary>
+    private static int? Repeats(ISymbol? method) =>
+        method?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == ActionAttribute) is { ConstructorArguments.Length: 2 } action
+            && action.ConstructorArguments[1].Value is int repeats
+            ? repeats
+            : null;
 
     /// <summary>The member a caller's name is taken from: a lambda's or local function's is the member it's written in.</summary>
     private static ISymbol? Caller(ISymbol? symbol)

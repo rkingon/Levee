@@ -1,0 +1,324 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.Tests;
+
+public enum Child
+{
+    Reads,
+    Writes,
+    WritesOnce,
+    ActsOutside,
+}
+
+/// <summary>Sends <see cref="Child"/> from its handler, answering the child's error code, or <c>ok</c>.</summary>
+[Operation("probe.sends_from_read", "member", Platform = true)]
+public sealed record SendsFromRead(Child Sends) : IOperation<string>;
+
+/// <summary>The same, from a write declared harmless to repeat.</summary>
+[Operation("probe.sends_from_write", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record SendsFromWrite(Child Sends) : IOperation<string>;
+
+[Operation("probe.child_reads", "member", Platform = true)]
+public sealed record ChildReads(Guid Id) : IOperation<Unit>;
+
+[Operation("probe.child_writes", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ChildWrites(Guid Id) : IOperation<Unit>;
+
+[Operation("probe.child_writes_once", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.None)]
+public sealed record ChildWritesOnce(Guid Id) : IOperation<Unit>;
+
+[Operation("probe.child_acts_outside", "member", Platform = true, Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record ChildActsOutside(Guid Id) : IOperation<Unit>;
+
+/// <summary>Which children's handlers ran, by the id they were sent with.</summary>
+internal static class ChildrenRan
+{
+    public static readonly ConcurrentDictionary<Guid, string> Of = new();
+
+    public static Task<Result<Unit>> Ran(Guid id, string name)
+    {
+        Of[id] = name;
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+internal sealed class ChildReadsHandler : IOperationHandler<ChildReads, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(ChildReads operation, OperationContext context, CancellationToken ct) => ChildrenRan.Ran(operation.Id, "reads");
+}
+
+internal sealed class ChildWritesHandler : IOperationHandler<ChildWrites, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(ChildWrites operation, OperationContext context, CancellationToken ct) => ChildrenRan.Ran(operation.Id, "writes");
+}
+
+internal sealed class ChildWritesOnceHandler : IOperationHandler<ChildWritesOnce, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(ChildWritesOnce operation, OperationContext context, CancellationToken ct) => ChildrenRan.Ran(operation.Id, "writes once");
+}
+
+internal sealed class ChildActsOutsideHandler : IOperationHandler<ChildActsOutside, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(ChildActsOutside operation, OperationContext context, CancellationToken ct) => ChildrenRan.Ran(operation.Id, "acts outside");
+}
+
+internal static class Senders
+{
+    public static async Task<Result<string>> SendAsync(Dispatcher dispatcher, Child child, Guid id, OperationContext context, CancellationToken ct)
+    {
+        var sent = child switch
+        {
+            Child.Reads => await dispatcher.SendAsync(new ChildReads(id), context.Principal, ct),
+            Child.Writes => await dispatcher.SendAsync(new ChildWrites(id), context.Principal, ct),
+            Child.WritesOnce => await dispatcher.SendAsync(new ChildWritesOnce(id), context.Principal, ct),
+            _ => await dispatcher.SendAsync(new ChildActsOutside(id), context.Principal, ct),
+        };
+        return sent.IsSuccess ? "ok" : sent.Error.Code;
+    }
+}
+
+internal sealed class SendsFromReadHandler(Dispatcher dispatcher) : IOperationHandler<SendsFromRead, string>
+{
+    public Task<Result<string>> HandleAsync(SendsFromRead operation, OperationContext context, CancellationToken ct) =>
+        Senders.SendAsync(dispatcher, operation.Sends, SentEffectsTests.Id.Value, context, ct);
+}
+
+internal sealed class SendsFromWriteHandler(Dispatcher dispatcher) : IOperationHandler<SendsFromWrite, string>
+{
+    public Task<Result<string>> HandleAsync(SendsFromWrite operation, OperationContext context, CancellationToken ct) =>
+        Senders.SendAsync(dispatcher, operation.Sends, SentEffectsTests.Id.Value, context, ct);
+}
+
+/// <summary>A read whose admission sends <see cref="Child"/> as it checks it.</summary>
+[Operation("probe.checked", "member", Platform = true)]
+public sealed record Checked(Guid Id, Child Sends) : IOperation<Unit>;
+
+internal sealed class CheckedHandler : IOperationHandler<Checked, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(Checked operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+/// <summary>Sends what a <see cref="Checked"/> names as it admits it, and keeps what the send was answered, by its id.</summary>
+internal sealed class SendsAsItAdmits(Dispatcher dispatcher) : IAdmission
+{
+    public static readonly ConcurrentDictionary<Guid, string> Answered = new();
+
+    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
+    {
+        if (operation is Checked { Id: var id, Sends: var child })
+        {
+            Answered[id] = await Senders.SendAsync(dispatcher, child, id, context, ct) is { IsSuccess: true } said ? said.Value : "failed";
+        }
+        return null;
+    }
+}
+
+/// <summary>What an operation sends from its handler is held to what it declares; and what's told of a call never changes it.</summary>
+public sealed class SentEffectsTests
+{
+    private static readonly Member Ada = new("ada", "acme", Admin: true);
+
+    internal static readonly AsyncLocal<Guid> Id = new();
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static Dispatcher Build() => DispatcherTests.Services(new Store(), new Outcomes()).GetRequiredService<Dispatcher>();
+
+    [Theory]
+    [InlineData(Child.Writes)]
+    [InlineData(Child.WritesOnce)]
+    [InlineData(Child.ActsOutside)]
+    public async Task A_read_sends_nothing_that_writes_or_acts_outside_and_what_it_sent_never_runs(Child child)
+    {
+        Id.Value = Guid.CreateVersion7();
+
+        var said = await Build().SendAsync(new SendsFromRead(child), Ada, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, said.Value);
+        Assert.False(ChildrenRan.Of.ContainsKey(Id.Value));
+    }
+
+    [Theory]
+    [InlineData(Child.WritesOnce)]
+    [InlineData(Child.ActsOutside)]
+    public async Task A_write_harmless_to_repeat_sends_nothing_its_repeat_would_do_twice_nor_anything_it_doesnt_declare(Child child)
+    {
+        Id.Value = Guid.CreateVersion7();
+
+        var said = await Build().SendAsync(new SendsFromWrite(child), Ada, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, said.Value);
+        Assert.False(ChildrenRan.Of.ContainsKey(Id.Value));
+    }
+
+    [Theory]
+    [InlineData(Child.Writes)]
+    [InlineData(Child.ActsOutside)]
+    public async Task A_check_sends_nothing_with_effects_and_what_it_sent_never_runs(Child child)
+    {
+        var id = Guid.CreateVersion7();
+        var dispatcher = DispatcherTests.Services(new Store(), new Outcomes(), more: s => s.AddScoped<IAdmission, SendsAsItAdmits>())
+            .GetRequiredService<Dispatcher>();
+
+        var checkedOne = await dispatcher.SendAsync(new Checked(id, child), Ada, Ct);
+
+        Assert.True(checkedOne.IsSuccess);
+        Assert.Equal(LeveeErrors.Internal, SendsAsItAdmits.Answered[id]);
+        Assert.False(ChildrenRan.Of.ContainsKey(id));
+    }
+
+    [Fact]
+    public async Task A_check_that_sends_a_read_has_it_answered()
+    {
+        var id = Guid.CreateVersion7();
+        var dispatcher = DispatcherTests.Services(new Store(), new Outcomes(), more: s => s.AddScoped<IAdmission, SendsAsItAdmits>())
+            .GetRequiredService<Dispatcher>();
+
+        var checkedOne = await dispatcher.SendAsync(new Checked(id, Child.Reads), Ada, Ct);
+
+        Assert.True(checkedOne.IsSuccess);
+        Assert.Equal("ok", SendsAsItAdmits.Answered[id]);
+        Assert.Equal("reads", ChildrenRan.Of[id]);
+        Assert.Null(AmbientOperation.Current);
+    }
+
+    [Theory]
+    [InlineData(false, Child.Reads, "reads")]
+    [InlineData(true, Child.Reads, "reads")]
+    [InlineData(true, Child.Writes, "writes")]
+    public async Task What_an_operation_sends_within_what_it_declares_runs(bool writes, Child child, string ran)
+    {
+        Id.Value = Guid.CreateVersion7();
+        var dispatcher = Build();
+
+        var said = writes
+            ? await dispatcher.SendAsync(new SendsFromWrite(child), Ada, Ct)
+            : await dispatcher.SendAsync(new SendsFromRead(child), Ada, Ct);
+
+        Assert.Equal("ok", said.Value);
+        Assert.Equal(ran, ChildrenRan.Of[Id.Value]);
+    }
+
+    public enum Told
+    {
+        Started,
+        Stopped,
+        Measured,
+    }
+
+    [Theory]
+    [InlineData(Told.Started)]
+    [InlineData(Told.Stopped)]
+    [InlineData(Told.Measured)]
+    public async Task A_listener_that_throws_never_changes_how_a_call_ended_nor_skips_what_was_decided_on_it(Told told)
+    {
+        var store = new Store();
+        var dispatcher = DispatcherTests.Services(store, new Outcomes()).GetRequiredService<Dispatcher>();
+        using var root = new Activity("test").SetIdFormat(ActivityIdFormat.W3C).Start();
+        using var throwing = new Throwing(root.TraceId, told);
+        var principal = new Member("ada", "acme");
+        Error? lastRun = null;
+        Dispatcher.EndRunsOn(principal, (_, error) => lastRun = error);
+
+        var written = await dispatcher.SendAsync(new Remember("acme", "milk", "1234"), principal, Ct);
+        // A failure of a write not harmless to repeat: what's decided on it (a process's last run) comes before it's told.
+        var refused = await dispatcher.SendAsync(new Remember("globex", "milk", "1234"), principal, Ct);
+
+        Assert.True(written.IsSuccess, written.Error?.Code);
+        Assert.Equal(1, store.Commits);
+        Assert.Equal("access.tenant", refused.Error!.Code);
+        Assert.Equal("access.tenant", lastRun?.Code);
+        Assert.Same(root, Activity.Current);
+        Assert.True(throwing.Threw);
+    }
+
+    [Fact]
+    public async Task A_listener_told_a_call_sent_from_a_handler_started_or_stopped_never_sees_the_senders_operation()
+    {
+        using var root = new Activity("test").SetIdFormat(ActivityIdFormat.W3C).Start();
+        var seen = new ConcurrentQueue<string>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == LeveeTelemetry.ActivitySourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStarted = span => Saw(span, "started"),
+            ActivityStopped = span => Saw(span, "stopped"),
+        };
+        ActivitySource.AddActivityListener(listener);
+        void Saw(Activity span, string what)
+        {
+            if (span.TraceId == root.TraceId)
+            {
+                seen.Enqueue($"{what}:{AmbientOperation.Current?.Descriptor.Name ?? "none"}");
+            }
+        }
+
+        var said = await Build().SendAsync(new Ambient(Nested: true, Linger: false, Authorize: false), Ada, Ct);
+
+        Assert.Equal("probe.ambient:True/probe.ambient:True/True", said.Value);
+        Assert.Equal(["started:none", "started:none", "stopped:none", "stopped:none"], seen);
+    }
+
+    /// <summary>A listener of spans or of the meter that throws as it's told, for the test's own trace alone.</summary>
+    private sealed class Throwing : IDisposable
+    {
+        private readonly ActivityListener _spans;
+        private readonly MeterListener _metrics = new();
+        private int _threw;
+
+        public Throwing(ActivityTraceId trace, Told told)
+        {
+            void Throw()
+            {
+                Interlocked.Exchange(ref _threw, 1);
+                throw new InvalidOperationException("a listener, failing");
+            }
+            _spans = new ActivityListener
+            {
+                ShouldListenTo = source => source.Name == LeveeTelemetry.ActivitySourceName,
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStarted = span =>
+                {
+                    if (told == Told.Started && span.TraceId == trace)
+                    {
+                        Throw();
+                    }
+                },
+                ActivityStopped = span =>
+                {
+                    if (told == Told.Stopped && span.TraceId == trace)
+                    {
+                        Throw();
+                    }
+                },
+            };
+            ActivitySource.AddActivityListener(_spans);
+            _metrics.InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument.Meter.Name == LeveeTelemetry.MeterName)
+                {
+                    listener.EnableMeasurementEvents(instrument);
+                }
+            };
+            _metrics.SetMeasurementEventCallback<double>((_, _, _, _) =>
+            {
+                if (told == Told.Measured && Activity.Current?.TraceId == trace)
+                {
+                    Throw();
+                }
+            });
+            _metrics.Start();
+        }
+
+        public bool Threw => Volatile.Read(ref _threw) == 1;
+
+        public void Dispose()
+        {
+            _spans.Dispose();
+            _metrics.Dispose();
+        }
+    }
+}

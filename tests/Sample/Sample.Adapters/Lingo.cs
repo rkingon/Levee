@@ -13,8 +13,8 @@ namespace Sample.Adapters;
 [Provider("lingo", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class LingoApi(ProviderClient<LingoApi> lingo)
 {
-    /// <summary>A translation changes nothing at Lingo, so sending it again is safe.</summary>
-    [ProviderAction("translate", SafeToRepeat = true)]
+    /// <summary>A translation changes nothing at Lingo, so sending it again is safe by what it is.</summary>
+    [ProviderAction("translate", Repeats.Safely)]
     public Task<Result<LingoTranslation>> TranslateAsync(LingoTranslate request, CancellationToken ct) =>
         lingo.SendAsync(ProviderRequest.Post("v1/translations", request), reply => reply.Status switch
         {
@@ -27,18 +27,19 @@ internal sealed class LingoApi(ProviderClient<LingoApi> lingo)
         }, ct);
 }
 
-internal sealed record LingoTranslate([property: Personal] string Text, string TargetLang);
+internal sealed record LingoTranslate(string Text, string TargetLang);
 
-internal sealed record LingoTranslation([property: Personal] string TranslatedText, string DetectedSourceLang);
+internal sealed record LingoTranslation(string TranslatedText, string DetectedSourceLang);
 
-internal sealed record LingoRefusal(string Code, string Message);
+/// <summary>What the action reads of Lingo's refusal: its code. Lingo's text for people isn't the app's to repeat.</summary>
+internal sealed record LingoRefusal(string Code);
 
 /// <summary>Translations by Lingo, its answer mapped into the app's own note text.</summary>
 [Adapter("lingo")]
 internal sealed class LingoTranslations(LingoApi lingo) : ITranslations
 {
-    public async Task<Result<NoteText>> TranslateAsync(string text, Language language, CancellationToken ct) =>
-        (await lingo.TranslateAsync(new LingoTranslate(text, language.Code), ct))
+    public async Task<Result<NoteText>> TranslateAsync(NoteText text, Language language, CancellationToken ct) =>
+        (await lingo.TranslateAsync(new LingoTranslate(text.Value, language.Code), ct))
             .Bind(translation => NoteText.From(translation.TranslatedText) is { IsSuccess: true } translated
                 ? translated
                 // Lingo's record allows an empty text; a note's doesn't, so the answer broke what Lingo promises it translates.
@@ -49,7 +50,7 @@ internal sealed class LingoTranslations(LingoApi lingo) : ITranslations
 [Adapter("none")]
 internal sealed class NoTranslations : ITranslations
 {
-    public Task<Result<NoteText>> TranslateAsync(string text, Language language, CancellationToken ct) =>
+    public Task<Result<NoteText>> TranslateAsync(NoteText text, Language language, CancellationToken ct) =>
         Task.FromResult<Result<NoteText>>(Error.NotFound("translation.off", "Notes aren't translated here."));
 }
 

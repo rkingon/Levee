@@ -264,7 +264,7 @@ internal static partial class Check
             // One catalog that can't be read (edited by hand, built by another Levee) is named, not the end of every finding.
             try
             {
-                var built = CatalogCommand.Read(Path.GetDirectoryName(await CatalogCommand.BuildAsync(project, noBuild: true))!);
+                var built = CatalogCommand.Read(await CatalogCommand.BuildAsync(project, noBuild: true));
                 published.Add(new(project, catalog, CatalogDiff.Of(await File.ReadAllTextAsync(catalog), catalog, built)));
             }
             catch (CliException e)

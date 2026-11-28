@@ -11,14 +11,14 @@ namespace Levee.Cli;
 
 /// <summary>
 /// <c>dotnet levee catalog</c>: the operations a Host serves, read from its build's metadata. Nothing of the app runs: the
-/// attributes the generator reads, and those it writes, from every roled assembly beside the Host's.
+/// attributes the generator reads, and those it writes, from every roled assembly the Host references.
 /// </summary>
 internal static partial class CatalogCommand
 {
     public static async Task RunAsync(Args args, string workingDirectory, TextWriter output)
     {
-        var (directory, project) = await TargetAsync(args, workingDirectory);
-        var operations = Read(directory);
+        var (target, project) = await TargetAsync(args, workingDirectory);
+        var operations = Read(target);
         if (args.Flag("write"))
         {
             var path = CatalogFile.Beside(project ?? throw new CliException(
@@ -34,7 +34,7 @@ internal static partial class CatalogCommand
         }
         if (operations.Count == 0)
         {
-            await output.WriteLineAsync($"No operations in {directory}.");
+            await output.WriteLineAsync($"No operations in {target}.");
             return;
         }
         string[] header = ["NAME", "ACCESS", "EFFECTS", "IDEMPOTENCY", "SCOPE", "HANDLED", "SUMMARY"];
@@ -52,10 +52,11 @@ internal static partial class CatalogCommand
     }
 
     /// <summary>
-    /// The build directory to read, and the project it's the build of when the target names one: by default the app's one
-    /// Host, a .csproj, or a directory holding one project (its build's, not the sources').
+    /// What to read (see <see cref="Read(string, string?)"/>), and the project it's the build of when the target names one: by
+    /// default the app's one Host, a .csproj, or a directory holding one project, each read as its build's assembly; else an
+    /// assembly, or a build's directory.
     /// </summary>
-    private static async Task<(string Directory, string? Project)> TargetAsync(Args args, string workingDirectory)
+    private static async Task<(string Target, string? Project)> TargetAsync(Args args, string workingDirectory)
     {
         var target = args.Count > 0 ? Path.GetFullPath(args.Positional(0, "the host"), workingDirectory) : null;
         var project = target switch
@@ -67,11 +68,10 @@ internal static partial class CatalogCommand
                 throw new CliException($"{target} holds several projects. Fix: name the one to read: dotnet levee catalog {first}"),
             _ => null,
         };
-        var directory = project is not null ? Path.GetDirectoryName(await BuildAsync(project, args.Flag("no-build")))!
-            : Directory.Exists(target) ? target
-            : File.Exists(target) ? Path.GetDirectoryName(target)!
+        var read = project is not null ? await BuildAsync(project, args.Flag("no-build"))
+            : Directory.Exists(target) || File.Exists(target) ? target!
             : throw new CliException($"{target} isn't a project, an assembly or a directory.");
-        return (directory, project);
+        return (read, project);
     }
 
     /// <param name="Scope">Whose rows it sees: <c>input</c>, <c>caller</c>, <c>unscoped</c> (none) or <c>platform</c> (every tenant's).</param>
@@ -85,27 +85,84 @@ internal static partial class CatalogCommand
         bool Handled, string Summary, string Type, TypeRef Result, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals,
         IReadOnlyDictionary<string, TypeShape> Types);
 
+    /// <summary>
+    /// The operations <paramref name="target"/> serves: every roled assembly it references, transitively, which is what its
+    /// composition saw and catalogs. An assembly (a project's build) is that assembly's references; a directory is every
+    /// assembly in it, each with its own. A reference is found beside the target, else where a deps.json there says restore put
+    /// it (a library's output holds its project references but not its packages, and a package may be the app's own Contracts).
+    /// An assembly beside it that nothing references isn't the target's, however its role.
+    /// </summary>
     /// <param name="packages">Where restore puts packages; by default NuGet's global folder.</param>
-    internal static IReadOnlyList<OperationView> Read(string directory, string? packages = null)
+    internal static IReadOnlyList<OperationView> Read(string target, string? packages = null)
     {
-        // A library's output (a Composition project's) holds its project references but not its packages or frameworks, and a
-        // package may be a roled assembly of the app's own (its Contracts, shipped to its clients): its operations are the
-        // Host's as much as one beside it. What's beside wins over restore's copy of the same assembly.
-        var beside = Directory.GetFiles(directory, "*.dll");
-        var names = beside.Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        string[] assemblies = [.. beside, .. Directory.GetFiles(directory, "*.deps.json")
-            .SelectMany(deps => Restored(deps, packages ?? PackagesFolder()))
-            .Where(path => names.Add(Path.GetFileName(path)))];
-        using var context = new MetadataLoadContext(new PathAssemblyResolver([.. Frameworks(), .. assemblies]));
+        var assembly = File.Exists(target);
+        var directory = assembly ? Path.GetDirectoryName(Path.GetFullPath(target))! : target;
+        string[] roots = assembly ? [Path.GetFullPath(target)] : Directory.GetFiles(directory, "*.dll");
+        var deps = assembly
+            ? Path.ChangeExtension(roots[0], ".deps.json") is var own && File.Exists(own) ? [own] : []
+            : Directory.GetFiles(directory, "*.deps.json");
+        var restored = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in deps.SelectMany(d => Restored(d, packages ?? PackagesFolder())))
+        {
+            restored.TryAdd(Path.GetFileNameWithoutExtension(path), path);
+        }
+        var graph = Referenced(roots, directory, restored);
+        using var context = new MetadataLoadContext(new PathAssemblyResolver([.. Frameworks(), .. graph]));
         try
         {
-            return Read(context, [.. assemblies.Where(Roled)]);
+            return Read(context, [.. graph.Where(Roled)]);
         }
         catch (FileNotFoundException e)
         {
             var missing = Quoted().Match(e.Message) is { Success: true } m ? new AssemblyName(m.Groups[1].Value).Name : e.FileName ?? "an assembly";
-            throw new CliException($"Can't read the operations in {directory}: they reference {missing}, which isn't beside them or where a deps.json there says restore put it. "
+            throw new CliException($"Can't read the operations in {target}: they reference {missing}, which isn't beside them or where a deps.json there says restore put it. "
                 + "Fix: point at the project or its directory (dotnet levee catalog src/App.Composition), which is built and read with everything it references.");
+        }
+    }
+
+    /// <summary>
+    /// The roots and every assembly they reference, transitively, that's beside them or restored: by the references in their
+    /// metadata, so nothing is loaded. What's beside wins over restore's copy; what's neither (a framework's) the resolver finds.
+    /// </summary>
+    private static List<string> Referenced(IEnumerable<string> roots, string directory, Dictionary<string, string> restored)
+    {
+        var found = new List<string>();
+        var named = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pending = new Queue<string>(roots.Where(r => named.Add(Path.GetFileNameWithoutExtension(r))));
+        while (pending.TryDequeue(out var path))
+        {
+            found.Add(path);
+            foreach (var reference in References(path).Where(named.Add))
+            {
+                if (Path.Combine(directory, reference + ".dll") is var beside && File.Exists(beside))
+                {
+                    pending.Enqueue(beside);
+                }
+                else if (restored.TryGetValue(reference, out var package))
+                {
+                    pending.Enqueue(package);
+                }
+            }
+        }
+        return found;
+    }
+
+    private static IEnumerable<string> References(string path)
+    {
+        try
+        {
+            using var file = File.OpenRead(path);
+            using var image = new PEReader(file);
+            if (!image.HasMetadata)
+            {
+                return [];
+            }
+            var metadata = image.GetMetadataReader();
+            return [.. metadata.AssemblyReferences.Select(r => metadata.GetString(metadata.GetAssemblyReference(r).Name))];
+        }
+        catch (BadImageFormatException)
+        {
+            return [];
         }
     }
 

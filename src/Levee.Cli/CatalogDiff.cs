@@ -4,17 +4,14 @@ namespace Levee.Cli;
 
 /// <summary>One difference between the published catalog and the build's.</summary>
 /// <param name="Operation">The operation it's in; null for what every operation shares (the refusals) or the file itself.</param>
-/// <param name="Breaking">It strands a client built on the published catalog, or a job queued under it.</param>
+/// <param name="Breaking">Some reader can't read what some writer wrote: a client built on the published catalog, a job queued under it, or an answer the platform kept.</param>
 /// <param name="Message">What changed; when it's breaking, whom that strands, then <c>Fix:</c> and the shape that keeps them.</param>
 internal sealed record CatalogChange(string? Operation, bool Breaking, string Message);
 
 /// <summary>
-/// The published catalog against the build's, judged by what the wire does to a caller built on the published one and to
-/// a job queued under it: a client sends every member it knows, and the platform refuses one it doesn't; a client skips an
-/// answer's member it doesn't know, but refuses one missing that it requires, null where it was promised a value, and a
-/// value it can't name, and so does the platform reading back an answer it kept (a key's replay, a process's recorded
-/// step); a job keeps its input as the wire wrote it and runs its operation by name; and a client retries, and a job
-/// repeats, by what the operation declared of its effects.
+/// The published catalog against the build's. An operation's name, access, scope and effects are what a caller and a job
+/// call it by; its input and result are what's written on one side of the deploy and read on the other, judged by
+/// <see cref="Exchange"/>.
 /// </summary>
 internal static class CatalogDiff
 {
@@ -105,9 +102,8 @@ internal static class CatalogDiff
         {
             Change(false, $"declares {code}: a client reads a code it doesn't know by its kind.");
         }
-        var shapes = new Shapes(was, now, changes);
-        shapes.Compare(new NamedRef(was.Type, false), new NamedRef(now.Type, false), input: true, "input");
-        shapes.Compare(was.Result, now.Result, input: false, "result");
+        new Shapes(was, now, Exchange.OfInput(was), changes).Compare(new NamedRef(was.Type, false), new NamedRef(now.Type, false), "input");
+        new Shapes(was, now, Exchange.OfResult(was), changes).Compare(was.Result, now.Result, "result");
     }
 
     private static string Declared(View operation) =>
@@ -146,65 +142,116 @@ internal static class CatalogDiff
     }
 
     /// <summary>
-    /// Two contracts' types, side by side, from where an operation reads them (<c>input</c>: sent by a caller, kept by a
-    /// job) or writes them (<c>result</c>: read by a caller, and by the platform from what it kept). The same change strands
-    /// one and not the other: a new enum value is taken from a caller, and can't be read in an answer by one that doesn't know
-    /// it; a default changed is what a caller that leaves the member out is sent as, and never read in an answer, which writes
-    /// every member.
+    /// One way a contract crosses the deploy: something written on one side, built on one catalog, read on the other. Every
+    /// classification of a change to an input or a result is whether each of its exchanges still reads what it's written.
     /// </summary>
-    private sealed class Shapes(View was, View now, List<CatalogChange> changes)
+    /// <param name="Who">Who's stranded when it doesn't.</param>
+    /// <param name="WrittenBefore">The writer is built on the published catalog and the reader on the build's; else the reverse.</param>
+    /// <param name="Tolerant">The reader skips a member it doesn't know (<c>LeveeJson.Answers</c>); else it refuses one.</param>
+    /// <param name="LeavesOut">The writer may leave out a member with a default, as a caller may; a serializer writes every one.</param>
+    private sealed record Exchange(string Who, bool WrittenBefore, bool Tolerant, bool LeavesOut)
     {
-        private readonly HashSet<(string Was, string Now, bool Input)> _compared = [];
+        /// <summary>
+        /// What's sent: by a caller built on the published catalog, which may leave out what has a default; and kept by a job
+        /// queued under it, every member as the wire wrote it. The platform reads both strictly. A subscription isn't queued;
+        /// an internal operation has no caller outside the build.
+        /// </summary>
+        public static Exchange[] OfInput(View was) => Of(
+            was.Internal ? null : new Exchange($"a caller built on {CatalogFile.Name}", WrittenBefore: true, Tolerant: false, LeavesOut: true),
+            was.Streams ? null : new Exchange($"a job queued under {CatalogFile.Name}", WrittenBefore: true, Tolerant: false, LeavesOut: false));
 
-        private void Change(bool breaking, string message) => changes.Add(new(now.Name, breaking, message));
+        /// <summary>
+        /// What's answered: read by a client built on the published catalog, from the build's platform; and an answer the
+        /// published platform kept (a key's replay, a process's recorded step), read by the build's. Both read tolerantly, and
+        /// an answer writes every member. A stream's item isn't kept; an internal operation answers no client.
+        /// </summary>
+        public static Exchange[] OfResult(View was) => Of(
+            was.Internal ? null : new Exchange($"a client built on {CatalogFile.Name}", WrittenBefore: false, Tolerant: true, LeavesOut: false),
+            was.Streams ? null : new Exchange("an answer the platform kept before (a key's replay, a process's recorded step)", WrittenBefore: true, Tolerant: true, LeavesOut: false));
 
-        public void Compare(TypeRef a, TypeRef b, bool input, string path)
+        private static Exchange[] Of(params Exchange?[] exchanges) => [.. exchanges.OfType<Exchange>()];
+
+        /// <summary>The writer's side of a pair, the published side first.</summary>
+        public T Writer<T>(T published, T built) => WrittenBefore ? published : built;
+
+        public T Reader<T>(T published, T built) => WrittenBefore ? built : published;
+
+        /// <summary>The verb for what the writer does with what it wrote.</summary>
+        public string Carries => WrittenBefore ? "carries" : "is answered";
+    }
+
+    /// <summary>
+    /// An operation's types on both sides, walked together from one place in its contract, each difference judged against
+    /// every exchange that carries that place. A type both input and result carry is walked from each.
+    /// </summary>
+    private sealed class Shapes(View was, View now, IReadOnlyList<Exchange> exchanges, List<CatalogChange> changes)
+    {
+        private readonly HashSet<(string Was, string Now)> _compared = [];
+
+        /// <param name="what">The difference, as a clause.</param>
+        /// <param name="strands">Why an exchange can't read across it, or null when it can.</param>
+        /// <param name="fix">The shape that keeps what it strands.</param>
+        private void Judge(string what, Func<Exchange, string?> strands, string fix)
+        {
+            var why = exchanges.Select(strands).OfType<string>().ToList();
+            changes.Add(new(now.Name, why.Count > 0, why.Count == 0 ? $"{what}." : $"{what}: {string.Join("; ", why)}. Fix: {fix}"));
+        }
+
+        public void Compare(TypeRef a, TypeRef b, string path)
         {
             if (a.Nullable != b.Nullable)
             {
-                Nullability(a.Nullable, input, path);
+                Judge(b.Nullable ? $"{path} now takes null" : $"{path} no longer takes null",
+                    e => e.Writer(a.Nullable, b.Nullable) && !e.Reader(a.Nullable, b.Nullable)
+                        ? e.WrittenBefore ? $"{e.Who} may hold null there, which is refused now" : $"{e.Who} refuses the null it may be answered now"
+                        : null,
+                    b.Nullable
+                        ? "keep answering a value; what isn't there is a value of the contract's own (an empty list, a case of a choice)."
+                        : "keep it nullable while anything written with null may still be read.");
             }
             switch (Resolve(a, was), Resolve(b, now))
             {
                 case (ValueShape x, ValueShape y):
-                    Value(x, y, input, path);
+                    Value(x, y, path);
                     break;
                 case (ValueShape x, ScalarRef y):
-                    Value(x, new ValueShape(y with { Nullable = false }, null, null), input, path);
+                    Value(x, new ValueShape(y with { Nullable = false }, null, null), path);
                     break;
                 case (ScalarRef x, ValueShape y):
-                    Value(new ValueShape(x with { Nullable = false }, null, null), y, input, path);
+                    Value(new ValueShape(x with { Nullable = false }, null, null), y, path);
                     break;
                 case (ScalarRef x, ScalarRef y) when x.Name == y.Name:
                     break;
                 case (ListRef x, ListRef y):
-                    Compare(x.Item, y.Item, input, path + "[]");
+                    Compare(x.Item, y.Item, path + "[]");
                     break;
                 case (MapRef x, MapRef y):
-                    Compare(x.Key, y.Key, input, path + "{key}");
-                    Compare(x.Value, y.Value, input, path + "{}");
+                    Compare(x.Key, y.Key, path + "{key}");
+                    Compare(x.Value, y.Value, path + "{}");
                     break;
                 case (RecordShape x, RecordShape y):
-                    if (First(a, b, input))
+                    if (First(a, b))
                     {
-                        Members(x, y, input, path);
+                        Members(x, y, path);
                     }
                     break;
                 case (EnumShape x, EnumShape y):
-                    if (First(a, b, input))
+                    if (First(a, b))
                     {
-                        Values(x, y, input, path);
+                        // Read whatever its case, as a member's name is.
+                        Named(x.Values, y.Values, v => v, StringComparer.OrdinalIgnoreCase, path, "", "");
                     }
                     break;
                 case (ChoiceShape x, ChoiceShape y):
-                    if (First(a, b, input))
+                    if (First(a, b))
                     {
-                        Cases(x, y, input, path);
+                        Cases(x, y, path);
                     }
                     break;
                 default:
-                    Change(true, $"{path} is {b with { Nullable = false }}, was {a with { Nullable = false }}, and a client built on {CatalogFile.Name} "
-                        + $"{(input ? "sends" : "reads")} the old one. Fix: keep it; a new type is a member of its own, beside it.");
+                    Judge($"{path} is {b with { Nullable = false }}, was {a with { Nullable = false }}",
+                        e => $"{e.Who} {(e.WrittenBefore ? "carries" : "reads")} the old one",
+                        "keep it; a new type is a member of its own, beside it.");
                     break;
             }
         }
@@ -212,26 +259,10 @@ internal static class CatalogDiff
         /// <summary>A named type is what its operation's types describe; anything else is itself.</summary>
         private static object Resolve(TypeRef type, View operation) => type is NamedRef named ? operation.Types[named.Name] : type;
 
-        /// <summary>Each pair of named types compared once from each side, so a record that holds itself ends.</summary>
-        private bool First(TypeRef a, TypeRef b, bool input) => _compared.Add((((NamedRef)a).Name, ((NamedRef)b).Name, input));
+        /// <summary>Each pair of named types compared once from this place, so a record that holds itself ends.</summary>
+        private bool First(TypeRef a, TypeRef b) => _compared.Add((((NamedRef)a).Name, ((NamedRef)b).Name));
 
-        private void Nullability(bool wasNullable, bool input, string path)
-        {
-            if (input)
-            {
-                Change(wasNullable, wasNullable
-                    ? $"{path} no longer takes null, so a caller that sends null, or a job queued with it, is refused. Fix: keep it nullable."
-                    : $"{path} now takes null.");
-            }
-            else
-            {
-                Change(!wasNullable, wasNullable
-                    ? $"{path} is never null now."
-                    : $"{path} may now be null, which a client built on {CatalogFile.Name} refuses. Fix: keep answering a value; what isn't there is a value of the contract's own (an empty list, a case of a choice).");
-            }
-        }
-
-        private void Members(RecordShape x, RecordShape y, bool input, string path)
+        private void Members(RecordShape x, RecordShape y, string path)
         {
             // The wire reads a name whatever its case.
             var after = y.Members.GroupBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
@@ -240,100 +271,80 @@ internal static class CatalogDiff
             {
                 if (!after.TryGetValue(member.Name, out var current))
                 {
-                    var gone = $"{path}.{member.Name}";
-                    if (input)
-                    {
-                        Change(true, $"{gone} is gone, and the wire refuses a member it doesn't know: a caller sends every member it knows, and a job keeps every member "
-                            + "it was queued with, so each is refused. Fix: keep it, unused if need be, until nothing sends it.");
-                    }
-                    else
-                    {
-                        Change(member.Required, member.Required
-                            ? $"{gone} is gone, and a client built on {CatalogFile.Name} requires it, so it can't read the answer. Fix: keep answering it."
-                            : $"{gone} is gone: a client fills in its default.");
-                    }
+                    OnOneSide(member, inPublished: true, $"{path}.{member.Name}");
                     continue;
                 }
                 var at = $"{path}.{current.Name}";
-                if (member.Required != current.Required)
+                if (member.Default != current.Default)
                 {
-                    if (input)
-                    {
-                        Change(current.Required, current.Required
-                            ? $"{at} is now required, so a caller that leaves it out, as its default allowed, is refused. Fix: keep its default."
-                            : $"{at} now has a default.");
-                    }
-                    else
-                    {
-                        Change(false, $"{at} {(current.Required ? "no longer has" : "now has")} a default: an answer writes every member, so a client reads it either way.");
-                    }
+                    Default(member.Default, current.Default, at);
                 }
-                else if (member.Default != current.Default)
-                {
-                    Change(input, input
-                        ? $"{at} defaults to {current.Default}, was {member.Default}, so a caller that leaves it out, as before, is sent as something else. "
-                            + $"Fix: keep defaulting to {member.Default}; another default is a member of its own."
-                        : $"{at} defaults to {current.Default}, was {member.Default}: an answer writes every member, so its default is never read.");
-                }
-                Compare(member.Type, current.Type, input, at);
+                Compare(member.Type, current.Type, at);
             }
             foreach (var added in y.Members.Where(m => !before.Contains(m.Name)))
             {
-                var at = $"{path}.{added.Name}";
-                if (input)
-                {
-                    Change(added.Required, added.Required
-                        ? $"{at} is new and required, so a caller that doesn't send it, and a job queued without it, is refused. "
-                            + "Fix: give it a default (a positional parameter with = ...), so what was sent before still reads."
-                        : $"{at} is new, with a default.");
-                }
-                else
-                {
-                    Change(added.Required, added.Required
-                        ? $"{at} is new and required, so an answer the platform kept before it (a key's replay, a process's recorded step) is read back "
-                            + "without it, and refused. Fix: give it a default (a positional parameter with = ...), so what was kept before still reads."
-                        : $"{at} is new, with a default: a client skips an answer's member it doesn't know, and an answer kept before it reads it as its default.");
-                }
+                OnOneSide(added, inPublished: false, $"{path}.{added.Name}");
             }
         }
 
-        private void Values(EnumShape x, EnumShape y, bool input, string path)
+        /// <summary>
+        /// A member one side has: a writer that has it writes it, which a strict reader without it refuses; a reader that has
+        /// it and a writer that doesn't reads its default, which a member without one hasn't.
+        /// </summary>
+        private void OnOneSide(MemberShape member, bool inPublished, string at)
         {
-            foreach (var value in x.Values.Except(y.Values, StringComparer.Ordinal))
-            {
-                Change(input, input
-                    ? $"{path} no longer takes {value}, so a caller that sends it, or a job queued with it, is refused. Fix: keep {value}."
-                    : $"{path} is never {value} now.");
-            }
-            foreach (var value in y.Values.Except(x.Values, StringComparer.Ordinal))
-            {
-                Change(!input, input
-                    ? $"{path} takes {value}."
-                    : $"{path} may now be {value}, which a client built on {CatalogFile.Name} can't read. "
-                        + "Fix: every client first takes a contract that has it; then record it.");
-            }
+            Judge(inPublished ? $"{at} is gone" : member.Required ? $"{at} is new and required" : $"{at} is new, with a default",
+                e => e.WrittenBefore == inPublished
+                    ? e.Tolerant ? null : $"{e.Who} {e.Carries} it, and a member the platform doesn't know is refused"
+                    : member.Required ? (e.WrittenBefore ? $"{e.Who} is without it, and it's required" : $"{e.Who} requires it, and it isn't answered") : null,
+                inPublished
+                    ? "keep it, unused if need be, until nothing written or read with it is left."
+                    : "give it a default (a positional parameter with = ...), so what was written without it still reads.");
         }
 
-        private void Cases(ChoiceShape x, ChoiceShape y, bool input, string path)
+        /// <summary>
+        /// A default is read only when a writer leaves its member out, as a caller may where it had one: then the reader needs a
+        /// default, and the same one, or the same request means something else.
+        /// </summary>
+        private void Default(WireValue? before, WireValue? after, string at)
+        {
+            Judge(after is null ? $"{at} no longer has a default" : before is null ? $"{at} now has a default, {after}" : $"{at} defaults to {after}, was {before}",
+                e => !e.LeavesOut || e.Writer(before, after) is not { } left
+                    ? null
+                    : e.Reader(before, after) is { } read
+                        ? $"{e.Who} that leaves it out is read as {read}, where it meant {left}"
+                        : $"{e.Who} may leave it out, as its default allowed, and that's refused now",
+                before is null ? "keep it as it was." : $"keep defaulting to {before}; another default is a member of its own.");
+        }
+
+        private void Cases(ChoiceShape x, ChoiceShape y, string path)
         {
             var after = y.Cases.ToDictionary(c => c.Discriminator);
-            foreach (var choice in x.Cases)
+            foreach (var choice in x.Cases.Where(c => after.ContainsKey(c.Discriminator)))
             {
-                if (after.TryGetValue(choice.Discriminator, out var current))
-                {
-                    Compare(choice.Type, current.Type, input, $"{path}({choice.Discriminator})");
-                    continue;
-                }
-                Change(input, input
-                    ? $"{path} no longer takes its {choice.Discriminator} case, so a caller that sends it, or a job queued with it, is refused. Fix: keep the case."
-                    : $"{path} is never its {choice.Discriminator} case now.");
+                Compare(choice.Type, after[choice.Discriminator].Type, $"{path}({choice.Discriminator})");
             }
-            foreach (var added in y.Cases.Where(c => !x.Cases.Any(o => o.Discriminator == c.Discriminator)))
+            Named(x.Cases.Select(c => c.Discriminator), y.Cases.Select(c => c.Discriminator), d => d.ToString(), EqualityComparer<Discriminator>.Default, path, "its ", " case");
+        }
+
+        /// <summary>
+        /// The names a value may be written by, an enum's values or a choice's cases: a reader, tolerant or not, can't read one it
+        /// has no name for, so a name only a writer has strands its reader.
+        /// </summary>
+        private void Named<T>(IEnumerable<T> before, IEnumerable<T> after, Func<T, string> text, IEqualityComparer<T> same, string path, string prefix, string suffix)
+        {
+            var was = before.ToList();
+            var now = after.ToList();
+            foreach (var (name, inPublished) in was.Except(now, same).Select(n => (n, true)).Concat(now.Except(was, same).Select(n => (n, false))))
             {
-                Change(!input, input
-                    ? $"{path} takes a {added.Discriminator} case."
-                    : $"{path} may now be its {added.Discriminator} case, which a client built on {CatalogFile.Name} can't read. "
-                        + "Fix: every client first takes a contract that has it; then record it.");
+                var written = $"{prefix}{text(name)}{suffix}";
+                Judge(inPublished ? $"{path} no longer has {written}" : $"{path} has {written} now",
+                    e => e.WrittenBefore != inPublished
+                        ? null
+                        : e.WrittenBefore ? $"{e.Who} may hold {written}, which is refused now" : $"{e.Who} can't read {written}, which it may be answered now",
+                    inPublished
+                        ? $"keep {written} while anything written with it may still be read."
+                        : "every client first takes a contract that has it; then record it.");
             }
         }
 
@@ -341,13 +352,14 @@ internal static class CatalogDiff
         /// A value object is the scalar its converter writes, and what it promises of it: a type's name isn't on the wire, but
         /// a format or a pattern is the converter's to hold, which the diff can't see either way.
         /// </summary>
-        private void Value(ValueShape x, ValueShape y, bool input, string path)
+        private void Value(ValueShape x, ValueShape y, string path)
         {
-            Compare(x.Wire, y.Wire, input, path);
+            Compare(x.Wire, y.Wire, path);
             foreach (var (what, before, after) in new[] { ("format", x.Format, y.Format), ("pattern", x.Pattern, y.Pattern) }.Where(p => p.Item2 != p.Item3))
             {
-                Change(true, $"{path}'s {what} is {Quoted(after)}, was {Quoted(before)}, and its converter holds it to it, so a value "
-                    + $"{(input ? "a caller sends" : "a client reads")} may be refused. Fix: keep the {what}; a value held to another is a type of its own.");
+                Judge($"{path}'s {what} is {Quoted(after)}, was {Quoted(before)}",
+                    e => $"{e.Who} {e.Carries} values its converter may refuse",
+                    $"keep the {what}; a value held to another is a type of its own.");
             }
         }
 

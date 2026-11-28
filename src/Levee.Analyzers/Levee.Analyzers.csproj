@@ -12,5 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Shared/ContractLanguage.cs" Link="ContractLanguage.cs" />
+    <Compile Include="../Shared/VendorBodies.cs" Link="VendorBodies.cs" />
   </ItemGroup>
 </Project>

@@ -3,9 +3,9 @@ using View = Levee.Cli.CatalogCommand.OperationView;
 namespace Levee.Cli.Tests;
 
 /// <summary>
-/// Each change the contract diff tells apart, published against built: one that strands a caller built on the published
-/// catalog (or a job queued under it), and one that doesn't, from each side of the wire. <see cref="WireTests"/> proves the
-/// wire does what each rests on.
+/// Each change the contract diff tells apart, published against built and built against published: whether some reader (a
+/// platform taking a caller's input or a job's, a client reading an answer, the platform reading one it kept) can't read
+/// what some writer wrote. <see cref="WireTests"/> proves the wire does what each rests on.
 /// </summary>
 public sealed class CatalogDiffTests
 {
@@ -55,6 +55,7 @@ public sealed class CatalogDiffTests
         ["an input member, now taking null"] =o => o with { Types = With("App.Place", Place(m => Replace(m, "tenant", M("tenant", "string?")))) },
         ["an input member, of another type"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "size", M("size", "long")))) },
         ["an input member, renamed only in case"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "tenant", M("Tenant", "string")))) },
+        ["an input enum value, renamed only in case"] = o => o with { Types = With("App.Tier", new EnumShape(["free", "Pro"])) },
         ["an input member's own member, gone"] = o => o with { Types = With("App.Line", R()) },
         ["an input enum, without a value"] = o => o with { Types = With("App.Tier", new EnumShape(["free"])) },
         ["an input enum, with a value"] = o => o with { Types = With("App.Tier", new EnumShape(["free", "pro", "team"])) },
@@ -88,65 +89,105 @@ public sealed class CatalogDiffTests
         ["an error, newly declared"] = o => o with { Errors = ["orders.closed", "orders.empty"] },
     };
 
-    public static TheoryData<string, bool, string> Cases() => new()
+    /// <summary>
+    /// Each case built against <see cref="Op"/> published, and the reverse, <see cref="Op"/> built against the case published:
+    /// whether each is breaking, and how the first begins.
+    /// </summary>
+    public static TheoryData<string, bool, bool, string> Cases() => new()
     {
-        { "an input member, new and required", true, "input.priority is new and required" },
-        { "an input member, new with a default", false, "input.priority is new, with a default" },
-        { "an input member, gone", true, "input.note is gone, and the wire refuses a member it doesn't know" },
-        { "an input member, now required", true, "input.note is now required" },
-        { "an input member, now with a default", false, "input.size now has a default" },
-        { "an input member, no longer taking null", true, "input.note no longer takes null" },
-        { "an input member, now taking null", false, "input.tenant now takes null" },
-        { "an input member, of another type", true, "input.size is long, was int" },
-        { "an input member's own member, gone", true, "input.lines[].sku is gone" },
-        { "an input enum, without a value", true, "input.tier no longer takes pro" },
-        { "an input enum, with a value", false, "input.tier takes team" },
-        { "an input choice, without a case", true, "input.pay no longer takes its card case" },
-        { "a value object, held to another pattern", true, "input.zip's pattern is '^[0-9]{9}$', was '^[0-9]{5}$'" },
-        { "an input member, with another default", true, "input.note defaults to \"none\", was null, so a caller that leaves it out, as before, is sent as something else" },
-        { "a result member, new without a default", true, "result.eta is new and required, so an answer the platform kept before it (a key's replay, a process's recorded step) is read back without it" },
-        { "a result member, new with a default", false, "result.eta is new, with a default: a client skips an answer's member it doesn't know, and an answer kept before it reads it as its default." },
-        { "a result member, with another default", false, "result.total defaults to 5, was 0: an answer writes every member, so its default is never read." },
-        { "a result member without a default, gone", true, "result.id is gone, and a client built on catalog.json requires it" },
-        { "a result member with a default, gone", false, "result.total is gone: a client fills in its default" },
-        { "a result member, now maybe null", true, "result.id may now be null" },
-        { "a result member, never null now", false, "result.note is never null now" },
-        { "a result member, without its default now", false, "result.total no longer has a default: an answer writes every member" },
-        { "the result, now maybe null", true, "result may now be null" },
-        { "a result enum, with a value", true, "result.level may now be team" },
-        { "a result enum, without a value", false, "result.level is never pro now" },
-        { "a result choice, with a case", true, "result.card may now be its 2 case" },
-        { "a result choice, without a case", false, "result.card is never its card case now" },
-        { "an input choice, with a case", false, "input.pay takes a cash case" },
-        { "its access", true, "access is 'admin', was 'member'" },
-        { "its scope", true, "scoped by caller, was input" },
-        { "its streaming", true, "now a subscription, and was answered once" },
-        { "internal", true, "now internal, so no client can call it" },
-        { "now writing the world outside", true, "declares write|external (conflicts), was write (conflicts): a repeat is less safe" },
-        { "no longer safe to repeat", true, "declares write (none), was write (conflicts): a repeat is less safe" },
-        { "safer to repeat", false, "declares write (idempotent), was write (conflicts): a repeat is at least as safe" },
-        { "its summary", false, "its summary changed." },
-        { "an error, no longer declared", true, "no longer declares orders.closed" },
-        { "an error, newly declared", false, "declares orders.empty" },
+        { "an input member, new and required", true, true, "input.priority is new and required: a caller built on catalog.json is without it, and it's required; a job queued under catalog.json is without it" },
+        { "an input member, new with a default", false, true, "input.priority is new, with a default." },
+        { "an input member, gone", true, false, "input.note is gone: a caller built on catalog.json carries it, and a member the platform doesn't know is refused; a job queued under catalog.json carries it" },
+        { "an input member, now required", true, false, "input.note no longer has a default: a caller built on catalog.json may leave it out, as its default allowed, and that's refused now." },
+        { "an input member, now with a default", false, true, "input.size now has a default, 1." },
+        { "an input member, no longer taking null", true, false, "input.note no longer takes null: a caller built on catalog.json may hold null there, which is refused now; a job queued under catalog.json may hold null there" },
+        { "an input member, now taking null", false, true, "input.tenant now takes null." },
+        { "an input member, with another default", true, true, "input.note defaults to \"none\", was null: a caller built on catalog.json that leaves it out is read as \"none\", where it meant null." },
+        { "an input member, of another type", true, true, "input.size is long, was int: a caller built on catalog.json carries the old one" },
+        { "an input member's own member, gone", true, true, "input.lines[].sku is gone:" },
+        { "an input enum, without a value", true, false, "input.tier no longer has pro: a caller built on catalog.json may hold pro, which is refused now" },
+        { "an input enum, with a value", false, true, "input.tier has team now." },
+        { "an input choice, without a case", true, false, "input.pay no longer has its card case: a caller built on catalog.json may hold its card case, which is refused now" },
+        { "an input choice, with a case", false, true, "input.pay has its cash case now." },
+        { "a value object, held to another pattern", true, true, "input.zip's pattern is '^[0-9]{9}$', was '^[0-9]{5}$': a caller built on catalog.json carries values its converter may refuse" },
+        { "a result member, new without a default", true, true, "result.eta is new and required: an answer the platform kept before (a key's replay, a process's recorded step) is without it, and it's required." },
+        { "a result member, new with a default", false, false, "result.eta is new, with a default." },
+        { "a result member without a default, gone", true, true, "result.id is gone: a client built on catalog.json requires it, and it isn't answered." },
+        { "a result member with a default, gone", false, false, "result.total is gone." },
+        { "a result member, with another default", false, false, "result.total defaults to 5, was 0." },
+        { "a result member, without its default now", false, false, "result.total no longer has a default." },
+        { "a result member, now maybe null", true, true, "result.id now takes null: a client built on catalog.json refuses the null it may be answered now." },
+        { "a result member, never null now", true, true, "result.note no longer takes null: an answer the platform kept before (a key's replay, a process's recorded step) may hold null there, which is refused now." },
+        { "the result, now maybe null", true, true, "result now takes null: a client built on catalog.json refuses the null it may be answered now." },
+        { "a result enum, with a value", true, true, "result.level has team now: a client built on catalog.json can't read team, which it may be answered now." },
+        { "a result enum, without a value", true, true, "result.level no longer has pro: an answer the platform kept before (a key's replay, a process's recorded step) may hold pro, which is refused now." },
+        { "a result choice, with a case", true, true, "result.card has its 2 case now: a client built on catalog.json can't read its 2 case" },
+        { "a result choice, without a case", true, true, "result.card no longer has its card case: an answer the platform kept before" },
+        { "its access", true, true, "access is 'admin', was 'member'" },
+        { "its scope", true, true, "scoped by caller, was input" },
+        { "its streaming", true, true, "now a subscription, and was answered once" },
+        { "internal", true, false, "now internal, so no client can call it" },
+        { "now writing the world outside", true, false, "declares write|external (conflicts), was write (conflicts): a repeat is less safe" },
+        { "no longer safe to repeat", true, false, "declares write (none), was write (conflicts): a repeat is less safe" },
+        { "safer to repeat", false, true, "declares write (idempotent), was write (conflicts): a repeat is at least as safe" },
+        { "its summary", false, false, "its summary changed." },
+        { "an error, no longer declared", true, false, "no longer declares orders.closed" },
+        { "an error, newly declared", false, true, "declares orders.empty" },
     };
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void A_change_strands_a_caller_or_doesnt_as_the_wire_says(string change, bool breaking, string message)
+    public void A_change_strands_a_reader_of_what_a_writer_wrote_or_doesnt_each_way(string change, bool forward, bool backward, string message)
     {
         var found = Assert.Single(CatalogDiff.Between([Op()], [Built[change](Op())]));
+        var reversed = Assert.Single(CatalogDiff.Between([Built[change](Op())], [Op()]));
 
-        Assert.Equal(("orders.place", breaking), (found.Operation, found.Breaking));
+        Assert.Equal(("orders.place", forward, "orders.place", backward), (found.Operation, found.Breaking, reversed.Operation, reversed.Breaking));
         Assert.StartsWith(message, found.Message, StringComparison.Ordinal);
-        Assert.Equal(breaking, found.Message.Contains("Fix: ", StringComparison.Ordinal));
+        Assert.Equal(forward, found.Message.Contains("Fix: ", StringComparison.Ordinal));
+        Assert.Equal(backward, reversed.Message.Contains("Fix: ", StringComparison.Ordinal));
     }
 
     [Theory]
     [InlineData("an input member, renamed only in case")]
+    [InlineData("an input enum value, renamed only in case")]
     [InlineData("a value object, as the scalar it writes")]
     [InlineData("a record that holds itself, unchanged")]
-    public void What_the_wire_reads_the_same_is_no_change(string change) =>
+    public void What_the_wire_reads_the_same_is_no_change(string change)
+    {
         Assert.Empty(CatalogDiff.Between([Op()], [Built[change](Op())]));
+        Assert.Empty(CatalogDiff.Between([Built[change](Op())], [Op()]));
+    }
+
+    /// <summary>A stream's item isn't kept, and nothing is queued to open one: its client is the one reader across the deploy.</summary>
+    [Theory]
+    [InlineData("a result member, new without a default", false)]
+    [InlineData("a result member, never null now", false)]
+    [InlineData("a result enum, without a value", false)]
+    [InlineData("a result member, now maybe null", true)]
+    [InlineData("an input member, with another default", true)]
+    public void A_subscription_is_read_across_the_deploy_by_its_client_alone(string change, bool breaking)
+    {
+        var watch = Op() with { Streams = true, Effects = Effects.Read, Idempotency = Idempotency.Safe };
+
+        Assert.Equal(breaking, Assert.Single(CatalogDiff.Between([watch], [Built[change](watch)])).Breaking);
+    }
+
+    /// <summary>No client calls an internal operation, so what's read across the deploy is a job's input and an answer kept.</summary>
+    [Theory]
+    [InlineData("an input member, with another default", false)]
+    [InlineData("an input member, now required", false)]
+    [InlineData("a result member, now maybe null", false)]
+    [InlineData("a result enum, with a value", false)]
+    [InlineData("an input member, gone", true)]
+    [InlineData("a result member, new without a default", true)]
+    [InlineData("a result member, never null now", true)]
+    public void An_internal_operation_is_read_across_the_deploy_by_its_jobs_and_what_it_kept(string change, bool breaking)
+    {
+        var inside = Op() with { Internal = true };
+
+        Assert.Equal(breaking, Assert.Single(CatalogDiff.Between([inside], [Built[change](inside)])).Breaking);
+    }
 
     [Fact]
     public void An_operation_removed_or_renamed_strands_whoever_calls_it_by_name_and_one_added_strands_no_one()
@@ -166,7 +207,7 @@ public sealed class CatalogDiffTests
         var changes = CatalogDiff.Between([shared], [shared with { Types = new Dictionary<string, TypeShape>(shared.Types) { ["App.Line"] = R(M("sku", "int"), M("qty", "int")) } }]);
 
         Assert.Equal([("input.lines[].qty is new and required", true), ("result.line.qty is new and required", true)],
-            changes.Select(c => (c.Message.Split(',')[0], c.Breaking)));
+            changes.Select(c => (c.Message.Split(':')[0], c.Breaking)));
     }
 
     [Fact]
@@ -176,7 +217,7 @@ public sealed class CatalogDiffTests
 
         var changes = CatalogDiff.Between([shared], [shared with { Types = new Dictionary<string, TypeShape>(shared.Types) { ["App.Tier"] = new EnumShape(["free", "pro", "team"]) } }]);
 
-        Assert.Equal([("input.tier takes team.", false), ("result.tier may now be team", true)], changes.Select(c => (c.Message.Split(',')[0], c.Breaking)));
+        Assert.Equal([("input.tier has team now.", false), ("result.tier has team now", true)], changes.Select(c => (c.Message.Split(':')[0], c.Breaking)));
     }
 
     [Fact]

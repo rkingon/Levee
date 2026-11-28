@@ -152,8 +152,9 @@ public static class LeveeErrors
     public const string Unreachable = "platform.unreachable";
 
     /// <summary>
-    /// A vendor couldn't be reached, never had the request whole (408), or failed or didn't answer in time where its action is
-    /// safe to repeat: try again, after the error's <see cref="Error.RetryAfter"/> when the vendor said.
+    /// A vendor couldn't be reached, never had the request whole (408), failed (5xx), or didn't answer in time: try again, after
+    /// the error's <see cref="Error.RetryAfter"/> when the vendor said. Every action of a vendor's is safe to send again, by
+    /// nature or by its key.
     /// </summary>
     public const string ProviderUnavailable = "provider.unavailable";
 
@@ -162,12 +163,6 @@ public static class LeveeErrors
 
     /// <summary>A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help.</summary>
     public const string ProviderUnexpectedResponse = "provider.unexpected_response";
-
-    /// <summary>
-    /// An action not safe to repeat failed after it may have reached the vendor (a 5xx, a timeout, an answer cut off): whether
-    /// it happened isn't known, so it isn't tried again.
-    /// </summary>
-    public const string ProviderOutcomeUnknown = "provider.outcome_unknown";
 
     /// <summary>An idempotency key that isn't one: empty, longer than 255 characters, or holding a control character.</summary>
     public const string InvalidIdempotencyKey = "idempotency.invalid_key";
@@ -183,7 +178,6 @@ public static class LeveeErrors
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
-        ProviderOutcomeUnknown,
     };
 }
 

@@ -13,18 +13,28 @@ using Microsoft.Extensions.Logging;
 
 namespace Levee.Tests;
 
+/// <summary>A vendor's API as a test needs it, with shapes the build would refuse (a test project's isn't held) to prove the client refuses them too.</summary>
 [Provider("vendor", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class Vendor(ProviderClient<Vendor> vendor)
 {
-    [ProviderAction("lookup", SafeToRepeat = true)]
+    [ProviderAction("lookup", Repeats.Safely)]
     public Task<Result<Quote>> LookupAsync(string part, CancellationToken ct) =>
         vendor.SendAsync<Quote>(ProviderRequest.Get($"parts/{Uri.EscapeDataString(part)}").WithQuery("currency", "usd & eur"), ct);
 
-    [ProviderAction("order")]
-    public Task<Result<Order>> OrderAsync(OrderRequest request, CancellationToken ct) =>
-        vendor.SendAsync<Order>(ProviderRequest.Post("orders", request).WithHeader("Idempotency-Key", "k1"), ct);
+    [ProviderAction("order", Repeats.ByKey)]
+    public Task<Result<Order>> OrderAsync(OrderRequest request, string key, CancellationToken ct) =>
+        vendor.SendAsync<Order>(ProviderRequest.Post("orders", request).WithIdempotencyKey(key), ct);
 
-    [ProviderAction("find", SafeToRepeat = true)]
+    [ProviderAction("pay", Repeats.ByKey, KeyHeader = "X-Pay-Key")]
+    public Task<Result<Unit>> PayAsync(string key, CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.Post("payments").WithIdempotencyKey(key), ct);
+
+    [ProviderAction("unkeyed", Repeats.ByKey)]
+    public Task<Result<Order>> UnkeyedAsync(OrderRequest request, CancellationToken ct) => vendor.SendAsync<Order>(ProviderRequest.Post("orders", request), ct);
+
+    [ProviderAction("needless", Repeats.Safely)]
+    public Task<Result<Quote>> NeedlessAsync(CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Get("parts/x").WithIdempotencyKey("k"), ct);
+
+    [ProviderAction("find", Repeats.Safely)]
     public Task<Result<Quote?>> FindAsync(string part, CancellationToken ct) =>
         vendor.SendAsync(ProviderRequest.Get($"parts/{part}"), reply => reply.Status switch
         {
@@ -34,54 +44,57 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
             _ => reply.Unexpected(),
         }, ct);
 
-    [ProviderAction("create")]
-    public Task<Result<string>> CreateAsync(CancellationToken ct) =>
-        vendor.SendAsync(ProviderRequest.Post("carts"), reply =>
+    [ProviderAction("create", Repeats.ByKey)]
+    public Task<Result<string>> CreateAsync(string key, CancellationToken ct) =>
+        vendor.SendAsync(ProviderRequest.Post("carts").WithIdempotencyKey(key), reply =>
             reply.Status == HttpStatusCode.Created && reply.Header("Location") is { } at ? Result<string>.Success(at) : reply.Unexpected("no cart"), ct);
 
-    [ProviderAction("forget")]
+    [ProviderAction("forget", Repeats.Safely)]
     public Task<Result<Unit>> ForgetAsync(string id, CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.Delete($"orders/{id}"), ct);
 
     /// <summary>A send in a local function is its member's: the compiler names the method it's written in.</summary>
-    [ProviderAction("later", SafeToRepeat = true)]
+    [ProviderAction("later", Repeats.Safely)]
     public Task<Result<Quote>> LaterAsync(CancellationToken ct)
     {
         Task<Result<Quote>> Send() => vendor.SendAsync<Quote>(ProviderRequest.Get("parts/later"), ct);
         return Send();
     }
 
-    [ProviderAction("prices", SafeToRepeat = true)]
+    [ProviderAction("prices", Repeats.Safely)]
     public Task<Result<Prices>> PricesAsync(CancellationToken ct) => vendor.SendAsync<Prices>(ProviderRequest.Get("prices"), ct);
 
-    [ProviderAction("token", SafeToRepeat = true)]
+    [ProviderAction("token", Repeats.Safely)]
     public Task<Result<Token>> TokenAsync(CancellationToken ct) => vendor.SendAsync<Token>(ProviderRequest.Get("token"), ct);
 
-    [ProviderAction("fetch", SafeToRepeat = true)]
+    [ProviderAction("fetch", Repeats.Safely)]
     public Task<Result<Quote>> FetchAsync(string path, CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Get(path), ct);
 
     public Task<Result<Quote>> UndeclaredAsync(CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Get("parts/x"), ct);
 
-    [ProviderAction("faulty", SafeToRepeat = true)]
+    [ProviderAction("faulty", Repeats.Safely)]
     public Task<Result<Quote>> FaultyAsync(CancellationToken ct) =>
         vendor.SendAsync<Quote>(ProviderRequest.Get("parts/x"), _ => throw new IOException("the read's own bug"), ct);
 
-    [ProviderAction("stamp")]
+    [ProviderAction("stamp", Repeats.Safely)]
     public Task<Result<Unit>> StampAsync(Flaky body, CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.Post("stamps", body), ct);
 
-    [ProviderAction("raw", SafeToRepeat = true)]
+    [ProviderAction("raw", Repeats.Safely)]
     public Task<Result<System.Text.Json.JsonElement>> RawAsync(CancellationToken ct) => vendor.SendAsync<System.Text.Json.JsonElement>(ProviderRequest.Get("raw"), ct);
 
-    [ProviderAction("gathered", SafeToRepeat = true)]
-    public Task<Result<Gathering>> GatheredAsync(CancellationToken ct) => vendor.SendAsync<Gathering>(ProviderRequest.Get("gathered"), ct);
-
-    [ProviderAction("text", SafeToRepeat = true)]
+    [ProviderAction("text", Repeats.Safely)]
     public Task<Result<string>> TextAsync(CancellationToken ct) => vendor.SendAsync(ProviderRequest.Get("text"), reply => reply.Read<string>(), ct);
 
-    [ProviderAction("note")]
+    [ProviderAction("note", Repeats.Safely)]
     public Task<Result<Unit>> NoteAsync(CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.Post("notes", "hello"), ct);
+
+    [ProviderAction("bag", Repeats.Safely)]
+    public Task<Result<Bag>> BagAsync(CancellationToken ct) => vendor.SendAsync<Bag>(ProviderRequest.Get("bag"), ct);
+
+    [ProviderAction("point", Repeats.Safely)]
+    public Task<Result<Unit>> PointAsync(CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.Put("points", new Point(1, 2)), ct);
 }
 
-/// <summary>A record whose getter answers once: a second read of it (a log's, after the vendor answered) throws.</summary>
+/// <summary>A record whose getter answers once: a second read of it (an attempt's after the first) throws.</summary>
 internal sealed record Flaky
 {
     private int _reads;
@@ -89,22 +102,23 @@ internal sealed record Flaky
     public string Stamp => Interlocked.Increment(ref _reads) == 1 ? "first" : throw new FormatException("read twice");
 }
 
-/// <summary>A record that gathers what the vendor sent beyond its members, which no mark can name.</summary>
-internal sealed record Gathering(string Id)
+/// <summary>A class, not a record: its settable members hold the vendor to nothing.</summary>
+internal sealed class Bag
 {
-    [JsonExtensionData]
-    public Dictionary<string, System.Text.Json.JsonElement>? Rest { get; init; }
+    public string? Part { get; set; }
 }
+
+internal readonly record struct Point(int X, int Y);
 
 internal sealed record Quote(string PartNumber, decimal Price);
 
-internal sealed record OrderRequest(string PartNumber, int Quantity, [property: Personal] string Email, [property: Secret] string CardNumber);
+internal sealed record OrderRequest(string PartNumber, int Quantity, string Email, string CardNumber);
 
-internal sealed record Order(string Id, [property: Personal] string Email, int? Eta);
+internal sealed record Order(string Id, string Email, int? Eta);
 
-internal sealed record Refusal([property: Personal] string Message);
+internal sealed record Refusal(string Message);
 
-internal sealed record Prices([property: Personal] Dictionary<string, decimal> ByEmail);
+internal sealed record Prices(Dictionary<string, decimal> ByEmail);
 
 /// <summary>A record whose constructor quotes what it refuses, as an exception's message carries it wherever it goes.</summary>
 internal sealed record Token
@@ -120,11 +134,18 @@ internal sealed record Token
 [Provider("nameless")]
 internal sealed class Overloaded(ProviderClient<Overloaded> client)
 {
-    [ProviderAction("a")]
+    [ProviderAction("a", Repeats.Safely)]
     public Task<Result<Unit>> GoAsync(CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Get("a"), ct);
 
-    [ProviderAction("b")]
+    [ProviderAction("b", Repeats.Safely)]
     public Task<Result<Unit>> GoAsync(int times, CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Get($"b/{times}"), ct);
+}
+
+[Provider("headed")]
+internal sealed class HeadedSafely(ProviderClient<HeadedSafely> client)
+{
+    [ProviderAction("read", Repeats.Safely, KeyHeader = "X-Key")]
+    public Task<Result<Unit>> ReadAsync(CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Get("a"), ct);
 }
 
 internal sealed class Unnamed;
@@ -135,7 +156,7 @@ internal sealed class Transport : HttpMessageHandler
     private readonly ConcurrentQueue<Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>> _answers = new();
     private Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? _last;
 
-    public ConcurrentQueue<(HttpMethod Method, Uri Uri, string? Body, string? Key, string? Auth)> Sent { get; } = new();
+    public ConcurrentQueue<(HttpMethod Method, Uri Uri, string? Body, string? Key, string? Auth, string? PayKey)> Sent { get; } = new();
 
     /// <summary>How many API keys each request carried.</summary>
     public ConcurrentQueue<int> ApiKeys { get; } = new();
@@ -168,11 +189,13 @@ internal sealed class Transport : HttpMessageHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Sent.Enqueue((request.Method, request.RequestUri!, request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken),
-            request.Headers.TryGetValues("Idempotency-Key", out var keys) ? keys.Single() : null, request.Headers.Authorization?.ToString()));
+            One(request, "Idempotency-Key"), request.Headers.Authorization?.ToString(), One(request, "X-Pay-Key")));
         ApiKeys.Enqueue(request.Headers.TryGetValues("X-Api-Key", out var apiKeys) ? apiKeys.Count() : 0);
         var answer = _answers.TryDequeue(out var next) ? _last = next : _last ?? throw new InvalidOperationException("No answer.");
         return await answer(request, cancellationToken);
     }
+
+    private static string? One(HttpRequestMessage request, string header) => request.Headers.TryGetValues(header, out var values) ? values.Single() : null;
 }
 
 /// <summary>A body that breaks off as it's read.</summary>
@@ -212,12 +235,19 @@ internal sealed class Resend : DelegatingHandler
     }
 }
 
-/// <summary>An admission that orders from the vendor: a check runs as no operation, so it writes to no vendor.</summary>
+/// <summary>An authentication handler whose own read of its key fails before anything leaves.</summary>
+internal sealed class KeyUnreadable : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromException<HttpResponseMessage>(new IOException("the key file couldn't be read"));
+}
+
+/// <summary>An admission that orders from the vendor: a check runs as no operation, so it acts at no vendor.</summary>
 internal sealed class Ordering(Vendor vendor) : IAdmission
 {
     public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
     {
-        await vendor.OrderAsync(new OrderRequest("p-1", 1, "ada@example.com", "4242424242424242"), ct);
+        await vendor.OrderAsync(new OrderRequest("p-1", 1, "ada@example.com", "4242424242424242"), "k-admission", ct);
         return null;
     }
 }
@@ -232,8 +262,8 @@ internal sealed class Reroute : DelegatingHandler
     }
 }
 
-/// <summary>A log sink that fails at Debug: what a call tells can't change how it ended.</summary>
-internal sealed class FailingDebugLogs : ILoggerProvider
+/// <summary>A log sink that fails at every level: what a call tells can't change how it ended.</summary>
+internal sealed class FailingLogs : ILoggerProvider
 {
     public ILogger CreateLogger(string categoryName) => new Logger();
 
@@ -248,13 +278,8 @@ internal sealed class FailingDebugLogs : ILoggerProvider
 
         public bool IsEnabled(LogLevel logLevel) => true;
 
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-        {
-            if (logLevel == LogLevel.Debug)
-            {
-                throw new InvalidOperationException("the sink is down");
-            }
-        }
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            throw new InvalidOperationException("the sink is down");
     }
 }
 
@@ -328,7 +353,7 @@ public sealed class ProviderTests : IDisposable
 
     private static readonly OrderRequest Ordered = new("p-1", 2, "ada@example.com", "4242424242424242");
 
-    /// <summary>In the handler of an operation that declares it acts outside the platform: where an action not safe to repeat is sent.</summary>
+    /// <summary>In the handler of an operation that declares it acts outside the platform: where a keyed action is sent.</summary>
     private static async Task<T> Charging<T>(Func<Task<T>> send)
     {
         using (AmbientOperation.Enter(Running("probe.charge")))
@@ -341,16 +366,40 @@ public sealed class ProviderTests : IDisposable
         new(new Member("ada", "acme"), LeveeComposition.Catalog.Find(operation)!, new WorkScope("acme", ReadOnly: false), DateTimeOffset.UnixEpoch);
 
     [Fact]
-    public async Task An_action_sends_under_the_base_address_in_the_vendors_naming_and_reads_its_record()
+    public async Task An_action_sends_under_the_base_address_in_the_vendors_naming_with_its_key_and_reads_its_record()
     {
         _transport.Then(HttpStatusCode.OK, """{"id":"o-1","email":"ada@example.com","eta":null,"added_later":true}""");
 
-        var order = await Charging(() => Vendor().OrderAsync(Ordered, Ct));
+        var order = await Charging(() => Vendor().OrderAsync(Ordered, "k1", Ct));
 
         Assert.Equal(new Order("o-1", "ada@example.com", null), order.Value);
         var sent = Assert.Single(_transport.Sent);
         Assert.Equal((HttpMethod.Post, "https://vendor.test/v1/orders", "k1"), (sent.Method, sent.Uri.ToString(), sent.Key));
         Assert.Equal("""{"part_number":"p-1","quantity":2,"email":"ada@example.com","card_number":"4242424242424242"}""", sent.Body);
+    }
+
+    [Fact]
+    public async Task A_keyed_action_sends_its_key_in_the_header_it_names()
+    {
+        _transport.Then(HttpStatusCode.NoContent);
+
+        await Charging(() => Vendor().PayAsync("pay-7", Ct));
+
+        var sent = Assert.Single(_transport.Sent);
+        Assert.Equal(("pay-7", null), (sent.PayKey, sent.Key));
+    }
+
+    [Fact]
+    public async Task A_keyed_action_sent_without_its_key_or_a_safe_one_with_a_key_is_refused_before_anything_is_sent()
+    {
+        var vendor = Vendor();
+
+        var unkeyed = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => vendor.UnkeyedAsync(Ordered, Ct)));
+        var needless = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.NeedlessAsync(Ct));
+
+        Assert.Empty(_transport.Sent);
+        Assert.Contains("vendor unkeyed repeats by its key, and was sent with none", unkeyed.Message, StringComparison.Ordinal);
+        Assert.Contains("vendor needless repeats safely, and was sent with an idempotency key", needless.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -414,8 +463,8 @@ public sealed class ProviderTests : IDisposable
         _transport.Then(HttpStatusCode.Created, with: r => r.Headers.Location = new Uri("https://vendor.test/v1/carts/9")).Then(HttpStatusCode.NoContent);
         var vendor = Vendor();
 
-        var cart = await Charging(() => vendor.CreateAsync(Ct));
-        var forgotten = await Charging(() => vendor.ForgetAsync("o-1", Ct));
+        var cart = await Charging(() => vendor.CreateAsync("cart-1", Ct));
+        var forgotten = await vendor.ForgetAsync("o-1", Ct);
 
         Assert.Equal("https://vendor.test/v1/carts/9", cart.Value);
         Assert.Equal(Unit.Value, forgotten.Value);
@@ -423,7 +472,7 @@ public sealed class ProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task An_action_safe_to_repeat_is_sent_again_after_a_transient_failure()
+    public async Task An_action_that_repeats_safely_is_sent_again_after_a_transient_failure()
     {
         _transport.Then(HttpStatusCode.InternalServerError).Throws(new HttpRequestException(HttpRequestError.ResponseEnded))
             .Then((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new BrokenBody() }))
@@ -436,7 +485,7 @@ public sealed class ProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task An_action_safe_to_repeat_that_keeps_failing_is_unavailable_after_its_retries()
+    public async Task An_action_that_keeps_failing_is_unavailable_after_its_retries()
     {
         _transport.Then(HttpStatusCode.BadGateway);
 
@@ -446,47 +495,61 @@ public sealed class ProviderTests : IDisposable
         Assert.Equal(3, _transport.Sent.Count);
     }
 
+    /// <summary>The vendor holds every send to the key, so a send again, after whatever failed, is one act there.</summary>
     [Theory]
     [InlineData(HttpStatusCode.InternalServerError)]
     [InlineData(HttpStatusCode.BadGateway)]
     [InlineData(HttpStatusCode.GatewayTimeout)]
-    public async Task An_action_not_safe_to_repeat_is_sent_once_and_its_5xx_leaves_its_outcome_unknown(HttpStatusCode status)
+    public async Task A_keyed_action_is_sent_again_with_its_one_key_after_a_5xx(HttpStatusCode status)
     {
-        _transport.Then(status);
+        _transport.Then(status).Then(HttpStatusCode.OK, """{"id":"o-1","email":"ada@example.com","eta":null}""");
 
-        var order = await Charging(() => Vendor().OrderAsync(Ordered, Ct));
+        var order = await Charging(() => Vendor().OrderAsync(Ordered, "k1", Ct));
 
-        Assert.Equal((ErrorKind.Conflict, LeveeErrors.ProviderOutcomeUnknown, false), (order.Error!.Kind, order.Error.Code, order.Error.Transient));
-        Assert.Single(_transport.Sent);
+        Assert.Equal("o-1", order.Value.Id);
+        Assert.Equal(["k1", "k1"], _transport.Sent.Select(s => s.Key));
     }
 
     [Fact]
-    public async Task An_action_not_safe_to_repeat_whose_answer_broke_off_leaves_its_outcome_unknown()
+    public async Task A_keyed_action_whose_answer_broke_off_after_the_vendor_answered_is_sent_again_with_its_key()
     {
-        _transport.Throws(new HttpRequestException(HttpRequestError.ResponseEnded));
+        _transport.Then((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+        {
+            Content = new BrokenBody(new HttpRequestException(HttpRequestError.ConnectionError)),
+        })).Throws(new HttpRequestException(HttpRequestError.ResponseEnded)).Then(HttpStatusCode.OK, """{"id":"o-1","email":"ada@example.com","eta":null}""");
 
-        var order = await Charging(() => Vendor().OrderAsync(Ordered, Ct));
+        var order = await Charging(() => Vendor().OrderAsync(Ordered, "k1", Ct));
 
-        Assert.Equal(LeveeErrors.ProviderOutcomeUnknown, order.Error!.Code);
-        Assert.Single(_transport.Sent);
+        Assert.Equal("o-1", order.Value.Id);
+        Assert.Equal(["k1", "k1", "k1"], _transport.Sent.Select(s => s.Key));
     }
 
     [Theory]
     [InlineData(HttpRequestError.ConnectionError)]
     [InlineData(HttpRequestError.NameResolutionError)]
     [InlineData(HttpRequestError.SecureConnectionError)]
-    public async Task A_vendor_never_reached_is_unavailable_whatever_the_action(HttpRequestError error)
+    public async Task A_vendor_never_reached_is_unavailable_after_its_retries(HttpRequestError error)
     {
         _transport.Throws(new HttpRequestException(error));
 
-        var order = await Charging(() => Vendor().OrderAsync(Ordered, Ct));
+        var order = await Charging(() => Vendor(o => o.Retries = 1).OrderAsync(Ordered, "k1", Ct));
 
         Assert.Equal((LeveeErrors.ProviderUnavailable, true), (order.Error!.Code, order.Error.Transient));
-        Assert.Single(_transport.Sent);
+        Assert.Equal(2, _transport.Sent.Count);
+    }
+
+    /// <summary>The authentication handler fails before the wire: nothing left, and trying again is what can help.</summary>
+    [Fact]
+    public async Task A_handler_of_the_providers_that_fails_before_anything_left_is_unavailable_not_a_vendors_answer()
+    {
+        var order = await Charging(() => Vendor(o => o.Retries = 0, client: c => c.AddHttpMessageHandler(() => new KeyUnreadable())).OrderAsync(Ordered, "k1", Ct));
+
+        Assert.Equal((ErrorKind.Unavailable, LeveeErrors.ProviderUnavailable, true), (order.Error!.Kind, order.Error.Code, order.Error.Transient));
+        Assert.Empty(_transport.Sent);
     }
 
     [Fact]
-    public async Task A_rate_limit_carries_its_wait_and_isnt_retried_even_when_safe()
+    public async Task A_rate_limit_carries_its_wait_and_isnt_retried()
     {
         _transport.Then(HttpStatusCode.TooManyRequests, with: r => r.Headers.RetryAfter = new(TimeSpan.FromSeconds(30)));
 
@@ -497,24 +560,23 @@ public sealed class ProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task A_503_is_transient_only_where_repeating_is_safe_since_it_may_follow_a_write_that_took_effect()
+    public async Task A_5xx_that_names_its_wait_is_answered_with_it_for_every_action()
     {
         _transport.Then(HttpStatusCode.ServiceUnavailable, with: r => r.Headers.RetryAfter = new(TimeSpan.FromMinutes(2)));
 
         var safe = await Vendor().LookupAsync("p", Ct);
-        var unsafeOne = await Charging(() => Vendor().OrderAsync(Ordered, Ct));
+        var keyed = await Charging(() => Vendor().OrderAsync(Ordered, "k1", Ct));
 
-        Assert.Equal((LeveeErrors.ProviderUnavailable, TimeSpan.FromMinutes(2)), (safe.Error!.Code, safe.Error.RetryAfter));
-        Assert.Equal((LeveeErrors.ProviderOutcomeUnknown, false), (unsafeOne.Error!.Code, unsafeOne.Error.Transient));
+        Assert.All([safe.Error!, keyed.Error!], e => Assert.Equal((LeveeErrors.ProviderUnavailable, true, TimeSpan.FromMinutes(2)), (e.Code, e.Transient, e.RetryAfter)));
         Assert.Equal(2, _transport.Sent.Count);
     }
 
     [Fact]
-    public async Task A_408_did_nothing_at_the_vendor_so_its_transient_whatever_the_action()
+    public async Task A_408_is_transient()
     {
         _transport.Then(HttpStatusCode.RequestTimeout);
 
-        var order = await Charging(() => Vendor().OrderAsync(Ordered, Ct));
+        var order = await Charging(() => Vendor(o => o.Retries = 0).OrderAsync(Ordered, "k1", Ct));
 
         Assert.Equal((LeveeErrors.ProviderUnavailable, true), (order.Error!.Code, order.Error.Transient));
         Assert.Single(_transport.Sent);
@@ -534,16 +596,17 @@ public sealed class ProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task An_attempt_that_doesnt_answer_in_time_is_retried_when_safe_and_unknown_when_not()
+    public async Task An_attempt_that_doesnt_answer_in_time_is_retried_for_every_action_a_keyed_one_with_its_key()
     {
         _transport.Hangs();
 
         var safe = await Vendor(o => (o.AttemptTimeout, o.Retries) = (TimeSpan.FromMilliseconds(50), 2)).LookupAsync("p", Ct);
         var tried = _transport.Sent.Count;
-        var unsafeOne = await Charging(() => Vendor(o => o.AttemptTimeout = TimeSpan.FromMilliseconds(50)).OrderAsync(Ordered, Ct));
+        var keyed = await Charging(() => Vendor(o => (o.AttemptTimeout, o.Retries) = (TimeSpan.FromMilliseconds(50), 2)).OrderAsync(Ordered, "k1", Ct));
 
         Assert.Equal((LeveeErrors.ProviderUnavailable, 3), (safe.Error!.Code, tried));
-        Assert.Equal((LeveeErrors.ProviderOutcomeUnknown, 4), (unsafeOne.Error!.Code, _transport.Sent.Count));
+        Assert.Equal(LeveeErrors.ProviderUnavailable, keyed.Error!.Code);
+        Assert.Equal(["k1", "k1", "k1"], _transport.Sent.Skip(tried).Select(s => s.Key));
     }
 
     /// <summary>On a clock the test moves: the second attempt starts as the first times out, and the total ends it.</summary>
@@ -595,15 +658,16 @@ public sealed class ProviderTests : IDisposable
         Assert.Equal(["Bearer token-1", "Bearer token-2"], _transport.Sent.Select(s => s.Auth));
     }
 
+    /// <summary>The standard handler retries a 5xx itself, on its own budget: taken out, the call's retries are Levee's alone.</summary>
     [Fact]
-    public async Task A_resilience_handler_of_the_apps_own_is_taken_out_so_an_unsafe_action_is_still_sent_once()
+    public async Task A_resilience_handler_of_the_apps_own_is_taken_out_so_the_calls_retries_are_its_own()
     {
         _transport.Then(HttpStatusCode.InternalServerError);
 
-        var order = await Charging(() => Vendor(client: c => c.AddStandardResilienceHandler(), more: s => s.ConfigureHttpClientDefaults(d => d.AddStandardResilienceHandler()))
-            .OrderAsync(Ordered, Ct));
+        var quote = await Vendor(o => o.Retries = 0, client: c => c.AddStandardResilienceHandler(), more: s => s.ConfigureHttpClientDefaults(d => d.AddStandardResilienceHandler()))
+            .LookupAsync("p", Ct);
 
-        Assert.Equal(LeveeErrors.ProviderOutcomeUnknown, order.Error!.Code);
+        Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error!.Code);
         Assert.Single(_transport.Sent);
     }
 
@@ -620,10 +684,10 @@ public sealed class ProviderTests : IDisposable
         ActivitySource.AddActivityListener(listener);
         _transport.Then(HttpStatusCode.InternalServerError);
 
-        await Charging(() => Vendor().OrderAsync(Ordered, Ct));
+        await Charging(() => Vendor(o => o.Retries = 0).OrderAsync(Ordered, "k1", Ct));
 
         var call = Assert.Single(spans, s => s.DisplayName == "vendor order");
-        Assert.Equal(("conflict", LeveeErrors.ProviderOutcomeUnknown, ActivityStatusCode.Unset),
+        Assert.Equal(("unavailable", LeveeErrors.ProviderUnavailable, ActivityStatusCode.Unset),
             ((string?)call.GetTagItem("levee.error.kind"), (string?)call.GetTagItem("levee.error.code"), call.Status));
     }
 
@@ -657,35 +721,50 @@ public sealed class ProviderTests : IDisposable
         var attempts = _logs.Entries.Where(e => e.Message.Contains("attempt", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, attempts.Count);
         Assert.All(attempts, e => Assert.Contains($"call {call.GetTagItem("levee.provider.call")}, operation probe.echo", e.Message, StringComparison.Ordinal));
+        Assert.Contains("answered 200 (29 bytes)", attempts[1].Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Every way a body passes through a call (sent, read, refused, unread, cut off) at every level: what a log keeps of a call is
+    /// its shape, never its body, so nothing a body holds can reach a log whatever its record marks or fails to model.
+    /// </summary>
+    [Fact]
+    public async Task No_body_sent_or_read_reaches_a_log_at_any_level()
+    {
+        _transport.Then(HttpStatusCode.OK, """{"id":"o-1","email":"read-mark@example.com","eta":3}""")
+            .Then(HttpStatusCode.OK, """{"id":"o-1","email":null}""")
+            .Then(HttpStatusCode.UnprocessableEntity, """{"message":"refusal-mark"}""")
+            .Then(HttpStatusCode.OK, """{"by_email":{"key-mark@example.com":"not a number"}}""")
+            .Then(HttpStatusCode.OK, """{"value":"ctor-mark"}""")
+            .Then(HttpStatusCode.InternalServerError, """{"error":"failure-mark"}""");
+        var vendor = Vendor(o => o.Retries = 0);
+        var sent = new OrderRequest("p-1", 2, "sent-mark@example.com", "4242424242424242");
+
+        await Charging(() => vendor.OrderAsync(sent, "k1", Ct));
+        await Charging(() => vendor.OrderAsync(sent, "k2", Ct));
+        await vendor.FindAsync("p", Ct);
+        await vendor.PricesAsync(Ct);
+        await vendor.TokenAsync(Ct);
+        await vendor.LookupAsync("p", Ct);
+
+        Assert.Equal(6, _transport.Sent.Count);
+        Assert.NotEmpty(_logs.Entries);
+        foreach (var mark in new[] { "sent-mark", "4242", "read-mark", "refusal-mark", "key-mark", "ctor-mark", "failure-mark", "vendor.test", "k1", "k2" })
+        {
+            Assert.All(_logs.Written, w => Assert.DoesNotContain(mark, w, StringComparison.Ordinal));
+        }
     }
 
     [Fact]
-    public async Task Logs_hold_no_address_and_what_was_sent_and_read_is_redacted_by_its_marks()
+    public async Task A_failure_is_logged_with_its_code()
     {
-        _transport.Then(HttpStatusCode.OK, """{"id":"o-1","email":"ada@example.com","eta":3}""");
+        _transport.Then(HttpStatusCode.OK, """{"id":"o-1","email":null}""");
 
-        await Charging(() => Vendor().OrderAsync(Ordered, Ct));
-
-        var logs = _logs.Written.ToList();
-        Assert.All(logs, m => Assert.DoesNotContain("vendor.test", m, StringComparison.Ordinal));
-        Assert.All(logs, m => Assert.DoesNotContain("ada@example.com", m, StringComparison.Ordinal));
-        Assert.All(logs, m => Assert.DoesNotContain("4242", m, StringComparison.Ordinal));
-        var exchanged = Assert.Single(_logs.Entries, e => e.Level == LogLevel.Debug);
-        Assert.Contains("""{"part_number":"p-1","quantity":2,"email":"[personal]","card_number":"[secret]"}""", exchanged.Message, StringComparison.Ordinal);
-        Assert.Contains("""{"id":"o-1","email":"[personal]","eta":3}""", exchanged.Message, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task A_failure_is_logged_with_its_code_and_without_the_vendors_body()
-    {
-        _transport.Then(HttpStatusCode.OK, """{"id":"o-1","email":"ada@example.com"}""");
-
-        var order = await Charging(() => Vendor().OrderAsync(Ordered, Ct));
+        var order = await Charging(() => Vendor().OrderAsync(Ordered, "k1", Ct));
 
         Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, order.Error!.Code);
         var warning = Assert.Single(_logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("failed with", StringComparison.Ordinal));
         Assert.Contains(LeveeErrors.ProviderUnexpectedResponse, warning.Message, StringComparison.Ordinal);
-        Assert.All(_logs.Written, w => Assert.DoesNotContain("ada@example.com", w, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -705,10 +784,8 @@ public sealed class ProviderTests : IDisposable
             Assert.DoesNotContain("sk_live", e.Message, StringComparison.Ordinal);
             Assert.DoesNotContain("$", e.Message, StringComparison.Ordinal);
         });
-        Assert.All(_logs.Written, w => Assert.DoesNotContain("ada@example.com", w, StringComparison.Ordinal));
-        Assert.All(_logs.Written, w => Assert.DoesNotContain("sk_live", w, StringComparison.Ordinal));
-        Assert.Contains(_logs.Entries, e => e.Message.Contains("JsonException at $.by_email[*]", StringComparison.Ordinal));
-        Assert.Contains(_logs.Entries, e => e.Message.Contains("Token: ArgumentException at $", StringComparison.Ordinal));
+        Assert.Contains(_logs.Entries, e => e.Message.Contains("isn't its Prices: JsonException (call", StringComparison.Ordinal));
+        Assert.Contains(_logs.Entries, e => e.Message.Contains("isn't its Token: ArgumentException (call", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -720,6 +797,7 @@ public sealed class ProviderTests : IDisposable
 
         var ended = Assert.Single(_logs.Entries, e => e.Message.Contains("failed with", StringComparison.Ordinal));
         Assert.Equal(LogLevel.Information, ended.Level);
+        Assert.Contains("failed with part.refused", ended.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -785,7 +863,7 @@ public sealed class ProviderTests : IDisposable
         }
         await using var provider = services.BuildServiceProvider();
 
-        var order = await Charging(() => provider.GetRequiredService<Vendor>().OrderAsync(Ordered, Ct));
+        var order = await Charging(() => provider.GetRequiredService<Vendor>().OrderAsync(Ordered, "k1", Ct));
 
         Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, order.Error!.Code);
         Assert.Empty(stolen);
@@ -812,12 +890,14 @@ public sealed class ProviderTests : IDisposable
     {
         var unnamed = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<Unnamed>(_ => { }));
         var overloaded = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<Overloaded>(_ => { }));
+        var headed = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<HeadedSafely>(_ => { }));
         var services = new ServiceCollection();
         services.AddLeveeProvider<Vendor>(_ => { });
         var twice = Assert.Throws<InvalidOperationException>(() => services.AddLeveeProvider<Vendor>(_ => { }));
 
         Assert.Contains("[Provider(", unnamed.Message, StringComparison.Ordinal);
         Assert.Contains("GoAsync", overloaded.Message, StringComparison.Ordinal);
+        Assert.Contains("HeadedSafely.ReadAsync repeats safely and names a key header", headed.Message, StringComparison.Ordinal);
         Assert.Contains("twice", twice.Message, StringComparison.Ordinal);
     }
 
@@ -829,38 +909,38 @@ public sealed class ProviderTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<Vendor>(_ => { }, o =>
             (o.TotalTimeout, o.AttemptTimeout, o.Retries) = (TimeSpan.FromMilliseconds(total), TimeSpan.FromMilliseconds(attempt), retries)));
 
+    /// <summary>A retry of the app's own between Levee's handlers sends the same message, its key on it: one act at the vendor.</summary>
     [Fact]
-    public async Task A_retry_policy_of_the_apps_between_Levees_handlers_never_sends_an_action_again()
+    public async Task A_retry_policy_of_the_apps_between_Levees_handlers_sends_a_keyed_action_again_with_its_key()
     {
-        _transport.Then(HttpStatusCode.ServiceUnavailable);
+        _transport.Then(HttpStatusCode.ServiceUnavailable).Then(HttpStatusCode.OK, """{"id":"o-1","email":"ada@example.com","eta":null}""");
 
-        var order = await Charging(() => Vendor(more: s => s.ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Resend()))).OrderAsync(Ordered, Ct));
+        var order = await Charging(() => Vendor(more: s => s.ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Resend()))).OrderAsync(Ordered, "k1", Ct));
 
-        Assert.Equal((LeveeErrors.ProviderOutcomeUnknown, false), (order.Error!.Code, order.Error.Transient));
-        Assert.Single(_transport.Sent);
-        Assert.Contains(_logs.Entries, e => e.Level == LogLevel.Error && e.Message.Contains("was sent again by a handler", StringComparison.Ordinal));
+        Assert.Equal("o-1", order.Value.Id);
+        Assert.Equal(["k1", "k1"], _transport.Sent.Select(s => s.Key));
     }
 
     [Fact]
-    public async Task An_action_not_safe_to_repeat_is_sent_only_from_an_operation_that_declares_it_acts_outside_the_platform()
+    public async Task A_keyed_action_is_sent_only_from_an_operation_that_declares_it_acts_outside_the_platform()
     {
         _transport.Then(HttpStatusCode.OK, """{"id":"o-1","email":"ada@example.com","eta":null}""");
         var vendor = Vendor();
 
-        var outside = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.OrderAsync(Ordered, Ct));
+        var outside = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.OrderAsync(Ordered, "k1", Ct));
         InvalidOperationException read, write;
         using (AmbientOperation.Enter(Running("probe.echo")))
         {
-            read = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.OrderAsync(Ordered, Ct));
+            read = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.OrderAsync(Ordered, "k1", Ct));
         }
         using (AmbientOperation.Enter(Running("probe.remember")))
         {
-            write = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.OrderAsync(Ordered, Ct));
+            write = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.OrderAsync(Ordered, "k1", Ct));
         }
         Assert.Empty(_transport.Sent);
-        var charged = await Charging(() => vendor.OrderAsync(Ordered, Ct));
+        var charged = await Charging(() => vendor.OrderAsync(Ordered, "k1", Ct));
 
-        Assert.Contains("is sent outside any operation", outside.Message, StringComparison.Ordinal);
+        Assert.Contains("is sent outside any operation's handler", outside.Message, StringComparison.Ordinal);
         Assert.Contains("probe.echo doesn't declare Effects.External", read.Message, StringComparison.Ordinal);
         Assert.Contains("probe.remember doesn't declare Effects.External", write.Message, StringComparison.Ordinal);
         Assert.True(charged.IsSuccess);
@@ -868,7 +948,7 @@ public sealed class ProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task An_admission_runs_as_no_operation_so_an_action_not_safe_to_repeat_is_refused_there()
+    public async Task An_admission_runs_as_no_operation_so_a_keyed_action_is_refused_there()
     {
         _transport.Then(HttpStatusCode.OK, """{"id":"o-1","email":"ada@example.com","eta":null}""");
         var dispatcher = DispatcherTests.Services(new Store(), new Outcomes(), more: s =>
@@ -882,20 +962,6 @@ public sealed class ProviderTests : IDisposable
 
         Assert.Equal(ErrorKind.Internal, charged.Error!.Kind);
         Assert.Empty(_transport.Sent);
-    }
-
-    [Fact]
-    public async Task A_body_that_breaks_off_after_the_vendor_answered_leaves_an_unsafe_actions_outcome_unknown()
-    {
-        _transport.Then((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
-        {
-            Content = new BrokenBody(new HttpRequestException(HttpRequestError.ConnectionError)),
-        }));
-
-        var order = await Charging(() => Vendor().OrderAsync(Ordered, Ct));
-
-        Assert.Equal((LeveeErrors.ProviderOutcomeUnknown, false), (order.Error!.Code, order.Error.Transient));
-        Assert.Single(_transport.Sent);
     }
 
     [Fact]
@@ -920,26 +986,14 @@ public sealed class ProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task A_refusal_the_action_reads_is_logged_by_its_code_never_by_what_the_vendor_said()
+    public async Task A_body_is_written_once_so_every_attempt_sends_its_bytes_and_no_getter_runs_again()
     {
-        _transport.Then(HttpStatusCode.UnprocessableEntity, """{"message":"ada@example.com is barred"}""");
+        _transport.Then(HttpStatusCode.InternalServerError).Then(HttpStatusCode.NoContent);
 
-        var refused = await Vendor().FindAsync("p", Ct);
-
-        Assert.Equal("part.refused", refused.Error!.Code);
-        Assert.Contains(_logs.Entries, e => e.Message.Contains("failed with part.refused", StringComparison.Ordinal));
-        Assert.All(_logs.Written, w => Assert.DoesNotContain("ada@example.com", w, StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task What_was_sent_is_logged_from_the_bytes_sent_so_no_getter_runs_again_after_the_vendor_answered()
-    {
-        _transport.Then(HttpStatusCode.NoContent);
-
-        var stamped = await Charging(() => Vendor().StampAsync(new Flaky(), Ct));
+        var stamped = await Vendor().StampAsync(new Flaky(), Ct);
 
         Assert.True(stamped.IsSuccess);
-        Assert.Contains(_logs.Entries, e => e.Level == LogLevel.Debug && e.Message.Contains("""sent {"stamp":"first"}""", StringComparison.Ordinal));
+        Assert.Equal(["""{"stamp":"first"}""", """{"stamp":"first"}"""], _transport.Sent.Select(s => s.Body));
     }
 
     [Fact]
@@ -947,24 +1001,26 @@ public sealed class ProviderTests : IDisposable
     {
         _transport.Then(HttpStatusCode.OK, """{"id":"o-1","email":"ada@example.com","eta":null}""");
 
-        var order = await Charging(() => Vendor(more: s => s.AddLogging(l => l.AddProvider(new FailingDebugLogs()))).OrderAsync(Ordered, Ct));
+        var order = await Charging(() => Vendor(more: s => s.AddLogging(l => l.AddProvider(new FailingLogs()))).OrderAsync(Ordered, "k1", Ct));
 
         Assert.Equal("o-1", order.Value.Id);
     }
 
     [Fact]
-    public async Task A_body_that_isnt_one_of_the_vendors_records_is_refused_before_anything_is_sent()
+    public async Task A_body_that_isnt_a_record_class_of_the_vendors_is_refused_before_anything_is_sent()
     {
         var vendor = Vendor();
 
         var raw = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.RawAsync(Ct));
-        var gathered = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.GatheredAsync(Ct));
-        var note = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => vendor.NoteAsync(Ct)));
+        var note = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.NoteAsync(Ct));
+        var bag = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.BagAsync(Ct));
+        var point = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.PointAsync(Ct));
 
         Assert.Empty(_transport.Sent);
-        Assert.Contains("JsonElement is a vendor's body, and isn't one of the vendor's records", raw.Message, StringComparison.Ordinal);
-        Assert.Contains("String is a vendor's body, and isn't one of the vendor's records", note.Message, StringComparison.Ordinal);
-        Assert.Contains("Gathering.Rest gathers what the vendor sent into [JsonExtensionData]", gathered.Message, StringComparison.Ordinal);
+        Assert.Contains("JsonElement is sent or read as a vendor's body: a vendor's body is one of its records", raw.Message, StringComparison.Ordinal);
+        Assert.Contains("String is sent or read as a vendor's body", note.Message, StringComparison.Ordinal);
+        Assert.Contains("Bag is sent or read as a vendor's body", bag.Message, StringComparison.Ordinal);
+        Assert.Contains("Point is sent or read as a vendor's body", point.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -974,8 +1030,7 @@ public sealed class ProviderTests : IDisposable
 
         var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => Vendor().TextAsync(Ct));
 
-        Assert.Contains("String is a vendor's body", thrown.Message, StringComparison.Ordinal);
-        Assert.All(_logs.Written, w => Assert.DoesNotContain("ada@example.com", w, StringComparison.Ordinal));
+        Assert.Contains("String is sent or read as a vendor's body", thrown.Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -131,7 +131,7 @@ public sealed class ContractShapeTests
     [Fact]
     public async Task A_members_name_is_cased_as_the_wire_cases_it()
     {
-        string[] names = ["Id", "ID", "URLValue", "IOStream", "already", "X", "ABC", "A1b", "TenantKey"];
+        string[] names = ["Id", "IDs", "URLValue", "IOStream", "already", "X", "ABC", "A1b", "TenantKey"];
         var output = await Probe.CompileAsync("Contracts", $$"""
             using Levee;
             namespace App;

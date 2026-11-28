@@ -26,7 +26,7 @@ public sealed class ProviderTests
             [Provider("vendor")]
             public sealed class Vendor(ProviderClient<Vendor> vendor)
             {
-                [ProviderAction("lookup", SafeToRepeat = true)]
+                [ProviderAction("lookup", Repeats.Safely)]
                 public Task<Result<Quote>> LookupAsync(CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Get("q"), ct);
             }
 
@@ -157,14 +157,14 @@ public sealed class ProviderTests
             [Provider("other")]
             public sealed class Other(ProviderClient<Other> other)
             {
-                [ProviderAction("later")]
+                [ProviderAction("later", Repeats.Safely)]
                 public Task<Result<Quote>> LaterAsync(CancellationToken ct)
                 {
                     Task<Result<Quote>> Send() => other.SendAsync<Quote>(ProviderRequest.Get("q"), ct);
                     return Send();
                 }
 
-                [ProviderAction("read")]
+                [ProviderAction("read", Repeats.Safely)]
                 public Task<Result<Quote>> ReadAsync(CancellationToken ct) =>
                     other.SendAsync(ProviderRequest.Get("q"), reply => reply.Status == HttpStatusCode.OK ? reply.Read<Quote>() : reply.Unexpected(), ct);
             }
@@ -185,7 +185,7 @@ public sealed class ProviderTests
         [Provider("other")]
         public sealed class Other(ProviderClient<Other> other)
         {
-            [ProviderAction("pretend")]
+            [ProviderAction("pretend", Repeats.Safely)]
             public Task<Result<Quote>> PretendAsync(CancellationToken ct) => other.SendAsync<Quote>(ProviderRequest.Get("q"), ct, action: "LookupAsync");
         }
         """, "Other.PretendAsync, naming its action by hand,")]
@@ -218,7 +218,7 @@ public sealed class ProviderTests
     [InlineData("""
         public abstract class Shared<TSelf>(ProviderClient<TSelf> client) where TSelf : class
         {
-            [ProviderAction("lookup", SafeToRepeat = true)]
+            [ProviderAction("lookup", Repeats.Safely)]
             public Task<Result<Quote>> LookupAsync(CancellationToken ct) => client.SendAsync<Quote>(ProviderRequest.Get("q"), ct);
         }
         """, "Shared.LookupAsync sends through ProviderClient<TSelf>")]
@@ -234,41 +234,37 @@ public sealed class ProviderTests
 
     [Theory]
     [InlineData("""
-        [ProviderAction("raw", SafeToRepeat = true)]
+        [ProviderAction("raw", Repeats.Safely)]
         public Task<Result<System.Text.Json.JsonElement>> RawAsync(CancellationToken ct) => other.SendAsync<System.Text.Json.JsonElement>(ProviderRequest.Get("q"), ct);
-        """, "ProviderClient.SendAsync takes System.Text.Json.JsonElement as a vendor's body, and System.Text.Json.JsonElement isn't one")]
+        """, "ProviderClient.SendAsync takes System.Text.Json.JsonElement as a vendor's body, and System.Text.Json.JsonElement isn't a record class of the vendor's")]
     [InlineData("""
-        [ProviderAction("text", SafeToRepeat = true)]
+        [ProviderAction("text", Repeats.Safely)]
         public Task<Result<string>> TextAsync(CancellationToken ct) => other.SendAsync(ProviderRequest.Get("q"), reply => reply.Read<string>(), ct);
-        """, "ProviderReply.Read takes string as a vendor's body, and string isn't one")]
+        """, "ProviderReply.Read takes string as a vendor's body, and string isn't a record class of the vendor's")]
     [InlineData("""
-        [ProviderAction("note")]
+        [ProviderAction("note", Repeats.Safely)]
         public Task<Result<Unit>> NoteAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Post("notes", "hello"), ct);
         """, "ProviderRequest.Post takes string as a vendor's body")]
     [InlineData("""
-        [ProviderAction("many")]
+        [ProviderAction("many", Repeats.Safely)]
         public Task<Result<Unit>> ManyAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Put("notes", new System.Collections.Generic.List<Quote>()), ct);
         """, "ProviderRequest.Put takes System.Collections.Generic.List<Quote> as a vendor's body")]
     [InlineData("""
-        [ProviderAction("wide", SafeToRepeat = true)]
-        public Task<Result<Wide>> WideAsync(CancellationToken ct) => other.SendAsync<Wide>(ProviderRequest.Get("q"), ct);
-        """, "ProviderClient.SendAsync takes Wide as a vendor's body, and Wide.Rest gathers what the vendor sent into [JsonExtensionData]")]
+        [ProviderAction("bag", Repeats.Safely)]
+        public Task<Result<Bag>> BagAsync(CancellationToken ct) => other.SendAsync<Bag>(ProviderRequest.Get("q"), ct);
+        """, "ProviderClient.SendAsync takes Bag as a vendor's body, and Bag isn't a record class of the vendor's")]
     [InlineData("""
-        [ProviderAction("outer", SafeToRepeat = true)]
-        public Task<Result<Outer>> OuterAsync(CancellationToken ct) => other.SendAsync(ProviderRequest.Get("q"), reply => reply.Read<Outer>(), ct);
-        """, "ProviderReply.Read takes Outer as a vendor's body, and Wide.Rest gathers what the vendor sent into [JsonExtensionData]")]
-    public async Task A_vendors_body_is_one_of_its_records_gathering_nothing_into_extension_data(string action, string named)
+        [ProviderAction("point", Repeats.Safely)]
+        public Task<Result<Point>> PointAsync(CancellationToken ct) => other.SendAsync(ProviderRequest.Get("q"), reply => reply.Read<Point>(), ct);
+        """, "ProviderReply.Read takes Point as a vendor's body, and Point isn't a record class of the vendor's")]
+    public async Task A_vendors_body_is_a_record_class_of_its_own(string action, string named)
     {
         foreach (var role in new[] { "Adapter", "Infrastructure", "Composition" })
         {
             var output = await Compile(role, $$"""
-                public sealed record Wide(string Id)
-                {
-                    [System.Text.Json.Serialization.JsonExtensionData]
-                    public System.Collections.Generic.Dictionary<string, object>? Rest { get; init; }
-                }
+                public sealed class Bag { public string? Part { get; set; } }
 
-                public sealed record Outer(System.Collections.Generic.List<Wide> Inner);
+                public readonly record struct Point(int X, int Y);
 
                 [Provider("other")]
                 public sealed class Other(ProviderClient<Other> other)
@@ -281,19 +277,24 @@ public sealed class ProviderTests
         }
     }
 
+    /// <summary>What a record gathers beyond its members goes nowhere but the adapter's mapping: no log holds a body.</summary>
     [Fact]
-    public async Task A_vendors_records_and_Unit_are_its_bodies()
+    public async Task A_vendors_records_and_Unit_are_its_bodies_extension_data_and_all()
     {
         var output = await Compile("Adapter", """
-            public sealed record Order(string Id, [property: Personal] string Email);
+            public sealed record Order(string Id, string Email)
+            {
+                [System.Text.Json.Serialization.JsonExtensionData]
+                public System.Collections.Generic.Dictionary<string, System.Text.Json.JsonElement>? Rest { get; init; }
+            }
 
             [Provider("other")]
             public sealed class Other(ProviderClient<Other> other)
             {
-                [ProviderAction("order")]
+                [ProviderAction("order", Repeats.Safely)]
                 public Task<Result<Order>> OrderAsync(Quote quote, CancellationToken ct) => other.SendAsync<Order>(ProviderRequest.Post("orders", quote), ct);
 
-                [ProviderAction("forget")]
+                [ProviderAction("forget", Repeats.Safely)]
                 public Task<Result<Unit>> ForgetAsync(CancellationToken ct) =>
                     other.SendAsync(ProviderRequest.Delete("orders/1"), reply => reply.Status == HttpStatusCode.NoContent ? reply.Read<Unit>() : reply.Unexpected(), ct);
             }
@@ -304,16 +305,77 @@ public sealed class ProviderTests
 
     [Theory]
     [InlineData("""
-        [ProviderAction("a")] public Task<Result<Unit>> GoAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Get("a"), ct);
-        [ProviderAction("b")] public Task<Result<Unit>> GoAsync(int times, CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Get("b"), ct);
+        [ProviderAction("charge", Repeats.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Post("charges", quote), ct);
+        """, "Other.ChargeAsync repeats by its key and sends none")]
+    [InlineData("""
+        [ProviderAction("read", Repeats.Safely)]
+        public Task<Result<Quote>> ReadAsync(string key, CancellationToken ct) => other.SendAsync<Quote>(ProviderRequest.Get("q").WithIdempotencyKey(key), ct);
+        """, "Other.ReadAsync repeats safely and sends an idempotency key")]
+    [InlineData("""
+        [ProviderAction("charge", Repeats.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(Guid.NewGuid().ToString()), ct);
+        """, "Other.ChargeAsync sends an idempotency key made where it's sent (Guid.NewGuid)")]
+    [InlineData("""
+        [ProviderAction("charge", Repeats.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey($"charge-{Guid.CreateVersion7():N}"), ct);
+        """, "Other.ChargeAsync sends an idempotency key made where it's sent (Guid.CreateVersion7)")]
+    [InlineData("""
+        [ProviderAction("charge", Repeats.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(Random.Shared.Next().ToString(System.Globalization.CultureInfo.InvariantCulture)), ct);
+        """, "Other.ChargeAsync sends an idempotency key made where it's sent (Random.Next)")]
+    public async Task A_keyed_action_sends_a_key_it_was_handed_and_one_that_repeats_safely_sends_none(string action, string named)
+    {
+        var output = await Compile("Adapter", $$"""
+            [Provider("other")]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                {{action}}
+            }
+            """);
+
+        Assert.Contains(Raw(output), m => m.StartsWith(named, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_keyed_action_handed_its_key_wherever_in_it_its_sent_is_held()
+    {
+        var output = await Compile("Adapter", """
+            [Provider("other")]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("charge", Repeats.ByKey)]
+                public Task<Result<Unit>> ChargeAsync(Quote quote, string orderId, CancellationToken ct) =>
+                    other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey($"order-{orderId}"), ct);
+
+                [ProviderAction("refund", Repeats.ByKey, KeyHeader = "X-Refund-Key")]
+                public Task<Result<Unit>> RefundAsync(string orderId, CancellationToken ct)
+                {
+                    var request = ProviderRequest.Post($"refunds/{Uri.EscapeDataString(orderId)}");
+                    Task<Result<Unit>> Send() => other.SendAsync<Unit>(request.WithIdempotencyKey(orderId), ct);
+                    return Send();
+                }
+            }
+            """);
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Theory]
+    [InlineData("""
+        [ProviderAction("a", Repeats.Safely)] public Task<Result<Unit>> GoAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Get("a"), ct);
+        [ProviderAction("b", Repeats.Safely)] public Task<Result<Unit>> GoAsync(int times, CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Get("b"), ct);
         """, "in methods named GoAsync", true)]
     [InlineData("""
-        [ProviderAction("a")] public Task<Result<Unit>> OneAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Get("a"), ct);
-        [ProviderAction("a")] public Task<Result<Unit>> TwoAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Get("b"), ct);
+        [ProviderAction("a", Repeats.Safely)] public Task<Result<Unit>> OneAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Get("a"), ct);
+        [ProviderAction("a", Repeats.Safely)] public Task<Result<Unit>> TwoAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Get("b"), ct);
         """, "named 'a'", true)]
     [InlineData("""
-        [ProviderAction("a")] public Task<Result<Unit>> OneAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Get("a"), ct);
-        [ProviderAction("b")] public Task<Result<Unit>> TwoAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Get("b"), ct);
+        [ProviderAction("a", Repeats.Safely)] public Task<Result<Unit>> OneAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Get("a"), ct);
+        [ProviderAction("b", Repeats.Safely)] public Task<Result<Unit>> TwoAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Get("b"), ct);
         public Task<Result<Unit>> OneAsync(int times, CancellationToken ct) => OneAsync(ct);
         """, "", false)]
     public async Task Each_action_has_a_method_and_a_name_of_its_own(string actions, string twice, bool refused)

@@ -54,8 +54,14 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
     }
 }
 
-/// <summary>One of a typed client's actions, as its method declares it.</summary>
-internal sealed record ProviderAction(string Name, bool SafeToRepeat);
+/// <summary>One of a typed client's actions, as its method declares it: <paramref name="KeyHeader"/> is the header a keyed one sends its key in.</summary>
+internal sealed record ProviderAction(string Name, Repeats Repeats, string? KeyHeader)
+{
+    /// <summary>The IETF's header for a request's idempotency key (draft-ietf-httpapi-idempotency-key-header), which most vendors take.</summary>
+    public const string StandardKeyHeader = "Idempotency-Key";
+
+    public bool Keyed => Repeats == Repeats.ByKey;
+}
 
 /// <summary>A typed client's actions, by the name of the method that sends as each: what a send is told by its caller's name.</summary>
 internal static class ProviderActions<TClient>
@@ -70,7 +76,7 @@ internal static class ProviderActions<TClient>
             ? action
             : throw new InvalidOperationException(
                 $"{(method.Length == 0 ? "A method" : method)} sends through ProviderClient<{typeof(TClient).Name}> but isn't one of {typeof(TClient).Name}'s actions: "
-                + "mark it [ProviderAction(\"name\", SafeToRepeat = ...)], so whether what it sends is safe to repeat is declared, once, where it's sent.");
+                + "mark it [ProviderAction(\"name\", Repeats.Safely)] or [ProviderAction(\"name\", Repeats.ByKey)], so why sending it again does nothing twice is declared, once, where it's sent.");
 
     private static Dictionary<string, ProviderAction> Declared()
     {
@@ -92,6 +98,25 @@ internal static class ProviderActions<TClient>
         {
             throw new InvalidOperationException($"{typeof(TClient).Name} declares the action '{twice.Key}' on {string.Join(" and ", twice.Select(d => d.Method))}: give each a name of its own.");
         }
-        return declared.ToDictionary(d => d.Method, d => new ProviderAction(d.Action!.Name, d.Action.SafeToRepeat), StringComparer.Ordinal);
+        return declared.ToDictionary(d => d.Method, d => Of(d.Method, d.Action!), StringComparer.Ordinal);
+    }
+
+    private static ProviderAction Of(string method, ProviderActionAttribute declared)
+    {
+        if (!Enum.IsDefined(declared.Repeats))
+        {
+            throw new InvalidOperationException($"{typeof(TClient).Name}.{method}'s [ProviderAction] repeats as {(int)declared.Repeats}, which Repeats doesn't name.");
+        }
+        if (declared.Repeats == Repeats.Safely && declared.KeyHeader is not null)
+        {
+            throw new InvalidOperationException(
+                $"{typeof(TClient).Name}.{method} repeats safely and names a key header, {declared.KeyHeader}: a key is what a keyed action repeats by. "
+                + "Fix: declare it Repeats.ByKey and send its key, or take KeyHeader off.");
+        }
+        if (declared.KeyHeader is { } header && string.IsNullOrWhiteSpace(header))
+        {
+            throw new InvalidOperationException($"{typeof(TClient).Name}.{method}'s [ProviderAction] names an empty key header.");
+        }
+        return new(declared.Name, declared.Repeats, declared.Repeats == Repeats.ByKey ? declared.KeyHeader ?? ProviderAction.StandardKeyHeader : null);
     }
 }

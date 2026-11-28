@@ -17,7 +17,7 @@ pipeline: authorize, scope, open the unit of work, run the handler, audit, commi
 | `Levee.Oxbow` | `IJobs` on Oxbow: an operation enqueued in its caller's transaction, run later through the pipeline. |
 | `Levee.AspNetCore` | `GET /ops`, `POST /ops/{name}` and, for a subscription, `GET /ops/{name}/events?input={json}` (server-sent events): the catalog over HTTP, no logic of its own. |
 | `Levee.Client` | A typed client for `/ops`: send an operation, get its `Result`, typed by a Contracts project's `LeveeCatalog`; a write retried under one idempotency key. For Client and Host projects; the core roles can't reference it. |
-| `Levee.Http` | A vendor's API from an adapter: a typed client per provider through `IHttpClientFactory`, retried only where an action is declared safe to repeat, its failures as Levee's, its logs redacted, an event per attempt ([docs/providers.md](docs/providers.md)). For Adapter and Infrastructure projects; the core roles, Client and Projection can't reference it. |
+| `Levee.Http` | A vendor's API from an adapter: a typed client per provider through `IHttpClientFactory`, every action safe to send again by what it is or by the vendor's idempotency key, so retried, its failures as Levee's, its logs the exchange's shape and never a body, an event per attempt ([docs/providers.md](docs/providers.md)). For Adapter and Infrastructure projects; the core roles, Client and Projection can't reference it. |
 | `Levee.Mcp` | The catalog over MCP: a tool per operation a client may call, through the dispatcher, no logic of its own. |
 | `Levee.Testing` | Postgres for pipeline tests as production has it (Testcontainers): Levee's schema run by the owner, the app's role held to row-level security. Test and TestSupport projects only. |
 | `Levee.Cli` | `dotnet levee`: scaffold an app, generate operations, list and publish the catalog and hold the build to it, print the database's SQL. Pinned per app. |
@@ -63,9 +63,9 @@ such project beside the findings, as an entry with `"incomplete": true` and no r
 
 `catalog.json`, beside the Host, is the published catalog: what clients and queued jobs were built against, written one
 way (ordered, indented) so a change to it reads as a diff in review. `dotnet levee diff` fails on every change the build
-makes that it doesn't record, as a public API change fails until it's recorded, and names each that strands a client or a
-queued job, with its fix: a new required input, a removed member or error code, a renamed operation, an answer that may
-now be null. Recording a breaking change, in the same change, is the deliberate act; no flag passes one.
+makes that it doesn't record, as a public API change fails until it's recorded, and names each that strands a client, a
+queued job, or an answer the platform kept, with its fix: a new required input, a removed member or error code, a renamed
+operation, an answer that may now be null. Recording a breaking change, in the same change, is the deliberate act; no flag passes one.
 `check` holds every project that publishes a catalog to it (in `--json`, each change is an entry of rule `catalog`), and
 `new` publishes the scaffold's. [docs/catalog.md](docs/catalog.md) has what strands whom, and why.
 
@@ -141,7 +141,7 @@ line, with why. The Host composes and
 drives: it names nothing of Application's or Domain's, and reaches them only through the dispatcher (LEVEE013).
 
 An adapter calls a vendor over HTTP through a typed provider client (`Levee.Http`): the vendor's records and
-actions, each declared safe to repeat or not, mapped into the app's own types by the adapter, so none of the vendor's
+actions, each declared to repeat safely or by the vendor's idempotency key, mapped into the app's own types by the adapter, so none of the vendor's
 leaves it ([docs/providers.md](docs/providers.md)).
 
 ## An operation
@@ -176,7 +176,11 @@ app.MapLeveeOperations(http => MyAuth.PrincipalAsync(http)); // a lookup if need
   none), where the catalog is composed, so their `[Refuses]` codes reach every client. A caller with no credentials is an
   `AnonymousPrincipal`, for what anyone may do.
 - An operation declares only reads unless it says otherwise, and runs in a `read only` transaction: an undeclared write
-  is `effects.undeclared`, refused by Postgres.
+  is `effects.undeclared`, refused by Postgres. What it sends from its handler is what it does: an operation sent there
+  declares no effect its sender doesn't (a read sends reads; only an `External` one sends an `External` one), and a sender
+  that may be run again sends nothing that may not, since its repeat would send it again. A check (an access policy, an
+  admission) has no effects, so what it sends is held as a read's is. Each is a bug, answered `internal` before the sent
+  operation's handler runs.
 - Every operation declares one scope (LEVEE106): its input's (`IScopedOperation`), its caller's (`CallerScoped = true`, from
   a principal that is an `IScopedPrincipal`: an API key issued to one tenant), none (`Unscoped = true`: it sees no tenant's
   rows, only `Shared` tables), or every scope (`Platform = true`). The
@@ -252,7 +256,7 @@ must be recorded, a declined application) is part of the result type.
   with `OperationFailedException` (over HTTP, a last `error` event).
 - **Retries.** `Error.Transient` (`Unavailable` and `internal`) means the same call may succeed later: jobs retry it with
   Oxbow's backoff, or after the error's own `RetryAfter` when it has one, and cancel on anything else. The store's contention (serialization failures, deadlocks) and an
-  unreachable database are `Unavailable`. `Error.Unavailable(code, message, retryAfter)` carries a vendor's wait. A vendor's own failures, through `Levee.Http`, are Levee's `provider.*` codes, transient only where repeating the action is safe.
+  unreachable database are `Unavailable`. `Error.Unavailable(code, message, retryAfter)` carries a vendor's wait. A vendor's own failures, through `Levee.Http`, are Levee's `provider.*` codes, transient wherever sending again may help, since every action is safe to send again.
 - **Fields.** `Error.Validation(code, message, fields)` says what's wrong with each field by its path; malformed input
   names the field it broke on.
 - **Over HTTP**, every failure is `application/problem+json` (RFC 9457), a bug in a policy, an admission, an input's own
@@ -343,7 +347,7 @@ build output alone is enough to write it right. [docs/rules.md](docs/rules.md) i
 | LEVEE020 | Only generated code builds the catalog: no descriptor, catalog or catalog part by hand outside tests. |
 | LEVEE021 | A principal is made and held only where the app composes (Composition, Host, Tool): Kernel, Contracts, Domain, Application and adapters act as the caller their context names. A process sends through its `ProcessContext`, never the `Dispatcher`. |
 | LEVEE022 | No SQL names `levee_signals`: a change signal is raised with `IChangeSignals.RaiseAsync` and watched with `WatchAsync`. |
-| LEVEE023 | An Adapter or Infrastructure project makes, asks for, holds or sends through no `HttpClient` of its own: a vendor is called through its typed provider client, which sends only from its declared actions. |
+| LEVEE023 | An Adapter or Infrastructure project makes, asks for, holds or sends through no `HttpClient` of its own: a vendor is called through its typed provider client, which sends only from its declared actions, each repeating safely or by a key it's handed, and its bodies the vendor's records. |
 | LEVEE101–103 | Every operation has exactly one handler, and names are unique (checked where the catalog is built). |
 | LEVEE104 | An operation is a public top-level class with `[Operation(name, access)]` and `IOperation<T>`; names are lowercase and dotted. |
 | LEVEE105 | An operation with effects declares its idempotency. |

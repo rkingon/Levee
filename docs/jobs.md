@@ -47,11 +47,14 @@ integration event is the same shape: the event is the job.
   platform (`Effects.External`) is retried only when it declares `Idempotency.Idempotent`, as a client retries it: its
   writes rolled back, but what it did outside (a charge, a message) may have happened, so any other failure of one cancels
   the job, its `RetryAfter` included, for a person to look at.
+- **What it sends, it does:** an operation its handler sends is held to what the job's operation declares: an effect it
+  doesn't declare, or one that may not run again sent from one that may, is a bug before the sent one's handler runs, so
+  a job retried by what it declares never sends again what may not be.
 - **Interrupted is not failed.** A job stopped mid-handler (a shutdown, a crash, a lost lease) is run again: that's
-  at-least-once delivery itself, and no rule of Levee's can tell whether a vendor call it had made went through. An
-  action that must never happen twice carries the vendor's idempotency key, taken from the operation's input (never minted
-  per send), and is declared `SafeToRepeat`: then a run again is a repeat the vendor answers once
-  ([providers.md](providers.md)).
+  at-least-once delivery itself, and no rule of Levee's can tell whether a vendor call it had made went through. A
+  vendor's action through `Levee.Http` is harmless to send again, by what it is or by the idempotency key it carries,
+  taken from the operation's input (never made per send), so a run again is a repeat the vendor answers once
+  ([providers.md](providers.md)); an effect of another kind (an email over SMTP) is the operation's to hold.
 - **Traced:** its span links to the operation that enqueued it, whose trace it carries beside its input
   ([telemetry.md](telemetry.md#jobs-and-processes)).
 

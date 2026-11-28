@@ -99,6 +99,15 @@ public sealed class IdempotencyTests
         Assert.Equal(ErrorKind.Internal, again.Error!.Kind);
     }
 
+    /// <summary>Why a result member's nullability tightened is breaking: what was kept with null is read back by the new type.</summary>
+    [Fact]
+    public async Task A_kept_answer_with_null_where_the_member_no_longer_takes_it_cant_be_replayed()
+    {
+        var again = await ReplayKept("""{"name":"ci","ref":null,"copies":2}""");
+
+        Assert.Equal(ErrorKind.Internal, again.Error!.Kind);
+    }
+
     [Fact]
     public async Task A_kept_answer_with_a_member_removed_since_replays()
     {

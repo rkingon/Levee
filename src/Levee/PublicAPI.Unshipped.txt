@@ -6,7 +6,6 @@ Levee.LeveeContractAttribute.Contract.get -> string!
 Levee.LeveeContractAttribute.LeveeContractAttribute(System.Type! operation, string! contract) -> void
 Levee.LeveeContractAttribute.Operation.get -> System.Type!
 Levee.LeveeTelemetry
-const Levee.LeveeErrors.ProviderOutcomeUnknown = "provider.outcome_unknown" -> string!
 const Levee.LeveeErrors.ProviderRateLimited = "provider.rate_limited" -> string!
 const Levee.LeveeErrors.ProviderUnavailable = "provider.unavailable" -> string!
 const Levee.LeveeErrors.ProviderUnexpectedResponse = "provider.unexpected_response" -> string!

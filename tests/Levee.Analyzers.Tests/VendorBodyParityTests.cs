@@ -1,0 +1,57 @@
+using System.Reflection;
+using Microsoft.CodeAnalysis;
+
+namespace Levee.Analyzers.Tests;
+
+/// <summary>
+/// A vendor's body is held twice, by LEVEE023 over the source and by the client before a send: each case here goes through
+/// both, and the two must agree.
+/// </summary>
+public sealed class VendorBodyParityTests
+{
+    private static readonly MetadataReference Http = MetadataReference.CreateFromFile(typeof(Levee.Http.ProviderClient<>).Assembly.Location);
+
+    [Theory]
+    [InlineData("public sealed record Quote(string Part);", "Quote", false)]
+    [InlineData("public sealed record Quote(string Part) { [System.Text.Json.Serialization.JsonExtensionData] public System.Collections.Generic.Dictionary<string, object>? Rest { get; init; } }", "Quote", false)]
+    [InlineData("[System.Text.Json.Serialization.JsonDerivedType(typeof(Card), \"card\")] public abstract record Pay; public sealed record Card(string Last4) : Pay;", "Pay", false)]
+    [InlineData("", "Levee.Unit", false)]
+    [InlineData("public sealed class Quote { public string? Part { get; set; } }", "Quote", true)]
+    [InlineData("public readonly record struct Quote(string Part);", "Quote", true)]
+    [InlineData("", "string", true)]
+    [InlineData("", "System.Text.Json.JsonElement", true)]
+    [InlineData("public sealed record Quote(string Part);", "System.Collections.Generic.List<Quote>", true)]
+    [InlineData("", "object", true)]
+    public async Task The_build_and_the_client_agree_on_a_vendors_body(string types, string body, bool refused)
+    {
+        var name = $"Bodies{(types + body).GetHashCode(StringComparison.Ordinal):x8}";
+        var output = await Probe.CompileAsync("Adapter", $$"""
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Levee;
+            using Levee.Http;
+
+            {{types}}
+
+            [Provider("vendor")]
+            public sealed class Vendor(ProviderClient<Vendor> vendor)
+            {
+                [ProviderAction("read", Repeats.Safely)]
+                public Task<Result<{{body}}>> ReadAsync(CancellationToken ct) => vendor.SendAsync(ProviderRequest.Get("q"), reply => reply.Read<{{body}}>(), ct);
+            }
+
+            public static class Named { public static Type Body => typeof({{body}}); }
+            """, name, GeneratorTests.Levee, Http);
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        var built = output.Errors.Any(e => e.Id == "LEVEE023" && e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("as a vendor's body", StringComparison.Ordinal));
+
+        using var image = new MemoryStream();
+        Assert.True(output.Compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var type = (Type)Assembly.Load(image.ToArray()).GetType("Named", throwOnError: true)!.GetProperty("Body")!.GetValue(null)!;
+        var sent = Record.Exception(() => Levee.Http.VendorRecords.Hold(type)) is null;
+
+        Assert.Equal(refused, built);
+        Assert.Equal(!refused, sent);
+    }
+}

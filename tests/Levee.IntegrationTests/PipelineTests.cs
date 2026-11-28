@@ -1440,6 +1440,26 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Contains("AfterCommit, an interceptor of EF's transactions", refused.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task An_interceptor_of_EFs_transactions_registered_in_EFs_own_services_is_refused_at_start()
+    {
+        // EF runs every IInterceptor its internal service provider holds, as it runs those in the options.
+        var ef = new ServiceCollection()
+            .AddEntityFrameworkNpgsql()
+            .AddSingleton<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor, AfterCommit>()
+            .BuildServiceProvider();
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(postgres.App).UseInternalServiceProvider(ef));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        using var host = builder.Build();
+
+        var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("AfterCommit, an interceptor of EF's transactions", refused.Message, StringComparison.Ordinal);
+    }
+
     private sealed class AfterCommit : Microsoft.EntityFrameworkCore.Diagnostics.DbTransactionInterceptor;
 
     [Fact]

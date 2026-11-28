@@ -725,9 +725,16 @@ public sealed class OperationGenerator : IIncrementalGenerator
         var name = MetadataName(named);
         if (named.TypeKind == TypeKind.Enum)
         {
-            return named.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue).GroupBy(f => f.ConstantValue).FirstOrDefault(g => g.Count() > 1) is { } alias
-                ? (here, $"names {string.Join(" and ", alias.Select(f => f.Name))} the one value, which the wire writes by one name, so what a caller means by the "
-                    + "other is lost. Fix: give each member a value of its own; a name kept for an old one is a member of its own, mapped in the handler")
+            var values = named.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue).ToList();
+            if (values.GroupBy(f => f.ConstantValue).FirstOrDefault(g => g.Count() > 1) is { } alias)
+            {
+                return (here, $"names {string.Join(" and ", alias.Select(f => f.Name))} the one value, which the wire writes by one name, so what a caller means by the "
+                    + "other is lost. Fix: give each member a value of its own; a name kept for an old one is a member of its own, mapped in the handler");
+            }
+            // The wire reads an enum's name whatever its case.
+            return values.GroupBy(ContractShape.EnumName, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { } same
+                ? (here, $"writes {string.Join(" and ", same.Select(f => f.Name))} by one name, {same.Key}, which the wire reads whatever its case, so it reads "
+                    + "both as the first. Fix: give each member a wire name of its own ([JsonStringEnumMemberName])")
                 : null;
         }
         if (ContractLanguage.Scalars.Contains(name)
@@ -800,7 +807,13 @@ public sealed class OperationGenerator : IIncrementalGenerator
         {
             return (here, $"declares a member or constructor besides its parameters, which decides on its own what the wire reads or writes. {Language}");
         }
-        foreach (var parameter in ContractShape.Positional(named))
+        var positional = ContractShape.Positional(named).ToList();
+        if (positional.GroupBy(p => ContractShape.WireName(named, p), StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { } collide)
+        {
+            return (here, $"writes {string.Join(" and ", collide.Select(p => p.Name))} under one name, {collide.Key}, which the wire reads whatever its case, so "
+                + "it can't tell them apart. Fix: give each member a wire name of its own ([property: JsonPropertyName(...)])");
+        }
+        foreach (var parameter in positional)
         {
             if (Unwritable(parameter) is { } problem)
             {
@@ -823,9 +836,10 @@ public sealed class OperationGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// Why a member's default isn't a value the wire writes, so the published catalog can't show what a caller who leaves it
-    /// out is sent as, or null: a struct's zero (only its converter knows its JSON), an enum value with no name, a number JSON
-    /// has none for.
+    /// Why a member's default isn't a value the wire writes and reads back as itself, so the published catalog can't show what
+    /// a caller who leaves it out is sent as, or null: a struct's zero (only its converter knows its JSON), null where the member
+    /// takes none (read in, it can't be written back out), an enum value with no name, a number JSON has none for, text JSON
+    /// can't carry.
     /// </summary>
     private static string? Unwritable(IParameterSymbol member)
     {
@@ -840,6 +854,11 @@ public sealed class OperationGenerator : IIncrementalGenerator
             null when member.Type.IsValueType && !nullable =>
                 $"defaults to {type.ToDisplayString()}'s zero (= default), which its converter writes as it likes, so no schema can show what a caller that leaves it out "
                 + "is read as. Fix: no default, or make it nullable and default to null",
+            null when !ContractShape.TakesNull(member) =>
+                "defaults to null, which the member doesn't take: a caller that leaves it out is read with a null the wire refuses to write back. "
+                + "Fix: make it nullable, or default to a value",
+            string text when Unpaired(text) => "defaults to text with half a surrogate pair, which JSON can't carry. Fix: a default of whole characters, or none",
+            char single when char.IsSurrogate(single) => "defaults to half a surrogate pair, which JSON can't carry. Fix: a default of a whole character, or none",
             double number when double.IsNaN(number) || double.IsInfinity(number) => NotFinite(number.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             float number when float.IsNaN(number) || float.IsInfinity(number) => NotFinite(number.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             { } value when type.TypeKind == TypeKind.Enum && !type.GetMembers().OfType<IFieldSymbol>().Any(f => f.HasConstantValue && Equals(f.ConstantValue, value)) =>
@@ -849,6 +868,22 @@ public sealed class OperationGenerator : IIncrementalGenerator
 
         static string NotFinite(string number) =>
             $"defaults to {number}, which the wire can't write: it writes numbers as JSON numbers, and JSON has none for it. Fix: a finite default, or none";
+
+        static bool Unpaired(string text)
+        {
+            for (var i = 0; i < text.Length; i++)
+            {
+                if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+                {
+                    i++;
+                }
+                else if (char.IsSurrogate(text[i]))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     /// <summary>A System.Text.Json attribute (of the given name), or one a library derives from one.</summary>

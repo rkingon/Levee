@@ -14,6 +14,15 @@ public sealed class Alpha4AuditTests
     [InlineData(Size, "Size A = (Size)5", "defaults to 5, which names no member of Size")]
     [InlineData("", "double A = double.NaN", "defaults to NaN, which the wire can't write")]
     [InlineData("", "float A = float.PositiveInfinity", "defaults to Infinity, which the wire can't write")]
+    // Round two: what the wire writes as one name, and a default it can't write back.
+    [InlineData("public enum Plan { Pro, PRO }", "Plan A", "writes Pro and PRO by one name, pro")]
+    [InlineData("public enum Plan { [System.Text.Json.Serialization.JsonStringEnumMemberName(\"basic\")] Free, Basic }", "Plan A", "writes Free and Basic by one name, basic")]
+    [InlineData("public sealed record Line([property: System.Text.Json.Serialization.JsonPropertyName(\"sku\")] int Code, int Sku);", "Line A", "writes Code and Sku under one name, sku")]
+    [InlineData("", "int Ab, int AB", "writes Ab and AB under one name, ab")]
+    [InlineData("", "string A = null!", "defaults to null, which the member doesn't take")]
+    [InlineData("public sealed record Box<T>(T Item = default!) where T : class;", "Box<string> A", "defaults to null, which the member doesn't take")]
+    [InlineData("", "string A = \"\\ud800\"", "defaults to text with half a surrogate pair")]
+    [InlineData("", "char A = '\\udc00'", "defaults to half a surrogate pair")]
     public async Task What_the_catalog_cant_show_as_the_wire_writes_it_is_outside_the_language(string types, string members, string problem)
     {
         var output = await Compile(types, members);
@@ -27,6 +36,9 @@ public sealed class Alpha4AuditTests
     [InlineData(Size, "Size A = Size.Large, Size? B = null, Size? C = Size.Small")]
     [InlineData("", "int A = 0, int B = default, int? C = default, string? D = null, System.Guid? E = null, double F = 0.5")]
     [InlineData("[System.Flags] public enum Tags { None = 0, Red = 1, Blue = 2 }", "Tags A = Tags.Red")]
+    [InlineData("public enum Plan { [System.Text.Json.Serialization.JsonStringEnumMemberName(\"free-plan\")] Free, Basic }", "Plan A")]
+    [InlineData("public sealed record Line([property: System.Text.Json.Serialization.JsonPropertyName(\"code\")] int Sku, int Size);", "Line A")]
+    [InlineData("public sealed record Box<T>(T Item = default!);", "Box<string> A, string B = \"\\ud83d\\ude00\"")]
     public async Task A_default_the_wire_writes_and_an_enum_whose_values_are_its_own_are_in_it(string types, string members) =>
         Assert.DoesNotContain("LEVEE104", (await Compile(types, members)).Ids);
 

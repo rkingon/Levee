@@ -21,7 +21,7 @@ public interface IBannedWords
 [Port(SelectedBy = "Sample:Translations", Default = "none")]
 public interface ITranslations
 {
-    Task<Result<NoteText>> TranslateAsync(string text, Language language, CancellationToken ct);
+    Task<Result<NoteText>> TranslateAsync(NoteText text, Language language, CancellationToken ct);
 }
 
 public interface INotes : IRepository<Note>
@@ -92,7 +92,12 @@ internal sealed class TranslateNoteHandler(INotes notes, ITranslations translati
         {
             return Error.NotFound("note.missing", "There's no such note.");
         }
-        return (await translations.TranslateAsync(note.Text, language.Value, ct)).Map(text => new TranslationView(note.Id, language.Value.Code, text.Value));
+        var text = NoteText.From(note.Text);
+        if (!text.IsSuccess)
+        {
+            return text.Error;
+        }
+        return (await translations.TranslateAsync(text.Value, language.Value, ct)).Map(translated => new TranslationView(note.Id, language.Value.Code, translated.Value));
     }
 }
 

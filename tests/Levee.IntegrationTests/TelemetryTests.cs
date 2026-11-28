@@ -15,6 +15,7 @@ using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Oxbow;
 using Sample.Adapters;
+using Sample.Application;
 using Sample.Contracts;
 using Sample.Domain;
 
@@ -92,6 +93,27 @@ public sealed class TelemetryTests(PostgresFixture postgres) : IClassFixture<Pos
         var spans = _traced.InTrace(root.TraceId);
         Assert.Equal(["committed", "rolled_back"], spans.Select(s => Tag(s, "levee.transaction.outcome")));
         Assert.All(spans, s => Assert.Equal(true, Tag(s, "levee.handler.ran")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_call_whose_handler_carried_on_past_its_stores_refusal_is_answered_a_bug_and_told_rolled_back(bool writes)
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (acme, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        using var root = Traced.Root();
+
+        var swallowed = writes
+            ? await dispatcher.SendAsync(new WriteSwallowingRefusal(id, acme), ada, Ct)
+            : await dispatcher.SendAsync(new ReadSwallowingRefusal(acme), ada, Ct);
+
+        // Postgres answers COMMIT in an aborted transaction with ROLLBACK, and no error: it isn't the answer the handler gave.
+        Assert.Equal(LeveeErrors.Internal, swallowed.Error?.Code);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from notes where id = $1", id));
+        Assert.Equal("rolled_back", Tag(Assert.Single(_traced.InTrace(root.TraceId)), "levee.transaction.outcome"));
     }
 
     [Fact]
@@ -415,6 +437,56 @@ internal sealed class ThrowingAfterCommit : IObserver<DiagnosticListener>, IObse
         lock (_subscriptions)
         {
             _subscriptions.ForEach(s => s.Dispose());
+        }
+    }
+}
+
+/// <summary>Reads, then catches its store's refusal of the next statement and answers as if nothing failed.</summary>
+[Operation("probe.read_swallowing_refusal", "member")]
+public sealed record ReadSwallowingRefusal(string Tenant) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+/// <summary>Writes a note, then the same.</summary>
+[Operation("probe.write_swallowing_refusal", "member", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record WriteSwallowingRefusal(Guid Id, string Tenant) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class ReadSwallowingRefusalHandler(INotes notes, SampleDbContext db) : IOperationHandler<ReadSwallowingRefusal, int>
+{
+    public async Task<Result<int>> HandleAsync(ReadSwallowingRefusal operation, OperationContext context, CancellationToken ct)
+    {
+        var read = (await notes.ListAsync(ct)).Count;
+        await Swallowing.RefusalAsync(db, ct);
+        return read;
+    }
+}
+
+internal sealed class WriteSwallowingRefusalHandler(INotes notes, IFlush flush, SampleDbContext db) : IOperationHandler<WriteSwallowingRefusal, int>
+{
+    public async Task<Result<int>> HandleAsync(WriteSwallowingRefusal operation, OperationContext context, CancellationToken ct)
+    {
+        notes.Add(Note.Create(operation.Id, operation.Tenant, NoteText.From("swallowed").Value, context.Now));
+        await flush.FlushAsync(ct);
+        await Swallowing.RefusalAsync(db, ct);
+        return 1;
+    }
+}
+
+internal static class Swallowing
+{
+    /// <summary>The bug under test: the store refuses a statement, and the handler carries on.</summary>
+    public static async Task RefusalAsync(SampleDbContext db, CancellationToken ct)
+    {
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync("select 1 / 0", ct);
+        }
+        catch (PostgresException)
+        {
         }
     }
 }

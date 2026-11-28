@@ -27,6 +27,7 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
         services.AddLeveePostgres<SampleDbContext>();
         services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 2 }).AddLeveeJobs();
         services.AddSingleton<IAccessPolicy, TenantAccess>();
+        services.AddScoped<CleanupThatThrows>();
         return builder.Build();
     }
 
@@ -103,6 +104,29 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
             await postgres.TextAsync("select errors::text from oxbow_job where args::text like '%' || $1 || '%'", id.ToString()), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(VendorWork.ProcessChargeThenFailAndCleanupThrows)]
+    [InlineData(VendorWork.ProcessChargeThenSnoozeAndCleanupThrows)]
+    public async Task A_process_whose_last_run_ends_with_a_cleanup_that_throws_is_still_never_run_again(VendorWork work)
+    {
+        var id = Guid.CreateVersion7();
+
+        var state = await RunAsync(work, id);
+
+        Assert.Equal("cancelled", state);
+        Assert.Equal(1, Tries.Of[id]);
+    }
+
+    [Fact]
+    public void A_run_superseded_is_its_rescuers_whatever_else_failed_and_a_run_that_returned_is_done()
+    {
+        var superseded = new InvalidOperationException("Oxbow's own: the attempt was superseded");
+
+        Assert.Same(superseded, Run.Ending(new AttemptSuperseded(superseded), last: "a charge that can't run again"));
+        Assert.Null(Run.Ending(null, last: "a charge that can't run again"));
+        Assert.IsType<JobCancelException>(Run.Ending(new InvalidOperationException("after the charge"), last: "a charge that can't run again"));
+    }
+
     [Fact]
     public async Task A_process_whose_step_declares_a_repeat_harmless_is_run_again_and_finishes()
     {
@@ -124,6 +148,8 @@ public enum VendorWork
     ProcessChargeThenFail,
     ProcessChargeThenSnooze,
     ProcessUpsertThenSnooze,
+    ProcessChargeThenFailAndCleanupThrows,
+    ProcessChargeThenSnoozeAndCleanupThrows,
 }
 
 /// <summary>How many times each job's handler ran, by its id: for one that acts outside, how often that reached the vendor.</summary>
@@ -147,6 +173,11 @@ internal sealed class EnqueueVendorWorkHandler(IJobs jobs) : IOperationHandler<E
         if (operation.Work is VendorWork.ProcessChargeThenFail or VendorWork.ProcessChargeThenSnooze or VendorWork.ProcessUpsertThenSnooze)
         {
             await jobs.StartAsync(new VendorProcessInput(operation.Id, operation.Tenant, operation.Work), null, ct);
+            return Unit.Value;
+        }
+        if (operation.Work is VendorWork.ProcessChargeThenFailAndCleanupThrows or VendorWork.ProcessChargeThenSnoozeAndCleanupThrows)
+        {
+            await jobs.StartAsync(new CleanupProcessInput(operation.Id, operation.Tenant, operation.Work == VendorWork.ProcessChargeThenSnoozeAndCleanupThrows), null, ct);
             return Unit.Value;
         }
         IOperation job = operation.Work switch
@@ -227,5 +258,28 @@ internal sealed class VendorProcess : IProcess<VendorProcessInput>
             context.Snooze(TimeSpan.FromMilliseconds(100));
         }
         throw new InvalidOperationException($"{sent.Error.Code}: {sent.Error.Message}");
+    }
+}
+
+public sealed record CleanupProcessInput(Guid Id, string Tenant, bool Snoozes);
+
+/// <summary>A scoped service of the process's whose disposal throws, as its run's scope is disposed.</summary>
+internal sealed class CleanupThatThrows : IDisposable
+{
+    public void Dispose() => throw new InvalidOperationException("a cleanup, failing");
+}
+
+/// <summary>Sends a charge from a step that fails, then fails the run or snoozes, with a dependency whose cleanup throws.</summary>
+internal sealed class CleanupProcess(CleanupThatThrows cleanup) : IProcess<CleanupProcessInput>
+{
+    public async Task RunAsync(CleanupProcessInput input, ProcessContext context, CancellationToken ct)
+    {
+        _ = cleanup; // Held for the run's scope, which disposes it.
+        var sent = await context.StepAsync("send", token => context.SendAsync(new ChargeCard(input.Id, input.Tenant, Breaks: true), token), ct);
+        if (input.Snoozes)
+        {
+            context.Snooze(TimeSpan.FromMilliseconds(100));
+        }
+        throw new InvalidOperationException($"{sent.Error?.Code}: the charge failed");
     }
 }

@@ -7,18 +7,18 @@ namespace Levee.Http;
 
 /// <summary>
 /// What a typed provider client sends through: its vendor's base address and authentication, configured once where it's
-/// registered, its timeouts and retries, its failures as Levee's, its logs redacted, an event per attempt. Each send is made
-/// from one of <typeparamref name="TClient"/>'s actions, the method marked <see cref="ProviderActionAttribute"/> it's called
-/// in, which says whether it's safe to repeat. Made only by its registration, so no other HttpClient reaches the vendor.
+/// registered, its timeouts and retries, its failures as Levee's, an event and a log per attempt. Each send is made from one
+/// of <typeparamref name="TClient"/>'s actions, the method marked <see cref="ProviderActionAttribute"/> it's called in,
+/// which says why sending it again does nothing twice. Made only by its registration, so no other HttpClient reaches the
+/// vendor.
 /// </summary>
 /// <remarks>
-/// An action not safe to repeat is sent only from the handler of an operation that declares <see cref="Effects.External"/>,
-/// and goes out at most once per send, whatever handlers sit between. Its bodies are the vendor's records.
-/// Failures: a rate limit is <see cref="LeveeErrors.ProviderRateLimited"/>, and a vendor unreached or that never had the
-/// request whole (408) <see cref="LeveeErrors.ProviderUnavailable"/>, each with the vendor's wait when it says. A 5xx (a 503
-/// included), a timeout or an answer cut off is <see cref="LeveeErrors.ProviderUnavailable"/> when the action is safe to repeat, and
-/// <see cref="LeveeErrors.ProviderOutcomeUnknown"/> when it isn't, which nothing retries. An answer the action doesn't read is
-/// <see cref="LeveeErrors.ProviderUnexpectedResponse"/>. The caller's cancellation is thrown, never answered.
+/// A keyed action (<see cref="Repeats.ByKey"/>) carries its key on every attempt, and is sent only from the handler of an
+/// operation that declares <see cref="Effects.External"/>. Its bodies are the vendor's records.
+/// Failures: a rate limit is <see cref="LeveeErrors.ProviderRateLimited"/>; a vendor unreached, a 408, a 5xx, a timeout or an
+/// answer cut off <see cref="LeveeErrors.ProviderUnavailable"/>, each with the vendor's wait when it says, and tried again
+/// within the call when it names none; an answer the action doesn't read <see cref="LeveeErrors.ProviderUnexpectedResponse"/>.
+/// The caller's cancellation is thrown, never answered.
 /// </remarks>
 public sealed class ProviderClient<TClient>
     where TClient : class
@@ -45,7 +45,7 @@ public sealed class ProviderClient<TClient>
         var declared = ProviderActions<TClient>.Find(action);
         if (typeof(TResponse) != typeof(Unit))
         {
-            VendorRecords.Hold(typeof(TResponse), _provider.Wire);
+            VendorRecords.Hold(typeof(TResponse));
         }
         return SendAsync(request, declared, Succeeded<TResponse>, ct);
     }
@@ -71,7 +71,7 @@ public sealed class ProviderClient<TClient>
         HoldToOperation(action, operation);
         var address = _http.BaseAddress ?? throw new InvalidOperationException(
             $"{_provider.Name}'s base address isn't set: set it where it's registered, AddLeveeProvider<{typeof(TClient).Name}>(http => http.BaseAddress = ...).");
-        var snapshot = request.Snapshot(address, _provider.Wire);
+        var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name);
         using var activity = Dispatcher.Source.StartActivity($"{_provider.Name} {action.Name}", ActivityKind.Client);
         var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time);
         try
@@ -116,21 +116,21 @@ public sealed class ProviderClient<TClient>
     }
 
     /// <summary>
-    /// An action not safe to repeat is sent only from an operation that says it acts outside the platform
-    /// (<see cref="Effects.External"/>): a caller tries any other again (a read freely, a write by its idempotency key), and
-    /// each try would send the action again. Held before anything is sent.
+    /// A keyed action is sent only from an operation that says it acts outside the platform (<see cref="Effects.External"/>):
+    /// the catalog is what an operation is known by, and one that charges or messages says so there. Held before anything is
+    /// sent, so an admission or an access policy (no operation is current there) sends none either.
     /// </summary>
     private void HoldToOperation(ProviderAction action, OperationDescriptor? operation)
     {
-        if (action.SafeToRepeat || (operation is not null && operation.Effects.HasFlag(Effects.External)))
+        if (!action.Keyed || (operation is not null && operation.Effects.HasFlag(Effects.External)))
         {
             return;
         }
         throw new InvalidOperationException(
-            $"{_provider.Name} {action.Name} isn't safe to repeat, and {(operation is null ? "is sent outside any operation" : $"{operation.Name} doesn't declare Effects.External")}: "
-            + "a caller tries an operation that doesn't again (a read freely, a write by its idempotency key), and each try would send it again. "
-            + "Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External)], which a caller tries again only when it also declares "
-            + "Idempotency.Idempotent; or, if the vendor holds the action to an idempotency key it sends, declare it [ProviderAction(..., SafeToRepeat = true)].");
+            $"{_provider.Name} {action.Name} acts at the vendor, and {(operation is null ? "is sent outside any operation's handler" : $"{operation.Name} doesn't declare Effects.External")}: "
+            + "what an operation does outside the platform is declared in the catalog. "
+            + "Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External)]; or, if it acts on nothing (a read, a quote), "
+            + "declare it [ProviderAction(..., Repeats.Safely)] and send no key.");
     }
 
     private static Result<TResponse> Succeeded<TResponse>(ProviderReply reply)

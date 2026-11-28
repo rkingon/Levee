@@ -81,6 +81,13 @@ public sealed class WireTests
         Assert.Throws<JsonException>(() => Read<Sized>("""{"size":1}"""));
     }
 
+    /// <summary>So an enum value renamed only in case is the same value, and two whose names differ only in case are one.</summary>
+    [Fact]
+    public void An_enums_name_is_read_whatever_its_case()
+    {
+        Assert.Equal(Size.Large, Read<Sized>("""{"size":"LARGE"}""")!.Size);
+    }
+
     [Fact]
     public void A_choice_reads_only_the_cases_it_has()
     {

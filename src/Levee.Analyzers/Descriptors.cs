@@ -155,11 +155,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor RawHttp = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} in a {1} project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send, aren't logged redacted or told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare the vendor's API as a typed provider client, a class marked [Provider(\"name\")] that takes ProviderClient<itself>, each of the vendor's actions a method marked [ProviderAction(\"name\", SafeToRepeat = ...)] that sends through it; register it in the adapter's registration with services.AddLeveeProvider<TClient>(http => http.BaseAddress = ...), its authentication a DelegatingHandler added to what that returns; and have the adapter take the typed client");
+        "{0} in a {1} project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whether or not it's safe to, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare the vendor's API as a typed provider client, a class marked [Provider(\"name\")] that takes ProviderClient<itself>, each of the vendor's actions a method marked [ProviderAction(\"name\", Repeats.Safely)] or [ProviderAction(\"name\", Repeats.ByKey)] that sends through it; register it in the adapter's registration with services.AddLeveeProvider<TClient>(http => http.BaseAddress = ...), its authentication a DelegatingHandler added to what that returns; and have the adapter take the typed client");
 
     public static readonly DiagnosticDescriptor UndeclaredAction = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} sends through ProviderClient<{1}> outside one of {1}'s actions, so nothing declares whether what it sends is safe to repeat. Fix: send only from a method of {1} marked [ProviderAction(\"name\", SafeToRepeat = ...)], calling SendAsync directly so the compiler names the action (never pass it by hand), and have the adapter call that method");
+        "{0} sends through ProviderClient<{1}> outside one of {1}'s actions, so nothing declares why sending it again does nothing twice. Fix: send only from a method of {1} marked [ProviderAction(\"name\", Repeats.Safely)] or [ProviderAction(\"name\", Repeats.ByKey)], calling SendAsync directly so the compiler names the action (never pass it by hand), and have the adapter call that method");
 
     public static readonly DiagnosticDescriptor ActionTwice = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
@@ -167,11 +167,19 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor VendorBody = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} takes {1} as a vendor's body, and {1} isn't one of the vendor's records: a provider's log redacts a body by its record's [Secret] and [Personal] marks, and {1} has no members of its own to mark, so it would be logged as the vendor's data has it. Fix: declare the body as a record of the vendor's, its members as the vendor names them (internal sealed record AcmeQuote(string Part, [property: Personal] string Email)), and send or read that; a body with nothing to read is Unit");
+        "{0} takes {1} as a vendor's body, and {1} isn't a record class of the vendor's: " + VendorBodies.Refusal);
 
-    public static readonly DiagnosticDescriptor VendorExtensionData = Rule(
+    public static readonly DiagnosticDescriptor KeyMissing = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} takes {1} as a vendor's body, and {2} gathers what the vendor sent into [JsonExtensionData]: members no record declares, which no mark can name, so they'd be logged as the vendor sent them. Fix: declare on the record each member the action reads (a member the record doesn't name is skipped) and take the extension data off");
+        "{0} repeats by its key and sends none: every send of it (Levee's retry, a job's, a process's next run, a run after a crash) would be a new act at the vendor. Fix: take the key as an argument of the action, from what the operation was asked (an order's id), and send the request WithIdempotencyKey(key); if it acts on nothing at the vendor, declare it [ProviderAction(\"name\", Repeats.Safely)]");
+
+    public static readonly DiagnosticDescriptor KeyUnneeded = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} repeats safely and sends an idempotency key, which an action that repeats safely has no header for. Fix: if the vendor holds the action to the key, declare it [ProviderAction(\"name\", Repeats.ByKey)]; otherwise send no key");
+
+    public static readonly DiagnosticDescriptor KeyFresh = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} sends an idempotency key made where it's sent ({1}): every run makes another, so every send is a new act at the vendor. Fix: take the key from what the operation was asked (an order's id, an id its input carries), the same on every run, and pass it into the action");
 
     public static readonly DiagnosticDescriptor MissingHandler = Rule(
         "LEVEE101", "Every operation has a handler",
