@@ -130,6 +130,41 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
     }
 
     [Fact]
+    public async Task A_uint_token_of_the_apps_own_is_no_version_moved()
+    {
+        using var host = Build<RevisedOrdersDb>();
+
+        var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("Order is an aggregate root without a version", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_version_a_naming_pass_renamed_is_refused_naming_its_column()
+    {
+        using var host = Build<RenamedVersionNotesDb>();
+
+        var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("Note's version, Version, is mapped to the column \"version\", not xmin", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Property(x => x.Version).HasColumnName(\"xmin\")", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_naming_convention_after_Levees_leaves_the_version_on_xmin()
+    {
+        using var host = Build<SnakeCaseNotesDb>();
+
+        await host.StartAsync(Ct);
+
+        await using var scope = host.Services.CreateAsyncScope();
+        var notes = scope.ServiceProvider.GetRequiredService<SnakeCaseNotesDb>().Model.FindEntityType(typeof(Sample.Domain.Note))!;
+        Assert.Equal("xmin", notes.FindProperty(nameof(Sample.Domain.Note.Version))!.GetColumnName());
+        Assert.Equal("created_at", notes.FindProperty(nameof(Sample.Domain.Note.CreatedAt))!.GetColumnName());
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
     public async Task A_versioned_edit_changes_one_aggregate_however_often_it_flushes()
     {
         using var host = Build<SampleDbContext>();
@@ -805,6 +840,68 @@ internal sealed class StampedOrdersDb(DbContextOptions<StampedOrdersDb> options)
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.Entity<Order>().Property<string>("Stamp").IsConcurrencyToken();
+    }
+}
+
+/// <summary>Notes with every column renamed snake_case in the model, the version too, as an app's naming pass might.</summary>
+internal sealed class RenamedVersionNotesDb(DbContextOptions<RenamedVersionNotesDb> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Sample.Domain.Note>().ToTable(SampleDbContext.NotesTable).Property(n => n.Text).HasConversion(SampleDbContext.TextColumn);
+        foreach (var property in modelBuilder.Entity<Sample.Domain.Note>().Metadata.GetProperties())
+        {
+            property.SetColumnName(SnakeCaseColumns.Snake(property.Name));
+        }
+    }
+}
+
+/// <summary>Notes named by a naming convention the app adds after Levee's.</summary>
+internal sealed class SnakeCaseNotesDb(DbContextOptions<SnakeCaseNotesDb> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.AddLeveeConventions();
+        configurationBuilder.Conventions.Add(_ => new SnakeCaseColumns());
+    }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Sample.Domain.Note>().ToTable(SampleDbContext.NotesTable).Property(n => n.Text).HasConversion(SampleDbContext.TextColumn);
+    }
+}
+
+/// <summary>Every Note column snake_case, at a convention's precedence, as a naming package's convention renames them.</summary>
+internal sealed class SnakeCaseColumns : Microsoft.EntityFrameworkCore.Metadata.Conventions.IModelFinalizingConvention
+{
+    public static string Snake(string name) =>
+        string.Concat(name.Select((c, i) => char.IsUpper(c) && i > 0 ? $"_{char.ToLowerInvariant(c)}" : $"{char.ToLowerInvariant(c)}"));
+
+    public void ProcessModelFinalizing(Microsoft.EntityFrameworkCore.Metadata.Builders.IConventionModelBuilder modelBuilder,
+        Microsoft.EntityFrameworkCore.Metadata.Conventions.IConventionContext<Microsoft.EntityFrameworkCore.Metadata.Builders.IConventionModelBuilder> context)
+    {
+        foreach (var property in modelBuilder.Metadata.FindEntityType(typeof(Sample.Domain.Note))!.GetProperties())
+        {
+            property.Builder.HasColumnName(Snake(property.Name));
+        }
+    }
+}
+
+/// <summary>Its root held by a uint token of the app's own, without Levee's conventions.</summary>
+internal sealed class RevisedOrdersDb(DbContextOptions<RevisedOrdersDb> options) : OrdersDb(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+    }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<Order>().Property<uint>("Revision").IsConcurrencyToken();
     }
 }
 

@@ -442,9 +442,7 @@ static Levee.OperationDescriptor.Create<TOperation, TResult>(string! name, strin
 static Levee.OperationDescriptor.CreateSubscription<TSubscription, TItem>(string! name, string! summary, string! access, bool platform, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, bool callerScoped = false, bool unscoped = false, bool resultNullable = false) -> Levee.OperationDescriptor!
 static Levee.OperationOutcome.operator !=(Levee.OperationOutcome? left, Levee.OperationOutcome? right) -> bool
 static Levee.OperationOutcome.operator ==(Levee.OperationOutcome? left, Levee.OperationOutcome? right) -> bool
-static Levee.PortSelection.Bind<TPort>(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! selected, Levee.AdapterLifetime lifetime) -> void
-static Levee.PortSelection.Select(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! port, System.Collections.Generic.IReadOnlyCollection<string!>! adapters) -> string!
-static Levee.PortSelection.Select(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! port, System.Collections.Generic.IReadOnlyCollection<string!>! adapters, string? fallback) -> string!
+static Levee.PortSelection.Bind<TPort>(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! port, System.Collections.Generic.IReadOnlyDictionary<string!, Levee.AdapterLifetime>! adapters, string? fallback) -> void
 static Levee.PortSelection.Wants(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter) -> bool
 static Levee.PortSelection.Wants(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter, string? fallback) -> bool
 static Levee.Principal.operator !=(Levee.Principal? left, Levee.Principal? right) -> bool

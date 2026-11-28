@@ -316,7 +316,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
             .AppendLine()
             .AppendLine("        /// <summary>")
             .AppendLine("        /// The pipeline over <see cref=\"Catalog\"/>, every handler and adapter, and each port bound: to its one adapter, or to the")
-            .AppendLine("        /// one its setting in <paramref name=\"configuration\"/> names (checked here, so a bad setting fails at startup).")
+            .AppendLine("        /// one its setting in <paramref name=\"configuration\"/> names (checked as the port resolves, and every one as a Host starts).")
             .AppendLine("        /// </summary>")
             .AppendLine("        /// <param name=\"services\">The host's services.</param>")
             .AppendLine("        /// <param name=\"configuration\">The settings that choose adapters.</param>")
@@ -334,12 +334,10 @@ public sealed class OperationGenerator : IIncrementalGenerator
         }
         foreach (var (port, setting, adapters) in bindings)
         {
-            var type = port.ToDisplayString(Global);
-            var local = "selected_" + Identifier(port.ToDisplayString());
-            var lifetimes = string.Join(" ", adapters.Select(a => $"{Literal(a.Name)} => (global::Levee.AdapterLifetime){a.Lifetime},"));
-            var fallback = Known.DefaultAdapter(port) is { } name ? $", {Literal(name)}" : "";
-            source.AppendLine($"            var {local} = global::Levee.PortSelection.Select(configuration, {Literal(setting)}, {Literal(port.ToDisplayString())}, new[] {{ {string.Join(", ", adapters.Select(a => Literal(a.Name)))} }}{fallback});")
-                .AppendLine($"            global::Levee.PortSelection.Bind<{type}>(services, {local}, {local} switch {{ {lifetimes} _ => global::Levee.AdapterLifetime.Scoped }});");
+            var lifetimes = string.Join(", ", adapters.Select(a => $"[{Literal(a.Name)}] = (global::Levee.AdapterLifetime){a.Lifetime}"));
+            var fallback = Known.DefaultAdapter(port) is { } name ? Literal(name) : "null";
+            source.AppendLine($"            global::Levee.PortSelection.Bind<{port.ToDisplayString(Global)}>(services, configuration, {Literal(setting)}, {Literal(port.ToDisplayString())}, "
+                + $"new global::System.Collections.Generic.Dictionary<string, global::Levee.AdapterLifetime> {{ {lifetimes} }}, {fallback});");
         }
         foreach (var (port, names, singleton) in routed)
         {
@@ -595,7 +593,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
 
     /// <summary>
     /// Every port the composition sees, checked against its adapters. In a Host every port must be bound; a test or a Tool
-    /// binds what it references. Returns the ports a setting chooses between, to bind at startup.
+    /// binds what it references. Returns the ports a setting chooses between, each read as it first resolves.
     /// </summary>
     private static List<(INamedTypeSymbol Port, string Setting, (string Name, int Lifetime)[] Adapters)> Bind(SourceProductionContext context, Compilation compilation, Role role,
         List<IAssemblySymbol> referenced, List<AdapterModel> ownAdapters, out List<(INamedTypeSymbol Port, string[] Names, bool Singleton)> routed)

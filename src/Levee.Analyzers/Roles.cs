@@ -71,6 +71,8 @@ internal static class Roles
     /// </summary>
     public static bool MayReachVendors(Role role) =>
         role is Role.Adapter or Role.Infrastructure or Role.Composition or Role.Host or Role.Tool || IsTest(role);
+    /// <summary>What a Tool may have among its references, through a Composition, so long as it names nothing of it (LEVEE002).</summary>
+    public static bool ToolMayCarry(Role role) => role is Role.Client or Role.Projection;
 
     /// <summary>The processes: they drive the application only through the dispatcher (LEVEE013).</summary>
     public static bool Drives(Role role) => role is Role.Host or Role.Tool;

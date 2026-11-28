@@ -8,7 +8,7 @@ pipeline: authorize, scope, open the unit of work, run the handler, audit, commi
 The docs are at <https://rkingon.github.io/Levee/>; an agent reads all of them in one fetch, as markdown, from
 [llms-full.txt](https://rkingon.github.io/Levee/llms-full.txt).
 
-> **0.0.1-alpha.3.1.** Out for feedback from the apps migrating onto it. Everything may change.
+> **0.0.1-alpha.3.2.** Out for feedback from the apps migrating onto it. Everything may change.
 
 ## Packages
 
@@ -37,6 +37,10 @@ A public API, with routes, versions and a contract outside customers rely on, is
 project.
 
 ## The CLI
+
+Install the version at the top of this page into a tool manifest, pinned: `dotnet new tool-manifest`, then
+`dotnet tool install Levee.Cli --version <version>`. Just after a release, `--prerelease` can still resolve the version
+before it, from NuGet's local cache of the package's versions; `dotnet nuget locals http-cache --clear` clears it.
 
 ```sh
 dotnet levee new Acme.Billing                     # a project per role, one operation end to end, the tool pinned
@@ -95,8 +99,8 @@ Every project that references Levee declares one, or the build fails (LEVEE001):
 | `Composition` | everything but Host, Tool and Test | The composition root hosts share: settings bound into records, hosted services, the generated catalog. Optional: without one, the Host is the root. |
 | `Host` | everything but Host, Tool and Test | A process: it composes (or takes the Composition project's) and drives. It names nothing of Application's or Domain's. A Host that sees no Application (it calls one through an SDK) composes nothing. |
 | `Client` | Kernel, Contracts, Client | Thin consumers over the wire, through `Levee.Client`. |
-| `Projection` | Kernel, Contracts, Projection | The app's own public API: routes it designs (resources, versions), mapped onto operations and sent through the `Dispatcher`, failing through `LeveeProblems`. It can't see Application, Domain or adapters, so it holds no logic of theirs. A Host or Composition maps it. |
-| `Tool` | what a Host sees but Client and Projection | A process run as the database's owner: migrations, the role bootstrap. Owns its transaction (LEVEE004 doesn't apply); otherwise held like a Host, but binds only the ports it references, as a test does. Nothing references it (LEVEE017). |
+| `Projection` | Kernel, Contracts, Projection | The app's own public API: routes it designs (resources, versions), mapped onto operations and sent through the `Dispatcher`, failing through `LeveeProblems`. It can't see Application, Domain or adapters, so it holds no logic of theirs. A Host or Composition maps it, supplying the caller as a delegate (`MapStatusPage(http => ...)`, as `MapLeveeOperations` takes one): a Projection makes no principal (LEVEE021), even for a link's token, which the delegate turns into a principal scoped to what it opens. |
+| `Tool` | what a Host sees but Client and Projection | A process run as the database's owner: migrations, the role bootstrap. Owns its transaction (LEVEE004 doesn't apply); otherwise held like a Host, but binds only the ports it references, as a test does, and needs the setting only of a port it resolves. One that sends the app's operations references the Composition and calls its registration (`AddX`) alone, never its mapping (`MapX`): a Composition that maps a Projection is still the Tool's to reference, so long as the Tool names nothing of the Projection's (LEVEE002). Nothing references it (LEVEE017). |
 | `Test` | everything | Also a composition root. |
 | `TestSupport` | everything but Test | What several test projects share: fixtures, fakes, a harness. Held to no code rule, like a test, and referenced by tests alone, so nothing that ships carries it. |
 
@@ -130,8 +134,9 @@ public interface IHomePrices { Task<Result<HomePrice>> FindAsync(Zip3 area, Canc
 [Adapter("embedded")] internal sealed class EmbeddedHomePrices : IHomePrices { ... }
 ```
 
-`Providers:HomePrices` names the adapter, checked at startup (`AddLeveeOperations(configuration)`): set, never
-inferred. An optional port names its null object as the fallback, `[Port(SelectedBy = "App:Mail", Default = "none")]`,
+`Providers:HomePrices` names the adapter: set, never inferred. A Host checks every port's setting as it starts (with
+`AddLeveePostgres`'s checks), and any process but a Tool before its first operation, naming each one that's wrong; a Tool
+checks only a port it resolves, as it resolves it, so one that reuses the app's composition needn't set what it never uses. An optional port names its null object as the fallback, `[Port(SelectedBy = "App:Mail", Default = "none")]`,
 so a deployment that doesn't use it needn't say so; the null object is the domain's own answer to "not here". A port without `SelectedBy` has exactly one adapter; a repository (`IRepository<T>`) is a port without the
 attribute, and only an aggregate root has one. `[Port(Many = true)]` is a set every adapter serves (integrations,
 channels), taken as `IEnumerable<TPort>`; name its adapters (`[Adapter("ecs")]`) and it's routed too: `IAdapters<TPort>`
@@ -352,7 +357,7 @@ build output alone is enough to write it right. [docs/rules.md](docs/rules.md) i
 | LEVEE018 | No connection of its own (`new NpgsqlConnection`, a data source, a context factory) outside a Tool: data is reached through the operation's unit of work. |
 | LEVEE019 | Aggregate roots live in Domain. |
 | LEVEE020 | Only generated code builds the catalog: no descriptor, catalog or catalog part by hand outside tests. |
-| LEVEE021 | A principal is made and held only where the app composes (Composition, Host, Tool): Kernel, Contracts, Domain, Application and adapters act as the caller their context names. A process sends through its `ProcessContext`, never the `Dispatcher`. |
+| LEVEE021 | A principal is made and held only where the app composes (Composition, Host, Tool): Kernel, Contracts, Domain, Application and adapters act as the caller their context names, and a Projection as the caller its `Map` extension's delegate makes. A process sends through its `ProcessContext`, never the `Dispatcher`. |
 | LEVEE022 | No SQL names `levee_signals`: a change signal is raised with `IChangeSignals.RaiseAsync` and watched with `WatchAsync`. |
 | LEVEE023 | An Adapter or Infrastructure project makes, asks for, holds or sends through no `HttpClient` of its own: a vendor is called through its typed provider client, which sends only from its declared actions, each repeating safely or by a key it's handed, and its bodies the vendor's records. |
 | LEVEE101–103 | Every operation has exactly one handler, and names are unique (checked where the catalog is built). |

@@ -28,6 +28,9 @@ internal static class Descriptors
         "LEVEE002", "A role references only what it may",
         "A {0} project may not reference Levee.Http, the provider client: a vendor is reached by an adapter, behind a port, never by the core or a client. Fix: remove the reference; declare a port in Application named for what the application needs from the vendor, and implement it in an Adapter project over a typed provider client (in an Infrastructure project when several adapters share the vendor)",
         WellKnownDiagnosticTags.CompilationEnd);
+    public static readonly DiagnosticDescriptor ToolUses = Rule(
+        "LEVEE002", "A role references only what it may",
+        "{0} is {1}'s, a {2} project, which a Tool may not use: a Tool drives the application in-process, as the database's owner when it must, so it neither serves the app's public API nor calls the app over the wire. Fix: call the Composition's registration alone (AddX), never its mapping (MapX) or a Projection's; a process that serves routes is a Host, and one that calls the app over the wire is a Client. A Composition that maps a Projection is still the Tool's to reference: what the Tool names is what's held");
 
     public static readonly DiagnosticDescriptor WallClock = Rule(
         "LEVEE003", "Time comes from TimeProvider",
@@ -148,6 +151,10 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor PrincipalMade = Rule(
         "LEVEE021", "Who an operation runs as is decided where the app composes",
         "{0} makes a principal in a {1} project, deciding there who an operation runs as and so what it may reach. Fix: act as the caller, the one the context you're given names: a handler's OperationContext.Principal, a subscription's SubscriptionContext.Principal, a process's ProcessContext.SendAsync. Acting as the system is the Host's or Composition's own code (a hosted service, a scheduled trigger, a Composition class implementing a shared interface), which makes the principal and sends through the Dispatcher there, never handing it to Application or an adapter");
+
+    public static readonly DiagnosticDescriptor ProjectionCaller = Rule(
+        "LEVEE021", "Who an operation runs as is decided where the app composes",
+        "{0} in a Projection project, deciding there who its route's caller is, apart from where the app authenticates its callers. Fix: the Map extension takes the caller as a delegate the Host or Composition supplies, as MapLeveeOperations does: MapStatusPage(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller), each route sending dispatcher.SendAsync(op, await caller(http), ct). The delegate, in Composition, reads what the request carries (a bearer token, the route's own link token) and makes the principal scoped to what it opens: a LinkPrincipal for that one order, never an AnonymousPrincipal and a token in the input");
 
     public static readonly DiagnosticDescriptor PrincipalHeld = Rule(
         "LEVEE021", "Who an operation runs as is decided where the app composes",

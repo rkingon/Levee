@@ -195,6 +195,10 @@ internal static partial class NewApp
                   against; `dotnet levee diff` (and `check`) fails on any change it doesn't record, naming each that strands
                   them, with its fix. Keep the old shape beside the new rather than strand them; record a change with
                   `dotnet levee catalog --write`, in the same change, where it's reviewed.
+                - **Levee is pinned** at {{version}}, the tool (`.config/dotnet-tools.json`) and the packages
+                  (`Directory.Packages.props`) alike: move them together, to a version named exactly
+                  (`dotnet tool update Levee.Cli --version <version>`). Just after a release, `--prerelease` can still
+                  resolve the version before it, from NuGet's local cache: `dotnet nuget locals http-cache --clear`.
                 - **Suppress a LEVEE rule only beside the code, with a reason** (`Justification = "..."`, or `// why` on the
                   pragma). Project-wide suppression fails the build.
 

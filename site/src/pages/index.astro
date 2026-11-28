@@ -2,11 +2,12 @@
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { Code } from '@astrojs/starlight/components';
 import { base } from '../lib/source.mjs';
+import { version } from '../lib/llms.mjs';
 
 const title = 'Levee: the .NET framework that keeps your AI in check.';
 const description = "Wrong code fails the build with the fix in the error, and what the build can't see, Postgres refuses. Every agent, every repo, the same shape.";
 const install = `dotnet new tool-manifest
-dotnet tool install Levee.Cli --prerelease
+dotnet tool install Levee.Cli ${version === 'unreleased' ? '--prerelease' : `--version ${version}`}
 dotnet levee new Acme.Billing
 cd Acme.Billing
 dotnet tool restore && dotnet build`;
@@ -34,6 +35,7 @@ dotnet tool restore && dotnet build`;
 			<h2 id="quick-start">Quick start</h2>
 			<p>Start with the .NET 10 SDK.</p>
 			<Code code={install} lang="sh" title="Shell" />
+			<p class="benchmark">The version is pinned: just after a release, <code>--prerelease</code> can still resolve the one before it, from NuGet's local cache of the package's versions. If it does, run <code>dotnet nuget locals http-cache --clear</code> and install again.</p>
 			<p class="benchmark">Building with an agent? Give it every page as one markdown file: <a href={base + 'llms-full.txt'}>llms-full.txt</a>.</p>
 		</section>
 	</div>

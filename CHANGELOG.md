@@ -219,6 +219,56 @@
 - `docs/providers.md`. The sample's `notes.translate` reaches a vendor through a translations port, its Lingo adapter a
   typed provider client, and `Sample.Tests` composes the sample as an app does, faking only Lingo's wire.
 
+## 0.0.1-alpha.3.2 (2026-11-28)
+
+Fixes to alpha.3.1, from its published repair shop trial ([the write-up](docs/trials/repair-shop.alpha3.1-published.md)),
+and Oxbow's release candidate. **Upgrading:** rebuild every assembly that generates a catalog or registration
+(Contracts, Composition, and a Host, Tool or test that generates its own) against alpha.3.2, since its generated binding
+calls a method alpha.3.1's doesn't have.
+
+### Levee
+- **Breaking (generated code only):** a port's `SelectedBy` setting is read as the port is first resolved, not as
+  `AddLeveeOperations` registers it, so a Tool that reuses the app's Composition needs the settings only of the ports it
+  uses: the operator CLI needed `Providers:PartsHub` though it never prices a part. The setting is read once, as the
+  port is bound. A Host still fails at start, now naming every wrong setting at once (`AddLeveePostgres`'s start checks
+  run it), and any process but a Tool is refused them before its first operation (the `Dispatcher` isn't made); a Tool
+  checks each only as it resolves. The
+  generated binding calls `PortSelection.Bind<TPort>(services, configuration, setting, port, adapters, fallback)`;
+  `PortSelection.Select` and the old `Bind` are gone (the analyzers refused them by hand, LEVEE020).
+
+### Levee.EntityFrameworkCore
+- A root whose version a naming pass renamed (a snake_case loop over every property, or `HasColumnName`) is refused at
+  start naming the column it's mapped to and that it must stay `xmin`: skip the version in the pass, or map it
+  `HasColumnName("xmin")`. It read as "an aggregate root without a version", which sent the app to a convention it
+  already had. A root with no version at all keeps that message.
+- `AddLeveeConventions()` maps the version to `xmin` at an attribute's precedence, so a naming convention (one the app
+  adds, or a package's) can't move it, whichever runs last; only a rename the app writes itself can, and that is refused.
+
+### Levee.Oxbow
+- Needs Oxbow 1.0.0-rc.1, up from 0.2.0-alpha.5: its load-testing fixes, with the same API and schema (version 3,
+  `job_step` included), so there's no migration to run and no grant to change.
+
+### Generator and analyzers
+- **Breaking:** LEVEE021 holds a Projection too, as the README and the rule's page already said: a principal made or held there is
+  refused, with a fix of its own; the caller hook it's handed (a delegate) it may keep. A Projection's `Map` extension takes the caller as a delegate the Host or Composition
+  supplies, as `MapLeveeOperations` does, and a route whose credential is in its URL (a status link) has that delegate
+  turn the token into a principal scoped to what it opens, never an `AnonymousPrincipal` with the token in the input.
+- LEVEE002 judges a Tool's Projection or Client by what it names, not by its references: a Tool may reference a
+  Composition that maps a Projection (the Projection comes with it) and call its registration, and naming a Projection's
+  or a Client's type or extension, or holding a value of theirs, is refused, with the fix: the Composition's `AddX`
+  alone, never `MapX`.
+
+### Levee.Cli
+- `dotnet levee new`'s `AGENTS.md` says Levee is pinned, the tool and the packages together, moved to a version named
+  exactly, and how to clear NuGet's HTTP cache when `--prerelease` still resolves the version before a release.
+
+### Documentation
+- The site's quick start installs the CLI at the latest release (`--version`), and with the README says that just after a
+  release `--prerelease` can resolve the version before it from NuGet's local cache, cleared with
+  `dotnet nuget locals http-cache --clear`.
+- LEVEE021's page shows a Projection's caller made where the app composes: a status page's `MapStatusPage(caller)`, the
+  delegate in Composition turning the route's token into a `LinkPrincipal` for that one order.
+
 ## 0.0.1-alpha.3.1 (2026-11-28)
 
 Fixes to alpha.3, from the repair shop trial ([alpha.3's](docs/trials/repair-shop.alpha3.md)), checked by a second
