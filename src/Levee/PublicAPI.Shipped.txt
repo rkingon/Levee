@@ -151,10 +151,20 @@ Levee.LeveeAdaptsAttribute.LeveeAdaptsAttribute(System.Type! port, string? name,
 Levee.LeveeAdaptsAttribute.Lifetime.get -> Levee.AdapterLifetime
 Levee.LeveeAdaptsAttribute.Name.get -> string?
 Levee.LeveeAdaptsAttribute.Port.get -> System.Type!
+Levee.LeveeContractAttribute
+Levee.LeveeContractAttribute.Contract.get -> string!
+Levee.LeveeContractAttribute.LeveeContractAttribute(System.Type! operation, string! contract) -> void
+Levee.LeveeContractAttribute.Operation.get -> System.Type!
 Levee.LeveeErrors
 Levee.LeveeHandlesAttribute
 Levee.LeveeHandlesAttribute.LeveeHandlesAttribute(System.Type! operation) -> void
 Levee.LeveeHandlesAttribute.Operation.get -> System.Type!
+Levee.LeveeHeldSecretAttribute
+Levee.LeveeHeldSecretAttribute.LeveeHeldSecretAttribute(System.Type! type, string? wired, string? whole, params int[]! typeParameters) -> void
+Levee.LeveeHeldSecretAttribute.Type.get -> System.Type!
+Levee.LeveeHeldSecretAttribute.TypeParameters.get -> System.Collections.Generic.IReadOnlyList<int>!
+Levee.LeveeHeldSecretAttribute.Whole.get -> string?
+Levee.LeveeHeldSecretAttribute.Wired.get -> string?
 Levee.LeveeJson
 Levee.LeveeOptions
 Levee.LeveeOptions.IdempotencyKeyLifetime.get -> System.TimeSpan
@@ -176,8 +186,14 @@ Levee.LeveeRegistrationAttribute.LeveeRegistrationAttribute(System.Type! registr
 Levee.LeveeRegistrationAttribute.Registration.get -> System.Type!
 Levee.LeveeRoleAttribute
 Levee.LeveeRoleAttribute.LeveeRoleAttribute(string! role) -> void
+Levee.LeveeRoleAttribute.Metadata.get -> int
+Levee.LeveeRoleAttribute.Metadata.set -> void
 Levee.LeveeRoleAttribute.Role.get -> string!
+Levee.LeveeServesAttribute
+Levee.LeveeServesAttribute.LeveeServesAttribute(params System.Type![]! operations) -> void
+Levee.LeveeServesAttribute.Operations.get -> System.Collections.Generic.IReadOnlyList<System.Type!>!
 Levee.LeveeServiceCollectionExtensions
+Levee.LeveeTelemetry
 Levee.OperationAttribute
 Levee.OperationAttribute.Access.get -> string!
 Levee.OperationAttribute.CallerScoped.get -> bool
@@ -359,6 +375,9 @@ const Levee.LeveeErrors.InvalidIdempotencyKey = "idempotency.invalid_key" -> str
 const Levee.LeveeErrors.InvalidInput = "input.invalid" -> string!
 const Levee.LeveeErrors.InvalidValue = "store.invalid_value" -> string!
 const Levee.LeveeErrors.NotImplemented = "not_implemented" -> string!
+const Levee.LeveeErrors.ProviderRateLimited = "provider.rate_limited" -> string!
+const Levee.LeveeErrors.ProviderUnavailable = "provider.unavailable" -> string!
+const Levee.LeveeErrors.ProviderUnexpectedResponse = "provider.unexpected_response" -> string!
 const Levee.LeveeErrors.ScopeMissing = "scope.missing" -> string!
 const Levee.LeveeErrors.ScopeUndeclared = "scope.undeclared" -> string!
 const Levee.LeveeErrors.ScopeViolation = "scope.violation" -> string!
@@ -369,6 +388,8 @@ const Levee.LeveeErrors.Unauthenticated = "unauthenticated" -> string!
 const Levee.LeveeErrors.UndeclaredWrite = "effects.undeclared" -> string!
 const Levee.LeveeErrors.UnknownOperation = "operation.unknown" -> string!
 const Levee.LeveeErrors.Unreachable = "platform.unreachable" -> string!
+const Levee.LeveeTelemetry.ActivitySourceName = "Levee" -> string!
+const Levee.LeveeTelemetry.MeterName = "Levee" -> string!
 override Levee.AccessRequest.Equals(object? obj) -> bool
 override Levee.AccessRequest.GetHashCode() -> int
 override Levee.AccessRequest.ToString() -> string!

@@ -145,7 +145,12 @@ internal sealed partial class SignalHub<TContext>(IServiceScopeFactory scopes, I
             if (_ready is null)
             {
                 _ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                _listening = Task.Run(() => ListenAsync(_stopping.Token));
+                // The listener outlives whichever call first asked for it (a subscription's handler, say): it runs as no call's,
+                // carrying none of that call's context (its span, its operation).
+                using (ExecutionContext.SuppressFlow())
+                {
+                    _listening = Task.Run(() => ListenAsync(_stopping.Token));
+                }
             }
             return _ready.Task;
         }

@@ -11,8 +11,12 @@ internal static class Cli
           dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)
                                           [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...]
               The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects.
-          dotnet levee catalog [PROJECT | ASSEMBLY | DIRECTORY] [--no-build] [--json]
-              Every operation a Host (by default, the app's one Host) can see, read from its build.
+          dotnet levee catalog [PROJECT | ASSEMBLY | DIRECTORY] [--no-build] [--json | --write]
+              Every operation a Host (by default, the app's one Host) can see, read from its build. --json prints the
+              catalog as it's published; --write publishes it, to catalog.json beside the project.
+          dotnet levee diff [PROJECT] [--no-build] [--json]
+              The project's build (by default, the app's one Host) against the catalog.json beside it: fails on every change
+              it doesn't record, naming each that strands a client or a queued job, with its fix.
           dotnet levee check [DIRECTORY] [--json]
               Every LEVEE rule the app breaks, project by project: compiles everything once without the analyzers, then
               analyzes each project alone, so one project's errors never hide another's.
@@ -54,6 +58,8 @@ internal static class Cli
                 case "catalog":
                     await CatalogCommand.RunAsync(a, workingDirectory, output);
                     return 0;
+                case "diff":
+                    return await Diff.RunAsync(a, workingDirectory, output);
                 case "check":
                     return await Check.RunAsync(a, workingDirectory, output);
                 case "explain":
@@ -82,7 +88,7 @@ internal sealed class CliException(string message) : Exception(message);
 /// <summary>Positional arguments, <c>--name value</c> options and the known <c>--flags</c>.</summary>
 internal sealed class Args
 {
-    private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "json", "no-build"];
+    private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "json", "no-build", "write"];
     private readonly List<string> _positionals = [];
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -180,8 +186,14 @@ internal static class Files
         foreach (var (path, content) in files)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, content.ReplaceLineEndings("\n"));
+            File.WriteAllText(path, Lf(content));
             output.WriteLine($"  create  {path}");
         }
     }
+
+    /// <summary>
+    /// A file's line breaks as one, LF: a checkout may turn them to CRLF. Nothing else, since U+2028 and its kin inside a
+    /// string (a default the catalog writes) are text, not breaks.
+    /// </summary>
+    public static string Lf(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
 }

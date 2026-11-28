@@ -1,0 +1,302 @@
+using System.Text.Json;
+
+namespace Levee.Cli.Tests;
+
+/// <summary>
+/// Two versions of one contract, each compiled with Levee's generator and read as a build is, then compared: what the diff
+/// sees is what the generator wrote, so a shape the generator names wrong is a change the diff can't see.
+/// </summary>
+public sealed class GeneratedDiffTests
+{
+    private static string Put(string members, string types = "") => $$"""
+        using Levee;
+        namespace App;
+        {{types}}
+        [Operation("files.put", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+        public sealed record Put({{members}}) : IOperation<int>;
+        """;
+
+    private static IReadOnlyList<CatalogChange> Changes(string was, string now) => CatalogDiff.Between(Generated.Catalog(was), Generated.Catalog(now));
+
+    private const string Converter = """
+        public sealed class CodeJson : System.Text.Json.Serialization.JsonConverter<Code>
+        {
+            public override Code Read(ref System.Text.Json.Utf8JsonReader r, System.Type t, System.Text.Json.JsonSerializerOptions o) => throw new System.NotSupportedException();
+            public override void Write(System.Text.Json.Utf8JsonWriter w, Code v, System.Text.Json.JsonSerializerOptions o) => throw new System.NotSupportedException();
+        }
+        """;
+
+    private const string Choice = """
+        [System.Text.Json.Serialization.JsonDerivedType(typeof(Circle), "1")][System.Text.Json.Serialization.JsonDerivedType(typeof(Square), 1)]
+        public abstract record Shape;
+        public sealed record Circle(int R) : Shape;
+        public sealed record Square(int Side, Shape? Inner = null) : Shape;
+        """;
+
+    private const string ValueCase = """
+        [System.Text.Json.Serialization.JsonDerivedType(typeof(Circle), "c")][System.Text.Json.Serialization.JsonDerivedType(typeof(Code), "k")]
+        public abstract record Shape;
+        public sealed record Circle(int R) : Shape;
+        [System.Text.Json.Serialization.JsonConverter(typeof(CodeJson))][ValueObject(typeof(string))] public sealed record Code(string Value) : Shape;
+        """ + Converter;
+
+    private const string Partner = "namespace System { public static class Partner { public readonly record struct Guid(int Value); } }";
+
+    private const string Values = """
+        public enum Size { Small, Large }
+        [System.Text.Json.Serialization.JsonConverter(typeof(CodeJson))][ValueObject(typeof(System.Guid), Format = "uuid")] public readonly record struct Code(System.Guid Value);
+        namespace App { public static class Outer<T> { public sealed record Row(T Value, int Count = 2); } }
+        """ + Converter;
+
+    /// <summary>
+    /// What the build publishes, its own parse reads: each refusal the catalog's parse makes of a shape, the generator makes of
+    /// the source that would publish it, so no clean build writes a catalog its next <c>diff</c> refuses.
+    /// </summary>
+    [Theory]
+    [InlineData(Choice, "Shape A", false)]
+    [InlineData(Values, "Size A, Code B, Code? C, App.Outer<int>.Row D, Dictionary<Size, Code> E, byte[] F, string G = \"a\\u2028b\", Size? H = Size.Large", false)]
+    [InlineData(ValueCase, "Shape A", true)]
+    [InlineData(Partner, "System.Partner.Guid A", true)]
+    [InlineData(Partner + "\n[System.Text.Json.Serialization.JsonConverter(typeof(CodeJson))][ValueObject(typeof(System.Partner.Guid))] public readonly record struct Code(int Value);\n" + Converter, "Code A", true)]
+    public void What_the_generator_publishes_its_own_parse_reads_or_the_generator_refuses_it(string types, string members, bool refused)
+    {
+        var source = $$"""
+            using Levee;
+            {{types}}
+            namespace App
+            {
+                [Operation("files.put", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+                public sealed record Put({{members}}) : IOperation<int>;
+            }
+            """;
+
+        if (refused)
+        {
+            Assert.Contains("LEVEE104", Generated.Refusals(source));
+            return;
+        }
+        Assert.Empty(Generated.Refusals(source));
+        var catalog = Generated.Catalog(source);
+        Assert.Empty(CatalogDiff.Of(CatalogFile.Serialize(catalog), CatalogFile.Name, catalog));
+    }
+
+    [Fact]
+    public void A_byte_array_is_the_wires_base64_string_so_one_made_a_list_of_bytes_is_a_change_of_type()
+    {
+        // The wire writes the one as a string and the other as an array of numbers.
+        Assert.Equal("\"AQI=\"", JsonSerializer.Serialize(new byte[] { 1, 2 }, LeveeJson.Options));
+        Assert.Equal("[1,2]", JsonSerializer.Serialize(new List<byte> { 1, 2 }, LeveeJson.Options));
+
+        var change = Assert.Single(Changes(Put("byte[] Body"), Put("List<byte> Body")));
+
+        Assert.True(change.Breaking);
+        Assert.StartsWith("input.body is list<byte>, was bytes", change.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("int[] Sizes", "List<int> Sizes")]
+    [InlineData("byte[] Body", "byte[] Body")]
+    [InlineData("IReadOnlyList<string> Names", "string[] Names")]
+    public void Collections_the_wire_writes_alike_are_no_change(string was, string now) => Assert.Empty(Changes(Put(was), Put(now)));
+
+    private const string Outer = "public static class Outer<T> { public sealed record Row(T Value); }";
+
+    [Fact]
+    public void A_record_nested_in_a_generic_type_is_named_with_its_holders_arguments()
+    {
+        var put = Assert.Single(Generated.Catalog(Put("Outer<int>.Row A, Outer<string>.Row B", Outer)));
+
+        Assert.Equal(new RecordShape([new("value", TypeRef.Parse("int"))]), put.Types["App.Outer<int>.Row"], ShapeOf.Records);
+        Assert.Equal(new RecordShape([new("value", TypeRef.Parse("string?"))]), put.Types["App.Outer<string?>.Row"], ShapeOf.Records);
+    }
+
+    [Fact]
+    public void Changing_only_the_second_of_two_nested_records_from_different_holders_is_seen()
+    {
+        var changes = Changes(Put("Outer<int>.Row A, Outer<string>.Row B", Outer), Put("Outer<int>.Row A, Outer<long>.Row B", Outer));
+
+        Assert.Contains(changes, c => c.Breaking && c.Message.StartsWith("input.b.value is long, was string", StringComparison.Ordinal));
+        Assert.DoesNotContain(changes, c => c.Message.StartsWith("input.a", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Distinct_shapes_of_one_generic_record_are_each_described()
+    {
+        var put = Assert.Single(Generated.Catalog(Put("Page<int> Numbers, Page<string> Words", "public sealed record Page<T>(IReadOnlyList<T> Items);")));
+
+        Assert.Equal("list<int>", ((RecordShape)put.Types["App.Page<int>"]).Members.Single().Type.ToString());
+        Assert.Equal("list<string?>", ((RecordShape)put.Types["App.Page<string?>"]).Members.Single().Type.ToString());
+    }
+
+    public sealed record Box<T>(T Item);
+
+    public sealed record ClassBox<T>(T Item)
+        where T : class;
+
+    [Fact]
+    public void A_type_parameter_constrained_to_a_class_no_longer_takes_null_so_the_change_is_seen()
+    {
+        // The wire reads the member by its parameter: unconstrained takes null, constrained class refuses it.
+        Assert.Null(JsonSerializer.Deserialize<Box<string>>("""{"item":null}""", LeveeJson.Options)!.Item);
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<ClassBox<string>>("""{"item":null}""", LeveeJson.Options));
+
+        var changes = Changes(Put("Box<string> A", "public sealed record Box<T>(T Item);"), Put("Box<string> A", "public sealed record Box<T>(T Item) where T : class;"));
+
+        Assert.Contains(changes, c => c.Breaking && c.Message.StartsWith("input.a.item no longer takes null", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("where T : notnull", "T Item", "string")]
+    [InlineData("where T : class", "T? Item", "string?")]
+    [InlineData("where T : class?", "T Item", "string?")]
+    [InlineData("where T : System.IComparable", "T Item", "string?")]
+    public void A_type_parameters_member_takes_null_as_the_wire_reads_it(string constraint, string member, string type)
+    {
+        var put = Assert.Single(Generated.Catalog(Put("Box<string> A", $"public sealed record Box<T>({member}) {constraint};")));
+
+        Assert.Equal(type, ((RecordShape)put.Types["App.Box<string?>"]).Members.Single().Type.ToString());
+    }
+
+    public sealed record Order(int Copies = 1);
+
+    [Fact]
+    public void An_input_default_changed_sends_a_caller_that_leaves_it_out_as_something_else_so_its_a_break()
+    {
+        Assert.Equal(1, JsonSerializer.Deserialize<Order>("{}", LeveeJson.Options)!.Copies);
+
+        var change = Assert.Single(Changes(Put("int Copies = 1"), Put("int Copies = 2")));
+
+        Assert.True(change.Breaking);
+        Assert.StartsWith("input.copies defaults to 2, was 1", change.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_default_is_in_the_catalog_as_the_wire_writes_it()
+    {
+        var put = Assert.Single(Generated.Catalog(Put(
+            "int Size, int Copies = 1, string? Note = null, string Kind = \"a\\\"b\", Tier Tier = Tier.ProPlan, Tier? Was = Tier.Free, double Rate = 0.1, decimal Price = 1.50m, char Mark = 'x', bool Rush = true",
+            "public enum Tier { Free, ProPlan }")));
+
+        var defaults = ((RecordShape)put.Types["App.Put"]).Members.Select(m => m.Default?.Json).ToList();
+
+        Assert.Equal([null, "1", "null", "\"a\\\"b\"", "\"proPlan\"", "\"free\"", "0.1", "1.50", "\"x\"", "true"], defaults);
+        object?[] wire = [1, null, "a\"b", Tier.ProPlan, Tier.Free, 0.1, 1.50m, 'x', true];
+        Assert.All(wire.Select((value, i) => (value, i)), d =>
+            Assert.True(JsonElement.DeepEquals(JsonDocument.Parse(defaults[d.i + 1]!).RootElement, JsonSerializer.SerializeToElement(d.value, LeveeJson.Options)), defaults[d.i + 1]));
+    }
+
+    public enum Tier
+    {
+        Free,
+        ProPlan,
+    }
+
+    private static string Issue(string issued) => $$"""
+        using Levee;
+        namespace App;
+        public sealed record Issued({{issued}});
+        [Operation("keys.issue", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+        public sealed record Issue(string Name) : IOperation<Issued>;
+        """;
+
+    [Fact]
+    public void A_result_that_comes_to_carry_a_secret_is_kept_no_longer_so_a_keyed_retry_is_refused()
+    {
+        Assert.True(Assert.Single(Generated.Catalog(Issue("string Key"))).Replayable);
+        Assert.False(Assert.Single(Generated.Catalog(Issue("[property: Secret] string Key"))).Replayable);
+
+        var lost = Assert.Single(Changes(Issue("string Key"), Issue("[property: Secret] string Key")));
+        var gained = Assert.Single(Changes(Issue("[property: Secret] string Key"), Issue("string Key")));
+
+        Assert.True(lost.Breaking);
+        Assert.Contains("idempotency.replayed", lost.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: ", lost.Message, StringComparison.Ordinal);
+        Assert.False(gained.Breaking);
+    }
+
+    /// <summary>
+    /// Three releases: a member added with a default, then its default taken away. Each step looks safe against the one
+    /// before, but an answer kept under a key by the first is read by the third, without the member: a kept answer may be
+    /// from any release before.
+    /// </summary>
+    [Fact]
+    public void A_result_member_that_loses_its_default_strands_an_answer_kept_before_it_was_added()
+    {
+        var first = Issue("string Key");
+        var second = Issue("string Key, int Count = 0");
+        var third = Issue("string Key, int Count");
+
+        Assert.DoesNotContain(Changes(first, second), c => c.Breaking);
+        var lost = Assert.Single(Changes(second, third));
+        Assert.True(lost.Breaking);
+        Assert.Contains("an answer kept under its key before (a retry's replay) may be without it, written before it was added", lost.Message, StringComparison.Ordinal);
+    }
+
+    private static string Expire(string members) => $$"""
+        using Levee;
+        namespace App;
+        [Operation("keys.expire", "platform", Platform = true, Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+        public sealed record Expire({{members}}) : IOperation<Unit>;
+        """;
+
+    /// <summary>A job queued under any release before is read by this one, so an input that loses its default strands it, internal or not.</summary>
+    [Fact]
+    public void An_input_member_that_loses_its_default_strands_a_job_queued_before_it_was_added()
+    {
+        var first = Expire("string Key");
+        var second = Expire("string Key, int Days = 2");
+        var third = Expire("string Key, int Days");
+
+        Assert.DoesNotContain(Changes(first, second), c => c.Breaking);
+        var lost = Assert.Single(Changes(second, third));
+        Assert.True(lost.Breaking);
+        Assert.Contains("a job queued under catalog.json may be without it, written before it was added", lost.Message, StringComparison.Ordinal);
+    }
+
+    private static string Issued(string effects, string idempotency) => $$"""
+        using Levee;
+        namespace App;
+        public sealed record Issued(string Key);
+        [Operation("keys.issue", "member", Platform = true, Effects = {{effects}}, Idempotency = Idempotency.{{idempotency}})]
+        public sealed record Issue(string Name) : IOperation<Issued>;
+        """;
+
+    [Fact]
+    public void A_write_become_a_read_keeps_nothing_under_a_key_so_a_keyed_retry_is_answered_otherwise()
+    {
+        var changes = Changes(Issued("Effects.Write", "Idempotent"), Issued("Effects.Read", "Safe"));
+
+        var lost = Assert.Single(changes, c => c.Breaking);
+        Assert.Contains("it's a read now, whose key is ignored", lost.Message, StringComparison.Ordinal);
+        // The other way, a key keeping its answer now is what its new effects already say.
+        Assert.StartsWith("declares write (idempotent), was read (safe)", Assert.Single(Changes(Issued("Effects.Read", "Safe"), Issued("Effects.Write", "Idempotent"))).Message,
+            StringComparison.Ordinal);
+    }
+
+    private static string Purge(string idempotency, string members) => $$"""
+        using Levee;
+        namespace App;
+        [Operation("notes.purge", "member", Platform = true, Internal = true, Effects = Effects.Write, Idempotency = Idempotency.{{idempotency}})]
+        public sealed record Purge({{members}}) : IOperation<int>;
+        """;
+
+    [Fact]
+    public void Only_an_operation_a_job_may_run_has_a_queued_job_to_strand()
+    {
+        // Internal, so no caller outside the build: what's left to strand is a job queued under the catalog.
+        var unqueued = Changes(Purge("None", "string Tenant"), Purge("None", "string Tenant, int Days"));
+        var queued = Changes(Purge("Conflicts", "string Tenant"), Purge("Conflicts", "string Tenant, int Days"));
+
+        Assert.DoesNotContain(unqueued, c => c.Breaking);
+        Assert.Contains(queued, c => c.Breaking && c.Message.Contains("a job queued under catalog.json", StringComparison.Ordinal));
+    }
+
+    private sealed class ShapeOf : IEqualityComparer<TypeShape>
+    {
+        public static readonly ShapeOf Records = new();
+
+        public bool Equals(TypeShape? x, TypeShape? y) => x is RecordShape a && y is RecordShape b && a.Members.SequenceEqual(b.Members);
+
+        public int GetHashCode(TypeShape obj) => 0;
+    }
+}

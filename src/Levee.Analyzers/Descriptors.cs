@@ -24,6 +24,10 @@ internal static class Descriptors
         "A {0} project may not reference {1} ({2}); it may reference only {3}. Fix: move the shared type inward (Kernel for ids and values, Contracts for what clients see); if the application needs something from outside, declare a port in Application and let an Adapter implement it",
         WellKnownDiagnosticTags.CompilationEnd);
 
+    public static readonly DiagnosticDescriptor ProviderReference = Rule(
+        "LEVEE002", "A role references only what it may",
+        "A {0} project may not reference Levee.Http, the provider client: a vendor is reached by an adapter, behind a port, never by the core or a client. Fix: remove the reference; declare a port in Application named for what the application needs from the vendor, and implement it in an Adapter project over a typed provider client (in an Infrastructure project when several adapters share the vendor)",
+        WellKnownDiagnosticTags.CompilationEnd);
     public static readonly DiagnosticDescriptor ToolUses = Rule(
         "LEVEE002", "A role references only what it may",
         "{0} is {1}'s, a {2} project, which a Tool may not use: a Tool drives the application in-process, as the database's owner when it must, so it neither serves the app's public API nor calls the app over the wire. Fix: call the Composition's registration alone (AddX), never its mapping (MapX) or a Projection's; a process that serves routes is a Host, and one that calls the app over the wire is a Client. A Composition that maps a Projection is still the Tool's to reference: what the Tool names is what's held");
@@ -132,6 +136,10 @@ internal static class Descriptors
         "LEVEE020", "The catalog is the generator's",
         "{0} builds part of the catalog or the composition by hand, where no rule checks what it claims (Platform, Internal, Effects, which adapter serves a port) and the dispatcher trusts it. Fix: declare the operation with [Operation(...)] and let the generated AddLeveeOperations (or AddLeveeTestOperations) register it");
 
+    public static readonly DiagnosticDescriptor Unpublished = Rule(
+        "LEVEE020", "The catalog is the generator's",
+        "{0} reaches types of {1}, which a Levee before 0.0.1-alpha.4 built: it doesn't publish whether the members its reference assembly hides hold a [Secret], so whether a key keeps {0}'s answer can't be said, and the catalog would guess. Fix: rebuild {1} with Levee 0.0.1-alpha.4 (update its Levee package reference and build it again; for a package, take its release built on alpha.4)");
+
     public static readonly DiagnosticDescriptor ByName = Rule(
         "LEVEE020", "The catalog is the generator's",
         "{0}: a surface of the app's own that sends operations by name, beside Levee's, holds none of what Levee's does (the strict wire, the catalog's refusals, problem responses, rechecks). Fix: MapLeveeOperations (HTTP) and WithLeveeOperations (MCP) are the by-name surface; an API of the app's own design is a Projection project, its routes typed, each sending its operation through the Dispatcher");
@@ -156,6 +164,50 @@ internal static class Descriptors
         "LEVEE021", "Who an operation runs as is decided where the app composes",
         "{0} holds a {1} in a {2} project, so what it sends runs as that principal, in any scope, not as its caller in theirs; whatever holds it (a process, a handler) escapes the caller too. Fix: act as the caller, the one the context you're given names: a handler's OperationContext.Principal, a subscription's SubscriptionContext.Principal, a process's ProcessContext.SendAsync; a helper that sends takes the principal as a method's argument, never holds it. Acting as the system is the Host's or Composition's own code (a hosted service, a scheduled trigger, a Composition class implementing a shared interface), which makes the principal and sends through the Dispatcher there");
 
+    public static readonly DiagnosticDescriptor RawHttp = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} in a {1} project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare the vendor's API as a typed provider client, a class marked [Provider(\"name\")] that takes ProviderClient<itself>, each of the vendor's actions a method marked [ProviderAction(\"name\", Acts.Reads)], Acts.Idempotently or Acts.ByKey that sends through it; register it in the adapter's registration with services.AddLeveeProvider<TClient>(http => http.BaseAddress = ...), its authentication a DelegatingHandler added to what that returns; and have the adapter take the typed client");
+
+    public static readonly DiagnosticDescriptor UndeclaredAction = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} sends through ProviderClient<{1}> outside one of {1}'s actions, so nothing declares what it does at the vendor. Fix: send only from a method of {1} marked [ProviderAction(\"name\", Acts.Reads)], Acts.Idempotently or Acts.ByKey, calling SendAsync directly so the compiler names the action (never pass it by hand), and have the adapter call that method");
+
+    public static readonly DiagnosticDescriptor ActionTwice = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} declares more than one action {1}: a send finds its action by the name of the method it's in, and its calls are logged by the action's name. Fix: give each [ProviderAction] a method and a name of its own; an overload that's the same action calls the one marked");
+
+    public static readonly DiagnosticDescriptor VendorBody = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} takes {1} as a vendor's body, and {1} isn't a record class of the vendor's written as an object: " + VendorBodies.Refusal);
+
+    public static readonly DiagnosticDescriptor KeyMissing = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} is held to its key, and the request it sends isn't written in the send with one: a request kept in a local, handed in or made elsewhere could carry none, and every send of it (Levee's retry, a job's, a process's next run, a run after a crash) would be a new act at the vendor. Fix: build the request in the send, its key on it, made of the action's own parameters: vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey($\"order-{{orderId}}\"), ct); if it changes nothing at the vendor, declare it [ProviderAction(\"name\", Acts.Reads)]");
+
+    public static readonly DiagnosticDescriptor KeyDiscarded = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} puts an idempotency key on a request it doesn't send there: a keyed request is written in the send, so nothing between can drop it or send another (a ProviderRequest is never changed in place). Fix: write the request, its key on it, as the request SendAsync is passed: vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey($\"order-{{orderId}}\"), ct)");
+
+    public static readonly DiagnosticDescriptor KeyUnneeded = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} isn't held to a key, and sends an idempotency key, which it has no header for. Fix: if the vendor holds the action to the key, declare it [ProviderAction(\"name\", Acts.ByKey)]; otherwise send no key");
+
+    public static readonly DiagnosticDescriptor KeyFresh = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} sends an idempotency key made of {1}, which isn't what the action was handed: anything but its parameters (a local, a call, a field of its own class, a static, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: take the stable key as a parameter of the action (what the operation was asked: an order's id) and make the key in WithIdempotencyKey(...) of the action's own parameters alone: their members, constants, and + or interpolation of those (WithIdempotencyKey($\"order-{{orderId}}\")), and have the caller pass in what the operation was asked");
+
+    public static readonly DiagnosticDescriptor KeyRewritten = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} sends an idempotency key made of its parameter {1}, which it {2}: a parameter the action writes (an assignment, ++, a deconstruction, passing it or a member of it by ref or out, a ref to it), or takes by ref, out or in, may no longer be what the operation was asked, another each run, and every send a new act at the vendor. Fix: take a key's parameters by value and never write them or their members in the action; put anything computed in a parameter's place in the caller, and keep the key made of the parameters as handed (WithIdempotencyKey($\"order-{{orderId}}\"))");
+
+    public static readonly DiagnosticDescriptor KeyShared = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} sends an idempotency key made of {1}, which may read another each run: a member that can be set, a getter (computed, or over storage the build can't see), one an override can replace, an array's element, or one read through what another reference to the same object can change, every send a new act at the vendor. Fix: take the stable key as a parameter (string orderId), or read it through members that keep what they were made with: a record's positional members (public sealed record Order(string Id)), get-only or init auto-properties, readonly fields (WithIdempotencyKey($\"order-{{order.Id}}\"))");
+
+    public static readonly DiagnosticDescriptor KeyCulture = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} sends an idempotency key made of {1}, which the culture writes: a signed number, a decimal, a float, a date, an enum (a value no member names is written as a signed number), or any hole with a format is written one way on one worker and another on the next (Swedish writes -5 with U+2212, French writes 12,5), and every send a new act at the vendor. Fix: make the key of text, a Guid, a bool, a char or an unsigned integer, with no format in a hole; take anything else as a string the caller made (string amount)");
+
     public static readonly DiagnosticDescriptor MissingHandler = Rule(
         "LEVEE101", "Every operation has a handler",
         "Operation {0} ({1}) has no handler. Fix: add an internal sealed IOperationHandler<{1}, TResult> (ISubscriptionHandler for a subscription) in Application; dotnet levee generate operation scaffolds one");
@@ -173,7 +225,25 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WriteIdempotency = Rule(
         "LEVEE105", "Operations with effects declare their idempotency",
-        "{0} declares effects {1} but not its idempotency, and a request is retried and a job runs at least once. Fix: an edit held to the version its caller saw (IVersionedOperation) is Idempotent, since a repeat is stale; a create whose caller picks the id is Conflicts, since a repeat is refused (the conventional create); any other write whose repeat is harmless (set a status, upsert by key) is Idempotent. None is only for a write that must never run twice and is never a job: IJobs refuses it");
+        "{0} declares effects {1} but not its idempotency, and a request is retried and a job runs at least once. Fix: an edit held to the version its caller saw (IVersionedOperation) is Idempotent, since a repeat is stale; a create whose caller picks the id is Conflicts, since a repeat is refused (the conventional create); any other write whose repeat is harmless (set a status, upsert by key) is Idempotent. None is only for a write that must never run twice and is never a job, nor sent from a process: IJobs and a process refuse it");
+
+    public static readonly DiagnosticDescriptor ExternalIdempotency = Rule(
+        "LEVEE105", "Operations with effects declare their idempotency",
+        "{0} acts outside the platform (Effects.External) and declares {1} for its idempotency, but what it does there no rollback undoes, and a request is retried, a job and a process run at least once. Fix: declare Idempotency = Idempotency.Idempotent: through Levee.Http every act at a vendor is harmless to repeat by construction (an action that only reads, one idempotent by what it is, or one held to the vendor's idempotency key taken from this operation's input); an effect reached some other way is made so by the same means before it's declared");
+
+    public static readonly DiagnosticDescriptor CheckActs = Rule(
+        "LEVEE117", "A check decides, it doesn't act",
+        "{0} is {1}, and it holds {2} ({3}): an access policy or an admission decides whether a call runs, and what it would send, enqueue or call at a vendor runs for a call that may be refused, retried as a read, or never run. Fix: decide from the request and what its ports read; send, enqueue and call vendors from the handler of the operation that does it, which declares those effects");
+
+    public static readonly DiagnosticDescriptor CheckLooksUp = Rule(
+        "LEVEE117", "A check decides, it doesn't act",
+        "{0} is {1}, and it holds {2} ({3}), which resolves services by type as it runs: what it reaches the build can't follow, so it may be the dispatcher, the job queue or a vendor, for a call that may be refused, retried as a read, or never run. Fix: take what the check reads as its constructor's parameters (the app's DbContext, a port), each a type the build can follow");
+
+    /// <summary>At a composition root, for a check of a project it references, reached through an adapter only the root sees.</summary>
+    public static readonly DiagnosticDescriptor CheckActsThrough = Rule(
+        "LEVEE117", "A check decides, it doesn't act",
+        "{0} is {1}, and what it holds as {2} reaches, through a port's adapter its own project doesn't see, what acts or resolves services ({3}): an access policy or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, and holds nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it",
+        WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor ScopeUndeclared = Rule(
         "LEVEE106", "Every operation declares its scope",
@@ -226,8 +296,8 @@ internal static class Descriptors
     [
         "LEVEE001", "LEVEE002", "LEVEE003", "LEVEE004", "LEVEE005", "LEVEE006", "LEVEE007", "LEVEE008", "LEVEE009",
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
-        "LEVEE021", "LEVEE022",
+        "LEVEE021", "LEVEE022", "LEVEE023",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
-        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116",
+        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117",
     ];
 }

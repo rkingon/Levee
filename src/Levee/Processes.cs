@@ -48,7 +48,11 @@ public sealed class ProcessContext
     /// <summary>Which attempt this is, from 1: a failed run is retried with the next. A snooze isn't an attempt, so a process that snoozes knows where it is from its own state, not from this.</summary>
     public int Attempt { get; }
 
-    /// <summary>Sends <paramref name="operation"/> through the pipeline as the process's caller, in its scope: one step, committed on its own.</summary>
+    /// <summary>
+    /// Sends <paramref name="operation"/> through the pipeline as the process's caller, in its scope: one step, committed on its
+    /// own. A process runs at least once, so it sends only what may run again: an operation declaring
+    /// <see cref="Idempotency.None"/> is a bug, answered <c>internal</c> before its handler runs.
+    /// </summary>
     public Task<Result<TResult>> SendAsync<TResult>(IOperation<TResult> operation, CancellationToken ct) => _dispatcher.SendAsync(operation, Principal, ct);
 
     /// <summary>
@@ -99,9 +103,14 @@ public sealed class ProcessContext
         }
     }
 
+    /// <summary>
+    /// A step's result read back as a caller reads an answer (<see cref="LeveeJson.Answers"/>): one recorded before a deploy
+    /// that removed a member still reads, as a key's kept answer does, so what the published catalog calls safe for an answer
+    /// is safe for every reader of one.
+    /// </summary>
     private static T Read<T>(string step, byte[] wire)
         where T : notnull =>
-        JsonSerializer.Deserialize<T>(wire, LeveeJson.Options)
+        JsonSerializer.Deserialize<T>(wire, LeveeJson.Answers)
             ?? throw new InvalidOperationException($"Step {step} answered null, which a step never does: its result is what every later run reads.");
 
     private static string Unsealed(string step, string secret) =>

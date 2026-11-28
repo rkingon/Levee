@@ -52,6 +52,7 @@ public sealed class CodeRules : DiagnosticAnalyzer
             start.RegisterOperationAction(c => Known.Unless(c, () => OnCreation(c, role)), OperationKind.ObjectCreation);
             start.RegisterOperationAction(c => Known.Unless(c, () => OnByName(c)), OperationKind.DynamicInvocation);
             start.RegisterSyntaxNodeAction(OnOperationAttributeNamed, SyntaxKind.IdentifierName);
+            start.RegisterSyntaxNodeAction(OnGeneratedAttributeWritten, SyntaxKind.Attribute);
             start.RegisterSymbolAction(OnProcess, SymbolKind.NamedType);
             start.RegisterSymbolAction(c => OnHandlerClock(c, role), SymbolKind.NamedType);
             if (role is Role.Kernel or Role.Contracts or Role.Domain or Role.Application or Role.Adapter or Role.Projection)
@@ -544,6 +545,26 @@ public sealed class CodeRules : DiagnosticAnalyzer
             && IsLevee(receiver, "Dispatcher"))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.ByName, context.Operation.Syntax.GetLocation(), $"Dispatcher.{member.MemberName} is called through dynamic"));
+        }
+    }
+
+    /// <summary>What the generator writes on an assembly, which the composition and <c>dotnet levee catalog</c> read as its word.</summary>
+    private static readonly ImmutableHashSet<string> GeneratedAttributes = ImmutableHashSet.Create(Known.RoleAttribute, Known.RegistrationAttribute,
+        Known.HandlesAttribute, Known.AdaptsAttribute, "Levee.LeveeRefusesAttribute", "Levee.LeveeContractAttribute", "Levee.LeveeServesAttribute",
+        "Levee.LeveeHeldSecretAttribute");
+
+    /// <summary>
+    /// One of the generator's assembly attributes written by hand: what an assembly handles, adapts, refuses or serves, or
+    /// an operation's contract as the published catalog shows it, claimed where no rule checked it.
+    /// </summary>
+    private static void OnGeneratedAttributeWritten(SyntaxNodeAnalysisContext context)
+    {
+        var attribute = (AttributeSyntax)context.Node;
+        if (!Known.IsLeveeGenerated(attribute.SyntaxTree)
+            && context.SemanticModel.GetSymbolInfo(attribute, context.CancellationToken).Symbol is IMethodSymbol { ContainingType: { } type }
+            && GeneratedAttributes.Contains(type.ToDisplayString()))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.CatalogByHand, attribute.GetLocation(), $"[{type.Name.Replace("Attribute", "")}]"));
         }
     }
 

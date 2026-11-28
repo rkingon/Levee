@@ -1,0 +1,93 @@
+namespace Levee;
+
+/// <summary>
+/// What of a call is running, wherever its awaits lead: an operation's handler (one that answers once, or a subscription's
+/// between its pulls), into an adapter's <c>HttpClient</c> handlers, which run in a DI scope of their own and can't take its
+/// context; or a call's checks. Internal on purpose: what an app's code knows of its operation is what the context it's handed
+/// says, so only Levee's own packages read this.
+/// </summary>
+internal static class AmbientOperation
+{
+    // A holder, ended as what it holds ends, rather than the context itself: a task started inside captured this AsyncLocal's
+    // value, and would otherwise go on seeing the operation after it ended (IHttpContextAccessor's pattern). Ended, it says so,
+    // so such a task is told from a call sent by no one at all.
+    private static readonly AsyncLocal<Holder?> Running = new();
+
+    /// <summary>The handler running, or null: none, a check, or one that has ended.</summary>
+    public static ICallContext? Current => Running.Value is { State: State.Handler } holder ? holder.Context : null;
+
+    /// <summary>
+    /// Whether a check is running (an access policy, an admission), or the dispatcher's own code around a call's checks and
+    /// its handler: no operation is current, and what's sent from there is bounded as a read's is, since a check has no effects.
+    /// </summary>
+    public static bool Checking => Running.Value is { State: State.Checking };
+
+    /// <summary>Whether what runs is a task a handler or a check left running after it ended: it acts for no call.</summary>
+    public static bool Expired => Running.Value is { State: State.Ended };
+
+    /// <summary>
+    /// Makes <paramref name="context"/> current until the result is disposed, and what ran before it current again after: around
+    /// a handler's code, and nothing else of the call's.
+    /// </summary>
+    public static Restore Enter(ICallContext context) => Hold(new Holder(State.Handler, context));
+
+    /// <summary>
+    /// Makes no operation current until the result is disposed, for a call of its own whose handler hasn't run yet: what runs
+    /// meanwhile is the dispatcher's, its checks each in a holder of its own (<see cref="Check"/>).
+    /// </summary>
+    public static Restore Suspend() => Hold(new Holder(State.Checking, context: null));
+
+    /// <summary>
+    /// Around one check's own code (an access policy's decision, one admission's), ended as it returns: a task it started and
+    /// left running acts for no call from then on, not as a check until the whole call ends.
+    /// </summary>
+    public static Restore Check() => Hold(new Holder(State.Checking, context: null));
+
+    /// <summary>
+    /// Starts <paramref name="work"/> on the pool as no call's: what it sends is a call of its own, sent by no one (an outcome
+    /// recorder's write, after its operation committed or rolled back), never bounded as the check or handler that started it.
+    /// </summary>
+    public static Task Detached(Func<Task> work)
+    {
+        var outer = Running.Value;
+        Running.Value = null;
+        try
+        {
+            return Task.Run(work, CancellationToken.None);
+        }
+        finally
+        {
+            Running.Value = outer;
+        }
+    }
+
+    private static Restore Hold(Holder holder)
+    {
+        var outer = Running.Value;
+        Running.Value = holder;
+        return new Restore(outer, holder);
+    }
+
+    internal enum State
+    {
+        Handler,
+        Checking,
+        Ended,
+    }
+
+    internal sealed class Holder(State state, ICallContext? context)
+    {
+        public State State { get; set; } = state;
+
+        public ICallContext? Context { get; } = context;
+    }
+
+    public readonly struct Restore(Holder? outer, Holder ended) : IDisposable
+    {
+        public void Dispose()
+        {
+            ended.State = State.Ended;
+            Running.Value = outer;
+        }
+    }
+}

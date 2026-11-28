@@ -110,13 +110,28 @@ app has checked isn't seen until it restarts.
    its root's row, parts included, and EF checks its version (`xmin`) as it writes it. A versioned operation
    (`IVersionedOperation<TId>`) is held to the root it names: that root loaded, tracked or not, at any version but its caller's is refused
    as `store.stale` by the load itself, before the handler acts on it, and its writes are held to the version in their
-   `where`; it changes that aggregate alone. Its `TId` is the type the root is keyed by, which keys no other root (start
+   `where`; it changes that aggregate alone. It's held from after its admissions and its key's claim: a key's repeat
+   answers what the first did, whose own write moved that version. However the root was seen, as a query read it,
+   tracked or not, or as the change tracker held it (attached by hand from a projection, already tracked), its version
+   is its caller's or the call is stale: seen by an admission, it's refused at the claim; seen after, as it's read, or by
+   the next flush or the commit. A root that leaves the tracker is judged by the version it was last held at, as it's
+   detached or, cleared with no event (`ChangeTracker.Clear`), at the next check. A version the code projects without
+   reading or attaching the root isn't seen. Its `TId`
+   is the type the root is keyed by, which keys no other root (start
    refuses one that keys none, or several: give the root a typed id in Kernel). A flush that fails fails
    the operation: every later flush, and the commit, throws the same failure, however the handler caught it. A save of
    the context's own (`SaveChanges`, which LEVEE004 refuses), a callback's inside the unit of work's own save included, is
    refused inside an operation and fails it the same way.
 5. The audit record, for a write, through `levee_audit_write`.
-6. `commit`, never cancelled by the caller once sent; or a rollback, on any failure.
+6. `commit`, never cancelled by the caller once sent; or a rollback, on any failure. The commit is the connection's own,
+   not EF's around it, so whether it committed is the store's answer alone, never what an EF callback after it did; a
+   context carrying an interceptor of EF's transactions (`IDbTransactionInterceptor`), in its options or in EF's own
+   service provider, which would never see a commit, is refused at start, as is one on a provider of EF's services the app
+   built (`UseInternalServiceProvider`), which Levee's own interceptors can't be added to. What follows a commit is a job the operation
+   enqueues, which commits with it. Postgres answers COMMIT in a transaction it aborted (a statement failed, and the
+   handler caught it and carried on) with ROLLBACK and no error, so a statement before COMMIT, in the same round trip, asks
+   first: refused there, nothing committed, and the caller is answered `internal`, the handler's bug. A statement that may
+   fail and be recovered from runs inside a savepoint.
 
 Postgres's refusals come back classified: a write in a read-only transaction is `effects.undeclared`, a row inserted or
 moved outside the scope is `scope.violation`, an update or delete EF tracked that finds no row to change (another write

@@ -18,13 +18,14 @@ public enum ErrorKind
 
 /// <summary>
 /// A failure, made only by its factories: <see cref="ErrorKind.Internal"/> is the dispatcher's alone, for a bug, so no code
-/// of an app's can answer one.
+/// of an app's can answer one, and a kind outside <see cref="ErrorKind"/> (a number cast to it) isn't one at all.
 /// </summary>
 public sealed record Error
 {
     private Error(ErrorKind kind, string code, string message)
     {
-        Kind = kind;
+        // Every projection, retry and metric maps a kind: one the closed set doesn't name would be mapped as nothing it is.
+        Kind = Enum.IsDefined(kind) ? kind : throw new ArgumentOutOfRangeException(nameof(kind), kind, "An error's kind is one of ErrorKind's.");
         Code = code;
         Message = message;
     }
@@ -150,6 +151,19 @@ public static class LeveeErrors
     /// <summary>A client couldn't reach the platform, or what answered wasn't it (a proxy's error page): try again.</summary>
     public const string Unreachable = "platform.unreachable";
 
+    /// <summary>
+    /// A vendor couldn't be reached, never had the request whole (408), failed (5xx), or didn't answer in time: try again, after
+    /// the error's <see cref="Error.RetryAfter"/> when the vendor said. Every action of a vendor's is safe to send again, by
+    /// nature or by its key.
+    /// </summary>
+    public const string ProviderUnavailable = "provider.unavailable";
+
+    /// <summary>A vendor's rate limit refused the call (429): try again after the error's <see cref="Error.RetryAfter"/>, when it said.</summary>
+    public const string ProviderRateLimited = "provider.rate_limited";
+
+    /// <summary>A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help.</summary>
+    public const string ProviderUnexpectedResponse = "provider.unexpected_response";
+
     /// <summary>An idempotency key that isn't one: empty, longer than 255 characters, or holding a control character.</summary>
     public const string InvalidIdempotencyKey = "idempotency.invalid_key";
 
@@ -163,7 +177,7 @@ public static class LeveeErrors
     {
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
-        InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable,
+        InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
     };
 }
 

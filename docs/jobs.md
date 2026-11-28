@@ -41,9 +41,28 @@ integration event is the same shape: the event is the job.
   restores as another subject, or a caller-scoped run whose caller is now scoped elsewhere, cancels the job rather than
   moving it.
 - **At least once.** An operation declaring `Idempotency.None` can't be enqueued, nor a subscription (a job answers once). One carrying a `[Secret]` anywhere in its
-  input is refused unless jobs seal their inputs.
+  input is refused unless jobs seal their inputs. A job is held to the same before it runs, on every delivery: one whose
+  operation has come to declare `Idempotency.None`, or to stream, since it was queued is cancelled, never run.
 - **Failures:** a transient one (`Unavailable`, `internal`) is retried with Oxbow's backoff, or after the failure's own
-  `RetryAfter` when it has one (a vendor's rate limit); anything else cancels the job.
+  `RetryAfter` when it has one (a vendor's rate limit); anything else cancels the job. Its writes in the platform rolled
+  back, and what it did outside is harmless to repeat: an operation that acts outside the platform (`Effects.External`)
+  declares `Idempotency.Idempotent` (LEVEE105), true through `Levee.Http` by construction. What a job's run decided (a
+  cancellation, a retry) is what Oxbow is told: the run's services are disposed first, and one that throws as it's
+  disposed is logged, never the job's outcome.
+- **What it sends, it does:** an operation its handler sends is held to what the job's operation declares: an effect it
+  doesn't declare, or one that may not run again sent from one that may, is a bug before the sent one's handler runs, so
+  a job retried by what it declares never sends again what may not be.
+- **Interrupted is not failed.** A job stopped mid-handler (a shutdown, a crash, a lost lease) is run again: that's
+  at-least-once delivery itself, and no rule of Levee's can tell whether a vendor call it had made went through. A
+  vendor's action through `Levee.Http` is harmless to send again, by what it does (a read, an idempotent change) or by the
+  idempotency key it carries, taken from the operation's input (never made per send), so a run again is a repeat the vendor answers once
+  ([providers.md](providers.md)); an effect of another kind (an email over SMTP) is the operation's to hold.
+- **Traced:** its span links to the operation that enqueued it, whose trace it carries beside its input
+  ([telemetry.md](telemetry.md#jobs-and-processes)).
+- **Read strictly by whichever worker runs it.** A job's input is read as an input is, so a member a worker doesn't know
+  is refused and the job cancelled. During a rolling deploy, an older worker can take a job a newer producer wrote: upgrade
+  every process that works a queue before any producer starts writing a new member into an operation's input, even one
+  with a default. The trace an alpha.4 producer adds sits beside the input, so an alpha.3 worker skips it.
 
 ## Long-running work
 
@@ -97,6 +116,11 @@ the run.
   step again. A port's call and `SendAsync` both answer one.
 - **At least once.** A result is recorded after its step runs, so a run that dies in between runs it again: a vendor call
   takes an idempotency key.
+- **It sends only what may run again.** A process runs at least once, from the top after a failure or a snooze, so an
+  operation it sends (from a step, from its context, or through a helper it hands the principal to) declares a repeat
+  safe, as a job's operation does: one declaring `Idempotency.None` is a bug, answered `internal` before its handler
+  runs. What the run decided (done, snoozed, retried, superseded) is what Oxbow is told, whatever its services' cleanup
+  does.
 - **Names identify results.** Name a step for what it does, unique in the process; renaming it runs it again.
 - **Results travel on the contract wire** (`LeveeJson.Options`), kept with the job (Oxbow's `job_step`), and are never
   null. A result whose type declares a `[Secret]` is refused before the step acts, unless jobs seal their inputs, which
@@ -161,4 +185,6 @@ process that works no queue only enqueues, and may enqueue kinds other processes
 they wait until a process that works their queue picks them up. An app with one process works `default` (where a job
 without `JobOptions.Queue` goes) and every queue it names, or its jobs sit in `oxbow_job` and never run.
 
-The app's own Oxbow job kinds, through the scoped `IOxbowClient`, commit or roll back with the operation too.
+The app's own Oxbow job kinds, through the scoped `IOxbowClient`, commit or roll back with the operation too, inserted
+from its handler alone, as `IJobs` enqueues: an insert while an access policy or an admission runs is refused, however the
+check came by the client, since a check decides and doesn't act.

@@ -41,26 +41,39 @@ internal sealed class Store
     public Dictionary<string, (byte[] Hash, string? Result)> Keys { get; } = [];
     public int Commits { get; set; }
     public int Disposed { get; set; }
+
+    /// <summary>Every COMMIT sent and its answer lost, as a connection broken mid-COMMIT loses it.</summary>
+    public bool LoseCommits { get; set; }
 }
 
 internal sealed class FakeUnitOfWorkFactory(Store store) : IUnitOfWorkFactory
 {
-    public Error? Classify(Exception exception) => exception is StoreRefusal r ? Error.Forbidden(r.Code, "refused") : null;
+    public Error? Classify(Exception exception) => exception switch
+    {
+        StoreRefusal r => Error.Forbidden(r.Code, "refused"),
+        CommitUnconfirmedException { InnerException: { } cause } => Classify(cause),
+        _ => null,
+    };
 
-    public Task<IUnitOfWork> BeginAsync(WorkScope scope, CancellationToken ct)
+    public Task<IUnitOfWork> BeginAsync(WorkScope scope, ITransactionWitness witness, CancellationToken ct)
     {
         store.Begun.Add(scope);
-        return Task.FromResult<IUnitOfWork>(new FakeUnitOfWork(store, scope));
+        witness.TransactionOpened();
+        return Task.FromResult<IUnitOfWork>(new FakeUnitOfWork(store, scope, witness));
     }
 }
 
-internal sealed class FakeUnitOfWork(Store store, WorkScope scope) : IUnitOfWork
+internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionWitness witness) : IUnitOfWork
 {
     private readonly List<AuditEntry> _pending = [];
 
     public WorkScope Scope => scope;
 
-    public void Expect(IVersionedOperation operation) => store.Expected.Add(operation.ExpectedVersion);
+    private IVersionedOperation? _named;
+
+    public void Name(IVersionedOperation operation) => _named = operation;
+
+    public void Expect() => store.Expected.Add((_named ?? throw new InvalidOperationException("Held before it was named.")).ExpectedVersion);
 
     private readonly List<(string Key, byte[] Hash, string? Result)> _claims = [];
 
@@ -92,12 +105,18 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope) : IUnitOfWork
 
     public Task CommitAsync(CancellationToken ct)
     {
+        if (store.LoseCommits)
+        {
+            witness.TransactionEnded(TransactionOutcome.Unknown);
+            throw new CommitUnconfirmedException(new StoreRefusal(LeveeErrors.StoreUnavailable));
+        }
         foreach (var (key, hash, result) in _claims)
         {
             store.Keys[key] = (hash, result);
         }
         store.Audited.AddRange(_pending);
         store.Commits++;
+        witness.TransactionEnded(TransactionOutcome.Committed);
         return Task.CompletedTask;
     }
 

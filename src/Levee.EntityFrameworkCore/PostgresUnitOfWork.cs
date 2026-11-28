@@ -31,12 +31,12 @@ public static class LeveePostgresServiceCollectionExtensions
         services.ConfigureDbContext<TContext>(o => o.AddInterceptors(OutsideOperationGuard.Instance, Aggregates.Instance));
         // The guard is on TContext alone: a second context would reach the database around every operation.
         services.AddSingleton<IValidateOptions<OneContext>>(provider =>
-            new OneContextValidation(services, typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>()));
+            new OneContextValidation(services, typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>(), Validated.Log(provider)));
         services.AddOptions<OneContext>().ValidateOnStart();
         // Apart from OneContext, which the first operation also validates: a test's host may share one catalog across contexts,
         // and each versioned operation is checked again as it runs.
         services.AddSingleton<IValidateOptions<VersionedOperations>>(provider =>
-            new VersionedOperationsValidation(typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>()));
+            new VersionedOperationsValidation(typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>(), Validated.Log(provider)));
         services.AddOptions<VersionedOperations>().ValidateOnStart();
         // Beside the unit of work's own checks, since Levee's core holds no hosting: every port's setting, at a Host's start.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<PortSettings>, PortSettingsValidation>());
@@ -127,18 +127,48 @@ internal sealed class PortSettingsValidation(IEnumerable<PortChoice> choices) : 
 
 internal sealed class VersionedOperations;
 
-/// <summary>Every versioned operation in the catalog names one root of the app's context.</summary>
-internal sealed class VersionedOperationsValidation(Type context, IServiceScopeFactory scopes) : IValidateOptions<VersionedOperations>
+/// <summary>
+/// What start validates in a scope of its own: disposed asynchronously, as a scoped service that's only async-disposable
+/// needs, and without its disposal deciding what was validated.
+/// </summary>
+internal static class Validated
 {
-    public ValidateOptionsResult Validate(string? name, VersionedOperations options)
+    public static Microsoft.Extensions.Logging.ILogger Log(IServiceProvider provider) =>
+        provider.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("Levee.EntityFrameworkCore")
+        ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+    // Options validation is synchronous: start waits on the disposal here, where nothing else runs.
+    public static ValidateOptionsResult In(IServiceScopeFactory scopes, Microsoft.Extensions.Logging.ILogger log, string of,
+        Func<IServiceProvider, ValidateOptionsResult> validate)
     {
-        using var scope = scopes.CreateScope();
-        if (scope.ServiceProvider.GetService<OperationCatalog>() is not { } catalog)
+        var scope = OwnedScope.Of(scopes, log, of);
+        try
+        {
+            return validate(scope.ServiceProvider);
+        }
+        finally
+        {
+            scope.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+    }
+}
+
+/// <summary>Every versioned operation in the catalog names one root of the app's context.</summary>
+internal sealed class VersionedOperationsValidation(Type context, IServiceScopeFactory scopes, Microsoft.Extensions.Logging.ILogger log)
+    : IValidateOptions<VersionedOperations>
+{
+    public ValidateOptionsResult Validate(string? name, VersionedOperations options) => Validated.In(scopes, log, "the versioned operations' check", services =>
+    {
+        if (services.GetService<OperationCatalog>() is not { } catalog)
         {
             return ValidateOptionsResult.Success;
         }
-        var db = (DbContext)scope.ServiceProvider.GetRequiredService(context);
         // A context unfit to run at all is refused for that, once.
+        if (OneContextValidation.BuiltElsewhere(services, context) is not null)
+        {
+            return ValidateOptionsResult.Success;
+        }
+        var db = (DbContext)services.GetRequiredService(context);
         if (OneContextValidation.Unfit(db) is not null)
         {
             return ValidateOptionsResult.Success;
@@ -146,10 +176,11 @@ internal sealed class VersionedOperationsValidation(Type context, IServiceScopeF
         var problems = catalog.All.Where(o => typeof(IVersionedOperation).IsAssignableFrom(o.InputType))
             .Select(o => VersionedRoots.Of(db, o.InputType).Problem).OfType<string>().ToList();
         return problems.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(problems);
-    }
+    });
 }
 
-internal sealed class OneContextValidation(IServiceCollection services, Type context, IServiceScopeFactory scopes) : IValidateOptions<OneContext>
+internal sealed class OneContextValidation(IServiceCollection services, Type context, IServiceScopeFactory scopes, Microsoft.Extensions.Logging.ILogger log)
+    : IValidateOptions<OneContext>
 {
     public ValidateOptionsResult Validate(string? name, OneContext options)
     {
@@ -181,8 +212,17 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
                 $"{twice.Name} is registered more than once, so it resolves as more than one context and only one is checked. "
                 + $"Fix: register it once, with {(twice == context ? "AddDbContext" : "AddLeveeSeparateContext")}<{twice.Name}>, and nothing else.");
         }
-        using var scope = scopes.CreateScope();
-        var app = (DbContext)scope.ServiceProvider.GetRequiredService(context);
+        return Validated.In(scopes, log, "the context's check", resolved => Contexts(resolved, sanctioned));
+    }
+
+    /// <summary>The app's context and each separate one, as resolved: fit to run, each a library's alone, none connecting as the app.</summary>
+    private ValidateOptionsResult Contexts(IServiceProvider resolved, HashSet<Type> sanctioned)
+    {
+        if (BuiltElsewhere(resolved, context) is { } elsewhere)
+        {
+            return ValidateOptionsResult.Fail(elsewhere);
+        }
+        var app = (DbContext)resolved.GetRequiredService(context);
         if (Unfit(app) is { } problem)
         {
             return ValidateOptionsResult.Fail(problem);
@@ -190,7 +230,7 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
         var appRole = Role(app);
         foreach (var type in sanctioned)
         {
-            var other = (DbContext)scope.ServiceProvider.GetRequiredService(type);
+            var other = (DbContext)resolved.GetRequiredService(type);
             var library = type.GetCustomAttribute<SeparateContextAttribute>()!.Library;
             if (other.Model.GetEntityTypes().FirstOrDefault(e => !e.HasSharedClrType && !Of(e.ClrType, library)) is { } foreign)
             {
@@ -210,6 +250,18 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
         }
         return ValidateOptionsResult.Success;
     }
+
+    /// <summary>
+    /// Read from the options, before the context is made: EF refuses to make one whose own provider the app built while
+    /// Levee's interceptors (one runs as each entity is read, a singleton) are added to it.
+    /// </summary>
+    public static string? BuiltElsewhere(IServiceProvider services, Type context) =>
+        ((DbContextOptions)services.GetRequiredService(typeof(DbContextOptions<>).MakeGenericType(context)))
+            .FindExtension<Microsoft.EntityFrameworkCore.Infrastructure.CoreOptionsExtension>()?.InternalServiceProvider is null
+            ? null
+            : $"{context.Name} is configured with UseInternalServiceProvider, a provider of EF's services the app built: Levee's guard and "
+                + "aggregate interceptors can't be added to it, and what it holds runs unchecked. Fix: remove UseInternalServiceProvider and let "
+                + "EF build its own; an interceptor goes in the context's options (AddInterceptors), where Levee checks it.";
 
     /// <summary>The role a context connects as, from its connection's settings: nothing is sent to find out.</summary>
     private static string? Role(DbContext db) => (db.Database.GetDbConnection() as Npgsql.NpgsqlConnection)?.UserName;
@@ -256,6 +308,19 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
         {
             return $"{name} doesn't carry Levee's guard, so it would run commands outside every operation. Fix: take "
                 + $"DbContextOptions<{name}> in its constructor and configure it in AddDbContext, not OnConfiguring.";
+        }
+        // Its commit is the connection's, not EF's (PostgresUnitOfWork.CommitAsync): an interceptor of EF's transactions would
+        // see them open and never see them commit. EF's own aggregate is what runs, whether an interceptor came in the options
+        // or was registered in EF's internal service provider.
+        if (db.GetService<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptors>()
+                .Aggregate<Microsoft.EntityFrameworkCore.Diagnostics.IDbTransactionInterceptor>() is { } effective)
+        {
+            var around = interceptors.Concat(db.GetService<IEnumerable<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor>>())
+                .OfType<Microsoft.EntityFrameworkCore.Diagnostics.IDbTransactionInterceptor>()
+                .FirstOrDefault() ?? effective;
+            return $"{name} carries {around.GetType().Name}, an interceptor of EF's transactions: Levee's unit of work commits each operation's "
+                + "transaction on the connection itself, so it would never see a commit. Fix: remove it; what follows a commit is a job the "
+                + "operation enqueues, which commits with it.";
         }
         if (AggregateLanguage.Problem(db.Model) is { } aggregates)
         {
@@ -516,6 +581,11 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
 
     public Error? Classify(Exception exception)
     {
+        // The caller's cancellation is the dispatcher's to answer (Npgsql wraps the server's 57014 in it), never the store's.
+        if (exception is OperationCanceledException)
+        {
+            return null;
+        }
         for (var e = exception; e is not null; e = e.InnerException)
         {
             switch (e)
@@ -537,6 +607,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                         PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected =>
                             Error.Unavailable(LeveeErrors.Contention, "It collided with another change; try again."),
                         _ when pg.IsTransient => Error.Unavailable(LeveeErrors.StoreUnavailable, "The database is busy; try again."),
+                        // The server stopped it (an operator's cancel, a statement timeout, a shutdown, a session ended by an
+                        // administrator), at a statement or at COMMIT: nothing of the request was wrong, so a repeat may help.
+                        _ when pg.SqlState.StartsWith("57", StringComparison.Ordinal) =>
+                            Error.Unavailable(LeveeErrors.StoreUnavailable, "The database stopped it; try again."),
                         _ => null,
                     };
                 case DbUpdateConcurrencyException:
@@ -549,14 +623,16 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         return null;
     }
 
-    public async Task<IUnitOfWork> BeginAsync(WorkScope scope, CancellationToken ct)
+    public async Task<IUnitOfWork> BeginAsync(WorkScope scope, ITransactionWitness witness, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(witness);
         Verify();
         if (db.Database.CurrentTransaction is not null)
         {
             throw new InvalidOperationException($"{typeof(TContext).Name} already has a transaction: an operation's unit of work opens its own.");
         }
         var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        witness.TransactionOpened();
         LeveeTransactions.Add(tx.GetDbTransaction());
         try
         {
@@ -580,7 +656,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             }
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
             Aggregates.Begin(db);
-            return new PostgresUnitOfWork(db, tx, scope, ambient);
+            return new PostgresUnitOfWork(db, tx, scope, ambient, witness);
         }
         catch
         {
@@ -591,13 +667,16 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     }
 }
 
-internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx, WorkScope scope, AmbientTransaction ambient) : IUnitOfWork
+internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx, WorkScope scope, AmbientTransaction ambient, ITransactionWitness witness)
+    : IUnitOfWork
 {
     private bool _committed;
 
     public WorkScope Scope => scope;
 
-    public void Expect(IVersionedOperation operation) => Aggregates.Expect(db, operation);
+    public void Name(IVersionedOperation operation) => Aggregates.Name(db, operation);
+
+    public void Expect() => Aggregates.Expect(db);
 
     private string Schema => db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
 
@@ -642,8 +721,52 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
                 $"select {Schema}.levee_idempotency_complete({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
                 key.Subject, key.Operation, key.Key, new NpgsqlParameter<string?>("result", NpgsqlTypes.NpgsqlDbType.Text) { TypedValue = result }, key.Lifetime), ct);
         }
-        await tx.CommitAsync(ct);
-        _committed = true;
+        var answer = await CommitOnServerAsync(ct);
+        _committed = answer.Outcome == TransactionOutcome.Committed;
+        witness.TransactionEnded(answer.Outcome);
+        if (answer.Failure is { } failure)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+        }
+    }
+
+    /// <summary>
+    /// What the server answered to COMMIT, the one source of how the transaction ended. Postgres answers COMMIT in an aborted
+    /// transaction with ROLLBACK, and no error, so the statement before it in the same round trip asks first: in an aborted
+    /// transaction it's refused (25P02) and COMMIT never runs. It's the connection's own batch, not EF's transaction, since EF
+    /// runs its interceptors and diagnostics after the server answered, inside the same call.
+    /// </summary>
+    private async Task<(TransactionOutcome Outcome, Exception? Failure)> CommitOnServerAsync(CancellationToken ct)
+    {
+        var transaction = (NpgsqlTransaction)tx.GetDbTransaction();
+        await using var commit = new NpgsqlBatch(transaction.Connection, transaction)
+        {
+            BatchCommands = { new NpgsqlBatchCommand("SELECT 1"), new NpgsqlBatchCommand("COMMIT") },
+        };
+        try
+        {
+            await commit.ExecuteNonQueryAsync(ct);
+            return (TransactionOutcome.Committed, null);
+        }
+        catch (PostgresException aborted) when (aborted.SqlState == PostgresErrorCodes.InFailedSqlTransaction)
+        {
+            return (TransactionOutcome.RolledBack, new TransactionAbortedException(aborted));
+        }
+        // An ERROR answered to COMMIT (a deferred constraint, a serialization failure) is its rollback, confirmed.
+        catch (PostgresException refused) when (refused.InvariantSeverity == "ERROR")
+        {
+            return (TransactionOutcome.RolledBack, refused);
+        }
+        // No answer, or one that ends the session, confirms nothing: a backend terminated as it waits on a synchronous replica
+        // has already committed locally, and says so only in a FATAL.
+        catch (NpgsqlException lost)
+        {
+            return (TransactionOutcome.Unknown, new CommitUnconfirmedException(lost));
+        }
+        catch (Exception other)
+        {
+            return (TransactionOutcome.Unknown, other);
+        }
     }
 
     public async ValueTask DisposeAsync()

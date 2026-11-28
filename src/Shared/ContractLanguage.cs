@@ -2,17 +2,41 @@ namespace Levee;
 
 /// <summary>
 /// The contract language's types, by metadata name: one definition, compiled into both LEVEE104 and the catalog's check at
-/// start, so what the build allows and what a host starts with can't drift apart.
+/// start, so what the build allows and what a host starts with can't drift apart. A name here is the framework's type by its
+/// full metadata name (a nested type's holder in it, <c>System.Partner+Guid</c>), from an assembly no app built: a type of the
+/// app's that shares a framework name is the app's own, whatever it's called.
 /// </summary>
 internal static class ContractLanguage
 {
-    /// <summary>Values the wire writes as one JSON scalar and reads back as written.</summary>
-    public static readonly HashSet<string> Scalars = new(StringComparer.Ordinal)
+    /// <summary>
+    /// Values the wire writes as one JSON scalar and reads back as written, each with the name the published catalog
+    /// (<c>catalog.json</c>) gives it: a name with no dot, so it never reads as a type of the app's.
+    /// </summary>
+    public static readonly Dictionary<string, string> ScalarNames = new(StringComparer.Ordinal)
     {
-        "System.String", "System.Char", "System.Boolean", "System.Byte", "System.SByte", "System.Int16", "System.UInt16", "System.Int32",
-        "System.UInt32", "System.Int64", "System.UInt64", "System.Single", "System.Double", "System.Decimal", "System.Guid", "System.DateOnly",
-        "System.TimeOnly", "System.TimeSpan", "System.DateTime", "System.DateTimeOffset", "System.Uri", "System.Version", "Levee.Unit",
+        ["System.String"] = "string", ["System.Char"] = "char", ["System.Boolean"] = "bool", ["System.Byte"] = "byte", ["System.SByte"] = "sbyte",
+        ["System.Int16"] = "short", ["System.UInt16"] = "ushort", ["System.Int32"] = "int", ["System.UInt32"] = "uint", ["System.Int64"] = "long",
+        ["System.UInt64"] = "ulong", ["System.Single"] = "float", ["System.Double"] = "double", ["System.Decimal"] = "decimal", ["System.Guid"] = "Guid",
+        ["System.DateOnly"] = "DateOnly", ["System.TimeOnly"] = "TimeOnly", ["System.TimeSpan"] = "TimeSpan", ["System.DateTime"] = "DateTime",
+        ["System.DateTimeOffset"] = "DateTimeOffset", ["System.Uri"] = "Uri", ["System.Version"] = "Version", ["Levee.Unit"] = "Unit",
     };
+
+    /// <summary>
+    /// The catalog's name for <c>byte[]</c>, the one collection the wire writes as a scalar: System.Text.Json writes it as a
+    /// base64 string, where any other array or list is an array. Named apart, so a <c>byte[]</c> changed to a
+    /// <c>List&lt;byte&gt;</c> is a change of type. (<c>Memory&lt;byte&gt;</c>, written the same way, is outside the language.)
+    /// </summary>
+    public const string BinaryName = "bytes";
+
+    /// <summary>Values the wire writes as one JSON scalar and reads back as written, by metadata name.</summary>
+    public static readonly HashSet<string> Scalars = new(ScalarNames.Keys, StringComparer.Ordinal);
+
+    /// <summary>
+    /// What a value object's <c>[ValueObject(typeof(...))]</c> may say it writes, by metadata name: a scalar whose JSON a
+    /// schema names (a string, a number, a bool, a Guid, a date or time, a URI). <c>Unit</c> is no value, and a
+    /// <c>Version</c>'s string has no schema of its own. The generator, the start check and the catalog's parse read this one set.
+    /// </summary>
+    public static readonly HashSet<string> ValueWires = new(Scalars.Where(s => s is not ("Levee.Unit" or "System.Version")), StringComparer.Ordinal);
 
     /// <summary>Collections the wire builds back as it writes them: one dimension, and a dictionary by a <see cref="Key"/>.</summary>
     public static readonly HashSet<string> Collections = new(StringComparer.Ordinal)
@@ -31,4 +55,58 @@ internal static class ContractLanguage
 
     /// <summary>A dictionary key: a scalar the wire writes as a property name (Unit has none), or an enum.</summary>
     public static bool Key(string name) => name != "Levee.Unit" && Scalars.Contains(name);
+
+    /// <summary>What a type of the app's in a contract is, as the catalog describes it.</summary>
+    public enum Shape
+    {
+        Record,
+        Choice,
+        Enum,
+        Value,
+    }
+
+    /// <summary>
+    /// Why a choice's case isn't one, or null. A case is a plain positional record: the wire writes it as an object carrying its
+    /// <c>$type</c>, which a value object (one scalar), an enum or another choice has nowhere to carry. The generator, the start
+    /// check and the catalog's parse each hand this the shape they see, so a build can't publish a catalog its own parse refuses.
+    /// </summary>
+    public static string? CaseProblem(string name, Shape shape) => shape switch
+    {
+        Shape.Record => null,
+        Shape.Value => $"names {name} as a case, which is a value object: the wire writes a case as an object carrying its $type, and a value "
+            + "object is one scalar. Fix: make the case a plain positional record holding the value, record X(V Value)",
+        Shape.Enum => $"names {name} as a case, which is an enum. Fix: make the case a plain positional record",
+        _ => $"names {name} as a case, which is itself a choice. Fix: name each of its records as a case of this one",
+    };
+
+    /// <summary>
+    /// Why an enum isn't one the wire writes as the catalog shows it, or null. A contract's enum is its members' names and
+    /// nothing else: the wire writes each by its own name camel cased (<paramref name="members"/>' <c>Wire</c>) and reads one
+    /// name back whatever its case, so every value a caller sends or reads is one the catalog lists.
+    /// </summary>
+    /// <param name="flags">Whether the enum is <c>[Flags]</c>.</param>
+    /// <param name="attribute">A System.Text.Json attribute on the enum or one of its members, by name, or null.</param>
+    /// <param name="members">Each member's name, its value, and its name as the wire writes it.</param>
+    public static string? EnumProblem(bool flags, string? attribute, IReadOnlyList<(string Name, object? Value, string Wire)> members)
+    {
+        if (flags)
+        {
+            return "is [Flags]: the wire would write a combination of its members as their names joined by commas, which no catalog shows and no "
+                + "caller can name. Fix: a set of them is a list of a plain enum, List<X>";
+        }
+        if (attribute is not null)
+        {
+            return $"carries [{attribute.Replace("Attribute", "")}], which writes it apart from its members' own names, the only names the catalog shows. "
+                + "Fix: take it off, and name each member as the wire should read it (camel cased)";
+        }
+        if (members.GroupBy(m => m.Value).FirstOrDefault(g => g.Count() > 1) is { } alias)
+        {
+            return $"names {string.Join(" and ", alias.Select(m => m.Name))} the one value, which the wire writes by one name, so what a caller means by the "
+                + "other is lost. Fix: give each member a value of its own; a name kept for an old one is a member of its own, mapped in the handler";
+        }
+        return members.GroupBy(m => m.Wire, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { } same
+            ? $"writes {string.Join(" and ", same.Select(m => m.Name))} by one name, {same.Key}, which the wire reads whatever its case, so it reads both as "
+                + "the first. Fix: rename one"
+            : null;
+    }
 }

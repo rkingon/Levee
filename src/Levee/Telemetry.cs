@@ -1,0 +1,381 @@
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
+using System.Reflection;
+using Microsoft.Extensions.Logging;
+
+namespace Levee;
+
+/// <summary>
+/// What an app's exporter subscribes to: Levee's spans and metrics, through .NET's own <see cref="ActivitySource"/> and
+/// <see cref="Meter"/>, so no OpenTelemetry package is Levee's to depend on. With OpenTelemetry's SDK:
+/// <c>tracing.AddSource(LeveeTelemetry.ActivitySourceName)</c> and <c>metrics.AddMeter(LeveeTelemetry.MeterName)</c>.
+/// </summary>
+public static class LeveeTelemetry
+{
+    /// <summary>The name of <see cref="Dispatcher.Source"/>: a span for every operation sent, subscription opened and stream rechecked.</summary>
+    public const string ActivitySourceName = "Levee";
+
+    /// <summary>The name of Levee's meter: <c>levee.operation.duration</c>, in seconds, by operation and outcome.</summary>
+    public const string MeterName = "Levee";
+}
+
+internal enum Call
+{
+    Send,
+    Open,
+    Recheck,
+}
+
+internal enum Refuser
+{
+    AccessPolicy,
+    Admission,
+}
+
+/// <summary>What it answered is the observation's <see cref="Observation.Error"/>, so it isn't kept twice.</summary>
+internal sealed record Refusal(Refuser By, Type Refuser);
+
+/// <summary>
+/// What the dispatcher saw of one call, from its start to how it ended: who refused it, whether its handler ran, what its
+/// transaction confirmed (told by the unit of work itself). Its span and its metric are written from this alone, as it ends,
+/// so another reader of how calls end (product analytics) reads the same record rather than the dispatcher. What it publishes
+/// is told to the app's listeners, and a listener that throws is logged, never the call's failure.
+/// </summary>
+internal sealed class Observation : ITransactionWitness, IDisposable
+{
+    private readonly AmbientOperation.Restore _outside;
+    private readonly Activity? _before;
+    private readonly Activity? _activity;
+    private readonly OperationCatalog _catalog;
+    private readonly TimeProvider _time;
+    private readonly ILogger _log;
+    private readonly long _started;
+    private bool _ended;
+
+    private Observation(Call call, OperationDescriptor operation, Principal? principal, Sender? sentFrom, OperationCatalog catalog, TimeProvider time,
+        ILogger log, AmbientOperation.Restore outside, Activity? before, Activity? activity)
+    {
+        Call = call;
+        Operation = operation;
+        Principal = principal;
+        SentFrom = sentFrom;
+        _catalog = catalog;
+        _time = time;
+        _log = log;
+        _outside = outside;
+        _before = before;
+        _activity = activity;
+        _started = time.GetTimestamp();
+    }
+
+    /// <summary>
+    /// A span for the call, a child of whatever is current. <paramref name="enqueuedBy"/>, for a job, is the span that
+    /// enqueued it, linked rather than made the parent: see <see cref="Telemetry.Links"/>. From before its span starts until
+    /// after it stops, no operation is current but its own handler's: a call sent from inside another's handler (an admission,
+    /// a handler sending another operation) never runs as that handler's, nor is any listener told it as that handler's.
+    /// <paramref name="sentFrom"/> is what sent it from inside another call, read before anything of this one ran.
+    /// </summary>
+    public static Observation Start(Call call, OperationDescriptor operation, Principal? principal, Sender? sentFrom, OperationCatalog catalog,
+        TimeProvider time, ILogger log, ActivityContext enqueuedBy = default)
+    {
+        var outside = AmbientOperation.Suspend();
+        var before = Activity.Current;
+        var activity = Telemetry.Start(call == Call.Recheck ? $"{operation.Name} recheck" : operation.Name, Telemetry.Links(enqueuedBy), before, log);
+        activity?.SetTag(Telemetry.Tag.Operation, operation.Name);
+        activity?.SetTag(Telemetry.Tag.Call, Telemetry.Name(call));
+        return new Observation(call, operation, principal, sentFrom, catalog, time, log, outside, before, activity);
+    }
+
+    public Call Call { get; }
+
+    public OperationDescriptor Operation { get; }
+
+    /// <summary>Who called: for a reader that may name them. Never a span's or a metric's attribute.</summary>
+    public Principal? Principal { get; }
+
+    /// <summary>The handler or check that sent this call from inside another, if one did: what bounds what this one may do.</summary>
+    public Sender? SentFrom { get; }
+
+    public WorkScope? Scope { get; private set; }
+
+    public Refusal? Refusal { get; private set; }
+
+    public bool HandlerRan { get; private set; }
+
+    public IdempotencyClaim? Claim { get; private set; }
+
+    /// <summary>Null while no transaction opened; rolled back from its opening until the store confirms otherwise.</summary>
+    public TransactionOutcome? Transaction { get; private set; }
+
+    public Error? Error { get; private set; }
+
+    public void Scoped(WorkScope scope) => Scope = scope;
+
+    public void Refused(Refuser by, Type refuser, Error refusal)
+    {
+        Refusal = new Refusal(by, refuser);
+        _activity?.AddEvent(new ActivityEvent(by == Refuser.AccessPolicy ? "levee.access.refused" : "levee.admission.refused", tags: new ActivityTagsCollection
+        {
+            [by == Refuser.AccessPolicy ? Telemetry.Tag.AccessPolicy : Telemetry.Tag.Admission] = Telemetry.Name(refuser),
+            [Telemetry.Tag.ErrorKind] = OneKind.Name(refusal.Kind),
+            [Telemetry.Tag.ErrorCode] = refusal.Code,
+        }));
+    }
+
+    public void Claimed(IdempotencyClaim claim) => Claim = claim;
+
+    public void TransactionOpened() => Transaction = TransactionOutcome.RolledBack;
+
+    public void TransactionEnded(TransactionOutcome outcome) => Transaction = outcome;
+
+    public void Ran() => HandlerRan = true;
+
+    /// <summary>
+    /// How the call ended: null when it succeeded. Told once, after every decision the call makes on it; the span stays open
+    /// until the observation is disposed.
+    /// </summary>
+    public void End(Error? error)
+    {
+        if (_ended)
+        {
+            return;
+        }
+        _ended = true;
+        Error = error;
+        Telemetry.Record(this, _activity, _catalog, _time.GetElapsedTime(_started), _log);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Telemetry.Stop(_activity, _before, _log);
+        }
+        finally
+        {
+            _outside.Dispose();
+        }
+    }
+}
+
+/// <summary>
+/// Levee's spans and metric, written from an <see cref="Observation"/>. Attributes follow OpenTelemetry's conventions where
+/// one exists (<c>error.type</c>, durations in seconds) and are Levee's own (<c>levee.*</c>) for the rest. A metric's
+/// attributes are bounded: an operation's name and its codes come from the catalog, and no subject, scope key or id is ever
+/// one.
+/// </summary>
+internal static partial class Telemetry
+{
+    /// <summary>
+    /// Levee's version, which its source and meter carry. Its own type, so that what <see cref="Dispatcher.Source"/> needs to be
+    /// made is nothing a listener is told of.
+    /// </summary>
+    internal static class Version
+    {
+        internal static readonly string? Of = typeof(Version).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            .Split('+')[0];
+    }
+
+    private static readonly Meter Meter = new(LeveeTelemetry.MeterName, Version.Of);
+
+    private const string DurationName = "levee.operation.duration";
+
+    private static Histogram<double>? _duration;
+
+    /// <summary>
+    /// Made at the first measurement, not with the type: publishing it tells the app's listeners, and one that throws is
+    /// logged and that measurement skipped, never a failure of the type every call needs.
+    /// </summary>
+    private static Histogram<double>? Duration(ILogger log, string span)
+    {
+        if (Volatile.Read(ref _duration) is { } made)
+        {
+            return made;
+        }
+        try
+        {
+            // OpenTelemetry's advised boundaries for a request's duration, in seconds, as ASP.NET Core's own histograms use.
+            var created = Meter.CreateHistogram(DurationName, "s", "How long a call to an operation took, from its dispatch to its outcome, by how it ended.",
+                advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10] });
+            return Interlocked.CompareExchange(ref _duration, created, null) ?? created;
+        }
+        catch (Exception e)
+        {
+            LogListenerFailed(log, e, span);
+            return null;
+        }
+    }
+
+    /// <summary>One measurement of how long a call took: a listener that throws is logged, and the call goes on.</summary>
+    internal static void Measure(double seconds, in TagList tags, ILogger log, string span)
+    {
+        try
+        {
+            Duration(log, span)?.Record(seconds, tags);
+        }
+        catch (Exception e)
+        {
+            LogListenerFailed(log, e, span);
+        }
+    }
+
+    /// <summary>OpenTelemetry's value for an attribute outside its known set: a code no catalog declares.</summary>
+    internal const string Other = "_OTHER";
+
+    internal static class Tag
+    {
+        internal const string Operation = "levee.operation";
+        internal const string Call = "levee.call";
+        internal const string ScopeKind = "levee.scope.kind";
+        internal const string RefusedBy = "levee.refused_by";
+        internal const string AccessPolicy = "levee.access_policy";
+        internal const string Admission = "levee.admission";
+        internal const string HandlerRan = "levee.handler.ran";
+        internal const string IdempotencyClaim = "levee.idempotency.claim";
+        internal const string Transaction = "levee.transaction.outcome";
+        internal const string ErrorKind = "levee.error.kind";
+        internal const string ErrorCode = "levee.error.code";
+        internal const string ErrorType = "error.type";
+        internal const string Process = "levee.process";
+    }
+
+    /// <summary>
+    /// A job's span links to the one that enqueued it, as OpenTelemetry's messaging conventions do by default, rather than
+    /// taking it as its parent: a job runs at least once and maybe long after, each attempt in the worker's own context, and
+    /// as the enqueuer's children every retry would stretch a trace that ended when its request did.
+    /// </summary>
+    internal static IEnumerable<ActivityLink>? Links(ActivityContext enqueuedBy) => enqueuedBy == default ? null : [new ActivityLink(enqueuedBy)];
+
+    /// <summary>
+    /// A span of Levee's, started as a child of <paramref name="before"/> (what's current). A listener told it started that
+    /// throws is logged: the span started before it was told, so it's current, and the call goes on with it.
+    /// </summary>
+    internal static Activity? Start(string name, IEnumerable<ActivityLink>? links, Activity? before, ILogger log, ActivityKind kind = ActivityKind.Internal)
+    {
+        try
+        {
+            return Dispatcher.Source.StartActivity(name, kind, parentContext: default, links: links);
+        }
+        catch (Exception e)
+        {
+            LogListenerFailed(log, e, name);
+            return Activity.Current is { } started && started != before && started.Source == Dispatcher.Source ? started : null;
+        }
+    }
+
+    /// <summary>
+    /// Stops <paramref name="activity"/>, and <paramref name="before"/> is current again, whatever a listener told it stopped
+    /// does: one that throws is logged, and the span is no longer current even if .NET hadn't got to making it so.
+    /// </summary>
+    internal static void Stop(Activity? activity, Activity? before, ILogger log)
+    {
+        if (activity is null)
+        {
+            return;
+        }
+        try
+        {
+            activity.Dispose();
+        }
+        catch (Exception e)
+        {
+            LogListenerFailed(log, e, activity.DisplayName);
+            if (Activity.Current == activity)
+            {
+                Activity.Current = before;
+            }
+        }
+    }
+
+    internal static void Record(Observation observed, Activity? activity, OperationCatalog catalog, TimeSpan elapsed, ILogger log)
+    {
+        var error = observed.Error;
+        var bug = error is { Kind: ErrorKind.Internal };
+        var tags = new TagList
+        {
+            { Tag.Operation, observed.Operation.Name },
+            { Tag.Call, Name(observed.Call) },
+        };
+        if (observed.Transaction is { } transaction)
+        {
+            tags.Add(Tag.Transaction, Name(transaction));
+        }
+        if (error is not null)
+        {
+            tags.Add(Tag.ErrorKind, OneKind.Name(error.Kind));
+            tags.Add(Tag.ErrorCode, Bounded(error.Code, observed.Operation, catalog));
+        }
+        if (bug)
+        {
+            tags.Add(Tag.ErrorType, LeveeErrors.Internal);
+        }
+        // Recorded while the call's span is current, so an exemplar points at its trace.
+        Measure(elapsed.TotalSeconds, tags, log, observed.Operation.Name);
+        if (activity is null)
+        {
+            return;
+        }
+        if (observed.Scope is { } scope)
+        {
+            activity.SetTag(Tag.ScopeKind, scope.Platform ? "platform" : scope.Unscoped ? "unscoped" : "scoped");
+        }
+        if (observed.Refusal is { } refusal)
+        {
+            activity.SetTag(Tag.RefusedBy, refusal.By == Refuser.AccessPolicy ? "access_policy" : "admission");
+            activity.SetTag(refusal.By == Refuser.AccessPolicy ? Tag.AccessPolicy : Tag.Admission, Name(refusal.Refuser));
+        }
+        if (observed.Call == Call.Send)
+        {
+            activity.SetTag(Tag.HandlerRan, observed.HandlerRan);
+        }
+        if (observed.Claim is { } claim)
+        {
+            activity.SetTag(Tag.IdempotencyClaim, claim switch
+            {
+                IdempotencyClaim.Kept => "kept",
+                IdempotencyClaim.Replayed => "replayed",
+                IdempotencyClaim.Mismatch => "mismatch",
+                _ => "claimed",
+            });
+        }
+        if (observed.Transaction is { } outcome)
+        {
+            activity.SetTag(Tag.Transaction, Name(outcome));
+        }
+        if (error is not null)
+        {
+            activity.SetTag(Tag.ErrorKind, OneKind.Name(error.Kind));
+            // A span isn't aggregated, so it keeps the code as answered, declared or not.
+            activity.SetTag(Tag.ErrorCode, error.Code);
+        }
+        // A refusal, or any outcome the domain expects, is the call working: only a bug is an error.
+        if (bug)
+        {
+            activity.SetTag(Tag.ErrorType, LeveeErrors.Internal);
+            activity.SetStatus(ActivityStatusCode.Error);
+        }
+    }
+
+    /// <summary>A code the catalog knows (the operation's, Levee's own, a declared refusal), or <see cref="Other"/>: what a metric is tagged with.</summary>
+    private static string Bounded(string code, OperationDescriptor operation, OperationCatalog catalog) =>
+        operation.Declares(code) || catalog.Refusals.Contains(code, StringComparer.Ordinal) ? code : Other;
+
+    internal static string Name(Call call) => call switch
+    {
+        Call.Open => "open",
+        Call.Recheck => "recheck",
+        _ => "send",
+    };
+
+    internal static string Name(TransactionOutcome outcome) => outcome switch
+    {
+        TransactionOutcome.Committed => "committed",
+        TransactionOutcome.Unknown => "unknown",
+        _ => "rolled_back",
+    };
+
+    internal static string Name(Type type) => type.FullName ?? type.Name;
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A listener of Levee's telemetry failed as it was told of {Span}; the call it observes goes on")]
+    private static partial void LogListenerFailed(ILogger logger, Exception exception, string span);
+}

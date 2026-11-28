@@ -1,0 +1,59 @@
+using System.Net.Http.Headers;
+
+namespace Levee.Http;
+
+/// <summary>
+/// A request as its action sent it, taken once: its body written once, so each attempt sends the same bytes and no record's
+/// getter runs again; its headers the same on every attempt; a keyed action's key, which the wire's handler holds every
+/// attempt to; and the origin it's held to.
+/// </summary>
+internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin, KeyValuePair<string, string>[] headers, KeyValuePair<string, string>? key,
+    byte[]? body)
+{
+    /// <summary>A keyed action's header and the key it carries in it, or null for an action that sends none.</summary>
+    public KeyValuePair<string, string>? Key => key;
+
+    /// <summary>The message the typed client hands its <c>HttpClient</c>, which the provider's handlers send a copy of per attempt.</summary>
+    public HttpRequestMessage Message()
+    {
+        var message = new HttpRequestMessage(method, target) { Content = Content() };
+        message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        foreach (var (name, value) in headers)
+        {
+            message.Headers.Add(name, value);
+        }
+        if (key is { } keyed)
+        {
+            message.Headers.Add(keyed.Key, keyed.Value);
+        }
+        return message;
+    }
+
+    /// <summary>The body, afresh: content once sent is the attempt's.</summary>
+    public HttpContent? Content()
+    {
+        if (body is null)
+        {
+            return null;
+        }
+        var content = new ByteArrayContent(body);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+        return content;
+    }
+
+    /// <summary>Whether <paramref name="address"/> is on the origin the request was held to: scheme, host and port.</summary>
+    public bool OnOrigin(Uri? address) => OnOrigin(address, origin);
+
+    /// <summary>
+    /// Whether <paramref name="request"/> carries the key as it was taken, alone: the one value of its header, which no
+    /// handler between rewrote, appended to or took away.
+    /// </summary>
+    public bool KeyHeld(HttpRequestMessage request) =>
+        key is not { } keyed
+        || (request.Headers.TryGetValues(keyed.Key, out var sent) && sent.ToArray() is [var only] && string.Equals(only, keyed.Value, StringComparison.Ordinal));
+
+    public string Origin => origin.GetLeftPart(UriPartial.Authority);
+
+    internal static bool OnOrigin(Uri? address, Uri origin) =>
+        address is { IsAbsoluteUri: true } && Uri.Compare(address, origin, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) == 0;
+}

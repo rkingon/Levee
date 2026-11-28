@@ -197,6 +197,28 @@ public sealed class StepTests
         Assert.IsType<InvalidOperationException>(step);
         Assert.Empty(recorded.Steps);
     }
+
+    public sealed record Placed(string Name, string Ref, int Copies = 1);
+
+    /// <summary>A step recorded before a deploy that changed its result's contract, read back by the process resuming after it.</summary>
+    private static Task<Result<Placed>> Resume(string recordedJson)
+    {
+        var recorded = new Recorded();
+        recorded.Steps["place"] = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(recordedJson));
+        return Run(recorded).StepAsync<Placed>("place", _ => throw new InvalidOperationException("A recorded step doesn't run again."), CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task A_recorded_step_without_a_member_added_since_with_a_default_reads_it_as_its_default() =>
+        Assert.Equal(new Placed("ci", "r-ci", 1), (await Resume("""{"name":"ci","ref":"r-ci"}""")).Value);
+
+    [Fact]
+    public async Task A_recorded_step_without_a_member_added_since_without_a_default_cant_be_read() =>
+        await Assert.ThrowsAsync<JsonException>(() => Resume("""{"name":"ci","copies":2}"""));
+
+    [Fact]
+    public async Task A_recorded_step_with_a_member_removed_since_reads_as_a_kept_answer_does() =>
+        Assert.Equal(new Placed("ci", "r-ci", 2), (await Resume("""{"name":"ci","ref":"r-ci","copies":2,"rush":true}""")).Value);
 }
 
 /// <summary>Counts every time it's written: what's written once is written by the wire alone.</summary>

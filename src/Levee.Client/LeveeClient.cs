@@ -13,9 +13,9 @@ public sealed class LeveeClientOptions
 
     /// <summary>
     /// How many times a transient failure (<see cref="Error.Transient"/>) is tried again before it's answered. A write is
-    /// retried under the idempotency key it was first sent with, so a retry after a lost response gets the first result. A
-    /// write that acts outside the platform (<see cref="Effects.External"/>) is retried only when it declares a repeat safe
-    /// (<see cref="Idempotency.Idempotent"/>): one that failed rolled back, but what it did outside may have happened.
+    /// retried under the idempotency key it was first sent with, so a retry after a lost response gets the first result. What
+    /// one did outside the platform (<see cref="Effects.External"/>) is harmless to repeat, as it declares
+    /// (<see cref="Idempotency.Idempotent"/>, LEVEE105).
     /// </summary>
     public int Retries { get; set; } = 2;
 
@@ -67,9 +67,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
         var (descriptor, input) = found.Value;
         var body = System.Text.Encoding.UTF8.GetBytes(input.GetRawText());
         var key = descriptor.ReadOnly || !_options.IdempotencyKeys ? null : Guid.CreateVersion7().ToString();
-        var retries = descriptor.ReadOnly || key is not null && ((descriptor.Effects & Effects.External) == 0 || descriptor.Idempotency == Idempotency.Idempotent)
-            ? _options.Retries
-            : 0;
+        var retries = descriptor.MayTryAgain(writesHeld: key is not null) ? _options.Retries : 0;
         var answered = await WithRetriesAsync<object?>(retries, async () =>
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, Path(descriptor.Name)) { Content = new ByteArrayContent(body) };
@@ -205,7 +203,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
             try
             {
                 await using var content = await response.Content.ReadAsStreamAsync(ct);
-                if (await JsonSerializer.DeserializeAsync<ProblemView>(content, LeveeJson.Options, ct) is { } problem)
+                if (await JsonSerializer.DeserializeAsync<ProblemView>(content, LeveeJson.Answers, ct) is { } problem)
                 {
                     return ContractWire.ReadProblem(problem, (int)response.StatusCode, retryAfter, message => Unreachable(message, retryAfter));
                 }
@@ -338,7 +336,7 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
             ProblemView? problem;
             try
             {
-                problem = wire.Deserialize<ProblemView>(LeveeJson.Options);
+                problem = wire.Deserialize<ProblemView>(LeveeJson.Answers);
             }
             catch (JsonException)
             {

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Sample.Adapters/Sample.Adapters.csproj" />
+    <ProjectReference Include="../../../src/Levee.Testing/Levee.Testing.csproj" />
+  </ItemGroup>
+</Project>

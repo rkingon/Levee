@@ -7,15 +7,35 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace Levee;
 
-/// <summary>The wire format. Strict: unknown members and missing required parameters are refused.</summary>
+/// <summary>
+/// The wire format. Strict on what's sent (unknown members and missing required parameters are refused), and, on what's
+/// answered, tolerant of a member a caller doesn't know yet.
+/// </summary>
 public static class LeveeJson
 {
     /// <summary>
-    /// The contract wire, the only one: strict (unknown members refused, nullability and required parameters respected, every
-    /// member written, numbers as numbers), enums by name, and a value's own JSON its value object's. Nothing configures it:
-    /// every schema Levee shows is this wire's, so a setting changed would make each of them a promise the wire breaks.
+    /// The contract wire: strict (unknown members refused, nullability and required parameters respected, every member
+    /// written, numbers as numbers), enums by name, and a value's own JSON its value object's. Nothing configures it: every
+    /// schema Levee shows is this wire's, so a setting changed would make each of them a promise the wire breaks. What's
+    /// answered is read with <see cref="Answers"/>, this wire but for a member its reader doesn't know.
     /// </summary>
     public static JsonSerializerOptions Options { get; } = Create();
+
+    /// <summary>
+    /// The contract wire as a caller reads what it's answered (a result, a stream's item, a problem), and as the platform
+    /// reads an answer it kept (a key's replay, a process's recorded step): a member it doesn't know is skipped, one the
+    /// platform added since the caller was built or dropped since the answer was kept. The catalog is a published language:
+    /// its producer holds what it's sent to <see cref="Options"/>, and its reader tolerates what the producer adds.
+    /// Everything else holds: a member the reader requires, its nullability, a value it can't name (an enum's, a choice's case).
+    /// </summary>
+    internal static JsonSerializerOptions Answers { get; } = Tolerant();
+
+    private static JsonSerializerOptions Tolerant()
+    {
+        var answers = new JsonSerializerOptions(Options) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
+        answers.MakeReadOnly();
+        return answers;
+    }
 
     private static JsonSerializerOptions Create()
     {
@@ -39,12 +59,59 @@ public static class LeveeJson
         };
         // A value object's converter is handed only the JSON its [ValueObject] says it writes.
         o.Converters.Add(new ValueObjectWire());
-        o.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+        o.Converters.Add(new EnumNames());
         o.MakeReadOnly();
         return o;
     }
 
     private interface IValueObjectWire;
+
+    /// <summary>
+    /// An enum as the catalog shows it: one of its members' names, camel cased, read whatever its case. Nothing else is read
+    /// (a number, names joined by commas) and nothing else is written, so every value on the wire is one the contract names.
+    /// </summary>
+    private sealed class EnumNames : JsonConverterFactory
+    {
+        public override bool CanConvert(Type typeToConvert) => typeToConvert.IsEnum;
+
+        public override JsonConverter CreateConverter(Type typeToConvert, JsonSerializerOptions options) =>
+            (JsonConverter)Activator.CreateInstance(typeof(Named<>).MakeGenericType(typeToConvert))!;
+
+        private sealed class Named<T> : JsonConverter<T>
+            where T : struct, Enum
+        {
+            private readonly Dictionary<string, T> _byName = new(StringComparer.OrdinalIgnoreCase);
+            private readonly Dictionary<T, string> _names = [];
+
+            public Named()
+            {
+                foreach (var name in Enum.GetNames<T>())
+                {
+                    var value = Enum.Parse<T>(name);
+                    var written = JsonNamingPolicy.CamelCase.ConvertName(name);
+                    _byName.TryAdd(written, value);
+                    _names.TryAdd(value, written);
+                }
+            }
+
+            public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+                reader.TokenType == JsonTokenType.String ? Parse(reader.GetString()!) : throw Unnamed(reader.TokenType.ToString());
+
+            public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => writer.WriteStringValue(Name(value));
+
+            public override T ReadAsPropertyName(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => Parse(reader.GetString()!);
+
+            public override void WriteAsPropertyName(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => writer.WritePropertyName(Name(value));
+
+            private T Parse(string name) => _byName.TryGetValue(name, out var value) ? value : throw Unnamed($"'{name}'");
+
+            private string Name(T value) =>
+                _names.TryGetValue(value, out var name) ? name : throw new JsonException($"{typeof(T).Name} names no member {value}, so the wire has no name to write it by.");
+
+            private static JsonException Unnamed(string read) =>
+                new($"{read} isn't one of {typeof(T).Name}'s names: {string.Join(", ", Enum.GetNames<T>().Select(JsonNamingPolicy.CamelCase.ConvertName))}.");
+        }
+    }
 
     /// <summary>A value object: written by its own converter as the one scalar its <see cref="ValueObjectAttribute"/> names.</summary>
     internal static bool IsValueObject(Type type) => Options.GetTypeInfo(type).Converter is IValueObjectWire;
@@ -80,7 +147,7 @@ public static class LeveeJson
             {
                 inner = factory.CreateConverter(typeToConvert, options)!;
             }
-            var accepts = Describe(typeToConvert, declared.Wire, options).Tokens;
+            var accepts = Describe(typeToConvert, declared.Wire).Tokens;
             return (JsonConverter)Activator.CreateInstance(typeof(Checked<>).MakeGenericType(typeToConvert), inner, declared, accepts)!;
         }
 
@@ -110,16 +177,23 @@ public static class LeveeJson
 
     /// <summary>
     /// What a value object's wire is, once: the JSON tokens its converter is handed and the schema every client is shown, so
-    /// the two can't disagree. One JSON scalar; an enum is written by name, as every contract enum is.
+    /// the two can't disagree. One JSON scalar, and never an enum: an enum is a contract's own type, its names the catalog's.
     /// </summary>
-    private static (JsonTokenType[] Tokens, JsonObject Schema) Describe(Type value, Type wire, JsonSerializerOptions json)
+    private static (JsonTokenType[] Tokens, JsonObject Schema) Describe(Type value, Type wire)
     {
         var w = Nullable.GetUnderlyingType(wire) ?? wire;
         if (w.IsEnum)
         {
-            var names = json.GetJsonSchemaAsNode(w, new JsonSchemaExporterOptions { TreatNullObliviousAsNonNullable = true }) as JsonObject ?? [];
-            names["type"] = "string";
-            return ([JsonTokenType.String], names);
+            throw new InvalidOperationException(
+                $"{value.Name} is a value object written as the enum {w.Name}, whose names the catalog doesn't show through it. Fix: make the member's "
+                + $"type {w.Name} itself, or write the value object as a string, [ValueObject(typeof(string))] (LEVEE104).");
+        }
+        // Which wires a value object may write is the build's set (ContractLanguage.ValueWires): what follows only says how each is written.
+        if (w.Assembly.IsDefined(typeof(LeveeRoleAttribute), inherit: false) || w.FullName is not { } name || !ContractLanguage.ValueWires.Contains(name))
+        {
+            throw new InvalidOperationException(
+                $"{value.Name} is a value object written as {wire.Name}, which isn't one JSON value. A value object is one JSON scalar: a string, "
+                + "number, bool, Guid or date (LEVEE104).");
         }
         if (Formats.TryGetValue(w, out var format))
         {
@@ -132,9 +206,7 @@ public static class LeveeJson
             TypeCode.Byte or TypeCode.SByte or TypeCode.Int16 or TypeCode.UInt16 or TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Int64
                 or TypeCode.UInt64 => ([JsonTokenType.Number], new JsonObject { ["type"] = "integer" }),
             TypeCode.Single or TypeCode.Double or TypeCode.Decimal => ([JsonTokenType.Number], new JsonObject { ["type"] = "number" }),
-            _ => throw new InvalidOperationException(
-                $"{value.Name} is a value object written as {wire.Name}, which isn't one JSON value. A value object is one JSON scalar: a string, "
-                + "number, bool, enum, Guid or date (LEVEE104)."),
+            _ => throw new System.Diagnostics.UnreachableException($"ContractLanguage.ValueWires names {w.FullName}, which nothing here writes."),
         };
     }
 
@@ -164,7 +236,6 @@ public static class LeveeJson
     internal static JsonNode Schema(Type type, JsonSerializerOptions? options = null)
 
     {
-        var json = options ?? Options;
         var exporter = new JsonSchemaExporterOptions
         {
             TreatNullObliviousAsNonNullable = true,
@@ -174,27 +245,35 @@ public static class LeveeJson
                 // wire's. A value object says what it writes; anything else promises no shape rather than the wrong one.
                 var underlying = Nullable.GetUnderlyingType(context.TypeInfo.Type);
                 var declared = (underlying ?? context.TypeInfo.Type).GetCustomAttributes(typeof(ValueObjectAttribute), inherit: false) is [ValueObjectAttribute v] ? v : null;
+                // An enum's converter is the wire's own (EnumNames), which the exporter knows no shape for: its names are given here.
+                if ((underlying ?? context.TypeInfo.Type).IsEnum && context.PropertyInfo?.CustomConverter is null)
+                {
+                    node = Keeping(node, EnumSchema(underlying ?? context.TypeInfo.Type, nullable: underlying is not null));
+                }
                 // A nullable value object's converter is the serializer's own wrapper, so the exporter knows no shape for it either.
-                if (declared is not null && (underlying is not null || !BuiltIn(context.TypeInfo.Converter)
+                else if (declared is not null && (underlying is not null || !BuiltIn(context.TypeInfo.Converter)
                     || context.PropertyInfo?.CustomConverter is { } wrapped && !BuiltIn(wrapped)))
                 {
                     // Whether the member may be null is the member's: a converter-backed reference has no shape of its own to say so.
-                    node = WireSchema(underlying ?? context.TypeInfo.Type, declared, json, underlying is not null || context.PropertyInfo is { IsGetNullable: true } || AllowsNull(node));
+                    node = WireSchema(underlying ?? context.TypeInfo.Type, declared, underlying is not null || context.PropertyInfo is { IsGetNullable: true } || AllowsNull(node));
                 }
                 else if ((context.PropertyInfo?.CustomConverter is { } own && !BuiltIn(own)) || !BuiltIn(context.TypeInfo.Converter))
                 {
                     node = new JsonObject();
                 }
                 // A member with a default whose type has no shape of the exporter's own is never transformed on its own (it's
-                // written as just its default), so its value object is filled in here, from the object that holds it.
+                // written as just its default), so its enum or value object is filled in here, from the object that holds it.
                 if (node is JsonObject { } holder && holder["properties"] is JsonObject members)
                 {
                     foreach (var member in context.TypeInfo.Properties)
                     {
+                        var memberType = Nullable.GetUnderlyingType(member.PropertyType) ?? member.PropertyType;
                         if (members[member.Name] is JsonObject written && written["type"] is null
-                            && (Nullable.GetUnderlyingType(member.PropertyType) ?? member.PropertyType).GetCustomAttributes(typeof(ValueObjectAttribute), inherit: false)
-                                is [ValueObjectAttribute skipped]
-                            && WireSchema(Nullable.GetUnderlyingType(member.PropertyType) ?? member.PropertyType, skipped, json, Nullable.GetUnderlyingType(member.PropertyType) is not null || member.IsGetNullable) is JsonObject filled)
+                            && (memberType.IsEnum && member.CustomConverter is null
+                                ? EnumSchema(memberType, nullable: memberType != member.PropertyType)
+                                : memberType.GetCustomAttributes(typeof(ValueObjectAttribute), inherit: false) is [ValueObjectAttribute skipped]
+                                    ? WireSchema(memberType, skipped, memberType != member.PropertyType || member.IsGetNullable)
+                                    : null) is JsonObject filled)
                         {
                             if (member.AttributeProvider?.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), inherit: true)
                                 is [System.ComponentModel.DescriptionAttribute { Description: { Length: > 0 } memberText }, ..])
@@ -230,10 +309,31 @@ public static class LeveeJson
     private static bool AllowsNull(JsonNode node) =>
         node is JsonObject o && o["type"] is JsonArray types && types.Any(t => t?.GetValue<string>() == "null");
 
-    /// <summary>The schema of what a value object's converter writes, with its format and pattern, and null if the member allows it.</summary>
-    private static JsonObject WireSchema(Type value, ValueObjectAttribute declared, JsonSerializerOptions json, bool nullable)
+    /// <summary>An enum's names as <see cref="EnumNames"/> writes them, and null if the member allows it.</summary>
+    private static JsonObject EnumSchema(Type type, bool nullable)
     {
-        var wire = Describe(value, declared.Wire, json).Schema;
+        var names = new JsonArray([.. Enum.GetNames(type).Select(n => (JsonNode)JsonNamingPolicy.CamelCase.ConvertName(n))]);
+        var schema = new JsonObject { ["type"] = "string", ["enum"] = names };
+        return nullable ? OrNull(schema) : schema;
+    }
+
+    /// <summary><paramref name="shape"/>, with what the exporter said of the value besides its shape (its default) kept.</summary>
+    private static JsonObject Keeping(JsonNode node, JsonObject shape)
+    {
+        foreach (var (key, value) in node is JsonObject said ? said.ToList() : [])
+        {
+            if (key is not ("type" or "enum"))
+            {
+                shape[key] = value?.DeepClone();
+            }
+        }
+        return shape;
+    }
+
+    /// <summary>The schema of what a value object's converter writes, with its format and pattern, and null if the member allows it.</summary>
+    private static JsonObject WireSchema(Type value, ValueObjectAttribute declared, bool nullable)
+    {
+        var wire = Describe(value, declared.Wire).Schema;
         if (declared.Format is { } format)
         {
             wire["format"] = format;
@@ -454,11 +554,17 @@ public static class LeveeJson
         {
             return null;
         }
-        // Every member, its mark and what its own type carries both counted: a [Personal] member holding a [Secret] is a secret.
-        var members = type.GetProperties(Everything)
-            .Where(p => p.GetIndexParameters().Length == 0 && (p.GetMethod?.IsPublic == true || p.IsDefined(typeof(JsonIncludeAttribute), inherit: true)))
-            .SelectMany(p => new string?[] { Mark(p, type), CarriedMark(p.PropertyType, seen) })
-            .Concat(type.GetFields(Everything).Where(f => f.IsDefined(typeof(JsonIncludeAttribute), inherit: false) || (f.IsPublic && !f.IsStatic)).Select(f => CarriedMark(f.FieldType, seen)))
+        // Every member each declaring type holds (SecretHolding's rule, the generator's too), a base's private ones included, its
+        // mark and what its own type carries both counted: a [Personal] member holding a [Secret] is a secret.
+        var members = Declaring(type).SelectMany(declaring => declaring.GetProperties(Everything | System.Reflection.BindingFlags.DeclaredOnly)
+                .Where(p => SecretHolding.Holds(property: true, instance: true, declaredByCompiler: false, indexer: p.GetIndexParameters().Length > 0,
+                    publicRead: p.GetMethod?.IsPublic == true, included: p.IsDefined(typeof(JsonIncludeAttribute), inherit: false)))
+                .SelectMany(p => new string?[] { Mark(p, type), CarriedMark(p.PropertyType, seen) })
+                .Concat(declaring.GetFields(Everything | System.Reflection.BindingFlags.DeclaredOnly)
+                    .Where(f => SecretHolding.Holds(property: false, instance: !f.IsStatic,
+                        declaredByCompiler: f.IsDefined(typeof(System.Runtime.CompilerServices.CompilerGeneratedAttribute), inherit: false), indexer: false,
+                        publicRead: f.IsPublic, included: f.IsDefined(typeof(JsonIncludeAttribute), inherit: false)))
+                    .SelectMany(f => new string?[] { Mark(f, type), CarriedMark(f.FieldType, seen) })))
             .Concat((type.IsGenericType ? type.GetGenericArguments() : []).Select(a => CarriedMark(a, seen)));
         string? strongest = null;
         foreach (var mark in members)
@@ -470,6 +576,18 @@ public static class LeveeJson
             strongest ??= mark;
         }
         return strongest;
+    }
+
+    /// <summary>The type and what declares its members besides: a class's bases, an interface's own interfaces, each the app's.</summary>
+    private static IEnumerable<Type> Declaring(Type type) =>
+        (type.IsInterface ? type.GetInterfaces().Prepend(type) : Bases(type)).Where(t => SecretHolding.Walks(t.Namespace));
+
+    private static IEnumerable<Type> Bases(Type type)
+    {
+        for (var t = type; t is not null; t = t.BaseType)
+        {
+            yield return t;
+        }
     }
 
     /// <summary>The first <see cref="SecretAttribute"/> property anywhere in <paramref name="type"/>'s wire shape, or null.</summary>

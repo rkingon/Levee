@@ -49,6 +49,21 @@ public sealed class IdempotencyTests
     }
 
     [Fact]
+    public async Task A_value_written_whole_whose_base_holds_a_secret_is_never_kept_as_its_contract_says()
+    {
+        var first = await _dispatcher.SendAsync(new SealIt("acme", "shown"), Ada, "key-1", CancellationToken.None);
+        var again = await _dispatcher.SendAsync(new SealIt("acme", "shown"), Ada, "key-1", CancellationToken.None);
+
+        Assert.Equal("shown", first.Value.Shown);
+        Assert.Equal((ErrorKind.Conflict, LeveeErrors.IdempotencyReplayed), (again.Error!.Kind, again.Error.Code));
+        // What the catalog promises a keyed retry is what the dispatcher kept: one rule, on either side.
+        var contract = typeof(SealIt).Assembly.GetCustomAttributes(typeof(LeveeContractAttribute), inherit: false).Cast<LeveeContractAttribute>()
+            .Single(c => c.Operation == typeof(SealIt)).Contract;
+        using var shape = System.Text.Json.JsonDocument.Parse(contract);
+        Assert.False(shape.RootElement.GetProperty("replayable").GetBoolean());
+    }
+
+    [Fact]
     public async Task A_result_kept_before_its_contract_marked_a_secret_is_never_shown_again()
     {
         await _dispatcher.SendAsync(new IssueToken("acme", "ci"), Ada, "key-1", CancellationToken.None);
@@ -72,6 +87,59 @@ public sealed class IdempotencyTests
         var again = await _dispatcher.SendAsync(new IssueToken("acme", "ci"), Ada, "key-1", CancellationToken.None);
 
         Assert.Equal(LeveeErrors.IdempotencyReplayed, again.Error!.Code);
+    }
+
+    /// <summary>A key's kept answer, as a result written before a deploy that changed the contract would have kept it.</summary>
+    private async Task<Result<Placed>> ReplayKept(string kept)
+    {
+        await _dispatcher.SendAsync(new Place("acme", "ci"), Ada, "key-1", CancellationToken.None);
+        var key = _store.Keys.Single(k => k.Key.EndsWith("/key-1", StringComparison.Ordinal));
+        _store.Keys[key.Key] = (key.Value.Hash, kept);
+        return await _dispatcher.SendAsync(new Place("acme", "ci"), Ada, "key-1", CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task A_kept_answer_without_a_member_added_since_with_a_default_replays_it_as_its_default()
+    {
+        var again = await ReplayKept("""{"name":"ci","ref":"r-ci"}""");
+
+        Assert.Equal(new Placed("ci", "r-ci", 1), again.Value);
+    }
+
+    [Fact]
+    public async Task A_kept_answer_without_a_member_added_since_without_a_default_cant_be_replayed()
+    {
+        var again = await ReplayKept("""{"name":"ci","copies":2}""");
+
+        Assert.Equal(ErrorKind.Internal, again.Error!.Kind);
+    }
+
+    /// <summary>Why a result member's nullability tightened is breaking: what was kept with null is read back by the new type.</summary>
+    [Fact]
+    public async Task A_kept_answer_with_null_where_the_member_no_longer_takes_it_cant_be_replayed()
+    {
+        var again = await ReplayKept("""{"name":"ci","ref":null,"copies":2}""");
+
+        Assert.Equal(ErrorKind.Internal, again.Error!.Kind);
+    }
+
+    [Fact]
+    public async Task A_kept_answer_its_contract_cant_read_now_is_refused_on_the_wire_as_it_is_typed()
+    {
+        await ReplayKept("""{"name":"ci","copies":2}""");
+        var input = System.Text.Json.JsonSerializer.SerializeToElement(new Place("acme", "ci"), LeveeJson.Options);
+
+        var again = await _dispatcher.SendFromClientAsync("probe.place", input, Ada, "key-1", CancellationToken.None);
+
+        Assert.Equal(ErrorKind.Internal, again.Error!.Kind);
+    }
+
+    [Fact]
+    public async Task A_kept_answer_with_a_member_removed_since_replays()
+    {
+        var again = await ReplayKept("""{"name":"ci","ref":"r-ci","copies":2,"rush":true}""");
+
+        Assert.Equal(new Placed("ci", "r-ci", 2), again.Value);
     }
 
     [Fact]
@@ -197,6 +265,49 @@ internal sealed class IssueTokenHandler : IOperationHandler<IssueToken, IssuedTo
 {
     public Task<Result<IssuedToken>> HandleAsync(IssueToken operation, OperationContext context, CancellationToken ct) =>
         Task.FromResult<Result<IssuedToken>>(new IssuedToken(operation.Name, $"token-{operation.Name}"));
+}
+
+/// <summary>A value its converter writes whole, whose base holds a secret no getter shows: what the wire's redaction can't see.</summary>
+public abstract record SealBase
+{
+    [Secret, System.Text.Json.Serialization.JsonInclude]
+    private string Hidden { get; init; } = "kept";
+}
+
+[System.Text.Json.Serialization.JsonConverter(typeof(SealJson))]
+[ValueObject(typeof(string))]
+public sealed record Seal(string Shown) : SealBase;
+
+public sealed class SealJson : System.Text.Json.Serialization.JsonConverter<Seal>
+{
+    public override Seal Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options) => new(reader.GetString()!);
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, Seal value, System.Text.Json.JsonSerializerOptions options) => writer.WriteStringValue(value.Shown);
+}
+
+[Operation("probe.seal", "member", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record SealIt(string Tenant, string Shown) : IOperation<Seal>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class SealItHandler : IOperationHandler<SealIt, Seal>
+{
+    public Task<Result<Seal>> HandleAsync(SealIt operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Seal>>(new Seal(operation.Shown));
+}
+
+public sealed record Placed(string Name, string Ref, int Copies = 1);
+
+[Operation("probe.place", "member", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record Place(string Tenant, string Name) : IOperation<Placed>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class PlaceHandler : IOperationHandler<Place, Placed>
+{
+    public Task<Result<Placed>> HandleAsync(Place operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<Placed>>(new Placed(operation.Name, $"r-{operation.Name}", 3));
 }
 
 [Operation("probe.write_once", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]

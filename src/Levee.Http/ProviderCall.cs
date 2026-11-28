@@ -1,0 +1,232 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using Microsoft.Extensions.Logging;
+using Polly.Timeout;
+
+namespace Levee.Http;
+
+/// <summary>
+/// One send of an action, through every attempt the pipeline makes of it: what the retries, the handler at the wire and the
+/// typed client share, carried on each attempt's message. It tells each attempt as an event of the call's span and a log,
+/// both under the call's id and the operation it's made in, and maps how the call ended onto Levee's failures. What it tells
+/// is the exchange's shape (statuses, lengths, codes), never a body: a log has no way to hide what a body holds that its
+/// record's marks don't model, so it holds none of it.
+/// </summary>
+internal sealed partial class ProviderCall
+{
+    public static readonly HttpRequestOptionsKey<ProviderCall> Key = new("Levee.Http.ProviderCall");
+
+    private readonly ILogger _log;
+    private readonly TimeProvider _time;
+    private int _attempts;
+
+    public ProviderCall(ProviderRegistration provider, ProviderAction action, ProviderSnapshot request, string? operation, Activity? activity, ILogger log,
+        TimeProvider time)
+    {
+        Provider = provider;
+        Action = action;
+        Request = request;
+        Operation = operation ?? "(none)";
+        Activity = activity;
+        _log = log;
+        _time = time;
+        Id = activity?.SpanId.ToHexString() ?? ActivitySpanId.CreateRandom().ToHexString();
+        activity?.SetTag("levee.provider", provider.Name);
+        activity?.SetTag("levee.provider.action", action.Name);
+        activity?.SetTag("levee.provider.call", Id);
+        if (operation is not null)
+        {
+            activity?.SetTag(Telemetry.Tag.Operation, operation);
+        }
+    }
+
+    public ProviderRegistration Provider { get; }
+    public ProviderAction Action { get; }
+    public ProviderSnapshot Request { get; }
+    public string Operation { get; }
+    public string Id { get; }
+    public Activity? Activity { get; }
+    public int Attempts => Volatile.Read(ref _attempts);
+
+    /// <summary>The call a message of the provider's carries: only a typed client sends through the provider's client.</summary>
+    public static ProviderCall Of(HttpRequestMessage request) =>
+        request.Options.TryGetValue(Key, out var call)
+            ? call
+            : throw new InvalidOperationException("A provider's HttpClient sends only through its typed client's ProviderClient<T>: take the typed client instead.");
+
+    /// <summary>An attempt starting through the provider's handlers, by its number.</summary>
+    public int Begin() => Interlocked.Increment(ref _attempts);
+
+    public long Timestamp() => _time.GetTimestamp();
+
+    /// <summary>
+    /// The answer is read here, inside what's told, never before it, so a measure that throws never changes the answer the
+    /// retries decide on. Its length is measured apart: one that can't be read is unknown, and the attempt is told by its
+    /// status all the same.
+    /// </summary>
+    public void Answered(int attempt, HttpResponseMessage response, long since) => Tell(() =>
+    {
+        var status = response.StatusCode;
+        var length = Length(response);
+        var elapsed = (long)_time.GetElapsedTime(since).TotalMilliseconds;
+        Activity?.AddEvent(new ActivityEvent("levee.provider.attempt", tags: new ActivityTagsCollection
+        {
+            ["levee.provider.attempt"] = attempt,
+            ["http.response.status_code"] = (int)status,
+            ["http.response.body.size"] = length,
+            ["levee.provider.elapsed_ms"] = elapsed,
+        }));
+        LogAnswered(_log, Provider.Name, Action.Name, attempt, (int)status, length, elapsed, Id, Operation);
+    });
+
+    private static long? Length(HttpResponseMessage response)
+    {
+        try
+        {
+            return response.Content.Headers.ContentLength;
+        }
+        catch (Exception)
+        {
+            // A handler of the app's wrote the content: whatever reading its length throws, the size is unknown.
+            return null;
+        }
+    }
+
+    public void Failed(int attempt, Exception failure, long since) => Tell(() =>
+    {
+        var elapsed = (long)_time.GetElapsedTime(since).TotalMilliseconds;
+        // An attempt's own timeout and its caller both cancel it, which it can't tell apart.
+        var kind = failure switch
+        {
+            OperationCanceledException => "cancelled",
+            HttpRequestException { HttpRequestError: var error } => error.ToString(),
+            _ => failure.GetType().Name,
+        };
+        Activity?.AddEvent(new ActivityEvent("levee.provider.attempt", tags: new ActivityTagsCollection
+        {
+            ["levee.provider.attempt"] = attempt,
+            ["error.type"] = kind,
+            ["levee.provider.elapsed_ms"] = elapsed,
+        }));
+        LogFailed(_log, Provider.Name, Action.Name, attempt, kind, elapsed, Id, Operation);
+    });
+
+    /// <summary>The statuses Levee answers itself, from the status and headers alone: the action never reads their bodies.</summary>
+    public static bool AnswersItself(HttpStatusCode status) => (int)status is 429 or 408 or >= 500;
+
+    /// <summary>
+    /// What Levee answers itself, before the action reads anything: a rate limit (429), a request the server never had whole
+    /// (408), and anything of the server's (5xx). Each is transient, with the wait the vendor names: every action is safe to
+    /// send again, by nature or by its key, so trying again is what can help.
+    /// </summary>
+    public Error? Refused(HttpResponseMessage response)
+    {
+        var status = (int)response.StatusCode;
+        var wait = RetryAfter(response.Headers.RetryAfter);
+        return status switch
+        {
+            429 => Unavailable(LeveeErrors.ProviderRateLimited, $"{Named} was refused by {Provider.Name}'s rate limit.", wait),
+            408 => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named} wasn't received whole by {Provider.Name} (408).", wait),
+            >= 500 => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named} failed at {Provider.Name} ({status}).", wait),
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// A send that ended in an exception of the exchange's (out of time, the transport's, an answer broken off): transient,
+    /// since sending it again is safe. Anything else (a handler's own failure that isn't the transport's) is a bug, thrown.
+    /// </summary>
+    public Error? Failure(Exception exception) => exception switch
+    {
+        TimeoutRejectedException or OperationCanceledException => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named} didn't answer in time.", null),
+        HttpRequestException e => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named}'s exchange with {Provider.Name} failed: {e.HttpRequestError}.", null),
+        IOException => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named}'s exchange with {Provider.Name} broke off.", null),
+        _ => null,
+    };
+
+    /// <summary>An answer the action doesn't read: <paramref name="why"/>, or its status when it says nothing else.</summary>
+    public Error Unexpected(HttpStatusCode status, string? why) =>
+        Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, $"{Named} was answered {(int)status}{(why is null ? "" : $": {why}")}, which isn't its contract.");
+
+    /// <summary>
+    /// A body its record wouldn't read, logged by its record and the failure's type alone: the exception's message and path
+    /// carry what the body held (a key of a personal dictionary, a value a record's constructor quoted).
+    /// </summary>
+    public void Unread(Type record, Exception exception) => Tell(() => LogUnread(_log, Provider.Name, Action.Name, record.Name, exception.GetType().Name, Id));
+
+    /// <summary>
+    /// How the call ended: its span's failure as the dispatcher's spans say one (its kind and code; a failure isn't a bug, so
+    /// the status stays unset), and a log of its code, never its message, which the action may have made of what the vendor
+    /// said (a refusal's text, a customer's name in it).
+    /// </summary>
+    public void Ended<T>(Result<T> result) => Tell(() =>
+    {
+        Activity?.SetTag("levee.provider.attempts", Attempts);
+        if (!result.IsSuccess)
+        {
+            Activity?.SetTag(Telemetry.Tag.ErrorKind, OneKind.Name(result.Error.Kind));
+            Activity?.SetTag(Telemetry.Tag.ErrorCode, result.Error.Code);
+            // Levee's own codes are the vendor failing; an action's own is the vendor answering as it documents (a refusal).
+            var level = LeveeErrors.All.Contains(result.Error.Code) ? LogLevel.Warning : LogLevel.Information;
+            LogEnded(_log, level, Provider.Name, Action.Name, result.Error.Code, Id, Operation);
+        }
+    });
+
+    public void Cancelled() => Tell(() =>
+    {
+        Activity?.SetTag("levee.provider.attempts", Attempts);
+        Activity?.SetTag(Telemetry.Tag.ErrorKind, OneKind.Name(ErrorKind.Unavailable));
+        Activity?.SetTag(Telemetry.Tag.ErrorCode, LeveeErrors.Cancelled);
+    });
+
+    /// <summary>The call ended in a bug (its read's, a handler's), which goes on to the dispatcher: its span says so as the dispatcher's says one.</summary>
+    public void Faulted() => Tell(() =>
+    {
+        Activity?.SetTag("levee.provider.attempts", Attempts);
+        Activity?.SetTag(Telemetry.Tag.ErrorKind, OneKind.Name(ErrorKind.Internal));
+        Activity?.SetTag(Telemetry.Tag.ErrorCode, LeveeErrors.Internal);
+        Activity?.SetTag(Telemetry.Tag.ErrorType, LeveeErrors.Internal);
+        Activity?.SetStatus(ActivityStatusCode.Error);
+    });
+
+    /// <summary>
+    /// What the call tells (its span, its logs), told so that it can't change how the call ended: a sink that throws loses the
+    /// line, never the vendor's answer.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A log line never fails the call it tells of.")]
+    private static void Tell(Action tell)
+    {
+        try
+        {
+            tell();
+        }
+        catch (Exception)
+        {
+            // Lost: the call's outcome is what it was.
+        }
+    }
+
+    private string Named => $"{Provider.Name} {Action.Name}";
+
+    private static Error Unavailable(string code, string message, TimeSpan? wait) =>
+        wait is { } after ? Error.Unavailable(code, message, after) : Error.Unavailable(code, message);
+
+    /// <summary>When the vendor says to come back: after a delay, or at a time, which is a delay from now.</summary>
+    private TimeSpan? RetryAfter(RetryConditionHeaderValue? header) =>
+        header?.Delta ?? (header?.Date is { } at ? (at - _time.GetUtcNow() is { Ticks: > 0 } wait ? wait : TimeSpan.Zero) : null);
+
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "{Provider} {Action} attempt {Attempt} answered {Status} ({Length} bytes) in {Elapsed} ms (call {Call}, operation {Operation})")]
+    private static partial void LogAnswered(ILogger logger, string provider, string action, int attempt, int status, long? length, long elapsed, string call,
+        string operation);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action} attempt {Attempt} failed ({Failure}) after {Elapsed} ms (call {Call}, operation {Operation})")]
+    private static partial void LogFailed(ILogger logger, string provider, string action, int attempt, string failure, long elapsed, string call, string operation);
+
+    [LoggerMessage(Message = "{Provider} {Action} failed with {Code} (call {Call}, operation {Operation})")]
+    private static partial void LogEnded(ILogger logger, LogLevel level, string provider, string action, string code, string call, string operation);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Provider} {Action}'s answer isn't its {Record}: {Failure} (call {Call})")]
+    private static partial void LogUnread(ILogger logger, string provider, string action, string record, string failure, string call);
+}

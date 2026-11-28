@@ -216,13 +216,41 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
 
     private static readonly ConditionalWeakTable<DbContext, Unit> Units = [];
 
-    /// <summary>One unit of work's saves: the root its operation names and at which version, and the save that failed it.</summary>
+    /// <summary>
+    /// One unit of work's saves: the root its operation names and at which version, and the save that failed it. The named
+    /// root's version, however it was seen, is its caller's or the call is stale: as a query materialized it (tracked or
+    /// not), or as the change tracker held it (attached by hand, already tracked), even after it left the tracker. Seen
+    /// before the key's claim, it's only remembered; at the claim, and from then on to the commit, it fails the unit
+    /// (<see cref="Saw"/>, its one place).
+    /// </summary>
     private sealed class Unit
     {
+        /// <summary>The tracker's events, unsubscribed as the unit ends, so no unit outlives its own on a context.</summary>
+        public EventHandler<EntityTrackedEventArgs>? Tracked { get; set; }
+
+        public EventHandler<EntityStateChangedEventArgs>? StateChanged { get; set; }
+
+        /// <summary>
+        /// The named root's instances the tracker took since it was named, each with its version as the tracker last held it
+        /// (none while it's added). It's judged at each check, not as it's taken (code that attaches a root sets its version
+        /// after), and what was last held is what's left of it once the tracker lets it go without a word.
+        /// </summary>
+        public Dictionary<object, uint?> Taken { get; } = new(ReferenceEqualityComparer.Instance);
+
         public Identity? Named { get; set; }
 
         /// <summary>The named root's version: its caller's, until a save of this unit moves it.</summary>
         public uint Expected { get; set; }
+
+        /// <summary>
+        /// Whether a load of the named root at another version fails the unit as it loads. Until then (its admissions, its
+        /// key's claim) the first such load is only remembered in <see cref="ReadAt"/>: a key's repeat answers what it did,
+        /// whose own write moved the version, and is never held to it.
+        /// </summary>
+        public bool Held { get; set; }
+
+        /// <summary>The version the named root was first seen at, other than its caller's, before the unit was held.</summary>
+        public uint? ReadAt { get; set; }
 
         public ExceptionDispatchInfo? Failure { get; set; }
 
@@ -255,14 +283,50 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
 
     public static StoreObjectIdentifier TableOf(IReadOnlyEntityType type) => StoreObjectIdentifier.Table(type.GetTableName()!, type.GetSchema());
 
-    public static void Begin(DbContext db) => Units.AddOrUpdate(db, new Unit());
+    public static void Begin(DbContext db)
+    {
+        End(db);
+        var unit = new Unit();
+        unit.Tracked = (_, e) => Took(unit, e.Entry);
+        unit.StateChanged = (_, e) =>
+        {
+            if (!unit.Taken.ContainsKey(e.Entry.Entity))
+            {
+                return;
+            }
+            if (e.NewState != EntityState.Detached)
+            {
+                unit.Taken[e.Entry.Entity] = TrackedAt(e.Entry);
+                return;
+            }
+            // The last moment its version is known: what the tracker held as it let the root go.
+            unit.Taken.Remove(e.Entry.Entity);
+            if (e.OldState != EntityState.Added)
+            {
+                Saw(unit, (uint)Token(e.Entry).OriginalValue!);
+            }
+        };
+        db.ChangeTracker.Tracked += unit.Tracked;
+        db.ChangeTracker.StateChanged += unit.StateChanged;
+        Units.AddOrUpdate(db, unit);
+    }
+
+    private static void Took(Unit unit, EntityEntry entry)
+    {
+        if (unit.Named is { } named && entry.Metadata == named.Type && named.Same(Identity.Of(entry)))
+        {
+            unit.Taken[entry.Entity] = TrackedAt(entry);
+        }
+    }
+
+    private static uint? TrackedAt(EntityEntry root) => root.State is EntityState.Added or EntityState.Detached ? null : (uint)Token(root).OriginalValue!;
 
     /// <summary>
-    /// Holds the unit of work to the root <paramref name="operation"/> names, from before its handler runs: that root loaded at
-    /// any version but its caller's, tracked or not, fails the unit as stale, thrown from the load itself, so nothing the
-    /// handler would do after it (a vendor's call) runs on what its caller never saw.
+    /// Names the root <paramref name="operation"/> is held to, before anything of its call reads: from here every read of
+    /// that root, tracked or not, is seen as it's materialized, since the change tracker holds no untracked read. Nothing is
+    /// refused yet: see <see cref="Expect(DbContext)"/>.
     /// </summary>
-    public static void Expect(DbContext db, IVersionedOperation operation)
+    public static void Name(DbContext db, IVersionedOperation operation)
     {
         var unit = UnitOf(db);
         var (root, problem) = VersionedRoots.Of(db, operation.GetType());
@@ -272,13 +336,93 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         }
         unit.Named = new Identity(root!, [VersionedRoots.RootId(operation)]);
         unit.Expected = operation.ExpectedVersion;
+        foreach (var tracked in db.ChangeTracker.Entries())
+        {
+            Took(unit, tracked);
+        }
+        SawTaken(db, unit);
     }
 
-    public static void End(DbContext db) => Units.Remove(db);
+    /// <summary>
+    /// Holds the unit to the named root's caller's version from here, a fresh request's alone: seen at any other since it was
+    /// named (an admission's read, a root it attached), or seen at one from now, fails the unit as stale, so nothing its
+    /// handler would do (a vendor's call) runs on what its caller never saw.
+    /// </summary>
+    public static void Expect(DbContext db)
+    {
+        var unit = UnitOf(db);
+        if (unit.Named is not { } named)
+        {
+            throw new InvalidOperationException("A unit of work is held to a version only once it names the root (Aggregates.Name).");
+        }
+        unit.Held = true;
+        SawTaken(db, unit);
+        if (unit.ReadAt is { } read)
+        {
+            Stale(unit, named, read);
+        }
+    }
+
+    private static void Saw(Unit unit, uint version)
+    {
+        if (version == unit.Expected)
+        {
+            return;
+        }
+        if (unit.Held)
+        {
+            Stale(unit, unit.Named!, version);
+        }
+        unit.ReadAt ??= version;
+    }
+
+    // A root attached by hand is never materialized: the tracker's original version is what its code says it read, and once
+    // the tracker lets it go without a word (ChangeTracker.Clear raises no event), the version it last held. One added has
+    // no version yet, and is refused as a creation where it's saved.
+    private static void SawTaken(DbContext db, Unit unit)
+    {
+        foreach (var (root, last) in unit.Taken.ToList())
+        {
+            var entry = db.Entry(root);
+            if (entry.State == EntityState.Detached)
+            {
+                unit.Taken.Remove(root);
+                if (last is { } was)
+                {
+                    Saw(unit, was);
+                }
+                continue;
+            }
+            var at = unit.Taken[root] = TrackedAt(entry);
+            if (at is { } version)
+            {
+                Saw(unit, version);
+            }
+        }
+    }
+
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    private static void Stale(Unit unit, Identity named, uint version)
+    {
+        var stale = new DbUpdateConcurrencyException(
+            $"{named.Type.ClrType.Name} was at version {version} when it was seen, not {unit.Expected}, the one its caller saw: it changed since.");
+        unit.Failure ??= ExceptionDispatchInfo.Capture(stale);
+        throw stale;
+    }
+
+    public static void End(DbContext db)
+    {
+        if (Units.TryGetValue(db, out var unit))
+        {
+            db.ChangeTracker.Tracked -= unit.Tracked;
+            db.ChangeTracker.StateChanged -= unit.StateChanged;
+            Units.Remove(db);
+        }
+    }
 
     /// <summary>
     /// Every row a query reads into an entity, with no tracking too (a tracked query that finds the root already tracked
-    /// reads nothing new): the root an operation names, read at a version but the one it's held to, fails the unit.
+    /// reads nothing new, and the tracker holds what it first read): the named root is seen as it's read.
     /// </summary>
     public object InitializedInstance(MaterializationInterceptionData materializationData, object entity)
     {
@@ -291,14 +435,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         {
             return entity;
         }
-        var version = materializationData.GetPropertyValue<uint>(VersionOf(named.Type));
-        if (version != unit.Expected)
-        {
-            var stale = new DbUpdateConcurrencyException(
-                $"{named.Type.ClrType.Name} was at version {version} when it was loaded, not {unit.Expected}, the one its caller saw: it changed since.");
-            unit.Failure ??= ExceptionDispatchInfo.Capture(stale);
-            throw stale;
-        }
+        Saw(unit, materializationData.GetPropertyValue<uint>(VersionOf(named.Type)));
         return entity;
     }
 
@@ -320,7 +457,11 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
             List<Seen>? before = null;
             if (unit.Named is not null)
             {
-                Expect(db, unit);
+                if (unit.Held)
+                {
+                    SawTaken(db, unit);
+                }
+                HoldWrites(db, unit);
                 before = Roots(db);
                 db.ChangeTracker.Tracked += Arrived;
             }
@@ -390,7 +531,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     /// change to them is the root's), held to its version in the write's own <c>WHERE</c>, so a stale edit is refused as stale
     /// before anything else the write would trip over. It creates no root, and changes no other.
     /// </summary>
-    private static void Expect(DbContext db, Unit unit)
+    private static void HoldWrites(DbContext db, Unit unit)
     {
         db.ChangeTracker.DetectChanges();
         var changed = db.ChangeTracker.Entries().Where(e => IsRoot(e.Metadata) && e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted).ToList();

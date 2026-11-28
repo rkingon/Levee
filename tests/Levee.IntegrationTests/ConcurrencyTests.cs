@@ -517,7 +517,8 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
             Levee.EntityFrameworkCore.Aggregates.Begin(db);
             try
             {
-                Levee.EntityFrameworkCore.Aggregates.Expect(db, new EditBin(new BinId(bin), expected));
+                Levee.EntityFrameworkCore.Aggregates.Name(db, new EditBin(new BinId(bin), expected));
+                Levee.EntityFrameworkCore.Aggregates.Expect(db);
                 await db.Set<Tray>().AsNoTracking().SingleAsync(t => t.Id == new TrayId(tray), Ct);
                 return await Record.ExceptionAsync(() => db.Set<Bin>().AsNoTracking().SingleAsync(b => b.Id == new BinId(bin), Ct));
             }
@@ -714,7 +715,7 @@ internal sealed class EditHeldHandler(INotes notes, IFlush flush) : IOperationHa
         await Overlap.MeetAsync(operation.Id, ct);
         note.Edit(Sample.Domain.NoteText.From(operation.Text).Value);
         await flush.FlushAsync(ct);
-        return note.Text;
+        return note.Text.Value;
     }
 }
 
@@ -851,7 +852,7 @@ internal sealed class RenamedVersionNotesDb(DbContextOptions<RenamedVersionNotes
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.AddLeveeAudit();
-        modelBuilder.Entity<Sample.Domain.Note>().ToTable(SampleDbContext.NotesTable);
+        modelBuilder.Entity<Sample.Domain.Note>().ToTable(SampleDbContext.NotesTable).Property(n => n.Text).HasConversion(SampleDbContext.TextColumn);
         foreach (var property in modelBuilder.Entity<Sample.Domain.Note>().Metadata.GetProperties())
         {
             property.SetColumnName(SnakeCaseColumns.Snake(property.Name));
@@ -871,7 +872,7 @@ internal sealed class SnakeCaseNotesDb(DbContextOptions<SnakeCaseNotesDb> option
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.AddLeveeAudit();
-        modelBuilder.Entity<Sample.Domain.Note>().ToTable(SampleDbContext.NotesTable);
+        modelBuilder.Entity<Sample.Domain.Note>().ToTable(SampleDbContext.NotesTable).Property(n => n.Text).HasConversion(SampleDbContext.TextColumn);
     }
 }
 

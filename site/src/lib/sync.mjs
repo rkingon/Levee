@@ -1,20 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { base, mapProse, read, repo, root, rules } from './source.mjs';
+import { base, mapProse, pages as published, read, repo, root, rules } from './source.mjs';
 
 const out = path.join(root, 'site/src/content/docs');
 
-const pages = [
-	{ source: 'README.md', slug: 'overview', title: 'Overview' },
-	...fs.readdirSync(path.join(root, 'docs'))
-		.filter((file) => file.endsWith('.md') && file !== 'rules.md')
-		.map((file) => ({
-			source: `docs/${file}`,
-			slug: file === 'README.md' ? 'docs' : path.basename(file, '.md'),
-			title: file === 'README.md' ? 'Documentation' : undefined,
-			description: file === 'README.md' ? 'The index of these pages.' : undefined,
-		})),
-];
+const pages = published();
 
 // docs/README.md's one line per page is the curated summary; elsewhere the first sentence stands in.
 const summaries = new Map(

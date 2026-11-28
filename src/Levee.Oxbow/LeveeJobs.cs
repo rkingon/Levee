@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Oxbow;
 
@@ -65,32 +67,66 @@ public static partial class LeveeOxbowServiceCollectionExtensions
     }
 }
 
-internal sealed class LeveeTransactionAccessor(IAmbientTransaction ambient) : IOxbowTransactionAccessor
+/// <summary>
+/// The unit of work's transaction, for Oxbow's inserts, to its running handler alone: what's inserted through
+/// <c>IOxbowClient</c> joins the operation's transaction as an <see cref="IJobs"/> enqueue does, held to the same bound, so
+/// a check reaching the client by a path the build can't see (a hand-registered dependency) can't enqueue with its write.
+/// </summary>
+internal sealed class LeveeTransactionAccessor(IAmbientTransaction ambient, CurrentOperation current) : IOxbowTransactionAccessor
 {
-    public (NpgsqlConnection Connection, NpgsqlTransaction Transaction)? Current =>
-        ambient.Current is ({ } connection, { } transaction)
-            ? (connection as NpgsqlConnection ?? throw new InvalidOperationException("Oxbow needs the unit of work on Npgsql."),
-                transaction as NpgsqlTransaction ?? throw new InvalidOperationException("Oxbow needs the unit of work on Npgsql."))
-            : null;
+    public (NpgsqlConnection Connection, NpgsqlTransaction Transaction)? Current
+    {
+        get
+        {
+            if (ambient.Current is not ({ } connection, { } transaction))
+            {
+                return null;
+            }
+            _ = OxbowJobs.Running(current, "A job is inserted");
+            return (connection as NpgsqlConnection ?? throw new InvalidOperationException("Oxbow needs the unit of work on Npgsql."),
+                transaction as NpgsqlTransaction ?? throw new InvalidOperationException("Oxbow needs the unit of work on Npgsql."));
+        }
+    }
 }
 
 internal sealed record LeveeJobsOptions(bool SealSecrets);
 
-/// <summary>Every Levee job is one Oxbow kind: the operation's name, its input as the wire carries it, and who it runs for.</summary>
+/// <summary>
+/// Every Levee job is one Oxbow kind: the operation's name, its input as the wire carries it, who it runs for, and the trace
+/// that enqueued it, as W3C's traceparent. The trace is infrastructure, so it's beside the input and never in it, and no
+/// part of the unique key: the same work enqueued from two requests is one job, keyed as one queued without a trace is.
+/// </summary>
 [JobKind("levee_operation")]
-internal sealed record OperationJob(string Operation, JsonElement Input, string Subject, bool System, string? Scope = null) : IJobArgs;
+internal sealed record OperationJob([property: UniqueKey] string Operation, [property: UniqueKey] JsonElement Input, [property: UniqueKey] string Subject,
+    [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, string? TraceParent = null) : IJobArgs;
 
 /// <summary>The same, for an operation with secret inputs: encrypted at rest, decrypted only to run.</summary>
 [JobKind("levee_operation_sealed"), EncryptArgs]
-internal sealed record SealedOperationJob(string Operation, JsonElement Input, string Subject, bool System, string? Scope = null) : IJobArgs;
+internal sealed record SealedOperationJob([property: UniqueKey] string Operation, [property: UniqueKey] JsonElement Input,
+    [property: UniqueKey] string Subject, [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, string? TraceParent = null)
+    : IJobArgs;
 
-/// <summary>A process: its input's type by name and assembly, its input, and who it runs for, where.</summary>
+/// <summary>A process: its input's type by name and assembly, its input, who it runs for, where, and the trace that started it.</summary>
 [JobKind("levee_process")]
-internal sealed record ProcessJob(string Process, JsonElement Input, string Subject, bool System, string? Scope = null, bool Unscoped = false) : IJobArgs;
+internal sealed record ProcessJob([property: UniqueKey] string Process, [property: UniqueKey] JsonElement Input, [property: UniqueKey] string Subject,
+    [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, [property: UniqueKey] bool Unscoped = false, string? TraceParent = null)
+    : IJobArgs;
 
 [JobKind("levee_process_sealed"), EncryptArgs]
-internal sealed record SealedProcessJob(string Process, JsonElement Input, string Subject, bool System, string? Scope = null, bool Unscoped = false)
+internal sealed record SealedProcessJob([property: UniqueKey] string Process, [property: UniqueKey] JsonElement Input, [property: UniqueKey] string Subject,
+    [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, [property: UniqueKey] bool Unscoped = false, string? TraceParent = null)
     : IJobArgs;
+
+/// <summary>The trace a job carries from whoever enqueued it to the span that runs it.</summary>
+internal static class EnqueuedBy
+{
+    /// <summary>The current span, as W3C's traceparent: the enqueuing operation's, or whatever the caller runs under.</summary>
+    public static string? Current() => Activity.Current is { IdFormat: ActivityIdFormat.W3C } current ? current.Id : null;
+
+    /// <summary>What a job's span links to; none for a job enqueued with no trace, or before one was kept.</summary>
+    public static ActivityContext Read(string? traceParent) =>
+        ActivityContext.TryParse(traceParent, traceState: null, isRemote: true, out var context) ? context : default;
+}
 
 internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, CurrentOperation current, LeveeJobsOptions jobs,
     IServiceProvider services) : IJobs
@@ -99,8 +135,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         where TInput : notnull
     {
         ArgumentNullException.ThrowIfNull(input);
-        var context = current.Context
-            ?? throw new InvalidOperationException("A process is started only from inside an operation, in its transaction.");
+        var context = Running(current, "A process is started");
         if (services.GetService(typeof(IServiceProviderIsService)) is IServiceProviderIsService known && !known.IsService(typeof(IProcess<TInput>)))
         {
             throw new InvalidOperationException($"No IProcess<{typeof(TInput).Name}> is registered: implement it in Application, where the generated registration finds it.");
@@ -141,11 +176,26 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
             Unique = options is { Unique: true } ? new UniqueOptions { ByArgs = true, ByState = LiveStates } : null,
         };
         // Sealed whenever jobs seal: its steps' results are sealed with its input, and any step may answer a secret.
+        var trace = EnqueuedBy.Current();
         var result = secret is null && !jobs.SealSecrets
-            ? await client.InsertAsync(new ProcessJob(name, stored, subject, system, scope, unscoped), insert, ct)
-            : await client.InsertAsync(new SealedProcessJob(name, stored, subject, system, scope, unscoped), insert, ct);
+            ? await client.InsertAsync(new ProcessJob(name, stored, subject, system, scope, unscoped, trace), insert, ct)
+            : await client.InsertAsync(new SealedProcessJob(name, stored, subject, system, scope, unscoped, trace), insert, ct);
         return new Enqueued(result.Job.Id, result.UniqueSkippedAsDuplicate);
     }
+
+    /// <summary>
+    /// The operation whose handler is running in this scope, in its transaction: only a handler acts. An access policy or an
+    /// admission decides, and one of its tasks left running after it ended (or the handler's) acts for no call.
+    /// </summary>
+    internal static OperationContext Running(CurrentOperation current, string what) =>
+        AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
+            ? running
+            : throw new InvalidOperationException(
+                $"{what} only from an operation's handler, as it runs, in its transaction: "
+                + (current.Context is { } context
+                    ? $"{context.Descriptor.Name}'s handler isn't what's running (an access policy or an admission decides, and doesn't act; a task left running after it ended acts for no call)."
+                    : "there's no operation in this scope.")
+                + " Fix: enqueue from the handler, awaited before it returns.");
 
     /// <summary>A finished job doesn't block an equal new one: only one still to run does.</summary>
     private static readonly IReadOnlyList<JobState> LiveStates =
@@ -154,19 +204,12 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
     public async Task<Result<Enqueued>> EnqueueAsync(IOperation operation, JobOptions? options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(operation);
-        var caller = current.Context?.Principal
-            ?? throw new InvalidOperationException("A job is enqueued only from inside an operation, in its transaction.");
+        var caller = Running(current, "A job is enqueued").Principal;
         var descriptor = dispatcher.Catalog.Find(operation.GetType())
             ?? throw new ArgumentException($"{operation.GetType().Name} isn't in the catalog.", nameof(operation));
-        if (descriptor.Streams)
+        if (Queued.Refusal(descriptor.Name, descriptor.Idempotency, descriptor.Streams) is { } unqueued)
         {
-            throw new InvalidOperationException(
-                $"{descriptor.Name} streams, and a job runs an operation that answers once. Enqueue an operation that does the work instead.");
-        }
-        if (descriptor.Idempotency == Idempotency.None)
-        {
-            throw new InvalidOperationException(
-                $"{descriptor.Name} can't run as a job: jobs run at least once, and it declares that repeating it isn't safe (Idempotency.None).");
+            throw new InvalidOperationException(unqueued);
         }
         // Taken once, as a typed send's input is: what's judged, authorized and stored is the same input.
         var snapshot = ContractWire.Snapshot(descriptor, operation);
@@ -206,9 +249,10 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
             MaxAttempts = options?.MaxAttempts,
             Unique = options is { Unique: true } ? new UniqueOptions { ByArgs = true, ByState = LiveStates } : null,
         };
+        var trace = EnqueuedBy.Current();
         var result = secret is null
-            ? await client.InsertAsync(new OperationJob(descriptor.Name, input, subject, system, scope), insert, ct)
-            : await client.InsertAsync(new SealedOperationJob(descriptor.Name, input, subject, system, scope), insert, ct);
+            ? await client.InsertAsync(new OperationJob(descriptor.Name, input, subject, system, scope, trace), insert, ct)
+            : await client.InsertAsync(new SealedOperationJob(descriptor.Name, input, subject, system, scope, trace), insert, ct);
         return new Enqueued(result.Job.Id, result.UniqueSkippedAsDuplicate);
     }
 }
@@ -217,38 +261,45 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
 /// Runs the job's operation through the dispatcher, in a unit of work of its own, as a <see cref="JobPrincipal"/> for whoever
 /// enqueued it. A refusal is final (the job is cancelled with it); a transient failure (<see cref="Error.Transient"/>: the
 /// store or a vendor unavailable, or a bug) is retried by Oxbow, with its backoff or after the error's own
-/// <see cref="Error.RetryAfter"/>, until its attempts run out.
+/// <see cref="Error.RetryAfter"/>, until its attempts run out. A worker holds nothing scoped, so nothing Oxbow disposes after
+/// it returns can change what it told Oxbow: what a run needs is in a scope of the run's own.
 /// </summary>
-internal sealed class OperationJobWorker(Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals) : IWorker<OperationJob>
+internal sealed class OperationJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ILogger<OperationJobWorker> log) : IWorker<OperationJob>
 {
     public Task WorkAsync(Job<OperationJob> job, CancellationToken cancellationToken) =>
-        Run.OperationAsync(dispatcher, principals, job.Args.Operation, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope, cancellationToken);
+        Run.OperationAsync(scopes, dispatcher, log, job.Args.Operation, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
+            EnqueuedBy.Read(job.Args.TraceParent), cancellationToken);
 }
 
-internal sealed class SealedOperationJobWorker(Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals) : IWorker<SealedOperationJob>
+internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ILogger<SealedOperationJobWorker> log)
+    : IWorker<SealedOperationJob>
 {
     public Task WorkAsync(Job<SealedOperationJob> job, CancellationToken cancellationToken) =>
-        Run.OperationAsync(dispatcher, principals, job.Args.Operation, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope, cancellationToken);
+        Run.OperationAsync(scopes, dispatcher, log, job.Args.Operation, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
+            EnqueuedBy.Read(job.Args.TraceParent), cancellationToken);
 }
 
 /// <summary>
 /// Runs a process as the caller that started it, in its scope: each step it sends is an operation of its own. A snooze runs
-/// it again later; an exception is a failed run, retried by Oxbow until its attempts run out.
+/// it again later; an exception is a failed run, retried by Oxbow until its attempts run out. Like a job's worker, it holds
+/// nothing scoped.
 /// </summary>
-internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals, LeveeOptions levee,
-    ProcessInputs inputs) : IWorker<ProcessJob>
+internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, ILogger<ProcessJobWorker> log)
+    : IWorker<ProcessJob>
 {
     public Task WorkAsync(Job<ProcessJob> job, CancellationToken cancellationToken) =>
-        Run.ProcessAsync(scopes, dispatcher, principals, levee, inputs, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
-            job.Args.Unscoped, job.Attempt, new Attempt(job.StepAsync, job.LockAttemptAsync, Sealed: false), cancellationToken);
+        Run.ProcessAsync(scopes, dispatcher, inputs, log, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
+            job.Args.Unscoped, job.Attempt, new Attempt(job.StepAsync, job.LockAttemptAsync, Sealed: false), EnqueuedBy.Read(job.Args.TraceParent),
+            cancellationToken);
 }
 
-internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals, LeveeOptions levee,
-    ProcessInputs inputs) : IWorker<SealedProcessJob>
+internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, ILogger<SealedProcessJobWorker> log)
+    : IWorker<SealedProcessJob>
 {
     public Task WorkAsync(Job<SealedProcessJob> job, CancellationToken cancellationToken) =>
-        Run.ProcessAsync(scopes, dispatcher, principals, levee, inputs, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
-            job.Args.Unscoped, job.Attempt, new Attempt(job.StepAsync, job.LockAttemptAsync, Sealed: true), cancellationToken);
+        Run.ProcessAsync(scopes, dispatcher, inputs, log, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
+            job.Args.Unscoped, job.Attempt, new Attempt(job.StepAsync, job.LockAttemptAsync, Sealed: true), EnqueuedBy.Read(job.Args.TraceParent),
+            cancellationToken);
 }
 
 /// <summary>A process's job attempt: its steps, recorded by Oxbow, and the lock that holds a write to it.</summary>
@@ -282,89 +333,145 @@ internal sealed class ProcessInputs(IServiceCollection services)
 
 internal static class Run
 {
-    public static async Task ProcessAsync(IServiceScopeFactory scopes, Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals, LeveeOptions levee,
-        ProcessInputs inputs, string process, JsonElement input, string subject, bool system, string? scope, bool unscoped, int attempt, Attempt current,
+    /// <summary>
+    /// A job's or a process's run, and what Oxbow is told of it: <paramref name="run"/> decides, in a DI scope of the run's own,
+    /// disposed before what it decided is thrown, so no cleanup (the run's services, the job principals' lookup) can turn a
+    /// cancellation into a retry, or hide that an attempt was superseded.
+    /// </summary>
+    private static async Task DecideAsync(IServiceScopeFactory scopes, ILogger log, string of, Func<IServiceProvider, Task<Exception?>> run)
+    {
+        Exception? ending;
+        await using (var services = OwnedScope.Of(scopes, log, of))
+        {
+            try
+            {
+                ending = await run(services.ServiceProvider);
+            }
+            catch (Exception e)
+            {
+                ending = e;
+            }
+        }
+        if (ending is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(ending);
+        }
+    }
+
+    /// <summary>The caller a job or a process runs as, restored: whoever enqueued or started it, never someone else.</summary>
+    private static async Task<Principal> RestoreAsync(IServiceProvider services, string subject, bool system, string? scope, string asked,
+        CancellationToken ct)
+    {
+        var job = new JobPrincipal(subject, system, scope);
+        var principal = services.GetServices<IJobPrincipals>().FirstOrDefault() is { } restore ? await restore.RestoreAsync(job, ct) : job;
+        // It runs as whoever asked for it, where they were: a lookup that now finds them elsewhere (a session switched tenant)
+        // doesn't move the queued work there.
+        return principal.Subject == subject ? principal : throw new JobCancelException($"Restored as {principal.Subject}, not {subject}, who {asked} it.");
+    }
+
+    public static async Task ProcessAsync(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, ILogger log, string process,
+        JsonElement input, string subject, bool system, string? scope, bool unscoped, int attempt, Attempt current, ActivityContext startedBy,
         CancellationToken ct)
     {
         var type = inputs.Find(process) ?? throw new JobCancelException($"No process takes {process}: renamed or removed since it was started.");
-        var job = new JobPrincipal(subject, system, scope);
-        var principal = principals.FirstOrDefault() is { } restore ? await restore.RestoreAsync(job, ct) : job;
-        if (principal.Subject != subject)
+        await DecideAsync(scopes, log, type.Name, async services =>
         {
-            throw new JobCancelException($"Restored as {principal.Subject}, not {subject}, who started it.");
-        }
-        // This run's own copy: an IJobPrincipals that hands every run of one user the same object would otherwise let a later
-        // run's confinement replace this one's.
-        principal = principal with { };
-        // Held to where it was started, the platform's work aside, whichever way the principal reaches the dispatcher.
-        if (scope is not null || unscoped)
-        {
-            Dispatcher.Confine(principal, new WorkScope(scope, ReadOnly: false) { Unscoped = unscoped });
-        }
-        // Each write the run sends, through its context or a helper it hands the principal to, is held to this attempt, so a run
-        // the rescuer has since taken over can't commit one.
-        async Task Lock(IServiceProvider services, CancellationToken token)
-        {
-            var (_, transaction) = services.GetRequiredService<IAmbientTransaction>().Current
-                ?? throw new InvalidOperationException("A process's write has no transaction to hold to its attempt.");
+            // A run is no dispatched call, so its span is here: each step it sends is a child, and the run links to what started it.
+            var before = Activity.Current;
+            var activity = Telemetry.Start(type.Name, Telemetry.Links(startedBy), before, log);
+            activity?.SetTag(Telemetry.Tag.Process, type.FullName);
             try
             {
-                await current.Lock(transaction, token);
+                // This run's own copy: an IJobPrincipals that hands every run of one user the same object would otherwise let a
+                // later run's confinement replace this one's.
+                var principal = await RestoreAsync(services, subject, system, scope, "started", ct) with { };
+                // Held to where it was started, the platform's work aside, whichever way the principal reaches the dispatcher.
+                if (scope is not null || unscoped)
+                {
+                    Dispatcher.Confine(principal, new WorkScope(scope, ReadOnly: false) { Unscoped = unscoped });
+                }
+                // Each write the run sends, through its context or a helper it hands the principal to, is held to this attempt, so a
+                // run the rescuer has since taken over can't commit one. Held so, the principal is a process's run's: what it
+                // sends is held to what may run again (Sender.Process).
+                async Task Lock(IServiceProvider sent, CancellationToken token)
+                {
+                    var (_, transaction) = sent.GetRequiredService<IAmbientTransaction>().Current
+                        ?? throw new InvalidOperationException("A process's write has no transaction to hold to its attempt.");
+                    try
+                    {
+                        await current.Lock(transaction, token);
+                    }
+                    catch (JobAttemptSupersededException superseded)
+                    {
+                        throw new AttemptSuperseded(superseded);
+                    }
+                }
+                Dispatcher.HoldToAttempt(principal, Lock);
+                var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Sealed);
+                var value = input.Deserialize(type, LeveeJson.Options)
+                    ?? throw new JobCancelException($"{type.Name}'s stored input is empty.");
+                try
+                {
+                    await inputs.RunOf(process)(services, value, context, ct);
+                    return null;
+                }
+                catch (Exception e)
+                {
+                    return Ending(e);
+                }
             }
-            catch (JobAttemptSupersededException superseded)
+            finally
             {
-                throw new AttemptSuperseded(superseded);
+                Telemetry.Stop(activity, before, log);
             }
-        }
-        Dispatcher.HoldToAttempt(principal, Lock);
-        var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Sealed);
-        var value = input.Deserialize(type, LeveeJson.Options)
-            ?? throw new JobCancelException($"{type.Name}'s stored input is empty.");
-        await using var services = scopes.CreateAsyncScope();
-        try
-        {
-            await inputs.RunOf(process)(services.ServiceProvider, value, context, ct);
-        }
-        catch (ProcessSnoozed snoozed)
-        {
-            throw new JobSnoozeException(snoozed.Delay);
-        }
-        catch (AttemptSuperseded superseded)
-        {
-            // Oxbow's own, so it ignores this attempt from here: its rescuer's run is the process now.
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(superseded.InnerException!);
-        }
+        });
     }
+
+    /// <summary>
+    /// What Oxbow is told of a process's run that didn't return: a run whose attempt was superseded is its rescuer's, whatever
+    /// else happened; a snooze runs it later; any other failure is retried.
+    /// </summary>
+    internal static Exception Ending(Exception ran) => ran switch
+    {
+        // Oxbow's own, so it ignores this attempt from here: its rescuer's run is the process now.
+        AttemptSuperseded superseded => superseded.InnerException!,
+        ProcessSnoozed snoozed => new JobSnoozeException(snoozed.Delay),
+        _ => ran,
+    };
 
     // Awaited inside, so a process that snoozes or throws before its first await fails its task, not its caller.
     internal static async Task StepAsync<TInput>(IServiceProvider services, object input, ProcessContext context, CancellationToken ct)
         where TInput : notnull =>
         await services.GetRequiredService<IProcess<TInput>>().RunAsync((TInput)input, context, ct);
 
-    public static async Task OperationAsync(Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals, string operation, JsonElement input,
-        string subject, bool system, string? scope, CancellationToken ct)
+    public static Task OperationAsync(IServiceScopeFactory scopes, Dispatcher dispatcher, ILogger log, string operation, JsonElement input, string subject,
+        bool system, string? scope, ActivityContext enqueuedBy, CancellationToken ct) =>
+        DecideAsync(scopes, log, operation, async services =>
+        {
+            // Held to what may run as a job now, before it runs: a job is delivered at least once, so an operation that has since
+            // come to declare otherwise (Idempotency.None, or streaming) never runs from the queue, first delivery or a redelivery.
+            if (dispatcher.Catalog.Find(operation) is { } now && Queued.Refusal(now.Name, now.Idempotency, now.Streams) is { } refused)
+            {
+                return new JobCancelException($"{refused} It was enqueued before it declared so, and isn't run.");
+            }
+            var principal = await RestoreAsync(services, subject, system, scope, "enqueued", ct);
+            // The dispatcher compares the scope it reads, once, with the one stored, and refuses a caller-scoped job moved elsewhere.
+            var result = await dispatcher.SendJsonAsync(operation, input, principal, scope, enqueuedBy, ct);
+            return result.IsSuccess ? null : Ending(result.Error);
+        });
+
+    /// <summary>
+    /// What Oxbow is told of a job whose operation failed: a refusal is final; a transient failure is retried, after the cause's
+    /// own wait when it names one, since its writes in the platform rolled back and what it did outside is harmless to repeat.
+    /// </summary>
+    internal static Exception Ending(Error error)
     {
-        var job = new JobPrincipal(subject, system, scope);
-        var principal = principals.FirstOrDefault() is { } restore ? await restore.RestoreAsync(job, ct) : job;
-        // It runs as whoever enqueued it, where they were: a lookup that now finds them elsewhere (a session switched tenant)
-        // doesn't move the queued work there.
-        if (principal.Subject != subject)
+        var refusal = $"{error.Code}: {error.Message}";
+        return error switch
         {
-            throw new JobCancelException($"Restored as {principal.Subject}, not {subject}, who enqueued it.");
-        }
-        // The dispatcher compares the scope it reads, once, with the one stored, and refuses a caller-scoped job moved elsewhere.
-        var result = await dispatcher.SendJsonAsync(operation, input, principal, scope, ct);
-        if (result.IsSuccess)
-        {
-            return;
-        }
-        var refusal = $"{result.Error.Code}: {result.Error.Message}";
-        throw result.Error switch
-        {
-            // The cause knew when to come back (a vendor's Retry-After): that, not Oxbow's backoff.
-            { Transient: true, RetryAfter: { } after } => new JobRetryException(after, refusal),
-            { Transient: true } => new OperationUnavailableException(refusal),
-            _ => new JobCancelException(refusal),
+            { Transient: false } => new JobCancelException(refusal),
+            { RetryAfter: { } after } => new JobRetryException(after, refusal),
+            _ => new OperationUnavailableException(refusal),
         };
     }
 }

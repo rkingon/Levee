@@ -1,0 +1,417 @@
+using View = Levee.Cli.CatalogCommand.OperationView;
+
+namespace Levee.Cli;
+
+/// <summary>One difference between the published catalog and the build's.</summary>
+/// <param name="Operation">The operation it's in; null for what every operation shares (the refusals) or the file itself.</param>
+/// <param name="Breaking">Some reader can't read what some writer wrote: a client built on the published catalog, a job queued under it, or an answer the platform kept.</param>
+/// <param name="Message">What changed; when it's breaking, whom that strands, then <c>Fix:</c> and the shape that keeps them.</param>
+internal sealed record CatalogChange(string? Operation, bool Breaking, string Message);
+
+/// <summary>
+/// The published catalog against the build's. An operation's name, access, scope and effects are what a caller and a job
+/// call it by; its input and result are what's written on one side of the deploy and read on the other, judged by
+/// <see cref="Exchange"/>.
+/// </summary>
+internal static class CatalogDiff
+{
+    /// <summary>
+    /// Every change, and when the build writes the catalog differently though nothing the wire carries changed (an order, a
+    /// type's name), that too: the committed catalog is the published one only while it's exactly what the build writes.
+    /// </summary>
+    public static IReadOnlyList<CatalogChange> Of(string publishedText, string source, IReadOnlyList<View> built)
+    {
+        var changes = Between(CatalogFile.Parse(publishedText, source), built);
+        return changes.Count == 0 && CatalogFile.Serialize(built) != Files.Lf(publishedText)
+            ? [new CatalogChange(null, false, $"{CatalogFile.Name} isn't what the build writes, though nothing a client or a job reads changed (an order, a type's name).")]
+            : changes;
+    }
+
+    public static IReadOnlyList<CatalogChange> Between(IReadOnlyList<View> published, IReadOnlyList<View> built)
+    {
+        var changes = new List<CatalogChange>();
+        var was = published.ToDictionary(o => o.Name, StringComparer.Ordinal);
+        var now = built.ToDictionary(o => o.Name, StringComparer.Ordinal);
+        var successors = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var old in published)
+        {
+            if (now.TryGetValue(old.Name, out var current))
+            {
+                Operation(old, current, changes);
+            }
+            // The same input type under a new name is the operation renamed: what it strands is the old name.
+            else if (built.FirstOrDefault(o => !was.ContainsKey(o.Name) && !successors.Contains(o.Name) && o.Type == old.Type) is { } successor)
+            {
+                successors.Add(successor.Name);
+                changes.Add(new(old.Name, true, $"renamed {successor.Name}. A client calls it by name, and a job queued for it runs it by name, so each fails. "
+                    + $"Fix: keep {old.Name} beside {successor.Name}, each its own operation, until nothing calls it."));
+            }
+            else
+            {
+                changes.Add(new(old.Name, true, "removed. A client calls it by name, and a job queued for it runs it by name, so each fails. "
+                    + "Fix: keep it, answering as it did, beside what replaces it, until nothing calls it."));
+            }
+        }
+        changes.AddRange(built.Where(o => !was.ContainsKey(o.Name) && !successors.Contains(o.Name)).Select(o => new CatalogChange(o.Name, false, "added.")));
+        Refusals(published.SelectMany(o => o.Refusals).ToHashSet(StringComparer.Ordinal), built.SelectMany(o => o.Refusals).ToHashSet(StringComparer.Ordinal), changes);
+        return changes;
+    }
+
+    private static void Operation(View was, View now, List<CatalogChange> changes)
+    {
+        void Change(bool breaking, string message) => changes.Add(new(now.Name, breaking, message));
+        if (was.Streams != now.Streams)
+        {
+            Change(true, (now.Streams ? "now a subscription, and was answered once" : "now answered once, and was a subscription")
+                + ": a client sends the one and opens the other, so each fails. Fix: the new shape is an operation of its own, beside this one.");
+        }
+        if (was.Internal != now.Internal)
+        {
+            Change(now.Internal, now.Internal
+                ? "now internal, so no client can call it. Fix: keep it public; what only the platform calls is an internal operation of its own."
+                : "no longer internal: a client may call it.");
+        }
+        if (was.Access != now.Access)
+        {
+            Change(true, $"access is '{now.Access}', was '{was.Access}'. The access policy decides by it, so a caller it allowed may be refused, and so may a job one queued, "
+                + $"authorized again as it runs. Fix: keep '{was.Access}' while its callers keep their access; other access is an operation of its own.");
+        }
+        if (was.Scope != now.Scope)
+        {
+            Change(true, $"scoped by {CatalogNames.Of(now.Scope)}, was {CatalogNames.Of(was.Scope)}. Whose rows a call sees, and where a queued job runs, move with it, so a call or a job "
+                + "runs somewhere else or is refused. Fix: an operation of its own in the new scope, beside this one.");
+        }
+        if (was.Effects != now.Effects || was.Idempotency != now.Idempotency)
+        {
+            var declared = $"declares {Declared(now)}, was {Declared(was)}";
+            Change(LessSafe(was, now), LessSafe(was, now)
+                ? $"{declared}: a repeat is less safe than it promised, and a client retries it, and a job runs at least once, by that promise. "
+                    + "Fix: an operation of its own for the new effects, beside this one."
+                : $"{declared}: a repeat is at least as safe as it promised.");
+        }
+        if (was.Summary != now.Summary)
+        {
+            Change(false, "its summary changed.");
+        }
+        // A subscription keeps nothing under a key, and one that became one or stopped being one is broken already, above.
+        if (was.Streams == now.Streams)
+        {
+            Kept(was, now, Change);
+        }
+        foreach (var code in was.Errors.Except(now.Errors, StringComparer.Ordinal))
+        {
+            Change(true, $"no longer declares {code}. A client that branches on it never takes that branch again, and the failure it named comes back as another. "
+                + $"Fix: keep declaring {code} while anything fails with it.");
+        }
+        foreach (var code in now.Errors.Except(was.Errors, StringComparer.Ordinal))
+        {
+            Change(false, $"declares {code}: a client reads a code it doesn't know by its kind.");
+        }
+        new Shapes(was, now, Exchange.OfInput(was), changes).Compare(new NamedRef(was.Type, false), new NamedRef(now.Type, false), "input");
+        new Shapes(was, now, Exchange.OfResult(was), changes).Compare(was.Result, now.Result, "result");
+    }
+
+    /// <summary>
+    /// A key's retry is answered what was kept only while a key keeps the answer (<see cref="Levee.Declared.KeptByKey"/>): a
+    /// write's whose result can carry no secret. Kept no longer, for either, what was kept is never read again, and a caller
+    /// retrying under its key to learn its answer is answered otherwise.
+    /// </summary>
+    private static void Kept(View was, View now, Action<bool, string> change)
+    {
+        var before = Levee.Declared.KeptByKey(was.Effects, was.Streams, was.Replayable);
+        var after = Levee.Declared.KeptByKey(now.Effects, now.Streams, now.Replayable);
+        var secret = was.Replayable == now.Replayable ? null : now.Replayable ? "its result carries no [Secret] now" : "its result may carry a [Secret] now";
+        // Kept as it was, or kept now: what changed strands no one (a read become a write is told by its effects, above).
+        if (!before || after)
+        {
+            if (secret is not null)
+            {
+                change(false, after ? $"{secret}: a write retried under its key is answered what was kept." : $"{secret}; a key keeps nothing of a read's either way.");
+            }
+            return;
+        }
+        var lostToSecret = !now.Replayable && was.Replayable;
+        var kept = Exchange.OfResult(was).First(e => e.Replay);
+        change(true, (lostToSecret
+                ? "its result may carry a [Secret] now, so what it answers isn't kept, and a write retried under its key is refused idempotency.replayed"
+                : "it's a read now, whose key is ignored, so a retry under its key runs it again rather than answering what it did")
+            + $": {kept.Who} is never read again, so a caller retrying to learn its answer is answered otherwise. Fix: "
+            + (lostToSecret
+                ? "keep the secret out of this result, answered once by an operation of its own that issues it."
+                : "keep it a write, its answer kept under its key; what only reads is an operation of its own."));
+    }
+
+    private static string Declared(View operation) =>
+        $"{(operation.Effects == Effects.None ? "no effects" : CatalogNames.Of(operation.Effects))} ({CatalogNames.Of(operation.Idempotency)})";
+
+    /// <summary>
+    /// A client retries, and a job repeats, by what the operation said: from reads to a write, a write gaining the world
+    /// outside (<c>External</c>), or its idempotency moving down from safe, idempotent, conflicts to none.
+    /// </summary>
+    private static bool LessSafe(View was, View now)
+    {
+        static bool Writes(Effects effects) => (effects & (Effects.Write | Effects.External)) != 0;
+        static int Rank(Idempotency idempotency) => idempotency switch
+        {
+            Idempotency.Safe => 0,
+            Idempotency.Idempotent => 1,
+            Idempotency.Conflicts => 2,
+            Idempotency.None => 3,
+            _ => throw new ArgumentOutOfRangeException(nameof(idempotency), idempotency, "Levee declares no such idempotency."),
+        };
+        return !Writes(was.Effects) && Writes(now.Effects) || !was.Effects.HasFlag(Effects.External) && now.Effects.HasFlag(Effects.External)
+            || Rank(now.Idempotency) > Rank(was.Idempotency);
+    }
+
+    private static void Refusals(HashSet<string> was, HashSet<string> now, List<CatalogChange> changes)
+    {
+        foreach (var code in was.Except(now).Order(StringComparer.Ordinal))
+        {
+            changes.Add(new(null, true, $"{code} is no longer a refusal. A client that branches on it never takes that branch again. "
+                + $"Fix: keep {code} in the [Refuses] of the access policy or admission while it refuses with it."));
+        }
+        foreach (var code in now.Except(was).Order(StringComparer.Ordinal))
+        {
+            changes.Add(new(null, false, $"{code} is a new refusal: a client reads a code it doesn't know by its kind."));
+        }
+    }
+
+    /// <summary>
+    /// One way a contract crosses the deploy: something written on one side, built on one catalog, read on the other. Every
+    /// classification of a change to an input or a result is whether each of its exchanges still reads what it's written.
+    /// </summary>
+    /// <param name="Who">Who's stranded when it doesn't.</param>
+    /// <param name="WrittenBefore">The writer is built on the published catalog and the reader on the build's; else the reverse.</param>
+    /// <param name="Tolerant">The reader skips a member it doesn't know (<c>LeveeJson.Answers</c>); else it refuses one.</param>
+    /// <param name="LeavesOut">The writer may be without a member that has a default: a caller may leave it out, and what the
+    /// platform stored may have been written before the member was, since a queued job, a key's answer or a step outlives a
+    /// release, so any older writer may still be read. An answer written now writes every member.</param>
+    /// <param name="Replay">The writer is the platform keeping a write's answer under its key, for a retry under the key to read.</param>
+    /// <param name="Stored">The writer is what the platform stored to read later: a job queued, an answer a key or a step kept.</param>
+    private sealed record Exchange(string Who, bool WrittenBefore, bool Tolerant, bool LeavesOut, bool Replay = false, bool Stored = false)
+    {
+        /// <summary>
+        /// What's sent: by a caller built on the published catalog, which may leave out what has a default; and stored by a job
+        /// queued under it or any release before. The platform reads both strictly. Only what a job may run is queued
+        /// (<see cref="Queued"/>); an internal operation has no caller outside the build.
+        /// </summary>
+        public static Exchange[] OfInput(View was) => Of(
+            was.Internal ? null : new Exchange($"a caller built on {CatalogFile.Name}", WrittenBefore: true, Tolerant: false, LeavesOut: true),
+            Queued.Refusal(was.Name, was.Idempotency, was.Streams) is null
+                ? new Exchange($"a job queued under {CatalogFile.Name}", WrittenBefore: true, Tolerant: false, LeavesOut: true, Stored: true)
+                : null);
+
+        /// <summary>
+        /// What's answered: read by a client built on the published catalog, from the build's platform; and what the published
+        /// platform kept, read by the build's: a write's answer under its key, and a process's recorded step, each only where
+        /// the platform keeps one (<see cref="Levee.Declared"/>). All read tolerantly. An answer written now writes every member;
+        /// one kept may be from before a member with a default was added. An internal operation answers no client.
+        /// </summary>
+        public static Exchange[] OfResult(View was) => Of(
+            was.Internal ? null : new Exchange($"a client built on {CatalogFile.Name}", WrittenBefore: false, Tolerant: true, LeavesOut: false),
+            Levee.Declared.KeptByKey(was.Effects, was.Streams, was.Replayable)
+                ? new Exchange("an answer kept under its key before (a retry's replay)", WrittenBefore: true, Tolerant: true, LeavesOut: true, Replay: true, Stored: true)
+                : null,
+            Levee.Declared.KeptByStep(was.Effects, was.Idempotency, was.Streams)
+                ? new Exchange("an answer a process's step recorded before", WrittenBefore: true, Tolerant: true, LeavesOut: true, Stored: true)
+                : null);
+
+        private static Exchange[] Of(params Exchange?[] exchanges) => [.. exchanges.OfType<Exchange>()];
+
+        /// <summary>The writer's side of a pair, the published side first.</summary>
+        public T Writer<T>(T published, T built) => WrittenBefore ? published : built;
+
+        public T Reader<T>(T published, T built) => WrittenBefore ? built : published;
+
+        /// <summary>The verb for what the writer does with what it wrote.</summary>
+        public string Carries => WrittenBefore ? "carries" : "is answered";
+    }
+
+    /// <summary>
+    /// An operation's types on both sides, walked together from one place in its contract, each difference judged against
+    /// every exchange that carries that place. A type both input and result carry is walked from each.
+    /// </summary>
+    private sealed class Shapes(View was, View now, IReadOnlyList<Exchange> exchanges, List<CatalogChange> changes)
+    {
+        private readonly HashSet<(string Was, string Now)> _compared = [];
+
+        /// <param name="what">The difference, as a clause.</param>
+        /// <param name="strands">Why an exchange can't read across it, or null when it can.</param>
+        /// <param name="fix">The shape that keeps what it strands.</param>
+        private void Judge(string what, Func<Exchange, string?> strands, string fix)
+        {
+            var why = exchanges.Select(strands).OfType<string>().ToList();
+            changes.Add(new(now.Name, why.Count > 0, why.Count == 0 ? $"{what}." : $"{what}: {string.Join("; ", why)}. Fix: {fix}"));
+        }
+
+        public void Compare(TypeRef a, TypeRef b, string path)
+        {
+            if (a.Nullable != b.Nullable)
+            {
+                Judge(b.Nullable ? $"{path} now takes null" : $"{path} no longer takes null",
+                    e => e.Writer(a.Nullable, b.Nullable) && !e.Reader(a.Nullable, b.Nullable)
+                        ? e.WrittenBefore ? $"{e.Who} may hold null there, which is refused now" : $"{e.Who} refuses the null it may be answered now"
+                        : null,
+                    b.Nullable
+                        ? "keep answering a value; what isn't there is a value of the contract's own (an empty list, a case of a choice)."
+                        : "keep it nullable while anything written with null may still be read.");
+            }
+            switch (Resolve(a, was), Resolve(b, now))
+            {
+                case (ValueShape x, ValueShape y):
+                    Value(x, y, path);
+                    break;
+                case (ValueShape x, ScalarRef y):
+                    Value(x, new ValueShape(y with { Nullable = false }, null, null), path);
+                    break;
+                case (ScalarRef x, ValueShape y):
+                    Value(new ValueShape(x with { Nullable = false }, null, null), y, path);
+                    break;
+                case (ScalarRef x, ScalarRef y) when x.Name == y.Name:
+                    break;
+                case (ListRef x, ListRef y):
+                    Compare(x.Item, y.Item, path + "[]");
+                    break;
+                case (MapRef x, MapRef y):
+                    Compare(x.Key, y.Key, path + "{key}");
+                    Compare(x.Value, y.Value, path + "{}");
+                    break;
+                case (RecordShape x, RecordShape y):
+                    if (First(a, b))
+                    {
+                        Members(x, y, path);
+                    }
+                    break;
+                case (EnumShape x, EnumShape y):
+                    if (First(a, b))
+                    {
+                        // Read whatever its case, as a member's name is.
+                        Named(x.Values, y.Values, v => v, StringComparer.OrdinalIgnoreCase, path, "", "");
+                    }
+                    break;
+                case (ChoiceShape x, ChoiceShape y):
+                    if (First(a, b))
+                    {
+                        Cases(x, y, path);
+                    }
+                    break;
+                default:
+                    Judge($"{path} is {b with { Nullable = false }}, was {a with { Nullable = false }}",
+                        e => $"{e.Who} {(e.WrittenBefore ? "carries" : "reads")} the old one",
+                        "keep it; a new type is a member of its own, beside it.");
+                    break;
+            }
+        }
+
+        /// <summary>A named type is what its operation's types describe; anything else is itself.</summary>
+        private static object Resolve(TypeRef type, View operation) => type is NamedRef named ? operation.Types[named.Name] : type;
+
+        /// <summary>Each pair of named types compared once from this place, so a record that holds itself ends.</summary>
+        private bool First(TypeRef a, TypeRef b) => _compared.Add((((NamedRef)a).Name, ((NamedRef)b).Name));
+
+        private void Members(RecordShape x, RecordShape y, string path)
+        {
+            // The wire reads a name whatever its case.
+            var after = y.Members.GroupBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            var before = x.Members.Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var member in x.Members)
+            {
+                if (!after.TryGetValue(member.Name, out var current))
+                {
+                    OnOneSide(member, inPublished: true, $"{path}.{member.Name}");
+                    continue;
+                }
+                var at = $"{path}.{current.Name}";
+                if (member.Default != current.Default)
+                {
+                    Default(member.Default, current.Default, at);
+                }
+                Compare(member.Type, current.Type, at);
+            }
+            foreach (var added in y.Members.Where(m => !before.Contains(m.Name)))
+            {
+                OnOneSide(added, inPublished: false, $"{path}.{added.Name}");
+            }
+        }
+
+        /// <summary>
+        /// A member one side has: a writer that has it writes it, which a strict reader without it refuses; a reader that has
+        /// it and a writer that doesn't reads its default, which a member without one hasn't.
+        /// </summary>
+        private void OnOneSide(MemberShape member, bool inPublished, string at)
+        {
+            Judge(inPublished ? $"{at} is gone" : member.Required ? $"{at} is new and required" : $"{at} is new, with a default",
+                e => e.WrittenBefore == inPublished
+                    ? e.Tolerant ? null : $"{e.Who} {e.Carries} it, and a member the platform doesn't know is refused"
+                    : member.Required ? (e.WrittenBefore ? $"{e.Who} is without it, and it's required" : $"{e.Who} requires it, and it isn't answered") : null,
+                inPublished
+                    ? "keep it, unused if need be, until nothing written or read with it is left."
+                    : "give it a default (a positional parameter with = ...), so what was written without it still reads.");
+        }
+
+        /// <summary>
+        /// A default is read only when a writer is without its member: a caller that left it out where it had one, or an answer
+        /// kept from before it was added. Then the reader needs a default, and the same one, or the same request, or the same
+        /// kept answer, means something else.
+        /// </summary>
+        private void Default(WireValue? before, WireValue? after, string at)
+        {
+            Judge(after is null ? $"{at} no longer has a default" : before is null ? $"{at} now has a default, {after}" : $"{at} defaults to {after}, was {before}",
+                e => !e.LeavesOut || e.Writer(before, after) is not { } left
+                    ? null
+                    : e.Reader(before, after) is { } read
+                        ? e.Stored ? $"{e.Who}, written without it, is read as {read}, where it meant {left}" : $"{e.Who} that leaves it out is read as {read}, where it meant {left}"
+                        : e.Stored ? $"{e.Who} may be without it, written before it was added, and that's refused now"
+                            : $"{e.Who} may leave it out, as its default allowed, and that's refused now",
+                before is null ? "keep it as it was." : $"keep defaulting to {before}; another default is a member of its own.");
+        }
+
+        private void Cases(ChoiceShape x, ChoiceShape y, string path)
+        {
+            var after = y.Cases.ToDictionary(c => c.Discriminator);
+            foreach (var choice in x.Cases.Where(c => after.ContainsKey(c.Discriminator)))
+            {
+                Compare(choice.Type, after[choice.Discriminator].Type, $"{path}({choice.Discriminator})");
+            }
+            Named(x.Cases.Select(c => c.Discriminator), y.Cases.Select(c => c.Discriminator), d => d.ToString(), EqualityComparer<Discriminator>.Default, path, "its ", " case");
+        }
+
+        /// <summary>
+        /// The names a value may be written by, an enum's values or a choice's cases: a reader, tolerant or not, can't read one it
+        /// has no name for, so a name only a writer has strands its reader.
+        /// </summary>
+        private void Named<T>(IEnumerable<T> before, IEnumerable<T> after, Func<T, string> text, IEqualityComparer<T> same, string path, string prefix, string suffix)
+        {
+            var was = before.ToList();
+            var now = after.ToList();
+            foreach (var (name, inPublished) in was.Except(now, same).Select(n => (n, true)).Concat(now.Except(was, same).Select(n => (n, false))))
+            {
+                var written = $"{prefix}{text(name)}{suffix}";
+                Judge(inPublished ? $"{path} no longer has {written}" : $"{path} has {written} now",
+                    e => e.WrittenBefore != inPublished
+                        ? null
+                        : e.WrittenBefore ? $"{e.Who} may hold {written}, which is refused now" : $"{e.Who} can't read {written}, which it may be answered now",
+                    inPublished
+                        ? $"keep {written} while anything written with it may still be read."
+                        : "every client first takes a contract that has it; then record it.");
+            }
+        }
+
+        /// <summary>
+        /// A value object is the scalar its converter writes, and what it promises of it: a type's name isn't on the wire, but
+        /// a format or a pattern is the converter's to hold, which the diff can't see either way.
+        /// </summary>
+        private void Value(ValueShape x, ValueShape y, string path)
+        {
+            Compare(x.Wire, y.Wire, path);
+            foreach (var (what, before, after) in new[] { ("format", x.Format, y.Format), ("pattern", x.Pattern, y.Pattern) }.Where(p => p.Item2 != p.Item3))
+            {
+                Judge($"{path}'s {what} is {Quoted(after)}, was {Quoted(before)}",
+                    e => $"{e.Who} {e.Carries} values its converter may refuse",
+                    $"keep the {what}; a value held to another is a type of its own.");
+            }
+        }
+
+        private static string Quoted(string? value) => value is null ? "none" : $"'{value}'";
+    }
+}

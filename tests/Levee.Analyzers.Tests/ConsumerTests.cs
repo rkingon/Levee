@@ -137,7 +137,7 @@ public sealed class SecondRoundTests
         var composition = await Compile("Composition", "public static class Nothing;", "App.Composition", application.Reference());
         var test = await Compile("Test", """
             namespace App.Tests;
-            [Operation("test.pay", "member", Platform = true, Effects = Effects.External, Idempotency = Idempotency.Conflicts)] public sealed record Pay : IOperation<int>;
+            [Operation("test.pay", "member", Platform = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] public sealed record Pay : IOperation<int>;
             internal sealed class PayHandler : IOperationHandler<Pay, int>
             {
                 public Task<Result<int>> HandleAsync(Pay operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(1);

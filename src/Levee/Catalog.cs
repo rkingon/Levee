@@ -4,6 +4,62 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Levee;
 
+/// <summary>
+/// What sent a call from inside another: an operation's handler, a call's check (its access policy, an admission, an
+/// authorization asked alone), a process's run, or a task one of them left running after it ended. What an operation does is
+/// what it declares, with everything it sends: an effect of what it sends is its own, and a repeat of it (a client's, a
+/// job's, a process's next run) sends again what it sent, which committed on its own. A check has no effects, so what it
+/// sends is held as a read's is; a process runs at least once, so it sends only what may run again; and what's left running
+/// after its handler or check ended acts for no call, so it sends nothing.
+/// </summary>
+internal sealed record Sender(string Name, Effects Effects, bool MayRunAgain, Sender.Kind By)
+{
+    internal enum Kind
+    {
+        Handler,
+        Check,
+        Process,
+        Ended,
+    }
+
+    public static Sender Check { get; } = new("a check (an access policy or an admission)", Effects.Read, MayRunAgain: true, Kind.Check);
+
+    public static Sender Process { get; } = new("a process's run", Effects.Read | Effects.Write | Effects.External, MayRunAgain: true, Kind.Process);
+
+    public static Sender Ended { get; } = new("a task left running after the handler or check that started it ended", Effects.None, MayRunAgain: true,
+        Kind.Ended);
+
+    public static Sender Of(OperationDescriptor operation) => new(operation.Name, operation.Effects, operation.MayRunAgain, Kind.Handler);
+
+    /// <summary>Why <paramref name="sent"/> would do what its sender doesn't declare; null when it wouldn't.</summary>
+    public string? Exceeds(OperationDescriptor sent)
+    {
+        if (By == Kind.Ended)
+        {
+            return $"{sent.Name} was sent from {Name}: it acts for no call, so nothing holds what it sends to anyone's contract. Fix: send it "
+                + "from the handler, awaited before the handler returns; work that runs after an operation is a job it enqueues (IJobs).";
+        }
+        var beyond = sent.Effects & ~Effects & ~Effects.Read;
+        if (beyond != Effects.None)
+        {
+            return By == Kind.Check
+                ? $"{sent.Name}, which declares {beyond}, was sent from {Name}: a check has no effects, and the call it checks is retried as "
+                    + $"what that call declares. Fix: send {sent.Name} from the handler of an operation that declares {beyond}."
+                : $"{Name} sends {sent.Name}, which declares {beyond}, and {Name} doesn't: what an operation sends is what it does, and "
+                    + $"{Name}'s callers retry it as what it declares. Fix: declare {beyond} on {Name}, or send {sent.Name} from an operation that does.";
+        }
+        return MayRunAgain && !sent.MayRunAgain
+            ? By == Kind.Process
+                ? $"{Name} sent {sent.Name}, which declares that repeating it isn't safe ({sent.Idempotency}): a process runs at least once, from "
+                    + $"the top after a failure or a snooze, so it would send {sent.Name} again, and what it did committed on its own. Fix: declare "
+                    + $"{sent.Name} Idempotent (a repeat leaves the same state) or Conflicts (a repeat is refused), as a job's operation is."
+                : $"{Name} may be run again and {sent.Name}, which it sends, may not ({sent.Idempotency}): a repeat of {Name} would send "
+                    + $"{sent.Name} again, and what it did committed on its own. Fix: declare {Name} no safer to repeat than {sent.Name}, or make "
+                    + $"{sent.Name} as safe to repeat as {Name}."
+            : null;
+    }
+}
+
 /// <summary>One operation's contract: what the pipeline enforces and every projection shows. Built by the generator.</summary>
 public abstract class OperationDescriptor
 {
@@ -67,9 +123,21 @@ public abstract class OperationDescriptor
     public bool ResultNullable { get; }
 
     /// <summary>Runs in a read-only transaction: a write fails at the database.</summary>
-    public bool ReadOnly => (Effects & ~Effects.Read) == Effects.None;
+    public bool ReadOnly => Declared.ReadOnly(Effects);
 
     public bool Audited => !ReadOnly;
+
+    /// <summary>
+    /// Whether a failed try may be tried again, by what it declares, for every runner that retries (a client, a job, a
+    /// process's next run): a read freely; a write only where a repeat of what it wrote in the platform is held
+    /// (<paramref name="writesHeld"/>: the client's idempotency key, or <see cref="MayRunAgain"/>'s declaration). What an
+    /// operation does outside the platform is held by its declaration too: it's <see cref="Idempotency.Idempotent"/>
+    /// (LEVEE105).
+    /// </summary>
+    internal bool MayTryAgain(bool writesHeld) => ReadOnly || writesHeld;
+
+    /// <summary><see cref="MayTryAgain"/> for work that runs at least once (a job, a process's run), held by what it declares alone.</summary>
+    internal bool MayRunAgain => Declared.MayRunAgain(Effects, Idempotency);
 
     public static OperationDescriptor Create<TOperation, TResult>(string name, string summary, string access, Effects effects,
         Idempotency idempotency, bool platform, bool @internal = false, IReadOnlyList<Attribute>? metadata = null, IReadOnlyList<string>? errors = null,
@@ -84,9 +152,8 @@ public abstract class OperationDescriptor
         where TSubscription : class, ISubscription<TItem> =>
         new SubscriptionDescriptor<TSubscription, TItem>(name, summary, access, platform, @internal, metadata ?? [], callerScoped, unscoped, resultNullable);
 
-    internal virtual Task<Result<object?>> InvokeAsync(IServiceProvider services, IOperation operation, OperationContext context,
-        CancellationToken ct) =>
-        throw new InvalidOperationException($"{Name} streams: subscribe to it.");
+    /// <summary>The handler, resolved with its dependencies from the call's scope: resolving can fail before any of it runs.</summary>
+    internal virtual HandleOperation HandlerOf(IServiceProvider services) => throw new InvalidOperationException($"{Name} streams: subscribe to it.");
 
     internal virtual IAsyncEnumerable<object?> SubscribeAsync(IServiceProvider services, IOperation operation, SubscriptionContext context,
         CancellationToken ct) =>
@@ -119,13 +186,19 @@ internal sealed class OperationDescriptor<TOperation, TResult>(string name, stri
         unscoped, resultNullable)
     where TOperation : class, IOperation<TResult>
 {
-    internal override async Task<Result<object?>> InvokeAsync(IServiceProvider services, IOperation operation, OperationContext context,
-        CancellationToken ct)
+    internal override HandleOperation HandlerOf(IServiceProvider services)
     {
-        var result = await services.GetRequiredService<IOperationHandler<TOperation, TResult>>().HandleAsync((TOperation)operation, context, ct);
-        return result.IsSuccess ? Result<object?>.Success(result.Value) : result.Error;
+        var handler = services.GetRequiredService<IOperationHandler<TOperation, TResult>>();
+        return async (operation, context, ct) =>
+        {
+            var result = await handler.HandleAsync((TOperation)operation, context, ct);
+            return result.IsSuccess ? Result<object?>.Success(result.Value) : result.Error;
+        };
     }
 }
+
+/// <summary>A resolved handler, run for the operation it was resolved for.</summary>
+internal delegate Task<Result<object?>> HandleOperation(IOperation operation, OperationContext context, CancellationToken ct);
 
 /// <summary>Operations a composition contributes to the catalog: the app's, then a test's own on top.</summary>
 public sealed class OperationCatalogPart(IReadOnlyList<OperationDescriptor> operations, IReadOnlyList<string>? refusals = null)
@@ -156,6 +229,7 @@ public sealed class OperationCatalog
         Prove(list.Select(o => (o.Name, o.InputType, true, o.InputType.Assembly))
             .Concat(list.Select(o => (o.Name, o.ResultType, false, o.InputType.Assembly))));
         RefuseReadSecrets(list);
+        RefuseUnheldExternal(list);
         _byName = list.ToFrozenDictionary(o => o.Name, StringComparer.Ordinal);
         _byType = list.ToFrozenDictionary(o => o.InputType);
         All = list;
@@ -191,6 +265,23 @@ public sealed class OperationCatalog
         }
     }
 
+    /// <summary>LEVEE105 again, for an assembly the build didn't judge.</summary>
+    private static void RefuseUnheldExternal(IEnumerable<OperationDescriptor> operations)
+    {
+        var refused = operations.Where(o => o.Effects.HasFlag(Effects.External) && o.Idempotency != Idempotency.Idempotent).ToList();
+        if (refused.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, refused.Select(o => ExternalUnheld(o.Name, o.Idempotency.ToString()))));
+        }
+    }
+
+    /// <summary>LEVEE105's message for an operation acting outside the platform that doesn't declare a repeat harmless.</summary>
+    private static string ExternalUnheld(string operation, string idempotency) =>
+        $"{operation} acts outside the platform (Effects.External) and declares Idempotency.{idempotency}, but what it did there no rollback undoes, "
+        + "and a request is retried, a job and a process run at least once. Fix: declare Idempotency.Idempotent: through Levee.Http each act at a "
+        + "vendor is harmless to repeat by construction: an action that only reads, one idempotent by what it is, or one held by the vendor's "
+        + "idempotency key taken from this operation's input (LEVEE105).";
+
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, string?> Readable = new();
 
     /// <summary>
@@ -212,7 +303,12 @@ public sealed class OperationCatalog
         }
     }
 
-    private static string MetadataName(Type type) => (type.IsGenericType ? type.GetGenericTypeDefinition() : type).FullName ?? type.Name;
+    /// <summary>
+    /// A type's full metadata name, as <see cref="ContractLanguage"/> names the framework's, or null for a type of the app's (a
+    /// roled assembly's): the generator reads the same from the symbol, so the two can't name a type apart.
+    /// </summary>
+    private static string? MetadataName(Type type) =>
+        type.Assembly.IsDefined(typeof(LeveeRoleAttribute), inherit: false) ? null : (type.IsGenericType ? type.GetGenericTypeDefinition() : type).FullName;
 
     /// <summary>
     /// The first type a contract carries outside the contract language, with why, or null: LEVEE104's rule again, from the wire's
@@ -232,8 +328,36 @@ public sealed class OperationCatalog
         {
             type = Nullable.GetUnderlyingType(type) ?? type;
             var name = MetadataName(type);
-            if (!seen.Add(type) || type.IsEnum || ContractLanguage.Scalars.Contains(name) || LeveeJson.IsValueObject(type)
-                || type.Assembly == typeof(OperationCatalog).Assembly && !type.IsNested && ContractLanguage.LeveeRecords.Contains(name))
+            if (!seen.Add(type))
+            {
+                continue;
+            }
+            if (type.IsEnum)
+            {
+                var fields = type.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                // JsonStringEnumMemberName isn't a JsonAttribute: one of System.Text.Json's is one by where it, or what it derives from, is declared.
+                static bool Serializers(object attribute)
+                {
+                    for (var t = attribute.GetType(); t is not null; t = t.BaseType)
+                    {
+                        if (t.Namespace == "System.Text.Json.Serialization")
+                        {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+                var json = type.GetCustomAttributes(inherit: false).Concat(fields.SelectMany(f => f.GetCustomAttributes(inherit: false))).FirstOrDefault(Serializers);
+                if (ContractLanguage.EnumProblem(type.IsDefined(typeof(FlagsAttribute), inherit: false), json?.GetType().Name,
+                        [.. fields.Select(f => (f.Name, f.GetRawConstantValue(), JsonNamingPolicy.CamelCase.ConvertName(f.Name)))]) is { } problem)
+                {
+                    return $"{type.Name} {problem} (LEVEE104).";
+                }
+                continue;
+            }
+            if (name is not null && (ContractLanguage.Scalars.Contains(name)
+                    || type.Assembly == typeof(OperationCatalog).Assembly && !type.IsNested && ContractLanguage.LeveeRecords.Contains(name))
+                || LeveeJson.IsValueObject(type))
             {
                 continue;
             }
@@ -246,10 +370,10 @@ public sealed class OperationCatalog
                 next.Push(type.GetElementType()!);
                 continue;
             }
-            if (type.IsGenericType && ContractLanguage.Collections.Contains(name))
+            if (type.IsGenericType && name is not null && ContractLanguage.Collections.Contains(name))
             {
                 var arguments = type.GetGenericArguments();
-                if (arguments.Length == 2 && !(arguments[0].IsEnum || ContractLanguage.Key(MetadataName(arguments[0]))))
+                if (arguments.Length == 2 && !(arguments[0].IsEnum || MetadataName(arguments[0]) is { } key && ContractLanguage.Key(key)))
                 {
                     return $"{type.Name} is keyed by {arguments[0].Name}. Fix: key it by a string, number, Guid, date or enum (LEVEE104).";
                 }
@@ -282,6 +406,14 @@ public sealed class OperationCatalog
                 }
                 foreach (var derived in choice.DerivedTypes)
                 {
+                    var shape = derived.DerivedType.IsEnum ? ContractLanguage.Shape.Enum
+                        : LeveeJson.IsValueObject(derived.DerivedType) ? ContractLanguage.Shape.Value
+                        : derived.DerivedType.IsAbstract ? ContractLanguage.Shape.Choice
+                        : ContractLanguage.Shape.Record;
+                    if (ContractLanguage.CaseProblem(derived.DerivedType.Name, shape) is { } uncased)
+                    {
+                        return $"{type.Name} {uncased} (LEVEE104).";
+                    }
                     next.Push(derived.DerivedType);
                 }
                 continue;
@@ -303,10 +435,47 @@ public sealed class OperationCatalog
             }
             foreach (var member in info.Properties)
             {
+                if (Unwritable(member) is { } problem)
+                {
+                    return $"{type.Name}.{member.AssociatedParameter!.Name} {problem} (LEVEE104).";
+                }
                 next.Push(member.PropertyType);
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// Why a member's default isn't one the wire writes and reads back as itself, or null: what a caller who leaves the member
+    /// out is read as must be a value the catalog can show and the wire can answer again.
+    /// </summary>
+    private static string? Unwritable(System.Text.Json.Serialization.Metadata.JsonPropertyInfo member)
+    {
+        if (member.AssociatedParameter is not { HasDefaultValue: true } parameter)
+        {
+            return null;
+        }
+        var value = parameter.DefaultValue;
+        var type = Nullable.GetUnderlyingType(member.PropertyType) ?? member.PropertyType;
+        if (value is not null && type.IsEnum && !type.IsInstanceOfType(value))
+        {
+            value = Enum.ToObject(type, value);
+        }
+        if (value is null)
+        {
+            return parameter.IsNullable ? null : "defaults to null, which the member doesn't take, so what a caller that leaves it out is read as can't be written back. Fix: make it nullable, or default to a value";
+        }
+        try
+        {
+            var written = JsonSerializer.SerializeToElement(value, member.PropertyType, LeveeJson.Options);
+            return Equals(written.Deserialize(member.PropertyType, LeveeJson.Options), value)
+                ? null
+                : $"defaults to {value}, which the wire writes as {written.GetRawText()} and reads back as something else. Fix: a default the wire writes as itself, or none";
+        }
+        catch (Exception e) when (e is JsonException or NotSupportedException or ArgumentException or InvalidOperationException)
+        {
+            return $"defaults to a value the wire can't write and read back ({e.Message}). Fix: a default the wire writes as itself, or none";
+        }
     }
 
     private static bool JsonMember(System.Reflection.ICustomAttributeProvider? member) =>

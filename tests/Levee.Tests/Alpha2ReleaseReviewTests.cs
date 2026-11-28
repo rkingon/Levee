@@ -14,13 +14,15 @@ public sealed class Alpha2ReleaseReviewTests
         Assert.Contains("JSON attribute", Assert.Throws<InvalidOperationException>(() => OperationCatalog.Prove([("review.invoice", typeof(LegacyInvoice))])).Message, StringComparison.Ordinal);
     }
 
+    public sealed record Parcel(Alpha2ThirdReviewTests.Size Size);
+
     [Fact]
-    public void The_wire_round_trips_an_enum_value_object_as_its_schema_says()
+    public void An_enum_behind_a_value_object_is_outside_the_language()
     {
-        var value = new Alpha2ThirdReviewTests.Size(Alpha2ThirdReviewTests.ParcelSize.Small);
-        var emitted = JsonSerializer.SerializeToElement(value, LeveeJson.Options);
-        Assert.Equal("string", LeveeJson.Schema(typeof(Alpha2ThirdReviewTests.Size))["type"]!.GetValue<string>());
-        Assert.Equal(JsonValueKind.String, emitted.ValueKind);
-        Assert.Equal(value, emitted.Deserialize<Alpha2ThirdReviewTests.Size>(LeveeJson.Options));
+        // The catalog shows an enum by its names; through a value object it would show them unchecked (an alias, a flag).
+        var refused = Assert.Throws<InvalidOperationException>(() => OperationCatalog.Prove([("review.parcel", typeof(Parcel))])).Message;
+
+        Assert.Contains("is a value object written as the enum ParcelSize", refused, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => JsonSerializer.SerializeToElement(new Alpha2ThirdReviewTests.Size(Alpha2ThirdReviewTests.ParcelSize.Small), LeveeJson.Options));
     }
 }

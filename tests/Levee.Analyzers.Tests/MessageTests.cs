@@ -34,7 +34,7 @@ public sealed class MessageTests
     [Fact]
     public void A_writes_idempotency_names_the_conventional_answer_first_and_None_last()
     {
-        var fix = Fix("LEVEE105");
+        var fix = Fix("LEVEE105", "but not its idempotency");
 
         Assert.Contains("(IVersionedOperation) is Idempotent", fix, StringComparison.Ordinal);
         Assert.Contains("a create whose caller picks the id is Conflicts", fix, StringComparison.Ordinal);
@@ -62,9 +62,82 @@ public sealed class MessageTests
             && m.Contains("call the Composition's registration alone (AddX), never its mapping (MapX)", StringComparison.Ordinal));
     }
 
-    private static string Fix(string id)
+    [Fact]
+    public void An_effect_outside_the_platform_is_held_to_Idempotent_by_how_Levee_Http_acts()
     {
-        var message = Rules.Single(r => r.Id == id).MessageFormat.ToString(CultureInfo.InvariantCulture);
+        var fix = Fix("LEVEE105", "acts outside the platform");
+
+        Assert.StartsWith("Fix: declare Idempotency = Idempotency.Idempotent", fix, StringComparison.Ordinal);
+        Assert.Contains("the vendor's idempotency key taken from this operation's input", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_check_that_acts_is_told_where_acting_belongs()
+    {
+        var fix = Fix("LEVEE117", "and what it would send, enqueue or call");
+
+        Assert.Contains("from the handler of the operation that does it", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_check_that_looks_services_up_is_told_to_take_what_it_reads()
+    {
+        var fix = Fix("LEVEE117", "resolves services by type as it runs");
+
+        Assert.StartsWith("Fix: take what the check reads as its constructor's parameters", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_check_reaching_what_acts_through_a_port_is_told_what_the_adapter_holds()
+    {
+        var fix = Fix("LEVEE117", "through a port's adapter its own project doesn't see");
+
+        Assert.StartsWith("Fix: the port's adapter reads, and holds nothing that sends, enqueues or resolves services", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_vendor_key_is_told_what_to_write_it_of_and_where()
+    {
+        var made = Fix("LEVEE023", "which isn't what the action was handed");
+        var missing = Fix("LEVEE023", "isn't written in the send with one");
+
+        Assert.Contains("of the action's own parameters", made, StringComparison.Ordinal);
+        Assert.Contains("WithIdempotencyKey($\"order-{{orderId}}\")", made, StringComparison.Ordinal);
+        Assert.Contains("vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey($\"order-{{orderId}}\"), ct)", missing, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_vendor_key_made_of_a_parameter_the_action_writes_is_told_to_leave_it_as_handed()
+    {
+        var fix = Fix("LEVEE023", "which it {2}");
+
+        Assert.StartsWith("Fix: take a key's parameters by value and never write them or their members in the action", fix, StringComparison.Ordinal);
+        Assert.Contains("WithIdempotencyKey($\"order-{{orderId}}\")", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_vendor_key_that_may_read_another_each_run_is_told_what_can_hold_it()
+    {
+        var fix = Fix("LEVEE023", "which may read another each run");
+
+        Assert.StartsWith("Fix: take the stable key as a parameter", fix, StringComparison.Ordinal);
+        Assert.Contains("public sealed record Order(string Id)", fix, StringComparison.Ordinal);
+        Assert.Contains("WithIdempotencyKey($\"order-{{order.Id}}\")", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_vendor_key_the_culture_writes_is_told_what_to_write_it_of()
+    {
+        var fix = Fix("LEVEE023", "which the culture writes");
+
+        Assert.Contains("text, a Guid, a bool, a char or an unsigned integer, with no format in a hole", fix, StringComparison.Ordinal);
+        Assert.Contains("take anything else as a string the caller made", fix, StringComparison.Ordinal);
+    }
+
+    private static string Fix(string id, string? saying = null)
+    {
+        var message = Rules.Where(r => r.Id == id).Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture))
+            .Single(m => saying is null || m.Contains(saying, StringComparison.Ordinal));
         return message[message.IndexOf("Fix: ", StringComparison.Ordinal)..];
     }
 

@@ -35,3 +35,13 @@ public sealed record EditNote(Guid Id, string Tenant, string Text, uint Version)
 
     Guid IVersionedOperation<Guid>.RootId => Id;
 }
+
+public sealed record TranslationView(Guid Note, string Language, string Text);
+
+/// <summary>A note read in another language, by whatever translates for this deployment, if anything does.</summary>
+[Operation("notes.translate", "member", Summary = "A note's text in another language.",
+    Errors = ["note.missing", "language.invalid", "translation.unsupported", "translation.off"])]
+public sealed record TranslateNote(Guid Id, string Tenant, string Language) : IOperation<TranslationView>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}

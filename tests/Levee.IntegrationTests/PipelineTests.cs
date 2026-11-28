@@ -442,6 +442,10 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     [InlineData("40001", LeveeErrors.Contention)]
     [InlineData("40P01", LeveeErrors.Contention)]
     [InlineData("57P03", LeveeErrors.StoreUnavailable)]
+    // The server stopped it (an operator's cancel or a statement timeout, a shutdown), at a statement or at COMMIT.
+    [InlineData("57014", LeveeErrors.StoreUnavailable)]
+    [InlineData("57P01", LeveeErrors.StoreUnavailable)]
+    [InlineData("57P02", LeveeErrors.StoreUnavailable)]
     public async Task Contention_and_an_unready_store_are_unavailable_so_callers_and_jobs_retry(string sqlState, string code)
     {
         using var host = Build();
@@ -489,6 +493,8 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
 
         Assert.Equal(LeveeErrors.StoreUnavailable, store.Classify(new NpgsqlException("down", new TimeoutException()))?.Code);
         Assert.Null(store.Classify(new InvalidOperationException("a bug")));
+        // The caller's own cancel, which Npgsql carries the server's 57014 inside: the dispatcher's to answer, not the store's.
+        Assert.Null(store.Classify(new OperationCanceledException("cancelled", new PostgresException("canceling statement", "ERROR", "ERROR", "57014"))));
         Assert.Equal((ErrorKind.Conflict, LeveeErrors.Stale), store.Classify(new DbUpdateConcurrencyException("0 rows")) is { } stale ? (stale.Kind, stale.Code) : default);
         Assert.Equal((ErrorKind.Validation, LeveeErrors.InvalidValue),
             store.Classify(new PostgresException("invalid input syntax for type uuid", "ERROR", "ERROR", PostgresErrorCodes.InvalidTextRepresentation)) is { } value ? (value.Kind, value.Code) : default);
@@ -936,7 +942,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         async Task Begin()
         {
             await using var scope = host.Services.CreateAsyncScope();
-            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Ct);
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Unwitnessed.Instance, Ct);
         }
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(Begin);
@@ -1333,7 +1339,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         await using var scope = host.Services.CreateAsyncScope();
         try
         {
-            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Ct);
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Unwitnessed.Instance, Ct);
             return null;
         }
         catch (InvalidOperationException e)
@@ -1403,7 +1409,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         {
             await using var scope = host.Services.CreateAsyncScope();
             var factory = scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
-            await using var unit = await factory.BeginAsync(new WorkScope("acme", ReadOnly: false), Ct);
+            await using var unit = await factory.BeginAsync(new WorkScope("acme", ReadOnly: false), Unwitnessed.Instance, Ct);
             try
             {
                 await work(scope.ServiceProvider.GetRequiredService<PlansDb>(), scope.ServiceProvider.GetRequiredService<IFlush>());
@@ -1500,6 +1506,112 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
 
         Assert.Contains("EnableRetryOnFailure", refused.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task An_interceptor_of_EFs_transactions_is_refused_at_start()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(postgres.App).AddInterceptors(new AfterCommit()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        using var host = builder.Build();
+
+        var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("AfterCommit, an interceptor of EF's transactions", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_context_whose_configuration_resolves_a_service_only_async_disposable_starts()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddScoped<OnlyAsyncDisposable>();
+        builder.Services.AddDbContext<SampleDbContext>((services, o) =>
+        {
+            _ = services.GetRequiredService<OnlyAsyncDisposable>();
+            o.UseNpgsql(postgres.App);
+        });
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        using var host = builder.Build();
+
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>A scoped service that can only be disposed asynchronously: a synchronous scope refuses to dispose it.</summary>
+    private sealed class OnlyAsyncDisposable : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task An_interceptor_of_EFs_transactions_registered_in_EFs_own_services_is_refused_at_start()
+    {
+        // EF runs every IInterceptor its own service provider holds, as it runs those in the options; an options extension
+        // is how a library puts one there.
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddDbContext<SampleDbContext>(o =>
+            ((Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptionsBuilderInfrastructure)o.UseNpgsql(postgres.App)).AddOrUpdateExtension(new Intercepting()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        using var host = builder.Build();
+
+        var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("AfterCommit, an interceptor of EF's transactions", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_context_on_a_provider_of_EFs_services_the_app_built_is_refused_at_start()
+    {
+        var ef = new ServiceCollection().AddEntityFrameworkNpgsql().BuildServiceProvider();
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(postgres.App).UseInternalServiceProvider(ef));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        using var host = builder.Build();
+
+        var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("SampleDbContext is configured with UseInternalServiceProvider", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>Puts <see cref="AfterCommit"/> in EF's own service provider, as a library's options extension would.</summary>
+    private sealed class Intercepting : Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptionsExtension
+    {
+        public Microsoft.EntityFrameworkCore.Infrastructure.DbContextOptionsExtensionInfo Info => new About(this);
+
+        public void ApplyServices(IServiceCollection services) =>
+            services.AddSingleton<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor, AfterCommit>();
+
+        public void Validate(Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptions options)
+        {
+        }
+
+        private sealed class About(Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptionsExtension extension)
+            : Microsoft.EntityFrameworkCore.Infrastructure.DbContextOptionsExtensionInfo(extension)
+        {
+            public override bool IsDatabaseProvider => false;
+
+            public override string LogFragment => "";
+
+            public override int GetServiceProviderHashCode() => 0;
+
+            public override bool ShouldUseSameServiceProvider(Microsoft.EntityFrameworkCore.Infrastructure.DbContextOptionsExtensionInfo other) => other is About;
+
+            public override void PopulateDebugInfo(IDictionary<string, string> debugInfo)
+            {
+            }
+        }
+    }
+
+    private sealed class AfterCommit : Microsoft.EntityFrameworkCore.Diagnostics.DbTransactionInterceptor;
 
     [Fact]
     public async Task Owner_work_lasts_until_its_last_run_ends_in_any_order()

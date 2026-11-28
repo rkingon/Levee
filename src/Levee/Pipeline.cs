@@ -13,7 +13,15 @@ public interface ISubscriptionHandler<in TSubscription, out TItem>
     IAsyncEnumerable<TItem> SubscribeAsync(TSubscription subscription, SubscriptionContext context, CancellationToken ct);
 }
 
-public sealed class OperationContext(Principal principal, OperationDescriptor descriptor, WorkScope scope, DateTimeOffset now)
+/// <summary>What every handler is handed, whether it answers once or streams: what Levee's own packages read of a running call.</summary>
+internal interface ICallContext
+{
+    Principal Principal { get; }
+    OperationDescriptor Descriptor { get; }
+    WorkScope Scope { get; }
+}
+
+public sealed class OperationContext(Principal principal, OperationDescriptor descriptor, WorkScope scope, DateTimeOffset now) : ICallContext
 {
     public Principal Principal { get; } = principal;
     public OperationDescriptor Descriptor { get; } = descriptor;
@@ -72,7 +80,7 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
         Principal as TPrincipal ?? throw new InvalidOperationException($"{Descriptor.Name} runs as a {Principal.GetType().Name}, not a {typeof(TPrincipal).Name}.");
 }
 
-public sealed class SubscriptionContext(Principal principal, OperationDescriptor descriptor, WorkScope scope)
+public sealed class SubscriptionContext(Principal principal, OperationDescriptor descriptor, WorkScope scope) : ICallContext
 {
     public Principal Principal { get; } = principal;
     public OperationDescriptor Descriptor { get; } = descriptor;
@@ -213,8 +221,17 @@ internal interface IUnitOfWork : IAsyncDisposable
 {
     WorkScope Scope { get; }
 
-    /// <summary>Holds the root <paramref name="operation"/> names to the version its caller saw, as it's loaded and as it's written.</summary>
-    void Expect(IVersionedOperation operation);
+    /// <summary>
+    /// Names the root <paramref name="operation"/> is held to, before anything of its call reads, so every read of it is seen
+    /// as it's read, tracked or not; nothing is refused until <see cref="Expect"/>.
+    /// </summary>
+    void Name(IVersionedOperation operation);
+
+    /// <summary>
+    /// Holds the named root to its caller's version from here, as it's loaded and as it's written: read at another since it
+    /// was named, or loaded at one now, fails the unit as stale.
+    /// </summary>
+    void Expect();
 
     /// <summary>Records the entry in this transaction: it commits or rolls back with the operation.</summary>
     Task AuditAsync(AuditEntry entry, CancellationToken ct);
@@ -231,8 +248,70 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// </summary>
     void Keep(IdempotencyKey key, string? result);
 
+    /// <summary>
+    /// Returns once the store answered that it committed. A refusal the store answers (a deferred constraint) rolled it
+    /// back; a transaction the store had already aborted is <see cref="TransactionAbortedException"/>; one whose answer never
+    /// came is <see cref="CommitUnconfirmedException"/>. Each way, its witness was told first.
+    /// </summary>
     Task CommitAsync(CancellationToken ct);
 }
+
+internal enum TransactionOutcome
+{
+    Committed,
+    RolledBack,
+
+    /// <summary>The COMMIT was sent and its answer lost: it may have committed. Never guessed either way.</summary>
+    Unknown,
+}
+
+/// <summary>
+/// Told by a unit of work what its transaction did, as the store answers it: no caller reports it, so none can forget to,
+/// and none can mistake a failure after the store's answer (a callback, a bug in what follows) for the transaction's own.
+/// </summary>
+internal interface ITransactionWitness
+{
+    /// <summary>A transaction is open: rolled back, unless the store confirms otherwise.</summary>
+    void TransactionOpened();
+
+    void TransactionEnded(TransactionOutcome outcome);
+}
+
+/// <summary>For a unit of work no call observes (an authorization a projection asks for alone).</summary>
+internal sealed class Unwitnessed : ITransactionWitness
+{
+    public static Unwitnessed Instance { get; } = new();
+
+    private Unwitnessed()
+    {
+    }
+
+    public void TransactionOpened()
+    {
+    }
+
+    public void TransactionEnded(TransactionOutcome outcome)
+    {
+    }
+}
+
+/// <summary>
+/// COMMIT was sent and no answer confirmed it either way (the connection broke or timed out, or the session ended as it
+/// waited): it may have committed. The store's own failure is its inner exception, which classifies it, so the caller is
+/// answered as it would be without this; a retry under the same idempotency key learns which it was.
+/// </summary>
+internal sealed class CommitUnconfirmedException(Exception cause)
+    : Exception("The commit was sent and its answer lost: it may have committed.", cause);
+
+/// <summary>
+/// The store had aborted the transaction before COMMIT: one of its statements failed and the code that sent it carried on, so
+/// nothing it wrote committed, though it answered as if it had. A bug, the handler's (or an adapter's it calls): its store's
+/// failure was the answer, and a statement after a failed one runs only past a savepoint.
+/// </summary>
+internal sealed class TransactionAbortedException(Exception cause)
+    : Exception("Its transaction was aborted by a statement that failed, and the code that sent it carried on: nothing it wrote committed. "
+        + "Fix: let the store's failure end the operation (the dispatcher answers it); a statement that may fail and be recovered from "
+        + "runs inside a savepoint.", cause);
 
 /// <summary>
 /// Resolved from the operation's DI scope, so the unit of work shares that scope's instances with the handler. Levee's
@@ -241,7 +320,8 @@ internal interface IUnitOfWork : IAsyncDisposable
 /// </summary>
 internal interface IUnitOfWorkFactory
 {
-    Task<IUnitOfWork> BeginAsync(WorkScope scope, CancellationToken ct);
+    /// <summary>Opens a transaction, telling <paramref name="witness"/> as it opens and as it ends.</summary>
+    Task<IUnitOfWork> BeginAsync(WorkScope scope, ITransactionWitness witness, CancellationToken ct);
 
     /// <summary>
     /// What a failure from the store, beginning or inside a unit of work, means for the caller: an undeclared write, a
