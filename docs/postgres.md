@@ -27,6 +27,19 @@ modelBuilder.Entity<Order>(e =>
 });
 ```
 
+Another aggregate is referred to by its id, never navigated to: a key with no navigation, restricted, so deleting the one
+referred to never writes this one. The key is still a relationship EF knows, so a save that adds both inserts the one
+referred to first:
+
+```csharp
+modelBuilder.Entity<Invitation>().HasOne<Shop>().WithMany().HasForeignKey(i => i.ShopId).OnDelete(DeleteBehavior.Restrict);
+```
+
+A root's version is `xmin`, a system column `*` doesn't return, so a raw read of a root selects it too:
+`FromSql($"select o.*, o.xmin from work_orders o where ... for update skip locked")`. Without it EF answers
+`The required column 'xmin' was not present in the results of a 'FromSql' operation`, or, for a root with a JSON
+column (EF reads it from a query over the raw one), Postgres answers `column ... xmin does not exist`.
+
 An installation from before alpha.3 is brought up to date by `migrationBuilder.UpgradeLeveeSchema()`
 (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. Not `dotnet levee db schema`, which prints a fresh installation.
 `LeveeSchema.Create(schema)` and `Grants(role, schema)` put Levee's objects in a schema other than `public` (Oxbow's tables
@@ -89,8 +102,11 @@ app has checked isn't seen until it restarts.
 3. With an idempotency key, for a write: the key claimed, or what its first request committed answered without running
    the handler again. An equal request still in flight is waited for, so equal requests at once make one write.
 4. The handler, with `IFlush` to make pending writes visible to a later query in the same transaction. An aggregate is
-   its root's row, parts included, and EF checks its version (`xmin`) as it writes it; a versioned operation is held to
-   the one aggregate whose version its saves moved. A flush that fails fails
+   its root's row, parts included, and EF checks its version (`xmin`) as it writes it. A versioned operation
+   (`IVersionedOperation<TId>`) is held to the root it names: that root loaded, tracked or not, at any version but its caller's is refused
+   as `store.stale` by the load itself, before the handler acts on it, and its writes are held to the version in their
+   `where`; it changes that aggregate alone. Its `TId` is the type the root is keyed by, which keys no other root (start
+   refuses one that keys none, or several: give the root a typed id in Kernel). A flush that fails fails
    the operation: every later flush, and the commit, throws the same failure, however the handler caught it. A save of
    the context's own (`SaveChanges`, which LEVEE004 refuses), a callback's inside the unit of work's own save included, is
    refused inside an operation and fails it the same way.

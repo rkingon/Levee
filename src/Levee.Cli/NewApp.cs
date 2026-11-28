@@ -160,8 +160,8 @@ internal static partial class NewApp
                 - **Long or resumable work is a process**: `IProcess<TInput>`, each step `ProcessContext.StepAsync`, its success
                   recorded so a rerun resumes; a step may still run twice, so a vendor call takes an idempotency key
                   (https://rkingon.github.io/Levee/jobs/, Long-running work).
-                - **An edit two people may make** is an `IVersionedOperation` over the view's `Version`: a stale one is
-                  refused as `store.stale` (`dotnet levee explain LEVEE114`).
+                - **An edit two people may make** is an `IVersionedOperation<TId>` naming its root's id and the view's
+                  `Version`: a stale one is refused as `store.stale` as it loads the root (`dotnet levee explain LEVEE114`).
                 - **A retried write carries an idempotency key** (`Idempotency-Key`), answered with the first result. A
                   client of `/ops` is `Levee.Client` (https://rkingon.github.io/Levee/overview/).
                 - **A record that survives the operation's rollback** (a paid vendor call) is an internal operation sent by

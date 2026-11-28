@@ -22,16 +22,28 @@ public interface IScopedOperation
 }
 
 /// <summary>
-/// An edit made against the version of an aggregate its caller saw: the root it updates or deletes is written only if it's
-/// still at that version, and the edit is refused as <see cref="LeveeErrors.Stale"/> otherwise, so an edit made on what
-/// someone else has since changed never overwrites it. One that writes nothing loses no one's edit, and is held to nothing.
-/// Implemented explicitly over a positional parameter, as <see cref="IScopedOperation"/> is, on an operation that writes
-/// (LEVEE114); its handler loads the one root it changes, which the unit of work holds to the version.
+/// An edit made against the version of an aggregate its caller saw, its precondition: the root it names
+/// (<see cref="IVersionedOperation{TId}.RootId"/>) loaded at any other version refuses the edit as
+/// <see cref="LeveeErrors.Stale"/> before its handler acts on it, and is written only if it's still at that version.
+/// Implemented as <see cref="IVersionedOperation{TId}"/>, explicitly over positional parameters, as
+/// <see cref="IScopedOperation"/> is, on an operation that writes (LEVEE114).
 /// </summary>
 public interface IVersionedOperation
 {
     /// <summary>The root's version as the caller read it: a view's <c>Version</c>.</summary>
     uint ExpectedVersion { get; }
+}
+
+/// <summary>
+/// An <see cref="IVersionedOperation"/> that names the root it edits by that root's own id: the type of its key, which keys
+/// that one root alone (a typed id in Kernel, when two roots share a key type). Start refuses an id that keys no root, or
+/// more than one.
+/// </summary>
+public interface IVersionedOperation<TId> : IVersionedOperation
+    where TId : notnull
+{
+    /// <summary>The id of the one root the edit changes.</summary>
+    TId RootId { get; }
 }
 
 [Flags]

@@ -813,21 +813,25 @@ tests'.
 
 ## LEVEE114: A versioned operation writes
 
-An edit made against what its caller saw (`IVersionedOperation`) is held to the version of one aggregate: the one root
-it loads and changes. The version is compared as that root is written (Postgres's own `xmin` in the update's `where`), so
-an operation that names one has to write: a read can't be stale.
+An edit made against what its caller saw (`IVersionedOperation<TId>`) is held to the version of one aggregate: the root
+it names by its id (`RootId`). The version is the edit's precondition: the root loaded at any other version is refused
+as 409 `store.stale` by the load itself, before the handler acts on it (a vendor's call, a message), and compared again
+as it's written (Postgres's own `xmin` in the update's `where`). So an operation that names one has to write, since a
+read can't be stale, and has to name the root, since the unit of work can't tell the root it edits from one it only
+reads.
 
 ```csharp
-// Wrong: a version held to nothing
+// Wrong: a version held to nothing, on a root it doesn't name
 [Operation("notes.edit", "member")]
 public sealed record EditNote(Guid Id, string Tenant, string Text, uint Version) : IOperation<NoteView>, IScopedOperation, IVersionedOperation { ... }
 
-// Right: it writes, and its handler loads the root it changes, changes it through its own method, and saves
+// Right: it writes, names its root, and its handler loads that root, changes it through its own method, and saves
 [Operation("notes.edit", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["note.empty", "note.missing"])]
-public sealed record EditNote(Guid Id, string Tenant, string Text, uint Version) : IOperation<NoteView>, IScopedOperation, IVersionedOperation
+public sealed record EditNote(Guid Id, string Tenant, string Text, uint Version) : IOperation<NoteView>, IScopedOperation, IVersionedOperation<Guid>
 {
     string IScopedOperation.ScopeKey => Tenant;
     uint IVersionedOperation.ExpectedVersion => Version;
+    Guid IVersionedOperation<Guid>.RootId => Id;
 }
 internal sealed class EditNoteHandler(INotes notes, IFlush flush) : IOperationHandler<EditNote, NoteView>
 {
@@ -843,11 +847,26 @@ internal sealed class EditNoteHandler(INotes notes, IFlush flush) : IOperationHa
 }
 ```
 
+`TId` is the type the root is keyed by, and it has to key that root alone: the operation is in Contracts, which can't
+name a Domain type, so the id's type is what says which root it is. Start refuses an id that keys no root, or more than
+one (two roots keyed by `Guid`), or a root with a composite key; the fix is a typed id in Kernel, which Contracts may
+reference:
+
+```csharp
+public readonly record struct WorkOrderId(Guid Value);                              // Kernel
+e.Property(o => o.Id).HasConversion(id => id.Value, value => new WorkOrderId(value)); // the context
+public sealed record AddPart(WorkOrderId Order, string Part, uint Version) : ..., IVersionedOperation<WorkOrderId>
+{
+    uint IVersionedOperation.ExpectedVersion => Version;
+    WorkOrderId IVersionedOperation<WorkOrderId>.RootId => Order;
+}
+```
+
 How the handler reaches the root (its repository, or a helper of Application's that holds it) is the build's to leave
-alone: it's held at run time. The one root the operation changes is held to the version (refused as 409 `store.stale`
-when it moved on); one that writes nothing is held to nothing, since it loses no one's edit. A versioned operation that
-creates a root, or changes more than one aggregate, is a bug, answered `internal`: what follows in another aggregate is
-an operation of its own, enqueued as a job.
+alone: it's held at run time. Other roots it reads first (the mechanic it assigns) aren't held. An edit on a version
+that moved on is refused even when it would write nothing: its precondition failed. A versioned operation that creates a
+root, or changes any aggregate besides the one it names, is a bug, answered `internal`: what follows in another
+aggregate is an operation of its own, enqueued as a job.
 
 ## LEVEE115: What a job keeps is in the contract language
 

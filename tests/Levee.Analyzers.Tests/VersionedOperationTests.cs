@@ -8,13 +8,15 @@ public sealed class VersionedOperationTests
     private static Task<Probe.Output> Compile(string role, string code, params MetadataReference[] more) =>
         Probe.CompileAsync(role, code, "App." + role, [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, .. more]);
 
-    private static string Edit(string effects) => $$"""
+    private static string Edit(string effects, bool names = true) => $$"""
+        using System;
         using Levee;
         [Operation("notes.edit", "member"{{effects}})]
-        public sealed record EditNote(string Tenant, string Text, uint Version) : IOperation<int>, IScopedOperation, IVersionedOperation
+        public sealed record EditNote(Guid Id, string Tenant, string Text, uint Version) : IOperation<int>, IScopedOperation, {{(names ? "IVersionedOperation<Guid>" : "IVersionedOperation")}}
         {
             string IScopedOperation.ScopeKey => Tenant;
             uint IVersionedOperation.ExpectedVersion => Version;
+            {{(names ? "Guid IVersionedOperation<Guid>.RootId => Id;" : "")}}
         }
         """;
 
@@ -26,6 +28,20 @@ public sealed class VersionedOperationTests
         var contracts = await Compile("Contracts", Edit(effects));
 
         Assert.Equal(refused ? ["LEVEE114"] : [], contracts.Ids.Distinct());
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task A_versioned_operation_names_the_root_it_edits(bool names, bool refused)
+    {
+        var contracts = await Compile("Contracts", Edit(", Effects = Effects.Write, Idempotency = Idempotency.Idempotent", names));
+
+        Assert.Equal(refused ? ["LEVEE114"] : [], contracts.Ids.Distinct());
+        if (refused)
+        {
+            Assert.Contains("doesn't name the root it edits", contracts.Errors.Single().GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
     }
 
     [Fact]
