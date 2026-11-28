@@ -48,6 +48,10 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
     }
 
     public Task<Result<Quote>> UndeclaredAsync(CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Get("parts/x"), ct);
+
+    [ProviderAction("faulty", SafeToRepeat = true)]
+    public Task<Result<Quote>> FaultyAsync(CancellationToken ct) =>
+        vendor.SendAsync<Quote>(ProviderRequest.Get("parts/x"), _ => throw new IOException("the read's own bug"), ct);
 }
 
 internal sealed record Quote(string PartNumber, decimal Price);
@@ -473,6 +477,26 @@ public sealed class ProviderTests : IDisposable
         var warning = Assert.Single(_logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("failed with", StringComparison.Ordinal));
         Assert.Contains(LeveeErrors.ProviderUnexpectedResponse, warning.Message, StringComparison.Ordinal);
         Assert.All(_logs.Entries, e => Assert.DoesNotContain("ada@example.com", e.Message, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_refusal_the_action_reads_is_the_vendor_answering_as_documented_not_failing()
+    {
+        _transport.Then(HttpStatusCode.UnprocessableEntity, """{"message":"discontinued"}""");
+
+        await Vendor().FindAsync("p", Ct);
+
+        var ended = Assert.Single(_logs.Entries, e => e.Message.Contains("failed with", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Information, ended.Level);
+    }
+
+    [Fact]
+    public async Task What_an_actions_read_throws_is_its_own_bug_never_the_vendors_failure()
+    {
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        await Assert.ThrowsAsync<IOException>(() => Vendor().FaultyAsync(Ct));
+        Assert.Single(_transport.Sent);
     }
 
     [Fact]

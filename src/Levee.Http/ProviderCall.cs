@@ -128,13 +128,28 @@ internal sealed partial class ProviderCall
         if (!result.IsSuccess)
         {
             Activity?.SetStatus(ActivityStatusCode.Error);
-            LogEnded(_log, Provider.Name, Action.Name, result.Error.Code, result.Error.Message, Id, Operation);
+            // Levee's own codes are the vendor failing; an action's own is the vendor answering as it documents (a refusal).
+            var level = LeveeErrors.All.Contains(result.Error.Code) ? LogLevel.Warning : LogLevel.Information;
+            LogEnded(_log, level, Provider.Name, Action.Name, result.Error.Code, result.Error.Message, Id, Operation);
         }
         if (_log.IsEnabled(LogLevel.Debug))
         {
-            var sent = request.Redacted(Provider.Wire) ?? "nothing";
-            var read = reply?.Redacted() ?? "nothing";
+            var sent = Redacted(() => request.Redacted(Provider.Wire));
+            var read = Redacted(() => reply?.Redacted());
             LogExchanged(_log, Provider.Name, Action.Name, sent, read, Id);
+        }
+    }
+
+    /// <summary>A record redacted for the log, or that it couldn't be: a log line never fails the call it tells of.</summary>
+    private static string Redacted(Func<string?> redact)
+    {
+        try
+        {
+            return redact() ?? "nothing";
+        }
+        catch (Exception e) when (e is JsonException or NotSupportedException or InvalidOperationException)
+        {
+            return "[unredactable]";
         }
     }
 
@@ -165,8 +180,8 @@ internal sealed partial class ProviderCall
     [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action} attempt {Attempt} failed ({Failure}) after {Elapsed} ms (call {Call}, operation {Operation})")]
     private static partial void LogFailed(ILogger logger, string provider, string action, int attempt, string failure, long elapsed, string call, string operation);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Provider} {Action} failed with {Code}: {Reason} (call {Call}, operation {Operation})")]
-    private static partial void LogEnded(ILogger logger, string provider, string action, string code, string reason, string call, string operation);
+    [LoggerMessage(Message = "{Provider} {Action} failed with {Code}: {Reason} (call {Call}, operation {Operation})")]
+    private static partial void LogEnded(ILogger logger, LogLevel level, string provider, string action, string code, string reason, string call, string operation);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Provider} {Action}'s answer isn't its {Record} (call {Call})")]
     private static partial void LogUnread(ILogger logger, Exception exception, string provider, string action, string record, string call);

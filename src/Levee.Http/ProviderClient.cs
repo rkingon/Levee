@@ -58,11 +58,26 @@ public sealed class ProviderClient<TClient>
         var call = new ProviderCall(_provider, declared, AmbientOperation.Current?.Descriptor.Name, activity, _log, _time);
         using var message = request.ToMessage(address, _provider.Wire);
         message.Options.Set(ProviderCall.Key, call);
-        Result<TResponse> result;
-        ProviderReply? reply = null;
+        HttpResponseMessage response;
         try
         {
-            using var response = await _http.SendAsync(message, HttpCompletionOption.ResponseContentRead, ct);
+            response = await _http.SendAsync(message, HttpCompletionOption.ResponseContentRead, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            call.Cancelled();
+            throw;
+        }
+        catch (Exception e) when (call.Failure(e) is { } failure)
+        {
+            call.Ended<TResponse>(failure, request, reply: null);
+            return failure;
+        }
+        Result<TResponse> result;
+        ProviderReply? reply = null;
+        // Past the send's own failures: whatever the action's read throws is its bug, never the vendor's.
+        using (response)
+        {
             if (call.Refused(response) is { } refused)
             {
                 result = refused;
@@ -72,15 +87,6 @@ public sealed class ProviderClient<TClient>
                 reply = new ProviderReply(call, response, await response.Content.ReadAsByteArrayAsync(ct));
                 result = read(reply);
             }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            call.Cancelled();
-            throw;
-        }
-        catch (Exception e) when (call.Failure(e) is { } failure)
-        {
-            result = failure;
         }
         call.Ended(result, request, reply);
         return result;

@@ -146,7 +146,8 @@ holds what was put into it. Levee logs instead, under `Levee.Http`:
 
 - each attempt, at Information: its provider, action, attempt, status (or how it failed) and time, its call's id and the
   operation it's made in;
-- a call that failed, at Warning: its code and message;
+- a call that failed, with its code and message: at Warning when the code is Levee's own (the vendor failing), at
+  Information when it's the action's (a refusal the vendor documents);
 - what a call sent and read, at Debug, redacted by `[Secret]` and `[Personal]` as the audit is. An answer that wasn't
   read into a record isn't logged at all.
 

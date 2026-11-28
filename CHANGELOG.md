@@ -25,8 +25,8 @@
   `provider.outcome_unknown`, not transient, for one that isn't, so a job never repeats it; an answer the action doesn't read
   is `provider.unexpected_response`. The caller's cancellation is thrown.
 - Logged under `Levee.Http` with no address (the factory's own request logs are off for a provider): each attempt at
-  Information, a failed call at Warning, and what a call sent and read at Debug, redacted by `[Secret]` and `[Personal]`.
-  Each call is a span of the `Levee` source, linked to the operation whose handler made it, and each attempt an event on it.
+  Information, a failed call at Warning (at Information when its code is the action's own, a refusal the vendor
+  documents), and what a call sent and read at Debug, redacted by `[Secret]` and `[Personal]`. Each call is a span of the `Levee` source, linked to the operation whose handler made it, and each attempt an event on it.
 
 ### Levee
 - `LeveeErrors.ProviderUnavailable`, `ProviderRateLimited`, `ProviderUnexpectedResponse` and `ProviderOutcomeUnknown`:
