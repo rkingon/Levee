@@ -64,7 +64,7 @@ internal static partial class Check
         var unfinished = new ConcurrentDictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         try
         {
-            await Parallel.ForEachAsync(projects, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, async (project, _) =>
+            await InOrderAsync(projects, Math.Max(1, Environment.ProcessorCount / 2), async project =>
             {
                 var (analyzed, text) = await DotnetAsync("build", project, "--no-dependencies", "--no-restore", "-nologo", "-v:q", $"-p:LeveeCheckLogs={logs.FullName}");
                 foreach (var finding in Parse(text))
@@ -168,6 +168,45 @@ internal static partial class Check
         await output.WriteLineAsync($"Not on Levee yet: {string.Join("; ", why)}. The app is on Levee when this check is green.");
         return 1;
     }
+
+    /// <summary>
+    /// Runs each project once the projects it references are done, at most <paramref name="parallel"/> at once. An analyzed
+    /// build rewrites its outputs (the apphost is deleted and made again), and a project referencing it copies those: built
+    /// side by side, the copy finds nothing there (MSB3030) and the check comes back incomplete.
+    /// </summary>
+    internal static async Task InOrderAsync(IReadOnlyList<string> projects, int parallel, Func<string, Task> run)
+    {
+        var references = projects.ToDictionary(p => p, p => ReferencesOf(p).Where(projects.Contains).ToList(), StringComparer.Ordinal);
+        using var slots = new SemaphoreSlim(parallel);
+        var started = new Dictionary<string, Task>(StringComparer.Ordinal);
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        // Every task is made here, before any is awaited, so these are only ever touched from this thread. A cycle, which
+        // MSBuild refuses anyway, ends where it closes.
+        Task Start(string project) =>
+            started.TryGetValue(project, out var task) ? task : !visited.Add(project) ? Task.CompletedTask : started[project] = RunAsync(project);
+        async Task RunAsync(string project)
+        {
+            await Task.WhenAll(references[project].Select(Start).ToList());
+            await slots.WaitAsync();
+            try
+            {
+                await run(project);
+            }
+            finally
+            {
+                slots.Release();
+            }
+        }
+        await Task.WhenAll(projects.Select(Start).ToList());
+    }
+
+    /// <summary>The projects a project file references, by full path.</summary>
+    private static IEnumerable<string> ReferencesOf(string project) =>
+        System.Xml.Linq.XDocument.Load(project).Descendants()
+            .Where(e => e.Name.LocalName == "ProjectReference")
+            .Select(e => (string?)e.Attribute("Include"))
+            .OfType<string>()
+            .Select(include => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(project)!, include.Replace('\\', Path.DirectorySeparatorChar))));
 
     private static string Unanalyzed(IReadOnlyList<string> errors) =>
         "Its analyzed build failed on more than Levee's rules, so its findings aren't all here: "

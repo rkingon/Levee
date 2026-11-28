@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Levee.Cli;
 
@@ -9,7 +10,7 @@ namespace Levee.Cli;
 /// <c>dotnet levee catalog</c>: the operations a Host serves, read from its build's metadata. Nothing of the app runs: the
 /// same attributes the generator reads, from every roled assembly beside the Host's.
 /// </summary>
-internal static class CatalogCommand
+internal static partial class CatalogCommand
 {
     public static async Task RunAsync(Args args, string workingDirectory, TextWriter output)
     {
@@ -17,6 +18,9 @@ internal static class CatalogCommand
         var directory = target switch
         {
             null => Path.GetDirectoryName(await BuildAsync(Files.OneProjectOf(Files.AppRoot(workingDirectory), "Host"), args.Flag("no-build")))!,
+            _ when Directory.Exists(target) && Directory.GetFiles(target, "*.csproj") is [var project] => Path.GetDirectoryName(await BuildAsync(project, args.Flag("no-build")))!,
+            _ when Directory.Exists(target) && Directory.GetFiles(target, "*.csproj") is [var first, ..] =>
+                throw new CliException($"{target} holds several projects. Fix: name the one to read: dotnet levee catalog {first}"),
             _ when Directory.Exists(target) => target,
             _ when target.EndsWith(".csproj", StringComparison.Ordinal) => Path.GetDirectoryName(await BuildAsync(target, args.Flag("no-build")))!,
             _ when File.Exists(target) => Path.GetDirectoryName(target)!,
@@ -51,12 +55,30 @@ internal static class CatalogCommand
     internal sealed record OperationView(string Name, string Access, string Effects, string Idempotency, bool Platform, string Scope, bool Internal, bool Streams,
         bool Handled, string Summary, string Type, string Result);
 
-    internal static IReadOnlyList<OperationView> Read(string directory)
+    /// <param name="packages">Where restore puts packages; by default NuGet's global folder.</param>
+    internal static IReadOnlyList<OperationView> Read(string directory, string? packages = null)
     {
         var assemblies = Directory.GetFiles(directory, "*.dll");
-        var runtime = Directory.GetFiles(RuntimeEnvironment.GetRuntimeDirectory(), "*.dll");
-        using var context = new MetadataLoadContext(new PathAssemblyResolver(runtime.Concat(assemblies)));
+        // A library's output (a Composition project's) holds its project references but not its packages or frameworks.
+        var restored = Directory.GetFiles(directory, "*.deps.json").SelectMany(deps => Restored(deps, packages ?? PackagesFolder()));
+        using var context = new MetadataLoadContext(new PathAssemblyResolver([.. Frameworks(), .. restored, .. assemblies]));
+        try
+        {
+            return Read(context, assemblies);
+        }
+        catch (FileNotFoundException e)
+        {
+            var missing = Quoted().Match(e.Message) is { Success: true } m ? new AssemblyName(m.Groups[1].Value).Name : e.FileName ?? "an assembly";
+            throw new CliException($"Can't read the operations in {directory}: they reference {missing}, which isn't beside them or where a deps.json there says restore put it. "
+                + "Fix: point at the project or its directory (dotnet levee catalog src/App.Composition), which is built and read with everything it references.");
+        }
+    }
 
+    [GeneratedRegex("'([^']+)'")]
+    private static partial Regex Quoted();
+
+    private static List<OperationView> Read(MetadataLoadContext context, string[] assemblies)
+    {
         var roled = assemblies.Select(path => Load(context, path)).OfType<Assembly>()
             .Where(a => a.GetCustomAttributesData().Any(d => d.AttributeType.FullName == "Levee.LeveeRoleAttribute"))
             .ToList();
@@ -96,6 +118,52 @@ internal static class CatalogCommand
             named.TryGetValue("Summary", out var s) && s is string summary ? summary : "",
             type.FullName!,
             result);
+    }
+
+    /// <summary>The package assemblies a deps.json names, where restore put them.</summary>
+    private static List<string> Restored(string depsJson, string packages)
+    {
+        List<string> found = [];
+        try
+        {
+            using var deps = JsonDocument.Parse(File.ReadAllText(depsJson));
+            if (!deps.RootElement.TryGetProperty("targets", out var targets) || !deps.RootElement.TryGetProperty("libraries", out var libraries))
+            {
+                return found;
+            }
+            foreach (var library in targets.EnumerateObject().SelectMany(t => t.Value.EnumerateObject()))
+            {
+                if (library.Value.TryGetProperty("runtime", out var runtime)
+                    && libraries.TryGetProperty(library.Name, out var entry)
+                    && entry.TryGetProperty("type", out var type) && type.GetString() == "package"
+                    && entry.TryGetProperty("path", out var path) && path.GetString() is { } folder)
+                {
+                    found.AddRange(runtime.EnumerateObject().Select(asset => Path.Combine(packages, folder, asset.Name)).Where(File.Exists));
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Not a deps.json the SDK wrote: the assemblies beside it are all there is to read.
+        }
+        return found;
+    }
+
+    private static string PackagesFolder() =>
+        Environment.GetEnvironmentVariable("NUGET_PACKAGES") is { Length: > 0 } folder
+            ? folder
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+
+    /// <summary>Every shared framework beside the tool's runtime, the latest of each: an app's ASP.NET Core isn't in its output.</summary>
+    private static IEnumerable<string> Frameworks()
+    {
+        var runtime = RuntimeEnvironment.GetRuntimeDirectory().TrimEnd(Path.DirectorySeparatorChar);
+        var shared = Path.GetDirectoryName(Path.GetDirectoryName(runtime));
+        var latest = shared is null || !Directory.Exists(shared) ? [] : Directory.GetDirectories(shared)
+            .Select(framework => Directory.GetDirectories(framework)
+                .MaxBy(v => Version.TryParse(Path.GetFileName(v).Split('-')[0], out var version) ? version : new Version()))
+            .OfType<string>();
+        return latest.Prepend(runtime).Distinct().SelectMany(d => Directory.GetFiles(d, "*.dll"));
     }
 
     private static Assembly? Load(MetadataLoadContext context, string path)

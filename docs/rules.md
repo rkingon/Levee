@@ -515,10 +515,12 @@ internal sealed class RecountProcess(Escalator escalator) : IProcess<RecountInpu
 
 Code in those roles acts as its caller, the one the context it's given names: a handler's `OperationContext.Principal`, a
 subscription's `SubscriptionContext.Principal`, a process's `ProcessContext.SendAsync`. A helper that sends takes the
-principal as a method's argument. Work that must run as the system (a record that outlives the operation's rollback, a
-nightly sweep) is the Host's or Composition's own code: a hosted service, a scheduled trigger, or a Composition class
-implementing a shared interface (LEVEE016's example), which makes the principal and sends through the `Dispatcher`
-there, and hands it to nothing.
+principal as a method's argument. Work that must run as the system is Composition's own code (or the Host's), which
+makes the principal and sends through the `Dispatcher` there, and hands it to nothing. A record that outlives the
+operation's rollback (a paid vendor call) is an internal operation a Composition class sends, implementing a shared
+interface (LEVEE016's example). Scheduled work (a nightly sweep) is an Oxbow periodic job, which Oxbow's leader enqueues
+once whichever node it's on, never a hosted service's loop, which runs on every node: its worker sends an operation as a
+`SystemPrincipal`, and that operation starts a process per tenant ([jobs.md](jobs.md#scheduled-work)).
 
 ## LEVEE022: Change signals go only through IChangeSignals
 
