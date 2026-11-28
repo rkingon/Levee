@@ -160,7 +160,7 @@ internal static class Telemetry
 
     private static readonly Meter Meter = new(LeveeTelemetry.MeterName, Version);
 
-    internal const string DurationName = "levee.operation.duration";
+    private const string DurationName = "levee.operation.duration";
 
     // OpenTelemetry's advised boundaries for a request's duration, in seconds, as ASP.NET Core's own histograms use.
     private static readonly Histogram<double> Duration = Meter.CreateHistogram(DurationName, "s",
