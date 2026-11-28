@@ -221,10 +221,12 @@ public sealed class CliTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_dir, "Acme.Billing", "nuget.config")));
         // LEVEE113: the policy decides by scope from the start.
         Assert.Contains("request.Scope.Key", Read("Acme.Billing", "src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
+        // A process that works no queue only enqueues: the scaffold's own Host runs the jobs it inserts.
+        Assert.Contains("""AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions""", Read("Acme.Billing", "src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
         // An agent reads it before designing anything: every shape the app will need is named there.
         var agents = Read("Acme.Billing", "AGENTS.md");
         foreach (var shape in new[] { "IVersionedOperation", "Idempotency-Key", "Levee.Client", "IProcess<TInput>", "StepAsync", "IJobs.EnqueueAsync",
-            "AddPeriodicJob", "LEVEE021", "[Personal]", "[Secret]", "Levee.Testing", "[ValueObject(", "llms-full.txt" })
+            "AddPeriodicJob", "o.Queues[\"default\"]", "LEVEE021", "[Personal]", "[Secret]", "Levee.Testing", "[ValueObject(", "llms-full.txt" })
         {
             Assert.Contains(shape, agents, StringComparison.Ordinal);
         }
