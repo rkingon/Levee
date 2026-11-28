@@ -65,6 +65,9 @@ internal static class Roles
     /// <summary>The roles that compose: they alone may take the system clock and locate services.</summary>
     public static bool Composes(Role role) => role is Role.Composition or Role.Host or Role.Tool;
 
+    /// <summary>What a Tool may have among its references, through a Composition, so long as it names nothing of it (LEVEE002).</summary>
+    public static bool ToolMayCarry(Role role) => role is Role.Client or Role.Projection;
+
     /// <summary>The processes: they drive the application only through the dispatcher (LEVEE013).</summary>
     public static bool Drives(Role role) => role is Role.Host or Role.Tool;
 

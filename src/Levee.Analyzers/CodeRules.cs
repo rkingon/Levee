@@ -30,7 +30,7 @@ public sealed class CodeRules : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.WallClock, Descriptors.Transaction, Descriptors.ScopeSetting, Descriptors.ServiceLocation, Descriptors.SideConnection, Descriptors.OperationConnection, Descriptors.HandlerClock, Descriptors.HelperClock,
-            Descriptors.SeparateContextReach, Descriptors.ByName, Descriptors.Reflected, Descriptors.SignalByHand, Descriptors.ProcessSends, Descriptors.PrincipalMade, Descriptors.PrincipalHeld,
+            Descriptors.SeparateContextReach, Descriptors.ByName, Descriptors.Reflected, Descriptors.SignalByHand, Descriptors.ProcessSends, Descriptors.PrincipalMade, Descriptors.PrincipalHeld, Descriptors.ProjectionCaller,
             Descriptors.OwnerRun, Descriptors.CatalogByHand, Descriptors.StoredShape);
 
     public override void Initialize(AnalysisContext context)
@@ -54,7 +54,7 @@ public sealed class CodeRules : DiagnosticAnalyzer
             start.RegisterSyntaxNodeAction(OnOperationAttributeNamed, SyntaxKind.IdentifierName);
             start.RegisterSymbolAction(OnProcess, SymbolKind.NamedType);
             start.RegisterSymbolAction(c => OnHandlerClock(c, role), SymbolKind.NamedType);
-            if (role is Role.Kernel or Role.Contracts or Role.Domain or Role.Application or Role.Adapter)
+            if (role is Role.Kernel or Role.Contracts or Role.Domain or Role.Application or Role.Adapter or Role.Projection)
             {
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnPrincipalMade(c, role)), OperationKind.ObjectCreation, OperationKind.With);
                 start.RegisterSymbolAction(c => OnPrincipalHeld(c, role), SymbolKind.NamedType);
@@ -678,7 +678,9 @@ public sealed class CodeRules : DiagnosticAnalyzer
     {
         if (context.Operation.Type is INamedTypeSymbol type && Derives(type, "Levee.Principal"))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.PrincipalMade, context.Operation.Syntax.GetLocation(), type.Name, role));
+            context.ReportDiagnostic(role == Role.Projection
+                ? Diagnostic.Create(Descriptors.ProjectionCaller, context.Operation.Syntax.GetLocation(), $"{type.Name} is made")
+                : Diagnostic.Create(Descriptors.PrincipalMade, context.Operation.Syntax.GetLocation(), type.Name, role));
         }
     }
 
@@ -696,7 +698,9 @@ public sealed class CodeRules : DiagnosticAnalyzer
         {
             if (HeldPrincipal(heldType) is { } principal && symbol.Locations.FirstOrDefault() is { IsInSource: true } location && !Known.IsLeveeGenerated(location.SourceTree))
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.PrincipalHeld, location, $"{type.Name}.{symbol.Name}", principal.Name, role));
+                context.ReportDiagnostic(role == Role.Projection
+                    ? Diagnostic.Create(Descriptors.ProjectionCaller, location, $"{type.Name}.{symbol.Name} holds a {principal.Name}")
+                    : Diagnostic.Create(Descriptors.PrincipalHeld, location, $"{type.Name}.{symbol.Name}", principal.Name, role));
                 return;
             }
         }

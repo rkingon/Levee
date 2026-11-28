@@ -26,7 +26,11 @@ public static class LeveeConventionsExtensions
     }
 }
 
-/// <summary>Maps each root's version onto <c>xmin</c>, a system column migrations leave alone, beside any token of the app's own.</summary>
+/// <summary>
+/// Maps each root's version onto <c>xmin</c>, a system column migrations leave alone, beside any token of the app's own. At an
+/// attribute's precedence, so a naming convention (snake_case), whichever runs last, can't move it; a rename the app writes
+/// itself still can, and is refused at start naming the column.
+/// </summary>
 internal sealed class AggregateVersionConvention : IModelFinalizingConvention
 {
     public void ProcessModelFinalizing(IConventionModelBuilder modelBuilder, IConventionContext<IConventionModelBuilder> context)
@@ -41,10 +45,10 @@ internal sealed class AggregateVersionConvention : IModelFinalizingConvention
             var version = declared?.PropertyType == typeof(uint)
                 ? root.Builder.Property(declared)
                 : root.Builder.Property(typeof(uint), "xmin");
-            version?.HasColumnName("xmin");
-            version?.HasColumnType("xid");
-            version?.IsConcurrencyToken(true);
-            version?.ValueGenerated(ValueGenerated.OnAddOrUpdate);
+            version?.HasColumnName("xmin", fromDataAnnotation: true);
+            version?.HasColumnType("xid", fromDataAnnotation: true);
+            version?.IsConcurrencyToken(true, fromDataAnnotation: true);
+            version?.ValueGenerated(ValueGenerated.OnAddOrUpdate, fromDataAnnotation: true);
         }
     }
 }
@@ -84,9 +88,20 @@ internal static class AggregateLanguage
                 + "Fix: map the root to one table of its own; what it holds is a complex type on its row.";
         }
         var table = Aggregates.TableOf(root);
-        return root.GetProperties().Any(p => Aggregates.IsVersion(p, p.GetColumnName(table)))
-            ? null
-            : $"{name} is an aggregate root without a version, so two operations changing it at once would both commit and one change "
+        if (root.GetProperties().Any(p => Aggregates.IsVersion(p, p.GetColumnName(table))))
+        {
+            return null;
+        }
+        // AddLeveeConventions makes the version a token even where it can't name its column, so a uint token is the version moved.
+        if (root.GetProperties().FirstOrDefault(p => p.IsConcurrencyToken && p.ClrType == typeof(uint)
+                && !string.Equals(p.GetColumnName(table), "xmin", StringComparison.Ordinal)) is { } moved)
+        {
+            var property = moved.IsShadowProperty() ? $"Property<uint>(\"{moved.Name}\")" : $"Property(x => x.{moved.Name})";
+            return $"{name}'s version, {moved.Name}, is mapped to the column \"{moved.GetColumnName(table)}\", not xmin, Postgres's own row version, "
+                + "so no write moves it and two operations changing it at once would both commit. Fix: leave the version on xmin, where "
+                + $"configurationBuilder.AddLeveeConventions() maps it: skip {moved.Name} in a naming pass, or map it {property}.HasColumnName(\"xmin\").";
+        }
+        return $"{name} is an aggregate root without a version, so two operations changing it at once would both commit and one change "
                 + "would be lost. Fix: in the context, override ConfigureConventions(ModelConfigurationBuilder configurationBuilder) and call "
                 + "configurationBuilder.AddLeveeConventions(), which maps every root's version to xmin (declare uint Version { get; private set; } "
                 + "on the root to read it); a token of the app's own, or a version mapped to another column, isn't one.";
