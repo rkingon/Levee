@@ -11,6 +11,8 @@ public sealed class CatalogDiffTests
 {
     private static TypeRef T(string type) => TypeRef.Parse(type);
 
+    private static ScalarRef S(string scalar) => new(scalar, false);
+
     private static MemberShape M(string name, string type, string? @default = null) => new(name, T(type), @default is null ? null : new WireValue(@default));
 
     private static RecordShape R(params MemberShape[] members) => new(members);
@@ -27,7 +29,7 @@ public sealed class CatalogDiffTests
         ["App.Paid"] = new ChoiceShape([new(new("card", null), T("App.Card"))]),
         ["App.Pay"] = new ChoiceShape([new(new("card", null), T("App.Card"))]),
         ["App.Card"] = R(M("last4", "string")),
-        ["App.Zip"] = new ValueShape(T("string"), null, "^[0-9]{5}$"),
+        ["App.Zip"] = new ValueShape(S("string"), null, "^[0-9]{5}$"),
     };
 
     private static View Op(string name = "orders.place", string type = "App.Place") =>
@@ -60,8 +62,8 @@ public sealed class CatalogDiffTests
         ["an input enum, without a value"] = o => o with { Types = With("App.Tier", new EnumShape(["free"])) },
         ["an input enum, with a value"] = o => o with { Types = With("App.Tier", new EnumShape(["free", "pro", "team"])) },
         ["an input choice, without a case"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "pay", M("pay", "App.Pay2")))).And("App.Pay2", new ChoiceShape([])) },
-        ["a value object, held to another pattern"] = o => o with { Types = With("App.Zip", new ValueShape(T("string"), null, "^[0-9]{9}$")) },
-        ["a value object, as the scalar it writes"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "tenant", M("tenant", "App.Tenant")))).And("App.Tenant", new ValueShape(T("string"), null, null)) },
+        ["a value object, held to another pattern"] = o => o with { Types = With("App.Zip", new ValueShape(S("string"), null, "^[0-9]{9}$")) },
+        ["a value object, as the scalar it writes"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "tenant", M("tenant", "App.Tenant")))).And("App.Tenant", new ValueShape(S("string"), null, null)) },
         ["a record that holds itself, unchanged"] = o => o with { Types = With("App.Folder", R(M("name", "string"), M("parent", "App.Folder?", @default: "null"))) },
         ["a result member, new without a default"] = o => o with { Types = With("App.Placed", Placed(m => [.. m, M("eta", "DateOnly")])) },
         ["a result member, new with a default"] = o => o with { Types = With("App.Placed", Placed(m => [.. m, M("eta", "DateOnly?", @default: "null")])) },
@@ -74,7 +76,7 @@ public sealed class CatalogDiffTests
         ["the result, now maybe null"] = o => o with { Result = T("App.Placed?") },
         ["a result enum, with a value"] = o => o with { Types = With("App.Level", new EnumShape(["free", "pro", "team"])) },
         ["a result enum, without a value"] = o => o with { Types = With("App.Level", new EnumShape(["free"])) },
-        ["a result choice, with a case"] = o => o with { Types = With("App.Paid", new ChoiceShape([new(new("card", null), T("App.Card")), new(new(null, 2), T("App.Card"))])) },
+        ["a result choice, with a case"] = o => o with { Types = With("App.Paid", new ChoiceShape([new(new("card", null), T("App.Card")), new(new(null, 2), T("App.Line"))])) },
         ["a result choice, without a case"] = o => o with { Types = With("App.Paid", new ChoiceShape([])) },
         ["an input choice, with a case"] = o => o with { Types = With("App.Pay", new ChoiceShape([new(new("card", null), T("App.Card")), new(new("cash", null), T("App.Line"))])) },
         ["its access"] = o => o with { Access = "admin" },
@@ -114,8 +116,8 @@ public sealed class CatalogDiffTests
         { "a result member, new with a default", false, false, "result.eta is new, with a default." },
         { "a result member without a default, gone", true, true, "result.id is gone: a client built on catalog.json requires it, and it isn't answered." },
         { "a result member with a default, gone", false, false, "result.total is gone." },
-        { "a result member, with another default", false, false, "result.total defaults to 5, was 0." },
-        { "a result member, without its default now", false, false, "result.total no longer has a default." },
+        { "a result member, with another default", true, true, "result.total defaults to 5, was 0: an answer kept under its key before (a retry's replay), written without it, is read as 5, where it meant 0" },
+        { "a result member, without its default now", true, false, "result.total no longer has a default: an answer kept under its key before (a retry's replay) may be without it, written before it was added, and that's refused now" },
         { "a result member, now maybe null", true, true, "result.id now takes null: a client built on catalog.json refuses the null it may be answered now." },
         { "a result member, never null now", true, true, "result.note no longer takes null: an answer kept under its key before (a retry's replay) may hold null there, which is refused now" },
         { "the result, now maybe null", true, true, "result now takes null: a client built on catalog.json refuses the null it may be answered now." },

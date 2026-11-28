@@ -706,6 +706,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 await enlist(services.ServiceProvider, ct);
             }
+            // Named before its admissions read, so what they read of the root is seen as it's read, tracked or not.
+            if (operation is IVersionedOperation named)
+            {
+                unit.Name(named);
+            }
             var context = new OperationContext(principal, descriptor, scope, Now());
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             foreach (var admission in services.ServiceProvider.GetServices<IAdmission>())
@@ -743,10 +748,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 }
             }
             // Held to the version its caller saw from here, a fresh request's alone: a key's repeat answers what it did, whose own
-            // write moved that version. A root an admission already loaded is held as it was read; one loaded after, as it loads.
-            if (operation is IVersionedOperation versioned)
+            // write moved that version. What an admission read of the root is held as it was read; what loads after, as it loads.
+            if (operation is IVersionedOperation)
             {
-                unit.Expect(versioned);
+                unit.Expect();
             }
             var handle = descriptor.HandlerOf(services.ServiceProvider);
             observed.Ran();
@@ -819,8 +824,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         // Not disposed when the recorders outlast it: they may still hold its token.
         var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct);
         bounded.CancelAfter(options.OutcomeTimeout);
-        // On the pool, the scope and every recorder in it: one that blocks before its first await is bounded too.
-        var recording = Task.Run(() => RecordAllAsync(outcome, bounded.Token), CancellationToken.None);
+        // On the pool, the scope and every recorder in it: one that blocks before its first await is bounded too. As no call's,
+        // since a recorder keeps what it keeps by dispatching an operation of its own, after this one's unit of work ended.
+        var recording = AmbientOperation.Detached(() => RecordAllAsync(outcome, bounded.Token));
         try
         {
             await recording.WaitAsync(options.OutcomeTimeout, CancellationToken.None);

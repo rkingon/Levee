@@ -43,7 +43,9 @@ A Tool may carry a Projection or a Client among its references, through the Comp
 that maps the app's public API is still the Tool's to reference. What the Tool names of a Projection's or a Client's
 (a type, a `Map` extension, a value of theirs) is what's refused, since a Tool drives the application in-process and
 neither serves its public API nor calls it over the wire. So a Composition's registration (`AddX`) and its mapping
-(`MapX`) are separate extensions, and a Tool calls `AddX` alone.
+(`MapX`) are separate extensions, and a Tool calls `AddX` alone. That last part is the convention, not the rule: LEVEE002
+holds what the Tool's own code names, and a Composition method that maps the Projection on the Tool's behalf (a `MapApp`
+the Tool calls) names it in a body the Tool's build can't read, so it isn't refused.
 
 Every project an app builds declares a role, so none sits outside these rules: a project without Levee that another
 references fails the build. Code several adapters share (a vendor transport, `DelegatingHandler`s) is Infrastructure.
@@ -464,8 +466,8 @@ built by hand (`OperationDescriptor.Create`, `new OperationCatalog`, `AddLeveePa
 outside tests it fails the build. So does calling the composition's own plumbing by hand (an assembly's generated
 `LeveeRegistration_*`, `PortSelection`): public only because the root's generated code, in another assembly, calls it.
 And so does writing what the generator writes on an assembly (`[assembly: LeveeHandles(...)]`, `LeveeAdapts`,
-`LeveeRefuses`, `LeveeContract`, `LeveeServes`): the composition takes each as the assembly's word, and `dotnet levee
-catalog` publishes what a host serves, and each operation's contract, from them.
+`LeveeRefuses`, `LeveeContract`, `LeveeServes`, `LeveeHeldSecret`): the composition takes each as the assembly's word, and
+`dotnet levee catalog` publishes what a host serves, and each operation's contract, from them.
 
 Sending by name is Levee's projections' alone. A route of the app's that takes an operation's name and its input as
 JSON (reading the operation's type from its descriptor, `InputType` or `ResultType`, to deserialize it) is a second
@@ -664,7 +666,8 @@ it was handed, and no other action sends one, which it has no header for. A key 
 following its values, since a rule that follows them through a method always misses one more way (a compound
 assignment, a helper): the request is built in the send, with `.WithIdempotencyKey(...)` on it, and the key is made
 only of the action's own parameters (what the operation was asked, passed in by the adapter), their members, constants,
-and interpolation or `+` of those. So these are refused:
+and interpolation or `+` of those, each parameter taken by value and never written in the action, so it's what it was
+handed. So these are refused:
 
 - a keyed action whose request isn't written in the send with `.WithIdempotencyKey(...)` on it: one kept in a local,
   handed in or made elsewhere could carry none;
@@ -672,6 +675,10 @@ and interpolation or `+` of those. So these are refused:
 - a key that reads anything but the action's parameters: a local (`key += Guid.NewGuid()`), a field, a call
   (`Guid.NewGuid()`, `orderId.ToUpperInvariant()`), each of which may be made where it's sent, a new act at the vendor
   each run;
+- a key made of a parameter the action writes anywhere, or writes a member of: an assignment of any kind, `++` or `--`,
+  a deconstruction, passing it by `ref` or `out`, or a `ref` taken to it, in the action or a lambda or local function in
+  it (`orderId = Guid.NewGuid().ToString()`); and a key made of a parameter taken by `ref`, `out` or `in`, which the
+  caller could change;
 - a key sent by an action that isn't `Acts.ByKey`.
 
 What the caller passes the action's parameters is the caller's to take from what the operation was asked (an order's
@@ -1139,7 +1146,8 @@ of the app's that is one): what that reaches is whatever is asked for, which the
 It reaches none of them through what it holds either. The rule follows the app's own classes a check takes, by their
 constructors, fields and properties (`Quota(Ledger ledger)`, where `Ledger` holds `IJobs`, is refused, the message naming
 the path), and a port by every adapter of it the project sees; at a composition root, a referenced project's check is
-followed through the adapters only the root sees. A vendor's client reached through a port is that adapter's to use: it
+followed through the adapters only the root sees. It follows as far as the path goes, through wrappers however they
+nest (`Lazy<Lazy<IJobs>>`), each type once as it's reached, so a cycle ends it. A vendor's client reached through a port is that adapter's to use: it
 sends nothing but a read (`Acts.Reads`) outside an operation's handler, and a check runs as none.
 
 What the build can't follow, the dispatcher still bounds as it runs: an interface that isn't a port (its implementation

@@ -186,7 +186,29 @@ internal sealed record ChoiceShape(IReadOnlyList<ChoiceCase> Cases) : TypeShape;
 internal sealed record ChoiceCase(Discriminator Discriminator, TypeRef Type);
 
 /// <summary>A value object: the one scalar its converter writes, and what it promises of it.</summary>
-internal sealed record ValueShape(TypeRef Wire, string? Format, string? Pattern) : TypeShape;
+/// <param name="Wire">A scalar, never null: a value object is the language's own scalar, so nothing else is one's wire.</param>
+internal sealed record ValueShape([property: JsonConverter(typeof(ScalarWireJson))] ScalarRef Wire, string? Format, string? Pattern) : TypeShape;
+
+/// <summary>A value object's wire as the catalog names it: what isn't a scalar is no catalog this command wrote.</summary>
+internal sealed class ScalarWireJson : JsonConverter<ScalarRef>
+{
+    public override ScalarRef Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        var text = reader.TokenType == JsonTokenType.String ? reader.GetString()! : throw new JsonException("A value object's wire is a string, like string or Guid.");
+        try
+        {
+            return TypeRef.Parse(text) is ScalarRef { Nullable: false } scalar
+                ? scalar
+                : throw new JsonException($"A value object's wire is one scalar, never null, and {text} isn't.");
+        }
+        catch (FormatException e)
+        {
+            throw new JsonException(e.Message, e);
+        }
+    }
+
+    public override void Write(Utf8JsonWriter writer, ScalarRef value, JsonSerializerOptions options) => writer.WriteStringValue(value.ToString());
+}
 
 /// <summary>A choice's <c>$type</c>, which <c>[JsonDerivedType]</c> makes a string or a number: <c>"1"</c> and <c>1</c> are two.</summary>
 [JsonConverter(typeof(DiscriminatorJson))]
@@ -337,7 +359,8 @@ internal static class CatalogFile
 
     /// <summary>
     /// Where a type names two of its parts as the wire reads one, which the contract language refuses, so no build writes it,
-    /// or null: a record's members or an enum's values whatever their case, a choice's cases by their discriminator.
+    /// or null: a record's members or an enum's values whatever their case, a choice's cases by their discriminator or by
+    /// the type each is.
     /// </summary>
     private static string? Twice(IReadOnlyList<CatalogCommand.OperationView> operations)
     {
@@ -353,7 +376,8 @@ internal static class CatalogFile
                 {
                     RecordShape record => Repeated(record.Members.Select(m => m.Name), StringComparer.OrdinalIgnoreCase),
                     EnumShape values => Repeated(values.Values, StringComparer.OrdinalIgnoreCase),
-                    ChoiceShape choice => Repeated(choice.Cases.Select(c => c.Discriminator), EqualityComparer<Discriminator>.Default),
+                    ChoiceShape choice => Repeated(choice.Cases.Select(c => c.Discriminator), EqualityComparer<Discriminator>.Default)
+                        ?? Repeated(choice.Cases.Select(c => c.Type.ToString()), StringComparer.Ordinal),
                     _ => null,
                 };
                 if (repeated is not null)

@@ -192,6 +192,10 @@ internal static class Descriptors
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} sends an idempotency key made of {1}, which isn't what the action was handed: anything but its parameters (a local, a call, a field, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: make the key in WithIdempotencyKey(...) of the action's own parameters (what the operation was asked: an order's id), their members, constants, and interpolation of those (WithIdempotencyKey($\"order-{{orderId}}\")), and have the caller pass in what the operation was asked");
 
+    public static readonly DiagnosticDescriptor KeyRewritten = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} sends an idempotency key made of its parameter {1}, which it {2}: a parameter the action writes (an assignment, ++, a deconstruction, passing it or a member of it by ref or out, a ref to it), or takes by ref, out or in, may no longer be what the operation was asked, another each run, and every send a new act at the vendor. Fix: take a key's parameters by value and never write them or their members in the action; put anything computed in a parameter's place in the caller, and keep the key made of the parameters as handed (WithIdempotencyKey($\"order-{{orderId}}\"))");
+
     public static readonly DiagnosticDescriptor MissingHandler = Rule(
         "LEVEE101", "Every operation has a handler",
         "Operation {0} ({1}) has no handler. Fix: add an internal sealed IOperationHandler<{1}, TResult> (ISubscriptionHandler for a subscription) in Application; dotnet levee generate operation scaffolds one");

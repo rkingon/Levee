@@ -14,7 +14,7 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private IHost Build(string bannedWords = "none", TimeSpan? slowSave = null, bool admissionReadsTheNote = false)
+    private IHost Build(string bannedWords = "none", TimeSpan? slowSave = null, bool admissionReadsTheNote = false, bool untracked = false)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = bannedWords;
@@ -33,7 +33,7 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         if (admissionReadsTheNote)
         {
-            builder.Services.AddScoped<IAdmission, ReadsTheNoteItEdits>();
+            builder.Services.AddScoped<IAdmission>(sp => new ReadsTheNoteItEdits(sp.GetRequiredService<SampleDbContext>(), untracked));
         }
         return builder.Build();
     }
@@ -49,10 +49,12 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
     private Task<long> Audited(string tenant) =>
         postgres.CountAsync("select count(*) from levee_audit where scope = $1 and operation = 'notes.create'", tenant);
 
-    [Fact]
-    public async Task A_versioned_edits_keyed_retry_answers_what_it_did_though_its_admission_reads_the_root_it_moved()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_versioned_edits_keyed_retry_answers_what_it_did_though_its_admission_reads_the_root_it_moved(bool untracked)
     {
-        using var host = Build(admissionReadsTheNote: true);
+        using var host = Build(admissionReadsTheNote: true, untracked: untracked);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var (tenant, ada) = NewTenant();
         var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "first"), ada, Ct)).Value;
@@ -67,10 +69,12 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
         Assert.Equal(LeveeErrors.Stale, stale.Error!.Code);
     }
 
-    [Fact]
-    public async Task A_fresh_versioned_request_on_a_root_its_admission_read_since_it_moved_is_stale_before_its_handler_acts()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_fresh_versioned_request_on_a_root_its_admission_read_since_it_moved_is_stale_before_its_handler_acts(bool untracked)
     {
-        using var host = Build(admissionReadsTheNote: true);
+        using var host = Build(admissionReadsTheNote: true, untracked: untracked);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var (tenant, ada) = NewTenant();
         var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "first"), ada, Ct)).Value;
@@ -313,8 +317,8 @@ internal sealed class SayNulHandler : IOperationHandler<SayNul, string>
         Task.FromResult<Result<string>>("a\u0000b");
 }
 
-/// <summary>Reads, tracked, the note an edit names, as an admission deciding by its state would.</summary>
-internal sealed class ReadsTheNoteItEdits(SampleDbContext db) : IAdmission
+/// <summary>Reads the note an edit names, tracked or not, as an admission deciding by its state would.</summary>
+internal sealed class ReadsTheNoteItEdits(SampleDbContext db, bool untracked) : IAdmission
 {
     public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
     {
@@ -326,7 +330,8 @@ internal sealed class ReadsTheNoteItEdits(SampleDbContext db) : IAdmission
         };
         if (id is { } named)
         {
-            _ = await db.Set<Sample.Domain.Note>().SingleOrDefaultAsync(n => n.Id == named, ct);
+            var notes = untracked ? db.Set<Sample.Domain.Note>().AsNoTracking() : db.Set<Sample.Domain.Note>();
+            _ = await notes.SingleOrDefaultAsync(n => n.Id == named, ct);
         }
         return null;
     }

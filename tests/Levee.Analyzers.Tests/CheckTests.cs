@@ -62,6 +62,34 @@ public sealed class CheckTests
     }
 
     [Fact]
+    public async Task What_a_wrapper_carries_is_followed_however_deep_it_nests()
+    {
+        var output = await Compile("Application", "internal sealed class Gate(Lazy<Lazy<IJobs>> jobs) : IAdmission { " + Admits + " }");
+
+        Assert.Contains("it holds jobs (Lazy<Lazy<IJobs>>)", Assert.Single(Checks(output)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_path_of_any_length_is_followed_to_what_acts()
+    {
+        var output = await Compile("Application", "internal sealed class Link0(Link1 next) { } internal sealed class Link1(Link2 next) { } internal sealed class Link2(Link3 next) { } internal sealed class Link3(Link4 next) { } internal sealed class Link4(Link5 next) { } internal sealed class Link5(Link6 next) { } internal sealed class Link6(Link7 next) { } internal sealed class Link7(Link8 next) { } internal sealed class Link8(Link9 next) { } internal sealed class Link9(Link10 next) { } internal sealed class Link10(Link11 next) { } internal sealed class Link11(Link12 next) { } internal sealed class Link12(Link13 next) { } internal sealed class Link13(Link14 next) { } internal sealed class Link14(Link15 next) { } internal sealed class Link15(Link16 next) { } internal sealed class Link16(Link17 next) { } internal sealed class Link17(Link18 next) { } internal sealed class Link18(Link19 next) { } internal sealed class Link19(Link20 next) { } internal sealed class Link20(IJobs jobs) { } internal sealed class Gate(Link0 first) : IAdmission { " + Admits + " }");
+
+        Assert.Contains("→ Link20 → IJobs)", Assert.Single(Checks(output)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_cycle_in_what_a_check_holds_ends_the_walk_and_what_acts_beyond_it_is_still_found()
+    {
+        var quiet = await Compile("Application", "internal sealed class Ring(Ring? next) { } internal sealed class Pair(Mate mate) { } internal sealed class Mate(Pair? pair) { } "
+            + "internal sealed class Gate(Ring ring, Pair pair) : IAdmission { " + Admits + " }");
+        var acting = await Compile("Application", "internal sealed class Pair(Mate mate) { } internal sealed class Mate(Pair? pair, IJobs jobs) { } "
+            + "internal sealed class Gate(Pair pair) : IAdmission { " + Admits + " }");
+
+        Assert.Empty(Checks(quiet));
+        Assert.Contains("it holds pair (Pair → Mate → IJobs)", Assert.Single(Checks(acting)), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_port_is_followed_to_its_adapters_where_the_build_sees_them_and_a_vendor_read_through_one_is_the_adapters()
     {
         var output = await Compile("Adapter", """

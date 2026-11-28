@@ -628,6 +628,29 @@ public sealed class ProviderTests : IDisposable
         Assert.Empty(_transport.Sent);
     }
 
+    /// <summary>An attempt is told around every handler of the provider's: one its authentication fails is an attempt too.</summary>
+    [Fact]
+    public async Task Each_attempt_its_authentication_fails_before_the_wire_is_told_as_one()
+    {
+        var spans = new ConcurrentQueue<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = s => s.Name == "Levee",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = spans.Enqueue,
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        var quote = await Vendor(o => o.Retries = 2, client: c => c.AddHttpMessageHandler(() => new KeyUnreadable())).LookupAsync("p", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error!.Code);
+        Assert.Empty(_transport.Sent);
+        var call = Assert.Single(spans, s => s.DisplayName == "vendor lookup");
+        Assert.Equal(3, call.GetTagItem("levee.provider.attempts"));
+        Assert.Equal([1, 2, 3], call.Events.Select(e => (int)e.Tags.Single(t => t.Key == "levee.provider.attempt").Value!));
+        Assert.Equal(3, _logs.Entries.Count(e => e.Message.Contains("lookup attempt", StringComparison.Ordinal) && e.Message.Contains("failed", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public async Task A_rate_limit_carries_its_wait_and_isnt_retried()
     {

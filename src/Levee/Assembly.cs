@@ -69,3 +69,25 @@ public sealed class LeveeServesAttribute(params Type[] operations) : Attribute
 {
     public IReadOnlyList<Type> Operations { get; } = operations;
 }
+
+/// <summary>
+/// Generated: one per type of the assembly whose members a reference assembly drops (those another assembly can't see)
+/// hold a <c>[Secret]</c>, for the generator compiling against it to count it as the dispatcher, which sees every member,
+/// does: whether a contract that reaches the type is <c>replayable</c>.
+/// </summary>
+/// <param name="type">The type, unbound if it's generic.</param>
+/// <param name="wired">Where the secret is when the type's members are written as the wire writes them; null when not there.</param>
+/// <param name="whole">Where it is when a converter writes the type whole, every member it holds counted; null when not there.</param>
+/// <param name="typeParameters">The type's own parameters those members are typed by, whose arguments may carry one too.</param>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+public sealed class LeveeHeldSecretAttribute(Type type, string? wired, string? whole, params int[] typeParameters) : Attribute
+{
+    public Type Type { get; } = type;
+
+    public string? Wired { get; } = wired;
+
+    public string? Whole { get; } = whole;
+
+    public IReadOnlyList<int> TypeParameters { get; } = typeParameters;
+}

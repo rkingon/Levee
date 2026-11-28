@@ -3,6 +3,12 @@ Levee.LeveeContractAttribute
 Levee.LeveeContractAttribute.Contract.get -> string!
 Levee.LeveeContractAttribute.LeveeContractAttribute(System.Type! operation, string! contract) -> void
 Levee.LeveeContractAttribute.Operation.get -> System.Type!
+Levee.LeveeHeldSecretAttribute
+Levee.LeveeHeldSecretAttribute.LeveeHeldSecretAttribute(System.Type! type, string? wired, string? whole, params int[]! typeParameters) -> void
+Levee.LeveeHeldSecretAttribute.Type.get -> System.Type!
+Levee.LeveeHeldSecretAttribute.TypeParameters.get -> System.Collections.Generic.IReadOnlyList<int>!
+Levee.LeveeHeldSecretAttribute.Whole.get -> string?
+Levee.LeveeHeldSecretAttribute.Wired.get -> string?
 Levee.LeveeServesAttribute
 Levee.LeveeServesAttribute.LeveeServesAttribute(params System.Type![]! operations) -> void
 Levee.LeveeServesAttribute.Operations.get -> System.Collections.Generic.IReadOnlyList<System.Type!>!

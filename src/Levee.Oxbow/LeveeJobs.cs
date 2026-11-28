@@ -67,13 +67,26 @@ public static partial class LeveeOxbowServiceCollectionExtensions
     }
 }
 
-internal sealed class LeveeTransactionAccessor(IAmbientTransaction ambient) : IOxbowTransactionAccessor
+/// <summary>
+/// The unit of work's transaction, for Oxbow's inserts, to its running handler alone: what's inserted through
+/// <c>IOxbowClient</c> joins the operation's transaction as an <see cref="IJobs"/> enqueue does, held to the same bound, so
+/// a check reaching the client by a path the build can't see (a hand-registered dependency) can't enqueue with its write.
+/// </summary>
+internal sealed class LeveeTransactionAccessor(IAmbientTransaction ambient, CurrentOperation current) : IOxbowTransactionAccessor
 {
-    public (NpgsqlConnection Connection, NpgsqlTransaction Transaction)? Current =>
-        ambient.Current is ({ } connection, { } transaction)
-            ? (connection as NpgsqlConnection ?? throw new InvalidOperationException("Oxbow needs the unit of work on Npgsql."),
-                transaction as NpgsqlTransaction ?? throw new InvalidOperationException("Oxbow needs the unit of work on Npgsql."))
-            : null;
+    public (NpgsqlConnection Connection, NpgsqlTransaction Transaction)? Current
+    {
+        get
+        {
+            if (ambient.Current is not ({ } connection, { } transaction))
+            {
+                return null;
+            }
+            _ = OxbowJobs.Running(current, "A job is inserted");
+            return (connection as NpgsqlConnection ?? throw new InvalidOperationException("Oxbow needs the unit of work on Npgsql."),
+                transaction as NpgsqlTransaction ?? throw new InvalidOperationException("Oxbow needs the unit of work on Npgsql."));
+        }
+    }
 }
 
 internal sealed record LeveeJobsOptions(bool SealSecrets);
@@ -122,7 +135,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         where TInput : notnull
     {
         ArgumentNullException.ThrowIfNull(input);
-        var context = Running("A process is started");
+        var context = Running(current, "A process is started");
         if (services.GetService(typeof(IServiceProviderIsService)) is IServiceProviderIsService known && !known.IsService(typeof(IProcess<TInput>)))
         {
             throw new InvalidOperationException($"No IProcess<{typeof(TInput).Name}> is registered: implement it in Application, where the generated registration finds it.");
@@ -174,7 +187,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
     /// The operation whose handler is running in this scope, in its transaction: only a handler acts. An access policy or an
     /// admission decides, and one of its tasks left running after it ended (or the handler's) acts for no call.
     /// </summary>
-    private OperationContext Running(string what) =>
+    internal static OperationContext Running(CurrentOperation current, string what) =>
         AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
             ? running
             : throw new InvalidOperationException(
@@ -191,7 +204,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
     public async Task<Result<Enqueued>> EnqueueAsync(IOperation operation, JobOptions? options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(operation);
-        var caller = Running("A job is enqueued").Principal;
+        var caller = Running(current, "A job is enqueued").Principal;
         var descriptor = dispatcher.Catalog.Find(operation.GetType())
             ?? throw new ArgumentException($"{operation.GetType().Name} isn't in the catalog.", nameof(operation));
         if (Queued.Refusal(descriptor.Name, descriptor.Idempotency, descriptor.Streams) is { } unqueued)

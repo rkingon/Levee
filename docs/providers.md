@@ -86,7 +86,8 @@ public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, string ord
 
 A keyed send is written one way, and the build holds it to that shape rather than following values (LEVEE023): the
 request is built in the send, `.WithIdempotencyKey(...)` on it, and the key is made only of the action's own parameters
-(what the operation was asked, passed in by the adapter), their members, constants, and interpolation or `+` of those.
+(what the operation was asked, passed in by the adapter), their members, constants, and interpolation or `+` of those,
+each parameter taken by value and never written in the action (nor a member of it), so it's what it was handed.
 A request kept in a local or handed in, a key put anywhere but on the request sent, a key that reads a local, a field or
 a call (`Guid.NewGuid()`, `orderId.ToUpperInvariant()`; interpolate instead: `$"{orderId}"`), and a key sent by an action
 that isn't keyed each fail it, so there's no way of writing a fresh key the rule doesn't see. What the caller passes
@@ -219,7 +220,8 @@ typed provider client; an `HttpClient` of its own is refused.
 holds what was put into it. Levee logs instead, under `Levee.Http`, the shape of each exchange and never a body:
 
 - each attempt, at Information: its provider, action, attempt, status and the length of what was read (or how it
-  failed) and time, its call's id and the operation it's made in;
+  failed) and time, its call's id and the operation it's made in. An attempt is told around every handler of the
+  provider's, so one its authentication fails before anything leaves is an attempt too;
 - a call that failed, with its code, never its message, which an action may make of what the vendor said (a refusal's
   text, a name in it): at Warning when the code is Levee's own (the vendor failing), at Information when it's the
   action's (a refusal the vendor documents);

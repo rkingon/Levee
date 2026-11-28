@@ -43,6 +43,24 @@ internal static class AmbientOperation
     /// </summary>
     public static Restore Check() => Hold(new Holder(State.Checking, context: null));
 
+    /// <summary>
+    /// Starts <paramref name="work"/> on the pool as no call's: what it sends is a call of its own, sent by no one (an outcome
+    /// recorder's write, after its operation committed or rolled back), never bounded as the check or handler that started it.
+    /// </summary>
+    public static Task Detached(Func<Task> work)
+    {
+        var outer = Running.Value;
+        Running.Value = null;
+        try
+        {
+            return Task.Run(work, CancellationToken.None);
+        }
+        finally
+        {
+            Running.Value = outer;
+        }
+    }
+
     private static Restore Hold(Holder holder)
     {
         var outer = Running.Value;

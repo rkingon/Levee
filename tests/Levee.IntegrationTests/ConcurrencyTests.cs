@@ -517,7 +517,8 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
             Levee.EntityFrameworkCore.Aggregates.Begin(db);
             try
             {
-                Levee.EntityFrameworkCore.Aggregates.Expect(db, new EditBin(new BinId(bin), expected));
+                Levee.EntityFrameworkCore.Aggregates.Name(db, new EditBin(new BinId(bin), expected));
+                Levee.EntityFrameworkCore.Aggregates.Expect(db);
                 await db.Set<Tray>().AsNoTracking().SingleAsync(t => t.Id == new TrayId(tray), Ct);
                 return await Record.ExceptionAsync(() => db.Set<Bin>().AsNoTracking().SingleAsync(b => b.Id == new BinId(bin), Ct));
             }

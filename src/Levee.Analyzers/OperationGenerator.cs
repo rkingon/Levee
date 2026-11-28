@@ -80,6 +80,10 @@ public sealed class OperationGenerator : IIncrementalGenerator
             var replayable = SecretIn(op.Result, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), "") is null;
             source.AppendLine($"[assembly: global::Levee.LeveeContract(typeof({op.Type.ToDisplayString(Global)}), {Literal(ContractShape.Of(op.Type, op.Result, replayable))})]");
         }
+        foreach (var held in own.Select(HeldUnseen).OfType<string>())
+        {
+            source.AppendLine(held);
+        }
         if (registers)
         {
             source.AppendLine($"[assembly: global::Levee.LeveeRegistration(typeof(global::Levee.Generated.{registration}))]");
@@ -813,11 +817,17 @@ public sealed class OperationGenerator : IIncrementalGenerator
             {
                 return (here, $"isn't a choice of shapes the wire reads: an abstract record with no members and no base, each subtype deriving from it and named by a discriminator. {Language}");
             }
-            // "1" and 1 are two discriminators on the wire; two subtypes under one leave a reader no way to tell them apart.
+            // A case is one subtype under one discriminator, each way: "1" and 1 are two discriminators on the wire, and two
+            // subtypes under one leave a reader no way to tell them apart; one subtype under two the wire refuses to configure.
             if (subtypes.GroupBy(d => (d.ConstructorArguments[1].Type?.SpecialType, d.ConstructorArguments[1].Value)).FirstOrDefault(g => g.Count() > 1) is { } shared)
             {
                 return (here, $"names {string.Join(" and ", shared.Select(d => ((ITypeSymbol)d.ConstructorArguments[0].Value!).Name))} by one discriminator, "
                     + $"{shared.First().ConstructorArguments[1].ToCSharpString()}, so a reader can't tell which it was sent. Fix: give each [JsonDerivedType] a discriminator of its own");
+            }
+            if (subtypes.GroupBy(d => (ISymbol)d.ConstructorArguments[0].Value!, SymbolEqualityComparer.Default).FirstOrDefault(g => g.Count() > 1) is { } twice)
+            {
+                return (here, $"names {twice.Key.Name} by {string.Join(" and ", twice.Select(d => d.ConstructorArguments[1].ToCSharpString()))}, and the wire can't "
+                    + "write one case under two names. Fix: name each subtype by one [JsonDerivedType]");
             }
             return subtypes.Select(d => (ITypeSymbol)d.ConstructorArguments[0].Value!).Select(t => Shapeless(t, seen, path, input, compilation, stored, own)).FirstOrDefault(p => p is not null);
         }
@@ -1087,6 +1097,10 @@ public sealed class OperationGenerator : IIncrementalGenerator
         IEnumerable<INamedTypeSymbol> declaring = named.TypeKind == TypeKind.Interface ? named.AllInterfaces.Prepend(named) : Bases(named).Prepend(named);
         foreach (var t in declaring.Where(t => !Bcl(t)))
         {
+            if (Unseen(t, seen, path, whole) is { } unseen)
+            {
+                return unseen;
+            }
             foreach (var member in t.GetMembers())
             {
                 if ((whole ? Held(member) : Wired(member)) is not { } memberType)
@@ -1110,6 +1124,109 @@ public sealed class OperationGenerator : IIncrementalGenerator
         }
         return null;
     }
+
+    /// <summary>
+    /// What a type compiled elsewhere holds where this compilation can't look (a reference assembly keeps only what another
+    /// assembly may touch), as its own generator published it (<c>LeveeHeldSecret</c>): where a secret is, and the type
+    /// arguments its unseen members carry, walked here.
+    /// </summary>
+    private static string? Unseen(INamedTypeSymbol type, HashSet<ITypeSymbol> seen, string path, bool whole)
+    {
+        if (!type.DeclaringSyntaxReferences.IsEmpty)
+        {
+            return null;
+        }
+        var definition = type.OriginalDefinition;
+        var held = type.ContainingAssembly?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Levee.LeveeHeldSecretAttribute"
+            && a.ConstructorArguments.Length == 4 && a.ConstructorArguments[0].Value is INamedTypeSymbol published
+            && SymbolEqualityComparer.Default.Equals(published.OriginalDefinition, definition));
+        if (held is null)
+        {
+            return null;
+        }
+        if (held.ConstructorArguments[whole ? 2 : 1].Value is string at)
+        {
+            return path.Length == 0 ? at : $"{path}.{at}";
+        }
+        foreach (var ordinal in held.ConstructorArguments[3].Values.Select(v => v.Value).OfType<int>().Where(o => o < type.TypeArguments.Length))
+        {
+            if (SecretIn(type.TypeArguments[ordinal], seen, path, whole) is { } carried)
+            {
+                return carried;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// A type of this assembly whose members another assembly can't see (neither public nor protected: a reference assembly
+    /// drops them) hold a secret, by the rule <see cref="SecretIn"/> counts members by, each way: as the wire writes the type,
+    /// and as a converter writes it whole. Published for <see cref="Unseen"/> in the generator compiling against it.
+    /// </summary>
+    private static string? HeldUnseen(INamedTypeSymbol type)
+    {
+        if (type.IsImplicitlyDeclared || !NamedAtAssembly(type))
+        {
+            return null;
+        }
+        var unseen = type.GetMembers().Where(m => m.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal)).ToList();
+        string? Found(Func<ISymbol, ITypeSymbol?> holds, bool whole)
+        {
+            foreach (var member in unseen)
+            {
+                if (holds(member) is not { } memberType)
+                {
+                    continue;
+                }
+                if (member.GetAttributes().Any(IsSecret))
+                {
+                    return member.Name;
+                }
+                if (SecretIn(memberType, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), member.Name, whole) is { } nested)
+                {
+                    return nested;
+                }
+            }
+            return null;
+        }
+        var wired = Found(Wired, whole: false);
+        var written = Found(Held, whole: true);
+        var carried = type.TypeParameters.Where(p => unseen.Any(m => (Held(m) ?? Wired(m)) is { } t && Mentions(t, p))).Select(p => p.Ordinal).ToList();
+        return wired is null && written is null && carried.Count == 0
+            ? null
+            : $"[assembly: global::Levee.LeveeHeldSecret(typeof({Unbound(type)}), {Optional(wired)}, {Optional(written)}{string.Concat(carried.Select(o => $", {o}"))})]";
+    }
+
+    private static string Optional(string? value) => value is null ? "null" : Literal(value);
+
+    /// <summary>Whether an assembly attribute can name the type: no private or protected type holds it.</summary>
+    private static bool NamedAtAssembly(INamedTypeSymbol type)
+    {
+        for (var t = type; t is not null; t = t.ContainingType)
+        {
+            if (t.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>The type as <c>typeof</c> names it with its type parameters left open (<c>Outer&lt;&gt;.Row</c>).</summary>
+    private static string Unbound(INamedTypeSymbol type)
+    {
+        var name = type.TypeParameters.Length == 0 ? type.Name : $"{type.Name}<{new string(',', type.TypeParameters.Length - 1)}>";
+        return type.ContainingType is { } holder ? $"{Unbound(holder)}.{name}"
+            : type.ContainingNamespace is { IsGlobalNamespace: false } ns ? $"global::{ns.ToDisplayString()}.{name}" : $"global::{name}";
+    }
+
+    private static bool Mentions(ITypeSymbol type, ITypeParameterSymbol parameter) => type switch
+    {
+        ITypeParameterSymbol p => SymbolEqualityComparer.Default.Equals(p, parameter),
+        IArrayTypeSymbol array => Mentions(array.ElementType, parameter),
+        INamedTypeSymbol named => named.TypeArguments.Any(a => Mentions(a, parameter)),
+        _ => false,
+    };
 
     private static bool Bcl(INamedTypeSymbol type) => type.ContainingNamespace is { IsGlobalNamespace: false } ns && !SecretHolding.Walks(ns.ToDisplayString());
 

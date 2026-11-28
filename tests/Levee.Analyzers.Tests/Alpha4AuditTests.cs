@@ -40,6 +40,8 @@ public sealed class Alpha4AuditTests
     [InlineData(TierValue, "Tier A", "is a value object written as the enum Plan")]
     // Round four: a choice whose cases a reader can't tell apart.
     [InlineData(TwoAsOne, "Shape A", "names Circle and Square by one discriminator, \"x\"")]
+    // Round five: a case under two names, which the wire can't write.
+    [InlineData(OneAsTwo, "Shape A", "names Circle by \"a\" and \"b\"")]
     public async Task What_the_catalog_cant_show_as_the_wire_writes_it_is_outside_the_language(string types, string members, string problem)
     {
         var output = await Compile(types, members);
@@ -54,6 +56,12 @@ public sealed class Alpha4AuditTests
         public abstract record Shape;
         public sealed record Circle(int R) : Shape;
         public sealed record Square(int Side) : Shape;
+        """;
+
+    private const string OneAsTwo = """
+        [System.Text.Json.Serialization.JsonDerivedType(typeof(Circle), "a")][System.Text.Json.Serialization.JsonDerivedType(typeof(Circle), "b")]
+        public abstract record Shape;
+        public sealed record Circle(int R) : Shape;
         """;
 
     private const string StringAndNumber = """
@@ -89,6 +97,62 @@ public sealed class Alpha4AuditTests
             """, "App.Application", [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration]);
 
         Assert.Contains(output.Errors, e => e.Id == "LEVEE115" && e.GetMessage(CultureInfo.InvariantCulture).Contains("names Free and Basic the one value", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Round five: a Kernel's value holds a secret in a member no other assembly can see. Contracts compiled against it can't
+    /// look there, so what the Kernel's own generator published is what tells it, and the catalog's <c>replayable</c> is what
+    /// the dispatcher, which sees every member, decides by.
+    /// </summary>
+    [Fact]
+    public async Task A_secret_another_assembly_cant_see_is_counted_where_its_type_is_compiled()
+    {
+        var kernel = await Probe.CompileAsync("Kernel", """
+            using Levee;
+            using System.Text.Json;
+            using System.Text.Json.Serialization;
+            namespace Shop;
+            [JsonConverter(typeof(TokenJson))][ValueObject(typeof(string))]
+            public sealed record Token(string Value)
+            {
+                [JsonInclude, Secret] private string Seal { get; init; } = "";
+            }
+            public sealed class TokenJson : JsonConverter<Token>
+            {
+                public override Token Read(ref Utf8JsonReader r, System.Type t, JsonSerializerOptions o) => new(r.GetString()!);
+                public override void Write(Utf8JsonWriter w, Token v, JsonSerializerOptions o) => w.WriteStringValue(v.Value);
+            }
+            """, "Shop.Kernel", [GeneratorTests.Levee]);
+        var reference = kernel.Reference();
+        var contracts = await Probe.CompileAsync("Contracts", """
+            using Levee;
+            namespace Shop;
+            public sealed record Issued(Token Token);
+            [Operation("tokens.issue", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+            public sealed record Issue(string Name) : IOperation<Issued>;
+            """, "Shop.Contracts", [GeneratorTests.Levee, reference]);
+        Assert.DoesNotContain(kernel.Errors.Concat(contracts.Errors), e => e.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+
+        Assert.Contains("LeveeHeldSecret(typeof(global::Shop.Token), \"Seal\", \"Seal\")", kernel.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
+        Assert.Contains("\\\"replayable\\\":false", contracts.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
+
+        // The dispatcher keeps a keyed write's answer only when this finds no secret in its result: the same answer.
+        var images = new System.Runtime.Loader.AssemblyLoadContext("held", isCollectible: true);
+        var kernelAssembly = images.LoadFromStream(Image(kernel));
+        images.Resolving += (_, name) => name.Name == "Shop.Kernel" ? kernelAssembly : null;
+        var issued = images.LoadFromStream(Image(contracts)).GetType("Shop.Issued", throwOnError: true)!;
+        var find = typeof(OperationCatalog).Assembly.GetType("Levee.LeveeJson", throwOnError: true)!
+            .GetMethod("FindSecret", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static, [typeof(System.Type), typeof(System.Text.Json.JsonSerializerOptions)])!;
+        Assert.NotNull(find.Invoke(null, [issued, null]));
+        images.Unload();
+    }
+
+    private static MemoryStream Image(Probe.Output output)
+    {
+        var image = new MemoryStream();
+        Assert.True(output.Compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        image.Position = 0;
+        return image;
     }
 
     private static Task<Probe.Output> Compile(string types, string members) =>

@@ -32,6 +32,9 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
         services.AddSingleton<IAccessPolicy, TenantAccess>();
         services.AddScoped<CleanupThatThrows>();
         services.AddScoped<IAdmission, EnqueuesAsItAdmits>();
+        // By hand, as a factory: a path to Oxbow's client LEVEE117 can't follow from the check.
+        services.AddScoped(sp => new Ledger(sp.GetRequiredService<IOxbowClient>()));
+        services.AddScoped<IAdmission, InsertsThroughWhatItHolds>();
         if (principalsThatThrowOnCleanup)
         {
             services.AddScoped<IJobPrincipals, PrincipalsThatThrowOnCleanup>();
@@ -159,6 +162,22 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
 
         var checkedWrite = await host.Services.GetRequiredService<Dispatcher>()
             .SendAsync(new EnqueuedByItsAdmission(id, tenant), new Member($"ada@{tenant}", tenant), Ct);
+        await host.StopAsync(Ct);
+
+        Assert.Equal(ErrorKind.Internal, checkedWrite.Error!.Kind);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where args::text like '%' || $1 || '%'", id.ToString()));
+    }
+
+    [Fact]
+    public async Task An_admission_reaching_oxbows_client_by_a_path_the_build_cant_see_inserts_nothing()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var tenant = $"t{Guid.NewGuid():N}";
+        var id = Guid.CreateVersion7();
+
+        var checkedWrite = await host.Services.GetRequiredService<Dispatcher>()
+            .SendAsync(new InsertedByItsAdmission(id, tenant), new Member($"ada@{tenant}", tenant), Ct);
         await host.StopAsync(Ct);
 
         Assert.Equal(ErrorKind.Internal, checkedWrite.Error!.Kind);
@@ -341,6 +360,40 @@ internal sealed class EnqueuesAsItAdmits(IJobs jobs) : IAdmission
         if (operation is EnqueuedByItsAdmission { Id: var id, Tenant: var tenant })
         {
             await jobs.EnqueueAsync(new WriteThenWait(id, tenant), null, ct);
+        }
+        return null;
+    }
+}
+
+/// <summary>A write whose admission inserts a job straight through Oxbow's client, held by what it holds.</summary>
+[Operation("probe.inserted_by_its_admission", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record InsertedByItsAdmission(Guid Id, string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class InsertedByItsAdmissionHandler : IOperationHandler<InsertedByItsAdmission, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(InsertedByItsAdmission operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+/// <summary>Holds Oxbow's client, registered by a factory the build can't follow.</summary>
+internal sealed class Ledger(IOxbowClient oxbow)
+{
+    public Task InsertAsync(Guid id, string tenant, CancellationToken ct) =>
+        oxbow.InsertAsync(new OperationJob("probe.write_then_wait", System.Text.Json.JsonSerializer.SerializeToElement(new WriteThenWait(id, tenant), LeveeJson.Options),
+            $"ada@{tenant}", false, tenant), cancellationToken: ct);
+}
+
+/// <summary>Inserts a job as it admits an <see cref="InsertedByItsAdmission"/>, through what it holds.</summary>
+internal sealed class InsertsThroughWhatItHolds(Ledger ledger) : IAdmission
+{
+    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
+    {
+        if (operation is InsertedByItsAdmission { Id: var id, Tenant: var tenant })
+        {
+            await ledger.InsertAsync(id, tenant, ct);
         }
         return null;
     }

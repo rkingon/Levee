@@ -221,8 +221,17 @@ internal interface IUnitOfWork : IAsyncDisposable
 {
     WorkScope Scope { get; }
 
-    /// <summary>Holds the root <paramref name="operation"/> names to the version its caller saw, as it's loaded and as it's written.</summary>
-    void Expect(IVersionedOperation operation);
+    /// <summary>
+    /// Names the root <paramref name="operation"/> is held to, before anything of its call reads, so every read of it is seen
+    /// as it's read, tracked or not; nothing is refused until <see cref="Expect"/>.
+    /// </summary>
+    void Name(IVersionedOperation operation);
+
+    /// <summary>
+    /// Holds the named root to its caller's version from here, as it's loaded and as it's written: read at another since it
+    /// was named, or loaded at one now, fails the unit as stale.
+    /// </summary>
+    void Expect();
 
     /// <summary>Records the entry in this transaction: it commits or rolls back with the operation.</summary>
     Task AuditAsync(AuditEntry entry, CancellationToken ct);

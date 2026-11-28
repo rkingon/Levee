@@ -5,7 +5,9 @@ namespace Levee;
 /// compiled into the generator (a contract's <c>replayable</c>, LEVEE116) and the dispatcher (whether a key keeps an answer),
 /// so what the catalog promises a keyed retry and what's kept can't drift apart. The wire's own redaction can't see what such
 /// a converter writes, so every member the value holds where anything may read it counts. Each side walks the type and each of
-/// its bases (<see cref="Walks"/>), every member declared there, private ones included, and hands this the same facts.
+/// its bases (<see cref="Walks"/>), every member declared there, private ones included, and hands this the same facts. The
+/// dispatcher sees every member of a type from any assembly; the generator sees another assembly's only as its reference
+/// shows them, so what that assembly hides is published by its own generator (<c>LeveeHeldSecret</c>) and read as one more fact.
 /// </summary>
 internal static class SecretHolding
 {

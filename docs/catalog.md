@@ -30,7 +30,8 @@ nothing in reach composes (a Contracts project's own build), the catalog is the 
 
 One entry per operation the Host serves, internal ones included (a job runs them by name): its name, access, effects,
 idempotency, scope, summary, its input, its result, whether a write retried under its key is answered what was kept
-(`replayable`: not when its result may carry a `[Secret]`, which is never kept), the codes it declares, the refusals every
+(`replayable`: not when its result may carry a `[Secret]`, which is never kept, counted in a type from another assembly too,
+even in a member that assembly hides, by what its own generator published), the codes it declares, the refusals every
 operation may answer with, and every type they reach, by name. It's read from the build: the generator writes each
 operation's contract into its assembly from the source (`LeveeContractAttribute`), where a reference's nullability still
 is, and the CLI reads it back without running the app. It's written one way, ordered and indented, its line breaks the
@@ -45,7 +46,8 @@ A type is named as the wire sees it:
   closed, `Acme.Outer<int>.Row`; `global::Name` in the global namespace),
   described once in the entry's `types`: a record's members (each with its wire name, its type, and its `default`, the
   JSON the wire reads it as when it's left out; a member with no `default` is required), an enum's values, a choice's
-  cases by their `$type`, or a value object's scalar, format and pattern;
+  cases by their `$type` (each case once, each subtype once), or a value object's scalar (only ever one of the scalars
+  above, never null), format and pattern;
 - `?` where the wire takes null. A member and the result are held to their annotation; a list's items and a map's
   values of a reference type are always `?`, since the wire doesn't hold those (see [decisions](decisions.md#open)); a
   generic record's member typed by its type parameter is `?` unless the parameter is constrained `class` or `notnull`
@@ -81,7 +83,9 @@ result by who writes them on one side of the deploy and reads them on the other:
 A change is breaking when any reader can't read what its writer wrote. Every reader, strict or tolerant, holds a member
 without a default as required, holds a member to its nullability (`RespectRequiredConstructorParameters`,
 `RespectNullableAnnotations`), refuses a value it can't name (an enum's, a choice's case), and reads names whatever their
-case. A default is read only when a writer leaves its member out, which a caller may and a serializer never does. Who reads
+case. A default is read only when a writer is without its member: a caller may leave it out, and an answer the platform
+kept may be from before the member was added, since a key's answer or a step's outlives a release, so a kept answer is
+judged as written by any release before, not just the published one. An answer written now has every member. Who reads
 across the deploy follows from the operation, by the rules the platform runs by (`Queued` for what's enqueued,
 `Declared` for what's kept): an internal one has no caller or client outside the build, only its jobs and what it kept;
 one a job can't run (`Idempotency.None`) has no job, and no step records it, since a process sends only what may run
@@ -113,6 +117,7 @@ there's no flag that passes one otherwise.
 | A refusal added | no | |
 | Its result may carry a `[Secret]` now (`replayable` lost) | yes | What it answered is no longer kept, so the answer the published platform kept can't be read again: a write retried under its key is refused `idempotency.replayed`, where it was answered. |
 | Its result carries no `[Secret]` now | no | A retry under its key is answered what was kept. |
+| A write that's a read now (and answers once still) | yes | A read's key is ignored, so what was kept under a key is never read again: a retry under its key runs it again rather than answering what it did. |
 | Its summary changed | no | |
 
 ### Members, values and cases
@@ -127,8 +132,8 @@ carry is judged from each, so a new value in an enum both carry is breaking, fro
 | A member removed, that had no default | breaking | breaking | A caller and a job carry it, refused once it's unknown; a client requires it, and it isn't answered. |
 | A member removed, that had a default | breaking | no | A caller and a job carry it; a client fills in its default, and an answer kept with it skips it. |
 | A member gains a default | no | no | No writer left it out while it had none. |
-| A member loses its default | breaking | no | A caller that left it out, as it could, is refused; an answer writes every member. |
-| Its default changed | breaking | no | A caller that leaves it out is read as something else; an answer writes every member. |
+| A member loses its default | breaking | breaking | A caller that left it out, as it could, is refused; so is an answer kept from before the member was added. |
+| Its default changed | breaking | breaking | A caller that leaves it out is read as something else; so is an answer kept from before the member was added. |
 | Takes null now | no | breaking | A client refuses the null it may be answered. |
 | No longer takes null | breaking | breaking | A caller or a job may hold null there, and so may an answer kept before. |
 | Its type changed | breaking | breaking | A writer writes the old one. The diff holds a member to its type, so a widening (`int` to `long`) counts too. |

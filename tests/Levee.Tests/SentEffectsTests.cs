@@ -298,6 +298,20 @@ public sealed class SentEffectsTests
     }
 
     [Fact]
+    public async Task An_outcome_recorder_keeps_what_it_keeps_by_a_write_of_its_own_whatever_ran_before_it()
+    {
+        var id = Guid.CreateVersion7();
+        var dispatcher = DispatcherTests.Services(new Store(), new Outcomes(), more: s => s.AddScoped<IOperationOutcome, KeepsByAWrite>())
+            .GetRequiredService<Dispatcher>();
+
+        var read = await dispatcher.SendAsync(new ChildReads(id), Ada, Ct);
+
+        Assert.True(read.IsSuccess);
+        Assert.Equal("ok", KeepsByAWrite.Kept[id]);
+        Assert.Equal("writes", ChildrenRan.Of[id]);
+    }
+
+    [Fact]
     public async Task What_a_check_left_running_acts_for_no_call_once_the_check_returned_though_its_call_goes_on()
     {
         var id = Guid.CreateVersion7();
@@ -454,5 +468,22 @@ public sealed class SentEffectsTests
             _spans.Dispose();
             _metrics.Dispose();
         }
+    }
+}
+
+/// <summary>Keeps that a read ended by dispatching a write of its own, as <see cref="IOperationOutcome"/> says a recorder does.</summary>
+internal sealed class KeepsByAWrite(Dispatcher dispatcher) : IOperationOutcome
+{
+    public static readonly ConcurrentDictionary<Guid, string> Kept = new();
+
+    public async Task RecordAsync(OperationOutcome outcome, CancellationToken ct)
+    {
+        if (outcome.Operation.Name != "probe.child_reads")
+        {
+            return;
+        }
+        var id = System.Text.Json.JsonDocument.Parse(outcome.Input).RootElement.GetProperty("id").GetGuid();
+        var kept = await dispatcher.SendAsync(new ChildWrites(id), outcome.Principal, ct);
+        Kept[id] = kept.IsSuccess ? "ok" : kept.Error.Code;
     }
 }

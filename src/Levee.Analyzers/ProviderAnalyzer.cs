@@ -17,7 +17,8 @@ namespace Levee.Analyzers;
 /// Held by the type, not by how a value of it was come by: whatever makes, hands over, keeps or calls a sender is the same
 /// sender, so a way in nobody listed (a client the container hands back, an older client injected) is held all the same.
 /// A keyed request and its key are held by how they're written, not followed: the request built in the send, its key made
-/// of the action's parameters. What a caller passes those parameters is the caller's: what the operation was asked.
+/// of the action's parameters, taken by value and never written in the action, so each is what it was handed. What a caller
+/// passes those parameters is the caller's: what the operation was asked.
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ProviderAnalyzer : DiagnosticAnalyzer
@@ -34,7 +35,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.RawHttp, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.KeyMissing,
-            Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyFresh);
+            Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyFresh, Descriptors.KeyRewritten);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -185,10 +186,99 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyDiscarded, invocation.Syntax.GetLocation(), named));
         }
-        if (invocation.Arguments.FirstOrDefault()?.Value is { } key && Unhanded(key, caller) is { } part)
+        if (invocation.Arguments.FirstOrDefault()?.Value is not { } key)
+        {
+            return;
+        }
+        if (Unhanded(key, caller) is { } part)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyFresh, part.Syntax.GetLocation(), named, part.Syntax.ToString()));
         }
+        var body = Body(invocation);
+        foreach (var parameter in key.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
+            .Where(p => SymbolEqualityComparer.Default.Equals(p.Parameter.ContainingSymbol, caller))
+            .GroupBy(p => p.Parameter, SymbolEqualityComparer.Default).Select(g => g.First()))
+        {
+            var how = parameter.Parameter.RefKind != RefKind.None ? $"takes by {parameter.Parameter.RefKind.ToString().ToLowerInvariant()}"
+                : Writes(body, parameter.Parameter, caller) ? "writes" : null;
+            if (how is not null)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyRewritten, parameter.Syntax.GetLocation(), named, parameter.Parameter.Name, how));
+            }
+        }
+    }
+
+    /// <summary>The whole body a key is written in: its member's, lambdas and local functions in it included.</summary>
+    private static IOperation Body(IOperation operation)
+    {
+        while (operation.Parent is { } parent)
+        {
+            operation = parent;
+        }
+        return operation;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="body"/> writes <paramref name="parameter"/> or a member of it anywhere, as written: an
+    /// assignment of any kind, <c>++</c> or <c>--</c>, a deconstruction, an argument passed by <c>ref</c> or <c>out</c>, or a
+    /// <c>ref</c> taken to it (a ref local, a ref return), through which anything could. Where in the body doesn't matter:
+    /// a key made of a parameter is the value it was handed only if nothing in the action can change it.
+    /// </summary>
+    private static bool Writes(IOperation body, IParameterSymbol parameter, ISymbol? member)
+    {
+        foreach (var operation in body.DescendantsAndSelf())
+        {
+            var written = operation switch
+            {
+                ISimpleAssignmentOperation assignment => Of(assignment.Target, parameter) || (assignment.IsRef && Of(assignment.Value, parameter)),
+                ICompoundAssignmentOperation compound => Of(compound.Target, parameter),
+                ICoalesceAssignmentOperation coalesce => Of(coalesce.Target, parameter),
+                IIncrementOrDecrementOperation step => Of(step.Target, parameter),
+                IDeconstructionAssignmentOperation deconstruction => Targets(deconstruction.Target).Any(t => Of(t, parameter)),
+                IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } argument => Of(argument.Value, parameter),
+                IVariableDeclaratorOperation { Symbol.RefKind: not RefKind.None, Initializer.Value: { } value } => Of(value, parameter),
+                IReturnOperation { ReturnedValue: { } value } returned => ReturnsByRef(returned, member) && Of(value, parameter),
+                _ => false,
+            };
+            if (written)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static IEnumerable<IOperation> Targets(IOperation target) => target switch
+    {
+        ITupleOperation tuple => tuple.Elements.SelectMany(Targets),
+        IDeclarationExpressionOperation declaration => Targets(declaration.Expression),
+        _ => [target],
+    };
+
+    /// <summary>Whether <paramref name="target"/> is <paramref name="parameter"/> or a member or element of it.</summary>
+    private static bool Of(IOperation target, IParameterSymbol parameter) => target switch
+    {
+        IParameterReferenceOperation reference => SymbolEqualityComparer.Default.Equals(reference.Parameter, parameter),
+        IConversionOperation conversion => Of(conversion.Operand, parameter),
+        IMemberReferenceOperation { Instance: { } instance } => Of(instance, parameter),
+        IArrayElementReferenceOperation element => Of(element.ArrayReference, parameter),
+        _ => false,
+    };
+
+    /// <summary>Whether a return hands back a ref: its lambda's, its local function's, or else its member's.</summary>
+    private static bool ReturnsByRef(IReturnOperation returned, ISymbol? member)
+    {
+        for (var at = returned.Parent; at is not null; at = at.Parent)
+        {
+            switch (at)
+            {
+                case IAnonymousFunctionOperation lambda:
+                    return lambda.Symbol.RefKind != RefKind.None;
+                case ILocalFunctionOperation local:
+                    return local.Symbol.RefKind != RefKind.None;
+            }
+        }
+        return member is IMethodSymbol { RefKind: not RefKind.None };
     }
 
     /// <summary>A keyed action's send of a request not written in it with its key: one kept, handed in or made elsewhere could be any.</summary>

@@ -674,7 +674,9 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     public WorkScope Scope => scope;
 
-    public void Expect(IVersionedOperation operation) => Aggregates.Expect(db, operation);
+    public void Name(IVersionedOperation operation) => Aggregates.Name(db, operation);
+
+    public void Expect() => Aggregates.Expect(db);
 
     private string Schema => db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
 

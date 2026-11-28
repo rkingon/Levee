@@ -59,6 +59,10 @@ integration event is the same shape: the event is the job.
   ([providers.md](providers.md)); an effect of another kind (an email over SMTP) is the operation's to hold.
 - **Traced:** its span links to the operation that enqueued it, whose trace it carries beside its input
   ([telemetry.md](telemetry.md#jobs-and-processes)).
+- **Read strictly by whichever worker runs it.** A job's input is read as an input is, so a member a worker doesn't know
+  is refused and the job cancelled. During a rolling deploy, an older worker can take a job a newer producer wrote: upgrade
+  every process that works a queue before any producer starts writing a new member into an operation's input, even one
+  with a default. The trace an alpha.4 producer adds sits beside the input, so an alpha.3 worker skips it.
 
 ## Long-running work
 
@@ -181,4 +185,6 @@ process that works no queue only enqueues, and may enqueue kinds other processes
 they wait until a process that works their queue picks them up. An app with one process works `default` (where a job
 without `JobOptions.Queue` goes) and every queue it names, or its jobs sit in `oxbow_job` and never run.
 
-The app's own Oxbow job kinds, through the scoped `IOxbowClient`, commit or roll back with the operation too.
+The app's own Oxbow job kinds, through the scoped `IOxbowClient`, commit or roll back with the operation too, inserted
+from its handler alone, as `IJobs` enqueues: an insert while an access policy or an admission runs is refused, however the
+check came by the client, since a check decides and doesn't act.

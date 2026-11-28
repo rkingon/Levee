@@ -84,7 +84,9 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
 /// <summary>
 /// The provider's outermost handler: the call's total timeout, its retries, each attempt's timeout, and each attempt a
 /// message of its own, copied from the one its client prepared (its headers, a keyed action's key among them, and the
-/// snapshot's body), so what one attempt's handlers add (an authentication header) doesn't carry into the next.
+/// snapshot's body), so what one attempt's handlers add (an authentication header) doesn't carry into the next. Each
+/// attempt is told from here, around every handler of the provider's, so one that fails before the wire (its
+/// authentication) is an attempt too.
 /// </summary>
 internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pipeline) : DelegatingHandler
 {
@@ -97,12 +99,17 @@ internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pi
             return await pipeline.ExecuteAsync(async attempt =>
             {
                 var message = Attempt(request, call);
+                var number = call.Begin();
+                var since = call.Timestamp();
                 try
                 {
-                    return await base.SendAsync(message, attempt.CancellationToken);
+                    var response = await base.SendAsync(message, attempt.CancellationToken);
+                    call.Answered(number, response.StatusCode, response.Content.Headers.ContentLength, since);
+                    return response;
                 }
-                catch
+                catch (Exception e)
                 {
+                    call.Failed(number, e, since);
                     message.Dispose();
                     throw;
                 }
@@ -155,8 +162,6 @@ internal sealed class ProviderWire : DelegatingHandler
                 $"{call.Provider.Name} {call.Action.Name}'s idempotency key, in {call.Request.Key!.Value.Key}, was changed by a handler of the provider's before it was sent: "
                 + "the vendor would take each attempt as a new act. A provider's handlers authenticate its requests and never touch its key.");
         }
-        var attempt = call.Begin();
-        var since = call.Timestamp();
         HttpResponseMessage? response = null;
         try
         {
@@ -167,13 +172,11 @@ internal sealed class ProviderWire : DelegatingHandler
             {
                 await response.Content.LoadIntoBufferAsync(cancellationToken);
             }
-            call.Answered(attempt, response.StatusCode, response.Content.Headers.ContentLength, since);
             return response;
         }
-        catch (Exception e)
+        catch
         {
             response?.Dispose();
-            call.Failed(attempt, e, since);
             throw;
         }
     }

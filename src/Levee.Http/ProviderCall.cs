@@ -55,7 +55,7 @@ internal sealed partial class ProviderCall
             ? call
             : throw new InvalidOperationException("A provider's HttpClient sends only through its typed client's ProviderClient<T>: take the typed client instead.");
 
-    /// <summary>An attempt leaving for the wire, by its number.</summary>
+    /// <summary>An attempt starting through the provider's handlers, by its number.</summary>
     public int Begin() => Interlocked.Increment(ref _attempts);
 
     public long Timestamp() => _time.GetTimestamp();

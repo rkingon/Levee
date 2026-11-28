@@ -73,6 +73,7 @@ public sealed class ContractLanguageParityTests
     [InlineData("public enum Plan { [System.Text.Json.Serialization.JsonStringEnumMemberName(\"pro-plan\")] Pro, Free }", "Plan A", true, false)]
     [InlineData(TierValue, "Tier A, Tier? B", true, false)]
     [InlineData("[System.Text.Json.Serialization.JsonDerivedType(typeof(Card), \"x\")][System.Text.Json.Serialization.JsonDerivedType(typeof(Cash), \"x\")] public abstract record Pay; public sealed record Card(string Last4) : Pay; public sealed record Cash(int Amount) : Pay;", "Pay A", true, false)]
+    [InlineData("[System.Text.Json.Serialization.JsonDerivedType(typeof(Card), \"a\")][System.Text.Json.Serialization.JsonDerivedType(typeof(Card), \"b\")] public abstract record Pay; public sealed record Card(string Last4) : Pay;", "Pay A", true, false)]
     [InlineData("[System.Text.Json.Serialization.JsonDerivedType(typeof(Card), \"1\")][System.Text.Json.Serialization.JsonDerivedType(typeof(Cash), 1)] public abstract record Pay; public sealed record Card(string Last4) : Pay; public sealed record Cash(int Amount) : Pay;", "Pay A", false, false)]
     [InlineData("public sealed record Line([property: System.Text.Json.Serialization.JsonIgnore] int Sku);", "Line A", true, false)]
     [InlineData("[System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip)] public sealed record Line(int Sku);", "Line A", true, false)]

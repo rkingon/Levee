@@ -152,6 +152,44 @@ public sealed class GeneratedDiffTests
         Assert.False(gained.Breaking);
     }
 
+    /// <summary>
+    /// Three releases: a member added with a default, then its default taken away. Each step looks safe against the one
+    /// before, but an answer kept under a key by the first is read by the third, without the member: a kept answer may be
+    /// from any release before.
+    /// </summary>
+    [Fact]
+    public void A_result_member_that_loses_its_default_strands_an_answer_kept_before_it_was_added()
+    {
+        var first = Issue("string Key");
+        var second = Issue("string Key, int Count = 0");
+        var third = Issue("string Key, int Count");
+
+        Assert.DoesNotContain(Changes(first, second), c => c.Breaking);
+        var lost = Assert.Single(Changes(second, third));
+        Assert.True(lost.Breaking);
+        Assert.Contains("an answer kept under its key before (a retry's replay) may be without it, written before it was added", lost.Message, StringComparison.Ordinal);
+    }
+
+    private static string Issued(string effects, string idempotency) => $$"""
+        using Levee;
+        namespace App;
+        public sealed record Issued(string Key);
+        [Operation("keys.issue", "member", Platform = true, Effects = {{effects}}, Idempotency = Idempotency.{{idempotency}})]
+        public sealed record Issue(string Name) : IOperation<Issued>;
+        """;
+
+    [Fact]
+    public void A_write_become_a_read_keeps_nothing_under_a_key_so_a_keyed_retry_is_answered_otherwise()
+    {
+        var changes = Changes(Issued("Effects.Write", "Idempotent"), Issued("Effects.Read", "Safe"));
+
+        var lost = Assert.Single(changes, c => c.Breaking);
+        Assert.Contains("it's a read now, whose key is ignored", lost.Message, StringComparison.Ordinal);
+        // The other way, a key keeping its answer now is what its new effects already say.
+        Assert.StartsWith("declares write (idempotent), was read (safe)", Assert.Single(Changes(Issued("Effects.Read", "Safe"), Issued("Effects.Write", "Idempotent"))).Message,
+            StringComparison.Ordinal);
+    }
+
     private static string Purge(string idempotency, string members) => $$"""
         using Levee;
         namespace App;

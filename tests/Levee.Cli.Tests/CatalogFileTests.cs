@@ -137,4 +137,40 @@ public sealed class CatalogFileTests
 
         Assert.Contains("health.ping: its type App.Shape names x twice", refused.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void A_choice_naming_one_case_by_two_discriminators_is_no_catalog()
+    {
+        var choice = Ping("App.Shape") with
+        {
+            Types = new Dictionary<string, TypeShape>(StringComparer.Ordinal)
+            {
+                ["App.Ping"] = new RecordShape([]),
+                ["App.Shape"] = new ChoiceShape([new(new("a", null), TypeRef.Parse("App.Circle")), new(new("b", null), TypeRef.Parse("App.Circle"))]),
+                ["App.Circle"] = new RecordShape([]),
+            },
+        };
+
+        var refused = Assert.Throws<CliException>(() => CatalogDiff.Of(CatalogFile.Serialize([choice]), "catalog.json", [choice]));
+
+        Assert.Contains("health.ping: its type App.Shape names App.Circle twice", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A value object is a scalar on the wire, so a wire that's anything else, itself included, is no catalog, and never walked.</summary>
+    [Theory]
+    [InlineData("App.Pong")]
+    [InlineData("string?")]
+    [InlineData("list<int>")]
+    public void A_value_whose_wire_isnt_one_scalar_is_no_catalog(string wire)
+    {
+        var value = Ping() with
+        {
+            Types = new Dictionary<string, TypeShape>(StringComparer.Ordinal) { ["App.Ping"] = new RecordShape([]), ["App.Pong"] = new ValueShape(new("string", false), null, null) },
+        };
+        var text = CatalogFile.Serialize([value]).Replace("\"wire\": \"string\"", $"\"wire\": \"{wire}\"", StringComparison.Ordinal);
+
+        var refused = Assert.Throws<CliException>(() => CatalogDiff.Of(text, "catalog.json", [value]));
+
+        Assert.Contains("A value object's wire is one scalar", refused.Message, StringComparison.Ordinal);
+    }
 }

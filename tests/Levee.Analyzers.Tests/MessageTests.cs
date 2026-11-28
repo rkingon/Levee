@@ -106,6 +106,15 @@ public sealed class MessageTests
         Assert.Contains("vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey($\"order-{{orderId}}\"), ct)", missing, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_vendor_key_made_of_a_parameter_the_action_writes_is_told_to_leave_it_as_handed()
+    {
+        var fix = Fix("LEVEE023", "which it {2}");
+
+        Assert.StartsWith("Fix: take a key's parameters by value and never write them or their members in the action", fix, StringComparison.Ordinal);
+        Assert.Contains("WithIdempotencyKey($\"order-{{orderId}}\")", fix, StringComparison.Ordinal);
+    }
+
     private static string Fix(string id, string? saying = null)
     {
         var message = Rules.Where(r => r.Id == id).Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture))

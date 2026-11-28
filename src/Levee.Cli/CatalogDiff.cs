@@ -93,16 +93,10 @@ internal static class CatalogDiff
         {
             Change(false, "its summary changed.");
         }
-        // A key's retry is answered what was kept only while the result can carry no secret: kept no longer, it can't be read again.
-        if (was.Replayable != now.Replayable)
+        // A subscription keeps nothing under a key, and one that became one or stopped being one is broken already, above.
+        if (was.Streams == now.Streams)
         {
-            var kept = now.Replayable ? null : Exchange.OfResult(was).FirstOrDefault(e => e.Replay);
-            Change(kept is not null, now.Replayable
-                ? "its result carries no [Secret] now: a write retried under its key is answered what was kept."
-                : $"its result may carry a [Secret] now, so what it answers isn't kept, and a write retried under its key is refused idempotency.replayed"
-                    + (kept is null ? "."
-                        : $": {kept.Who} is never read again, so a caller retrying to learn its answer is refused. Fix: keep the secret out of this "
-                            + "result, answered once by an operation of its own that issues it."));
+            Kept(was, now, Change);
         }
         foreach (var code in was.Errors.Except(now.Errors, StringComparer.Ordinal))
         {
@@ -115,6 +109,36 @@ internal static class CatalogDiff
         }
         new Shapes(was, now, Exchange.OfInput(was), changes).Compare(new NamedRef(was.Type, false), new NamedRef(now.Type, false), "input");
         new Shapes(was, now, Exchange.OfResult(was), changes).Compare(was.Result, now.Result, "result");
+    }
+
+    /// <summary>
+    /// A key's retry is answered what was kept only while a key keeps the answer (<see cref="Levee.Declared.KeptByKey"/>): a
+    /// write's whose result can carry no secret. Kept no longer, for either, what was kept is never read again, and a caller
+    /// retrying under its key to learn its answer is answered otherwise.
+    /// </summary>
+    private static void Kept(View was, View now, Action<bool, string> change)
+    {
+        var before = Levee.Declared.KeptByKey(was.Effects, was.Streams, was.Replayable);
+        var after = Levee.Declared.KeptByKey(now.Effects, now.Streams, now.Replayable);
+        var secret = was.Replayable == now.Replayable ? null : now.Replayable ? "its result carries no [Secret] now" : "its result may carry a [Secret] now";
+        // Kept as it was, or kept now: what changed strands no one (a read become a write is told by its effects, above).
+        if (!before || after)
+        {
+            if (secret is not null)
+            {
+                change(false, after ? $"{secret}: a write retried under its key is answered what was kept." : $"{secret}; a key keeps nothing of a read's either way.");
+            }
+            return;
+        }
+        var lostToSecret = !now.Replayable && was.Replayable;
+        var kept = Exchange.OfResult(was).First(e => e.Replay);
+        change(true, (lostToSecret
+                ? "its result may carry a [Secret] now, so what it answers isn't kept, and a write retried under its key is refused idempotency.replayed"
+                : "it's a read now, whose key is ignored, so a retry under its key runs it again rather than answering what it did")
+            + $": {kept.Who} is never read again, so a caller retrying to learn its answer is answered otherwise. Fix: "
+            + (lostToSecret
+                ? "keep the secret out of this result, answered once by an operation of its own that issues it."
+                : "keep it a write, its answer kept under its key; what only reads is an operation of its own."));
     }
 
     private static string Declared(View operation) =>
@@ -159,9 +183,12 @@ internal static class CatalogDiff
     /// <param name="Who">Who's stranded when it doesn't.</param>
     /// <param name="WrittenBefore">The writer is built on the published catalog and the reader on the build's; else the reverse.</param>
     /// <param name="Tolerant">The reader skips a member it doesn't know (<c>LeveeJson.Answers</c>); else it refuses one.</param>
-    /// <param name="LeavesOut">The writer may leave out a member with a default, as a caller may; a serializer writes every one.</param>
+    /// <param name="LeavesOut">The writer may be without a member that has a default: a caller may leave it out, and what the
+    /// platform kept may have been written before the member was, since a key or a step outlives a release, so any older
+    /// writer may still be read. An answer written now writes every member.</param>
     /// <param name="Replay">The writer is the platform keeping a write's answer under its key, for a retry under the key to read.</param>
-    private sealed record Exchange(string Who, bool WrittenBefore, bool Tolerant, bool LeavesOut, bool Replay = false)
+    /// <param name="Kept">The writer is an answer the platform kept, a key's or a step's.</param>
+    private sealed record Exchange(string Who, bool WrittenBefore, bool Tolerant, bool LeavesOut, bool Replay = false, bool Kept = false)
     {
         /// <summary>
         /// What's sent: by a caller built on the published catalog, which may leave out what has a default; and kept by a job
@@ -177,16 +204,16 @@ internal static class CatalogDiff
         /// <summary>
         /// What's answered: read by a client built on the published catalog, from the build's platform; and what the published
         /// platform kept, read by the build's: a write's answer under its key, and a process's recorded step, each only where
-        /// the platform keeps one (<see cref="Levee.Declared"/>). All read tolerantly, and an answer writes every member. An
-        /// internal operation answers no client.
+        /// the platform keeps one (<see cref="Levee.Declared"/>). All read tolerantly. An answer written now writes every member;
+        /// one kept may be from before a member with a default was added. An internal operation answers no client.
         /// </summary>
         public static Exchange[] OfResult(View was) => Of(
             was.Internal ? null : new Exchange($"a client built on {CatalogFile.Name}", WrittenBefore: false, Tolerant: true, LeavesOut: false),
             Levee.Declared.KeptByKey(was.Effects, was.Streams, was.Replayable)
-                ? new Exchange("an answer kept under its key before (a retry's replay)", WrittenBefore: true, Tolerant: true, LeavesOut: false, Replay: true)
+                ? new Exchange("an answer kept under its key before (a retry's replay)", WrittenBefore: true, Tolerant: true, LeavesOut: true, Replay: true, Kept: true)
                 : null,
             Levee.Declared.KeptByStep(was.Effects, was.Idempotency, was.Streams)
-                ? new Exchange("an answer a process's step recorded before", WrittenBefore: true, Tolerant: true, LeavesOut: false)
+                ? new Exchange("an answer a process's step recorded before", WrittenBefore: true, Tolerant: true, LeavesOut: true, Kept: true)
                 : null);
 
         private static Exchange[] Of(params Exchange?[] exchanges) => [.. exchanges.OfType<Exchange>()];
@@ -323,8 +350,9 @@ internal static class CatalogDiff
         }
 
         /// <summary>
-        /// A default is read only when a writer leaves its member out, as a caller may where it had one: then the reader needs a
-        /// default, and the same one, or the same request means something else.
+        /// A default is read only when a writer is without its member: a caller that left it out where it had one, or an answer
+        /// kept from before it was added. Then the reader needs a default, and the same one, or the same request, or the same
+        /// kept answer, means something else.
         /// </summary>
         private void Default(WireValue? before, WireValue? after, string at)
         {
@@ -332,8 +360,9 @@ internal static class CatalogDiff
                 e => !e.LeavesOut || e.Writer(before, after) is not { } left
                     ? null
                     : e.Reader(before, after) is { } read
-                        ? $"{e.Who} that leaves it out is read as {read}, where it meant {left}"
-                        : $"{e.Who} may leave it out, as its default allowed, and that's refused now",
+                        ? e.Kept ? $"{e.Who}, written without it, is read as {read}, where it meant {left}" : $"{e.Who} that leaves it out is read as {read}, where it meant {left}"
+                        : e.Kept ? $"{e.Who} may be without it, written before it was added, and that's refused now"
+                            : $"{e.Who} may leave it out, as its default allowed, and that's refused now",
                 before is null ? "keep it as it was." : $"keep defaulting to {before}; another default is a member of its own.");
         }
 

@@ -17,8 +17,6 @@ namespace Levee.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CheckAnalyzer : DiagnosticAnalyzer
 {
-    private const int Deepest = 12;
-
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Descriptors.CheckActs, Descriptors.CheckLooksUp, Descriptors.CheckActsThrough);
 
     public override void Initialize(AnalysisContext context)
@@ -158,20 +156,34 @@ public sealed class CheckAnalyzer : DiagnosticAnalyzer
         /// <param name="from">The check's assembly: an adapter outside it is one its own project may not have seen.</param>
         /// <param name="onlyViaOtherAssembly">Told only when what it reaches goes through such an adapter.</param>
         public Found? Of(ITypeSymbol held, IAssemblySymbol from, bool throughPort, bool viaOtherAssembly, bool onlyViaOtherAssembly = false) =>
-            Walk(held, from, throughPort, viaOtherAssembly, onlyViaOtherAssembly, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), 0) is { } found
+            Walk(held, from, throughPort, viaOtherAssembly, onlyViaOtherAssembly, new HashSet<Visit>(Visit.Comparer)) is { } found
                 ? found with { Path = string.Join(" → ", found.Path.Split('\u0001').Where(p => p.Length > 0).Prepend(Display(held))) }
                 : null;
 
-        // The path is the types after the first, joined by \u0001: the held type's own name leads it.
-        private Found? Walk(ITypeSymbol held, IAssemblySymbol from, bool throughPort, bool viaOther, bool onlyViaOther, HashSet<ITypeSymbol> seen, int depth)
+        /// <summary>
+        /// A type as it's reached, and how: a constructed type is its own (<c>Lazy&lt;Lazy&lt;IJobs&gt;&gt;</c> isn't
+        /// <c>Lazy&lt;IJobs&gt;</c>), and what a client is depends on whether a port led to it. Each is walked once, which is
+        /// what ends the walk: members are walked on a type's definition, so the types met are those its source writes.
+        /// </summary>
+        private readonly record struct Visit(ITypeSymbol Type, bool ThroughPort, bool ViaOther)
         {
-            if (depth > Deepest)
+            public static readonly IEqualityComparer<Visit> Comparer = new ByType();
+
+            private sealed class ByType : IEqualityComparer<Visit>
             {
-                return null;
+                public bool Equals(Visit a, Visit b) =>
+                    a.ThroughPort == b.ThroughPort && a.ViaOther == b.ViaOther && SymbolEqualityComparer.Default.Equals(a.Type, b.Type);
+
+                public int GetHashCode(Visit visit) => (SymbolEqualityComparer.Default.GetHashCode(visit.Type), visit.ThroughPort, visit.ViaOther).GetHashCode();
             }
+        }
+
+        // The path is the types after the first, joined by \u0001: the held type's own name leads it.
+        private Found? Walk(ITypeSymbol held, IAssemblySymbol from, bool throughPort, bool viaOther, bool onlyViaOther, HashSet<Visit> seen)
+        {
             if (held is IArrayTypeSymbol array)
             {
-                return Walk(array.ElementType, from, throughPort, viaOther, onlyViaOther, seen, depth);
+                return Walk(array.ElementType, from, throughPort, viaOther, onlyViaOther, seen);
             }
             if (held is not INamedTypeSymbol named)
             {
@@ -189,14 +201,14 @@ public sealed class CheckAnalyzer : DiagnosticAnalyzer
             {
                 return Told(new Found("", LooksUp: false));
             }
-            if (client || !seen.Add(definition))
+            if (client || !seen.Add(new Visit(named, throughPort, viaOther)))
             {
                 return null;
             }
             // What carries it: a Func<>, a Lazy<>, a set of them, an app's generic class over it.
             foreach (var argument in named.TypeArguments)
             {
-                if (Walk(argument, from, throughPort, viaOther, onlyViaOther, seen, depth + 1) is { } inArgument)
+                if (Walk(argument, from, throughPort, viaOther, onlyViaOther, seen) is { } inArgument)
                 {
                     return inArgument;
                 }
@@ -207,26 +219,30 @@ public sealed class CheckAnalyzer : DiagnosticAnalyzer
                 {
                     return null;
                 }
-                foreach (var adapter in _adapters.Value[definition].Where(seen.Add))
+                foreach (var adapter in _adapters.Value[definition])
                 {
                     var other = viaOther || !SymbolEqualityComparer.Default.Equals(adapter.ContainingAssembly, from);
-                    if (Members(adapter, from, throughPort: true, other, onlyViaOther, seen, depth + 1) is { } inAdapter)
+                    if (!seen.Add(new Visit(adapter, ThroughPort: true, other)))
+                    {
+                        continue;
+                    }
+                    if (Members(adapter, from, throughPort: true, other, onlyViaOther, seen) is { } inAdapter)
                     {
                         return inAdapter with { Path = Join(Display(adapter), inAdapter.Path) };
                     }
                 }
                 return null;
             }
-            return named.TypeKind is TypeKind.Class or TypeKind.Struct && Walks(definition) ? Members(definition, from, throughPort, viaOther, onlyViaOther, seen, depth + 1) : null;
+            return named.TypeKind is TypeKind.Class or TypeKind.Struct && Walks(definition) ? Members(definition, from, throughPort, viaOther, onlyViaOther, seen) : null;
 
             Found? Told(Found found) => onlyViaOther && !viaOther ? null : found;
         }
 
-        private Found? Members(INamedTypeSymbol type, IAssemblySymbol from, bool throughPort, bool viaOther, bool onlyViaOther, HashSet<ITypeSymbol> seen, int depth)
+        private Found? Members(INamedTypeSymbol type, IAssemblySymbol from, bool throughPort, bool viaOther, bool onlyViaOther, HashSet<Visit> seen)
         {
             foreach (var (_, held, _) in Held(type, Walks))
             {
-                if (Walk(held, from, throughPort, viaOther, onlyViaOther, seen, depth) is { } found)
+                if (Walk(held, from, throughPort, viaOther, onlyViaOther, seen) is { } found)
                 {
                     return found with { Path = Join(Display(held), found.Path) };
                 }
