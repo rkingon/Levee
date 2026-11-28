@@ -22,6 +22,10 @@ Fixes to alpha.3.1, from its published repair shop trial (docs/trials/repair-sho
 - `AddLeveeConventions()` maps the version to `xmin` at an attribute's precedence, so a naming convention (one the app
   adds, or a package's) can't move it, whichever runs last; only a rename the app writes itself can, and that is refused.
 
+### Levee.Oxbow
+- Needs Oxbow 1.0.0-rc.1, up from 0.2.0-alpha.5: its load-testing fixes, with the same API and schema (version 3,
+  `job_step` included), so there's no migration to run and no grant to change.
+
 ### Generator and analyzers
 - LEVEE021 holds a Projection too, as the README and the rule's page already said: a principal made or held there is
   refused, with a fix of its own; the caller hook it's handed (a delegate) it may keep. A Projection's `Map` extension takes the caller as a delegate the Host or Composition
