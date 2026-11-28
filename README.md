@@ -149,7 +149,8 @@ internal sealed class CreateNoteHandler(INotes notes) : IOperationHandler<Create
 // Host
 services.AddLeveeOperations(configuration);     // generated: the catalog, the dispatcher, every handler and adapter, ports bound
 services.AddLeveePostgres<AppDbContext>();      // the unit of work
-services.AddLeveeOxbow().AddLeveeJobs();       // Oxbow in the operation's transaction; IJobs on top
+services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 }) // Oxbow in the operation's transaction;
+    .AddLeveeJobs();                                // IJobs on top. A process that works no queue runs none of its jobs
 services.AddSingleton<IAccessPolicy, MyAccess>(); // required: the app's authorization
 app.MapLeveeOperations(http => MyAuth.PrincipalAsync(http)); // a lookup if need be; both endpoints need a caller
 ```
@@ -208,7 +209,8 @@ app.MapLeveeOperations(http => MyAuth.PrincipalAsync(http)); // a lookup if need
 - Only the dispatcher commits, but an adapter may flush: `IFlush` sends pending writes inside the open transaction, so a
   later query or set-based statement sees them, and refuses outside an operation. `SaveChanges` stays banned (LEVEE004).
 - Jobs run for whoever enqueued them: register an `IJobPrincipals` to turn that subject back into the app's own principal.
-  A process that works no queue only enqueues, and may enqueue kinds other processes work.
+  A process runs jobs only from the queues it works (`o.Queues["default"]`): one that works none only enqueues, and may
+  enqueue kinds other processes work, so its jobs run only where a process works their queue.
 - A test over an app with a Composition project adds its own operations on top: `AddLeveeOperations(...)` then the
   generated `AddLeveeTestOperations()`. Only generated code builds the catalog (LEVEE020).
 - An app's own attributes marked `[OperationMetadata]` are captured into the catalog (`descriptor.Get<T>()`) and shown by
