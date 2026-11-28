@@ -43,7 +43,10 @@
   its converter writes whole carries a `[Secret]` is one rule for the generator and the dispatcher (`SecretHolding`),
   counting a base class's private `[JsonInclude]` members and marked fields.
 - A versioned operation is held to its caller's version after its admissions and its key's claim: a keyed retry of a
-  committed edit answers what it did, and a root an admission already read is held as it was read.
+  committed edit answers what it did. Its root is named before the admissions read and seen as it materializes, tracked
+  or not, so an admission reading it `AsNoTracking` can't let a stale edit through.
+- `IOperationOutcome` recorders run as no call's: what one keeps, it keeps by dispatching an operation of its own, never
+  bounded as the check or handler that ran before it.
 - An HTTP idempotency replay reads its kept answer as a typed one does: one its contract can't read now is answered
   `internal`, never handed on.
 - What an operation sends from its handler is held to what it declares: an effect its sender doesn't declare, or one
@@ -125,6 +128,8 @@
   call at Warning (at Information when its code is the action's own). Logging never changes how a call ended. Each call
   is a span of the `Levee` source, linked to the operation whose handler made it, each attempt an event on it, and a call
   that ends in a bug ends its span as one; a span listener that throws is logged and never changes the vendor's answer.
+  An attempt is told around every handler of the provider's, so one its authentication fails before anything leaves is
+  an attempt too.
 
 ### Levee.EntityFrameworkCore
 - A COMMIT that nothing confirmed (no answer: a connection broken or timed out mid-COMMIT; or a FATAL that ends the
@@ -142,6 +147,7 @@
   Levee's interceptors, one of them run as each entity is read, can't be added to it, and EF refuses to make the context.
 - A statement or COMMIT the server stopped (SQLSTATE class 57: a cancel, a statement timeout, a shutdown) is transient
   `store.unavailable`; the caller's own cancellation stays the dispatcher's to answer.
+- `PostgresSignals`' listener carries none of the context of the call that first started it.
 - Start validates the context in scopes disposed asynchronously, so a scoped service that's only `IAsyncDisposable` no
   longer fails start; a disposal failure is logged and never decides what was validated.
 
@@ -153,6 +159,10 @@
   superseded attempt. A job is held to what may run as a job as its operation is declared now, before every delivery: one
   whose operation has since come to declare `Idempotency.None`, or to stream, is cancelled, never run. An interruption (a
   shutdown, a crash) runs it again, since delivery is at least once.
+- An insert through `IOxbowClient` joins the operation's transaction from its running handler alone, as `IJobs` does; one
+  while an access policy or an admission runs is refused, however the check came by the client.
+- A rolling deploy upgrades every worker of a queue before a producer writes a new input member: a worker reads an
+  operation's input strictly, so an older one refuses a member it doesn't know.
 - A job carries its enqueuer's trace: W3C's `traceparent`, kept in Levee's job envelope beside the operation's input,
   never in it. Its span links to the enqueuing span rather than continuing that trace, by OpenTelemetry's messaging
   default: a job runs at least once, maybe long after, and its retries would otherwise stretch a request's trace. A
@@ -183,7 +193,12 @@
 - LEVEE117: a check decides, it doesn't act. An access policy or an admission that holds the dispatcher, `IJobs`, Oxbow's
   client, a `ProviderClient<T>`, a `[Provider]` client or a service lookup (through its constructor, a field or a
   property, wrapped in a `Func<>`, a `Lazy<>` or an array, by a base class, or through the app's classes and ports it
-  holds, naming the path) fails the build.
+  holds, naming the path) fails the build. It follows a check's path as far as it goes, through wrappers however they
+  nest (`Lazy<Lazy<IJobs>>`); each constructed type is walked once, so a cycle ends the walk and there's no depth limit.
+- Each roled assembly writes, for every type whose members a reference assembly hides, whether those members hold a
+  `[Secret]` (`LeveeHeldSecretAttribute`, generated only; LEVEE020 refuses it by hand), so a contract reaching such a
+  type from another assembly is `replayable` exactly as the dispatcher keeps it.
+- LEVEE104 and LEVEE115 refuse one subtype under two discriminators, which the wire can't write.
 - LEVEE023: a vendor is called only through its typed provider client. It's held by type: an Adapter or Infrastructure
   project holds or uses nothing that sends HTTP or hands out what does (an `HttpClient` or any `HttpMessageInvoker`, a
   `WebClient`, a `WebRequest`, the client and handler factories), however it came by it; setting properties of the
@@ -192,7 +207,8 @@
   never naming its action by hand or as a method group; no two actions share a method's or an action's name; a body it
   sends or reads is one `VendorBodies` admits. A keyed send is held by how it's written: its request is built in the send with
   `.WithIdempotencyKey(...)` on it, and its key is made only of the action's own parameters, their members, constants, and
-  interpolation or `+` of those. A key that reads a local, a field or a call (`key += Guid.NewGuid()`,
+  interpolation or `+` of those, each parameter taken by value and never written in the action, nor a member of it (an
+  assignment, `++`, a deconstruction, passing it by `ref` or `out`, a `ref` to it, in a lambda or local function too). A key that reads a local, a field or a call (`key += Guid.NewGuid()`,
   `orderId.ToUpperInvariant()`), a key put on any request but the one sent there, a keyed request kept in a local or
   handed in, and a key sent by an action that isn't `Acts.ByKey` are refused.
 - LEVEE002 holds `Levee.Http` to Adapter and Infrastructure projects and what composes them: a Kernel, Contracts, Domain,
@@ -226,7 +242,11 @@
   removed are breaking too, and losing `replayable` (a keyed retry is then refused `idempotency.replayed`). A job's
   exchange exists only for an operation a job may run, by the rule `IJobs` enqueues by, and what the platform kept is two
   exchanges, each only where it keeps one: a key keeps a write's answer whose result carries no `[Secret]`, and a
-  process's step records an answer of what a process may send. No flag passes a breaking change: recording it, in the same change, is the deliberate act.
+  process's step records an answer of what a process may send. An answer the platform kept is judged as written by any
+  release before, since one outlives a release: a result member that loses its default, or whose default changes, is
+  breaking. Whether a key keeps an answer at all is compared on both sides, so a write that becomes a read is breaking for
+  a keyed caller. A catalog whose choice names one subtype under two discriminators, or whose value object's wire isn't
+  one scalar, is malformed and never walked. No flag passes a breaking change: recording it, in the same change, is the deliberate act.
   [docs/catalog.md](docs/catalog.md) has the table.
 - `dotnet levee check` holds every solution project that publishes a catalog to it, once the app compiles. In `--json`,
   each change is an entry of rule `catalog` whose file is the catalog, and every entry has `breaking` (null but for those).
