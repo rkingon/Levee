@@ -626,7 +626,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                         return Result<object?>.Success(wire is not null ? first : Read(descriptor, first));
                 }
             }
-            var result = await descriptor.InvokeAsync(services.ServiceProvider, operation, context, ct);
+            Result<object?> result;
+            using (AmbientOperation.Enter(context))
+            {
+                result = await descriptor.InvokeAsync(services.ServiceProvider, operation, context, ct);
+            }
             if (!result.IsSuccess && ReferenceEquals(result.Error, Error.Uninitialized))
             {
                 throw new InvalidOperationException($"{descriptor.Name}'s handler returned default(Result<T>): neither a value nor an error.");

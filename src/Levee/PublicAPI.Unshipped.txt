@@ -1,3 +1,7 @@
 #nullable enable
 *REMOVED*Levee.IAmbientTransaction
 *REMOVED*Levee.IAmbientTransaction.Current.get -> (System.Data.Common.DbConnection! Connection, System.Data.Common.DbTransaction! Transaction)?
+const Levee.LeveeErrors.ProviderOutcomeUnknown = "provider.outcome_unknown" -> string!
+const Levee.LeveeErrors.ProviderRateLimited = "provider.rate_limited" -> string!
+const Levee.LeveeErrors.ProviderUnavailable = "provider.unavailable" -> string!
+const Levee.LeveeErrors.ProviderUnexpectedResponse = "provider.unexpected_response" -> string!
