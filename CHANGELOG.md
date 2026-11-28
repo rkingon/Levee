@@ -1,8 +1,11 @@
 # Changelog
 
-## 0.0.1-alpha.3.2 (unreleased)
+## 0.0.1-alpha.3.2 (2026-11-28)
 
-Fixes to alpha.3.1, from its published repair shop trial (docs/trials/repair-shop.alpha3.1-published.md).
+Fixes to alpha.3.1, from its published repair shop trial ([the write-up](docs/trials/repair-shop.alpha3.1-published.md)),
+and Oxbow's release candidate. **Upgrading:** rebuild every assembly that generates a catalog or registration
+(Contracts, Composition, and a Host, Tool or test that generates its own) against alpha.3.2, since its generated binding
+calls a method alpha.3.1's doesn't have.
 
 ### Levee
 - **Breaking (generated code only):** a port's `SelectedBy` setting is read as the port is first resolved, not as
@@ -27,7 +30,7 @@ Fixes to alpha.3.1, from its published repair shop trial (docs/trials/repair-sho
   `job_step` included), so there's no migration to run and no grant to change.
 
 ### Generator and analyzers
-- LEVEE021 holds a Projection too, as the README and the rule's page already said: a principal made or held there is
+- **Breaking:** LEVEE021 holds a Projection too, as the README and the rule's page already said: a principal made or held there is
   refused, with a fix of its own; the caller hook it's handed (a delegate) it may keep. A Projection's `Map` extension takes the caller as a delegate the Host or Composition
   supplies, as `MapLeveeOperations` does, and a route whose credential is in its URL (a status link) has that delegate
   turn the token into a principal scoped to what it opens, never an `AnonymousPrincipal` with the token in the input.
