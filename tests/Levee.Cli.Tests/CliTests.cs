@@ -387,7 +387,7 @@ public sealed class CliTests : IDisposable
         var create = CatalogFile.Parse(output, "the catalog").Single(o => o.Name == "notes.create");
         Assert.Equal(["note.banned", "note.empty"], create.Errors);
         Assert.Equal("Sample.Contracts.NoteView", create.Result.ToString());
-        Assert.Equal([new("id", TypeRef.Parse("Guid"), true), new("tenant", TypeRef.Parse("string"), true), new MemberShape("text", TypeRef.Parse("string"), true)],
+        Assert.Equal([new("id", TypeRef.Parse("Guid")), new("tenant", TypeRef.Parse("string")), new MemberShape("text", TypeRef.Parse("string"))],
             ((RecordShape)create.Types["Sample.Contracts.CreateNote"]).Members);
     }
 
@@ -414,7 +414,7 @@ public sealed class CliTests : IDisposable
         var input = (RecordShape)create.Types[create.Type];
         var dropped = create with
         {
-            Types = new Dictionary<string, TypeShape>(create.Types) { [create.Type] = new RecordShape([.. input.Members, new("priority", TypeRef.Parse("int"), false)]) },
+            Types = new Dictionary<string, TypeShape>(create.Types) { [create.Type] = new RecordShape([.. input.Members, new("priority", TypeRef.Parse("int"), new WireValue("0"))]) },
         };
         File.WriteAllText(published, CatalogFile.Serialize([.. views.Where(o => o.Name != "notes.edit").Select(o => o.Name == "notes.create" ? dropped : o)]));
     }
@@ -551,6 +551,33 @@ public sealed class CliTests : IDisposable
               "libraries": {
                 "Sample.Application/1.0.0": { "type": "project" },
                 "Levee/9.9.9": { "type": "package", "path": "levee/9.9.9" } }
+            }
+            """);
+
+        Assert.Contains(CatalogCommand.Read(output, packages), o => o.Name == "notes.create");
+    }
+
+    [Fact]
+    public void Catalog_reads_the_operations_of_a_roled_assembly_restore_put_in_the_packages_folder()
+    {
+        // The app's Contracts shipped as a package: its operations are only where the deps.json says restore put it.
+        var output = Directory.CreateDirectory(Path.Combine(_dir, "bin")).FullName;
+        foreach (var sample in Directory.GetFiles(AppContext.BaseDirectory, "Sample.*.dll").Where(f => !f.EndsWith("Sample.Contracts.dll", StringComparison.Ordinal)))
+        {
+            File.Copy(sample, Path.Combine(output, Path.GetFileName(sample)));
+        }
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Levee.dll"), Path.Combine(output, "Levee.dll"));
+        var packages = Path.Combine(_dir, "packages");
+        Directory.CreateDirectory(Path.Combine(packages, "sample.contracts", "1.0.0", "lib", "net10.0"));
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Sample.Contracts.dll"), Path.Combine(packages, "sample.contracts", "1.0.0", "lib", "net10.0", "Sample.Contracts.dll"));
+        File.WriteAllText(Path.Combine(output, "Sample.Application.deps.json"), """
+            {
+              "targets": { ".NETCoreApp,Version=v10.0": {
+                "Sample.Application/1.0.0": { "dependencies": { "Sample.Contracts": "1.0.0" }, "runtime": { "Sample.Application.dll": {} } },
+                "Sample.Contracts/1.0.0": { "runtime": { "lib/net10.0/Sample.Contracts.dll": {} } } } },
+              "libraries": {
+                "Sample.Application/1.0.0": { "type": "project" },
+                "Sample.Contracts/1.0.0": { "type": "package", "path": "sample.contracts/1.0.0" } }
             }
             """);
 

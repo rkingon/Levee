@@ -148,8 +148,34 @@ internal abstract record TypeShape;
 internal sealed record RecordShape(IReadOnlyList<MemberShape> Members) : TypeShape;
 
 /// <param name="Name">As the wire writes it: camel case, or its <c>[JsonPropertyName]</c>. Read whatever its case.</param>
-/// <param name="Required">It has no default, so a caller that leaves it out is refused.</param>
-internal sealed record MemberShape(string Name, TypeRef Type, bool Required);
+/// <param name="Default">What the wire reads it as when it's left out; none when it's required, so leaving it out is refused.</param>
+internal sealed record MemberShape(string Name, TypeRef Type, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WireValue? Default = null)
+{
+    [JsonIgnore]
+    public bool Required => Default is null;
+}
+
+/// <summary>A JSON value as the wire writes it, compared by its text: <c>null</c> is a value, a default that's null.</summary>
+[JsonConverter(typeof(WireValueJson))]
+internal sealed record WireValue(string Json)
+{
+    public override string ToString() => Json;
+
+    private sealed class WireValueJson : JsonConverter<WireValue>
+    {
+        public override bool HandleNull => true;
+
+        public override WireValue Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            using var value = JsonDocument.ParseValue(ref reader);
+            return value.RootElement.ValueKind is JsonValueKind.Object or JsonValueKind.Array
+                ? throw new JsonException("A default is one JSON value: a string, number, bool or null.")
+                : new(value.RootElement.GetRawText());
+        }
+
+        public override void Write(Utf8JsonWriter writer, WireValue value, JsonSerializerOptions options) => writer.WriteRawValue(value.Json);
+    }
+}
 
 /// <param name="Values">Each as the wire writes it, by name.</param>
 internal sealed record EnumShape(IReadOnlyList<string> Values) : TypeShape;

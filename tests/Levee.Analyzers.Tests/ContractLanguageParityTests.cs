@@ -28,7 +28,12 @@ public sealed class ContractLanguageParityTests
     [InlineData("public sealed record Folder(string Name, Folder? Parent = null);", "Folder A", false, false)]
     [InlineData("public sealed record Line(int Sku, [property: System.Text.Json.Serialization.JsonPropertyName(\"qty\")] int Quantity);", "Line A", false, false)]
     [InlineData("[System.Text.Json.Serialization.JsonDerivedType(typeof(Card), \"card\")] public abstract record Pay; public sealed record Card(string Last4) : Pay;", "Pay A", false, false)]
+    [InlineData("public enum Size { Small, Large }", "Size A = Size.Large, Size? B = null, int C = 2, string? D = null", false, false)]
     // Outside it, in both.
+    [InlineData("public enum Size { Small = 1, Large = 1 }", "Size A", true, false)]
+    [InlineData("", "int B, System.Guid A = default", true, false)]
+    [InlineData("public enum Size { Small, Large }", "Size A = (Size)5", true, false)]
+    [InlineData("", "double A = double.NaN", true, false)]
     [InlineData("", "System.Collections.Generic.Dictionary<Levee.Unit, int> A", true, false)]
     [InlineData("", "System.Collections.Generic.IReadOnlySet<int> A", true, false)]
     [InlineData("", "int[,] A", true, false)]

@@ -31,32 +31,25 @@ internal enum Refuser
     Admission,
 }
 
-internal enum TransactionOutcome
-{
-    Committed,
-    RolledBack,
-
-    /// <summary>The COMMIT was sent and its answer lost: it may have committed. Never guessed either way.</summary>
-    Unknown,
-}
-
 /// <summary>What it answered is the observation's <see cref="Observation.Error"/>, so it isn't kept twice.</summary>
 internal sealed record Refusal(Refuser By, Type Refuser);
 
 /// <summary>
 /// What the dispatcher saw of one call, from its start to how it ended: who refused it, whether its handler ran, what its
-/// transaction confirmed. Its span and its metric are written from this alone, as it ends, so another reader of how calls
-/// end (product analytics) reads the same record rather than the dispatcher.
+/// transaction confirmed (told by the unit of work itself). Its span and its metric are written from this alone, as it ends,
+/// so another reader of how calls end (product analytics) reads the same record rather than the dispatcher.
 /// </summary>
-internal sealed class Observation : IDisposable
+internal sealed class Observation : ITransactionWitness, IDisposable
 {
     private readonly Activity? _activity;
+    private readonly AmbientOperation.Restore _outside;
     private readonly OperationCatalog _catalog;
     private readonly TimeProvider _time;
     private readonly long _started;
     private bool _ended;
 
-    private Observation(Call call, OperationDescriptor operation, Principal? principal, OperationCatalog catalog, TimeProvider time, Activity? activity)
+    private Observation(Call call, OperationDescriptor operation, Principal? principal, OperationCatalog catalog, TimeProvider time, Activity? activity,
+        AmbientOperation.Restore outside)
     {
         Call = call;
         Operation = operation;
@@ -64,12 +57,15 @@ internal sealed class Observation : IDisposable
         _catalog = catalog;
         _time = time;
         _activity = activity;
+        _outside = outside;
         _started = time.GetTimestamp();
     }
 
     /// <summary>
     /// A span for the call, a child of whatever is current. <paramref name="enqueuedBy"/>, for a job, is the span that
-    /// enqueued it, linked rather than made the parent: see <see cref="Telemetry.Links"/>.
+    /// enqueued it, linked rather than made the parent: see <see cref="Telemetry.Links"/>. As its span becomes the current
+    /// activity, no operation is current until its own handler runs: a call sent from inside another's handler (an admission,
+    /// a handler sending another operation) never runs as that handler's.
     /// </summary>
     public static Observation Start(Call call, OperationDescriptor operation, Principal? principal, OperationCatalog catalog, TimeProvider time,
         ActivityContext enqueuedBy = default)
@@ -78,7 +74,7 @@ internal sealed class Observation : IDisposable
             parentContext: default, links: Telemetry.Links(enqueuedBy));
         activity?.SetTag(Telemetry.Tag.Operation, operation.Name);
         activity?.SetTag(Telemetry.Tag.Call, Telemetry.Name(call));
-        return new Observation(call, operation, principal, catalog, time, activity);
+        return new Observation(call, operation, principal, catalog, time, activity, AmbientOperation.Suspend());
     }
 
     public Call Call { get; }
@@ -116,13 +112,11 @@ internal sealed class Observation : IDisposable
 
     public void Claimed(IdempotencyClaim claim) => Claim = claim;
 
-    public void Began() => Transaction = TransactionOutcome.RolledBack;
+    public void TransactionOpened() => Transaction = TransactionOutcome.RolledBack;
+
+    public void TransactionEnded(TransactionOutcome outcome) => Transaction = outcome;
 
     public void Ran() => HandlerRan = true;
-
-    public void Committed() => Transaction = TransactionOutcome.Committed;
-
-    public void CommitUnconfirmed() => Transaction = TransactionOutcome.Unknown;
 
     /// <summary>How the call ended: null when it succeeded. Told once; the span stays open until the observation is disposed.</summary>
     public void End(Error? error)
@@ -136,7 +130,11 @@ internal sealed class Observation : IDisposable
         Telemetry.Record(this, _activity, _catalog, _time.GetElapsedTime(_started));
     }
 
-    public void Dispose() => _activity?.Dispose();
+    public void Dispose()
+    {
+        _outside.Dispose();
+        _activity?.Dispose();
+    }
 }
 
 /// <summary>

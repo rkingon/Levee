@@ -289,30 +289,51 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     {
         await using var services = scopes.CreateAsyncScope();
         services.ServiceProvider.GetRequiredService<CurrentSubscription>().Context = context;
-        await using var items = descriptor.SubscribeAsync(services.ServiceProvider, subscription, context, ct).GetAsyncEnumerator(ct);
-        while (true)
+        // The subscription is current wherever its handler's code runs (built, each pull, disposed) and only there: between
+        // pulls it's the reader's code that runs.
+        IAsyncEnumerator<object?> items;
+        using (AmbientOperation.Enter(context))
         {
-            try
+            items = descriptor.SubscribeAsync(services.ServiceProvider, subscription, context, ct).GetAsyncEnumerator(ct);
+        }
+        try
+        {
+            while (true)
             {
-                if (!await items.MoveNextAsync())
+                bool more;
+                try
+                {
+                    using (AmbientOperation.Enter(context))
+                    {
+                        more = await items.MoveNextAsync();
+                    }
+                }
+                catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested))
+                {
+                    throw new OperationFailedException(Unexpected(e, descriptor), e);
+                }
+                if (!more)
                 {
                     yield break;
                 }
+                var item = items.Current;
+                try
+                {
+                    ContractWire.Check(descriptor, item);
+                }
+                catch (InvalidOperationException e)
+                {
+                    throw new OperationFailedException(Unexpected(e, descriptor), e);
+                }
+                yield return item;
             }
-            catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested))
+        }
+        finally
+        {
+            using (AmbientOperation.Enter(context))
             {
-                throw new OperationFailedException(Unexpected(e, descriptor), e);
+                await items.DisposeAsync();
             }
-            var item = items.Current;
-            try
-            {
-                ContractWire.Check(descriptor, item);
-            }
-            catch (InvalidOperationException e)
-            {
-                throw new OperationFailedException(Unexpected(e, descriptor), e);
-            }
-            yield return item;
         }
     }
 
@@ -364,6 +385,17 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// <see cref="AttemptSuperseded"/> when the attempt is no longer the one running.
     /// </summary>
     internal static void HoldToAttempt(Principal principal, Func<IServiceProvider, CancellationToken, Task> enlist) => Attempts.AddOrUpdate(principal, enlist);
+
+    // Told, by the run's own principal as its attempt is, of a failure no later run may meet again: a helper's send counts as
+    // its context's does.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, Action<OperationDescriptor, Error>> LastRuns = [];
+
+    /// <summary>
+    /// Tells <paramref name="last"/> of each failure <paramref name="principal"/> is answered that its operation says can't run
+    /// again (<see cref="OperationDescriptor.MayRunAgain"/>): a process's next run, after a failed one or a snooze, would send
+    /// it again from the top.
+    /// </summary>
+    internal static void EndRunsOn(Principal principal, Action<OperationDescriptor, Error> last) => LastRuns.AddOrUpdate(principal, last);
 
     private static Result<WorkScope> Confine(Result<WorkScope> scoped, OperationDescriptor descriptor, Principal principal) =>
         scoped.IsSuccess && Confined.TryGetValue(principal, out var to) && (scoped.Value.Key != to.Key || scoped.Value.Unscoped != to.Unscoped)
@@ -456,16 +488,23 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         await RecordOutcomeAsync(new OperationOutcome(descriptor, input ?? SafeRedact(operation), scoped.IsSuccess ? scoped.Value : null, principal,
             result.IsSuccess ? null : result.Error), CancellationToken.None);
         observed.End(result.IsSuccess ? null : result.Error);
+        if (!result.IsSuccess && !descriptor.MayRunAgain && LastRuns.TryGetValue(principal, out var last))
+        {
+            last(descriptor, result.Error);
+        }
         return result;
     }
 
     /// <summary>
     /// Whether <paramref name="principal"/> may run <paramref name="operation"/>, without running it: its scope, then the
-    /// access policy. What every call is checked by first, and what a job's enqueue is checked by, as its caller.
+    /// access policy. What every call is checked by first, and what a job's enqueue is checked by, as its caller. Asked alone
+    /// it's no call (the job is one when it runs), so it isn't observed; but its policy runs as no operation, as every call's
+    /// does, even when a handler asks (enqueuing).
     /// </summary>
     /// <returns>Null to allow; the refusal otherwise.</returns>
     internal async Task<Error?> AuthorizeAsync(IOperation operation, Principal principal, CancellationToken ct)
     {
+        using var alone = AmbientOperation.Suspend();
         ArgumentNullException.ThrowIfNull(operation);
         ArgumentNullException.ThrowIfNull(principal);
         if (catalog.Find(operation.GetType()) is not { } descriptor)
@@ -479,6 +518,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// <summary>As <see cref="AuthorizeAsync(IOperation, Principal, CancellationToken)"/>, with the scope it authorized: what a job stores to run in.</summary>
     internal async Task<Result<WorkScope>> AuthorizeScopeAsync(IOperation operation, Principal principal, CancellationToken ct)
     {
+        using var alone = AmbientOperation.Suspend();
         if (catalog.Find(operation.GetType()) is not { } descriptor)
         {
             return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
@@ -495,6 +535,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// <summary>As <see cref="AuthorizeAsync(IOperation, Principal, CancellationToken)"/>, by name and JSON, for a client.</summary>
     internal async Task<Error?> AuthorizeFromClientAsync(string name, JsonElement input, Principal principal, CancellationToken ct)
     {
+        using var alone = AmbientOperation.Suspend();
         ArgumentNullException.ThrowIfNull(principal);
         var found = Find(name, fromClient: true);
         if (!found.IsSuccess)
@@ -539,7 +580,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         try
         {
             var reading = scope with { ReadOnly = true };
-            await using var unit = await factory.BeginAsync(reading, ct);
+            await using var unit = await factory.BeginAsync(reading, (ITransactionWitness?)observed ?? Unwitnessed.Instance, ct);
             var context = new OperationContext(principal, descriptor, reading, Now());
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             foreach (var admission in admissions)
@@ -635,8 +676,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
         try
         {
-            await using var unit = await factory.BeginAsync(scope, ct);
-            observed.Began();
+            await using var unit = await factory.BeginAsync(scope, observed, ct);
             // First, before anything else reads or writes: a read commits nothing a stale run could leave, and Postgres takes
             // no row lock in a read-only transaction.
             if (enlist is not null && !scope.ReadOnly)
@@ -729,17 +769,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 await unit.AuditAsync(new AuditEntry(context.Now, scope.Key, principal.Subject, descriptor.Name, input ?? Redact(operation)), ct);
             }
-            try
-            {
-                // Once COMMIT is sent, a cancelled wait would leave the caller not knowing whether it happened.
-                await unit.CommitAsync(CancellationToken.None);
-            }
-            catch (CommitUnconfirmedException)
-            {
-                observed.CommitUnconfirmed();
-                throw;
-            }
-            observed.Committed();
+            // Once COMMIT is sent, a cancelled wait would leave the caller not knowing whether it happened.
+            await unit.CommitAsync(CancellationToken.None);
             return result;
         }
         catch (Exception e) when (factory.Classify(e) is { } error)

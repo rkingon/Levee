@@ -71,6 +71,21 @@ public abstract class OperationDescriptor
 
     public bool Audited => !ReadOnly;
 
+    /// <summary>
+    /// Whether a failed try may be tried again, by what it declares, for every runner that retries (a client, a job, a
+    /// process's next run): a read freely; a write only where a repeat of what it wrote in the platform is held
+    /// (<paramref name="writesHeld"/>: the client's idempotency key, or <see cref="MayRunAgain"/>'s declaration); and one
+    /// that acts outside the platform, which no rollback undoes, only when it declares a repeat harmless.
+    /// </summary>
+    internal bool MayTryAgain(bool writesHeld) =>
+        ReadOnly || writesHeld && ((Effects & Effects.External) == 0 || Idempotency == Idempotency.Idempotent);
+
+    /// <summary>
+    /// <see cref="MayTryAgain"/> for work that runs at least once (a job, a process's run), which holds a repeat of its writes
+    /// by nothing but what it declares: anything but <see cref="Idempotency.None"/>.
+    /// </summary>
+    internal bool MayRunAgain => MayTryAgain(writesHeld: Idempotency != Idempotency.None);
+
     public static OperationDescriptor Create<TOperation, TResult>(string name, string summary, string access, Effects effects,
         Idempotency idempotency, bool platform, bool @internal = false, IReadOnlyList<Attribute>? metadata = null, IReadOnlyList<string>? errors = null,
         bool callerScoped = false, bool unscoped = false, bool resultNullable = false)
@@ -237,7 +252,20 @@ public sealed class OperationCatalog
         {
             type = Nullable.GetUnderlyingType(type) ?? type;
             var name = MetadataName(type);
-            if (!seen.Add(type) || type.IsEnum || ContractLanguage.Scalars.Contains(name) || LeveeJson.IsValueObject(type)
+            if (!seen.Add(type))
+            {
+                continue;
+            }
+            if (type.IsEnum)
+            {
+                if (type.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).GroupBy(f => f.GetRawConstantValue()).FirstOrDefault(g => g.Count() > 1) is { } alias)
+                {
+                    return $"{type.Name} names {string.Join(" and ", alias.Select(f => f.Name))} the one value, which the wire writes by one name. "
+                        + "Fix: give each member a value of its own (LEVEE104).";
+                }
+                continue;
+            }
+            if (ContractLanguage.Scalars.Contains(name) || LeveeJson.IsValueObject(type)
                 || type.Assembly == typeof(OperationCatalog).Assembly && !type.IsNested && ContractLanguage.LeveeRecords.Contains(name))
             {
                 continue;

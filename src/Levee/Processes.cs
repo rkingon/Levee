@@ -54,8 +54,11 @@ public sealed class ProcessContext
     /// <summary>
     /// One step of the process, recorded under <paramref name="name"/> once it succeeds: a later run (after a failed attempt,
     /// a snooze, a rescue) gets the recorded result back instead of running it again, so a process written from the top
-    /// resumes where it was. A failure records nothing, so the next run tries it again. At least once: a run that dies after
-    /// the step acted but before its result was recorded runs it again, so a vendor call takes an idempotency key.
+    /// resumes where it was. A failure records nothing, so the next run tries it again, unless it's one of an operation that
+    /// can't run again (<see cref="OperationDescriptor.MayRunAgain"/>: it acted outside the platform without declaring a
+    /// repeat harmless): this run may carry on, but it's the last, and the job is cancelled however it ends but by returning.
+    /// At least once: a run that dies after the step acted but before its result was recorded runs it again, so a vendor call
+    /// takes an idempotency key.
     /// </summary>
     /// <param name="name">What the step does, unique in the process: its result's identity, so renaming it runs it again.</param>
     /// <param name="run">The step: an operation sent (<see cref="SendAsync{TResult}"/>), or a port's call.</param>
@@ -99,9 +102,14 @@ public sealed class ProcessContext
         }
     }
 
+    /// <summary>
+    /// A step's result read back as a caller reads an answer (<see cref="LeveeJson.Answers"/>): one recorded before a deploy
+    /// that removed a member still reads, as a key's kept answer does, so what the published catalog calls safe for an answer
+    /// is safe for every reader of one.
+    /// </summary>
     private static T Read<T>(string step, byte[] wire)
         where T : notnull =>
-        JsonSerializer.Deserialize<T>(wire, LeveeJson.Options)
+        JsonSerializer.Deserialize<T>(wire, LeveeJson.Answers)
             ?? throw new InvalidOperationException($"Step {step} answered null, which a step never does: its result is what every later run reads.");
 
     private static string Unsealed(string step, string secret) =>

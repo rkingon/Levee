@@ -25,7 +25,9 @@ its contract is found: input refused as it's read, or a scope that can't be read
 - a stream checked again while it runs (`recheck`), named `notes.watch recheck`.
 
 A vendor's call through `Levee.Http` is a span of the same source, under its operation's, with an event per attempt
-([providers.md](providers.md)).
+([providers.md](providers.md)). Its operation is the one whose handler is running, a subscription's as its handler makes
+each item: a call's own admissions and policy run as no operation, as does a policy a handler asks alone (a job's enqueue),
+so an operation sent from inside another's handler never counts as that handler's until its own runs.
 
 | Attribute | What it says |
 |---|---|
@@ -36,7 +38,7 @@ A vendor's call through `Levee.Http` is a span of the same source, under its ope
 | `levee.access_policy`, `levee.admission` | The type that refused it: which admission, of every one registered. |
 | `levee.handler.ran` | Whether the handler ran (a send's). False for a refusal, a scope or key that didn't hold, a handler that couldn't be built, and a repeat answered from its key. |
 | `levee.idempotency.claim` | `claimed`, `kept` (answered with the first result), `replayed` or `mismatch`, for a write sent with a key. |
-| `levee.transaction.outcome` | `committed`, `rolled_back` or `unknown`, as the store confirmed it; absent when no transaction opened. |
+| `levee.transaction.outcome` | `committed`, `rolled_back` or `unknown`, as the store confirmed it to the unit of work; absent when no transaction opened. An opening or recheck whose admissions read in a transaction of their own reports it: `rolled_back`, since a read has nothing to commit. |
 | `levee.error.kind`, `levee.error.code` | A failure's kind (as the problem names it: `forbidden`, `notFound`) and code. |
 | `error.type` | `internal`, for a bug alone. |
 
@@ -49,11 +51,14 @@ outcome the domain expects, leaves the status unset, its kind and code in the at
 policy or admission that threw) is `Error`. A dashboard's error rate is then the platform's bugs, not its callers being told
 no.
 
-**A lost commit is unknown, not guessed.** `committed` is the store's answer to COMMIT. An ERROR answered to it (a deferred
-constraint, a serialization failure) is `rolled_back`, confirmed. No answer (a connection that broke or timed out mid-COMMIT),
-or one that ends the session, is `unknown`: a backend terminated as it waits on a synchronous replica has committed locally
-and says so only in a FATAL. The caller is answered as before, `store.unavailable` and transient, so a retry under the same
-idempotency key learns which it was: its first result, if it committed, or a first run, if it didn't.
+**A lost commit is unknown, not guessed.** The unit of work tells the observation what its transaction did, as the store
+answers it; no caller reports it. `committed` is the store's answer to COMMIT, taken on the connection itself: EF's
+interceptors and diagnostics would run after that answer, inside the same call, so one failing there could make a durable
+commit look rolled back ([postgres.md](postgres.md)). An ERROR answered to COMMIT (a deferred constraint, a serialization
+failure) is `rolled_back`, confirmed. No answer (a connection that broke or timed out mid-COMMIT), or one that ends the
+session, is `unknown`: a backend terminated as it waits on a synchronous replica has committed locally and says so only in
+a FATAL. The caller is answered as before, `store.unavailable` and transient, so a retry under the same idempotency key
+learns which it was: its first result, if it committed, or a first run, if it didn't.
 
 ## The metric
 
@@ -61,8 +66,9 @@ idempotency key learns which it was: its first result, if it committed, or a fir
 `IOperationOutcome` recorders, so they're in it), with OpenTelemetry's advised boundaries for a request's duration. Its
 count is the outcomes: by `levee.operation`, `levee.call`, `levee.transaction.outcome`, `levee.error.kind`,
 `levee.error.code` and `error.type`. Every one is bounded by the catalog: a code is one the operation, Levee or a refusal
-declares, or `_OTHER` (a code built at run time stays on its span, and in the log that names it undeclared). Nothing that
-grows with callers is ever a dimension.
+declares, or `_OTHER` (a code built at run time stays on its span, and in the log that names it undeclared); a kind is one
+of `ErrorKind`'s, since no `Error` holds another (`Error.Of` refuses a number cast to one). Nothing that grows with callers
+is ever a dimension.
 
 ## Jobs and processes
 

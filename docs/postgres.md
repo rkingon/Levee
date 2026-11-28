@@ -95,7 +95,10 @@ app has checked isn't seen until it restarts.
    the context's own (`SaveChanges`, which LEVEE004 refuses), a callback's inside the unit of work's own save included, is
    refused inside an operation and fails it the same way.
 5. The audit record, for a write, through `levee_audit_write`.
-6. `commit`, never cancelled by the caller once sent; or a rollback, on any failure.
+6. `commit`, never cancelled by the caller once sent; or a rollback, on any failure. The commit is the connection's own,
+   not EF's around it, so whether it committed is the store's answer alone, never what an EF callback after it did; a
+   context carrying an interceptor of EF's transactions (`IDbTransactionInterceptor`), which would never see a commit, is
+   refused at start. What follows a commit is a job the operation enqueues, which commits with it.
 
 Postgres's refusals come back classified: a write in a read-only transaction is `effects.undeclared`, a row inserted or
 moved outside the scope is `scope.violation`, an update or delete EF tracked that finds no row to change (another write

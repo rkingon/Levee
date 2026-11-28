@@ -12,8 +12,9 @@ internal sealed record CatalogChange(string? Operation, bool Breaking, string Me
 /// The published catalog against the build's, judged by what the wire does to a caller built on the published one and to
 /// a job queued under it: a client sends every member it knows, and the platform refuses one it doesn't; a client skips an
 /// answer's member it doesn't know, but refuses one missing that it requires, null where it was promised a value, and a
-/// value it can't name; a job keeps its input as the wire wrote it and runs its operation by name; and a client retries,
-/// and a job repeats, by what the operation declared of its effects.
+/// value it can't name, and so does the platform reading back an answer it kept (a key's replay, a process's recorded
+/// step); a job keeps its input as the wire wrote it and runs its operation by name; and a client retries, and a job
+/// repeats, by what the operation declared of its effects.
 /// </summary>
 internal static class CatalogDiff
 {
@@ -146,9 +147,10 @@ internal static class CatalogDiff
 
     /// <summary>
     /// Two contracts' types, side by side, from where an operation reads them (<c>input</c>: sent by a caller, kept by a
-    /// job) or writes them (<c>result</c>: read by a caller). The same change strands one and not the other: a new member
-    /// with no default is refused from a caller that doesn't send it, and skipped in an answer by a caller that doesn't know
-    /// it; a new enum value is taken from a caller, and can't be read in an answer by one that doesn't know it.
+    /// job) or writes them (<c>result</c>: read by a caller, and by the platform from what it kept). The same change strands
+    /// one and not the other: a new enum value is taken from a caller, and can't be read in an answer by one that doesn't know
+    /// it; a default changed is what a caller that leaves the member out is sent as, and never read in an answer, which writes
+    /// every member.
     /// </summary>
     private sealed class Shapes(View was, View now, List<CatalogChange> changes)
     {
@@ -266,6 +268,13 @@ internal static class CatalogDiff
                         Change(false, $"{at} {(current.Required ? "no longer has" : "now has")} a default: an answer writes every member, so a client reads it either way.");
                     }
                 }
+                else if (member.Default != current.Default)
+                {
+                    Change(input, input
+                        ? $"{at} defaults to {current.Default}, was {member.Default}, so a caller that leaves it out, as before, is sent as something else. "
+                            + $"Fix: keep defaulting to {member.Default}; another default is a member of its own."
+                        : $"{at} defaults to {current.Default}, was {member.Default}: an answer writes every member, so its default is never read.");
+                }
                 Compare(member.Type, current.Type, input, at);
             }
             foreach (var added in y.Members.Where(m => !before.Contains(m.Name)))
@@ -280,7 +289,10 @@ internal static class CatalogDiff
                 }
                 else
                 {
-                    Change(false, $"{at} is new: a client skips an answer's member it doesn't know.");
+                    Change(added.Required, added.Required
+                        ? $"{at} is new and required, so an answer the platform kept before it (a key's replay, a process's recorded step) is read back "
+                            + "without it, and refused. Fix: give it a default (a positional parameter with = ...), so what was kept before still reads."
+                        : $"{at} is new, with a default: a client skips an answer's member it doesn't know, and an answer kept before it reads it as its default.");
                 }
             }
         }

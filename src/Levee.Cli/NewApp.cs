@@ -360,7 +360,7 @@ internal static partial class NewApp
                 new Dictionary<string, TypeShape>(StringComparer.Ordinal)
                 {
                     [ping] = new RecordShape([]),
-                    [pong] = new RecordShape([new MemberShape("at", new ScalarRef("DateTimeOffset", Nullable: false), Required: true)]),
+                    [pong] = new RecordShape([new MemberShape("at", new ScalarRef("DateTimeOffset", Nullable: false))]),
                 }),
         ];
     }

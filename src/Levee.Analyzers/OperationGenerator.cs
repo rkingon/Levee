@@ -723,7 +723,14 @@ public sealed class OperationGenerator : IIncrementalGenerator
             return Shapeless(named.TypeArguments[0], seen, path, input, compilation, stored, own);
         }
         var name = MetadataName(named);
-        if (named.TypeKind == TypeKind.Enum || ContractLanguage.Scalars.Contains(name)
+        if (named.TypeKind == TypeKind.Enum)
+        {
+            return named.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue).GroupBy(f => f.ConstantValue).FirstOrDefault(g => g.Count() > 1) is { } alias
+                ? (here, $"names {string.Join(" and ", alias.Select(f => f.Name))} the one value, which the wire writes by one name, so what a caller means by the "
+                    + "other is lost. Fix: give each member a value of its own; a name kept for an old one is a member of its own, mapped in the handler")
+                : null;
+        }
+        if (ContractLanguage.Scalars.Contains(name)
             || named.ContainingType is null && named.ContainingAssembly.Name == "Levee" && ContractLanguage.LeveeRecords.Contains(name))
         {
             return null;
@@ -793,6 +800,13 @@ public sealed class OperationGenerator : IIncrementalGenerator
         {
             return (here, $"declares a member or constructor besides its parameters, which decides on its own what the wire reads or writes. {Language}");
         }
+        foreach (var parameter in ContractShape.Positional(named))
+        {
+            if (Unwritable(parameter) is { } problem)
+            {
+                return (path.Length == 0 ? parameter.Name : $"{path}.{parameter.Name}", problem);
+            }
+        }
         foreach (var member in named.GetMembers().OfType<IPropertySymbol>().Where(p => !p.IsStatic && p.DeclaredAccessibility == Accessibility.Public))
         {
             var at = path.Length == 0 ? member.Name : $"{path}.{member.Name}";
@@ -806,6 +820,35 @@ public sealed class OperationGenerator : IIncrementalGenerator
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// Why a member's default isn't a value the wire writes, so the published catalog can't show what a caller who leaves it
+    /// out is sent as, or null: a struct's zero (only its converter knows its JSON), an enum value with no name, a number JSON
+    /// has none for.
+    /// </summary>
+    private static string? Unwritable(IParameterSymbol member)
+    {
+        if (!member.HasExplicitDefaultValue)
+        {
+            return null;
+        }
+        var nullable = member.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
+        var type = nullable ? ((INamedTypeSymbol)member.Type).TypeArguments[0] : member.Type;
+        return member.ExplicitDefaultValue switch
+        {
+            null when member.Type.IsValueType && !nullable =>
+                $"defaults to {type.ToDisplayString()}'s zero (= default), which its converter writes as it likes, so no schema can show what a caller that leaves it out "
+                + "is read as. Fix: no default, or make it nullable and default to null",
+            double number when double.IsNaN(number) || double.IsInfinity(number) => NotFinite(number.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            float number when float.IsNaN(number) || float.IsInfinity(number) => NotFinite(number.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            { } value when type.TypeKind == TypeKind.Enum && !type.GetMembers().OfType<IFieldSymbol>().Any(f => f.HasConstantValue && Equals(f.ConstantValue, value)) =>
+                $"defaults to {value}, which names no member of {type.Name}, and the wire writes an enum by its name. Fix: default to one of its members, or have no default",
+            _ => null,
+        };
+
+        static string NotFinite(string number) =>
+            $"defaults to {number}, which the wire can't write: it writes numbers as JSON numbers, and JSON has none for it. Fix: a finite default, or none";
     }
 
     /// <summary>A System.Text.Json attribute (of the given name), or one a library derives from one.</summary>

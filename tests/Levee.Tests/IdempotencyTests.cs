@@ -74,6 +74,39 @@ public sealed class IdempotencyTests
         Assert.Equal(LeveeErrors.IdempotencyReplayed, again.Error!.Code);
     }
 
+    /// <summary>A key's kept answer, as a result written before a deploy that changed the contract would have kept it.</summary>
+    private async Task<Result<Placed>> ReplayKept(string kept)
+    {
+        await _dispatcher.SendAsync(new Place("acme", "ci"), Ada, "key-1", CancellationToken.None);
+        var key = _store.Keys.Single(k => k.Key.EndsWith("/key-1", StringComparison.Ordinal));
+        _store.Keys[key.Key] = (key.Value.Hash, kept);
+        return await _dispatcher.SendAsync(new Place("acme", "ci"), Ada, "key-1", CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task A_kept_answer_without_a_member_added_since_with_a_default_replays_it_as_its_default()
+    {
+        var again = await ReplayKept("""{"name":"ci","ref":"r-ci"}""");
+
+        Assert.Equal(new Placed("ci", "r-ci", 1), again.Value);
+    }
+
+    [Fact]
+    public async Task A_kept_answer_without_a_member_added_since_without_a_default_cant_be_replayed()
+    {
+        var again = await ReplayKept("""{"name":"ci","copies":2}""");
+
+        Assert.Equal(ErrorKind.Internal, again.Error!.Kind);
+    }
+
+    [Fact]
+    public async Task A_kept_answer_with_a_member_removed_since_replays()
+    {
+        var again = await ReplayKept("""{"name":"ci","ref":"r-ci","copies":2,"rush":true}""");
+
+        Assert.Equal(new Placed("ci", "r-ci", 2), again.Value);
+    }
+
     [Fact]
     public async Task A_keyed_result_is_written_once()
     {
@@ -197,6 +230,20 @@ internal sealed class IssueTokenHandler : IOperationHandler<IssueToken, IssuedTo
 {
     public Task<Result<IssuedToken>> HandleAsync(IssueToken operation, OperationContext context, CancellationToken ct) =>
         Task.FromResult<Result<IssuedToken>>(new IssuedToken(operation.Name, $"token-{operation.Name}"));
+}
+
+public sealed record Placed(string Name, string Ref, int Copies = 1);
+
+[Operation("probe.place", "member", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record Place(string Tenant, string Name) : IOperation<Placed>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class PlaceHandler : IOperationHandler<Place, Placed>
+{
+    public Task<Result<Placed>> HandleAsync(Place operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<Placed>>(new Placed(operation.Name, $"r-{operation.Name}", 3));
 }
 
 [Operation("probe.write_once", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]

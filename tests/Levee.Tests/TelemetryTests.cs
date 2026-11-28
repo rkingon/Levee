@@ -174,6 +174,39 @@ public sealed class TelemetryTests
     }
 
     [Fact]
+    public async Task An_admissions_own_transaction_is_told_as_a_subscription_opens_and_as_it_is_rechecked()
+    {
+        var admitting = Build(s => s.AddSingleton(new Gate()).AddScoped<IAdmission, HeldAtGate>());
+        using var traced = Traced.Start();
+
+        var opened = (await admitting.OpenFromClientAsync("probe.ticks", JsonSerializer.SerializeToElement(new { count = 1 }), Ada, Ct)).Value;
+        await admitting.RecheckAsync(opened, Ada, Ct);
+        await Build(s => s.AddScoped<IAdmission, RefuseEverything>()).SubscribeAsync(new Ticks(1), Ada, Ct);
+
+        // Read-only, with nothing to commit: each admission's transaction ends rolled back, admitted or not, and says so.
+        Assert.Equal(["open", "open", "recheck"], traced.Spans.Select(s => (string)Tag(s, "levee.call")!).Order(StringComparer.Ordinal));
+        Assert.All(traced.Spans, s => Assert.Equal("rolled_back", Tag(s, "levee.transaction.outcome")));
+        Assert.All(traced.Measurements, m => Assert.Equal("rolled_back", m.Tags["levee.transaction.outcome"]));
+    }
+
+    [Fact]
+    public void A_kind_ErrorKind_doesnt_name_is_no_error_at_all()
+    {
+        // What a metric's kind dimension is bounded by: no error carries a kind outside the closed set.
+        Assert.Throws<ArgumentOutOfRangeException>(() => Error.Of((ErrorKind)23741, "probe.odd", "Odd."));
+    }
+
+    [Fact]
+    public void A_problem_whose_kind_isnt_one_is_not_the_platforms_own()
+    {
+        var problem = new ProblemView("Internal Server Error", 500, "Odd.", "probe.odd", (ErrorKind)23741, false, "trace", null);
+
+        var read = ContractWire.ReadProblem(problem, 500, null, why => Error.Unavailable(LeveeErrors.Unreachable, why));
+
+        Assert.Equal(LeveeErrors.Unreachable, read.Code);
+    }
+
+    [Fact]
     public async Task A_recheck_is_a_span_of_its_own_that_names_what_ended_the_stream()
     {
         var dispatcher = Build();

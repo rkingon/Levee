@@ -567,13 +567,16 @@ failure a client can read. A raw `HttpClient` has none of what holds those. A ty
 [providers.md](providers.md)) has all of it: its total timeout and retries, retries only for an action declared safe to
 repeat, its failures as Levee's kinds, its logs redacted by `[Secret]` and `[Personal]`, an event per attempt.
 
-In an Adapter or Infrastructure project, then, nothing makes, asks the factory for, is handed or uses an `HttpClient` of
-its own: `new HttpClient(...)` (or an `HttpMessageInvoker`), `IHttpClientFactory.CreateClient` (and the handler factory's
-`CreateHandler`), `WebClient` and `WebRequest`; a constructor's or a method's parameter, a field or a property holding a
-client or one of those factories (a typed client of `AddHttpClient<T>()`'s is handed one), or a delegate that hands one
-back (`Func<HttpClient>`); and a client's own sends (`GetAsync`, `SendAsync`) and the extensions that send through one
-(`GetFromJsonAsync`), however the client was come by. A delegate that takes a client is given one and keeps none: the
-`http => http.BaseAddress = ...` a provider's registration configures is fine.
+In an Adapter or Infrastructure project, then, nothing holds or uses a type that sends HTTP: an `HttpClient` or the
+`HttpMessageInvoker` under it, `WebClient` and `WebRequest` (and every type derived from them), and what hands one out
+(`IHttpClientFactory`, the handler factory, a typed client factory). The rule is held by the type, not by how a value of
+it was come by, so every way in is the same way: one made (`new HttpClient(...)`, `WebRequest.Create`), handed back by
+a call (`CreateClient`, `GetRequiredService<HttpClient>()`), held by a constructor's or a method's parameter, a field,
+a property or what a method returns (a typed client of `AddHttpClient<T>()`'s is handed one; an injected `WebClient`
+is held), wrapped (`Lazy<HttpClient>`, an array, a delegate that hands one back), or used (its own members, and the
+extensions that send through one, `GetFromJsonAsync`). A delegate that takes a client is given one and keeps none, and
+setting a property of the one a provider's registration configures (`http => http.BaseAddress = ...`) is configuring
+it; anything else done with it (a call) is a use.
 
 ```csharp
 // Wrong: a client of its own; a 504 on a charge is an exception, retried by the job as a bug
@@ -611,6 +614,25 @@ A typed client sends only from its own actions: a method of the class `ProviderC
 isn't, so whether it's safe to repeat would be a guess. Two actions sharing a method's name (overloads) or an action's
 name are refused too: a send finds its action by its method's name, and its calls are logged by the action's. An overload
 that's the same action calls the one marked.
+
+A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`) or read (`ProviderReply.Read<T>`, or the 2xx body
+`SendAsync<T>(request, ct)` reads), is one of the vendor's records, in every role: the provider's log redacts a body by
+its record's `[Secret]` and `[Personal]` marks, and a `string`, a `JsonElement` or a collection at the root has no
+members to mark, so it would be logged as the vendor's data has it. A record that gathers what the vendor sent into
+`[JsonExtensionData]`, anywhere in it, is refused too: those members no record declares, so no mark can name them. A
+body with nothing to read is `Unit`; what an action's own read answers (a header's value) needn't be a record.
+
+```csharp
+// Wrong: text, which no mark redacts
+[ProviderAction("status", SafeToRepeat = true)]
+public Task<Result<string>> StatusAsync(CancellationToken ct) => acme.SendAsync(ProviderRequest.Get("status"), r => r.Read<string>(), ct);
+
+// Right: the vendor's record, its members marked
+internal sealed record AcmeStatus(string State, [property: Personal] string Contact);
+
+[ProviderAction("status", SafeToRepeat = true)]
+public Task<Result<AcmeStatus>> StatusAsync(CancellationToken ct) => acme.SendAsync<AcmeStatus>(ProviderRequest.Get("status"), ct);
+```
 
 A vendor's SDK that builds its own transport isn't seen, so it isn't refused, and has none of this; one that asks to be
 handed an `HttpClient` is refused, since the client would be one of its own. The rule doesn't hold a vendor's types inside
@@ -662,6 +684,16 @@ sees Application; a test may declare its own), as a public, top-level, non-gener
   property or field, a constructor, a base, a struct, an interface, a JSON attribute (`[JsonPropertyName]` aside). A
   checked value (an email, a positive quantity) is a value object, its converter the check. The catalog holds the same
   rule where it's made, from the wire's own metadata.
+- **What the published catalog shows is what the wire does**: an enum's members each have a value of their own (an
+  alias, `Big = Large`, is written by one name, so what a caller means by the other is lost), and a member's default is a
+  value the wire writes, since `catalog.json` records it as what a caller that leaves the member out is read as: not a
+  struct's zero (`Guid Id = default`, whose JSON only its converter knows; make it `Guid? Id = null`), not an enum value
+  no member names, not a number JSON has none for (`double.NaN`).
+
+```csharp
+public enum Plan { Free, Pro, Premium = Pro }                // refused: Pro and Premium are written by one name
+public sealed record Order(int Copies = 1, Plan Plan = Plan.Free, Guid? Batch = null); // in the language
+```
 - **Value objects say what they write**: a type of the app's that a converter of its own writes, in the input or the
   result, declares the primitive it's written as. No schema can read a converter, so without it every client and agent
   sees the member as anything at all. A value object is one JSON scalar (a string, number, bool, enum, Guid, date or

@@ -923,7 +923,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         async Task Begin()
         {
             await using var scope = host.Services.CreateAsyncScope();
-            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Ct);
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Unwitnessed.Instance, Ct);
         }
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(Begin);
@@ -1257,7 +1257,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         await using var scope = host.Services.CreateAsyncScope();
         try
         {
-            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Ct);
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Unwitnessed.Instance, Ct);
             return null;
         }
         catch (InvalidOperationException e)
@@ -1327,7 +1327,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         {
             await using var scope = host.Services.CreateAsyncScope();
             var factory = scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
-            await using var unit = await factory.BeginAsync(new WorkScope("acme", ReadOnly: false), Ct);
+            await using var unit = await factory.BeginAsync(new WorkScope("acme", ReadOnly: false), Unwitnessed.Instance, Ct);
             try
             {
                 await work(scope.ServiceProvider.GetRequiredService<PlansDb>(), scope.ServiceProvider.GetRequiredService<IFlush>());
@@ -1424,6 +1424,23 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
 
         Assert.Contains("EnableRetryOnFailure", refused.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task An_interceptor_of_EFs_transactions_is_refused_at_start()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(postgres.App).AddInterceptors(new AfterCommit()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        using var host = builder.Build();
+
+        var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("AfterCommit, an interceptor of EF's transactions", refused.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class AfterCommit : Microsoft.EntityFrameworkCore.Diagnostics.DbTransactionInterceptor;
 
     [Fact]
     public async Task Owner_work_lasts_until_its_last_run_ends_in_any_order()

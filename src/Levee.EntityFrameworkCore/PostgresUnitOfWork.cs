@@ -216,6 +216,14 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
             return $"{name} doesn't carry Levee's guard, so it would run commands outside every operation. Fix: take "
                 + $"DbContextOptions<{name}> in its constructor and configure it in AddDbContext, not OnConfiguring.";
         }
+        // Its commit is the connection's, not EF's (PostgresUnitOfWork.CommitAsync): an interceptor of EF's transactions would
+        // see them open and never see them commit.
+        if (interceptors.OfType<Microsoft.EntityFrameworkCore.Diagnostics.IDbTransactionInterceptor>().FirstOrDefault() is { } around)
+        {
+            return $"{name} carries {around.GetType().Name}, an interceptor of EF's transactions: Levee's unit of work commits each operation's "
+                + "transaction on the connection itself, so it would never see a commit. Fix: remove it; what follows a commit is a job the "
+                + "operation enqueues, which commits with it.";
+        }
         if (AggregateLanguage.Problem(db.Model) is { } aggregates)
         {
             return $"{name}: {aggregates}";
@@ -475,14 +483,16 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         return null;
     }
 
-    public async Task<IUnitOfWork> BeginAsync(WorkScope scope, CancellationToken ct)
+    public async Task<IUnitOfWork> BeginAsync(WorkScope scope, ITransactionWitness witness, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(witness);
         Verify();
         if (db.Database.CurrentTransaction is not null)
         {
             throw new InvalidOperationException($"{typeof(TContext).Name} already has a transaction: an operation's unit of work opens its own.");
         }
         var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        witness.TransactionOpened();
         LeveeTransactions.Add(tx.GetDbTransaction());
         try
         {
@@ -506,7 +516,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             }
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
             Aggregates.Begin(db);
-            return new PostgresUnitOfWork(db, tx, scope, ambient);
+            return new PostgresUnitOfWork(db, tx, scope, ambient, witness);
         }
         catch
         {
@@ -517,7 +527,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     }
 }
 
-internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx, WorkScope scope, AmbientTransaction ambient) : IUnitOfWork
+internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx, WorkScope scope, AmbientTransaction ambient, ITransactionWitness witness)
+    : IUnitOfWork
 {
     private bool _committed;
 
@@ -568,18 +579,27 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
                 $"select {Schema}.levee_idempotency_complete({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
                 key.Subject, key.Operation, key.Key, new NpgsqlParameter<string?>("result", NpgsqlTypes.NpgsqlDbType.Text) { TypedValue = result }, key.Lifetime), ct);
         }
+        // The connection's own transaction, not EF's around it: EF runs its interceptors and diagnostics after the store
+        // answered, inside the same call, so one throwing there would make a durable commit look like a failed one.
+        var transaction = tx.GetDbTransaction();
         try
         {
-            await tx.CommitAsync(ct);
+            await transaction.CommitAsync(ct);
         }
         // An ERROR answered to COMMIT (a deferred constraint, a serialization failure) is its rollback, confirmed. No answer, or
         // one that ends the session, confirms nothing: a backend terminated as it waits on a synchronous replica has already
         // committed locally, and says so only in a FATAL.
-        catch (NpgsqlException e) when (e is not PostgresException { InvariantSeverity: "ERROR" })
+        catch (Exception e) when (e is not PostgresException { InvariantSeverity: "ERROR" })
         {
-            throw new CommitUnconfirmedException(e);
+            witness.TransactionEnded(TransactionOutcome.Unknown);
+            if (e is NpgsqlException)
+            {
+                throw new CommitUnconfirmedException(e);
+            }
+            throw;
         }
         _committed = true;
+        witness.TransactionEnded(TransactionOutcome.Committed);
     }
 
     public async ValueTask DisposeAsync()

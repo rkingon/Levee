@@ -44,8 +44,8 @@ public sealed class GeneratedDiffTests
     {
         var put = Assert.Single(Generated.Catalog(Put("Outer<int>.Row A, Outer<string>.Row B", Outer)));
 
-        Assert.Equal(new RecordShape([new("value", TypeRef.Parse("int"), true)]), put.Types["App.Outer<int>.Row"], ShapeOf.Records);
-        Assert.Equal(new RecordShape([new("value", TypeRef.Parse("string?"), true)]), put.Types["App.Outer<string?>.Row"], ShapeOf.Records);
+        Assert.Equal(new RecordShape([new("value", TypeRef.Parse("int"))]), put.Types["App.Outer<int>.Row"], ShapeOf.Records);
+        Assert.Equal(new RecordShape([new("value", TypeRef.Parse("string?"))]), put.Types["App.Outer<string?>.Row"], ShapeOf.Records);
     }
 
     [Fact]
@@ -64,6 +64,70 @@ public sealed class GeneratedDiffTests
 
         Assert.Equal("list<int>", ((RecordShape)put.Types["App.Page<int>"]).Members.Single().Type.ToString());
         Assert.Equal("list<string?>", ((RecordShape)put.Types["App.Page<string?>"]).Members.Single().Type.ToString());
+    }
+
+    public sealed record Box<T>(T Item);
+
+    public sealed record ClassBox<T>(T Item)
+        where T : class;
+
+    [Fact]
+    public void A_type_parameter_constrained_to_a_class_no_longer_takes_null_so_the_change_is_seen()
+    {
+        // The wire reads the member by its parameter: unconstrained takes null, constrained class refuses it.
+        Assert.Null(JsonSerializer.Deserialize<Box<string>>("""{"item":null}""", LeveeJson.Options)!.Item);
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<ClassBox<string>>("""{"item":null}""", LeveeJson.Options));
+
+        var changes = Changes(Put("Box<string> A", "public sealed record Box<T>(T Item);"), Put("Box<string> A", "public sealed record Box<T>(T Item) where T : class;"));
+
+        Assert.Contains(changes, c => c.Breaking && c.Message.StartsWith("input.a.item no longer takes null", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("where T : notnull", "T Item", "string")]
+    [InlineData("where T : class", "T? Item", "string?")]
+    [InlineData("where T : class?", "T Item", "string?")]
+    [InlineData("where T : System.IComparable", "T Item", "string?")]
+    public void A_type_parameters_member_takes_null_as_the_wire_reads_it(string constraint, string member, string type)
+    {
+        var put = Assert.Single(Generated.Catalog(Put("Box<string> A", $"public sealed record Box<T>({member}) {constraint};")));
+
+        Assert.Equal(type, ((RecordShape)put.Types["App.Box<string?>"]).Members.Single().Type.ToString());
+    }
+
+    public sealed record Order(int Copies = 1);
+
+    [Fact]
+    public void An_input_default_changed_sends_a_caller_that_leaves_it_out_as_something_else_so_its_a_break()
+    {
+        Assert.Equal(1, JsonSerializer.Deserialize<Order>("{}", LeveeJson.Options)!.Copies);
+
+        var change = Assert.Single(Changes(Put("int Copies = 1"), Put("int Copies = 2")));
+
+        Assert.True(change.Breaking);
+        Assert.StartsWith("input.copies defaults to 2, was 1", change.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_default_is_in_the_catalog_as_the_wire_writes_it()
+    {
+        var put = Assert.Single(Generated.Catalog(Put(
+            "int Size, int Copies = 1, string? Note = null, string Kind = \"a\\\"b\", Tier Tier = Tier.Pro, Tier? Was = Tier.Free, double Rate = 0.1, decimal Price = 1.50m, char Mark = 'x', bool Rush = true",
+            "public enum Tier { Free, [System.Text.Json.Serialization.JsonStringEnumMemberName(\"pro-plan\")] Pro }")));
+
+        var defaults = ((RecordShape)put.Types["App.Put"]).Members.Select(m => m.Default?.Json).ToList();
+
+        Assert.Equal([null, "1", "null", "\"a\\\"b\"", "\"pro-plan\"", "\"free\"", "0.1", "1.50", "\"x\"", "true"], defaults);
+        object?[] wire = [1, null, "a\"b", Tier.Pro, Tier.Free, 0.1, 1.50m, 'x', true];
+        Assert.All(wire.Select((value, i) => (value, i)), d =>
+            Assert.True(JsonElement.DeepEquals(JsonDocument.Parse(defaults[d.i + 1]!).RootElement, JsonSerializer.SerializeToElement(d.value, LeveeJson.Options)), defaults[d.i + 1]));
+    }
+
+    public enum Tier
+    {
+        Free,
+        [System.Text.Json.Serialization.JsonStringEnumMemberName("pro-plan")]
+        Pro,
     }
 
     private sealed class ShapeOf : IEqualityComparer<TypeShape>

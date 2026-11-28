@@ -142,13 +142,16 @@ public sealed class GeneratorTests
         Assert.Contains("LEVEE104", output.Ids);
     }
 
-    [Fact]
-    public async Task An_operation_with_effects_says_whether_it_can_be_repeated()
+    [Theory]
+    [InlineData("Effects.Write")]
+    // Reading beside acting outside the platform is no read: whoever tries it again would act again.
+    [InlineData("Effects.Read | Effects.External")]
+    public async Task An_operation_with_effects_says_whether_it_can_be_repeated(string effects)
     {
-        var output = await Probe.CompileAsync("Contracts", """
+        var output = await Probe.CompileAsync("Contracts", $$"""
             using Levee;
             namespace App;
-            [Operation("notes.create", "member", Effects = Effects.Write, Platform = true)]
+            [Operation("notes.create", "member", Effects = {{effects}}, Platform = true)]
             public sealed record CreateNote : IOperation<int>;
             """, "App", Levee);
 

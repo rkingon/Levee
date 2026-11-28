@@ -67,9 +67,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
         var (descriptor, input) = found.Value;
         var body = System.Text.Encoding.UTF8.GetBytes(input.GetRawText());
         var key = descriptor.ReadOnly || !_options.IdempotencyKeys ? null : Guid.CreateVersion7().ToString();
-        var retries = descriptor.ReadOnly || key is not null && ((descriptor.Effects & Effects.External) == 0 || descriptor.Idempotency == Idempotency.Idempotent)
-            ? _options.Retries
-            : 0;
+        var retries = descriptor.MayTryAgain(writesHeld: key is not null) ? _options.Retries : 0;
         var answered = await WithRetriesAsync<object?>(retries, async () =>
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, Path(descriptor.Name)) { Content = new ByteArrayContent(body) };

@@ -74,6 +74,18 @@ public sealed class ProviderTests
     [InlineData("public static class Calls { public static object Go(object held) => ((HttpClient)held).GetAsync(\"x\"); }", "HttpClient.GetAsync")]
     [InlineData("public static class Calls { public static object Go(object held) => ((HttpMessageInvoker)held).SendAsync(new HttpRequestMessage(), default); }", "HttpMessageInvoker.SendAsync")]
     [InlineData("public static class Calls { public static object Go(object held) => System.Net.Http.Json.HttpClientJsonExtensions.GetFromJsonAsync<Quote>((HttpClient)held, \"x\"); }", "HttpClientJsonExtensions.GetFromJsonAsync")]
+    [InlineData("#pragma warning disable SYSLIB0014\npublic sealed class Legacy(WebClient web) { public Task<string> Go() => web.DownloadStringTaskAsync(\"https://x\"); }", "Legacy.web, a WebClient,")]
+    [InlineData("#pragma warning disable SYSLIB0014\npublic sealed class Legacy(WebClient web) { public Task<string> Go() => web.DownloadStringTaskAsync(\"https://x\"); }", "WebClient.DownloadStringTaskAsync")]
+    [InlineData("public static class Calls { public static object Go(IServiceProvider s) => Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<HttpClient>(s); }", "ServiceProviderServiceExtensions.GetRequiredService")]
+    [InlineData("public interface IClients { HttpClient Make(); }", "IClients.Make, a HttpClient,")]
+    [InlineData("public static class Calls { public static Func<HttpClient, Uri?> Go() => c => c.BaseAddress; }", "HttpClient.BaseAddress")]
+    [InlineData("""
+        public static class Registration
+        {
+            public static void Add(Microsoft.Extensions.DependencyInjection.IServiceCollection services) =>
+                LeveeProviderServiceCollectionExtensions.AddLeveeProvider<Vendor>(services, http => http.CancelPendingRequests());
+        }
+        """, "HttpClient.CancelPendingRequests")]
     public async Task An_adapter_sends_no_http_around_a_typed_provider_client(string source, string named)
     {
         foreach (var role in new[] { "Adapter", "Infrastructure" })
@@ -218,6 +230,76 @@ public sealed class ProviderTests
 
             Assert.Contains(Raw(output), m => m.StartsWith(named, StringComparison.Ordinal));
         }
+    }
+
+    [Theory]
+    [InlineData("""
+        [ProviderAction("raw", SafeToRepeat = true)]
+        public Task<Result<System.Text.Json.JsonElement>> RawAsync(CancellationToken ct) => other.SendAsync<System.Text.Json.JsonElement>(ProviderRequest.Get("q"), ct);
+        """, "ProviderClient.SendAsync takes System.Text.Json.JsonElement as a vendor's body, and System.Text.Json.JsonElement isn't one")]
+    [InlineData("""
+        [ProviderAction("text", SafeToRepeat = true)]
+        public Task<Result<string>> TextAsync(CancellationToken ct) => other.SendAsync(ProviderRequest.Get("q"), reply => reply.Read<string>(), ct);
+        """, "ProviderReply.Read takes string as a vendor's body, and string isn't one")]
+    [InlineData("""
+        [ProviderAction("note")]
+        public Task<Result<Unit>> NoteAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Post("notes", "hello"), ct);
+        """, "ProviderRequest.Post takes string as a vendor's body")]
+    [InlineData("""
+        [ProviderAction("many")]
+        public Task<Result<Unit>> ManyAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Put("notes", new System.Collections.Generic.List<Quote>()), ct);
+        """, "ProviderRequest.Put takes System.Collections.Generic.List<Quote> as a vendor's body")]
+    [InlineData("""
+        [ProviderAction("wide", SafeToRepeat = true)]
+        public Task<Result<Wide>> WideAsync(CancellationToken ct) => other.SendAsync<Wide>(ProviderRequest.Get("q"), ct);
+        """, "ProviderClient.SendAsync takes Wide as a vendor's body, and Wide.Rest gathers what the vendor sent into [JsonExtensionData]")]
+    [InlineData("""
+        [ProviderAction("outer", SafeToRepeat = true)]
+        public Task<Result<Outer>> OuterAsync(CancellationToken ct) => other.SendAsync(ProviderRequest.Get("q"), reply => reply.Read<Outer>(), ct);
+        """, "ProviderReply.Read takes Outer as a vendor's body, and Wide.Rest gathers what the vendor sent into [JsonExtensionData]")]
+    public async Task A_vendors_body_is_one_of_its_records_gathering_nothing_into_extension_data(string action, string named)
+    {
+        foreach (var role in new[] { "Adapter", "Infrastructure", "Composition" })
+        {
+            var output = await Compile(role, $$"""
+                public sealed record Wide(string Id)
+                {
+                    [System.Text.Json.Serialization.JsonExtensionData]
+                    public System.Collections.Generic.Dictionary<string, object>? Rest { get; init; }
+                }
+
+                public sealed record Outer(System.Collections.Generic.List<Wide> Inner);
+
+                [Provider("other")]
+                public sealed class Other(ProviderClient<Other> other)
+                {
+                    {{action}}
+                }
+                """);
+
+            Assert.Contains(Raw(output), m => m.StartsWith(named, StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task A_vendors_records_and_Unit_are_its_bodies()
+    {
+        var output = await Compile("Adapter", """
+            public sealed record Order(string Id, [property: Personal] string Email);
+
+            [Provider("other")]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("order")]
+                public Task<Result<Order>> OrderAsync(Quote quote, CancellationToken ct) => other.SendAsync<Order>(ProviderRequest.Post("orders", quote), ct);
+
+                [ProviderAction("forget")]
+                public Task<Result<Unit>> ForgetAsync(CancellationToken ct) =>
+                    other.SendAsync(ProviderRequest.Delete("orders/1"), reply => reply.Status == HttpStatusCode.NoContent ? reply.Read<Unit>() : reply.Unexpected(), ct);
+            }
+            """);
+
+        Assert.Empty(output.Errors);
     }
 
     [Theory]

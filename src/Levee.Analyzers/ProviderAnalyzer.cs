@@ -6,34 +6,28 @@ using Microsoft.CodeAnalysis.Operations;
 namespace Levee.Analyzers;
 
 /// <summary>
-/// LEVEE023: a vendor is called only through its typed provider client. An Adapter or Infrastructure project makes, asks the
-/// factory for, is handed or uses no HttpClient of its own; a <c>ProviderClient&lt;T&gt;</c> sends only from one of the
-/// declared actions of a <c>T</c> it names (a type parameter names none), the compiler naming the action; and no two actions
-/// share a method's or an action's name.
+/// LEVEE023: a vendor is called only through its typed provider client. In an Adapter or Infrastructure project nothing
+/// holds or uses a type that sends HTTP, but a provider's registration setting its client's properties; a
+/// <c>ProviderClient&lt;T&gt;</c> sends only from one of the declared actions of a <c>T</c> it names (a type parameter
+/// names none), the compiler naming the action; no two actions share a method's or an action's name; and a vendor's body
+/// is one of its records, gathering nothing into extension data.
 /// </summary>
+/// <remarks>
+/// Held by the type, not by how a value of it was come by: whatever makes, hands over, keeps or calls a sender is the same
+/// sender, so a way in nobody listed (a client the container hands back, an older client injected) is held all the same.
+/// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ProviderAnalyzer : DiagnosticAnalyzer
 {
     private const string ProviderClient = "Levee.Http.ProviderClient`1";
+    private const string ProviderRequest = "Levee.Http.ProviderRequest";
+    private const string ProviderReply = "Levee.Http.ProviderReply";
+    private const string Registration = "Levee.Http.LeveeProviderServiceCollectionExtensions";
     private const string ActionAttribute = "Levee.Http.ProviderActionAttribute";
-
-    /// <summary>What hands out a client of its own: the factory's ways in, and the BCL's older clients.</summary>
-    private static readonly ImmutableDictionary<string, ImmutableHashSet<string>> ClientMakers = new Dictionary<string, ImmutableHashSet<string>>
-    {
-        ["System.Net.Http.IHttpClientFactory"] = ImmutableHashSet.Create("CreateClient"),
-        ["System.Net.Http.HttpClientFactoryExtensions"] = ImmutableHashSet.Create("CreateClient"),
-        ["Microsoft.Extensions.Http.ITypedHttpClientFactory<TClient>"] = ImmutableHashSet.Create("CreateClient"),
-        ["System.Net.Http.IHttpMessageHandlerFactory"] = ImmutableHashSet.Create("CreateHandler"),
-        ["System.Net.Http.HttpMessageHandlerFactoryExtensions"] = ImmutableHashSet.Create("CreateHandler"),
-        ["System.Net.WebRequest"] = ImmutableHashSet.Create("Create", "CreateHttp", "CreateDefault"),
-    }.ToImmutableDictionary();
-
-    /// <summary>What a type of an adapter's may not hold: a client, or the factories that hand one out.</summary>
-    private static readonly ImmutableHashSet<string> Factories = ImmutableHashSet.Create(
-        "System.Net.Http.IHttpClientFactory", "System.Net.Http.IHttpMessageHandlerFactory", "Microsoft.Extensions.Http.ITypedHttpClientFactory<TClient>");
+    private const string ExtensionData = "System.Text.Json.Serialization.JsonExtensionDataAttribute";
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.RawHttp, Descriptors.UndeclaredAction, Descriptors.ActionTwice);
+        ImmutableArray.Create(Descriptors.RawHttp, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.VendorExtensionData);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -48,72 +42,49 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             }
             if (role is Role.Adapter or Role.Infrastructure)
             {
-                start.RegisterOperationAction(c => Known.Unless(c, () => OnCreation(c, role)), OperationKind.ObjectCreation);
-                start.RegisterOperationAction(c => Known.Unless(c, () => OnMaker(c, role)), OperationKind.Invocation, OperationKind.MethodReference);
-                start.RegisterSymbolAction(c => OnHeld(c, role), SymbolKind.NamedType);
+                var http = new Http(start.Compilation);
+                start.RegisterOperationAction(c => Known.Unless(c, () => http.OnUsed(c, role)),
+                    OperationKind.ObjectCreation, OperationKind.Invocation, OperationKind.MethodReference, OperationKind.PropertyReference,
+                    OperationKind.FieldReference, OperationKind.EventReference);
+                start.RegisterSymbolAction(c => http.OnHeld(c, role), SymbolKind.NamedType);
             }
             if (start.Compilation.GetTypeByMetadataName(ProviderClient) is { } client)
             {
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnSend(c, client)), OperationKind.Invocation, OperationKind.MethodReference);
+                start.RegisterOperationAction(c => Known.Unless(c, () => OnBody(c, client)), OperationKind.Invocation);
                 start.RegisterSymbolAction(OnActions, SymbolKind.NamedType);
             }
         });
     }
 
-    private static void OnCreation(OperationAnalysisContext context, Role role)
-    {
-        if (context.Operation.Type is INamedTypeSymbol type && (Invoker(type) || Derives(type, "System.Net.WebClient")))
-        {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.RawHttp, context.Operation.Syntax.GetLocation(), $"new {type.Name}", role));
-        }
-    }
-
-    private static void OnMaker(OperationAnalysisContext context, Role role)
-    {
-        var method = context.Operation switch
-        {
-            IInvocationOperation i => i.TargetMethod,
-            IMethodReferenceOperation m => m.Method,
-            _ => null,
-        };
-        if (method is null)
-        {
-            return;
-        }
-        var owner = method.ContainingType;
-        // A factory of the app's own is the factory all the same, called as itself or through the interface.
-        var makes = new[] { owner }.Concat(owner.AllInterfaces)
-            .Any(t => ClientMakers.TryGetValue(t.OriginalDefinition.ToDisplayString(), out var members) && members.Contains(method.Name));
-        // A client used, however it was come by: its own methods, and the extensions that send through one (GetFromJsonAsync).
-        var sends = (!method.IsStatic && Invoker(owner))
-            || ((method.ReducedFrom ?? method) is { IsExtensionMethod: true } extension && extension.Parameters.Length > 0
-                && extension.Parameters[0].Type is INamedTypeSymbol receiver && Invoker(receiver));
-        if (makes || sends)
-        {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.RawHttp, context.Operation.Syntax.GetLocation(), $"{owner.Name}.{method.Name}", role));
-        }
-    }
-
     /// <summary>
-    /// A client, or a factory of them, handed over by the container or kept, or handed to a method: a typed client of
-    /// <c>AddHttpClient&lt;T&gt;</c>'s is one. A lambda's parameter isn't held: the one a provider's registration configures is
-    /// handed only to set its address.
+    /// The client a provider's registration configures, set (<c>http =&gt; http.BaseAddress = ...</c>): a property of the
+    /// parameter of the lambda handed to <c>AddLeveeProvider</c>'s <c>configure</c>. Anything else done with it (a call) is a use.
     /// </summary>
-    private static void OnHeld(SymbolAnalysisContext context, Role role)
+    private static bool Configures(IPropertyReferenceOperation property)
     {
-        var type = (INamedTypeSymbol)context.Symbol;
-        var held = type.InstanceConstructors.Where(c => !c.IsImplicitlyDeclared).SelectMany(c => c.Parameters).Select(p => ((ISymbol)p, p.Type))
-            .Concat(type.GetMembers().OfType<IMethodSymbol>().Where(m => m.MethodKind == MethodKind.Ordinary && !m.IsImplicitlyDeclared)
-                .SelectMany(m => m.Parameters).Select(p => ((ISymbol)p, p.Type)))
-            .Concat(type.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsImplicitlyDeclared).Select(f => ((ISymbol)f, f.Type)))
-            .Concat(type.GetMembers().OfType<IPropertySymbol>().Select(p => ((ISymbol)p, p.Type)));
-        foreach (var (symbol, heldType) in held)
+        if (Unwrapped(property.Instance) is not IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.AnonymousFunction } lambda })
         {
-            if (Raw(heldType) is { } raw && symbol.Locations.FirstOrDefault() is { IsInSource: true } location && !Known.IsLeveeGenerated(location.SourceTree))
+            return false;
+        }
+        for (var at = property.Parent; at is not null; at = at.Parent)
+        {
+            if (at is IAnonymousFunctionOperation function && SymbolEqualityComparer.Default.Equals(function.Symbol, lambda))
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.RawHttp, location, $"{type.Name}.{symbol.Name}, a {raw.Name},", role));
+                return function.Parent is IDelegateCreationOperation { Parent: IArgumentOperation { Parameter.Name: "configure", Parent: IInvocationOperation registration } }
+                    && registration.TargetMethod.Name == "AddLeveeProvider" && registration.TargetMethod.ContainingType.ToDisplayString() == Registration;
             }
         }
+        return false;
+    }
+
+    private static IOperation? Unwrapped(IOperation? operation)
+    {
+        while (operation is IConversionOperation conversion)
+        {
+            operation = conversion.Operand;
+        }
+        return operation;
     }
 
     /// <summary>
@@ -133,7 +104,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         {
             return;
         }
-        var caller = Member(context.ContainingSymbol);
+        var caller = Caller(context.ContainingSymbol);
         // A client of a type parameter is any typed client's: a helper over it sends as an action whose declaration it isn't.
         var declared = typed is INamedTypeSymbol named && caller is IMethodSymbol action
             && SymbolEqualityComparer.Default.Equals(action.ContainingType?.OriginalDefinition, named.OriginalDefinition)
@@ -145,8 +116,81 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         }
     }
 
+    /// <summary>
+    /// A vendor's body, sent (<c>ProviderRequest.Post</c>, <c>Put</c>, <c>Patch</c>) or read (<c>ProviderReply.Read</c>, or
+    /// the 2xx's body <c>SendAsync&lt;T&gt;</c> reads): one of the vendor's records, or <c>Unit</c> for nothing read.
+    /// </summary>
+    private static void OnBody(OperationAnalysisContext context, INamedTypeSymbol client)
+    {
+        var method = ((IInvocationOperation)context.Operation).TargetMethod;
+        var owner = method.ContainingType.OriginalDefinition;
+        var body = owner.ToDisplayString() switch
+        {
+            ProviderRequest when method.Name is "Post" or "Put" or "Patch" && method.TypeArguments.Length == 1 => method.TypeArguments[0],
+            ProviderReply when method.Name == "Read" => method.TypeArguments[0],
+            // The overload with a read of the action's own reads its bodies with Read: what it answers needn't be one.
+            _ when SymbolEqualityComparer.Default.Equals(owner, client) && method.Name == "SendAsync" && method.Parameters.Length == 3 => method.TypeArguments[0],
+            _ => null,
+        };
+        if (body is null || body.ToDisplayString() == "Levee.Unit")
+        {
+            return;
+        }
+        var takes = $"{method.ContainingType.Name}.{method.Name}";
+        if (body is not INamedTypeSymbol { IsRecord: true } record)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorBody, context.Operation.Syntax.GetLocation(), takes, body.ToDisplayString()));
+        }
+        else if (Gathered(record, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default)) is { } member)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorExtensionData, context.Operation.Syntax.GetLocation(), takes, record.Name, member));
+        }
+    }
+
+    /// <summary>A member marked <c>[JsonExtensionData]</c> anywhere in what <paramref name="type"/> writes, by its owner's name.</summary>
+    private static string? Gathered(ITypeSymbol type, HashSet<ITypeSymbol> seen)
+    {
+        if (!seen.Add(type) || type.SpecialType != SpecialType.None)
+        {
+            return null;
+        }
+        if (type is IArrayTypeSymbol array)
+        {
+            return Gathered(array.ElementType, seen);
+        }
+        if (type is not INamedTypeSymbol named)
+        {
+            return null;
+        }
+        foreach (var argument in named.TypeArguments)
+        {
+            if (Gathered(argument, seen) is { } inArgument)
+            {
+                return inArgument;
+            }
+        }
+        // What's declared by the app is walked; the framework's types gather nothing of a vendor's.
+        if (!named.Locations.Any(l => l.IsInSource))
+        {
+            return null;
+        }
+        foreach (var member in named.GetMembers().Where(m => m is IPropertySymbol or IFieldSymbol { IsImplicitlyDeclared: false } && !m.IsStatic))
+        {
+            if (member.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == ExtensionData))
+            {
+                return $"{named.Name}.{member.Name}";
+            }
+            var memberType = member is IPropertySymbol p ? p.Type : ((IFieldSymbol)member).Type;
+            if (Gathered(memberType, seen) is { } nested)
+            {
+                return nested;
+            }
+        }
+        return null;
+    }
+
     /// <summary>The member a caller's name is taken from: a lambda's or local function's is the member it's written in.</summary>
-    private static ISymbol? Member(ISymbol? symbol)
+    private static ISymbol? Caller(ISymbol? symbol)
     {
         while (symbol is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction })
         {
@@ -175,33 +219,100 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    /// <summary>
-    /// A client or a factory of them, or one wrapped (Lazy&lt;T&gt;, an array). A delegate holds only what it hands back: one that
-    /// takes a client (a registration's <c>Action&lt;HttpClient&gt;</c>, which sets its address) is given one, and keeps none.
-    /// </summary>
-    private static INamedTypeSymbol? Raw(ITypeSymbol type) => type switch
+    /// <summary>What sends HTTP in a compilation, and what it's held to there.</summary>
+    private sealed class Http(Compilation compilation)
     {
-        INamedTypeSymbol named when Invoker(named) || Factories.Contains(named.OriginalDefinition.ToDisplayString()) => named,
-        INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } invoke } => invoke.Parameters
-            .Where(p => p.RefKind is RefKind.Out or RefKind.Ref).Select(p => p.Type).Prepend(invoke.ReturnType)
-            .Select(Raw).FirstOrDefault(r => r is not null),
-        INamedTypeSymbol { IsGenericType: true } generic => generic.TypeArguments.Select(Raw).FirstOrDefault(r => r is not null),
-        IArrayTypeSymbol array => Raw(array.ElementType),
-        _ => null,
-    };
+        /// <summary>What sends HTTP, and every type derived from it: a client or the invoker under it, and the BCL's older clients.</summary>
+        private readonly ImmutableArray<INamedTypeSymbol> _senders = Resolve(compilation, "System.Net.Http.HttpMessageInvoker", "System.Net.WebClient", "System.Net.WebRequest");
 
-    /// <summary>What sends a request: <c>HttpClient</c>, or the invoker under it.</summary>
-    private static bool Invoker(INamedTypeSymbol type) => Derives(type, "System.Net.Http.HttpMessageInvoker");
+        /// <summary>What hands out a sender, and every type that implements it.</summary>
+        private readonly ImmutableArray<INamedTypeSymbol> _factories = Resolve(compilation,
+            "System.Net.Http.IHttpClientFactory", "System.Net.Http.IHttpMessageHandlerFactory", "Microsoft.Extensions.Http.ITypedHttpClientFactory`1");
 
-    private static bool Derives(INamedTypeSymbol? type, string name)
-    {
-        for (var t = type; t is not null; t = t.BaseType)
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<INamedTypeSymbol, bool> _sends = new(SymbolEqualityComparer.Default);
+
+        private static ImmutableArray<INamedTypeSymbol> Resolve(Compilation compilation, params string[] names) =>
+            [.. names.Select(compilation.GetTypeByMetadataName).OfType<INamedTypeSymbol>()];
+
+        /// <summary>
+        /// A sender used: made, called (its own members, an extension over one, a static member of one), or handed back by a call,
+        /// a property or a field. Setting a property of the client a provider's registration configures is configuring it.
+        /// </summary>
+        public void OnUsed(OperationAnalysisContext context, Role role)
         {
-            if (t.ToDisplayString() == name)
+            var used = context.Operation switch
             {
-                return true;
+                IObjectCreationOperation { Type: INamedTypeSymbol type } when Sends(type) => $"new {type.Name}",
+                IInvocationOperation i => Member(i.TargetMethod, i.TargetMethod.ReturnType),
+                IMethodReferenceOperation m => Member(m.Method, m.Method.ReturnType),
+                IPropertyReferenceOperation p when !Configures(p) => Member(p.Property, p.Property.Type),
+                IFieldReferenceOperation f => Member(f.Field, f.Field.Type),
+                IEventReferenceOperation e => Member(e.Event, e.Event.Type),
+                _ => null,
+            };
+            if (used is not null)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.RawHttp, context.Operation.Syntax.GetLocation(), used, role));
             }
         }
-        return false;
+
+        /// <summary>A member of a sender's, an extension over one, or one that hands one back: named as its owner's.</summary>
+        private string? Member(ISymbol member, ITypeSymbol result)
+        {
+            var declared = member is IMethodSymbol method ? method.ReducedFrom ?? method : member;
+            var over = declared is IMethodSymbol { IsExtensionMethod: true, Parameters.Length: > 0 } extension ? extension.Parameters[0].Type : null;
+            return Sends(declared.ContainingType) || (over is not null && Held(over) is not null) || Held(result) is not null
+                ? $"{declared.ContainingType.Name}.{declared.Name}"
+                : null;
+        }
+
+        /// <summary>
+        /// A sender held: a field, a property, a method's or a constructor's parameter, or what a method hands back, of a
+        /// sender's type or wrapping one. A lambda's parameter isn't held: what it's handed is used where it's used.
+        /// </summary>
+        public void OnHeld(SymbolAnalysisContext context, Role role)
+        {
+            var type = (INamedTypeSymbol)context.Symbol;
+            var methods = type.GetMembers().OfType<IMethodSymbol>().Where(m => m.MethodKind is MethodKind.Ordinary or MethodKind.Constructor && !m.IsImplicitlyDeclared).ToList();
+            var held = methods.SelectMany(m => m.Parameters).Select(p => ((ISymbol)p, p.Type))
+                .Concat(methods.Where(m => m.MethodKind == MethodKind.Ordinary).Select(m => ((ISymbol)m, m.ReturnType)))
+                .Concat(type.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsImplicitlyDeclared).Select(f => ((ISymbol)f, f.Type)))
+                .Concat(type.GetMembers().OfType<IPropertySymbol>().Select(p => ((ISymbol)p, p.Type)));
+            foreach (var (symbol, heldType) in held)
+            {
+                if (Held(heldType) is { } raw && symbol.Locations.FirstOrDefault() is { IsInSource: true } location && !Known.IsLeveeGenerated(location.SourceTree))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.RawHttp, location, $"{type.Name}.{symbol.Name}, a {raw.Name},", role));
+                }
+            }
+        }
+
+        /// <summary>
+        /// A sender, or a type wrapping one (<c>Lazy&lt;T&gt;</c>, an array). A delegate holds only what it hands back: one that
+        /// takes a client (a registration's <c>Action&lt;HttpClient&gt;</c>) is given one, and keeps none.
+        /// </summary>
+        private INamedTypeSymbol? Held(ITypeSymbol type) => type switch
+        {
+            INamedTypeSymbol named when Sends(named) => named,
+            INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } invoke } => invoke.Parameters
+                .Where(p => p.RefKind is RefKind.Out or RefKind.Ref).Select(p => p.Type).Prepend(invoke.ReturnType)
+                .Select(Held).FirstOrDefault(r => r is not null),
+            INamedTypeSymbol { IsGenericType: true } generic => generic.TypeArguments.Select(Held).FirstOrDefault(r => r is not null),
+            IArrayTypeSymbol array => Held(array.ElementType),
+            _ => null,
+        };
+
+        /// <summary>A type that sends HTTP or hands out what does: derived from a sender, or implementing a factory of them.</summary>
+        private bool Sends(INamedTypeSymbol? type) => type is not null && _sends.GetOrAdd(type, t =>
+        {
+            for (var at = t; at is not null; at = at.BaseType)
+            {
+                if (_senders.Contains(at.OriginalDefinition, SymbolEqualityComparer.Default))
+                {
+                    return true;
+                }
+            }
+            return t.AllInterfaces.Prepend(t).Any(i => _factories.Contains(i.OriginalDefinition, SymbolEqualityComparer.Default));
+        });
     }
 }

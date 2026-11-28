@@ -11,17 +11,17 @@ public sealed class CatalogDiffTests
 {
     private static TypeRef T(string type) => TypeRef.Parse(type);
 
-    private static MemberShape M(string name, string type, bool required = true) => new(name, T(type), required);
+    private static MemberShape M(string name, string type, string? @default = null) => new(name, T(type), @default is null ? null : new WireValue(@default));
 
     private static RecordShape R(params MemberShape[] members) => new(members);
 
     private static readonly Dictionary<string, TypeShape> Shapes = new(StringComparer.Ordinal)
     {
-        ["App.Place"] = R(M("tenant", "string"), M("note", "string?", required: false), M("size", "int"), M("tier", "App.Tier"), M("pay", "App.Pay"),
+        ["App.Place"] = R(M("tenant", "string"), M("note", "string?", @default: "null"), M("size", "int"), M("tier", "App.Tier"), M("pay", "App.Pay"),
             M("zip", "App.Zip"), M("lines", "list<App.Line?>"), M("folder", "App.Folder")),
-        ["App.Placed"] = R(M("id", "Guid"), M("note", "string?"), M("total", "int", required: false), M("level", "App.Level"), M("card", "App.Paid")),
+        ["App.Placed"] = R(M("id", "Guid"), M("note", "string?"), M("total", "int", @default: "0"), M("level", "App.Level"), M("card", "App.Paid")),
         ["App.Line"] = R(M("sku", "int")),
-        ["App.Folder"] = R(M("name", "string"), M("parent", "App.Folder?", required: false)),
+        ["App.Folder"] = R(M("name", "string"), M("parent", "App.Folder?", @default: "null")),
         ["App.Tier"] = new EnumShape(["free", "pro"]),
         ["App.Level"] = new EnumShape(["free", "pro"]),
         ["App.Paid"] = new ChoiceShape([new(new("card", null), T("App.Card"))]),
@@ -46,12 +46,13 @@ public sealed class CatalogDiffTests
     private static readonly Dictionary<string, Func<View, View>> Built = new()
     {
         ["an input member, new and required"] = o => o with { Types = With("App.Place", Place(m => [.. m, M("priority", "int")])) },
-        ["an input member, new with a default"] = o => o with { Types = With("App.Place", Place(m => [.. m, M("priority", "int", required: false)])) },
+        ["an input member, new with a default"] = o => o with { Types = With("App.Place", Place(m => [.. m, M("priority", "int", @default: "1")])) },
         ["an input member, gone"] = o => o with { Types = With("App.Place", Place(m => m.Where(x => x.Name != "note"))) },
         ["an input member, now required"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "note", M("note", "string?")))) },
-        ["an input member, now with a default"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "size", M("size", "int", required: false)))) },
-        ["an input member, no longer taking null"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "note", M("note", "string", required: false)))) },
-        ["an input member, now taking null"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "tenant", M("tenant", "string?")))) },
+        ["an input member, now with a default"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "size", M("size", "int", @default: "1")))) },
+        ["an input member, no longer taking null"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "note", M("note", "string", @default: "null")))) },
+        ["an input member, with another default"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "note", M("note", "string?", @default: "\"none\"")))) },
+        ["an input member, now taking null"] =o => o with { Types = With("App.Place", Place(m => Replace(m, "tenant", M("tenant", "string?")))) },
         ["an input member, of another type"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "size", M("size", "long")))) },
         ["an input member, renamed only in case"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "tenant", M("Tenant", "string")))) },
         ["an input member's own member, gone"] = o => o with { Types = With("App.Line", R()) },
@@ -60,12 +61,13 @@ public sealed class CatalogDiffTests
         ["an input choice, without a case"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "pay", M("pay", "App.Pay2")))).And("App.Pay2", new ChoiceShape([])) },
         ["a value object, held to another pattern"] = o => o with { Types = With("App.Zip", new ValueShape(T("string"), null, "^[0-9]{9}$")) },
         ["a value object, as the scalar it writes"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "tenant", M("tenant", "App.Tenant")))).And("App.Tenant", new ValueShape(T("string"), null, null)) },
-        ["a record that holds itself, unchanged"] = o => o with { Types = With("App.Folder", R(M("name", "string"), M("parent", "App.Folder?", required: false))) },
+        ["a record that holds itself, unchanged"] = o => o with { Types = With("App.Folder", R(M("name", "string"), M("parent", "App.Folder?", @default: "null"))) },
         ["a result member, new without a default"] = o => o with { Types = With("App.Placed", Placed(m => [.. m, M("eta", "DateOnly")])) },
-        ["a result member, new with a default"] = o => o with { Types = With("App.Placed", Placed(m => [.. m, M("eta", "DateOnly?", required: false)])) },
+        ["a result member, new with a default"] = o => o with { Types = With("App.Placed", Placed(m => [.. m, M("eta", "DateOnly?", @default: "null")])) },
         ["a result member without a default, gone"] = o => o with { Types = With("App.Placed", Placed(m => m.Where(x => x.Name != "id"))) },
         ["a result member with a default, gone"] = o => o with { Types = With("App.Placed", Placed(m => m.Where(x => x.Name != "total"))) },
-        ["a result member, now maybe null"] = o => o with { Types = With("App.Placed", Placed(m => Replace(m, "id", M("id", "Guid?")))) },
+        ["a result member, with another default"] = o => o with { Types = With("App.Placed", Placed(m => Replace(m, "total", M("total", "int", @default: "5")))) },
+        ["a result member, now maybe null"] =o => o with { Types = With("App.Placed", Placed(m => Replace(m, "id", M("id", "Guid?")))) },
         ["a result member, never null now"] = o => o with { Types = With("App.Placed", Placed(m => Replace(m, "note", M("note", "string")))) },
         ["a result member, without its default now"] = o => o with { Types = With("App.Placed", Placed(m => Replace(m, "total", M("total", "int")))) },
         ["the result, now maybe null"] = o => o with { Result = T("App.Placed?") },
@@ -101,8 +103,10 @@ public sealed class CatalogDiffTests
         { "an input enum, with a value", false, "input.tier takes team" },
         { "an input choice, without a case", true, "input.pay no longer takes its card case" },
         { "a value object, held to another pattern", true, "input.zip's pattern is '^[0-9]{9}$', was '^[0-9]{5}$'" },
-        { "a result member, new without a default", false, "result.eta is new: a client skips an answer's member it doesn't know." },
-        { "a result member, new with a default", false, "result.eta is new: a client skips an answer's member it doesn't know." },
+        { "an input member, with another default", true, "input.note defaults to \"none\", was null, so a caller that leaves it out, as before, is sent as something else" },
+        { "a result member, new without a default", true, "result.eta is new and required, so an answer the platform kept before it (a key's replay, a process's recorded step) is read back without it" },
+        { "a result member, new with a default", false, "result.eta is new, with a default: a client skips an answer's member it doesn't know, and an answer kept before it reads it as its default." },
+        { "a result member, with another default", false, "result.total defaults to 5, was 0: an answer writes every member, so its default is never read." },
         { "a result member without a default, gone", true, "result.id is gone, and a client built on catalog.json requires it" },
         { "a result member with a default, gone", false, "result.total is gone: a client fills in its default" },
         { "a result member, now maybe null", true, "result.id may now be null" },
@@ -155,13 +159,13 @@ public sealed class CatalogDiffTests
     }
 
     [Fact]
-    public void A_record_both_sides_carry_with_a_new_member_strands_who_sends_it_and_not_who_reads_it()
+    public void A_record_both_sides_carry_with_a_new_required_member_strands_who_sends_it_and_what_was_kept()
     {
         var shared = Op() with { Types = With("App.Placed", Placed(m => [.. m, M("line", "App.Line")])) };
 
         var changes = CatalogDiff.Between([shared], [shared with { Types = new Dictionary<string, TypeShape>(shared.Types) { ["App.Line"] = R(M("sku", "int"), M("qty", "int")) } }]);
 
-        Assert.Equal([("input.lines[].qty is new and required", true), ("result.line.qty is new: a client skips an answer's member it doesn't know.", false)],
+        Assert.Equal([("input.lines[].qty is new and required", true), ("result.line.qty is new and required", true)],
             changes.Select(c => (c.Message.Split(',')[0], c.Breaking)));
     }
 

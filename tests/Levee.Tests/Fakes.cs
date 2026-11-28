@@ -55,14 +55,15 @@ internal sealed class FakeUnitOfWorkFactory(Store store) : IUnitOfWorkFactory
         _ => null,
     };
 
-    public Task<IUnitOfWork> BeginAsync(WorkScope scope, CancellationToken ct)
+    public Task<IUnitOfWork> BeginAsync(WorkScope scope, ITransactionWitness witness, CancellationToken ct)
     {
         store.Begun.Add(scope);
-        return Task.FromResult<IUnitOfWork>(new FakeUnitOfWork(store, scope));
+        witness.TransactionOpened();
+        return Task.FromResult<IUnitOfWork>(new FakeUnitOfWork(store, scope, witness));
     }
 }
 
-internal sealed class FakeUnitOfWork(Store store, WorkScope scope) : IUnitOfWork
+internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionWitness witness) : IUnitOfWork
 {
     private readonly List<AuditEntry> _pending = [];
 
@@ -102,6 +103,7 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope) : IUnitOfWork
     {
         if (store.LoseCommits)
         {
+            witness.TransactionEnded(TransactionOutcome.Unknown);
             throw new CommitUnconfirmedException(new StoreRefusal(LeveeErrors.StoreUnavailable));
         }
         foreach (var (key, hash, result) in _claims)
@@ -110,6 +112,7 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope) : IUnitOfWork
         }
         store.Audited.AddRange(_pending);
         store.Commits++;
+        witness.TransactionEnded(TransactionOutcome.Committed);
         return Task.CompletedTask;
     }
 

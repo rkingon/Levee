@@ -165,6 +165,14 @@ internal static class Descriptors
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} declares more than one action {1}: a send finds its action by the name of the method it's in, and its calls are logged by the action's name. Fix: give each [ProviderAction] a method and a name of its own; an overload that's the same action calls the one marked");
 
+    public static readonly DiagnosticDescriptor VendorBody = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} takes {1} as a vendor's body, and {1} isn't one of the vendor's records: a provider's log redacts a body by its record's [Secret] and [Personal] marks, and {1} has no members of its own to mark, so it would be logged as the vendor's data has it. Fix: declare the body as a record of the vendor's, its members as the vendor names them (internal sealed record AcmeQuote(string Part, [property: Personal] string Email)), and send or read that; a body with nothing to read is Unit");
+
+    public static readonly DiagnosticDescriptor VendorExtensionData = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} takes {1} as a vendor's body, and {2} gathers what the vendor sent into [JsonExtensionData]: members no record declares, which no mark can name, so they'd be logged as the vendor sent them. Fix: declare on the record each member the action reads (a member the record doesn't name is skipped) and take the extension data off");
+
     public static readonly DiagnosticDescriptor MissingHandler = Rule(
         "LEVEE101", "Every operation has a handler",
         "Operation {0} ({1}) has no handler. Fix: add an internal sealed IOperationHandler<{1}, TResult> (ISubscriptionHandler for a subscription) in Application; dotnet levee generate operation scaffolds one");

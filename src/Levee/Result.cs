@@ -18,13 +18,14 @@ public enum ErrorKind
 
 /// <summary>
 /// A failure, made only by its factories: <see cref="ErrorKind.Internal"/> is the dispatcher's alone, for a bug, so no code
-/// of an app's can answer one.
+/// of an app's can answer one, and a kind outside <see cref="ErrorKind"/> (a number cast to it) isn't one at all.
 /// </summary>
 public sealed record Error
 {
     private Error(ErrorKind kind, string code, string message)
     {
-        Kind = kind;
+        // Every projection, retry and metric maps a kind: one the closed set doesn't name would be mapped as nothing it is.
+        Kind = Enum.IsDefined(kind) ? kind : throw new ArgumentOutOfRangeException(nameof(kind), kind, "An error's kind is one of ErrorKind's.");
         Code = code;
         Message = message;
     }

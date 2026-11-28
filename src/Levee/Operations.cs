@@ -43,7 +43,9 @@ public enum Effects
 
     /// <summary>
     /// Acts on the world outside the platform's database (a message, a payment, a vendor call), which its rollback doesn't
-    /// undo: a client retries it only when it declares <see cref="Idempotency.Idempotent"/>.
+    /// undo: a client, or a job, tries it again after a failure only when it declares <see cref="Idempotency.Idempotent"/>.
+    /// Never read-only, even beside <see cref="Read"/>, so it always declares its idempotency (LEVEE105); and the only
+    /// operation an action of a vendor's not safe to repeat is sent from.
     /// </summary>
     External = 4,
 }

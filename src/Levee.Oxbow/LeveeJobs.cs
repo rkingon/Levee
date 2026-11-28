@@ -348,6 +348,11 @@ internal static class Run
             }
         }
         Dispatcher.HoldToAttempt(principal, Lock);
+        // A failure of an operation that can't run again (one that acted outside the platform, not declared harmless to repeat)
+        // is answered to the run, which may carry on; but it's the process's last run, since the next starts from the top and
+        // would send it again.
+        var last = new LastRun();
+        Dispatcher.EndRunsOn(principal, last.Met);
         var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Sealed);
         var value = input.Deserialize(type, LeveeJson.Options)
             ?? throw new JobCancelException($"{type.Name}'s stored input is empty.");
@@ -355,6 +360,10 @@ internal static class Run
         try
         {
             await inputs.RunOf(process)(services.ServiceProvider, value, context, ct);
+        }
+        catch (Exception e) when (e is not AttemptSuperseded && last.Reason is { } reason)
+        {
+            throw new JobCancelException(reason, e);
         }
         catch (ProcessSnoozed snoozed)
         {
@@ -366,6 +375,12 @@ internal static class Run
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(superseded.InnerException!);
         }
     }
+
+    /// <summary>Why a failure of <paramref name="operation"/> isn't run again (<see cref="OperationDescriptor.MayRunAgain"/>).</summary>
+    internal static string NotAgain(OperationDescriptor operation) =>
+        (operation.Effects & Effects.External) != 0
+            ? $"{operation.Name} acts outside the platform and doesn't declare a repeat harmless (Idempotency.Idempotent), so what it did there may have happened"
+            : $"{operation.Name} declares that repeating it isn't safe (Idempotency.None), and what it wrote may have committed";
 
     // Awaited inside, so a process that snoozes or throws before its first await fails its task, not its caller.
     internal static async Task StepAsync<TInput>(IServiceProvider services, object input, ProcessContext context, CancellationToken ct)
@@ -390,14 +405,29 @@ internal static class Run
             return;
         }
         var refusal = $"{result.Error.Code}: {result.Error.Message}";
-        throw result.Error switch
+        if (!result.Error.Transient)
         {
-            // The cause knew when to come back (a vendor's Retry-After): that, not Oxbow's backoff.
-            { Transient: true, RetryAfter: { } after } => new JobRetryException(after, refusal),
-            { Transient: true } => new OperationUnavailableException(refusal),
-            _ => new JobCancelException(refusal),
-        };
+            throw new JobCancelException(refusal);
+        }
+        // Its writes in the platform rolled back; what it did outside may have happened, so a repeat is only as safe as it declares.
+        if (dispatcher.Catalog.Find(operation) is { } descriptor && !descriptor.MayRunAgain)
+        {
+            throw new JobCancelException($"{refusal} ({Run.NotAgain(descriptor)}: it isn't tried again)");
+        }
+        // The cause knew when to come back (a vendor's Retry-After): that, not Oxbow's backoff.
+        throw result.Error.RetryAfter is { } after ? new JobRetryException(after, refusal) : new OperationUnavailableException(refusal);
     }
 }
 
 internal sealed class OperationUnavailableException(string message) : Exception(message);
+
+/// <summary>Why a process's run is its last, once one of its sends met a failure that can't run again; the first such wins.</summary>
+internal sealed class LastRun
+{
+    private string? _reason;
+
+    public string? Reason => Volatile.Read(ref _reason);
+
+    public void Met(OperationDescriptor operation, Error error) =>
+        Interlocked.CompareExchange(ref _reason, $"{error.Code}: {error.Message} ({Run.NotAgain(operation)}: the process isn't run again)", null);
+}

@@ -13,7 +13,6 @@ public sealed class ProviderReply
     private readonly ProviderCall _call;
     private readonly HttpResponseMessage _response;
     private readonly byte[] _body;
-    private (object Value, Type Type)? _read;
 
     internal ProviderReply(ProviderCall call, HttpResponseMessage response, byte[] body)
     {
@@ -34,8 +33,8 @@ public sealed class ProviderReply
     }
 
     /// <summary>
-    /// The body as <typeparamref name="T"/>, read by the provider's strict wire, so the record is its schema: a body that isn't
-    /// one (a required member missing, a null the record doesn't allow, what isn't JSON) is
+    /// The body as <typeparamref name="T"/>, one of the vendor's records, read by the provider's strict wire, so the record is
+    /// its schema: a body that isn't one (a required member missing, a null the record doesn't allow, what isn't JSON) is
     /// <see cref="LeveeErrors.ProviderUnexpectedResponse"/>. <see cref="Unit"/> reads nothing, whatever was sent.
     /// </summary>
     public Result<T> Read<T>()
@@ -45,6 +44,7 @@ public sealed class ProviderReply
         {
             return (T)(object)Unit.Value;
         }
+        VendorRecords.Hold(typeof(T), _call.Provider.Wire);
         T? value;
         try
         {
@@ -61,7 +61,7 @@ public sealed class ProviderReply
         {
             return Unexpected($"its body is null, not {typeof(T).Name}");
         }
-        _read = (value, typeof(T));
+        _call.Read(_body, typeof(T));
         return value;
     }
 
@@ -70,7 +70,4 @@ public sealed class ProviderReply
     /// <see cref="LeveeErrors.ProviderUnexpectedResponse"/>, which repeating can't help.
     /// </summary>
     public Error Unexpected(string? why = null) => _call.Unexpected(Status, why);
-
-    /// <summary>What was read, as the log keeps it; null when nothing was.</summary>
-    internal string? Redacted() => _read is { } read ? LeveeJson.Redact(read.Value, read.Type, _call.Provider.Wire) : null;
 }

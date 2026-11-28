@@ -13,7 +13,15 @@ public interface ISubscriptionHandler<in TSubscription, out TItem>
     IAsyncEnumerable<TItem> SubscribeAsync(TSubscription subscription, SubscriptionContext context, CancellationToken ct);
 }
 
-public sealed class OperationContext(Principal principal, OperationDescriptor descriptor, WorkScope scope, DateTimeOffset now)
+/// <summary>What every handler is handed, whether it answers once or streams: what Levee's own packages read of a running call.</summary>
+internal interface ICallContext
+{
+    Principal Principal { get; }
+    OperationDescriptor Descriptor { get; }
+    WorkScope Scope { get; }
+}
+
+public sealed class OperationContext(Principal principal, OperationDescriptor descriptor, WorkScope scope, DateTimeOffset now) : ICallContext
 {
     public Principal Principal { get; } = principal;
     public OperationDescriptor Descriptor { get; } = descriptor;
@@ -72,7 +80,7 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
         Principal as TPrincipal ?? throw new InvalidOperationException($"{Descriptor.Name} runs as a {Principal.GetType().Name}, not a {typeof(TPrincipal).Name}.");
 }
 
-public sealed class SubscriptionContext(Principal principal, OperationDescriptor descriptor, WorkScope scope)
+public sealed class SubscriptionContext(Principal principal, OperationDescriptor descriptor, WorkScope scope) : ICallContext
 {
     public Principal Principal { get; } = principal;
     public OperationDescriptor Descriptor { get; } = descriptor;
@@ -233,9 +241,48 @@ internal interface IUnitOfWork : IAsyncDisposable
 
     /// <summary>
     /// Returns once the store confirmed the commit. A refusal the store answers (a deferred constraint) rolled it back; one
-    /// whose answer never came is <see cref="CommitUnconfirmedException"/>.
+    /// whose answer never came is <see cref="CommitUnconfirmedException"/>. Either way its witness was told first.
     /// </summary>
     Task CommitAsync(CancellationToken ct);
+}
+
+internal enum TransactionOutcome
+{
+    Committed,
+    RolledBack,
+
+    /// <summary>The COMMIT was sent and its answer lost: it may have committed. Never guessed either way.</summary>
+    Unknown,
+}
+
+/// <summary>
+/// Told by a unit of work what its transaction did, as the store answers it: no caller reports it, so none can forget to,
+/// and none can mistake a failure after the store's answer (a callback, a bug in what follows) for the transaction's own.
+/// </summary>
+internal interface ITransactionWitness
+{
+    /// <summary>A transaction is open: rolled back, unless the store confirms otherwise.</summary>
+    void TransactionOpened();
+
+    void TransactionEnded(TransactionOutcome outcome);
+}
+
+/// <summary>For a unit of work no call observes (an authorization a projection asks for alone).</summary>
+internal sealed class Unwitnessed : ITransactionWitness
+{
+    public static Unwitnessed Instance { get; } = new();
+
+    private Unwitnessed()
+    {
+    }
+
+    public void TransactionOpened()
+    {
+    }
+
+    public void TransactionEnded(TransactionOutcome outcome)
+    {
+    }
 }
 
 /// <summary>
@@ -253,7 +300,8 @@ internal sealed class CommitUnconfirmedException(Exception cause)
 /// </summary>
 internal interface IUnitOfWorkFactory
 {
-    Task<IUnitOfWork> BeginAsync(WorkScope scope, CancellationToken ct);
+    /// <summary>Opens a transaction, telling <paramref name="witness"/> as it opens and as it ends.</summary>
+    Task<IUnitOfWork> BeginAsync(WorkScope scope, ITransactionWitness witness, CancellationToken ct);
 
     /// <summary>
     /// What a failure from the store, beginning or inside a unit of work, means for the caller: an undeclared write, a

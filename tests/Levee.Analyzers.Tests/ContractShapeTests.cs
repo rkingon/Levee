@@ -53,32 +53,32 @@ public sealed class ContractShapeTests
               "input": "App.PlaceOrder",
               "result": "App.Page<App.Line?>?",
               "types": {
-                "App.Card": { "kind": "record", "members": [{ "name": "last4", "type": "string", "required": true }] },
+                "App.Card": { "kind": "record", "members": [{ "name": "last4", "type": "string" }] },
                 "App.Cash": { "kind": "record", "members": [] },
                 "App.Folder": { "kind": "record", "members": [
-                  { "name": "name", "type": "string", "required": true },
-                  { "name": "parent", "type": "App.Folder?", "required": false }] },
+                  { "name": "name", "type": "string" },
+                  { "name": "parent", "type": "App.Folder?", "default": null }] },
                 "App.Line": { "kind": "record", "members": [
-                  { "name": "sku", "type": "int", "required": true },
-                  { "name": "qty", "type": "int", "required": true }] },
+                  { "name": "sku", "type": "int" },
+                  { "name": "qty", "type": "int" }] },
                 "App.Page<App.Line?>": { "kind": "record", "members": [
-                  { "name": "items", "type": "list<App.Line?>", "required": true },
-                  { "name": "first", "type": "App.Line?", "required": true },
-                  { "name": "total", "type": "int", "required": true }] },
+                  { "name": "items", "type": "list<App.Line?>" },
+                  { "name": "first", "type": "App.Line?" },
+                  { "name": "total", "type": "int" }] },
                 "App.Pay": { "kind": "choice", "cases": [
                   { "discriminator": "card", "type": "App.Card" },
                   { "discriminator": 2, "type": "App.Cash" }] },
                 "App.PlaceOrder": { "kind": "record", "members": [
-                  { "name": "urlValue", "type": "string", "required": true },
-                  { "name": "tier", "type": "App.Tier", "required": true },
-                  { "name": "zip", "type": "App.Zip?", "required": true },
-                  { "name": "pay", "type": "App.Pay", "required": true },
-                  { "name": "folder", "type": "App.Folder", "required": true },
-                  { "name": "lines", "type": "list<App.Line?>", "required": true },
-                  { "name": "counts", "type": "map<string, int?>", "required": true },
-                  { "name": "tiers", "type": "list<App.Tier>", "required": true },
-                  { "name": "note", "type": "string?", "required": false },
-                  { "name": "size", "type": "int", "required": false }] },
+                  { "name": "urlValue", "type": "string" },
+                  { "name": "tier", "type": "App.Tier" },
+                  { "name": "zip", "type": "App.Zip?" },
+                  { "name": "pay", "type": "App.Pay" },
+                  { "name": "folder", "type": "App.Folder" },
+                  { "name": "lines", "type": "list<App.Line?>" },
+                  { "name": "counts", "type": "map<string, int?>" },
+                  { "name": "tiers", "type": "list<App.Tier>" },
+                  { "name": "note", "type": "string?", "default": null },
+                  { "name": "size", "type": "int", "default": 1 }] },
                 "App.Tier": { "kind": "enum", "values": ["free", "pro_plus"] },
                 "App.Zip": { "kind": "value", "wire": "string", "format": null, "pattern": "^[0-9]{5}$" }
               }
@@ -97,7 +97,7 @@ public sealed class ContractShapeTests
             """, "App", GeneratorTests.Levee);
 
         Assert.Empty(output.Errors);
-        Assert.Contains("""[{"name":"body","type":"bytes","required":true},{"name":"thumb","type":"bytes?","required":true},{"name":"raw","type":"list<byte>","required":true},{"name":"sizes","type":"list<int>","required":true}]""",
+        Assert.Contains("""[{"name":"body","type":"bytes"},{"name":"thumb","type":"bytes?"},{"name":"raw","type":"list<byte>"},{"name":"sizes","type":"list<int>"}]""",
             Contract(output, "App.Put"), StringComparison.Ordinal);
     }
 

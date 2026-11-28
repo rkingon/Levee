@@ -40,7 +40,7 @@ public sealed class CatalogFileTests
 
     private static View Ping(string result = "App.Pong") => new("health.ping", "anyone", Effects.Read, Idempotency.Safe, Platform: false, OperationScope.Unscoped, Internal: false, Streams: false,
         Handled: true, "Answers.", "App.Ping", TypeRef.Parse(result), [], ["access.unconfigured"],
-        new Dictionary<string, TypeShape>(StringComparer.Ordinal) { ["App.Ping"] = new RecordShape([]), ["App.Pong"] = new RecordShape([new("at", TypeRef.Parse("DateTimeOffset"), true)]) });
+        new Dictionary<string, TypeShape>(StringComparer.Ordinal) { ["App.Ping"] = new RecordShape([]), ["App.Pong"] = new RecordShape([new("at", TypeRef.Parse("DateTimeOffset"))]) });
 
     [Fact]
     public void It_is_written_one_way_indented_with_its_own_line_endings_and_reads_back()

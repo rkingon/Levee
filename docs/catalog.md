@@ -31,12 +31,17 @@ A type is named as the wire sees it:
 - `list<T>` for an array, a list or a set (the wire writes each as an array), and `map<K, V>` for a dictionary;
 - a type of the app's by its full name (`Acme.Billing.Contracts.InvoiceView`; a nested one under its holder as it's
   closed, `Acme.Outer<int>.Row`; `global::Name` in the global namespace),
-  described once in the entry's `types`: a record's members (each with its wire name, its type, and whether it's
-  `required`, having no default), an enum's values, a choice's cases by their `$type`, or a value object's scalar,
-  format and pattern;
-- `?` where the wire takes null. A member and the result are held to their annotation; a list's items, a map's values and
-  a generic record's members of a reference type are always `?`, since the wire doesn't hold those (see
-  [decisions](decisions.md#open)); a value type is `?` when it's `Nullable`.
+  described once in the entry's `types`: a record's members (each with its wire name, its type, and its `default`, the
+  JSON the wire reads it as when it's left out; a member with no `default` is required), an enum's values, a choice's
+  cases by their `$type`, or a value object's scalar, format and pattern;
+- `?` where the wire takes null. A member and the result are held to their annotation; a list's items and a map's
+  values of a reference type are always `?`, since the wire doesn't hold those (see [decisions](decisions.md#open)); a
+  generic record's member typed by its type parameter is `?` unless the parameter is constrained `class` or `notnull`
+  and the member isn't `T?`, as the wire reads it (by the parameter, not its argument); a value type is `?` when it's
+  `Nullable`.
+
+A default is a value the wire writes: LEVEE104 refuses one it can't (a struct's zero, `= default`; an enum value no member
+names; a number that isn't finite), and an enum with two members of one value, which the wire writes by one name.
 
 ## What strands whom
 
@@ -48,6 +53,8 @@ A type is named as the wire sees it:
 - a caller reads an answer tolerantly of what the platform adds: `LeveeClient` skips a member it doesn't know, but
   refuses one missing that it requires, null where it was promised a value, and a value it can't name (an enum's, a
   choice's case);
+- the platform reads an answer it kept the same way: an idempotency key's replay, and a process's recorded step, read
+  back after a deploy;
 - names are read whatever their case;
 - a job keeps its input as the wire wrote it, every member included, and runs its operation by name;
 - `LeveeClient` retries a read, and a write by its declared idempotency, and a job runs at least once.
@@ -79,16 +86,18 @@ there's no flag that passes one otherwise.
 
 ### Members, values and cases
 
-An input is what a caller sends and a job keeps; a result (or a stream's item) is what a caller reads. A type both carry
-is judged from each side: a new member with no default in a record both carry is breaking, from its input.
+An input is what a caller sends and a job keeps; a result (or a stream's item) is what a caller reads, and what the
+platform kept of it reads back. A type both carry is judged from each side: a new value in an enum both carry is
+breaking, from its result.
 
 | Change | In an input | In a result | Why |
 |---|---|---|---|
-| A member added, without a default | breaking | no | An input refuses a caller that doesn't send it; a caller skips an answer's member it doesn't know. |
-| A member added, with a default | no | no | |
-| A member removed | breaking | breaking without a default, not with one | A caller sends every member it knows, refused once it's unknown; a caller requires an answer's member that had no default, and fills in one that did. A member renamed is one removed and one added. |
+| A member added, without a default | breaking | breaking | An input refuses a caller that doesn't send it; an answer kept before it (a key's replay, a process's recorded step) is read back without it. |
+| A member added, with a default | no | no | A caller skips an answer's member it doesn't know, and an answer kept before it reads it as its default. |
+| A member removed | breaking | breaking without a default, not with one | A caller sends every member it knows, refused once it's unknown; a caller requires an answer's member that had no default, and fills in one that did, and an answer kept with it skips it. A member renamed is one removed and one added. |
 | A member gains a default | no | no | An answer writes every member. |
 | A member loses its default | breaking | no | A caller that left it out, as it could, is refused. |
+| Its default changed | breaking | no | A caller that leaves it out is sent as something else; an answer writes every member, so its default is never read. |
 | Takes null now | no | breaking | A caller refuses null where it was promised a value. |
 | No longer takes null | breaking | no | A caller that sends null is refused. |
 | Its type changed | breaking | breaking | A caller sends and reads the old one. The diff holds a member to its type, so a widening (`int` to `long`) counts too. |
@@ -103,6 +112,10 @@ is judged from each side: a new member with no default in a record both carry is
 
 An answer's new enum value or choice case is breaking because a caller can't read a value it has no name for. To add one,
 every client first takes a contract that has it; then the server answers with it, and the change is recorded.
+
+A client older than alpha.4 reads answers strictly, so a member added to an answer, with a default or not, is one it
+refuses. Its rollout runs in three steps: upgrade the client's Levee package, with the contracts unchanged; deploy the
+server that adds the member; then deploy the clients that need it.
 
 ## What it can't see
 

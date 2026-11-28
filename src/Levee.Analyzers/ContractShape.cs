@@ -93,8 +93,7 @@ internal sealed class ContractShape
     {
         if (type.TypeKind == TypeKind.Enum)
         {
-            var values = type.GetMembers().OfType<IFieldSymbol>().Where(f => f.IsConst)
-                .Select(f => Argument(f, "System.Text.Json.Serialization.JsonStringEnumMemberNameAttribute") ?? CamelCase(f.Name));
+            var values = type.GetMembers().OfType<IFieldSymbol>().Where(f => f.IsConst).Select(EnumName);
             return $"{{\"kind\":\"enum\",\"values\":[{string.Join(",", values.Select(Json))}]}}";
         }
         if (type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Levee.ValueObjectAttribute") is { } value)
@@ -111,21 +110,67 @@ internal sealed class ContractShape
                 .Select(a => $"{{\"discriminator\":{Discriminator(a.ConstructorArguments[1])},\"type\":{Json(Core((ITypeSymbol)a.ConstructorArguments[0].Value!, register: true))}}}");
             return $"{{\"kind\":\"choice\",\"cases\":[{string.Join(",", cases)}]}}";
         }
-        // A plain positional record: its members are its constructor's parameters, the compiler's copy constructor aside.
-        var constructor = type.InstanceConstructors
-            .Where(c => !(c.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type.OriginalDefinition, type.OriginalDefinition)))
-            .OrderByDescending(c => c.Parameters.Length)
-            .FirstOrDefault();
-        var members = (constructor?.Parameters ?? []).Select(p =>
+        var members = Positional(type).Select(p =>
         {
             var property = type.GetMembers(p.Name).OfType<IPropertySymbol>().FirstOrDefault();
             var name = (property is null ? null : Argument(property, "System.Text.Json.Serialization.JsonPropertyNameAttribute")) ?? CamelCase(property?.Name ?? p.Name);
-            // What a generic record declares as its type parameter, the wire reads without its argument's annotation.
-            var held = p.OriginalDefinition.Type is not ITypeParameterSymbol;
-            return $"{{\"name\":{Json(name)},\"type\":{Json(Ref(p.Type, held, register: true))},\"required\":{(p.HasExplicitDefaultValue ? "false" : "true")}}}";
+            var fallback = p.HasExplicitDefaultValue ? $",\"default\":{Default(p)}" : "";
+            return $"{{\"name\":{Json(name)},\"type\":{Json(Member(p))}{fallback}}}";
         });
         return $"{{\"kind\":\"record\",\"members\":[{string.Join(",", members)}]}}";
     }
+
+    /// <summary>A plain positional record's members: its constructor's parameters, the compiler's copy constructor aside.</summary>
+    internal static IEnumerable<IParameterSymbol> Positional(INamedTypeSymbol record) =>
+        record.InstanceConstructors
+            .Where(c => !(c.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type.OriginalDefinition, record.OriginalDefinition)))
+            .OrderByDescending(c => c.Parameters.Length)
+            .FirstOrDefault()?.Parameters ?? [];
+
+    /// <summary>
+    /// A member's type. One its record declares as a type parameter, the wire reads by the parameter, not its argument (which
+    /// isn't in the type at run time): it refuses null only where the parameter is constrained <c>class</c> or <c>notnull</c>
+    /// and the member isn't <c>T?</c>, as System.Text.Json's <c>RespectNullableAnnotations</c> does.
+    /// </summary>
+    private string Member(IParameterSymbol member)
+    {
+        if (member.OriginalDefinition.Type is not ITypeParameterSymbol parameter || !member.Type.IsReferenceType)
+        {
+            return Ref(member.Type, held: true, register: true);
+        }
+        var notNull = (parameter.HasReferenceTypeConstraint && parameter.ReferenceTypeConstraintNullableAnnotation == NullableAnnotation.NotAnnotated
+            || parameter.HasNotNullConstraint) && member.OriginalDefinition.NullableAnnotation != NullableAnnotation.Annotated;
+        return Core(member.Type, register: true) + (notNull ? "" : "?");
+    }
+
+    /// <summary>
+    /// What the wire reads a member as when it's left out, as JSON: the parameter's default. LEVEE104 refused one the wire
+    /// can't write (a struct's zero, an enum value with no name, a number that isn't finite), so each here is a value.
+    /// </summary>
+    private static string Default(IParameterSymbol member)
+    {
+        var type = member.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : member.Type;
+        return member.ExplicitDefaultValue switch
+        {
+            null => "null",
+            var value when type.TypeKind == TypeKind.Enum => Json(EnumName(Named(type, value))),
+            string text => Json(text),
+            char single => Json(single.ToString()),
+            bool flag => flag ? "true" : "false",
+            float number => number.ToString("R", CultureInfo.InvariantCulture),
+            double number => number.ToString("R", CultureInfo.InvariantCulture),
+            IFormattable number => number.ToString(null, CultureInfo.InvariantCulture),
+            var value => throw new InvalidOperationException($"{member.Name}'s default {value} isn't a constant the contract language has."),
+        };
+    }
+
+    /// <summary>The enum's member that is <paramref name="value"/>: one, since LEVEE104 refuses an alias.</summary>
+    private static IFieldSymbol Named(ITypeSymbol enumType, object value) =>
+        enumType.GetMembers().OfType<IFieldSymbol>().Single(f => f.HasConstantValue && Equals(f.ConstantValue, value));
+
+    /// <summary>An enum's member as the wire writes it: its <c>[JsonStringEnumMemberName]</c>, or its name camel cased.</summary>
+    private static string EnumName(IFieldSymbol member) =>
+        Argument(member, "System.Text.Json.Serialization.JsonStringEnumMemberNameAttribute") ?? CamelCase(member.Name);
 
     private static string? Argument(ISymbol symbol, string attribute) =>
         symbol.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == attribute)?.ConstructorArguments.FirstOrDefault().Value as string;

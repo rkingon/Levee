@@ -9,6 +9,7 @@ using Levee.Oxbow;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
@@ -91,6 +92,23 @@ public sealed class TelemetryTests(PostgresFixture postgres) : IClassFixture<Pos
         var spans = _traced.InTrace(root.TraceId);
         Assert.Equal(["committed", "rolled_back"], spans.Select(s => Tag(s, "levee.transaction.outcome")));
         Assert.All(spans, s => Assert.Equal(true, Tag(s, "levee.handler.ran")));
+    }
+
+    [Fact]
+    public async Task A_commit_the_store_acknowledged_is_committed_whatever_would_run_after_its_answer()
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (acme, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        using var afterCommit = ThrowingAfterCommit.Subscribe();
+        using var root = Traced.Root();
+
+        var written = await dispatcher.SendAsync(new CreateNote(id, acme, "acknowledged"), ada, Ct);
+
+        Assert.True(written.IsSuccess, written.Error?.Code);
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from notes where id = $1", id));
+        Assert.Equal("committed", Tag(Assert.Single(_traced.InTrace(root.TraceId)), "levee.transaction.outcome"));
     }
 
     [Fact]
@@ -345,4 +363,58 @@ internal sealed class NotesQuota(SampleDbContext db) : IAdmission
         operation is CreateNote && await db.Set<Note>().AnyAsync(ct)
             ? Error.Forbidden("notes.quota", "The plan holds one note: delete one, or upgrade.")
             : null;
+}
+
+/// <summary>
+/// EF's own word that a transaction committed, made to throw: what runs after the store answered COMMIT, in the same call.
+/// Only for the flow that subscribed, since every context in the process speaks through the same listener.
+/// </summary>
+internal sealed class ThrowingAfterCommit : IObserver<DiagnosticListener>, IObserver<KeyValuePair<string, object?>>, IDisposable
+{
+    private static readonly AsyncLocal<bool> Armed = new();
+    private readonly List<IDisposable> _subscriptions = [];
+
+    public static ThrowingAfterCommit Subscribe()
+    {
+        Armed.Value = true;
+        var throwing = new ThrowingAfterCommit();
+        throwing._subscriptions.Add(DiagnosticListener.AllListeners.Subscribe(throwing));
+        return throwing;
+    }
+
+    public void OnNext(DiagnosticListener value)
+    {
+        if (value.Name == DbLoggerCategory.Name)
+        {
+            lock (_subscriptions)
+            {
+                _subscriptions.Add(value.Subscribe(this));
+            }
+        }
+    }
+
+    public void OnNext(KeyValuePair<string, object?> value)
+    {
+        if (Armed.Value && value.Key == RelationalEventId.TransactionCommitted.Name)
+        {
+            throw new InvalidOperationException("a callback after the commit, failing");
+        }
+    }
+
+    public void OnCompleted()
+    {
+    }
+
+    public void OnError(Exception error)
+    {
+    }
+
+    public void Dispose()
+    {
+        Armed.Value = false;
+        lock (_subscriptions)
+        {
+            _subscriptions.ForEach(s => s.Dispose());
+        }
+    }
 }

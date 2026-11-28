@@ -1,4 +1,3 @@
-using System.Net.Http.Headers;
 using System.Text.Json;
 
 namespace Levee.Http;
@@ -74,33 +73,24 @@ public sealed class ProviderRequest
     }
 
     /// <summary>
-    /// The request, sent only to its provider's origin. Held on the address as resolved, not the path as written: a path
-    /// becomes another host in ways no reading of the text foresees (<c>" //host"</c>, trimmed and resolved), and the
-    /// provider's credentials go wherever the request does.
+    /// The request as it's sent, taken once, before anything is: held to its provider's origin on the address as resolved,
+    /// not the path as written (a path becomes another host in ways no reading of the text foresees, <c>" //host"</c> trimmed
+    /// and resolved, and the provider's credentials go wherever the request does), and its body one of the vendor's records,
+    /// written once.
     /// </summary>
-    internal HttpRequestMessage ToMessage(Uri baseAddress, JsonSerializerOptions wire)
+    internal ProviderSnapshot Snapshot(Uri baseAddress, JsonSerializerOptions wire)
     {
         var query = string.Join('&', _query.Select(q => $"{Uri.EscapeDataString(q.Key)}={Uri.EscapeDataString(q.Value)}"));
         var target = new Uri(baseAddress, query.Length == 0 ? _path : $"{_path}{(_path.Contains('?', StringComparison.Ordinal) ? '&' : '?')}{query}");
-        if (Uri.Compare(target, baseAddress, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) != 0)
+        if (!ProviderSnapshot.OnOrigin(target, baseAddress))
         {
             throw new InvalidOperationException(
                 $"An action's path leads away from its provider's origin, {baseAddress.GetLeftPart(UriPartial.Authority)}: escape what's put into a path (Uri.EscapeDataString).");
         }
-        var message = new HttpRequestMessage(_method, target);
-        message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        foreach (var (name, value) in _headers)
+        if (_bodyType is not null)
         {
-            message.Headers.Add(name, value);
+            VendorRecords.Hold(_bodyType, wire);
         }
-        if (_body is not null)
-        {
-            message.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(_body, _bodyType!, wire));
-            message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
-        }
-        return message;
+        return new(_method, target, baseAddress, _headers, _body is null ? null : JsonSerializer.SerializeToUtf8Bytes(_body, _bodyType!, wire), _bodyType);
     }
-
-    /// <summary>The body as the log keeps it: every <see cref="SecretAttribute"/> and <see cref="PersonalAttribute"/> value replaced.</summary>
-    internal string? Redacted(JsonSerializerOptions wire) => _body is null ? null : LeveeJson.Redact(_body, _bodyType!, wire);
 }

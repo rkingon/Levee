@@ -11,19 +11,33 @@
   refused it before its handler (`levee.refused_by`: `access_policy` or `admission`, the refusing type in
   `levee.access_policy` or `levee.admission`, and a `levee.access.refused` or `levee.admission.refused` event as it
   did); whether the handler ran (`levee.handler.ran`, false for one that couldn't be built); a keyed write's
-  `levee.idempotency.claim`; the transaction's outcome as the store confirmed it (`levee.transaction.outcome`:
-  `committed`, `rolled_back`, or `unknown` when COMMIT's answer was lost); and a failure's `levee.error.kind` and
-  `levee.error.code`. No span names a subject, a scope key, an id or an input.
+  `levee.idempotency.claim`; the transaction's outcome as the store answered COMMIT (`levee.transaction.outcome`:
+  `committed`, `rolled_back`, or `unknown` when COMMIT's answer was lost), told by the unit of work itself, so an
+  admission's transaction as a subscription opens or is rechecked is told too, and nothing that runs after the store's
+  answer can make a durable write look rolled back; and a failure's `levee.error.kind` and `levee.error.code`. No span
+  names a subject, a scope key, an id or an input.
 - **Breaking:** a refusal, or any failure the domain expects, leaves a span's status unset; only a bug (`internal`) is
   `ActivityStatusCode.Error`, with `error.type`. `levee.outcome` is gone: a failure's code is `levee.error.code`, and
   success is its absence.
 - `levee.operation.duration`, a histogram in seconds from dispatch to outcome, by operation, call, transaction outcome,
-  error kind and code, and `error.type`. Every dimension is bounded by the catalog: a code neither the operation, Levee
-  nor a refusal declares is `_OTHER` (on its span it stays as answered).
+  error kind and code, and `error.type`. Every dimension is bounded: a code neither the operation, Levee nor a refusal
+  declares is `_OTHER` (on its span it stays as answered), and a kind is one `ErrorKind` names, since `Error` can't hold
+  another.
+- `Error.Of`, and every way an `Error` is made, refuses a kind `ErrorKind` doesn't name (`ArgumentOutOfRangeException`);
+  a client reads a problem with such a kind as no answer of the platform's.
 - `LeveeErrors.ProviderUnavailable`, `ProviderRateLimited`, `ProviderUnexpectedResponse` and `ProviderOutcomeUnknown`:
   Levee's own codes, so an operation whose port a vendor serves declares none of them.
-- The dispatcher makes an operation current around its handler, for Levee's own packages alone (the provider client links
-  a call to it), and no longer current once it ends, even to a task the handler left running; nothing public reads it.
+- The dispatcher makes an operation current around its handler, and a subscription around its handler as it makes each
+  item, for Levee's own packages alone (the provider client links a call to it and holds a call to its effects), and no
+  longer current once it ends, even to a task the handler left running; nothing public reads it. Each call is its own: a
+  call sent from a handler runs its access policy and admissions as no operation, as does an authorization asked alone
+  (a job's enqueue).
+- `Effects.External` is never read-only, even beside `Read`, so it always declares its idempotency (LEVEE105).
+- A process's recorded step result is read back as a kept answer is (`LeveeJson.Answers`): a member removed since it was
+  recorded is skipped, as for an idempotency key's replay.
+- An operation's contract refuses an enum with two members of one value (an alias, which the wire writes as one name),
+  and a default the wire can't write (a struct's zero, `= default`; an enum value no member names; a number that isn't
+  finite): LEVEE104, LEVEE115 for what a job keeps, and the start check.
 
 ### Levee.Http
 - A new package: outbound provider calls, for Adapter and Infrastructure projects ([docs/providers.md](docs/providers.md)).
@@ -38,11 +52,16 @@
   doubling, with jitter) and each attempt's timeout (10 seconds), set by `ProviderOptions`. An answer the action reads is
   read whole within its attempt; a rate limit's or a 5xx's body is never read, so its wait survives a body that breaks off.
   Only an action declared safe to repeat is retried, after a 5xx or 408 that names no wait, a transport's failure, or an
-  attempt's timeout; a rate limit, or any answer naming its wait, is answered with the wait. The provider's resilience
-  handler is Levee's alone: any other (added to the builder, or to every client by `ConfigureHttpClientDefaults`) is taken
-  out of its pipeline.
+  attempt's timeout; a rate limit, or any answer naming its wait, is answered with the wait. Each attempt is a message of
+  its own (authentication runs on a fresh one, so nothing accumulates), and the last handler sends each at most once:
+  a retry policy of the app's between Levee's handlers (`ConfigureHttpClientDefaults`, a Polly policy) that resends is
+  refused and logged as an error with its fix, and the call ends as possibly reached.
+- An action not safe to repeat is sent only from the handler of an operation declaring `Effects.External`, since a
+  client retries any other; from anywhere else (an admission, an access policy, outside any operation) it's a bug,
+  thrown before anything is sent.
 - A request goes only to its provider's origin (scheme, host and port), held on the address as it resolves, so no path
-  (`" //host"`) sends the provider's credentials elsewhere; one that would is thrown before it's sent. .NET's own primary
+  (`" //host"`) sends the provider's credentials elsewhere, checked again at the last handler on every attempt, so no
+  handler between can point it elsewhere either; one that would is thrown before it's sent. .NET's own primary
   handler, however it's configured, follows no redirect for a provider, since one followed carries the body and every
   header but `Authorization` (a vendor's API key) wherever the vendor pointed: a redirect is an answer the action doesn't
   read.
@@ -50,15 +69,21 @@
   over `ProviderReply`: `Read<T>`, `Header`, `Unexpected`), with required members, nullability, members sent once and numbers
   as numbers enforced; a member the record doesn't name is skipped. Its failures are Levee's: a 429 is
   `provider.rate_limited`, a 408 or a vendor never reached (before a byte of the request was written) `provider.unavailable`,
-  each with the vendor's wait when it says; a 5xx (a 503 included, which may follow a write that took effect), a timeout or
-  an answer cut off is `provider.unavailable` for an action safe to repeat and `provider.outcome_unknown`, not transient, for
-  one that isn't, so a job never repeats it; an answer the action doesn't read is `provider.unexpected_response`. A body its
-  record won't read tells no caller and no log what it held: the error says only that it wasn't read, and the log the
-  exception's type and where it broke, the vendor's keys masked. The caller's cancellation is thrown.
+  each with the vendor's wait when it says; a 5xx (a 503 included, which may follow a write that took effect), a timeout,
+  an answer cut off, or any failure once the vendor answered (a `201` whose body breaks off) is `provider.unavailable` for
+  an action safe to repeat and `provider.outcome_unknown`, not transient, for one that isn't, so a job never repeats it:
+  how far the exchange got decides, not the exception's type. An answer the action doesn't read is
+  `provider.unexpected_response`. A body its record won't read tells no caller and no log what it held: the error says
+  only that it wasn't read, and the log the exception's type and where it broke, the vendor's keys masked. The caller's
+  cancellation is thrown.
+- A body sent or read is one of the vendor's records: not text, a `JsonElement`, a collection at the root, or a record
+  with `[JsonExtensionData]`, which has nowhere to carry a mark; refused at the build (LEVEE023) and before it's sent.
 - Logged under `Levee.Http` with no address (the factory's own request logs are off for a provider): each attempt at
   Information, a failed call at Warning (at Information when its code is the action's own, a refusal the vendor
-  documents), and what a call sent and read at Debug, redacted by `[Secret]` and `[Personal]`. Each call is a span of the
-  `Levee` source, linked to the operation whose handler made it, and each attempt an event on it.
+  documents) by its code, never its message, and what a call sent and read at Debug, redacted by `[Secret]` and
+  `[Personal]` from the bytes on the wire, so no getter runs twice and nothing outside the record's contract is logged.
+  Logging never changes how a call ended. Each call is a span of the `Levee` source, linked to the operation whose
+  handler made it, each attempt an event on it, and a call that ends in a bug ends its span as one.
 
 ### Levee.EntityFrameworkCore
 - A COMMIT that nothing confirmed (no answer: a connection broken or timed out mid-COMMIT; or a FATAL that ends the
@@ -66,8 +91,17 @@
   as `unknown`, never as rolled back. An ERROR answered to COMMIT (a deferred constraint, a serialization failure) is a
   confirmed rollback. The caller's answer is unchanged (`store.unavailable`, transient): a retry under its idempotency
   key learns which it was.
+- An operation's transaction commits on the connection itself, not through EF's transaction, so nothing runs between
+  the store's answer and the outcome told. A context carrying an `IDbTransactionInterceptor` is refused at start, since
+  it would see a transaction open and never see it commit: work after a commit is a job.
 
 ### Levee.Oxbow
+- A job, and a process's next run, try a failed operation again by the rule a client does, read from what the operation
+  declares: one that acts outside the platform (`Effects.External`) is tried again only when it declares
+  `Idempotency.Idempotent`. Any other failure of one cancels its job, its `RetryAfter` included. Answered to a process
+  (from a step, its context or a helper), the failure reaches the run, which may carry on, but that run is its last: an
+  exception or a snooze cancels the job rather than running it again from the top. An interruption (a shutdown, a crash)
+  still runs it again, since delivery is at least once.
 - A job carries its enqueuer's trace: W3C's `traceparent`, kept in Levee's job envelope beside the operation's input,
   never in it. Its span links to the enqueuing span rather than continuing that trace, by OpenTelemetry's messaging
   default: a job runs at least once, maybe long after, and its retries would otherwise stretch a request's trace. A
@@ -86,32 +120,38 @@
 
 ### Generator and analyzers
 - The generator writes each operation's contract into its assembly (`LeveeContractAttribute`, public for generated code
-  alone): its input, its result, and every type they reach, each member with its wire name, its type, whether it's
-  required, and whether the wire takes null there. It's read from the source, where a reference's nullability still is,
-  so `dotnet levee catalog` reads it from a build without running the app.
+  alone): its input, its result, and every type they reach, each member with its wire name, its type, its default as
+  the wire writes it (none: required), and whether the wire takes null there, a type parameter's member as the wire reads
+  it (not null where it's constrained `class` or `notnull` and isn't `T?`). It's read from the source, where a
+  reference's nullability still is, so `dotnet levee catalog` reads it from a build without running the app.
 - LEVEE020 refuses the generator's assembly attributes written by hand (`LeveeHandles`, `LeveeAdapts`, `LeveeRefuses`,
   `LeveeContract`, ...): the composition and the published catalog take each as the assembly's word.
-- LEVEE023: a vendor is called only through its typed provider client. An Adapter or Infrastructure project makes, asks
-  the factory for, is handed (a constructor's or a method's parameter, a field, a property, a delegate that returns one) or
-  sends through no `HttpClient` of its own (nor an `HttpMessageInvoker`, `WebClient`, `WebRequest`, or the handler factory);
-  a delegate that only takes one (a registration's `http => http.BaseAddress = ...`) is fine. A `ProviderClient<T>` sends
+- LEVEE023: a vendor is called only through its typed provider client. It's held by type: an Adapter or Infrastructure
+  project holds or uses nothing that sends HTTP or hands out what does (an `HttpClient` or any `HttpMessageInvoker`, a
+  `WebClient`, a `WebRequest`, the client and handler factories), however it came by it; setting properties of the
+  client a registration configures (`http => http.BaseAddress = ...`) is the one exemption. A `ProviderClient<T>` sends
   only from one of `T`'s `[ProviderAction]` methods (a helper over a `ProviderClient<T>` of a type parameter is refused),
-  never naming its action by hand or as a method group; no two actions share a method's or an action's name.
+  never naming its action by hand or as a method group; no two actions share a method's or an action's name; a body it
+  sends or reads is one of the vendor's records, without `[JsonExtensionData]`.
 - LEVEE002 holds `Levee.Http` to Adapter and Infrastructure projects and what composes them: a Kernel, Contracts, Domain,
   Application, Client or Projection project referencing it fails the build.
 
 ### Levee.Cli
 - The published catalog: `dotnet levee catalog --write` writes the build's catalog to `catalog.json` beside the project
   (by default, the app's one Host), committed with the code, so a change to it is reviewed as a diff. `--json` prints
-  exactly that: now indented and ordered, one way, where it was one line. Each operation carries `errors` (sorted),
+  exactly that: now indented and ordered, one way, where it was one line. It reads the operations of every roled
+  assembly the target's `deps.json` reaches (an app's Contracts restored as a package included), not only those beside
+  the build. Each member carries its `default` as JSON (none: required). Each operation carries `errors` (sorted),
   `refusals`, its input's and result's `types`, and `result` as the catalog names a type (`list<Acme.NoteView?>`; it was
   the CLR type's short name, ``IReadOnlyList`1``).
 - `dotnet levee diff [PROJECT] [--no-build] [--json]`: the project's build against the `catalog.json` beside it. It fails
   on every change the file doesn't record, and names each one that strands a client built on it or a job queued under it,
   with its fix: an operation removed or renamed, its access, scope or streaming changed, a repeat less safe than it
-  promised, an error code or a refusal removed; an input member added without a default, removed, losing its default or
-  no longer taking null; an answer's member removed without a default, or now taking null; a type changed; an input's
-  enum value or choice case removed, or an answer's added. An answer's new member isn't breaking: the client skips it. No flag passes a breaking change: recording it, in the
+  promised, an error code or a refusal removed; an input member added without a default, removed, losing its default,
+  its default changed, or no longer taking null; an answer's member added or removed without a default, or now taking
+  null; a type changed; an input's enum value or choice case removed, or an answer's added. An answer's new member with
+  a default isn't breaking: a client skips it, and an answer the platform kept (an idempotency key's replay, a process's
+  recorded step) reads it as its default; without one, a kept answer lacks it. No flag passes a breaking change: recording it, in the
   same change, is the deliberate act. [docs/catalog.md](docs/catalog.md) has the table.
 - `dotnet levee check` holds every solution project that publishes a catalog to it, once the app compiles. In `--json`,
   each change is an entry of rule `catalog` whose file is the catalog, and every entry has `breaking` (null but for those).

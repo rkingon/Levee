@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -86,13 +88,18 @@ internal static partial class CatalogCommand
     /// <param name="packages">Where restore puts packages; by default NuGet's global folder.</param>
     internal static IReadOnlyList<OperationView> Read(string directory, string? packages = null)
     {
-        var assemblies = Directory.GetFiles(directory, "*.dll");
-        // A library's output (a Composition project's) holds its project references but not its packages or frameworks.
-        var restored = Directory.GetFiles(directory, "*.deps.json").SelectMany(deps => Restored(deps, packages ?? PackagesFolder()));
-        using var context = new MetadataLoadContext(new PathAssemblyResolver([.. Frameworks(), .. restored, .. assemblies]));
+        // A library's output (a Composition project's) holds its project references but not its packages or frameworks, and a
+        // package may be a roled assembly of the app's own (its Contracts, shipped to its clients): its operations are the
+        // Host's as much as one beside it. What's beside wins over restore's copy of the same assembly.
+        var beside = Directory.GetFiles(directory, "*.dll");
+        var names = beside.Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string[] assemblies = [.. beside, .. Directory.GetFiles(directory, "*.deps.json")
+            .SelectMany(deps => Restored(deps, packages ?? PackagesFolder()))
+            .Where(path => names.Add(Path.GetFileName(path)))];
+        using var context = new MetadataLoadContext(new PathAssemblyResolver([.. Frameworks(), .. assemblies]));
         try
         {
-            return Read(context, assemblies);
+            return Read(context, [.. assemblies.Where(Roled)]);
         }
         catch (FileNotFoundException e)
         {
@@ -105,11 +112,9 @@ internal static partial class CatalogCommand
     [GeneratedRegex("'([^']+)'")]
     private static partial Regex Quoted();
 
-    private static List<OperationView> Read(MetadataLoadContext context, string[] assemblies)
+    private static List<OperationView> Read(MetadataLoadContext context, string[] roledAssemblies)
     {
-        var roled = assemblies.Select(path => Load(context, path)).OfType<Assembly>()
-            .Where(a => a.GetCustomAttributesData().Any(d => d.AttributeType.FullName == "Levee.LeveeRoleAttribute"))
-            .ToList();
+        var roled = roledAssemblies.Select(context.LoadFromAssemblyPath).ToList();
         var generated = roled.SelectMany(a => a.GetCustomAttributesData()).ToList();
         var handled = generated
             .Where(d => d.AttributeType.FullName == "Levee.LeveeHandlesAttribute")
@@ -242,15 +247,46 @@ internal static partial class CatalogCommand
             .SelectMany(d => Directory.GetFiles(d, "*.dll"));
     }
 
-    private static Assembly? Load(MetadataLoadContext context, string path)
+    /// <summary>
+    /// Whether the file is an assembly the generator gave a role (<c>LeveeRoleAttribute</c>), read from its metadata alone, so
+    /// none of restore's other packages is loaded: only a roled assembly declares operations.
+    /// </summary>
+    private static bool Roled(string path)
     {
         try
         {
-            return context.LoadFromAssemblyPath(path);
+            using var file = File.OpenRead(path);
+            using var image = new PEReader(file);
+            if (!image.HasMetadata)
+            {
+                return false;
+            }
+            var metadata = image.GetMetadataReader();
+            if (!metadata.IsAssembly)
+            {
+                return false;
+            }
+            return metadata.GetAssemblyDefinition().GetCustomAttributes().Select(metadata.GetCustomAttribute).Any(attribute =>
+            {
+                var type = attribute.Constructor.Kind switch
+                {
+                    HandleKind.MemberReference => metadata.GetMemberReference((MemberReferenceHandle)attribute.Constructor).Parent,
+                    HandleKind.MethodDefinition => metadata.GetMethodDefinition((MethodDefinitionHandle)attribute.Constructor).GetDeclaringType(),
+                    _ => default,
+                };
+                return type.Kind switch
+                {
+                    HandleKind.TypeReference => metadata.GetTypeReference((TypeReferenceHandle)type) is var reference
+                        && metadata.StringComparer.Equals(reference.Namespace, "Levee") && metadata.StringComparer.Equals(reference.Name, "LeveeRoleAttribute"),
+                    HandleKind.TypeDefinition => metadata.GetTypeDefinition((TypeDefinitionHandle)type) is var definition
+                        && metadata.StringComparer.Equals(definition.Namespace, "Levee") && metadata.StringComparer.Equals(definition.Name, "LeveeRoleAttribute"),
+                    _ => false,
+                };
+            });
         }
         catch (BadImageFormatException)
         {
-            return null;
+            return false;
         }
     }
 
