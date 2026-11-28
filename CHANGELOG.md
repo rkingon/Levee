@@ -2,6 +2,41 @@
 
 ## 0.0.1-alpha.4 (unreleased)
 
+### Levee
+- Telemetry through .NET's own APIs, with no OpenTelemetry dependency: an app's exporter subscribes to
+  `LeveeTelemetry.ActivitySourceName` (`Dispatcher.Source`'s) and `LeveeTelemetry.MeterName`, both `"Levee"`
+  ([docs/telemetry.md](docs/telemetry.md)). A span for every operation sent, subscription opened and stream rechecked
+  (`notes.watch recheck`), from the moment its contract is found (input refused as it's read is a call too), a child of
+  whatever is current, with `levee.operation`, `levee.call` (`send`, `open`, `recheck`) and `levee.scope.kind`; who
+  refused it before its handler (`levee.refused_by`: `access_policy` or `admission`, the refusing type in
+  `levee.access_policy` or `levee.admission`, and a `levee.access.refused` or `levee.admission.refused` event as it
+  did); whether the handler ran (`levee.handler.ran`, false for one that couldn't be built); a keyed write's
+  `levee.idempotency.claim`; the transaction's outcome as the store confirmed it (`levee.transaction.outcome`:
+  `committed`, `rolled_back`, or `unknown` when COMMIT's answer was lost); and a failure's `levee.error.kind` and
+  `levee.error.code`. No span names a subject, a scope key, an id or an input.
+- **Breaking:** a refusal, or any failure the domain expects, leaves a span's status unset; only a bug (`internal`) is
+  `ActivityStatusCode.Error`, with `error.type`. `levee.outcome` is gone: a failure's code is `levee.error.code`, and
+  success is its absence.
+- `levee.operation.duration`, a histogram in seconds from dispatch to outcome, by operation, call, transaction outcome,
+  error kind and code, and `error.type`. Every dimension is bounded by the catalog: a code neither the operation, Levee
+  nor a refusal declares is `_OTHER` (on its span it stays as answered).
+
+### Levee.EntityFrameworkCore
+- A COMMIT that nothing confirmed (no answer: a connection broken or timed out mid-COMMIT; or a FATAL that ends the
+  session, which a backend terminated while it waits on a synchronous replica sends after committing locally) is told
+  as `unknown`, never as rolled back. An ERROR answered to COMMIT (a deferred constraint, a serialization failure) is a
+  confirmed rollback. The caller's answer is unchanged (`store.unavailable`, transient): a retry under its idempotency
+  key learns which it was.
+
+### Levee.Oxbow
+- A job carries its enqueuer's trace: W3C's `traceparent`, kept in Levee's job envelope beside the operation's input,
+  never in it. Its span links to the enqueuing span rather than continuing that trace, by OpenTelemetry's messaging
+  default: a job runs at least once, maybe long after, and its retries would otherwise stretch a request's trace. A
+  process's run is a span of its own (its input's type), linked the same way, its steps beneath it.
+- The trace is no part of a unique job's key: the same work enqueued from two requests is one job, and a job queued by
+  alpha.3 keys exactly as before, so it still blocks its equal twin. An alpha.3 worker runs an alpha.4 job, ignoring its
+  trace.
+
 ### Levee.Client
 - A tolerant reader of what it's answered: a member a result, a stream's item or a problem carries that the client doesn't
   know is skipped, where it was refused as `Unavailable` and retried. The platform may add a member to an answer without

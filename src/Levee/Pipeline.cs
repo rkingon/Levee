@@ -231,8 +231,20 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// </summary>
     void Keep(IdempotencyKey key, string? result);
 
+    /// <summary>
+    /// Returns once the store confirmed the commit. A refusal the store answers (a deferred constraint) rolled it back; one
+    /// whose answer never came is <see cref="CommitUnconfirmedException"/>.
+    /// </summary>
     Task CommitAsync(CancellationToken ct);
 }
+
+/// <summary>
+/// COMMIT was sent and no answer confirmed it either way (the connection broke or timed out, or the session ended as it
+/// waited): it may have committed. The store's own failure is its inner exception, which classifies it, so the caller is
+/// answered as it would be without this; a retry under the same idempotency key learns which it was.
+/// </summary>
+internal sealed class CommitUnconfirmedException(Exception cause)
+    : Exception("The commit was sent and its answer lost: it may have committed.", cause);
 
 /// <summary>
 /// Resolved from the operation's DI scope, so the unit of work shares that scope's instances with the handler. Levee's

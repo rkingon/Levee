@@ -299,6 +299,16 @@ await using var postgres = await LeveePostgres.StartAsync(new()
 // postgres.App: the app's role, for AddLeveePostgres<AppDbContext>(); postgres.Owner: past row-level security.
 ```
 
+## Telemetry
+
+The dispatcher's spans and a metric, through .NET's own `ActivitySource` and `Meter`, with no OpenTelemetry dependency:
+the app's exporter subscribes to `LeveeTelemetry.ActivitySourceName` and `LeveeTelemetry.MeterName`. A span per call says
+who refused it (the access policy, or which admission), whether its handler ran, and its transaction's outcome as the
+store confirmed it (`unknown` when COMMIT's answer was lost); only a bug is an error. `levee.operation.duration` is in
+seconds, by operation and outcome, every dimension bounded by the catalog. A job's span links to the one that enqueued
+it. Aspire's dashboard is the local experience: an agent reads the trace a problem quotes with
+`aspire otel spans --trace-id <id> --format Json` ([docs/telemetry.md](docs/telemetry.md)).
+
 ## Rules
 
 Every message says what's wrong, then `Fix:` and the conventional shape, then `(dotnet levee explain LEVEEnnn)`: the

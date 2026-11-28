@@ -1,0 +1,172 @@
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Levee.EntityFrameworkCore;
+using Levee.Generated;
+using Levee.Oxbow;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Npgsql;
+using Oxbow;
+using Sample.Adapters;
+using Sample.Contracts;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// Levee's job envelope is a stored format: jobs alpha.3 queued are still in the table when alpha.4 starts, and an alpha.3
+/// worker may still be running as alpha.4 enqueues. The trace it gained changes neither what a job reads as nor its key.
+/// </summary>
+public sealed class JobEnvelopeTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private const string Trace = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+
+    private static readonly JsonElement Input = JsonSerializer.SerializeToElement(new { tenant = "acme", text = "hi" });
+
+    /// <summary>Each envelope as alpha.4 writes it, with the shape alpha.3 wrote the same kind in.</summary>
+    public static TheoryData<string, Type> Envelopes() => new()
+    {
+        { nameof(OperationJob), typeof(Alpha3OperationJob) },
+        { nameof(SealedOperationJob), typeof(Alpha3OperationJob) },
+        { nameof(ProcessJob), typeof(Alpha3ProcessJob) },
+        { nameof(SealedProcessJob), typeof(Alpha3ProcessJob) },
+    };
+
+    private static object Envelope(string name) => name switch
+    {
+        nameof(OperationJob) => new OperationJob("notes.create", Input, "ada@acme", false, "acme", Trace),
+        nameof(SealedOperationJob) => new SealedOperationJob("notes.create", Input, "ada@acme", false, "acme", Trace),
+        nameof(ProcessJob) => new ProcessJob("Sample.Onboard, Sample", Input, "ada@acme", false, "acme", Unscoped: false, Trace),
+        _ => new SealedProcessJob("Sample.Onboard, Sample", Input, "ada@acme", false, "acme", Unscoped: false, Trace),
+    };
+
+    /// <summary>As Oxbow stores args: its own serializer options, which an app's composition doesn't change.</summary>
+    private static readonly JsonSerializerOptions Args = new OxbowOptions().JsonSerializerOptions;
+
+    [Theory]
+    [MemberData(nameof(Envelopes))]
+    public void Every_member_but_the_trace_is_the_unique_key(string name, Type alpha3)
+    {
+        _ = alpha3;
+        var members = Envelope(name).GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
+
+        Assert.Equal(["TraceParent"], members.Where(p => !p.IsDefined(typeof(UniqueKeyAttribute))).Select(p => p.Name));
+    }
+
+    [Theory]
+    [MemberData(nameof(Envelopes))]
+    public void A_payload_reads_on_either_side_of_the_upgrade(string name, Type alpha3)
+    {
+        var envelope = Envelope(name);
+        var written = JsonSerializer.SerializeToNode(envelope, envelope.GetType(), Args)!.AsObject();
+
+        // An alpha.3 worker reads alpha.4's payload, the trace skipped, and writes back exactly what it read.
+        var asAlpha3 = JsonSerializer.Deserialize(written.ToJsonString(), alpha3, Args)!;
+        var withoutTrace = written.DeepClone().AsObject();
+        Assert.True(withoutTrace.Remove("traceParent"));
+        Assert.True(JsonNode.DeepEquals(withoutTrace, JsonSerializer.SerializeToNode(asAlpha3, alpha3, Args)));
+
+        // An alpha.4 worker reads a job alpha.3 queued: everything as it was, and no trace.
+        var queuedBefore = JsonSerializer.Deserialize(withoutTrace.ToJsonString(), envelope.GetType(), Args)!;
+        Assert.Null(envelope.GetType().GetProperty("TraceParent")!.GetValue(queuedBefore));
+        var rewritten = JsonSerializer.SerializeToNode(queuedBefore, envelope.GetType(), Args)!.AsObject();
+        rewritten.Remove("traceParent");
+        Assert.True(JsonNode.DeepEquals(withoutTrace, rewritten));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("not a traceparent")]
+    [InlineData("00-00000000000000000000000000000000-0000000000000000-01")]
+    public void A_job_with_no_trace_or_one_that_doesnt_parse_links_to_nothing(string? traceParent) =>
+        Assert.Equal(default, EnqueuedBy.Read(traceParent));
+
+    [Fact]
+    public void A_trace_reads_back_as_the_span_that_enqueued()
+    {
+        var context = EnqueuedBy.Read(Trace);
+
+        Assert.Equal(("0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331", true), (context.TraceId.ToHexString(), context.SpanId.ToHexString(), context.IsRemote));
+    }
+
+    [Fact]
+    public async Task A_job_alpha3_queued_still_blocks_its_equal_twin_and_runs_on_an_alpha4_worker()
+    {
+        var tenant = $"t{Guid.NewGuid():N}";
+        var member = new Member($"ada@{tenant}", tenant);
+        using var host = Build(work: true);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var once = new CreateNote(Guid.CreateVersion7(), tenant, "once");
+        var input = ContractWire.Snapshot(dispatcher.Catalog.Find(typeof(CreateNote))!, once).Value.Wire;
+
+        // As alpha.3's IJobs inserted it: no trace, unique by its args, scheduled so it waits in the queue.
+        using (var alpha3 = Alpha3Client())
+        {
+            var queued = await alpha3.Services.GetRequiredService<IOxbowClient>().InsertAsync(new Alpha3OperationJob("notes.create", input, member.Subject, false),
+                new InsertOptions { ScheduledAt = DateTimeOffset.UtcNow.AddHours(1), Unique = new UniqueOptions { ByArgs = true, ByState = LiveStates } }, Ct);
+            Assert.False(queued.UniqueSkippedAsDuplicate);
+        }
+
+        var twin = await dispatcher.SendAsync(new EnqueueNoteOnce(once.Id, tenant, once.Text), member, Ct);
+        Assert.True(twin.Value, "alpha.4 keyed the same work differently from alpha.3, so both would run.");
+
+        // One alpha.3 queued to run now: an alpha.4 worker runs it.
+        var now = new CreateNote(Guid.CreateVersion7(), tenant, "now");
+        await host.StartAsync(Ct);
+        using (var alpha3 = Alpha3Client())
+        {
+            await alpha3.Services.GetRequiredService<IOxbowClient>().InsertAsync(
+                new Alpha3OperationJob("notes.create", ContractWire.Snapshot(dispatcher.Catalog.Find(typeof(CreateNote))!, now).Value.Wire, member.Subject, false),
+                cancellationToken: Ct);
+        }
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (await postgres.CountAsync("select count(*) from notes where id = $1", now.Id) == 0)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "The job alpha.3 queued never ran.");
+            await Task.Delay(100, Ct);
+        }
+        await host.StopAsync(Ct);
+    }
+
+    private static readonly IReadOnlyList<JobState> LiveStates = [JobState.Available, JobState.Pending, JobState.Running, JobState.Scheduled, JobState.Retryable];
+
+    private IHost Build(bool work)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "list";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(o =>
+            {
+                if (work)
+                {
+                    o.Queues["default"] = new QueueOptions { MaxWorkers = 2 };
+                }
+            })
+            .AddLeveeJobs();
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        return builder.Build();
+    }
+
+    /// <summary>An insert-only Oxbow client outside any operation, for writing a job as an alpha.3 process wrote it.</summary>
+    private IHost Alpha3Client()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddOxbow();
+        return builder.Build();
+    }
+}
+
+/// <summary>alpha.3's envelopes, member for member: what it queued, and what its workers read.</summary>
+[JobKind("levee_operation")]
+internal sealed record Alpha3OperationJob(string Operation, JsonElement Input, string Subject, bool System, string? Scope = null) : IJobArgs;
+
+[JobKind("levee_process")]
+internal sealed record Alpha3ProcessJob(string Process, JsonElement Input, string Subject, bool System, string? Scope = null, bool Unscoped = false) : IJobArgs;
