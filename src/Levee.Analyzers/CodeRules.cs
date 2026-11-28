@@ -361,17 +361,15 @@ public sealed class CodeRules : DiagnosticAnalyzer
     /// <summary>
     /// A connection or data source taken from the container (Npgsql's AddNpgsqlDataSource registers both) is a connection of
     /// its own just the same: its commands run outside the operation's transaction. Judged where the container hands it over
-    /// (a constructor, an endpoint's or action's parameter, an injected property), so holding the operation's own connection,
-    /// from IAmbientTransaction, in a field or a record is fine.
+    /// (a constructor, an endpoint's or action's parameter, an injected property).
     /// </summary>
     private static void OnHeld(SymbolAnalysisContext context)
     {
         var held = context.Symbol switch
         {
-            // A record is data its maker fills (the ambient connection and transaction), not a service the container builds.
             // Only a public constructor is the container's to call; any other is the type's own factory's.
-            IMethodSymbol { MethodKind: MethodKind.Constructor } constructor when !constructor.ContainingType.IsRecord
-                && constructor.DeclaredAccessibility == Accessibility.Public => constructor.Parameters.Cast<ISymbol>(),
+            IMethodSymbol { MethodKind: MethodKind.Constructor } constructor
+                when constructor.DeclaredAccessibility == Accessibility.Public => constructor.Parameters.Cast<ISymbol>(),
             IMethodSymbol { DeclaredAccessibility: Accessibility.Public, MethodKind: MethodKind.Ordinary } action
                 when Derives(action.ContainingType, "Microsoft.AspNetCore.Mvc.ControllerBase") => action.Parameters.Cast<ISymbol>(),
             IMethodSymbol method => method.Parameters.Where(Injected).Cast<ISymbol>(),
@@ -386,8 +384,7 @@ public sealed class CodeRules : DiagnosticAnalyzer
 
     /// <summary>
     /// A minimal API's handler (a lambda or a method group passed to a Map* call) takes its services as parameters, handed
-    /// over by the container. Other delegates (a helper over the operation's own connection, a data source's configuration)
-    /// are the app's to call.
+    /// over by the container. Other delegates (a helper's callback, a data source's configuration) are the app's to call.
     /// </summary>
     private static void OnLambda(OperationAnalysisContext context)
     {
