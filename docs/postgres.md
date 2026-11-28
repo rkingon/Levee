@@ -89,6 +89,11 @@ search path. Each is judged by what it is in the database, and every view among 
   since a view reads with its owner's rights;
 - a materialized view or a foreign table is refused: row-level security can't hold either.
 
+Oxbow's tables are left to it by name once the app registers `AddLeveeOxbow()`. Installed without it (`db schema --jobs`
+run, Oxbow never registered), they're refused as unprotected like any table, but the fix is to register Oxbow, or drop
+its tables if the app runs no jobs, never to isolate or share its queue; the message says so, telling them apart by the
+names `db schema --jobs` installs, not by prefix.
+
 What fails is found before the first operation, which fails with the fix. The check runs once per process for each
 server (its address, port and start time), database, role and search path; a policy dropped, or a grant added, after the
 app has checked isn't seen until it restarts.

@@ -29,6 +29,10 @@ Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md)
   doesn't know about left the order to chance and a foreign key refused it. `docs/postgres.md` shows the shape.
 - `docs/postgres.md` says a raw read of a root (`FromSql`) selects `xmin` too, since `*` doesn't return a system column,
   and what EF or Postgres answers when it's left out.
+- Oxbow's tables installed with no `AddLeveeOxbow()` are still refused before the first operation, but with their own
+  fix: register Oxbow in the Host, or drop its tables if the app runs no jobs. The isolate-or-share fix sent the app to
+  put row-level security on Oxbow's queue. They're told apart by the names `db schema --jobs` installs, never by prefix,
+  and only for the message: an app's own `oxbow_`-named table still gets isolate-or-share.
 
 ### Generator and analyzers
 - LEVEE116: a read's result, or a subscription's item, holds no `[Secret]` at any depth or in any subtype its contract
@@ -46,6 +50,9 @@ Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md)
   `IOxbowTransactionAccessor.Current`, the same connection Levee hands Oxbow for its inserts, is refused outside a Tool.
 
 ### Levee.Cli
+- `dotnet levee new`'s Host works the `default` queue (`o.Queues["default"] = new QueueOptions { MaxWorkers = 10 }`). It
+  worked none, so it only enqueued: a scaffolded app's jobs and processes sat in `oxbow_job` and never ran, and nothing
+  said so. Its `AGENTS.md`, the README and `docs/jobs.md` say a process that works no queue runs none of its jobs.
 - `dotnet levee catalog` reads a Composition project, by its directory or its assembly: a directory holding one project
   builds and reads that project (a Host's directory too, which answered "No operations"), and a library's output finds
   the packages it references (Levee among them) where its `deps.json` says restore put them, and its frameworks (ASP.NET

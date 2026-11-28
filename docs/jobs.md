@@ -157,6 +157,8 @@ Name the periodic job (`"nightly-invoicing"`) so its history survives a change o
 ## Which process works which queue
 
 Every process registers every worker through the shared composition; each chooses only which queues it works. A
-process that works no queue only enqueues, and may enqueue kinds other processes work.
+process that works no queue only enqueues, and may enqueue kinds other processes work: none of its jobs runs there, so
+they wait until a process that works their queue picks them up. An app with one process works `default` (where a job
+without `JobOptions.Queue` goes) and every queue it names, or its jobs sit in `oxbow_job` and never run.
 
 The app's own Oxbow job kinds, through the scoped `IOxbowClient`, commit or roll back with the operation too.
