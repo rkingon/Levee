@@ -156,8 +156,9 @@ internal static partial class NewApp
                 - **Work after a commit is a job** (a text, an email): `IJobs.EnqueueAsync` from the operation, in its
                   transaction, never a loop or a table of its own. A job is an operation; only those safe to repeat.
                 - **Scheduled work is an Oxbow periodic job** (`AddPeriodicJob`, in Composition) whose worker sends an
-                  operation or starts a process, never a hosted loop (https://rkingon.github.io/Levee/jobs/, Scheduled work).
-                - **Long or resumable work is a process**: `IProcess<TInput>`, each step `ProcessContext.StepAsync`, done once
+                  operation, which may start a process; never a hosted loop (https://rkingon.github.io/Levee/jobs/, Scheduled work).
+                - **Long or resumable work is a process**: `IProcess<TInput>`, each step `ProcessContext.StepAsync`, its success
+                  recorded so a rerun resumes; a step may still run twice, so a vendor call takes an idempotency key
                   (https://rkingon.github.io/Levee/jobs/, Long-running work).
                 - **An edit two people may make** is an `IVersionedOperation` over the view's `Version`: a stale one is
                   refused as `store.stale` (`dotnet levee explain LEVEE114`).

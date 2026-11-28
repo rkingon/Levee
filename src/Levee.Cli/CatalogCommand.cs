@@ -120,7 +120,6 @@ internal static partial class CatalogCommand
             result);
     }
 
-    /// <summary>The package assemblies a deps.json names, where restore put them.</summary>
     private static List<string> Restored(string depsJson, string packages)
     {
         List<string> found = [];
@@ -142,7 +141,7 @@ internal static partial class CatalogCommand
                 }
             }
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
         {
             // Not a deps.json the SDK wrote: the assemblies beside it are all there is to read.
         }

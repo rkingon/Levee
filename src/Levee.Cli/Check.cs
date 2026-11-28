@@ -180,8 +180,8 @@ internal static partial class Check
         using var slots = new SemaphoreSlim(parallel);
         var started = new Dictionary<string, Task>(StringComparer.Ordinal);
         var visited = new HashSet<string>(StringComparer.Ordinal);
-        // Every task is made here, before any is awaited, so these are only ever touched from this thread. A cycle, which
-        // MSBuild refuses anyway, ends where it closes.
+        // Every task is made here, before any is awaited, so these are only ever touched from this thread. A cycle (a
+        // reference under a condition that's off) ends where it closes.
         Task Start(string project) =>
             started.TryGetValue(project, out var task) ? task : !visited.Add(project) ? Task.CompletedTask : started[project] = RunAsync(project);
         async Task RunAsync(string project)
@@ -200,7 +200,7 @@ internal static partial class Check
         await Task.WhenAll(projects.Select(Start).ToList());
     }
 
-    /// <summary>The projects a project file references, by full path.</summary>
+    // Read from the file, not evaluated: a reference an import adds isn't ordered, and one under a condition that's off is.
     private static IEnumerable<string> ReferencesOf(string project) =>
         System.Xml.Linq.XDocument.Load(project).Descendants()
             .Where(e => e.Name.LocalName == "ProjectReference")
