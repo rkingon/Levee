@@ -549,9 +549,16 @@ public sealed class OperationGenerator : IIncrementalGenerator
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.WriteIdempotency, location, name, EffectsText(effects)));
         }
-        if (type.AllInterfaces.Any(i => Known.Is(i, "IVersionedOperation", 0)) && (effects & 2) == 0)
+        if (type.AllInterfaces.Any(i => Known.Is(i, "IVersionedOperation", 0)))
         {
-            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.VersionedWrites, location, name));
+            if ((effects & 2) == 0)
+            {
+                context?.ReportDiagnostic(Diagnostic.Create(Descriptors.VersionedWrites, location, name));
+            }
+            if (!type.AllInterfaces.Any(i => Known.Is(i, "IVersionedOperation", 1)))
+            {
+                context?.ReportDiagnostic(Diagnostic.Create(Descriptors.VersionedNamesRoot, location, name));
+            }
         }
         var scoped = type.AllInterfaces.Any(i => Known.Is(i, "IScopedOperation", 0));
         var scopes = (scoped ? 1 : 0) + (platform ? 1 : 0) + (callerScoped ? 1 : 0) + (unscoped ? 1 : 0);

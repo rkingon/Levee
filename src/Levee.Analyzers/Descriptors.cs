@@ -201,6 +201,10 @@ internal static class Descriptors
         "LEVEE114", "A versioned operation writes",
         "{0} is held to the version its caller saw (IVersionedOperation) but declares no write, so there's no change the version could be held to. Fix: an IVersionedOperation names the version of the one aggregate it changes: declare Effects = Effects.Write, and have its handler load the root, change it through its own method, and save");
 
+    public static readonly DiagnosticDescriptor VersionedNamesRoot = Rule(
+        "LEVEE114", "A versioned operation writes",
+        "{0} is held to the version its caller saw (IVersionedOperation) but doesn't name the root it edits, so a stale edit can't be refused before its handler acts on it. Fix: implement IVersionedOperation<TId> over the root's id, as it implements ExpectedVersion: TId IVersionedOperation<TId>.RootId => Id; where TId is the type the root is keyed by (a typed id in Kernel when two roots share a key type)");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [

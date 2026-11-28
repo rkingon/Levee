@@ -90,14 +90,14 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
 
         var edited = await dispatcher.SendAsync(new EditNote(seen.Id, tenant, "second", seen.Version), ada, Ct);
         var stale = await dispatcher.SendAsync(new EditNote(seen.Id, tenant, "third", seen.Version), ada, Ct);
-        // The same text writes nothing, so it's held to nothing: it loses no one's edit.
+        // The same text would write nothing, but the version is the edit's precondition: it's refused all the same.
         var unchanged = await dispatcher.SendAsync(new EditNote(seen.Id, tenant, "second", seen.Version), ada, Ct);
         var current = await dispatcher.SendAsync(new EditNote(seen.Id, tenant, "fourth", edited.Value.Version), ada, Ct);
 
         Assert.True(edited.IsSuccess);
         Assert.NotEqual(seen.Version, edited.Value.Version);
         Assert.Equal(LeveeErrors.Stale, stale.Error!.Code);
-        Assert.True(unchanged.IsSuccess, unchanged.Error?.Message);
+        Assert.Equal(LeveeErrors.Stale, unchanged.Error!.Code);
         Assert.Equal("fourth", current.Value.Text);
     }
 
@@ -403,6 +403,111 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
         Assert.Equal(1, await postgres.CountAsync("select count(*) from pallets where yard_id = $1", yard));
     }
 
+    [Fact]
+    public async Task A_stale_edit_is_refused_as_it_loads_its_root_before_its_handler_acts_on_it()
+    {
+        await OrdersAsync();
+        using var host = Build<OrdersDb>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var order = Guid.CreateVersion7();
+        Assert.True((await dispatcher.SendAsync(new OpenOrder(tenant, order), ada, Ct)).IsSuccess);
+        var version = uint.Parse(await postgres.TextAsync("select xmin::text from orders where id = $1", order), System.Globalization.CultureInfo.InvariantCulture);
+
+        var stale = await dispatcher.SendAsync(new PriceLine(tenant, order, version - 1), ada, Ct);
+        var priced = CountingVendor.Calls(order);
+        var current = await dispatcher.SendAsync(new PriceLine(tenant, order, version), ada, Ct);
+
+        Assert.Equal(LeveeErrors.Stale, stale.Error!.Code);
+        Assert.Equal(0, priced);
+        Assert.True(current.IsSuccess, current.Error?.Message);
+        Assert.Equal(1, CountingVendor.Calls(order));
+    }
+
+    [Fact]
+    public async Task A_versioned_edit_that_reads_another_root_first_commits()
+    {
+        await OrdersAsync();
+        using var host = Build<OrdersDb>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (order, other) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        Assert.True((await dispatcher.SendAsync(new OpenOrder(tenant, order), ada, Ct)).IsSuccess);
+        Assert.True((await dispatcher.SendAsync(new OpenOrder(tenant, other), ada, Ct)).IsSuccess);
+        var version = uint.Parse(await postgres.TextAsync("select xmin::text from orders where id = $1", order), System.Globalization.CultureInfo.InvariantCulture);
+        Assert.NotEqual(version.ToString(System.Globalization.CultureInfo.InvariantCulture), await postgres.TextAsync("select xmin::text from orders where id = $1", other));
+
+        var added = await dispatcher.SendAsync(new AddLineAfterReading(tenant, other, order, version), ada, Ct);
+
+        Assert.True(added.IsSuccess, added.Error?.Message);
+        Assert.Equal(1, await postgres.CountAsync("select jsonb_array_length(lines)::bigint from orders where id = $1", order));
+    }
+
+    [Fact]
+    public async Task Two_edits_that_load_the_version_their_callers_saw_are_held_to_it_as_they_write()
+    {
+        await OrdersAsync();
+        using var host = Build<OrdersDb>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var order = Guid.CreateVersion7();
+        Assert.True((await dispatcher.SendAsync(new OpenOrder(tenant, order), ada, Ct)).IsSuccess);
+        var version = uint.Parse(await postgres.TextAsync("select xmin::text from orders where id = $1", order), System.Globalization.CultureInfo.InvariantCulture);
+
+        // Both load the root at the version their callers saw; only the write's WHERE can tell them apart.
+        var added = await Task.WhenAll(
+            dispatcher.SendAsync(new AddLineHeldAt(tenant, order, 1, version), ada, Ct),
+            dispatcher.SendAsync(new AddLineHeldAt(tenant, order, 2, version), ada, Ct));
+
+        Assert.Single(added, a => a.IsSuccess);
+        Assert.Equal(LeveeErrors.Stale, Assert.Single(added, a => !a.IsSuccess).Error!.Code);
+        Assert.Equal(1, await postgres.CountAsync("select jsonb_array_length(lines)::bigint from orders where id = $1", order));
+    }
+
+    public static TheoryData<string, string> Unnamed() => new()
+    {
+        { nameof(EditPlain), "doesn't name the root it edits" },
+        { nameof(EditEither), "names more than one root it edits" },
+        { nameof(EditRack), "which keys Rack and Shelved in RestrictedDb" },
+        { nameof(EditByName), "no aggregate root in RestrictedDb is keyed by one" },
+        { nameof(EditPair), "Pair's key is composite (Left, Right)" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Unnamed))]
+    public void A_versioned_operation_names_one_root_of_the_model(string operation, string refused)
+    {
+        using var db = operation == nameof(EditPair) ? (DbContext)Model<PairsDb>() : Model<RestrictedDb>();
+        var type = typeof(ConcurrencyTests).Assembly.GetType($"Levee.IntegrationTests.{operation}")!;
+
+        var (root, problem) = Levee.EntityFrameworkCore.VersionedRoots.Of(db, type);
+
+        Assert.Null(root);
+        Assert.Contains(refused, problem, StringComparison.Ordinal);
+        Assert.Contains("Fix: ", problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_typed_id_names_the_one_root_it_keys()
+    {
+        using var db = Model<BinsDb>();
+
+        var (root, problem) = Levee.EntityFrameworkCore.VersionedRoots.Of(db, typeof(EditBin));
+
+        Assert.Null(problem);
+        Assert.Equal(typeof(Bin), root!.ClrType);
+    }
+
+    [Fact]
+    public async Task A_versioned_operation_whose_id_keys_more_than_one_root_is_refused_at_start()
+    {
+        using var host = Build<YardsDb>();
+
+        var failure = await Record.ExceptionAsync(() => host.StartAsync(Ct));
+
+        Assert.Contains("EditNote names the root it edits by a Guid, which keys Pallet and Yard in YardsDb", failure?.Message, StringComparison.Ordinal);
+    }
+
     public static TheoryData<string, string?> Mappings() => new()
     {
         { nameof(OrdersDb), null },
@@ -706,11 +811,13 @@ internal sealed class RemoveOrderHandler(IOrders orders) : IOperationHandler<Rem
 
 /// <summary>Held to one order's version, adds a line to it while the context's callback opens another order.</summary>
 [Operation("probe.order_add_line_opening", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record AddLineOpening(string Tenant, Guid Order, Guid Opened, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation
+public sealed record AddLineOpening(string Tenant, Guid Order, Guid Opened, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
 {
     string IScopedOperation.ScopeKey => Tenant;
 
     uint IVersionedOperation.ExpectedVersion => Version;
+
+    Guid IVersionedOperation<Guid>.RootId => Order;
 }
 
 internal sealed class AddLineOpeningHandler(IOrders orders) : IOperationHandler<AddLineOpening, Unit>
@@ -726,11 +833,13 @@ internal sealed class AddLineOpeningHandler(IOrders orders) : IOperationHandler<
 
 /// <summary>Held to one order's version, adds a line to it while the context's callback removes another order.</summary>
 [Operation("probe.order_add_line_removing", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record AddLineRemoving(string Tenant, Guid Order, Guid Removed, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation
+public sealed record AddLineRemoving(string Tenant, Guid Order, Guid Removed, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
 {
     string IScopedOperation.ScopeKey => Tenant;
 
     uint IVersionedOperation.ExpectedVersion => Version;
+
+    Guid IVersionedOperation<Guid>.RootId => Order;
 }
 
 internal sealed class AddLineRemovingHandler(IOrders orders) : IOperationHandler<AddLineRemoving, Unit>
@@ -746,11 +855,13 @@ internal sealed class AddLineRemovingHandler(IOrders orders) : IOperationHandler
 
 /// <summary>Held to a version, names its order.</summary>
 [Operation("probe.order_name", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record NameOrder(string Tenant, Guid Order, string Label, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation
+public sealed record NameOrder(string Tenant, Guid Order, string Label, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
 {
     string IScopedOperation.ScopeKey => Tenant;
 
     uint IVersionedOperation.ExpectedVersion => Version;
+
+    Guid IVersionedOperation<Guid>.RootId => Order;
 }
 
 internal sealed class NameOrderHandler(IOrders orders) : IOperationHandler<NameOrder, Unit>
@@ -764,11 +875,13 @@ internal sealed class NameOrderHandler(IOrders orders) : IOperationHandler<NameO
 
 /// <summary>Held to a version, removes its order, then opens one with the same id in its place.</summary>
 [Operation("probe.order_replace", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record ReplaceOrder(string Tenant, Guid Order, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation
+public sealed record ReplaceOrder(string Tenant, Guid Order, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
 {
     string IScopedOperation.ScopeKey => Tenant;
 
     uint IVersionedOperation.ExpectedVersion => Version;
+
+    Guid IVersionedOperation<Guid>.RootId => Order;
 }
 
 internal sealed class ReplaceOrderHandler(IOrders orders) : IOperationHandler<ReplaceOrder, Unit>
@@ -785,11 +898,13 @@ internal sealed class ReplaceOrderHandler(IOrders orders) : IOperationHandler<Re
 
 /// <summary>Held to one order's version, adds a line to it while the context's callback adds one to another.</summary>
 [Operation("probe.order_add_line_alongside", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record AddLineAlongside(string Tenant, Guid Order, Guid Other, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation
+public sealed record AddLineAlongside(string Tenant, Guid Order, Guid Other, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
 {
     string IScopedOperation.ScopeKey => Tenant;
 
     uint IVersionedOperation.ExpectedVersion => Version;
+
+    Guid IVersionedOperation<Guid>.RootId => Order;
 }
 
 internal sealed class AddLineAlongsideHandler(IOrders orders) : IOperationHandler<AddLineAlongside, Unit>
@@ -840,11 +955,13 @@ internal sealed class AddLineEchoedHandler(IOrders orders) : IOperationHandler<A
 
 /// <summary>Held to one note's version, then edits that note and another, saving between.</summary>
 [Operation("probe.edit_two", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record EditTwo(string Tenant, Guid First, Guid Second, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation
+public sealed record EditTwo(string Tenant, Guid First, Guid Second, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
 {
     string IScopedOperation.ScopeKey => Tenant;
 
     uint IVersionedOperation.ExpectedVersion => Version;
+
+    Guid IVersionedOperation<Guid>.RootId => First;
 }
 
 internal sealed class EditTwoHandler(INotes notes, IFlush flush) : IOperationHandler<EditTwo, Unit>
@@ -935,11 +1052,13 @@ internal sealed class EfOrders(OrdersDb db, IFlush flush) : IOrders
 
 /// <summary>Held to a version, adds a line and saves; then, as <see cref="Again"/> says, saves again after a failed save, or reloads and adds another.</summary>
 [Operation("probe.order_add_line_versioned", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record AddLineVersioned(string Tenant, Guid Order, uint Version, string Again) : IOperation<Unit>, IScopedOperation, IVersionedOperation
+public sealed record AddLineVersioned(string Tenant, Guid Order, uint Version, string Again) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
 {
     string IScopedOperation.ScopeKey => Tenant;
 
     uint IVersionedOperation.ExpectedVersion => Version;
+
+    Guid IVersionedOperation<Guid>.RootId => Order;
 }
 
 internal sealed class AddLineVersionedHandler(IOrders orders) : IOperationHandler<AddLineVersioned, Unit>
@@ -1293,4 +1412,169 @@ internal sealed class OpenYardHandler(IYards yards, IPallets pallets) : IOperati
         yards.Add(new Yard(operation.Yard, operation.Tenant));
         return Task.FromResult<Result<Unit>>(Unit.Value);
     }
+}
+
+/// <summary>Prices a line with a vendor once it has loaded the order, then adds it.</summary>
+[Operation("probe.order_price_line", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record PriceLine(string Tenant, Guid Order, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    uint IVersionedOperation.ExpectedVersion => Version;
+
+    Guid IVersionedOperation<Guid>.RootId => Order;
+}
+
+[Port]
+public interface IPartsVendor
+{
+    Task<int> PriceAsync(Guid order, CancellationToken ct);
+}
+
+/// <summary>A paid call, counted per order.</summary>
+[Adapter]
+internal sealed class CountingVendor : IPartsVendor
+{
+    private static readonly ConcurrentDictionary<Guid, int> Priced = new();
+
+    public static int Calls(Guid order) => Priced.GetValueOrDefault(order);
+
+    public Task<int> PriceAsync(Guid order, CancellationToken ct) => Task.FromResult(Priced.AddOrUpdate(order, 1, (_, n) => n + 1));
+}
+
+internal sealed class PriceLineHandler(IOrders orders, IPartsVendor vendor) : IOperationHandler<PriceLine, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(PriceLine operation, OperationContext context, CancellationToken ct)
+    {
+        var order = await orders.FindAsync(operation.Order, ct);
+        order.Add(context.NewId(), await vendor.PriceAsync(operation.Order, ct));
+        return Unit.Value;
+    }
+}
+
+/// <summary>Reads one order, then adds a line to the one it names.</summary>
+[Operation("probe.order_add_line_after_reading", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record AddLineAfterReading(string Tenant, Guid Read, Guid Order, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    uint IVersionedOperation.ExpectedVersion => Version;
+
+    Guid IVersionedOperation<Guid>.RootId => Order;
+}
+
+internal sealed class AddLineAfterReadingHandler(IOrders orders) : IOperationHandler<AddLineAfterReading, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(AddLineAfterReading operation, OperationContext context, CancellationToken ct)
+    {
+        await orders.FindAsync(operation.Read, ct);
+        (await orders.FindAsync(operation.Order, ct)).Add(context.NewId(), 1);
+        return Unit.Value;
+    }
+}
+
+/// <summary>Held to a version, adds a line once another has loaded the same order.</summary>
+[Operation("probe.order_add_line_held_at", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record AddLineHeldAt(string Tenant, Guid Order, int Amount, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    uint IVersionedOperation.ExpectedVersion => Version;
+
+    Guid IVersionedOperation<Guid>.RootId => Order;
+}
+
+internal sealed class AddLineHeldAtHandler(IOrders orders) : IOperationHandler<AddLineHeldAt, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(AddLineHeldAt operation, OperationContext context, CancellationToken ct)
+    {
+        var order = await orders.FindAsync(operation.Order, ct);
+        await Overlap.MeetAsync(operation.Order, ct);
+        order.Add(context.NewId(), operation.Amount);
+        return Unit.Value;
+    }
+}
+
+// Not operations: what start would find of each, checked against a model alone.
+public sealed record EditPlain(uint Version) : IVersionedOperation
+{
+    uint IVersionedOperation.ExpectedVersion => Version;
+}
+
+public sealed record EditEither(Guid Id, string Name, uint Version) : IVersionedOperation<Guid>, IVersionedOperation<string>
+{
+    uint IVersionedOperation.ExpectedVersion => Version;
+
+    Guid IVersionedOperation<Guid>.RootId => Id;
+
+    string IVersionedOperation<string>.RootId => Name;
+}
+
+public sealed record EditRack(Guid Id, uint Version) : IVersionedOperation<Guid>
+{
+    uint IVersionedOperation.ExpectedVersion => Version;
+
+    Guid IVersionedOperation<Guid>.RootId => Id;
+}
+
+public sealed record EditByName(string Name, uint Version) : IVersionedOperation<string>
+{
+    uint IVersionedOperation.ExpectedVersion => Version;
+
+    string IVersionedOperation<string>.RootId => Name;
+}
+
+public sealed record EditPair(Guid Left, uint Version) : IVersionedOperation<Guid>
+{
+    uint IVersionedOperation.ExpectedVersion => Version;
+
+    Guid IVersionedOperation<Guid>.RootId => Left;
+}
+
+public sealed record EditBin(BinId Bin, uint Version) : IVersionedOperation<BinId>
+{
+    uint IVersionedOperation.ExpectedVersion => Version;
+
+    BinId IVersionedOperation<BinId>.RootId => Bin;
+}
+
+/// <summary>A root keyed by two ids together.</summary>
+internal sealed class PairsDb(DbContextOptions<PairsDb> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<Pair>().HasKey(p => new { p.Left, p.Right });
+}
+
+public sealed class Pair : IAggregateRoot
+{
+    public Guid Left { get; private set; }
+
+    public Guid Right { get; private set; }
+}
+
+public readonly record struct BinId(Guid Value);
+
+public readonly record struct TrayId(Guid Value);
+
+/// <summary>Two roots keyed by Guids, each through a typed id of its own.</summary>
+internal sealed class BinsDb(DbContextOptions<BinsDb> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Bin>().Property(b => b.Id).HasConversion(id => id.Value, value => new BinId(value));
+        modelBuilder.Entity<Tray>().Property(t => t.Id).HasConversion(id => id.Value, value => new TrayId(value));
+    }
+}
+
+public sealed class Bin : IAggregateRoot
+{
+    public BinId Id { get; private set; }
+}
+
+public sealed class Tray : IAggregateRoot
+{
+    public TrayId Id { get; private set; }
 }

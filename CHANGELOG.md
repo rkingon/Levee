@@ -5,6 +5,17 @@
 Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md).
 
 ### Levee
+- **Breaking:** a versioned edit names the root it edits, and is refused as it loads that root, not only as it writes.
+  `IVersionedOperation<TId>` adds `TId RootId` to `ExpectedVersion`, implemented explicitly over a positional parameter:
+  `uint IVersionedOperation.ExpectedVersion => Version;` and `Guid IVersionedOperation<Guid>.RootId => Id;`. The root
+  it names, loaded at any version but its caller's, fails the load itself with 409 `store.stale`, so a handler that calls
+  a vendor after loading never calls it on a version its caller didn't see (the hand check both trial apps wrote goes
+  away); roots it only reads aren't held, and the write's `where` still holds it. `TId` is the type the root is keyed by
+  and must key it alone: start refuses one that keys no root, several (two roots keyed by `Guid`), or a composite key,
+  with the fix, a typed id in Kernel (`public readonly record struct WorkOrderId(Guid Value)`, its key mapped with
+  `HasConversion`). An operation that implements only `IVersionedOperation` is refused by LEVEE114.
+- **Breaking:** a stale edit that would write nothing is refused `store.stale`, where alpha.3 held it to nothing and let
+  it succeed: the version is the edit's precondition, not a property of its write.
 
 ### Levee.EntityFrameworkCore
 - A root that navigates to an entity, or refers to another by a key whose delete would write it, is told how to refer by

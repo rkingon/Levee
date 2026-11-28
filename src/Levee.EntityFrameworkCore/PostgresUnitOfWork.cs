@@ -32,6 +32,10 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddSingleton<IValidateOptions<OneContext>>(provider =>
             new OneContextValidation(services, typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>()));
         services.AddOptions<OneContext>().ValidateOnStart();
+        // At start alone: a test's host may share one catalog across contexts, and each operation is checked again as it runs.
+        services.AddSingleton<IValidateOptions<VersionedOperations>>(provider =>
+            new VersionedOperationsValidation(typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>()));
+        services.AddOptions<VersionedOperations>().ValidateOnStart();
         return services;
     }
 }
@@ -107,6 +111,30 @@ public static class LeveeOwner
 }
 
 internal sealed class OneContext;
+
+internal sealed class VersionedOperations;
+
+/// <summary>Every versioned operation in the catalog names one root of the app's context.</summary>
+internal sealed class VersionedOperationsValidation(Type context, IServiceScopeFactory scopes) : IValidateOptions<VersionedOperations>
+{
+    public ValidateOptionsResult Validate(string? name, VersionedOperations options)
+    {
+        using var scope = scopes.CreateScope();
+        if (scope.ServiceProvider.GetService<OperationCatalog>() is not { } catalog)
+        {
+            return ValidateOptionsResult.Success;
+        }
+        var db = (DbContext)scope.ServiceProvider.GetRequiredService(context);
+        // A context unfit to run at all is refused for that, once.
+        if (OneContextValidation.Unfit(db) is not null)
+        {
+            return ValidateOptionsResult.Success;
+        }
+        var problems = catalog.All.Where(o => typeof(IVersionedOperation).IsAssignableFrom(o.InputType))
+            .Select(o => VersionedRoots.Of(db, o.InputType).Problem).OfType<string>().ToList();
+        return problems.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(problems);
+    }
+}
 
 internal sealed class OneContextValidation(IServiceCollection services, Type context, IServiceScopeFactory scopes) : IValidateOptions<OneContext>
 {
@@ -523,7 +551,7 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     public WorkScope Scope => scope;
 
-    public void Expect(uint version) => Aggregates.Expect(db, version);
+    public void Expect(IVersionedOperation operation) => Aggregates.Expect(db, operation);
 
     private string Schema => db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
 

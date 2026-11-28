@@ -1,1 +1,3 @@
 #nullable enable
+Levee.IVersionedOperation<TId>
+Levee.IVersionedOperation<TId>.RootId.get -> TId
