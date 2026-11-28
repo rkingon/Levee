@@ -4,7 +4,8 @@ namespace Levee.Cli;
 
 /// <summary>
 /// <c>dotnet levee new</c>: an app with one project per role, every one referencing Levee (so its rules run everywhere),
-/// one platform operation end to end, an access policy that refuses what it doesn't know, and the tool pinned.
+/// one platform operation end to end, an access policy that refuses what it doesn't know, the tool pinned, and its catalog
+/// published from the start, so its first contract change is already one <c>check</c> holds it to.
 /// </summary>
 internal static partial class NewApp
 {
@@ -29,6 +30,7 @@ internal static partial class NewApp
             {name} is ready. Next:
               cd {Path.GetRelativePath(workingDirectory, root)}
               dotnet tool restore && dotnet build
+              dotnet levee check                 # Levee's rules, and the build's catalog against the published src/{name}.Host/catalog.json
               dotnet levee db schema --jobs      # the owner's DDL; then each table's: dotnet levee db isolate <table> <column> (or share <table>)
               dotnet levee db grants <app_role> --jobs
             """);
@@ -179,6 +181,10 @@ internal static partial class NewApp
                 - **Roles**: Contracts and Domain reference nothing of the app's; Application references them; Adapters
                   implement Application's ports and never each other; the Host composes and reaches the application only
                   through the dispatcher. `dotnet levee catalog` lists what the Host serves.
+                - **The catalog is published.** `src/{{name}}.Host/catalog.json` is what clients and queued jobs were built
+                  against; `dotnet levee diff` (and `check`) fails on any change it doesn't record, naming each that strands
+                  them, with its fix. Keep the old shape beside the new rather than strand them; record a change with
+                  `dotnet levee catalog --write`, in the same change, where it's reviewed.
                 - **Suppress a LEVEE rule only beside the code, with a reason** (`Justification = "..."`, or `// why` on the
                   pragma). Project-wide suppression fails the build.
 
@@ -292,6 +298,7 @@ internal static partial class NewApp
                 }
 
                 """,
+            [$"src/{name}.Host/{CatalogFile.Name}"] = CatalogFile.Serialize(Published(name)),
             [$"src/{name}.Host/appsettings.json"] = """
                 {
                   "ConnectionStrings": {
@@ -336,6 +343,23 @@ internal static partial class NewApp
                 """;
         }
         return files;
+    }
+
+    /// <summary>The catalog the scaffold's Host serves, as its build writes it: health.ping, refused only as its access policy says.</summary>
+    private static IReadOnlyList<CatalogCommand.OperationView> Published(string name)
+    {
+        var ping = $"{name}.Contracts.Health.Ping";
+        var pong = $"{name}.Contracts.Health.Pong";
+        return
+        [
+            new("health.ping", "anyone", Effects.Read, Idempotency.Safe, Platform: false, OperationScope.Unscoped, Internal: false, Streams: false, Handled: true,
+                "Answers with the platform's time.", ping, new NamedRef(pong, Nullable: false), Errors: [], Refusals: ["access.unconfigured"],
+                new Dictionary<string, TypeShape>(StringComparer.Ordinal)
+                {
+                    [ping] = new RecordShape([]),
+                    [pong] = new RecordShape([new MemberShape("at", new ScalarRef("DateTimeOffset", Nullable: false), Required: true)]),
+                }),
+        ];
     }
 
     private static string Project(string role, string sdk = "Microsoft.NET.Sdk", string[]? references = null, string[]? packages = null, bool test = false)

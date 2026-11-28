@@ -51,7 +51,7 @@ export default defineConfig({
 			customCss: ['./src/styles/custom.css'],
 			sidebar: [
 				{ label: 'Start', items: ['docs', 'overview', 'principles'] },
-				{ label: 'Guides', items: ['postgres', 'jobs', 'subscriptions', 'mcp', 'telemetry'] },
+				{ label: 'Guides', items: ['postgres', 'jobs', 'subscriptions', 'mcp', 'catalog', 'telemetry'] },
 				{ label: 'Rules', collapsed: true, items: [{ autogenerate: { directory: 'rules' } }] },
 				{ label: 'Reference', items: ['decisions', 'benchmarks'] },
 			],

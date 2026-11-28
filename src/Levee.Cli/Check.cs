@@ -8,6 +8,8 @@ namespace Levee.Cli;
 /// <summary>
 /// <c>dotnet levee check</c>: the app against Levee's rules, every project's findings at once. One project's errors stop the
 /// build of everything after it, so the solution is compiled once without analyzers, then each project is analyzed alone.
+/// A project that publishes its catalog (<c>catalog.json</c> beside it) is held to it too, as <c>dotnet levee diff</c> holds
+/// it: check is the one gate an app runs, and a contract change no rule can see from the code alone still strands a client.
 /// </summary>
 internal static partial class Check
 {
@@ -18,7 +20,16 @@ internal static partial class Check
     /// An entry of <c>--json</c>: a finding, or a project whose findings aren't all known (<c>Incomplete</c>, its rule null),
     /// so a reader counting entries never takes an unfinished check for a green one.
     /// </summary>
-    internal sealed record Entry(string? Rule, string Project, string? File, int? Line, string Message, string? Suppressed, bool Incomplete);
+    /// <param name="Breaking">For a change the published catalog doesn't record (rule <c>catalog</c>, its file the catalog): whether it strands a client or a queued job.</param>
+    internal sealed record Entry(string? Rule, string Project, string? File, int? Line, string Message, string? Suppressed, bool Incomplete, bool? Breaking = null);
+
+    /// <summary>A project's published catalog, and what its build changes that the catalog doesn't record, or why they weren't compared.</summary>
+    private sealed record Published(string ProjectFile, string Catalog, IReadOnlyList<CatalogChange> Changes, string? Uncompared = null)
+    {
+        public string Project => Path.GetFileNameWithoutExtension(ProjectFile);
+    }
+
+    private const string CatalogRule = "catalog";
 
     public static List<string> ProjectsOf(string solution)
     {
@@ -89,6 +100,9 @@ internal static partial class Check
             logs.Delete(recursive: true);
         }
 
+        var published = await PublishedAsync(projects, compiled);
+        var unrecorded = published.Where(p => p.Changes.Count > 0).ToList();
+        var uncompared = published.Where(p => p.Uncompared is not null).ToList();
         var distinct = findings.Distinct().OrderBy(f => f.Rule, StringComparer.Ordinal).ThenBy(f => f.Project, StringComparer.Ordinal)
             .ThenBy(f => f.File, StringComparer.Ordinal).ThenBy(f => f.Line).ToList();
         // A project that doesn't compile fails its analyzed build too: it's named once, as broken.
@@ -99,6 +113,8 @@ internal static partial class Check
                 .. distinct.Select(f => new Entry(f.Rule, f.Project, f.File, f.Line, f.Message, f.Suppressed, Incomplete: false)),
                 .. broken.Select(p => new Entry(null, p, null, null, "Doesn't compile, analyzers aside, so its findings and those of the projects that reference it aren't all here.", null, Incomplete: true)),
                 .. incomplete.Select(p => new Entry(null, p.Key, null, null, Unanalyzed(p.Value), null, Incomplete: true)),
+                .. uncompared.Select(p => new Entry(null, p.Project, p.Catalog, null, p.Uncompared!, null, Incomplete: true)),
+                .. unrecorded.SelectMany(p => p.Changes.Select(c => new Entry(CatalogRule, p.Project, p.Catalog, null, Diff.Line(c), null, Incomplete: false, c.Breaking))),
             ];
             await output.WriteLineAsync(JsonSerializer.Serialize(entries, LeveeJson.Options));
             return entries.Count == 0 ? 0 : 1;
@@ -125,10 +141,30 @@ internal static partial class Check
                 }
             }
         }
+        foreach (var p in uncompared)
+        {
+            await output.WriteLineAsync($"{Path.GetRelativePath(root, p.Catalog)}: not compared. {p.Uncompared}");
+        }
+        foreach (var p in unrecorded)
+        {
+            await Diff.WriteAsync(p.Changes, Path.GetRelativePath(root, p.Catalog), Diff.WriteCommand(Path.GetRelativePath(root, p.ProjectFile)), output);
+        }
+        if (distinct.Count == 0 && broken.Count == 0 && incomplete.Count == 0 && unrecorded.Count == 0 && uncompared.Count == 0)
+        {
+            await output.WriteLineAsync($"No LEVEE findings in {projects.Count} projects."
+                + (published.Count == 0 ? "" : $" The catalog the build serves is the one published ({string.Join(", ", published.Select(p => Path.GetRelativePath(root, p.Catalog)))})."));
+            return 0;
+        }
+        List<string> contract = [
+            .. unrecorded.Select(p => $"{Path.GetRelativePath(root, p.Catalog)} doesn't record {Diff.Count(p.Changes.Count)} the build makes"
+                + (p.Changes.Count(c => c.Breaking) is var breaking and > 0 ? $" ({breaking} breaking)" : "")),
+            .. uncompared.Select(p => $"{Path.GetRelativePath(root, p.Catalog)} wasn't compared with the build"),
+        ];
         if (distinct.Count == 0 && broken.Count == 0 && incomplete.Count == 0)
         {
             await output.WriteLineAsync($"No LEVEE findings in {projects.Count} projects.");
-            return 0;
+            await output.WriteLineAsync($"Not green: {string.Join("; ", contract)}.");
+            return 1;
         }
         if (distinct.Count == 0)
         {
@@ -165,7 +201,7 @@ internal static partial class Check
         {
             why.Add($"analysis of {string.Join(", ", incomplete.Select(p => p.Key))} is incomplete");
         }
-        await output.WriteLineAsync($"Not on Levee yet: {string.Join("; ", why)}. The app is on Levee when this check is green.");
+        await output.WriteLineAsync($"Not on Levee yet: {string.Join("; ", why.Concat(contract))}. The app is on Levee when this check is green.");
         return 1;
     }
 
@@ -207,6 +243,37 @@ internal static partial class Check
             .Select(e => (string?)e.Attribute("Include"))
             .OfType<string>()
             .Select(include => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(project)!, include.Replace('\\', Path.DirectorySeparatorChar))));
+
+    private const string Uncompiled = "The build didn't compile: once it does, check compares them.";
+
+    /// <summary>
+    /// Every project of the solution that publishes its catalog, against what its build serves: read from the outputs the
+    /// pass without analyzers just wrote, so only once that compiled.
+    /// </summary>
+    private static async Task<List<Published>> PublishedAsync(List<string> projects, bool compiled)
+    {
+        var published = new List<Published>();
+        foreach (var project in projects.Where(p => File.Exists(CatalogFile.Beside(p))).Order(StringComparer.Ordinal))
+        {
+            var catalog = CatalogFile.Beside(project);
+            if (!compiled)
+            {
+                published.Add(new(project, catalog, [], Uncompiled));
+                continue;
+            }
+            // One catalog that can't be read (edited by hand, built by another Levee) is named, not the end of every finding.
+            try
+            {
+                var built = CatalogCommand.Read(Path.GetDirectoryName(await CatalogCommand.BuildAsync(project, noBuild: true))!);
+                published.Add(new(project, catalog, CatalogDiff.Of(await File.ReadAllTextAsync(catalog), catalog, built)));
+            }
+            catch (CliException e)
+            {
+                published.Add(new(project, catalog, [], e.Message));
+            }
+        }
+        return published;
+    }
 
     private static string Unanalyzed(IReadOnlyList<string> errors) =>
         "Its analyzed build failed on more than Levee's rules, so its findings aren't all here: "

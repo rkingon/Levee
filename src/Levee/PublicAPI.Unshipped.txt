@@ -1,6 +1,10 @@
 #nullable enable
 *REMOVED*Levee.IAmbientTransaction
 *REMOVED*Levee.IAmbientTransaction.Current.get -> (System.Data.Common.DbConnection! Connection, System.Data.Common.DbTransaction! Transaction)?
+Levee.LeveeContractAttribute
+Levee.LeveeContractAttribute.Contract.get -> string!
+Levee.LeveeContractAttribute.LeveeContractAttribute(System.Type! operation, string! contract) -> void
+Levee.LeveeContractAttribute.Operation.get -> System.Type!
 Levee.LeveeTelemetry
 const Levee.LeveeTelemetry.ActivitySourceName = "Levee" -> string!
 const Levee.LeveeTelemetry.MeterName = "Levee" -> string!

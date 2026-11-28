@@ -228,6 +228,9 @@ public sealed class CliTests : IDisposable
         {
             Assert.Contains(shape, agents, StringComparison.Ordinal);
         }
+        // Published from the start (ScaffoldCatalogTests proves it's what the build serves), and its agents told what holds it.
+        Assert.Equal("health.ping", Assert.Single(CatalogFile.Parse(Read("Acme.Billing", "src", "Acme.Billing.Host", "catalog.json"), "catalog.json")).Name);
+        Assert.Contains("`dotnet levee diff` (and `check`) fails on any change it doesn't record", Read("Acme.Billing", "AGENTS.md"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -357,7 +360,149 @@ public sealed class CliTests : IDisposable
     {
         var (_, output, _) = await Run(_dir, "catalog", AppContext.BaseDirectory, "--json");
 
-        Assert.Contains("""{"name":"notes.list","access":"member","effects":"read","idempotency":"safe","platform":false,"scope":"input","internal":false,"streams":false,"handled":true,""", output, StringComparison.Ordinal);
+        Assert.Contains("""
+              {
+                "name": "notes.list",
+                "access": "member",
+                "effects": "read",
+                "idempotency": "safe",
+                "platform": false,
+                "scope": "input",
+                "internal": false,
+                "streams": false,
+                "handled": true,
+                "summary": "The tenant's notes, oldest first.",
+                "type": "Sample.Contracts.ListNotes",
+                "result": "list<Sample.Contracts.NoteView?>",
+                "errors": [],
+                "refusals": [],
+            """.ReplaceLineEndings("\n"), output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Catalog_carries_each_operations_errors_and_its_contract_as_the_wire_holds_it()
+    {
+        var (_, output, _) = await Run(_dir, "catalog", AppContext.BaseDirectory, "--json");
+
+        var create = CatalogFile.Parse(output, "the catalog").Single(o => o.Name == "notes.create");
+        Assert.Equal(["note.banned", "note.empty"], create.Errors);
+        Assert.Equal("Sample.Contracts.NoteView", create.Result.ToString());
+        Assert.Equal([new("id", TypeRef.Parse("Guid"), true), new("tenant", TypeRef.Parse("string"), true), new MemberShape("text", TypeRef.Parse("string"), true)],
+            ((RecordShape)create.Types["Sample.Contracts.CreateNote"]).Members);
+    }
+
+    /// <summary>A project whose build is the Sample beside these tests, for what reads a project's build with --no-build.</summary>
+    private string StandIn(string name = "Host")
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, name));
+        var project = Path.Combine(_dir, name, $"{name}.csproj");
+        File.WriteAllText(project, $"""
+            <Project>
+              <PropertyGroup><TargetPath>{Path.Combine(AppContext.BaseDirectory, "Sample.Application.dll")}</TargetPath></PropertyGroup>
+              <Target Name="Restore" />
+              <Target Name="Build" />
+            </Project>
+            """);
+        return project;
+    }
+
+    /// <summary>The published catalog as it was before the build moved on: notes.edit not yet served, notes.create taking a priority since dropped.</summary>
+    private static void Behind(string published)
+    {
+        var views = CatalogFile.Parse(File.ReadAllText(published), published);
+        var create = views.Single(o => o.Name == "notes.create");
+        var input = (RecordShape)create.Types[create.Type];
+        var dropped = create with
+        {
+            Types = new Dictionary<string, TypeShape>(create.Types) { [create.Type] = new RecordShape([.. input.Members, new("priority", TypeRef.Parse("int"), false)]) },
+        };
+        File.WriteAllText(published, CatalogFile.Serialize([.. views.Where(o => o.Name != "notes.edit").Select(o => o.Name == "notes.create" ? dropped : o)]));
+    }
+
+    [Fact]
+    public async Task Catalog_publishes_beside_its_project_and_diff_holds_the_build_to_it()
+    {
+        var project = StandIn();
+        var published = Path.Combine(_dir, "Host", "catalog.json");
+
+        var (written, _, writeError) = await Run(_dir, "catalog", project, "--no-build", "--write");
+        Assert.Equal((0, ""), (written, writeError));
+        Assert.Equal((await Run(_dir, "catalog", project, "--no-build", "--json")).Output, await File.ReadAllTextAsync(published, TestContext.Current.CancellationToken));
+        var (same, sameOutput, _) = await Run(_dir, "diff", project, "--no-build");
+        Assert.Equal((0, "Host/catalog.json records the catalog the build serves."), (same, sameOutput.Trim()));
+
+        Behind(published);
+        var (code, output, _) = await Run(_dir, "diff", project, "--no-build");
+        var (jsonCode, json, _) = await Run(_dir, "diff", project, "--no-build", "--json");
+
+        Assert.Equal(1, code);
+        Assert.Equal([
+            "Host/catalog.json doesn't record 2 changes the build makes, 1 of them breaking.",
+            "Breaking: each strands a client built on Host/catalog.json, or a job queued before this deploys.",
+            "  notes.create: input.priority is gone, and the wire refuses a member it doesn't know: a caller sends every member it knows, and a job keeps every member it was queued with, so each is refused. Fix: keep it, unused if need be, until nothing sends it.",
+            "Not breaking:",
+            "  notes.edit: added.",
+            "Fix: keep what each breaking change strands, as its Fix says. To strand it on purpose, and for the rest, dotnet levee catalog Host/Host.csproj --write records the build's catalog, committed with the change, where its diff is reviewed.",
+        ], output.TrimEnd().Split('\n').Select(l => l.TrimEnd()));
+        Assert.Equal(1, jsonCode);
+        using var changes = System.Text.Json.JsonDocument.Parse(json);
+        Assert.Equal([("notes.create", true), ("notes.edit", false)],
+            changes.RootElement.EnumerateArray().Select(c => (c.GetProperty("operation").GetString()!, c.GetProperty("breaking").GetBoolean())));
+    }
+
+    [Fact]
+    public async Task Diff_needs_a_published_catalog_and_write_needs_a_project()
+    {
+        var project = StandIn();
+
+        var (code, _, error) = await Run(_dir, "diff", project, "--no-build");
+        var (written, _, writeError) = await Run(_dir, "catalog", AppContext.BaseDirectory, "--write");
+
+        Assert.Equal(1, code);
+        Assert.Contains("so nothing is published to compare with. Fix: dotnet levee catalog Host/Host.csproj --write, and commit it.", error, StringComparison.Ordinal);
+        Assert.Equal(1, written);
+        Assert.StartsWith("--write puts catalog.json beside the project it's the catalog of.", writeError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Check_holds_a_project_that_publishes_its_catalog_to_it()
+    {
+        var project = StandIn();
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"), """<Solution><Project Path="Host/Host.csproj" /></Solution>""");
+        await Run(_dir, "catalog", project, "--no-build", "--write");
+
+        var (green, greenOutput, _) = await Run(_dir, "check", _dir);
+        Assert.Equal((0, "No LEVEE findings in 1 projects. The catalog the build serves is the one published (Host/catalog.json)."), (green, greenOutput.Trim()));
+
+        Behind(Path.Combine(_dir, "Host", "catalog.json"));
+        var (code, output, _) = await Run(_dir, "check", _dir);
+        var (jsonCode, json, _) = await Run(_dir, "check", _dir, "--json");
+
+        Assert.Equal(1, code);
+        Assert.Contains("  notes.create: input.priority is gone", output, StringComparison.Ordinal);
+        Assert.Equal("Not green: Host/catalog.json doesn't record 2 changes the build makes (1 breaking).", output.TrimEnd().Split('\n')[^1].TrimEnd());
+        Assert.Equal(1, jsonCode);
+        using var entries = System.Text.Json.JsonDocument.Parse(json);
+        Assert.Equal([("catalog", "Host", true), ("catalog", "Host", false)], entries.RootElement.EnumerateArray()
+            .Select(e => (e.GetProperty("rule").GetString()!, e.GetProperty("project").GetString()!, e.GetProperty("breaking").GetBoolean())));
+        Assert.All(entries.RootElement.EnumerateArray(), e => Assert.EndsWith("catalog.json", e.GetProperty("file").GetString(), StringComparison.Ordinal));
+
+        // One that can't be read is named, and isn't green, without ending the check: another project's changes are still reported.
+        var second = StandIn("Worker");
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"), """<Solution><Project Path="Host/Host.csproj" /><Project Path="Worker/Worker.csproj" /></Solution>""");
+        await Run(_dir, "catalog", second, "--no-build", "--write");
+        Behind(Path.Combine(_dir, "Worker", "catalog.json"));
+        foreach (var unreadable in new[] { "[{\"name\": \"notes.create\"}]", "[null]" })
+        {
+            File.WriteAllText(Path.Combine(_dir, "Host", "catalog.json"), unreadable);
+            var (unread, unreadOutput, _) = await Run(_dir, "check", _dir);
+            Assert.Equal(1, unread);
+            Assert.Contains("Host/catalog.json: not compared. ", unreadOutput, StringComparison.Ordinal);
+            Assert.Contains("isn't a catalog dotnet levee catalog writes", unreadOutput, StringComparison.Ordinal);
+            Assert.Contains("  notes.create: input.priority is gone", unreadOutput, StringComparison.Ordinal);
+            Assert.Equal("Not green: Worker/catalog.json doesn't record 2 changes the build makes (1 breaking); Host/catalog.json wasn't compared with the build.",
+                unreadOutput.TrimEnd().Split('\n')[^1].TrimEnd());
+        }
     }
 
     [Fact]
@@ -422,6 +567,26 @@ public sealed class CliTests : IDisposable
         Assert.Equal(1, code);
         Assert.Contains("they reference Levee, which isn't beside them", error, StringComparison.Ordinal);
         Assert.Contains("Fix: point at the project or its directory", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Check_compares_a_published_catalog_only_with_a_build_that_compiled()
+    {
+        var project = StandIn();
+        await Run(_dir, "catalog", project, "--no-build", "--write");
+        Directory.CreateDirectory(Path.Combine(_dir, "Broken"));
+        File.WriteAllText(Path.Combine(_dir, "Broken", "Broken.csproj"), """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+        File.WriteAllText(Path.Combine(_dir, "Broken", "Broken.cs"), "public static class Broken { public static int Read() => }");
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"), """<Solution><Project Path="Host/Host.csproj" /><Project Path="Broken/Broken.csproj" /></Solution>""");
+
+        var (code, output, _) = await Run(_dir, "check", _dir);
+        var (_, json, _) = await Run(_dir, "check", _dir, "--json");
+
+        Assert.Equal(1, code);
+        Assert.Contains("Host/catalog.json: not compared. The build didn't compile", output, StringComparison.Ordinal);
+        using var entries = System.Text.Json.JsonDocument.Parse(json);
+        var uncompared = Assert.Single(entries.RootElement.EnumerateArray(), e => e.GetProperty("file").GetString()?.EndsWith("catalog.json", StringComparison.Ordinal) == true);
+        Assert.Equal((System.Text.Json.JsonValueKind.Null, true), (uncompared.GetProperty("rule").ValueKind, uncompared.GetProperty("incomplete").GetBoolean()));
     }
 
     [Fact]

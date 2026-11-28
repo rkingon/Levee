@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Description>Levee's catalog over MCP: a tool per operation, through the dispatcher, no logic of its own.</Description>
+    <Description>$(LeveeTagline) Levee's catalog over MCP: a tool per operation, through the dispatcher, no logic of its own.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Levee/Levee.csproj" />

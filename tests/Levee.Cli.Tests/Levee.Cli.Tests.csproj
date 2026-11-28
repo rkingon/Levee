@@ -3,5 +3,8 @@
     <ProjectReference Include="../../src/Levee.Cli/Levee.Cli.csproj" />
     <!-- Built beside the tests, so the catalog has an app to read. -->
     <ProjectReference Include="../Sample/Sample.Application/Sample.Application.csproj" />
+    <!-- The generator itself, run over the scaffold new writes, so its published catalog is proved to be what its build serves. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <None Include="../../src/Levee.Analyzers/bin/$(Configuration)/netstandard2.0/Levee.Analyzers.dll" Link="generator/Levee.Analyzers.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 </Project>

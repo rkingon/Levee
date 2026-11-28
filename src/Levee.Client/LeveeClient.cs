@@ -205,7 +205,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
             try
             {
                 await using var content = await response.Content.ReadAsStreamAsync(ct);
-                if (await JsonSerializer.DeserializeAsync<ProblemView>(content, LeveeJson.Options, ct) is { } problem)
+                if (await JsonSerializer.DeserializeAsync<ProblemView>(content, LeveeJson.Answers, ct) is { } problem)
                 {
                     return ContractWire.ReadProblem(problem, (int)response.StatusCode, retryAfter, message => Unreachable(message, retryAfter));
                 }
@@ -338,7 +338,7 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
             ProblemView? problem;
             try
             {
-                problem = wire.Deserialize<ProblemView>(LeveeJson.Options);
+                problem = wire.Deserialize<ProblemView>(LeveeJson.Answers);
             }
             catch (JsonException)
             {
