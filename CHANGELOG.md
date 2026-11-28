@@ -14,7 +14,7 @@ Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md)
 ### Levee.EntityFrameworkCore
 
 ### Generator and analyzers
-- LEVEE018's fix no longer offers `IAmbientTransaction`'s connection, and a record that takes a connection is one of
+- **Breaking:** LEVEE018's fix no longer offers `IAmbientTransaction`'s connection, and a record that takes a connection is one of
   its own, as a class's is: with the operation's connection Levee's alone, the app has none to hand it.
 
 ### Levee.Cli
