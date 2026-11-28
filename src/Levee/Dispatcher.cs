@@ -37,13 +37,13 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
         }
-        var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, idempotencyKey, ct);
+        var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, idempotencyKey, enqueuedBy: default, ct);
         return result.IsSuccess ? Result<TResult>.Success((TResult)result.Value!) : result.Error;
     }
 
     /// <summary>An operation by name, its input and result as JSON, in-process: internal operations included (jobs run them).</summary>
     internal Task<Result<JsonElement>> SendJsonAsync(string name, JsonElement input, Principal principal, CancellationToken ct) =>
-        SendFoundAsync(Find(name, fromClient: false), input, principal, pinned: null, key: null, ct);
+        SendFoundAsync(Find(name, fromClient: false), input, principal, pinned: null, key: null, enqueuedBy: default, ct);
 
     /// <summary>
     /// As <see cref="SendJsonAsync(string, JsonElement, Principal, CancellationToken)"/>, for work asked for earlier (a job),
@@ -51,15 +51,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// </summary>
     internal Task<Result<JsonElement>> SendJsonAsync(string name, JsonElement input, Principal principal, string? pinned, ActivityContext enqueuedBy,
         CancellationToken ct) =>
-        SendFoundAsync(Find(name, fromClient: false), input, principal, pinned, key: null, ct, enqueuedBy);
+        SendFoundAsync(Find(name, fromClient: false), input, principal, pinned, key: null, enqueuedBy, ct);
 
     /// <summary>As <see cref="SendJsonAsync(string, JsonElement, Principal, CancellationToken)"/>, for a client: what a projection sends. Internal operations aren't there.</summary>
     internal Task<Result<JsonElement>> SendFromClientAsync(string name, JsonElement input, Principal principal, CancellationToken ct) =>
-        SendFoundAsync(Find(name, fromClient: true), input, principal, pinned: null, key: null, ct);
+        SendFoundAsync(Find(name, fromClient: true), input, principal, pinned: null, key: null, enqueuedBy: default, ct);
 
     /// <summary>As <see cref="SendFromClientAsync(string, JsonElement, Principal, CancellationToken)"/>, with the client's idempotency key.</summary>
     internal Task<Result<JsonElement>> SendFromClientAsync(string name, JsonElement input, Principal principal, string? idempotencyKey, CancellationToken ct) =>
-        SendFoundAsync(Find(name, fromClient: true), input, principal, pinned: null, idempotencyKey, ct);
+        SendFoundAsync(Find(name, fromClient: true), input, principal, pinned: null, idempotencyKey, enqueuedBy: default, ct);
 
     public async Task<Result<IAsyncEnumerable<TItem>>> SubscribeAsync<TItem>(ISubscription<TItem> subscription, Principal principal, CancellationToken ct)
     {
@@ -302,7 +302,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     }
 
     private async Task<Result<JsonElement>> SendFoundAsync(Result<OperationDescriptor> found, JsonElement input, Principal principal, string? pinned,
-        string? key, CancellationToken ct, ActivityContext enqueuedBy = default)
+        string? key, ActivityContext enqueuedBy, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(principal);
         if (!found.IsSuccess)
@@ -319,7 +319,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             return operation.Error;
         }
-        var result = await RunAsync(descriptor, operation.Value, principal, input, pinned, key, ct, enqueuedBy);
+        var result = await RunAsync(descriptor, operation.Value, principal, input, pinned, key, enqueuedBy, ct);
         return result.IsSuccess ? (JsonElement)result.Value! : result.Error;
     }
 
@@ -354,7 +354,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     // wire: the input as it was received, for an operation sent as JSON, which is answered as JSON; null for one sent typed.
     private async Task<Result<object?>> RunAsync(OperationDescriptor descriptor, IOperation operation, Principal principal,
-        JsonElement? wire, string? pinned, string? key, CancellationToken ct, ActivityContext enqueuedBy = default)
+        JsonElement? wire, string? pinned, string? key, ActivityContext enqueuedBy, CancellationToken ct)
     {
         var enlist = Attempts.TryGetValue(principal, out var attempt) ? attempt : null;
         using var observed = Observation.Start(Call.Send, descriptor, principal, catalog, time, enqueuedBy);

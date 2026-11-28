@@ -317,7 +317,7 @@ internal static class Run
         var type = inputs.Find(process) ?? throw new JobCancelException($"No process takes {process}: renamed or removed since it was started.");
         // A run is no dispatched call, so its span is here: each step it sends is a child, and the run links to what started it.
         using var activity = Dispatcher.Source.StartActivity(type.Name, ActivityKind.Internal, parentContext: default, links: Telemetry.Links(startedBy));
-        activity?.SetTag("levee.process", type.FullName);
+        activity?.SetTag(Telemetry.Tag.Process, type.FullName);
         var job = new JobPrincipal(subject, system, scope);
         var principal = principals.FirstOrDefault() is { } restore ? await restore.RestoreAsync(job, ct) : job;
         if (principal.Subject != subject)

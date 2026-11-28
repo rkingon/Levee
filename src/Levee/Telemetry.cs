@@ -48,8 +48,8 @@ internal enum TransactionOutcome
     Unknown,
 }
 
-/// <summary>A refusal before the handler: by which hook, which of the app's types, and what it answered.</summary>
-internal sealed record Refusal(Refuser By, Type Refuser, Error Error);
+/// <summary>A refusal before the handler: by which hook, and which of the app's types. What it answered is the observation's error.</summary>
+internal sealed record Refusal(Refuser By, Type Refuser);
 
 /// <summary>
 /// What the dispatcher saw of one call, from its start to how it ended: who refused it, whether its handler ran, what its
@@ -80,7 +80,7 @@ internal sealed class Observation : IDisposable
     /// enqueued it, linked rather than made the parent: see <see cref="Telemetry.Links"/>.
     /// </summary>
     public static Observation Start(Call call, OperationDescriptor operation, Principal? principal, OperationCatalog catalog, TimeProvider time,
-        ActivityContext? enqueuedBy = null)
+        ActivityContext enqueuedBy = default)
     {
         var activity = Dispatcher.Source.StartActivity(call == Call.Recheck ? $"{operation.Name} recheck" : operation.Name, ActivityKind.Internal,
             parentContext: default, links: Telemetry.Links(enqueuedBy));
@@ -113,7 +113,7 @@ internal sealed class Observation : IDisposable
 
     public void Refused(Refuser by, Type refuser, Error refusal)
     {
-        Refusal = new Refusal(by, refuser, refusal);
+        Refusal = new Refusal(by, refuser);
         _activity?.AddEvent(new ActivityEvent(by == Refuser.AccessPolicy ? "levee.access.refused" : "levee.admission.refused", tags: new ActivityTagsCollection
         {
             [by == Refuser.AccessPolicy ? Telemetry.Tag.AccessPolicy : Telemetry.Tag.Admission] = Telemetry.Name(refuser),
@@ -184,6 +184,7 @@ internal static class Telemetry
         internal const string ErrorKind = "levee.error.kind";
         internal const string ErrorCode = "levee.error.code";
         internal const string ErrorType = "error.type";
+        internal const string Process = "levee.process";
     }
 
     /// <summary>
@@ -191,8 +192,7 @@ internal static class Telemetry
     /// taking it as its parent: a job runs at least once and maybe long after, each attempt in the worker's own context, and
     /// as the enqueuer's children every retry would stretch a trace that ended when its request did.
     /// </summary>
-    internal static IEnumerable<ActivityLink>? Links(ActivityContext? enqueuedBy) =>
-        enqueuedBy is { } context && context != default ? [new ActivityLink(context)] : null;
+    internal static IEnumerable<ActivityLink>? Links(ActivityContext enqueuedBy) => enqueuedBy == default ? null : [new ActivityLink(enqueuedBy)];
 
     internal static void Record(Observation observed, Activity? activity, OperationCatalog catalog, TimeSpan elapsed)
     {

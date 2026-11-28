@@ -221,7 +221,8 @@ public sealed class TelemetryTests(PostgresFixture postgres) : IClassFixture<Pos
         var trace = ActivityTraceId.CreateFromString(problem.GetProperty("trace").GetString());
 
         // From here, only the trace: what a collector holds for it.
-        var spans = _traced.InTrace(trace);
+        // The request's span ends as the server finishes, which may be after the client has its response.
+        var spans = await Eventually(() => _traced.InTrace(trace) is { Count: 2 } ended ? ended : null);
         TestContext.Current.TestOutputHelper?.WriteLine(Traced.Json(spans));
         var request = Assert.Single(spans, s => s.Source.Name == "Microsoft.AspNetCore");
         var operation = Assert.Single(spans, s => s.Source.Name == LeveeTelemetry.ActivitySourceName);
@@ -233,9 +234,7 @@ public sealed class TelemetryTests(PostgresFixture postgres) : IClassFixture<Pos
         Assert.Equal("rolled_back", Tag(operation, "levee.transaction.outcome"));
         // A refusal is the pipeline working, not a failure of it.
         Assert.Equal(ActivityStatusCode.Unset, operation.Status);
-        var json = Traced.Json(spans);
-        Assert.Contains("\"levee.handler.ran\": \"False\"", json, StringComparison.Ordinal);
-        Assert.Contains("\"name\": \"levee.admission.refused\"", json, StringComparison.Ordinal);
+        Assert.Equal("levee.admission.refused", Assert.Single(operation.Events).Name);
         await app.StopAsync(Ct);
     }
 
@@ -255,12 +254,13 @@ public sealed class TelemetryTests(PostgresFixture postgres) : IClassFixture<Pos
         where T : class
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (found() is not { } value)
+        T? value;
+        while ((value = found()) is null)
         {
             Assert.True(DateTime.UtcNow < deadline, "The span never ended.");
             await Task.Delay(50, Ct);
         }
-        return found()!;
+        return value;
     }
 }
 
