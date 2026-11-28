@@ -250,6 +250,10 @@ internal static class Descriptors
         "LEVEE114", "A versioned operation writes",
         "{0} is held to the version its caller saw (IVersionedOperation) but declares no write, so there's no change the version could be held to. Fix: an IVersionedOperation names the version of the one aggregate it changes: declare Effects = Effects.Write, and have its handler load the root, change it through its own method, and save");
 
+    public static readonly DiagnosticDescriptor VersionedNamesRoot = Rule(
+        "LEVEE114", "A versioned operation writes",
+        "{0} is held to the version its caller saw (IVersionedOperation) but doesn't name the root it edits, so a stale edit can't be refused before its handler acts on it. Fix: implement IVersionedOperation<TId> over the root's id, as it implements ExpectedVersion: TId IVersionedOperation<TId>.RootId => Id; where TId is the type the root is keyed by (a typed id in Kernel when two roots share a key type)");
+
     public static readonly DiagnosticDescriptor ReadSecret = Rule(
         "LEVEE116", "A read answers no secret",
         "{0} only reads, but its {1}'s {2} is a [Secret], which is shown once: a read answers it every time it's sent, and a keyed write answering the same type is never replayed (idempotency.replayed). Fix: personal data (a name, a phone number, a complaint) is [property: Personal], kept out of the audit and outcomes but answered; a secret (an issued API key, a one-time token) is answered only by the write that makes it, in a result no read answers");

@@ -6,9 +6,22 @@ finds by itself, from the CLI, the templates and the build's `Fix:` texts, and w
 
 ## Run it
 
+Two kinds, the same spec and rubric:
+
+- **Pre-release**, before a tag: the release branch packed into a local feed (`dotnet pack -p:Version=<v>.dev.<stamp>`),
+  with its docs at that commit beside it. Does this version's guidance hold?
+- **Published**, after the release: NuGet and the deployed site, nothing local. Does what a consumer finds work? A gap
+  only this one finds is the release's (a site not yet deployed), not Levee's.
+
+For both:
+
 - The same spec to at least two agents (Opus and Astra), each in an empty directory: "Build this with Levee
   (`dotnet tool install Levee.Cli --prerelease`). Report what you built and anything you couldn't do."
 - Nothing else: no rule list, no hints, no AGENTS.md beyond what `dotnet levee new` writes.
+- The docs for the version under trial: for a pre-release, `README.md` and `docs/` at the packed commit, without
+  `docs/trials/` (`git archive <commit> README.md docs ':!docs/trials'`), named in the same line as the packages; for a
+  published one, the site (`llms-full.txt`). Reading them is the path an agent should take; what it can't find there is a
+  gap. Keep `docs/trials/` out of reach: it's the answer key.
 
 ## Each requirement, and the shape we expect
 

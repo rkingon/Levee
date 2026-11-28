@@ -221,8 +221,8 @@ internal interface IUnitOfWork : IAsyncDisposable
 {
     WorkScope Scope { get; }
 
-    /// <summary>Holds the one aggregate root the operation changes to <paramref name="version"/>: the version its caller saw.</summary>
-    void Expect(uint version);
+    /// <summary>Holds the root <paramref name="operation"/> names to the version its caller saw, as it's loaded and as it's written.</summary>
+    void Expect(IVersionedOperation operation);
 
     /// <summary>Records the entry in this transaction: it commits or rolls back with the operation.</summary>
     Task AuditAsync(AuditEntry entry, CancellationToken ct);

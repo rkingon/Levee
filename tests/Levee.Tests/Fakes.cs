@@ -69,7 +69,7 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
 
     public WorkScope Scope => scope;
 
-    public void Expect(uint version) => store.Expected.Add(version);
+    public void Expect(IVersionedOperation operation) => store.Expected.Add(operation.ExpectedVersion);
 
     private readonly List<(string Key, byte[] Hash, string? Result)> _claims = [];
 

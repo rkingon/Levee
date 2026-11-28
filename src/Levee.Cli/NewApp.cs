@@ -147,6 +147,9 @@ internal static partial class NewApp
                 A Levee app: the platform is a catalog of operations, and every call goes through one pipeline. Wrong code
                 fails the build (LEVEE rules) or fails at the database; fix the code, never the rule.
 
+                Read https://rkingon.github.io/Levee/llms-full.txt before designing anything: Levee's docs and every rule, as one
+                markdown file.
+
                 - **Every capability is an operation.** `dotnet levee generate operation <name> <Type> ...` writes the
                   contract (Contracts), its handler (Application) and a catalog test. The Host, API and jobs pick it up.
                 - **Handlers never authorize.** `src/{{name}}.Host/AccessPolicy.cs` decides, once, before the unit of work
@@ -156,14 +159,16 @@ internal static partial class NewApp
                 - **Nothing saves but the pipeline.** No `SaveChanges`, no transactions: the dispatcher commits once.
                 - **Time is `TimeProvider`**, or `OperationContext.Now` in a handler.
                 - **Work after a commit is a job** (a text, an email): `IJobs.EnqueueAsync` from the operation, in its
-                  transaction, never a loop or a table of its own. A job is an operation; only those safe to repeat.
+                  transaction, never a loop or a table of its own. A job is an operation; only those safe to repeat. A
+                  process runs jobs only from the queues it works (`o.Queues["default"]` in the Host's `AddLeveeOxbow`); one
+                  that works none only enqueues, so its jobs run in a process that does.
                 - **Scheduled work is an Oxbow periodic job** (`AddPeriodicJob`, in Composition) whose worker sends an
                   operation, which may start a process; never a hosted loop (https://rkingon.github.io/Levee/jobs/, Scheduled work).
                 - **Long or resumable work is a process**: `IProcess<TInput>`, each step `ProcessContext.StepAsync`, its success
                   recorded so a rerun resumes; a step may still run twice, so a vendor call takes an idempotency key
                   (https://rkingon.github.io/Levee/jobs/, Long-running work).
-                - **An edit two people may make** is an `IVersionedOperation` over the view's `Version`: a stale one is
-                  refused as `store.stale` (`dotnet levee explain LEVEE114`).
+                - **An edit two people may make** is an `IVersionedOperation<TId>` naming its root's id and the view's
+                  `Version`: a stale one is refused as `store.stale` as it loads the root (`dotnet levee explain LEVEE114`).
                 - **A retried write carries an idempotency key** (`Idempotency-Key`), answered with the first result. A
                   client of `/ops` is `Levee.Client` (https://rkingon.github.io/Levee/overview/).
                 - **A record that survives the operation's rollback** (a paid vendor call) is an internal operation sent by
@@ -254,6 +259,7 @@ internal static partial class NewApp
                 using Levee.Oxbow;
                 using Microsoft.EntityFrameworkCore;
                 using Npgsql;
+                using Oxbow;
                 using {{name}}.Adapters;
                 using {{name}}.Host;
 
@@ -265,7 +271,8 @@ internal static partial class NewApp
                 builder.Services.AddDbContext<AppDbContext>((services, options) => options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>()));
                 builder.Services.AddLeveeOperations(builder.Configuration);
                 builder.Services.AddLeveePostgres<AppDbContext>();
-                builder.Services.AddLeveeOxbow().AddLeveeJobs();
+                // Works the default queue: a process that works none only enqueues, and runs none of its jobs.
+                builder.Services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 }).AddLeveeJobs();
                 builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>();
 
                 var app = builder.Build();

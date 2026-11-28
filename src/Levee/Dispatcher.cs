@@ -695,7 +695,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             if (operation is IVersionedOperation versioned)
             {
-                unit.Expect(versioned.ExpectedVersion);
+                unit.Expect(versioned);
             }
             var context = new OperationContext(principal, descriptor, scope, Now());
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;

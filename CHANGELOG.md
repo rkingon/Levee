@@ -126,6 +126,8 @@
   so such a call is told `rolled_back` and answered `internal`, the handler's bug, never success. A context carrying an
   `IDbTransactionInterceptor`, in its options or in EF's own service provider, is refused at start, since it would see a
   transaction open and never see it commit: work after a commit is a job.
+- A context on a provider of EF's services the app built (`UseInternalServiceProvider`) is refused at start, with its fix:
+  Levee's interceptors, one of them run as each entity is read, can't be added to it, and EF refuses to make the context.
 - A statement or COMMIT the server stopped (SQLSTATE class 57: a cancel, a statement timeout, a shutdown) is transient
   `store.unavailable`; the caller's own cancellation stays the dispatcher's to answer.
 
@@ -217,11 +219,23 @@
 - `docs/providers.md`. The sample's `notes.translate` reaches a vendor through a translations port, its Lingo adapter a
   typed provider client, and `Sample.Tests` composes the sample as an app does, faking only Lingo's wire.
 
-## 0.0.1-alpha.3.1 (unreleased)
+## 0.0.1-alpha.3.1 (2026-11-28)
 
-Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md).
+Fixes to alpha.3, from the repair shop trial ([alpha.3's](docs/trials/repair-shop.alpha3.md)), checked by a second
+run on the fixes ([alpha.3.1's](docs/trials/repair-shop.alpha3.1.md)).
 
 ### Levee
+- **Breaking:** a versioned edit names the root it edits, and is refused as it loads that root, not only as it writes.
+  `IVersionedOperation<TId>` adds `TId RootId` to `ExpectedVersion`, implemented explicitly over a positional parameter:
+  `uint IVersionedOperation.ExpectedVersion => Version;` and `Guid IVersionedOperation<Guid>.RootId => Id;`. The root
+  it names, loaded at any version but its caller's, fails the load itself with 409 `store.stale`, so a handler that calls
+  a vendor after loading never calls it on a version its caller didn't see (the hand check both trial apps wrote goes
+  away); roots it only reads aren't held, and the write's `where` still holds it. `TId` is the type the root is keyed by
+  and must key it alone: start refuses one that keys no root, several (two roots keyed by `Guid`), or a composite key,
+  with the fix, a typed id in Kernel (`public readonly record struct WorkOrderId(Guid Value)`, its key mapped with
+  `HasConversion`). An operation that implements only `IVersionedOperation` is refused by LEVEE114.
+- **Breaking:** a stale edit that would write nothing is refused `store.stale`, where alpha.3 held it to nothing and let
+  it succeed: the version is the edit's precondition, not a property of its write.
 - **Breaking:** `IAmbientTransaction` is internal, Levee's own (Oxbow's job queue enlists through it). An app's SQL on
   the operation's connection kept row-level security and the audit but skipped what the context holds: the aggregate
   rules, versioning, `IVersionedOperation`. SQL goes through the context the unit of work holds,
@@ -229,6 +243,16 @@ Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md)
   `ExecuteUpdate`) isn't held to a caller's expected version, so a change that must be is the aggregate's own method.
 
 ### Levee.EntityFrameworkCore
+- A root that navigates to an entity, or refers to another by a key whose delete would write it, is told how to refer by
+  key: `HasOne<Other>().WithMany().HasForeignKey(x => x.OtherId).OnDelete(DeleteBehavior.Restrict)`, with no navigation.
+  It passes the aggregate language, and a save that adds both inserts the one referred to first, where a key the model
+  doesn't know about left the order to chance and a foreign key refused it. `docs/postgres.md` shows the shape.
+- `docs/postgres.md` says a raw read of a root (`FromSql`) selects `xmin` too, since `*` doesn't return a system column,
+  and what EF or Postgres answers when it's left out.
+- Oxbow's tables installed with no `AddLeveeOxbow()` are still refused before the first operation, but with their own
+  fix: register Oxbow in the Host, or drop its tables if the app runs no jobs. The isolate-or-share fix sent the app to
+  put row-level security on Oxbow's queue. They're told apart by the names `db schema --jobs` installs, never by prefix,
+  and only for the message: an app's own `oxbow_`-named table still gets isolate-or-share.
 
 ### Generator and analyzers
 - LEVEE116: a read's result, or a subscription's item, holds no `[Secret]` at any depth or in any subtype its contract
@@ -246,6 +270,9 @@ Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md)
   `IOxbowTransactionAccessor.Current`, the same connection Levee hands Oxbow for its inserts, is refused outside a Tool.
 
 ### Levee.Cli
+- `dotnet levee new`'s Host works the `default` queue (`o.Queues["default"] = new QueueOptions { MaxWorkers = 10 }`). It
+  worked none, so it only enqueued: a scaffolded app's jobs and processes sat in `oxbow_job` and never ran, and nothing
+  said so. Its `AGENTS.md`, the README and `docs/jobs.md` say a process that works no queue runs none of its jobs.
 - `dotnet levee catalog` reads a Composition project, by its directory or its assembly: a directory holding one project
   builds and reads that project (a Host's directory too, which answered "No operations"), and a library's output finds
   the packages it references (Levee among them) where its `deps.json` says restore put them, and its frameworks (ASP.NET
@@ -263,6 +290,12 @@ Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md)
 - Scheduled work is an Oxbow periodic job, not a hosted service's loop (LEVEE021, and [jobs.md](docs/jobs.md#scheduled-work)'s
   new section): Oxbow's leader enqueues each run once, whichever node it's on; its worker sends an operation as a
   `SystemPrincipal`, and that operation starts a process per tenant.
+- The site serves its docs to agents as markdown, in one fetch: [llms.txt](https://rkingon.github.io/Levee/llms.txt)
+  indexes every page as the sidebar groups them, `llms-full.txt` is every page and rule under its title and URL, and
+  `llms-small.txt` leaves out decisions and benchmarks; each opens with the latest release tag. Every page's head links
+  `llms-full.txt`, and the scaffold's `AGENTS.md` says to read it before designing anything. The site builds on pull
+  requests too, and fails if a page or rule is missing from the files, or HTML, a relative link or `docs/trials` is in
+  them.
 
 ## 0.0.1-alpha.3 (2026-11-28)
 

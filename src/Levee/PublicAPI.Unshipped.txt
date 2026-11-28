@@ -1,6 +1,4 @@
 #nullable enable
-*REMOVED*Levee.IAmbientTransaction
-*REMOVED*Levee.IAmbientTransaction.Current.get -> (System.Data.Common.DbConnection! Connection, System.Data.Common.DbTransaction! Transaction)?
 Levee.LeveeContractAttribute
 Levee.LeveeContractAttribute.Contract.get -> string!
 Levee.LeveeContractAttribute.LeveeContractAttribute(System.Type! operation, string! contract) -> void

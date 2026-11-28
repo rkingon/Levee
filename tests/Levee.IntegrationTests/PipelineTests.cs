@@ -1120,6 +1120,66 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     private sealed class MapsNothingDb(DbContextOptions<MapsNothingDb> options) : DbContext(options);
 
     [Fact]
+    public async Task Oxbows_tables_without_AddLeveeOxbow_are_refused_with_registering_it_as_the_fix()
+    {
+        var refused = await Refusal<NoOxbowDb>(postgres.App, oxbow: false);
+
+        Assert.Contains("Oxbow's tables are installed but the app doesn't register Oxbow", refused, StringComparison.Ordinal);
+        Assert.Contains("oxbow_job: no forced row-level security", refused, StringComparison.Ordinal);
+        Assert.Contains("Fix: register it in the Host, services.AddLeveeOxbow() (Levee.Oxbow), or drop Oxbow's tables", refused, StringComparison.Ordinal);
+        Assert.DoesNotContain("EnableScopeIsolation", refused, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_apps_own_table_beside_unregistered_oxbow_still_gets_isolate_or_share()
+    {
+        await postgres.ExecuteAsync("create table oxbow_jobs_mine (id uuid primary key, tenant text not null); grant select on oxbow_jobs_mine to app;");
+        try
+        {
+            var refused = await Refusal<NoOxbowBesideAppDb>(postgres.App, oxbow: false);
+            var (apps, oxbows) = (refused[..refused.IndexOf("Oxbow's tables", StringComparison.Ordinal)], refused[refused.IndexOf("Oxbow's tables", StringComparison.Ordinal)..]);
+
+            // Oxbow's by name, not by prefix: a table merely named like its own is the app's to isolate.
+            Assert.Contains("oxbow_jobs_mine: no forced row-level security", apps, StringComparison.Ordinal);
+            Assert.Contains("EnableScopeIsolation(table, column)", apps, StringComparison.Ordinal);
+            Assert.DoesNotContain("oxbow_job:", apps, StringComparison.Ordinal);
+            Assert.Contains("oxbow_job: no forced row-level security", oxbows, StringComparison.Ordinal);
+            Assert.DoesNotContain("oxbow_jobs_mine", oxbows, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("drop table oxbow_jobs_mine;");
+        }
+    }
+
+    [Fact]
+    public async Task Default_named_oxbow_tables_beside_an_oxbow_registered_elsewhere_get_isolate_or_share()
+    {
+        // Registered under another prefix, Oxbow is registered: "doesn't register Oxbow" would be false.
+        var refused = await Refusal<OxbowElsewhereDb>(postgres.App, configure: o => o.TablePrefix = "elsewhere_");
+
+        Assert.Contains("oxbow_job: no forced row-level security", refused, StringComparison.Ordinal);
+        Assert.Contains("EnableScopeIsolation(table, column)", refused, StringComparison.Ordinal);
+        Assert.DoesNotContain("doesn't register Oxbow", refused, StringComparison.Ordinal);
+    }
+
+    private sealed class OxbowElsewhereDb(DbContextOptions<OxbowElsewhereDb> options) : DbContext(options);
+
+    [Fact]
+    public void The_tables_named_as_unregistered_oxbows_are_the_ones_its_schema_installs()
+    {
+        var services = new ServiceCollection();
+        services.AddLeveeOxbow();
+        using var provider = services.BuildServiceProvider();
+
+        Assert.Equal(UnregisteredOxbow.Tables.Order(StringComparer.Ordinal), provider.GetRequiredService<OwnedRelations>().Names.Order(StringComparer.Ordinal));
+    }
+
+    private sealed class NoOxbowDb(DbContextOptions<NoOxbowDb> options) : DbContext(options);
+
+    private sealed class NoOxbowBesideAppDb(DbContextOptions<NoOxbowBesideAppDb> options) : DbContext(options);
+
+    [Fact]
     public async Task A_view_is_judged_by_what_it_reads_down_to_the_tables()
     {
         // An owner that is neither a superuser nor bypasses row-level security: the shape production should have.
@@ -1247,10 +1307,10 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
 
     private sealed class ReadsOverLoose(DbContextOptions<ReadsOverLoose> options) : ReadsDb(options, "over_loose");
 
-    private async Task<string> Refusal<TContext>(string connection) where TContext : DbContext =>
-        await RefusalOrNull<TContext>(connection) ?? throw new InvalidOperationException($"{typeof(TContext).Name} passed.");
+    private async Task<string> Refusal<TContext>(string connection, bool oxbow = true, Action<OxbowOptions>? configure = null) where TContext : DbContext =>
+        await RefusalOrNull<TContext>(connection, oxbow, configure) ?? throw new InvalidOperationException($"{typeof(TContext).Name} passed.");
 
-    private async Task<string?> RefusalOrNull<TContext>(string connection) where TContext : DbContext
+    private async Task<string?> RefusalOrNull<TContext>(string connection, bool oxbow = true, Action<OxbowOptions>? configure = null) where TContext : DbContext
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "none";
@@ -1258,7 +1318,10 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<TContext>();
         // The fixture's database has Oxbow's queue, granted to the app: its tables are Oxbow's once Levee.Oxbow says so.
-        builder.Services.AddLeveeOxbow();
+        if (oxbow)
+        {
+            builder.Services.AddLeveeOxbow(configure);
+        }
         using var host = builder.Build();
         await using var scope = host.Services.CreateAsyncScope();
         try
@@ -1449,11 +1512,25 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     [Fact]
     public async Task An_interceptor_of_EFs_transactions_registered_in_EFs_own_services_is_refused_at_start()
     {
-        // EF runs every IInterceptor its internal service provider holds, as it runs those in the options.
-        var ef = new ServiceCollection()
-            .AddEntityFrameworkNpgsql()
-            .AddSingleton<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor, AfterCommit>()
-            .BuildServiceProvider();
+        // EF runs every IInterceptor its own service provider holds, as it runs those in the options; an options extension
+        // is how a library puts one there.
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddDbContext<SampleDbContext>(o =>
+            ((Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptionsBuilderInfrastructure)o.UseNpgsql(postgres.App)).AddOrUpdateExtension(new Intercepting()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        using var host = builder.Build();
+
+        var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("AfterCommit, an interceptor of EF's transactions", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_context_on_a_provider_of_EFs_services_the_app_built_is_refused_at_start()
+    {
+        var ef = new ServiceCollection().AddEntityFrameworkNpgsql().BuildServiceProvider();
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(postgres.App).UseInternalServiceProvider(ef));
@@ -1463,7 +1540,36 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
 
         var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
 
-        Assert.Contains("AfterCommit, an interceptor of EF's transactions", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("SampleDbContext is configured with UseInternalServiceProvider", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>Puts <see cref="AfterCommit"/> in EF's own service provider, as a library's options extension would.</summary>
+    private sealed class Intercepting : Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptionsExtension
+    {
+        public Microsoft.EntityFrameworkCore.Infrastructure.DbContextOptionsExtensionInfo Info => new About(this);
+
+        public void ApplyServices(IServiceCollection services) =>
+            services.AddSingleton<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor, AfterCommit>();
+
+        public void Validate(Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptions options)
+        {
+        }
+
+        private sealed class About(Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptionsExtension extension)
+            : Microsoft.EntityFrameworkCore.Infrastructure.DbContextOptionsExtensionInfo(extension)
+        {
+            public override bool IsDatabaseProvider => false;
+
+            public override string LogFragment => "";
+
+            public override int GetServiceProviderHashCode() => 0;
+
+            public override bool ShouldUseSameServiceProvider(Microsoft.EntityFrameworkCore.Infrastructure.DbContextOptionsExtensionInfo other) => other is About;
+
+            public override void PopulateDebugInfo(IDictionary<string, string> debugInfo)
+            {
+            }
+        }
     }
 
     private sealed class AfterCommit : Microsoft.EntityFrameworkCore.Diagnostics.DbTransactionInterceptor;
