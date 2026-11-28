@@ -17,6 +17,7 @@ pipeline: authorize, scope, open the unit of work, run the handler, audit, commi
 | `Levee.Oxbow` | `IJobs` on Oxbow: an operation enqueued in its caller's transaction, run later through the pipeline. |
 | `Levee.AspNetCore` | `GET /ops`, `POST /ops/{name}` and, for a subscription, `GET /ops/{name}/events?input={json}` (server-sent events): the catalog over HTTP, no logic of its own. |
 | `Levee.Client` | A typed client for `/ops`: send an operation, get its `Result`, typed by a Contracts project's `LeveeCatalog`; a write retried under one idempotency key. For Client and Host projects; the core roles can't reference it. |
+| `Levee.Http` | A vendor's API from an adapter: a typed client per provider through `IHttpClientFactory`, retried only where an action is declared safe to repeat, its failures as Levee's, its logs redacted, an event per attempt ([docs/providers.md](docs/providers.md)). For Adapter and Infrastructure projects; the core roles, Client and Projection can't reference it. |
 | `Levee.Mcp` | The catalog over MCP: a tool per operation a client may call, through the dispatcher, no logic of its own. |
 | `Levee.Testing` | Postgres for pipeline tests as production has it (Testcontainers): Levee's schema run by the owner, the app's role held to row-level security. Test and TestSupport projects only. |
 | `Levee.Cli` | `dotnet levee`: scaffold an app, generate operations, list and publish the catalog and hold the build to it, print the database's SQL. Pinned per app. |
@@ -139,6 +140,10 @@ is outside every operation (LEVEE018): a listener that truly needs one suppresse
 line, with why. The Host composes and
 drives: it names nothing of Application's or Domain's, and reaches them only through the dispatcher (LEVEE013).
 
+An adapter calls a vendor over HTTP through a typed provider client (`Levee.Http`): the vendor's records and
+actions, each declared safe to repeat or not, mapped into the app's own types by the adapter, so none of the vendor's
+leaves it ([docs/providers.md](docs/providers.md)).
+
 ## An operation
 
 ```csharp
@@ -247,7 +252,7 @@ must be recorded, a declined application) is part of the result type.
   with `OperationFailedException` (over HTTP, a last `error` event).
 - **Retries.** `Error.Transient` (`Unavailable` and `internal`) means the same call may succeed later: jobs retry it with
   Oxbow's backoff, or after the error's own `RetryAfter` when it has one, and cancel on anything else. The store's contention (serialization failures, deadlocks) and an
-  unreachable database are `Unavailable`. `Error.Unavailable(code, message, retryAfter)` carries a vendor's wait.
+  unreachable database are `Unavailable`. `Error.Unavailable(code, message, retryAfter)` carries a vendor's wait. A vendor's own failures, through `Levee.Http`, are Levee's `provider.*` codes, transient only where repeating the action is safe.
 - **Fields.** `Error.Validation(code, message, fields)` says what's wrong with each field by its path; malformed input
   names the field it broke on.
 - **Over HTTP**, every failure is `application/problem+json` (RFC 9457), a bug in a policy, an admission, an input's own
@@ -317,7 +322,7 @@ build output alone is enough to write it right. [docs/rules.md](docs/rules.md) i
 | ID | Rule |
 |---|---|
 | LEVEE001 | A project that references Levee declares its `LeveeRole`. |
-| LEVEE002 | A role references only the roles it may (table above). |
+| LEVEE002 | A role references only the roles it may (table above), and `Levee.Http` only where a vendor is reached (Adapter, Infrastructure) or what does is composed. |
 | LEVEE003 | No `DateTime.Now`/`UtcNow`/`Today` or `DateTimeOffset.Now`/`UtcNow` outside tests; `Guid.CreateVersion7()` with no time; `TimeProvider.System` only where the app composes (Composition, Host, Tool); no `TimeProvider` or `IClock` held by a handler, whose time is `OperationContext.Now`. |
 | LEVEE004 | No `SaveChanges`, transaction control, `Commit`/`Rollback`, or opening or committing Levee's unit of work outside tests: the dispatcher commits. |
 | LEVEE005 | No service location (`GetService`, keyed services, `ActivatorUtilities`) outside where the app composes (Composition, Host, Tool) or tests. |
@@ -338,6 +343,7 @@ build output alone is enough to write it right. [docs/rules.md](docs/rules.md) i
 | LEVEE020 | Only generated code builds the catalog: no descriptor, catalog or catalog part by hand outside tests. |
 | LEVEE021 | A principal is made and held only where the app composes (Composition, Host, Tool): Kernel, Contracts, Domain, Application and adapters act as the caller their context names. A process sends through its `ProcessContext`, never the `Dispatcher`. |
 | LEVEE022 | No SQL names `levee_signals`: a change signal is raised with `IChangeSignals.RaiseAsync` and watched with `WatchAsync`. |
+| LEVEE023 | An Adapter or Infrastructure project makes, asks for, holds or sends through no `HttpClient` of its own: a vendor is called through its typed provider client, which sends only from its declared actions. |
 | LEVEE101–103 | Every operation has exactly one handler, and names are unique (checked where the catalog is built). |
 | LEVEE104 | An operation is a public top-level class with `[Operation(name, access)]` and `IOperation<T>`; names are lowercase and dotted. |
 | LEVEE105 | An operation with effects declares its idempotency. |

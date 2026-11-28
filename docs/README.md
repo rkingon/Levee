@@ -9,4 +9,5 @@
 - [mcp.md](mcp.md): the catalog as MCP tools.
 - [catalog.md](catalog.md): the published catalog, and the changes that strand a client or a queued job.
 - [telemetry.md](telemetry.md): spans and a metric for what the dispatcher observes, and reading a trace with Aspire.
+- [providers.md](providers.md): calling a vendor from an adapter, through its typed provider client.
 - [benchmarks.md](benchmarks.md): what the pipeline costs.

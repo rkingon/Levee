@@ -24,6 +24,11 @@ internal static class Descriptors
         "A {0} project may not reference {1} ({2}); it may reference only {3}. Fix: move the shared type inward (Kernel for ids and values, Contracts for what clients see); if the application needs something from outside, declare a port in Application and let an Adapter implement it",
         WellKnownDiagnosticTags.CompilationEnd);
 
+    public static readonly DiagnosticDescriptor ProviderReference = Rule(
+        "LEVEE002", "A role references only what it may",
+        "A {0} project may not reference Levee.Http, the provider client: a vendor is reached by an adapter, behind a port, never by the core or a client. Fix: remove the reference; declare a port in Application named for what the application needs from the vendor, and implement it in an Adapter project over a typed provider client (in an Infrastructure project when several adapters share the vendor)",
+        WellKnownDiagnosticTags.CompilationEnd);
+
     public static readonly DiagnosticDescriptor WallClock = Rule(
         "LEVEE003", "Time comes from TimeProvider",
         "{0} reads the wall clock. Fix: in an operation's handler, use OperationContext.Now (the operation's one time) and OperationContext.NewId() for a new id, never a clock of its own; a subscription's handler reads time through the operations it sends. In an adapter or a process, take a TimeProvider (or NodaTime's IClock) through the constructor. Only Composition, a Host or a Tool uses TimeProvider.System");
@@ -148,6 +153,18 @@ internal static class Descriptors
         "LEVEE021", "Who an operation runs as is decided where the app composes",
         "{0} holds a {1} in a {2} project, so what it sends runs as that principal, in any scope, not as its caller in theirs; whatever holds it (a process, a handler) escapes the caller too. Fix: act as the caller, the one the context you're given names: a handler's OperationContext.Principal, a subscription's SubscriptionContext.Principal, a process's ProcessContext.SendAsync; a helper that sends takes the principal as a method's argument, never holds it. Acting as the system is the Host's or Composition's own code (a hosted service, a scheduled trigger, a Composition class implementing a shared interface), which makes the principal and sends through the Dispatcher there");
 
+    public static readonly DiagnosticDescriptor RawHttp = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} in a {1} project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send, aren't logged redacted or told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare the vendor's API as a typed provider client, a class marked [Provider(\"name\")] that takes ProviderClient<itself>, each of the vendor's actions a method marked [ProviderAction(\"name\", SafeToRepeat = ...)] that sends through it; register it in the adapter's registration with services.AddLeveeProvider<TClient>(http => http.BaseAddress = ...), its authentication a DelegatingHandler added to what that returns; and have the adapter take the typed client");
+
+    public static readonly DiagnosticDescriptor UndeclaredAction = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} sends through ProviderClient<{1}> outside one of {1}'s actions, so nothing declares whether what it sends is safe to repeat. Fix: send only from a method of {1} marked [ProviderAction(\"name\", SafeToRepeat = ...)], calling SendAsync directly so the compiler names the action (never pass it by hand), and have the adapter call that method");
+
+    public static readonly DiagnosticDescriptor ActionTwice = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} declares more than one action {1}: a send finds its action by the name of the method it's in, and its calls are logged by the action's name. Fix: give each [ProviderAction] a method and a name of its own; an overload that's the same action calls the one marked");
+
     public static readonly DiagnosticDescriptor MissingHandler = Rule(
         "LEVEE101", "Every operation has a handler",
         "Operation {0} ({1}) has no handler. Fix: add an internal sealed IOperationHandler<{1}, TResult> (ISubscriptionHandler for a subscription) in Application; dotnet levee generate operation scaffolds one");
@@ -214,7 +231,7 @@ internal static class Descriptors
     [
         "LEVEE001", "LEVEE002", "LEVEE003", "LEVEE004", "LEVEE005", "LEVEE006", "LEVEE007", "LEVEE008", "LEVEE009",
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
-        "LEVEE021", "LEVEE022",
+        "LEVEE021", "LEVEE022", "LEVEE023",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116",
     ];

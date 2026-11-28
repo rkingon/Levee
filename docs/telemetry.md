@@ -24,6 +24,9 @@ its contract is found: input refused as it's read, or a scope that can't be read
 - a subscription opened, as it's scoped, authorized and admitted (`open`);
 - a stream checked again while it runs (`recheck`), named `notes.watch recheck`.
 
+A vendor's call through `Levee.Http` is a span of the same source, under its operation's, with an event per attempt
+([providers.md](providers.md)).
+
 | Attribute | What it says |
 |---|---|
 | `levee.operation` | The operation's name in the catalog. |

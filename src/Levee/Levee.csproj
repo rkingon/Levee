@@ -12,6 +12,8 @@
     <InternalsVisibleTo Include="Levee.Mcp" />
     <!-- The client reads a failure back into the Error the server answered, Internal and its trace included. -->
     <InternalsVisibleTo Include="Levee.Client" />
+    <!-- A vendor call is linked to the operation it's made in (the one current), and logged redacted as the audit redacts. -->
+    <InternalsVisibleTo Include="Levee.Http" />
     <!-- The unit of work is Levee's to implement, not an app's: Postgres's, and the tests' fake. -->
     <InternalsVisibleTo Include="Levee.EntityFrameworkCore" />
     <InternalsVisibleTo Include="Levee.Tests" />

@@ -682,7 +682,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             var handle = descriptor.HandlerOf(services.ServiceProvider);
             observed.Ran();
-            var result = await handle(operation, context, ct);
+            Result<object?> result;
+            using (AmbientOperation.Enter(context))
+            {
+                result = await handle(operation, context, ct);
+            }
             if (!result.IsSuccess && ReferenceEquals(result.Error, Error.Uninitialized))
             {
                 throw new InvalidOperationException($"{descriptor.Name}'s handler returned default(Result<T>): neither a value nor an error.");

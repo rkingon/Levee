@@ -8,7 +8,8 @@ namespace Levee.Analyzers;
 /// LEVEE001: a project that uses Levee declares its role. LEVEE002: it references only the roles its own may. LEVEE008: a
 /// Kernel, Contracts, Domain or Application project references nothing beyond the BCL, Microsoft.Extensions abstractions,
 /// Levee and the pure libraries <c>LeveeAllowedReferences</c> names. LEVEE009: nothing it references uses Levee without
-/// Levee's rules. LEVEE017: a Tool is a process.
+/// Levee's rules. LEVEE017: a Tool is a process. LEVEE002 holds Levee.Http, the provider client, to the roles that reach a
+/// vendor or compose what does.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RoleAnalyzer : DiagnosticAnalyzer
@@ -16,7 +17,8 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
     private const string AllowedProperty = "build_property.LeveeAllowedReferences";
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.NoRole, Descriptors.RoleReference, Descriptors.PackageReference, Descriptors.Unanalyzed, Descriptors.ToolProcess);
+        ImmutableArray.Create(Descriptors.NoRole, Descriptors.RoleReference, Descriptors.ProviderReference, Descriptors.PackageReference, Descriptors.Unanalyzed,
+            Descriptors.ToolProcess);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -66,6 +68,14 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
                 if (!Roles.MayReference(role, theirs))
                 {
                     context.ReportDiagnostic(Diagnostic.Create(Descriptors.RoleReference, Location.None, role, assembly.Name, theirs, Roles.MayReferenceOf(role)));
+                }
+                continue;
+            }
+            if (assembly.Name == "Levee.Http")
+            {
+                if (!Roles.MayReachVendors(role))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.ProviderReference, Location.None, role));
                 }
                 continue;
             }
