@@ -26,5 +26,6 @@
     <Project Path="tests/Sample/Sample.Contracts/Sample.Contracts.csproj" />
     <Project Path="tests/Sample/Sample.Application/Sample.Application.csproj" />
     <Project Path="tests/Sample/Sample.Adapters/Sample.Adapters.csproj" />
+    <Project Path="tests/Sample/Sample.Tests/Sample.Tests.csproj" />
   </Folder>
 </Solution>

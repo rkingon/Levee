@@ -35,3 +35,16 @@ public sealed record NoteText
     public static Result<NoteText> From(string text) =>
         string.IsNullOrWhiteSpace(text) ? Error.Validation("note.empty", "A note needs text.") : new NoteText(text.Trim());
 }
+
+/// <summary>A language a note can be read in, by its ISO 639-1 code: two letters, however the caller cased them.</summary>
+public sealed record Language
+{
+    private Language(string code) => Code = code;
+
+    public string Code { get; }
+
+    public static Result<Language> From(string code) =>
+        code.Trim() is { Length: 2 } trimmed && trimmed.All(char.IsAsciiLetter)
+            ? new Language(trimmed.ToLowerInvariant())
+            : Error.Validation("language.invalid", "A language is its two-letter code: fr, de.");
+}

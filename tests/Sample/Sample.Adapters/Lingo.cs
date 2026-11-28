@@ -1,0 +1,79 @@
+using System.Net;
+using System.Text.Json.Serialization;
+using Levee;
+using Levee.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Sample.Application;
+using Sample.Domain;
+
+namespace Sample.Adapters;
+
+/// <summary>Lingo's translation API as Lingo writes it: its records and its action, read strictly, seen nowhere past this project.</summary>
+[Provider("lingo", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class LingoApi(ProviderClient<LingoApi> lingo)
+{
+    /// <summary>A translation changes nothing at Lingo, so sending it again is safe.</summary>
+    [ProviderAction("translate", SafeToRepeat = true)]
+    public Task<Result<LingoTranslation>> TranslateAsync(LingoTranslate request, CancellationToken ct) =>
+        lingo.SendAsync(ProviderRequest.Post("v1/translations", request), reply => reply.Status switch
+        {
+            HttpStatusCode.OK => reply.Read<LingoTranslation>(),
+            // A language Lingo doesn't translate into is the caller's to hear, not a failure of Lingo's.
+            HttpStatusCode.UnprocessableEntity => reply.Read<LingoRefusal>().Bind<LingoTranslation>(refusal => refusal.Code == "unsupported_target"
+                ? Error.Validation("translation.unsupported", "Notes can't be translated into that language.")
+                : reply.Unexpected($"a refusal Lingo doesn't document, {refusal.Code}")),
+            _ => reply.Unexpected(),
+        }, ct);
+}
+
+internal sealed record LingoTranslate([property: Personal] string Text, string TargetLang);
+
+internal sealed record LingoTranslation([property: Personal] string TranslatedText, string DetectedSourceLang);
+
+internal sealed record LingoRefusal(string Code, string Message);
+
+/// <summary>Translations by Lingo, its answer mapped into the app's own note text.</summary>
+[Adapter("lingo")]
+internal sealed class LingoTranslations(LingoApi lingo) : ITranslations
+{
+    public async Task<Result<NoteText>> TranslateAsync(string text, Language language, CancellationToken ct) =>
+        (await lingo.TranslateAsync(new LingoTranslate(text, language.Code), ct))
+            .Bind(translation => NoteText.From(translation.TranslatedText) is { IsSuccess: true } translated
+                ? translated
+                // Lingo's record allows an empty text; a note's doesn't, so the answer broke what Lingo promises it translates.
+                : Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, "Lingo answered an empty translation."));
+}
+
+/// <summary>No translator: a deployment without one answers so, and nothing else changes.</summary>
+[Adapter("none")]
+internal sealed class NoTranslations : ITranslations
+{
+    public Task<Result<NoteText>> TranslateAsync(string text, Language language, CancellationToken ct) =>
+        Task.FromResult<Result<NoteText>>(Error.NotFound("translation.off", "Notes aren't translated here."));
+}
+
+public static class LingoRegistration
+{
+    /// <summary>
+    /// Lingo's typed client: its address and its key, as every attempt's bearer, read when the first translation asks for them
+    /// (so a deployment that doesn't use Lingo sets neither), and its calls' timeouts and retries from <c>Lingo:Calls</c>.
+    /// </summary>
+    public static IServiceCollection AddLingo(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddLeveeProvider<LingoApi>(http => http.BaseAddress = new Uri(configuration["Lingo:Url"] ?? "https://api.lingo.example/"),
+                options => configuration.GetSection("Lingo:Calls").Bind(options))
+            .AddHttpMessageHandler(() => new LingoKey(configuration["Lingo:Key"]
+                ?? throw new InvalidOperationException("Lingo:Key is Lingo's API key: set it wherever Sample:Translations is lingo.")));
+        return services;
+    }
+}
+
+internal sealed class LingoKey(string key) : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.Headers.Authorization = new("Bearer", key);
+        return base.SendAsync(request, cancellationToken);
+    }
+}

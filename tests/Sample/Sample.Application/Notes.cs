@@ -14,6 +14,16 @@ public interface IBannedWords
     bool Contains(string text);
 }
 
+/// <summary>
+/// A note's text in another language. Who translates is a deployment's choice, and one that offers none needn't say so; the
+/// port doesn't know whether a vendor answers, or how.
+/// </summary>
+[Port(SelectedBy = "Sample:Translations", Default = "none")]
+public interface ITranslations
+{
+    Task<Result<NoteText>> TranslateAsync(string text, Language language, CancellationToken ct);
+}
+
 public interface INotes : IRepository<Note>
 {
     void Add(Note note);
@@ -67,6 +77,23 @@ internal sealed class ListNotesHandler(INotes notes) : IOperationHandler<ListNot
 {
     public async Task<Result<IReadOnlyList<NoteView>>> HandleAsync(ListNotes operation, OperationContext context, CancellationToken ct) =>
         (await notes.ListAsync(ct)).Select(CreateNoteHandler.View).ToList();
+}
+
+internal sealed class TranslateNoteHandler(INotes notes, ITranslations translations) : IOperationHandler<TranslateNote, TranslationView>
+{
+    public async Task<Result<TranslationView>> HandleAsync(TranslateNote operation, OperationContext context, CancellationToken ct)
+    {
+        var language = Language.From(operation.Language);
+        if (!language.IsSuccess)
+        {
+            return language.Error;
+        }
+        if (await notes.FindAsync(operation.Id, ct) is not { } note)
+        {
+            return Error.NotFound("note.missing", "There's no such note.");
+        }
+        return (await translations.TranslateAsync(note.Text, language.Value, ct)).Map(text => new TranslationView(note.Id, language.Value.Code, text.Value));
+    }
 }
 
 internal sealed class CreateNoteLaterHandler(IJobs jobs) : IOperationHandler<CreateNoteLater, Unit>
