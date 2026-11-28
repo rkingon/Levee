@@ -545,6 +545,10 @@ public sealed class OperationGenerator : IIncrementalGenerator
             Report($"its input's {secret} is a [Secret], but a subscription's input travels in its URL, which proxies and access logs keep. Fix: pass a reference to the secret, or open the stream with an operation that takes it in its body");
             return null;
         }
+        if ((effects & ~1) == 0 && SecretIn(contract.TypeArguments[0], new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), "") is { } shown)
+        {
+            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ReadSecret, location, name, streams ? "item" : "result", shown));
+        }
         if ((effects & ~1) != 0 && idempotency == 0)
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.WriteIdempotency, location, name, EffectsText(effects)));
@@ -937,7 +941,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
 
     private static bool IsSecret(AttributeData attribute) => attribute.AttributeClass?.ToDisplayString() == "Levee.SecretAttribute";
 
-    /// <summary>The path to the first [Secret] member of an input, at any depth, or null.</summary>
+    /// <summary>The path to the first [Secret] member of a contract type, at any depth and in any declared subtype, or null.</summary>
     private static string? SecretIn(ITypeSymbol type, HashSet<ITypeSymbol> seen, string path)
     {
         if (!seen.Add(type) || type is not INamedTypeSymbol named)
@@ -1032,8 +1036,8 @@ public sealed class OperationGenerator : IIncrementalGenerator
 
     /// <summary>
     /// Application's own classes its handlers and processes take, at any depth: the internal services they share (a store
-    /// holding several repositories, a calculation over ports), registered as they are, scoped. A class that takes a value
-    /// (a string, a number, a settings record's fields) isn't one: that's configuration, which Composition binds.
+    /// holding several repositories, a calculation over ports), registered as they are, scoped. A record, a public class, or a
+    /// class that takes a value (a string, a number) isn't one: that's settings, which Composition binds and registers.
     /// </summary>
     private static List<INamedTypeSymbol> Helpers(IEnumerable<INamedTypeSymbol> roots, IAssemblySymbol assembly)
     {
@@ -1048,7 +1052,8 @@ public sealed class OperationGenerator : IIncrementalGenerator
                 .FirstOrDefault();
             foreach (var parameter in constructor?.Parameters ?? [])
             {
-                if (parameter.Type is INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false, IsStatic: false } helper && Closed(helper)
+                if (parameter.Type is INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false, IsStatic: false, IsRecord: false } helper && Closed(helper)
+                    && !Public(helper)
                     && SymbolEqualityComparer.Default.Equals(helper.ContainingAssembly, assembly)
                     && Injectable(helper) && seen.Add(helper))
                 {
@@ -1059,6 +1064,9 @@ public sealed class OperationGenerator : IIncrementalGenerator
         }
         return [.. found.OrderBy(t => t.ToDisplayString(), StringComparer.Ordinal)];
     }
+
+    private static bool Public(INamedTypeSymbol type) =>
+        type.DeclaredAccessibility == Accessibility.Public && (type.ContainingType is not { } outer || Public(outer));
 
     /// <summary>A type the container can construct as named: no type parameter left open in it or in a type it's nested in.</summary>
     private static bool Closed(ITypeSymbol type) => type switch

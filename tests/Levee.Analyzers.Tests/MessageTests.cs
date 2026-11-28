@@ -32,6 +32,28 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_writes_idempotency_names_the_conventional_answer_first_and_None_last()
+    {
+        var fix = Message("LEVEE105")[Message("LEVEE105").IndexOf("Fix: ", StringComparison.Ordinal)..];
+
+        Assert.Contains("(IVersionedOperation) is Idempotent", fix, StringComparison.Ordinal);
+        Assert.Contains("a create whose caller picks the id is Conflicts", fix, StringComparison.Ordinal);
+        Assert.Contains("None is only for a write that must never run twice and is never a job", fix, StringComparison.Ordinal);
+        Assert.True(fix.IndexOf("None", StringComparison.Ordinal) > fix.IndexOf("Conflicts", StringComparison.Ordinal), fix);
+    }
+
+    [Fact]
+    public void A_read_secret_tells_the_two_marks_apart()
+    {
+        var fix = Message("LEVEE116")[Message("LEVEE116").IndexOf("Fix: ", StringComparison.Ordinal)..];
+
+        Assert.Contains("[property: Personal]", fix, StringComparison.Ordinal);
+        Assert.Contains("answered only by the write that makes it", fix, StringComparison.Ordinal);
+    }
+
+    private static string Message(string id) => Rules.Single(r => r.Id == id).MessageFormat.ToString(CultureInfo.InvariantCulture);
+
+    [Fact]
     public void Every_rule_is_one_LEVEE006_holds_the_build_configuration_to()
     {
         var held = (string[])typeof(OperationGenerator).Assembly.GetType("Levee.Analyzers.Descriptors")!.GetField("Ids")!.GetValue(null)!;

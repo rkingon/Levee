@@ -614,14 +614,26 @@ public sealed record FindHomes([property: Description("The area's five-digit zip
 
 ## LEVEE105: Operations with effects declare their idempotency
 
-Requests are retried and jobs run at least once, so a write says what a repeat does:
+Requests are retried and jobs run at least once, so a write says what a repeat does. Almost every write has a
+conventional answer:
 
-- `Idempotent`: a repeat changes nothing (set a status, upsert by key).
-- `Conflicts`: a repeat is refused. The conventional create: the client supplies the id, and a second insert is
-  `conflict`.
-- `None`: a repeat duplicates. Rarely right, and it can't be enqueued as a job.
+- **An edit held to the version its caller saw** (`IVersionedOperation`) is `Idempotent`: a repeat is stale, refused
+  as `store.stale`, so it changes nothing.
+- **A create whose caller picks the id** is `Conflicts`: a repeat is refused, as a second insert of the same id. The
+  conventional create.
+- **Any other write whose repeat is harmless** (set a status, upsert by key) is `Idempotent`.
+- `None` is only for a write that must never run twice and is never a job: a repeat duplicates, and `IJobs` refuses it.
+  It's the easiest way past this rule, and the wrong one: declared on every write, none of them can ever be enqueued.
 
 ```csharp
+// Wrong: the shortest way past the rule, and no job can ever run it
+[Operation("notes.edit", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
+public sealed record EditNote(Guid Id, string Tenant, string Text, uint Version) : IOperation<NoteView>, IScopedOperation, IVersionedOperation { ... }
+
+// Right: a versioned edit is Idempotent, a create with the caller's id is Conflicts
+[Operation("notes.edit", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record EditNote(Guid Id, string Tenant, string Text, uint Version) : IOperation<NoteView>, IScopedOperation, IVersionedOperation { ... }
+
 [Operation("tenants.create", "platform-admin", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
 public sealed record CreateTenant(Guid Id, string Name) : IOperation<TenantView>;
 ```
@@ -840,3 +852,30 @@ public sealed record Charge(int Cents);
 
 The runtime holds the same where it can see it (a constructor the wire calls, no public field), before a step acts or a
 process starts.
+
+## LEVEE116: A read answers no secret
+
+`[Secret]` on a result means it's shown once: an issued API key, a one-time token, answered by the write that makes it
+and never again. A keyed write whose result declares one is never replayed (its repeat is 409 `idempotency.replayed`),
+since replaying it would show the secret twice. A read answers whatever it answers every time it's sent, so a secret in
+its result (or a subscription's item), at any depth or in any subtype the contract declares, isn't shown once; and a
+view a read answers is usually the one its writes answer too, so marking a member of it `[Secret]` leaves every keyed
+write answering that view unreplayable, its client's retry a 409.
+
+`[Personal]` is the other mark, and usually the one meant: personal data (a name, a phone number, a customer's
+complaint) is kept out of the audit and outcomes, and answered as it is.
+
+```csharp
+// Wrong: answered by orders.get every time, and every order edit's retry is refused
+public sealed record OrderView(Guid Id, [property: Personal, Secret] string Complaint, uint Version);
+
+// Right: personal, not secret
+public sealed record OrderView(Guid Id, [property: Personal] string Complaint, uint Version);
+
+// A secret is answered by the write that makes it, in a result of its own
+[Operation("keys.issue", "admin", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record IssueKey(Guid Id, string Tenant) : IOperation<IssuedKey>, IScopedOperation { ... }
+public sealed record IssuedKey(Guid Id, [property: Secret] string Key);
+```
+
+The catalog holds the same where it's made, so one built from an assembly the build didn't judge refuses it too.

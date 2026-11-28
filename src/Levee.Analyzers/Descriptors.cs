@@ -161,7 +161,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WriteIdempotency = Rule(
         "LEVEE105", "Operations with effects declare their idempotency",
-        "{0} declares effects {1} but not its idempotency. Fix: set Idempotency = Idempotent if a repeat changes nothing (set a status, upsert by key); Conflicts if a repeat is refused (a create with a client-supplied id: the conventional create); None only if a repeat duplicates, which also bars it from jobs");
+        "{0} declares effects {1} but not its idempotency, and a request is retried and a job runs at least once. Fix: an edit held to the version its caller saw (IVersionedOperation) is Idempotent, since a repeat is stale; a create whose caller picks the id is Conflicts, since a repeat is refused (the conventional create); any other write whose repeat is harmless (set a status, upsert by key) is Idempotent. None is only for a write that must never run twice and is never a job: IJobs refuses it");
 
     public static readonly DiagnosticDescriptor ScopeUndeclared = Rule(
         "LEVEE106", "Every operation declares its scope",
@@ -201,6 +201,10 @@ internal static class Descriptors
         "LEVEE114", "A versioned operation writes",
         "{0} is held to the version its caller saw (IVersionedOperation) but declares no write, so there's no change the version could be held to. Fix: an IVersionedOperation names the version of the one aggregate it changes: declare Effects = Effects.Write, and have its handler load the root, change it through its own method, and save");
 
+    public static readonly DiagnosticDescriptor ReadSecret = Rule(
+        "LEVEE116", "A read answers no secret",
+        "{0} only reads, but its {1}'s {2} is a [Secret], which is shown once: a read answers it every time it's sent, and a keyed write answering the same type is never replayed (idempotency.replayed). Fix: personal data (a name, a phone number, a complaint) is [property: Personal], kept out of the audit and outcomes but answered; a secret (an issued API key, a one-time token) is answered only by the write that makes it, in a result no read answers");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -208,6 +212,6 @@ internal static class Descriptors
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
         "LEVEE021", "LEVEE022",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
-        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115",
+        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116",
     ];
 }
