@@ -1,0 +1,5 @@
+import type { APIRoute } from 'astro';
+import { getCollection } from 'astro:content';
+import { full } from '../lib/llms.mjs';
+
+export const GET: APIRoute = async () => new Response(full(await getCollection('docs')));

@@ -27,6 +27,19 @@ modelBuilder.Entity<Order>(e =>
 });
 ```
 
+Another aggregate is referred to by its id, never navigated to: a key with no navigation, restricted, so deleting the one
+referred to never writes this one. The key is still a relationship EF knows, so a save that adds both inserts the one
+referred to first:
+
+```csharp
+modelBuilder.Entity<Invitation>().HasOne<Shop>().WithMany().HasForeignKey(i => i.ShopId).OnDelete(DeleteBehavior.Restrict);
+```
+
+A root's version is `xmin`, a system column `*` doesn't return, so a raw read of a root selects it too:
+`FromSql($"select o.*, o.xmin from work_orders o where ... for update skip locked")`. Without it EF answers
+`The required column 'xmin' was not present in the results of a 'FromSql' operation`, or, for a root with a JSON
+column (EF reads it from a query over the raw one), Postgres answers `column ... xmin does not exist`.
+
 An installation from before alpha.3 is brought up to date by `migrationBuilder.UpgradeLeveeSchema()`
 (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. Not `dotnet levee db schema`, which prints a fresh installation.
 `LeveeSchema.Create(schema)` and `Grants(role, schema)` put Levee's objects in a schema other than `public` (Oxbow's tables
@@ -76,6 +89,11 @@ search path. Each is judged by what it is in the database, and every view among 
   since a view reads with its owner's rights;
 - a materialized view or a foreign table is refused: row-level security can't hold either.
 
+Oxbow's tables are left to it by name once the app registers `AddLeveeOxbow()`. Installed without it (`db schema --jobs`
+run, Oxbow never registered), they're refused as unprotected like any table, but the fix is to register Oxbow, or drop
+its tables if the app runs no jobs, never to isolate or share its queue; the message says so, telling them apart by the
+names `db schema --jobs` installs, not by prefix.
+
 What fails is found before the first operation, which fails with the fix. The check runs once per process for each
 server (its address, port and start time), database, role and search path; a policy dropped, or a grant added, after the
 app has checked isn't seen until it restarts.
@@ -89,8 +107,11 @@ app has checked isn't seen until it restarts.
 3. With an idempotency key, for a write: the key claimed, or what its first request committed answered without running
    the handler again. An equal request still in flight is waited for, so equal requests at once make one write.
 4. The handler, with `IFlush` to make pending writes visible to a later query in the same transaction. An aggregate is
-   its root's row, parts included, and EF checks its version (`xmin`) as it writes it; a versioned operation is held to
-   the one aggregate whose version its saves moved. A flush that fails fails
+   its root's row, parts included, and EF checks its version (`xmin`) as it writes it. A versioned operation
+   (`IVersionedOperation<TId>`) is held to the root it names: that root loaded, tracked or not, at any version but its caller's is refused
+   as `store.stale` by the load itself, before the handler acts on it, and its writes are held to the version in their
+   `where`; it changes that aggregate alone. Its `TId` is the type the root is keyed by, which keys no other root (start
+   refuses one that keys none, or several: give the root a typed id in Kernel). A flush that fails fails
    the operation: every later flush, and the commit, throws the same failure, however the handler caught it. A save of
    the context's own (`SaveChanges`, which LEVEE004 refuses), a callback's inside the unit of work's own save included, is
    refused inside an operation and fails it the same way.
@@ -149,6 +170,6 @@ way: a transient failure answers `Unavailable`, which a client may repeat and a 
 
 The build refuses the other ways to a connection of the app's own outside a Tool: `new NpgsqlConnection`, a data
 source's connections, a context factory or a design-time factory's `CreateDbContext`, `new` on a context, the context's
-own connection (`GetDbConnection`; `IAmbientTransaction` has the operation's) or its internal services (`GetService<T>`),
+own connection (`GetDbConnection`: its SQL is `Database.SqlQuery` and `ExecuteSql`) or its internal services (`GetService<T>`),
 SQL that sets the scope settings or writes the audit by hand, and transaction control (LEVEE004, LEVEE005, LEVEE018).
 See the [trust model](decisions.md#trust-model) for where these guarantees stop.

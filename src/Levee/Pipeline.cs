@@ -170,10 +170,11 @@ public interface IJobPrincipals
 }
 
 /// <summary>
-/// The current unit of work's connection and transaction, for adapters that write through something other than its
-/// DbContext (a job queue) and must commit or roll back with it. Null outside an operation.
+/// The current unit of work's connection and transaction, for Levee's own adapters that write through something other
+/// than its DbContext (Oxbow's job queue) and must commit or roll back with it. Null outside an operation. Internal: an
+/// app's SQL through it would skip the aggregate rules and versioning the context holds.
 /// </summary>
-public interface IAmbientTransaction
+internal interface IAmbientTransaction
 {
     (System.Data.Common.DbConnection Connection, System.Data.Common.DbTransaction Transaction)? Current { get; }
 }
@@ -212,8 +213,8 @@ internal interface IUnitOfWork : IAsyncDisposable
 {
     WorkScope Scope { get; }
 
-    /// <summary>Holds the one aggregate root the operation changes to <paramref name="version"/>: the version its caller saw.</summary>
-    void Expect(uint version);
+    /// <summary>Holds the root <paramref name="operation"/> names to the version its caller saw, as it's loaded and as it's written.</summary>
+    void Expect(IVersionedOperation operation);
 
     /// <summary>Records the entry in this transaction: it commits or rolls back with the operation.</summary>
     Task AuditAsync(AuditEntry entry, CancellationToken ct);

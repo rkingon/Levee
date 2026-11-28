@@ -106,7 +106,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor SideConnection = Rule(
         "LEVEE018", "Data is reached only through the operation's unit of work",
-        "{0} opens a connection of its own, outside the operation's transaction: it isn't read-only when declared, isn't rolled back, isn't audited, and can set its own scope. Fix: use the DbContext the unit of work holds (or IAmbientTransaction's connection); a write that must outlive the operation is an internal operation sent as the system by code of Composition's or the Host's own, which makes the principal there and never hands it on (LEVEE021); to hear what changed (LISTEN), raise and watch IChangeSignals; work as the database's owner is a Tool's");
+        "{0} opens a connection of its own, outside the operation's transaction: it isn't read-only when declared, isn't rolled back, isn't audited, and can set its own scope. Fix: use the DbContext the unit of work holds, and its SqlQuery or ExecuteSql for SQL; a write that must outlive the operation is an internal operation sent as the system by code of Composition's or the Host's own, which makes the principal there and never hands it on (LEVEE021); to hear what changed (LISTEN), raise and watch IChangeSignals; work as the database's owner is a Tool's");
+
+    public static readonly DiagnosticDescriptor OperationConnection = Rule(
+        "LEVEE018", "Data is reached only through the operation's unit of work",
+        "{0} takes the operation's connection past the context the unit of work holds: SQL on it skips the aggregate rules and the versions the context holds its writes to. Fix: use the DbContext the unit of work holds, and its SqlQuery or ExecuteSql for SQL; a job is enqueued through IJobs or IOxbowClient, which join the operation's transaction themselves");
 
     public static readonly DiagnosticDescriptor SeparateContextReach = Rule(
         "LEVEE018", "Data is reached only through the operation's unit of work",
@@ -161,7 +165,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WriteIdempotency = Rule(
         "LEVEE105", "Operations with effects declare their idempotency",
-        "{0} declares effects {1} but not its idempotency. Fix: set Idempotency = Idempotent if a repeat changes nothing (set a status, upsert by key); Conflicts if a repeat is refused (a create with a client-supplied id: the conventional create); None only if a repeat duplicates, which also bars it from jobs");
+        "{0} declares effects {1} but not its idempotency, and a request is retried and a job runs at least once. Fix: an edit held to the version its caller saw (IVersionedOperation) is Idempotent, since a repeat is stale; a create whose caller picks the id is Conflicts, since a repeat is refused (the conventional create); any other write whose repeat is harmless (set a status, upsert by key) is Idempotent. None is only for a write that must never run twice and is never a job: IJobs refuses it");
 
     public static readonly DiagnosticDescriptor ScopeUndeclared = Rule(
         "LEVEE106", "Every operation declares its scope",
@@ -201,6 +205,14 @@ internal static class Descriptors
         "LEVEE114", "A versioned operation writes",
         "{0} is held to the version its caller saw (IVersionedOperation) but declares no write, so there's no change the version could be held to. Fix: an IVersionedOperation names the version of the one aggregate it changes: declare Effects = Effects.Write, and have its handler load the root, change it through its own method, and save");
 
+    public static readonly DiagnosticDescriptor VersionedNamesRoot = Rule(
+        "LEVEE114", "A versioned operation writes",
+        "{0} is held to the version its caller saw (IVersionedOperation) but doesn't name the root it edits, so a stale edit can't be refused before its handler acts on it. Fix: implement IVersionedOperation<TId> over the root's id, as it implements ExpectedVersion: TId IVersionedOperation<TId>.RootId => Id; where TId is the type the root is keyed by (a typed id in Kernel when two roots share a key type)");
+
+    public static readonly DiagnosticDescriptor ReadSecret = Rule(
+        "LEVEE116", "A read answers no secret",
+        "{0} only reads, but its {1}'s {2} is a [Secret], which is shown once: a read answers it every time it's sent, and a keyed write answering the same type is never replayed (idempotency.replayed). Fix: personal data (a name, a phone number, a complaint) is [property: Personal], kept out of the audit and outcomes but answered; a secret (an issued API key, a one-time token) is answered only by the write that makes it, in a result no read answers");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -208,6 +220,6 @@ internal static class Descriptors
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
         "LEVEE021", "LEVEE022",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
-        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115",
+        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116",
     ];
 }

@@ -89,8 +89,6 @@ Levee.IAdapters<TPort>.Names.get -> System.Collections.Generic.IReadOnlyCollecti
 Levee.IAdmission
 Levee.IAdmission.AdmitAsync(Levee.IOperation! operation, Levee.OperationContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Error?>!
 Levee.IAggregateRoot
-Levee.IAmbientTransaction
-Levee.IAmbientTransaction.Current.get -> (System.Data.Common.DbConnection! Connection, System.Data.Common.DbTransaction! Transaction)?
 Levee.IChangeSignals
 Levee.IChangeSignals.RaiseAsync(string! kind, string? key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
 Levee.IChangeSignals.RaiseAsync(string! kind, string? key, string! scope, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
@@ -120,6 +118,8 @@ Levee.ISubscriptionHandler<TSubscription, TItem>
 Levee.ISubscriptionHandler<TSubscription, TItem>.SubscribeAsync(TSubscription subscription, Levee.SubscriptionContext! context, System.Threading.CancellationToken ct) -> System.Collections.Generic.IAsyncEnumerable<TItem>!
 Levee.IVersionedOperation
 Levee.IVersionedOperation.ExpectedVersion.get -> uint
+Levee.IVersionedOperation<TId>
+Levee.IVersionedOperation<TId>.RootId.get -> TId
 Levee.Idempotency
 Levee.Idempotency.Conflicts = 2 -> Levee.Idempotency
 Levee.Idempotency.Idempotent = 1 -> Levee.Idempotency

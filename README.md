@@ -3,8 +3,10 @@
 A .NET framework for platforms whose rules hold by construction: wrong code fails the build, or fails at the database.
 The platform is a catalog of declared operations, and every call, from every client and every job, goes through one
 pipeline: authorize, scope, open the unit of work, run the handler, audit, commit. See [docs/principles.md](docs/principles.md) for why.
+The docs are at <https://rkingon.github.io/Levee/>; an agent reads all of them in one fetch, as markdown, from
+[llms-full.txt](https://rkingon.github.io/Levee/llms-full.txt).
 
-> **0.0.1-alpha.3.** Out for feedback from the apps migrating onto it. Everything may change.
+> **0.0.1-alpha.3.1.** Out for feedback from the apps migrating onto it. Everything may change.
 
 ## Packages
 
@@ -91,7 +93,8 @@ Kernel, Contracts, Domain and Application reference nothing else but the BCL, `M
 `Levee` (LEVEE008). Configuration isn't theirs: the Composition project binds settings into plain records, and Application
 takes the record. What Application's handlers share (a store holding several repositories, a calculation over ports) is
 an internal class of its own that they take in their constructors: the generated registration finds and registers it,
-scoped, so nothing registers Application's classes by hand. A package that is pure (no I/O, no framework) can be allowed by name or prefix:
+scoped, so nothing registers Application's classes by hand. A record or a public class they take is settings, left to
+Composition to bind and register. A package that is pure (no I/O, no framework) can be allowed by name or prefix:
 
 ```xml
 <LeveeAllowedReferences>NodaTime;Vogen*</LeveeAllowedReferences>
@@ -148,7 +151,8 @@ internal sealed class CreateNoteHandler(INotes notes) : IOperationHandler<Create
 // Host
 services.AddLeveeOperations(configuration);     // generated: the catalog, the dispatcher, every handler and adapter, ports bound
 services.AddLeveePostgres<AppDbContext>();      // the unit of work
-services.AddLeveeOxbow().AddLeveeJobs();       // Oxbow in the operation's transaction; IJobs on top
+services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 }) // Oxbow in the operation's transaction;
+    .AddLeveeJobs();                                // IJobs on top. A process that works no queue runs none of its jobs
 services.AddSingleton<IAccessPolicy, MyAccess>(); // required: the app's authorization
 app.MapLeveeOperations(http => MyAuth.PrincipalAsync(http)); // a lookup if need be; both endpoints need a caller
 ```
@@ -196,17 +200,19 @@ app.MapLeveeOperations(http => MyAuth.PrincipalAsync(http)); // a lookup if need
 - Every aggregate root has a version, Postgres's `xmin`, mapped by `configurationBuilder.AddLeveeConventions()` in the
   context's `ConfigureConventions`: two operations changing one aggregate at once can't both commit (409 `store.stale`),
   and every part of an aggregate is a complex type on its root (`ComplexCollection(...).ToJson()`), so a change anywhere
-  in it is a change of the root. An edit held to what its caller saw is an `IVersionedOperation`, which changes
-  one aggregate: its
-  `ExpectedVersion` (a view's `Version`, read from `uint Version { get; private set; }` on the root) is compared as the
-  root is written. `IFlush` writes it inside the operation, so the view carries the version just written.
+  in it is a change of the root. An edit held to what its caller saw is an `IVersionedOperation<TId>`, which names
+  the one root it changes (`RootId`, of the type that root alone is keyed by) and the version its caller saw
+  (`ExpectedVersion`, a view's `Version`, read from `uint Version { get; private set; }` on the root): the root loaded
+  at any other version is refused (409 `store.stale`) before the handler acts on it, and compared again as it's written.
+  `IFlush` writes it inside the operation, so the view carries the version just written.
 - A write is retryable with an idempotency key (`SendAsync(operation, principal, key, ct)`, the `Idempotency-Key`
   header): sent again, it answers the first result instead of writing twice, and equal requests at once make one write.
   A result carrying a `[Secret]` isn't kept, so its repeat is `idempotency.replayed`.
 - Only the dispatcher commits, but an adapter may flush: `IFlush` sends pending writes inside the open transaction, so a
   later query or set-based statement sees them, and refuses outside an operation. `SaveChanges` stays banned (LEVEE004).
 - Jobs run for whoever enqueued them: register an `IJobPrincipals` to turn that subject back into the app's own principal.
-  A process that works no queue only enqueues, and may enqueue kinds other processes work.
+  A process runs jobs only from the queues it works (`o.Queues["default"]`): one that works none only enqueues, and may
+  enqueue kinds other processes work, so its jobs run only where a process works their queue.
 - A test over an app with a Composition project adds its own operations on top: `AddLeveeOperations(...)` then the
   generated `AddLeveeTestOperations()`. Only generated code builds the catalog (LEVEE020).
 - An app's own attributes marked `[OperationMetadata]` are captured into the catalog (`descriptor.Get<T>()`) and shown by
@@ -326,8 +332,9 @@ build output alone is enough to write it right. [docs/rules.md](docs/rules.md) i
 | LEVEE111 | An access policy or admission refuses only with the codes its `[Refuses]` declares; the catalog lists them once. |
 | LEVEE112 | Every process input has one `IProcess<TInput>` across the composed app (checked where the catalog is built). |
 | LEVEE113 | An access policy reads the key of the scope it authorizes (`AccessRequest.Scope.Key`), not only whether it's the platform's: it decides who may act in which tenant. |
-| LEVEE114 | An `IVersionedOperation` declares a write: what it changes is held to the version its caller saw. |
+| LEVEE114 | An `IVersionedOperation` declares a write and names the root it edits (`IVersionedOperation<TId>`): that root is held to the version its caller saw. |
 | LEVEE115 | A process's input and a step's result, which a job keeps and reads back, are in the contract language. |
+| LEVEE116 | A read's result (a subscription's item) holds no `[Secret]`, which is shown once, by the write that makes it: personal data is `[Personal]`. |
 
 ## Decisions
 

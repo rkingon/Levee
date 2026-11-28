@@ -32,6 +32,11 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddSingleton<IValidateOptions<OneContext>>(provider =>
             new OneContextValidation(services, typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>()));
         services.AddOptions<OneContext>().ValidateOnStart();
+        // Apart from OneContext, which the first operation also validates: a test's host may share one catalog across contexts,
+        // and each versioned operation is checked again as it runs.
+        services.AddSingleton<IValidateOptions<VersionedOperations>>(provider =>
+            new VersionedOperationsValidation(typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>()));
+        services.AddOptions<VersionedOperations>().ValidateOnStart();
         return services;
     }
 }
@@ -107,6 +112,30 @@ public static class LeveeOwner
 }
 
 internal sealed class OneContext;
+
+internal sealed class VersionedOperations;
+
+/// <summary>Every versioned operation in the catalog names one root of the app's context.</summary>
+internal sealed class VersionedOperationsValidation(Type context, IServiceScopeFactory scopes) : IValidateOptions<VersionedOperations>
+{
+    public ValidateOptionsResult Validate(string? name, VersionedOperations options)
+    {
+        using var scope = scopes.CreateScope();
+        if (scope.ServiceProvider.GetService<OperationCatalog>() is not { } catalog)
+        {
+            return ValidateOptionsResult.Success;
+        }
+        var db = (DbContext)scope.ServiceProvider.GetRequiredService(context);
+        // A context unfit to run at all is refused for that, once.
+        if (OneContextValidation.Unfit(db) is not null)
+        {
+            return ValidateOptionsResult.Success;
+        }
+        var problems = catalog.All.Where(o => typeof(IVersionedOperation).IsAssignableFrom(o.InputType))
+            .Select(o => VersionedRoots.Of(db, o.InputType).Problem).OfType<string>().ToList();
+        return problems.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(problems);
+    }
+}
 
 internal sealed class OneContextValidation(IServiceCollection services, Type context, IServiceScopeFactory scopes) : IValidateOptions<OneContext>
 {
@@ -328,6 +357,19 @@ internal sealed class AmbientTransaction : IAmbientTransaction
     public (System.Data.Common.DbConnection Connection, System.Data.Common.DbTransaction Transaction)? Current { get; set; }
 }
 
+/// <summary>
+/// What `dotnet levee db schema --jobs` installs, Oxbow's defaults, by name: only to name the fix when the app doesn't register
+/// Oxbow, never to leave them alone. A test holds it to Oxbow's own DDL.
+/// </summary>
+internal static class UnregisteredOxbow
+{
+    public static readonly string[] Tables =
+    [
+        "public.oxbow_job", "public.oxbow_leader", "public.oxbow_queue", "public.oxbow_migration", "public.oxbow_periodic_job",
+        "public.oxbow_batch", "public.oxbow_rate_limit", "public.oxbow_job_step",
+    ];
+}
+
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
     IEnumerable<OwnedRelations> owned) : IUnitOfWorkFactory
     where TContext : DbContext
@@ -379,7 +421,9 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 + "granted only LeveeSchema.Grants(role); the owner (or a superuser) runs migrations and grants, never the app.");
         }
         var theirs = owned.SelectMany(o => o.Names).ToArray();
-        var open = await db.Database.SqlQuery<string>($"""
+        // Registered, Oxbow's tables are left to it however it names them; one that's open then is no unregistered Oxbow's.
+        var unregistered = theirs.Length == 0 ? UnregisteredOxbow.Tables : [];
+        var open = await db.Database.SqlQuery<Unprotected>($"""
             with recursive mapped as (
               select n, to_regclass(n)::oid as oid from unnest({names}) n
               union
@@ -403,15 +447,17 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
               join pg_catalog.pg_depend d on d.classid = 'pg_catalog.pg_rewrite'::regclass and d.objid = w.oid
                 and d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjid <> reached.oid
             )
-            select n || ': doesn''t exist yet' as "Value" from mapped where oid is null
+            select n || ': doesn''t exist yet' as "Value", false as "Oxbow" from mapped where oid is null
             union all
             select c.oid::regclass::text || case c.relkind
                 when 'v' then ': a view that reads with its owner''s rights, and its owner is a superuser or bypasses row-level security'
                 when 'm' then ': a materialized view, which row-level security can''t hold'
                 when 'f' then ': a foreign table, which row-level security can''t hold'
-                else ': no forced row-level security with a policy' end
+                else ': no forced row-level security with a policy' end,
+              s.nspname || '.' || c.relname = any ({unregistered})
             from reached
             join pg_catalog.pg_class c on c.oid = reached.oid
+            join pg_catalog.pg_namespace s on s.oid = c.relnamespace
             left join pg_catalog.pg_roles r on r.oid = c.relowner
             where (c.relkind in ('r', 'p')
                 and not (c.relrowsecurity and c.relforcerowsecurity and exists (select 1 from pg_catalog.pg_policy p where p.polrelid = c.oid)))
@@ -421,16 +467,32 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 and (r.rolsuper or r.rolbypassrls))
               or c.relkind in ('m', 'f')
             """).ToListAsync(ct);
-        if (open.Count > 0)
+        static string List(IEnumerable<Unprotected> relations) =>
+            string.Join("; ", relations.Select(t => t.Value.Replace("\"", "", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
+        var apps = open.Where(t => !t.Oxbow).ToArray();
+        var oxbows = open.Where(t => t.Oxbow).ToArray();
+        var refusals = new List<string>();
+        if (apps.Length > 0)
         {
-            throw new InvalidOperationException(
-                $"Row-level security doesn't hold what the app's role can read and write, so every tenant's operations would see all of it: "
-                + $"{string.Join("; ", open.Select(t => t.Replace("\"", "", StringComparison.Ordinal)).Order(StringComparer.Ordinal))}. Fix: in the migration "
+            refusals.Add($"Row-level security doesn't hold what the app's role can read and write, so every tenant's operations would see all of it: "
+                + $"{List(apps)}. Fix: in the migration "
                 + "that creates a table, EnableScopeIsolation(table, column) for one scope's rows, or ShareAcrossScopes(table) for rows every "
                 + "scope reads and only platform operations write; create a view with (security_invoker = true); read a materialized view's "
                 + "data through a table instead.");
         }
+        if (oxbows.Length > 0)
+        {
+            refusals.Add($"Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches "
+                + $"a queue no one holds: {List(oxbows)}. Fix: register it in the Host, services.AddLeveeOxbow() (Levee.Oxbow), or drop "
+                + "Oxbow's tables if the app runs no jobs; never isolate or share them.");
+        }
+        if (refusals.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(" ", refusals));
+        }
     }
+
+    private sealed record Unprotected(string Value, bool Oxbow);
 
     private void Verify()
     {
@@ -523,7 +585,7 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     public WorkScope Scope => scope;
 
-    public void Expect(uint version) => Aggregates.Expect(db, version);
+    public void Expect(IVersionedOperation operation) => Aggregates.Expect(db, operation);
 
     private string Schema => db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
 
