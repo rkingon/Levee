@@ -28,6 +28,6 @@ public sealed class ProviderOptions
         {
             throw new InvalidOperationException($"{provider}'s retries are none or more, the first after a wait of up to a day: {Retries} after {RetryDelay}.");
         }
-        return new() { TotalTimeout = TotalTimeout, AttemptTimeout = AttemptTimeout, Retries = Retries, RetryDelay = RetryDelay };
+        return this;
     }
 }
