@@ -117,6 +117,43 @@ anything else is cancelled, never loaded. The generated
 registration finds a process in Application; its input is stored, so renaming the input type strands runs still queued,
 and it carries no `[Secret]` unless jobs seal their inputs.
 
+## Scheduled work
+
+A nightly sweep is an Oxbow periodic job, never a `BackgroundService` loop: a loop runs on every node, and Oxbow's
+elected leader enqueues each run once, whichever node it's on, with its run times persisted so a failover neither skips
+nor repeats one. Its worker, in Composition, sends an operation as the system; that operation starts a process per
+tenant, so each tenant's run retries and resumes on its own.
+
+```csharp
+// Composition: registered once, enqueued by the leader
+services.AddLeveeOxbow(o => o.AddPeriodicJob("nightly-invoicing", PeriodicSchedule.Cron("0 2 * * *"), () => new NightlyInvoicing()))
+    .AddLeveeJobs()
+    .AddWorker<NightlyInvoicing, NightlyInvoicingWorker>();
+
+[JobKind("nightly_invoicing")]
+internal sealed record NightlyInvoicing : IJobArgs;
+
+internal sealed class NightlyInvoicingWorker(Dispatcher dispatcher) : IWorker<NightlyInvoicing>
+{
+    private static readonly SystemPrincipal Nightly = new("nightly-invoicing");
+
+    public async Task WorkAsync(Job<NightlyInvoicing> job, CancellationToken ct)
+    {
+        var started = await dispatcher.SendAsync(new StartNightlyInvoicing(), Nightly, ct);
+        if (!started.IsSuccess) throw new InvalidOperationException(started.Error.Message);   // Oxbow retries it
+    }
+}
+
+// Application: an internal, platform operation that starts a process per shop
+foreach (var shop in await shops.ListAsync(ct))
+{
+    await jobs.StartAsync(new InvoiceShop(shop.Id), new JobOptions(Unique: true), ct);
+}
+```
+
+Name the periodic job (`"nightly-invoicing"`) so its history survives a change of schedule. The operation is
+`Internal = true`, so no client can send it, and `Platform = true`, to see every tenant.
+
 ## Which process works which queue
 
 Every process registers every worker through the shared composition; each chooses only which queues it works. A

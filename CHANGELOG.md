@@ -29,6 +29,23 @@ Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md)
   `IOxbowTransactionAccessor.Current`, the same connection Levee hands Oxbow for its inserts, is refused outside a Tool.
 
 ### Levee.Cli
+- `dotnet levee catalog` reads a Composition project, by its directory or its assembly: a directory holding one project
+  builds and reads that project (a Host's directory too, which answered "No operations"), and a library's output finds
+  the packages it references (Levee among them) where its `deps.json` says restore put them, and its frameworks (ASP.NET
+  Core) beside the tool's runtime. An assembly whose references can't be found is a message saying which, never a stack
+  trace.
+- `dotnet levee check` analyzes a project only once the projects it references are analyzed. An analyzed build remakes
+  its outputs, the apphost deleted and written again, and a test project referencing the Host copies them: analyzed side
+  by side, the copy could find nothing there (MSB3030), and the check came back incomplete for a clean app.
+- `dotnet levee new`'s `AGENTS.md` names alpha.3's shapes: a versioned edit, an idempotency key and `Levee.Client`, a
+  process and its steps, work after a commit as a job, scheduled work as an Oxbow periodic job, a record that outlives a
+  rollback as an internal operation Composition sends, `[Personal]` and `[Secret]`, a value object, pipeline tests on
+  `Levee.Testing`.
+
+### Documentation
+- Scheduled work is an Oxbow periodic job, not a hosted service's loop (LEVEE021, and [jobs.md](docs/jobs.md#scheduled-work)'s
+  new section): Oxbow's leader enqueues each run once, whichever node it's on; its worker sends an operation as a
+  `SystemPrincipal`, and that operation starts a process per tenant.
 
 ## 0.0.1-alpha.3 (2026-11-28)
 
