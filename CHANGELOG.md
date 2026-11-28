@@ -5,6 +5,11 @@
 Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md).
 
 ### Levee
+- **Breaking:** `IAmbientTransaction` is internal, Levee's own (Oxbow's job queue enlists through it). An app's SQL on
+  the operation's connection kept row-level security and the audit but skipped what the context holds: the aggregate
+  rules, versioning, `IVersionedOperation`. SQL goes through the context the unit of work holds,
+  `db.Database.SqlQuery(...)` and `ExecuteSql(...)`, in the operation's transaction; a set-based write there (raw SQL,
+  `ExecuteUpdate`) isn't held to a caller's expected version, so a change that must be is the aggregate's own method.
 
 ### Levee.EntityFrameworkCore
 
@@ -19,6 +24,9 @@ Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md)
 - The generated registration claims only Application's own internal classes: a record or a public class a handler or
   process takes is settings, which Composition binds, so registering it after `AddLeveeOperations` is no longer shadowed
   by a scoped construction of it.
+- **Breaking:** LEVEE018's fix no longer offers `IAmbientTransaction`'s connection, and a record that takes a connection is one of
+  its own, as a class's is: with the operation's connection Levee's alone, the app has none to hand it. Reading Oxbow's
+  `IOxbowTransactionAccessor.Current`, the same connection Levee hands Oxbow for its inserts, is refused outside a Tool.
 
 ### Levee.Cli
 

@@ -173,7 +173,7 @@ public sealed class SixthAuditTests
     [InlineData("Adapter", "public static class Helper { public static int Run(Func<System.Data.Common.DbConnection, int> work) => work(null!); public static int Go() => Run(c => 0); }", false)]
     [InlineData("Host", "public static class Side { public static object? Go(IServiceProvider sp) => sp.GetService(typeof(Npgsql.NpgsqlConnection)); }", true)]
     [InlineData("Host", "public static class Side { public static object? Go(IServiceProvider sp) => sp.GetService(typeof(Npgsql.NpgsqlDataSource)); }", false)]
-    [InlineData("Adapter", "public sealed record Tx(System.Data.Common.DbConnection Connection);", false)]
+    [InlineData("Adapter", "public sealed record Tx(System.Data.Common.DbConnection Connection);", true)]
     [InlineData("Adapter", "public sealed class Ledger { private System.Data.Common.DbConnection? Connection => null; }", false)]
     [InlineData("Tool", "public sealed class Side(Npgsql.NpgsqlConnection connection) { }", false)]
     [InlineData("Adapter", "public sealed class Wrapped { internal Wrapped(System.Data.Common.DbConnection c) { } }", false)]
