@@ -74,6 +74,10 @@ public sealed class OperationGenerator : IIncrementalGenerator
         {
             source.AppendLine($"[assembly: global::Levee.LeveeRefuses({Literal(code)})]");
         }
+        foreach (var op in operations)
+        {
+            source.AppendLine($"[assembly: global::Levee.LeveeContract(typeof({op.Type.ToDisplayString(Global)}), {Literal(ContractShape.Of(op.Type, op.Result))})]");
+        }
         if (registers)
         {
             source.AppendLine($"[assembly: global::Levee.LeveeRegistration(typeof(global::Levee.Generated.{registration}))]");
@@ -682,7 +686,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
     ];
 
     /// <summary>A type's metadata name, as <see cref="ContractLanguage"/> names it: System.Int32, System.Collections.Generic.List`1.</summary>
-    private static string MetadataName(INamedTypeSymbol type) => $"{type.ContainingNamespace.ToDisplayString()}.{type.MetadataName}";
+    internal static string MetadataName(INamedTypeSymbol type) => $"{type.ContainingNamespace.ToDisplayString()}.{type.MetadataName}";
 
     private const string Language = "Fix: a contract is values (strings, numbers, bool, Guid, dates and times, enums, value objects), lists and "
         + "dictionaries of them, and plain positional records, record X(A a, B b), whose members are their parameters; a choice of shapes is "

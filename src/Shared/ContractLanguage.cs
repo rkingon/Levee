@@ -6,13 +6,21 @@ namespace Levee;
 /// </summary>
 internal static class ContractLanguage
 {
-    /// <summary>Values the wire writes as one JSON scalar and reads back as written.</summary>
-    public static readonly HashSet<string> Scalars = new(StringComparer.Ordinal)
+    /// <summary>
+    /// Values the wire writes as one JSON scalar and reads back as written, each with the name the published catalog
+    /// (<c>catalog.json</c>) gives it: a name with no dot, so it never reads as a type of the app's.
+    /// </summary>
+    public static readonly Dictionary<string, string> ScalarNames = new(StringComparer.Ordinal)
     {
-        "System.String", "System.Char", "System.Boolean", "System.Byte", "System.SByte", "System.Int16", "System.UInt16", "System.Int32",
-        "System.UInt32", "System.Int64", "System.UInt64", "System.Single", "System.Double", "System.Decimal", "System.Guid", "System.DateOnly",
-        "System.TimeOnly", "System.TimeSpan", "System.DateTime", "System.DateTimeOffset", "System.Uri", "System.Version", "Levee.Unit",
+        ["System.String"] = "string", ["System.Char"] = "char", ["System.Boolean"] = "bool", ["System.Byte"] = "byte", ["System.SByte"] = "sbyte",
+        ["System.Int16"] = "short", ["System.UInt16"] = "ushort", ["System.Int32"] = "int", ["System.UInt32"] = "uint", ["System.Int64"] = "long",
+        ["System.UInt64"] = "ulong", ["System.Single"] = "float", ["System.Double"] = "double", ["System.Decimal"] = "decimal", ["System.Guid"] = "Guid",
+        ["System.DateOnly"] = "DateOnly", ["System.TimeOnly"] = "TimeOnly", ["System.TimeSpan"] = "TimeSpan", ["System.DateTime"] = "DateTime",
+        ["System.DateTimeOffset"] = "DateTimeOffset", ["System.Uri"] = "Uri", ["System.Version"] = "Version", ["Levee.Unit"] = "Unit",
     };
+
+    /// <summary>Values the wire writes as one JSON scalar and reads back as written, by metadata name.</summary>
+    public static readonly HashSet<string> Scalars = new(ScalarNames.Keys, StringComparer.Ordinal);
 
     /// <summary>Collections the wire builds back as it writes them: one dimension, and a dictionary by a <see cref="Key"/>.</summary>
     public static readonly HashSet<string> Collections = new(StringComparer.Ordinal)
