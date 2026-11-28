@@ -29,7 +29,7 @@ internal static partial class Check
         public string Project => System.IO.Path.GetFileNameWithoutExtension(Path);
     }
 
-    public const string CatalogRule = "catalog";
+    private const string CatalogRule = "catalog";
 
     public static List<string> ProjectsOf(string solution)
     {
@@ -112,7 +112,7 @@ internal static partial class Check
                 .. distinct.Select(f => new Entry(f.Rule, f.Project, f.File, f.Line, f.Message, f.Suppressed, Incomplete: false)),
                 .. broken.Select(p => new Entry(null, p, null, null, "Doesn't compile, analyzers aside, so its findings and those of the projects that reference it aren't all here.", null, Incomplete: true)),
                 .. incomplete.Select(p => new Entry(null, p.Key, null, null, Unanalyzed(p.Value), null, Incomplete: true)),
-                .. published.Where(p => p.Changes is null).Select(p => new Entry(CatalogRule, p.Project, p.Catalog, null, Uncompared, null, Incomplete: true)),
+                .. published.Where(p => p.Changes is null).Select(p => new Entry(null, p.Project, p.Catalog, null, Uncompared, null, Incomplete: true)),
                 .. unrecorded.SelectMany(p => p.Changes!.Select(c => new Entry(CatalogRule, p.Project, p.Catalog, null, Diff.Line(c), null, Incomplete: false, c.Breaking))),
             ];
             await output.WriteLineAsync(JsonSerializer.Serialize(entries, LeveeJson.Options));

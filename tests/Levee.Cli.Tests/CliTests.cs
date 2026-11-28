@@ -553,6 +553,26 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task Check_compares_a_published_catalog_only_with_a_build_that_compiled()
+    {
+        var project = StandIn();
+        await Run(_dir, "catalog", project, "--no-build", "--write");
+        Directory.CreateDirectory(Path.Combine(_dir, "Broken"));
+        File.WriteAllText(Path.Combine(_dir, "Broken", "Broken.csproj"), """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+        File.WriteAllText(Path.Combine(_dir, "Broken", "Broken.cs"), "public static class Broken { public static int Read() => }");
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"), """<Solution><Project Path="Host/Host.csproj" /><Project Path="Broken/Broken.csproj" /></Solution>""");
+
+        var (code, output, _) = await Run(_dir, "check", _dir);
+        var (_, json, _) = await Run(_dir, "check", _dir, "--json");
+
+        Assert.Equal(1, code);
+        Assert.Contains("Host/catalog.json: not compared with the build, which didn't compile", output, StringComparison.Ordinal);
+        using var entries = System.Text.Json.JsonDocument.Parse(json);
+        var uncompared = Assert.Single(entries.RootElement.EnumerateArray(), e => e.GetProperty("file").GetString()?.EndsWith("catalog.json", StringComparison.Ordinal) == true);
+        Assert.Equal((System.Text.Json.JsonValueKind.Null, true), (uncompared.GetProperty("rule").ValueKind, uncompared.GetProperty("incomplete").GetBoolean()));
+    }
+
+    [Fact]
     public async Task Db_prints_what_the_owner_runs()
     {
         var schema = (await Run(_dir, "db", "schema")).Output;
