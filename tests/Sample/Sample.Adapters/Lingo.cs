@@ -13,8 +13,8 @@ namespace Sample.Adapters;
 [Provider("lingo", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class LingoApi(ProviderClient<LingoApi> lingo)
 {
-    /// <summary>A translation changes nothing at Lingo, so sending it again is safe by what it is.</summary>
-    [ProviderAction("translate", Repeats.Safely)]
+    /// <summary>A translation changes nothing at Lingo: sent again, it translates again, and any operation may ask for one.</summary>
+    [ProviderAction("translate", Acts.Reads)]
     public Task<Result<LingoTranslation>> TranslateAsync(LingoTranslate request, CancellationToken ct) =>
         lingo.SendAsync(ProviderRequest.Post("v1/translations", request), reply => reply.Status switch
         {

@@ -46,4 +46,35 @@ internal static class ContractLanguage
 
     /// <summary>A dictionary key: a scalar the wire writes as a property name (Unit has none), or an enum.</summary>
     public static bool Key(string name) => name != "Levee.Unit" && Scalars.Contains(name);
+
+    /// <summary>
+    /// Why an enum isn't one the wire writes as the catalog shows it, or null. A contract's enum is its members' names and
+    /// nothing else: the wire writes each by its own name camel cased (<paramref name="members"/>' <c>Wire</c>) and reads one
+    /// name back whatever its case, so every value a caller sends or reads is one the catalog lists.
+    /// </summary>
+    /// <param name="flags">Whether the enum is <c>[Flags]</c>.</param>
+    /// <param name="attribute">A System.Text.Json attribute on the enum or one of its members, by name, or null.</param>
+    /// <param name="members">Each member's name, its value, and its name as the wire writes it.</param>
+    public static string? EnumProblem(bool flags, string? attribute, IReadOnlyList<(string Name, object? Value, string Wire)> members)
+    {
+        if (flags)
+        {
+            return "is [Flags]: the wire would write a combination of its members as their names joined by commas, which no catalog shows and no "
+                + "caller can name. Fix: a set of them is a list of a plain enum, List<X>";
+        }
+        if (attribute is not null)
+        {
+            return $"carries [{attribute.Replace("Attribute", "")}], which writes it apart from its members' own names, the only names the catalog shows. "
+                + "Fix: take it off, and name each member as the wire should read it (camel cased)";
+        }
+        if (members.GroupBy(m => m.Value).FirstOrDefault(g => g.Count() > 1) is { } alias)
+        {
+            return $"names {string.Join(" and ", alias.Select(m => m.Name))} the one value, which the wire writes by one name, so what a caller means by the "
+                + "other is lost. Fix: give each member a value of its own; a name kept for an old one is a member of its own, mapped in the handler";
+        }
+        return members.GroupBy(m => m.Wire, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { } same
+            ? $"writes {string.Join(" and ", same.Select(m => m.Name))} by one name, {same.Key}, which the wire reads whatever its case, so it reads both as "
+                + "the first. Fix: rename one"
+            : null;
+    }
 }

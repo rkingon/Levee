@@ -27,7 +27,8 @@ public sealed class SampleDbContext(DbContextOptions<SampleDbContext> options) :
             e.HasKey(n => n.Id);
             e.Property(n => n.Id).HasColumnName("id");
             e.Property(n => n.Tenant).HasColumnName("tenant");
-            e.Property(n => n.Text).HasColumnName("text");
+            // Stored as its text: only a NoteText is ever written, so what's read back is one.
+            e.Property(n => n.Text).HasColumnName("text").HasConversion(t => t.Value, v => NoteText.From(v).Value);
             e.Property(n => n.CreatedAt).HasColumnName("created_at");
         });
     }

@@ -9,12 +9,12 @@ namespace Levee.Http;
 /// What a typed provider client sends through: its vendor's base address and authentication, configured once where it's
 /// registered, its timeouts and retries, its failures as Levee's, an event and a log per attempt. Each send is made from one
 /// of <typeparamref name="TClient"/>'s actions, the method marked <see cref="ProviderActionAttribute"/> it's called in,
-/// which says why sending it again does nothing twice. Made only by its registration, so no other HttpClient reaches the
-/// vendor.
+/// which says what it does at the vendor. Made only by its registration, so no other HttpClient reaches the vendor.
 /// </summary>
 /// <remarks>
-/// A keyed action (<see cref="Repeats.ByKey"/>) carries its key on every attempt, and is sent only from the handler of an
-/// operation that declares <see cref="Effects.External"/>. Its bodies are the vendor's records.
+/// An action that changes the vendor's state (<see cref="Acts.Idempotently"/>, <see cref="Acts.ByKey"/>) is sent only from
+/// the handler of an operation that declares <see cref="Effects.External"/>; a keyed one carries its key on every attempt.
+/// Its bodies are the vendor's records.
 /// Failures: a rate limit is <see cref="LeveeErrors.ProviderRateLimited"/>; a vendor unreached, a 408, a 5xx, a timeout or an
 /// answer cut off <see cref="LeveeErrors.ProviderUnavailable"/>, each with the vendor's wait when it says, and tried again
 /// within the call when it names none; an answer the action doesn't read <see cref="LeveeErrors.ProviderUnexpectedResponse"/>.
@@ -72,24 +72,33 @@ public sealed class ProviderClient<TClient>
         var address = _http.BaseAddress ?? throw new InvalidOperationException(
             $"{_provider.Name}'s base address isn't set: set it where it's registered, AddLeveeProvider<{typeof(TClient).Name}>(http => http.BaseAddress = ...).");
         var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name);
-        using var activity = Dispatcher.Source.StartActivity($"{_provider.Name} {action.Name}", ActivityKind.Client);
-        var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time);
+        var before = Activity.Current;
+        // Started and stopped as the dispatcher's spans are, so a listener that throws is logged and never the vendor's answer.
+        var activity = Telemetry.Start($"{_provider.Name} {action.Name}", links: null, before, _log, ActivityKind.Client);
         try
         {
-            var result = await ExchangeAsync(call, read, ct);
-            call.Ended(result);
-            return result;
+            var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time);
+            try
+            {
+                var result = await ExchangeAsync(call, read, ct);
+                call.Ended(result);
+                return result;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                call.Cancelled();
+                throw;
+            }
+            catch
+            {
+                // A bug (the read's, a handler's): the span ends saying so, and the dispatcher answers it.
+                call.Faulted();
+                throw;
+            }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        finally
         {
-            call.Cancelled();
-            throw;
-        }
-        catch
-        {
-            // A bug (the read's, a handler's): the span ends saying so, and the dispatcher answers it.
-            call.Faulted();
-            throw;
+            Telemetry.Stop(activity, before, _log);
         }
     }
 
@@ -116,21 +125,22 @@ public sealed class ProviderClient<TClient>
     }
 
     /// <summary>
-    /// A keyed action is sent only from an operation that says it acts outside the platform (<see cref="Effects.External"/>):
-    /// the catalog is what an operation is known by, and one that charges or messages says so there. Held before anything is
-    /// sent, so an admission or an access policy (no operation is current there) sends none either.
+    /// An action that changes the vendor's state is sent only from an operation that says it acts outside the platform
+    /// (<see cref="Effects.External"/>): the catalog is what an operation is known by, and one that charges, messages or
+    /// deletes says so there, however harmless its repeat. Held before anything is sent, so an admission or an access policy
+    /// (no operation is current there) changes nothing at a vendor either.
     /// </summary>
     private void HoldToOperation(ProviderAction action, OperationDescriptor? operation)
     {
-        if (!action.Keyed || (operation is not null && operation.Effects.HasFlag(Effects.External)))
+        if (action.Acts == Acts.Reads || (operation is not null && operation.Effects.HasFlag(Effects.External)))
         {
             return;
         }
         throw new InvalidOperationException(
-            $"{_provider.Name} {action.Name} acts at the vendor, and {(operation is null ? "is sent outside any operation's handler" : $"{operation.Name} doesn't declare Effects.External")}: "
+            $"{_provider.Name} {action.Name} changes the vendor's state (Acts.{action.Acts}), and {(operation is null ? "is sent outside any operation's handler" : $"{operation.Name} doesn't declare Effects.External")}: "
             + "what an operation does outside the platform is declared in the catalog. "
-            + "Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External)]; or, if it acts on nothing (a read, a quote), "
-            + "declare it [ProviderAction(..., Repeats.Safely)] and send no key.");
+            + "Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]; "
+            + "or, if it changes nothing at the vendor (a lookup, a quote), declare it [ProviderAction(..., Acts.Reads)].");
     }
 
     private static Result<TResponse> Succeeded<TResponse>(ProviderReply reply)

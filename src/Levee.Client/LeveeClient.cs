@@ -13,9 +13,9 @@ public sealed class LeveeClientOptions
 
     /// <summary>
     /// How many times a transient failure (<see cref="Error.Transient"/>) is tried again before it's answered. A write is
-    /// retried under the idempotency key it was first sent with, so a retry after a lost response gets the first result. A
-    /// write that acts outside the platform (<see cref="Effects.External"/>) is retried only when it declares a repeat safe
-    /// (<see cref="Idempotency.Idempotent"/>): one that failed rolled back, but what it did outside may have happened.
+    /// retried under the idempotency key it was first sent with, so a retry after a lost response gets the first result. What
+    /// one did outside the platform (<see cref="Effects.External"/>) is harmless to repeat, as it declares
+    /// (<see cref="Idempotency.Idempotent"/>, LEVEE105).
     /// </summary>
     public int Retries { get; set; } = 2;
 

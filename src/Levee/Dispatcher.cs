@@ -16,7 +16,7 @@ namespace Levee;
 public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCatalog catalog, IAccessPolicy access, LeveeOptions options,
     TimeProvider time, ILogger<Dispatcher> log)
 {
-    public static readonly ActivitySource Source = new(LeveeTelemetry.ActivitySourceName, Telemetry.Version);
+    public static readonly ActivitySource Source = new(LeveeTelemetry.ActivitySourceName, Telemetry.Version.Of);
 
     public OperationCatalog Catalog => catalog;
 
@@ -168,7 +168,18 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     /// <summary>Observed from the moment its contract is found, so what's refused before it runs (its input, its scope) is a call too.</summary>
     private Observation Observe(Call call, OperationDescriptor descriptor, Principal? principal, ActivityContext enqueuedBy = default) =>
-        Observation.Start(call, descriptor, principal, catalog, time, log, enqueuedBy);
+        Observation.Start(call, descriptor, principal, SenderOf(principal), catalog, time, log, enqueuedBy);
+
+    /// <summary>
+    /// What a call is sent from, read before anything of it runs: a handler, a check, a task one of them left running, or a
+    /// process's run (by its principal, as its attempt and scope are, so a helper it hands the principal to counts too).
+    /// </summary>
+    private static Sender? SenderOf(Principal? principal) =>
+        AmbientOperation.Current is { } handler ? Sender.Of(handler.Descriptor)
+        : AmbientOperation.Checking ? Sender.Check
+        : AmbientOperation.Expired ? Sender.Ended
+        : principal is not null && Attempts.TryGetValue(principal, out _) ? Sender.Process
+        : null;
 
     /// <summary>
     /// A call sent from inside another (its handler, or a check) does nothing its sender doesn't declare: a bug, thrown before
@@ -300,7 +311,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     private async IAsyncEnumerable<object?> Stream(OperationDescriptor descriptor, IOperation subscription, SubscriptionContext context,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
-        await using var services = scopes.CreateAsyncScope();
+        await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
         services.ServiceProvider.GetRequiredService<CurrentSubscription>().Context = context;
         // The subscription is current wherever its handler's code runs (built, each pull, disposed) and only there: between
         // pulls it's the reader's code that runs.
@@ -399,17 +410,6 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// </summary>
     internal static void HoldToAttempt(Principal principal, Func<IServiceProvider, CancellationToken, Task> enlist) => Attempts.AddOrUpdate(principal, enlist);
 
-    // Told, by the run's own principal as its attempt is, of a failure no later run may meet again: a helper's send counts as
-    // its context's does.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, Action<OperationDescriptor, Error>> LastRuns = [];
-
-    /// <summary>
-    /// Tells <paramref name="last"/> of each failure <paramref name="principal"/> is answered that its operation says can't run
-    /// again (<see cref="OperationDescriptor.MayRunAgain"/>): a process's next run, after a failed one or a snooze, would send
-    /// it again from the top.
-    /// </summary>
-    internal static void EndRunsOn(Principal principal, Action<OperationDescriptor, Error> last) => LastRuns.AddOrUpdate(principal, last);
-
     private static Result<WorkScope> Confine(Result<WorkScope> scoped, OperationDescriptor descriptor, Principal principal) =>
         scoped.IsSuccess && Confined.TryGetValue(principal, out var to) && (scoped.Value.Key != to.Key || scoped.Value.Unscoped != to.Unscoped)
             ? Error.Forbidden(LeveeErrors.ScopeViolation,
@@ -498,11 +498,6 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // Rolled back already: the unit of work was disposed on the way out.
             result = Unexpected(e, descriptor);
         }
-        // What's decided on the result comes first: what's told of it (the outcome's recorders, the telemetry) can't skip it.
-        if (!result.IsSuccess && !descriptor.MayRunAgain && LastRuns.TryGetValue(principal, out var last))
-        {
-            last(descriptor, result.Error);
-        }
         // After the commit, the caller's cancel can't undo the operation, so it doesn't stop it being told either.
         await RecordOutcomeAsync(new OperationOutcome(descriptor, input ?? SafeRedact(operation), scoped.IsSuccess ? scoped.Value : null, principal,
             result.IsSuccess ? null : result.Error), CancellationToken.None);
@@ -585,7 +580,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     private async Task<Error?> AdmitAsync(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope, Observation? observed,
         CancellationToken ct)
     {
-        await using var services = scopes.CreateAsyncScope();
+        await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
         var admissions = services.ServiceProvider.GetServices<IAdmission>().ToList();
         if (admissions.Count == 0)
         {
@@ -687,7 +682,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             return denied;
         }
 
-        await using var services = scopes.CreateAsyncScope();
+        await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
         var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
         try
         {
@@ -730,9 +725,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                         return replayed;
                     case IdempotencyClaim.Kept kept:
                         // Done already: its first answer, the wire it was kept as, and nothing written or audited again. One whose
-                        // contract declares a secret was answered Replayed, without what was kept being read.
+                        // contract declares a secret was answered Replayed, without what was kept being read. Read back however
+                        // it's sent: one the contract can't read now is a bug, never handed on as it was kept.
                         var first = Parse(kept.Result);
-                        return Result<object?>.Success(wire is not null ? first : Read(descriptor, first));
+                        var answer = Read(descriptor, first);
+                        return Result<object?>.Success(wire is not null ? first : answer);
                 }
             }
             var handle = descriptor.HandlerOf(services.ServiceProvider);
@@ -824,7 +821,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         var recorder = "the recorders' scope";
         try
         {
-            await using var services = scopes.CreateAsyncScope();
+            await using var services = OwnedScope.Of(scopes, log, outcome.Operation.Name);
             foreach (var each in services.ServiceProvider.GetServices<IOperationOutcome>())
             {
                 recorder = each.GetType().Name;
@@ -837,7 +834,6 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     LogOutcomeFailed(log, e, outcome.Operation.Name, recorder);
                 }
             }
-            recorder = "the recorders' scope";
         }
         catch (Exception e)
         {

@@ -2,7 +2,7 @@
 
 `Levee.Http` is how an adapter calls a vendor over HTTP: a typed client per provider, built from .NET's own pieces
 (`IHttpClientFactory`, `Microsoft.Extensions.Http.Resilience`, System.Text.Json), with what .NET doesn't hold added on top:
-every action safe to send again, by what it is or by the vendor's idempotency key, so the retries are Levee's; the
+every action declaring what it does at the vendor, each kind harmless to send again, so the retries are Levee's; the
 vendor's failures as Levee's; and an event per attempt linked to the operation it's made in. It's referenced by Adapter
 and Infrastructure projects (LEVEE002), and nothing else in them sends HTTP (LEVEE023).
 
@@ -17,7 +17,7 @@ public interface ITranslations { Task<Result<NoteText>> TranslateAsync(NoteText 
 [Provider("lingo", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class LingoApi(ProviderClient<LingoApi> lingo)
 {
-    [ProviderAction("translate", Repeats.Safely)]
+    [ProviderAction("translate", Acts.Reads)]
     public Task<Result<LingoTranslation>> TranslateAsync(LingoTranslate request, CancellationToken ct) =>
         lingo.SendAsync<LingoTranslation>(ProviderRequest.Post("v1/translations", request), ct);
 }
@@ -54,8 +54,8 @@ A class marked `[Provider("name")]` that takes `ProviderClient<itself>`: the ven
 The name is what its calls are logged and traced under. `Naming` is the vendor's naming of members on the wire
 (`SnakeCaseLower`, say), where a record's `[JsonPropertyName]` doesn't say; camelCase when it's unset.
 
-Each of the vendor's actions is a method marked `[ProviderAction("name", Repeats.Safely)]` or
-`[ProviderAction("name", Repeats.ByKey)]` that sends through `ProviderClient<T>.SendAsync`. The method is the action: the
+Each of the vendor's actions is a method marked `[ProviderAction("name", Acts.Reads)]`, `Acts.Idempotently` or
+`Acts.ByKey` that sends through `ProviderClient<T>.SendAsync`. The method is the action: the
 compiler names it to `SendAsync` (`[CallerMemberName]`), so the declaration reaches the send without the call restating
 it. A send from anywhere else, or one that names its action by hand, fails the build (LEVEE023), and fails at run time if
 it gets past it.
@@ -65,34 +65,55 @@ it gets past it.
 An action is sent again, whatever it is: by Levee's own retries after a transient failure, by a job's retry, by a
 process's next run, by a run after a crash or a shutdown, and by a parent operation's job whose run is retried. Each of
 them runs at least once, and nothing in the platform can tell whether the vendor acted on a send whose answer never
-came. So there are two kinds of action, and no third to hold to one send:
+came. So an action declares what it does at the vendor, as one of three kinds, each harmless to send again, and there's
+no fourth to hold to one send:
 
-- **`Repeats.Safely`**: sending it again does nothing twice by what it is. A read, a quote, or a write that lands the same
-  state however often it's sent (an upsert by the caller's own id, a delete by id).
-- **`Repeats.ByKey`**: the vendor holds it to the idempotency key it carries, so every send of it is one act there (a
-  charge, a message). The action takes the key as an argument and sends it with `.WithIdempotencyKey(key)`, in the IETF's
-  `Idempotency-Key` header, or the one it names (`KeyHeader = "X-Request-Key"`). The key is taken from what the operation
-  was asked (an order's id, an id its input carries), so every run sends the same one; one made where it's sent
-  (`Guid.NewGuid()`, a random number) is a new act each run.
+- **`Acts.Reads`**: changes nothing at the vendor (a lookup, a quote, a translation). Sent again, it reads again.
+- **`Acts.Idempotently`**: changes the vendor's state to the same state however often it's sent (an upsert by the
+  caller's own id, a delete by id).
+- **`Acts.ByKey`**: changes the vendor's state, held by the vendor to the idempotency key it carries, so every send of
+  it is one act there (a charge, a message). The action takes the key as an argument and sends what
+  `.WithIdempotencyKey(key)` returns, in the IETF's `Idempotency-Key` header, or the one it names
+  (`KeyHeader = "X-Request-Key"`). The key is taken from what the operation was asked (an order's id, an id its input
+  carries), so every run sends the same one; one made where it's sent (`Guid.NewGuid()`, a random number) is a new act
+  each run.
 
 ```csharp
-[ProviderAction("charge", Repeats.ByKey)]
+[ProviderAction("charge", Acts.ByKey)]
 public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, string orderId, CancellationToken ct) =>
     acme.SendAsync<AcmeCharge>(ProviderRequest.Post("charges", charge).WithIdempotencyKey($"order-{orderId}"), ct);
 ```
 
-A keyed action that sends no key, one that sends a key made where it's sent, and an action that repeats safely sending
-a key each fail the build (LEVEE023); the first and last fail at run time too, before anything is sent. A vendor that
-offers no key for an action that acts can't be called through `Levee.Http` as one that repeats: what it does would
-happen twice, and the platform can't prevent it (see [decisions.md](decisions.md#open)).
+The build follows a keyed action's request and key through the method that sends them (its locals, the request's own
+`With...` calls, either arm of a condition): a request it sends that never had a key, a `WithIdempotencyKey` whose
+result is dropped (a `ProviderRequest` is never changed in place), a key made where it's sent, even by way of a local,
+and a key sent by an action that isn't keyed each fail it (LEVEE023). A request or key handed in (a parameter, a field,
+what another method returns) isn't followed past where it came in; the client holds the rest before anything is sent:
+a keyed action without a key, any other with one, or a key header set by `.WithHeader` is a bug. And at the last handler
+before the wire, on every attempt, the key is held to the one value it was taken with: a handler that rewrites, adds to
+or drops it is a bug, thrown before it's sent, since each attempt it changed would be a new act at the vendor. A vendor
+that offers no key for an action that acts can't be called through `Levee.Http` as one: what it does would happen twice,
+and the platform can't prevent it (see [decisions.md](decisions.md#open)).
 
-A keyed action is sent only from the handler of an operation that declares it acts outside the platform
-(`Effects = Effects.Write | Effects.External`): the catalog is what an operation is known by, and one that charges says
-so there. An operation whose effects outside are all keyed actions declares `Idempotency.Idempotent`, since a repeat of
-it is harmless, and then a client, a job and a process's next run try it again after a failure; one that doesn't is
-tried again by none of them ([jobs.md](jobs.md)). Sent from anywhere else (a read's handler, a write that doesn't say
-it's external, an admission or an access policy, which run as no operation, or outside any operation) a keyed action is
-a bug, thrown before anything is sent.
+What changes the vendor's state, `Acts.Idempotently` or `Acts.ByKey`, is sent only from the handler of an operation that
+declares it acts outside the platform (`Effects = Effects.Write | Effects.External`): the catalog is what an operation is
+known by, and one that charges, messages or deletes says so there, however harmless its repeat. Such an operation
+declares `Idempotency.Idempotent`, since a repeat of it is harmless, and then a client, a job and a process's next run
+try it again after a failure ([jobs.md](jobs.md)). Sent from anywhere else (a read's handler, a write that doesn't say
+it's external, an admission or an access policy, which run as no operation, or outside any operation) it's a bug,
+thrown before anything is sent. `Acts.Reads` is sent from anywhere an operation's code runs.
+
+### Coming from SafeToRepeat or Repeats
+
+Builds of `Levee.Http` from before alpha.4 shipped declared `SafeToRepeat = true/false`, then `Repeats.Safely` or `Repeats.ByKey`. Neither compiles now;
+declare each action by what it does at the vendor:
+
+- a lookup, a quote, anything that changes nothing there: `Acts.Reads`;
+- an upsert by your own id, a delete by id, anything that lands the same state however often it's sent:
+  `Acts.Idempotently`, sent from an External operation;
+- anything the vendor holds to an idempotency key: `Acts.ByKey`, with the key taken from the operation's input;
+- an old `SafeToRepeat = false` has no automatic replacement: find the vendor's idempotency key for it and declare it
+  `Acts.ByKey`, or, if it has none, it can't be called through `Levee.Http` yet.
 
 `ProviderRequest` is what an action sends: `Get`, `Post`, `Put`, `Patch`, `Delete`, with a path under the base address
 (never an absolute one), `.WithQuery` (escaped), `.WithHeader`, `.WithIdempotencyKey`, and a body that's one of the
@@ -106,7 +127,7 @@ anything is sent. Escape what's put into a path (`Uri.EscapeDataString`).
 vendor answers more than one way reads its answer itself:
 
 ```csharp
-[ProviderAction("find", Repeats.Safely)]
+[ProviderAction("find", Acts.Reads)]
 public Task<Result<AcmePart?>> FindAsync(string number, CancellationToken ct) =>
     acme.SendAsync(ProviderRequest.Get($"parts/{Uri.EscapeDataString(number)}"), reply => reply.Status switch
     {
@@ -121,10 +142,11 @@ public Task<Result<AcmePart?>> FindAsync(string number, CancellationToken ct) =>
 
 The read is handed whatever Levee doesn't answer itself (below). `reply.Read<T>()` reads the body into one of the
 vendor's records, `reply.Header(name)` a header (a `Location`), and `reply.Unexpected(why)` names an answer the action
-doesn't read. A body, sent or read, is a record class of the vendor's, or `Unit` for nothing: never text, a
-`JsonElement`, a collection at its root, a class with settable members or a record struct, none of which holds the
-vendor to members of its own. One rule says so, compiled into both LEVEE023, at the build, and the client, before it
-sends.
+doesn't read. A body, sent or read, is a record class of the vendor's that the wire writes as an object, or `Unit`
+for nothing: never text, a `JsonElement`, a collection, a record that's enumerable (written as an array) or names its
+own `[JsonConverter]`, a class with settable members or a record struct, none of which holds the vendor to members of
+its own. One predicate decides, compiled into both LEVEE023, at the build, and the client, before it sends, each
+handing it the same facts of the type.
 
 A record is its schema. The vendor's wire is as strict as the contract's where strictness makes it so: a required member
 missing (a positional parameter, or `required`), a null where the record has none, a member sent twice, a number as a
@@ -147,7 +169,9 @@ caller their input was wrong. A refusal's text for people (the vendor's message)
 Every action is safe to send again, so every failure that sending again may help is transient: a job tries it again,
 and the call's own retries do first. A body the record wouldn't read tells no one what it held: the error says only that
 it wasn't read, and the log its record's name and the exception's type, never its message or path, which may quote a
-value or a key. The codes are Levee's own (`LeveeErrors`), so an operation whose port a vendor serves declares none of
+value or a key. That's whatever reading it throws, of any kind (the wire's refusal, a converter's, a record's
+constructor refusing a value): no body is logged, so nothing a body made an exception say is either, and none of it
+reaches the dispatcher as a bug whose log would quote it. The codes are Levee's own (`LeveeErrors`), so an operation whose port a vendor serves declares none of
 them, and nothing in its contract says its port is a vendor. The caller's cancellation is thrown, never answered; an
 exception of anything else's (a read that throws, an auth handler's bug that isn't the transport's) is a bug, answered
 `internal` by the dispatcher.
@@ -159,7 +183,7 @@ from 2 seconds, doubling, with jitter), and each attempt's own timeout (10 secon
 within it, so a body that stalls or breaks off is the attempt's failure. `ProviderOptions` sets them per deployment;
 they're checked as the client is registered.
 
-Every action is retried, a keyed one with its one key on every attempt, for what may succeed if it's sent again now: a
+Every action is retried, a keyed one with its one key on every attempt, held there by the last handler, for what may succeed if it's sent again now: a
 5xx or 408 that names no wait, a transport's failure, an attempt's timeout. A rate limit, or any answer that names its
 wait (`Retry-After`), isn't waited for inside the call: it's answered with the wait, so its caller (a job) comes back
 then (see [jobs.md](jobs.md)).
@@ -176,7 +200,8 @@ retries of its own. The app's own handlers (its authentication) run inside it, s
 its own copied from what the client prepared (its key among its headers), so what one attempt's handlers add (an API key
 header) doesn't carry into the next. A retry policy Levee doesn't know, between its handlers (a Polly handler added to
 every client), sends the same message again, key and all: one act at the vendor. The last handler before the wire holds
-where a request goes: a handler that points it away from its provider's origin is a bug, thrown before it's sent.
+where a request goes and the key it carries: a handler that points it away from its provider's origin, or changes its
+key, is a bug, thrown before it's sent.
 
 ## Authentication
 
@@ -199,8 +224,9 @@ holds what was put into it. Levee logs instead, under `Levee.Http`, the shape of
 
 No body is logged, sent or read, at any level: a log has no way to hide what a body holds that its record's marks don't
 model, so it holds none of it. To see what a vendor was sent, read the vendor's own request log, by the call's id or the
-key. What a call tells can't change how it ended: a log sink that throws loses the line, never the vendor's answer. A
-call that ends in a bug (an action's read that throws) ends its span as one, as the dispatcher's does.
+key. What a call tells can't change how it ended: a log sink that throws loses the line, and a span listener that throws
+as a call's span starts or stops is logged, never the vendor's answer, since the span is started and stopped as the
+dispatcher's are. A call that ends in a bug (an action's read that throws) ends its span as one, as the dispatcher's does.
 
 Each call is a span of the `Levee` activity source ([telemetry.md](telemetry.md)): `lingo translate`, a client span,
 under the operation's, tagged with `levee.provider`, `levee.provider.action`, `levee.provider.call`, `levee.operation`

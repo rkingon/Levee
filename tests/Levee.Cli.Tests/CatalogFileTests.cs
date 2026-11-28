@@ -39,7 +39,7 @@ public sealed class CatalogFileTests
     public void What_isnt_a_type_is_refused(string type) => Assert.Throws<FormatException>(() => TypeRef.Parse(type));
 
     private static View Ping(string result = "App.Pong") => new("health.ping", "anyone", Effects.Read, Idempotency.Safe, Platform: false, OperationScope.Unscoped, Internal: false, Streams: false,
-        Handled: true, "Answers.", "App.Ping", TypeRef.Parse(result), [], ["access.unconfigured"],
+        Handled: true, "Answers.", "App.Ping", TypeRef.Parse(result), Replayable: true, [], ["access.unconfigured"],
         new Dictionary<string, TypeShape>(StringComparer.Ordinal) { ["App.Ping"] = new RecordShape([]), ["App.Pong"] = new RecordShape([new("at", TypeRef.Parse("DateTimeOffset"))]) });
 
     [Fact]
@@ -74,6 +74,26 @@ public sealed class CatalogFileTests
         Assert.StartsWith("catalog.json isn't a catalog dotnet levee catalog writes", refused.Message, StringComparison.Ordinal);
         Assert.Contains(why, refused.Message, StringComparison.Ordinal);
         Assert.EndsWith("Fix: write it again, dotnet levee catalog --write, and review the change.", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_default_holding_a_line_or_paragraph_separator_is_written_as_it_is_and_reads_back()
+    {
+        // Escaped in the source, so the record's default is the separators themselves, which JSON carries unescaped.
+        var separators = $"a{(char)0x2028}b{(char)0x2029}c";
+        var escaped = separators.Replace(((char)0x2028).ToString(), "\\" + "u2028", StringComparison.Ordinal)
+            .Replace(((char)0x2029).ToString(), "\\" + "u2029", StringComparison.Ordinal);
+        var put = Generated.Catalog($$"""
+            using Levee;
+            namespace App;
+            [Operation("notes.put", "member", Platform = true)] public sealed record Put(string Mark = "{{escaped}}") : IOperation<int>;
+            """);
+
+        var text = CatalogFile.Serialize(put);
+        var read = CatalogFile.Parse(text, "catalog.json");
+
+        Assert.Equal(text, CatalogFile.Serialize(read));
+        Assert.Equal(separators, System.Text.Json.JsonDocument.Parse(((RecordShape)read.Single().Types["App.Put"]).Members.Single().Default!.Json).RootElement.GetString());
     }
 
     [Theory]

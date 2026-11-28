@@ -17,11 +17,11 @@ namespace Levee.IntegrationTests;
 /// <summary>
 /// Levee's job envelope is a stored format: jobs alpha.3 queued are still in the table when alpha.4 starts, and an alpha.3
 /// worker may still be running as alpha.4 enqueues. The trace it gained changes neither what a job reads as nor its key.
+/// Its shape is read and written here alone, with no database to start: what the queue does with it is
+/// <see cref="JobEnvelopeTests"/>.
 /// </summary>
-public sealed class JobEnvelopeTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class JobEnvelopeShapeTests
 {
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
     private const string Trace = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
 
     private static readonly JsonElement Input = JsonSerializer.SerializeToElement(new { tenant = "acme", text = "hi" });
@@ -92,6 +92,13 @@ public sealed class JobEnvelopeTests(PostgresFixture postgres) : IClassFixture<P
 
         Assert.Equal(("0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331", true), (context.TraceId.ToHexString(), context.SpanId.ToHexString(), context.IsRemote));
     }
+
+}
+
+/// <summary>A job alpha.3 queued, in the queue alpha.4 works: its key and its run.</summary>
+public sealed class JobEnvelopeTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
     public async Task A_job_alpha3_queued_still_blocks_its_equal_twin_and_runs_on_an_alpha4_worker()

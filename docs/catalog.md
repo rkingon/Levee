@@ -18,16 +18,23 @@ change.
 
 ## What's in it
 
-What a target serves is every roled assembly it references, transitively, which is what its composition saw: a project
-is its build's assembly and what that references, found beside it or where its `deps.json` says restore put it (an app's
-Contracts restored as a package included); an assembly is the same; a directory is every assembly in it, each with what it
-references. An assembly that's only beside a project's build, referenced by nothing in it, isn't the project's.
+What a target serves is what its composition root says its catalog holds: the generator writes, on the Composition
+project or on a Host that composes itself, the operations it serves (`LeveeServesAttribute`), so a Contracts project a
+Host only calls (a reference to another platform's SDK) isn't its catalog's, and a Host that only calls serves nothing.
+Those operations' contracts are found among the roled assemblies the target references, transitively: a project is its
+build's assembly and what that references, found beside it or where its `deps.json` says restore put it, in the package
+folders the project's restore resolved (its own `NuGet.Config` included, read from its assets file); an assembly is the
+same, with NuGet's global folder; a directory is every assembly in it, each with what it references. A reference the
+`deps.json` says restore put somewhere it isn't is an error that names it, never a catalog quietly missing it. Where
+nothing in reach composes (a Contracts project's own build), the catalog is the operations its assemblies declare.
 
 One entry per operation the Host serves, internal ones included (a job runs them by name): its name, access, effects,
-idempotency, scope, summary, the codes it declares, the refusals every operation may answer with, its input, its result,
-and every type they reach, by name. It's read from the build: the generator writes each operation's contract into its
-assembly from the source (`LeveeContractAttribute`), where a reference's nullability still is, and the CLI reads it back
-without running the app. It's written one way, ordered and indented, so the same catalog is the same text.
+idempotency, scope, summary, its input, its result, whether a write retried under its key is answered what was kept
+(`replayable`: not when its result may carry a `[Secret]`, which is never kept), the codes it declares, the refusals every
+operation may answer with, and every type they reach, by name. It's read from the build: the generator writes each
+operation's contract into its assembly from the source (`LeveeContractAttribute`), where a reference's nullability still
+is, and the CLI reads it back without running the app. It's written one way, ordered and indented, its line breaks the
+writer's and a string's own (a default holding U+2028) as they are, so the same catalog is the same text.
 
 A type is named as the wire sees it:
 
@@ -48,8 +55,15 @@ A type is named as the wire sees it:
 A default is a value the wire writes and reads back as itself: LEVEE104, and the start check, refuse one it can't (a
 struct's zero, `= default`; null where the member takes none, `string Note = null!`; an enum value no member names; a
 number that isn't finite; text with half a surrogate pair). A name is the wire's, read whatever its case, so they refuse
-two an enum's members or a record's are written by: two members of one value, `Pro` and `PRO`, or a
-`[JsonStringEnumMemberName]` or `[JsonPropertyName]` another member already has.
+two an enum's members or a record's are written by: two members of one value, `Pro` and `PRO`, or a `[JsonPropertyName]`
+another member already has.
+
+An enum is its members' names and nothing else. The wire writes each by its own name camel cased, and reads one name back
+whatever its case: never a number, never names joined by commas, and it writes no value its members don't name. So the
+build and the start check refuse what would make it more: `[Flags]` (a set of values is a list of a plain enum),
+`[JsonStringEnumMemberName]` or any other System.Text.Json attribute on the enum or a member, and an enum behind a value
+object (`[ValueObject(typeof(Tier))]`; the member's type is the enum itself). Every value a caller sends or reads is one
+the catalog lists.
 
 ## What strands whom
 
@@ -59,7 +73,7 @@ result by who writes them on one side of the deploy and reads them on the other:
 | Where | Written by | Read by | How it's read |
 |---|---|---|---|
 | An input | a caller built on the published catalog, which may leave out a member with a default | the platform you're deploying | strictly: a member it doesn't know is refused (`UnmappedMemberHandling.Disallow`) |
-| An input | a job queued under the published catalog, every member as the wire wrote it | the platform you're deploying | strictly |
+| An input | a job queued under the published catalog, every member as the wire wrote it (only an operation a job may run: one that answers once and isn't `Idempotency.None`) | the platform you're deploying | strictly |
 | A result | the platform you're deploying, every member | a client built on the published catalog | tolerantly: `LeveeClient` skips a member it doesn't know |
 | A result | the published platform, every member: an answer it kept (an idempotency key's replay, a process's recorded step) | the platform you're deploying | tolerantly, as a client reads |
 
@@ -68,7 +82,8 @@ without a default as required, holds a member to its nullability (`RespectRequir
 `RespectNullableAnnotations`), refuses a value it can't name (an enum's, a choice's case), and reads names whatever their
 case. A default is read only when a writer leaves its member out, which a caller may and a serializer never does. Who reads
 across the deploy follows from the operation: an internal one has no caller or client outside the build, only its jobs
-and what it kept; a subscription is never queued, and its items aren't kept, so its caller and its client are all.
+and what it kept; one a job can't run (`Idempotency.None`, by the rule `IJobs` enqueues by) has no job; a subscription is
+never queued, and its items aren't kept, so its caller and its client are all.
 
 Every difference fails `diff`, breaking or not: a change left out of `catalog.json` would hide the next one, which the file
 would no longer see as a change (an optional member added unrecorded, then removed). A breaking one is named with whom it
@@ -93,6 +108,8 @@ there's no flag that passes one otherwise.
 | An error code declared | no | A client reads a code it doesn't know by its kind. |
 | A refusal (`[Refuses]`) removed | yes | As an error code, for every operation: told once. |
 | A refusal added | no | |
+| Its result may carry a `[Secret]` now (`replayable` lost) | yes | What it answered is no longer kept, so the answer the published platform kept can't be read again: a write retried under its key is refused `idempotency.replayed`, where it was answered. |
+| Its result carries no `[Secret]` now | no | A retry under its key is answered what was kept. |
 | Its summary changed | no | |
 
 ### Members, values and cases

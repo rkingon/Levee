@@ -50,7 +50,7 @@ internal sealed class CreateNoteHandler(INotes notes, IBannedWords banned, IFlus
         return View(note);
     }
 
-    internal static NoteView View(Note note) => new(note.Id, note.Text, note.CreatedAt, note.Version);
+    internal static NoteView View(Note note) => new(note.Id, note.Text.Value, note.CreatedAt, note.Version);
 }
 
 internal sealed class EditNoteHandler(INotes notes, IBannedWords banned, IFlush flush) : IOperationHandler<EditNote, NoteView>
@@ -92,12 +92,7 @@ internal sealed class TranslateNoteHandler(INotes notes, ITranslations translati
         {
             return Error.NotFound("note.missing", "There's no such note.");
         }
-        var text = NoteText.From(note.Text);
-        if (!text.IsSuccess)
-        {
-            return text.Error;
-        }
-        return (await translations.TranslateAsync(text.Value, language.Value, ct)).Map(translated => new TranslationView(note.Id, language.Value.Code, translated.Value));
+        return (await translations.TranslateAsync(note.Text, language.Value, ct)).Map(translated => new TranslationView(note.Id, language.Value.Code, translated.Value));
     }
 }
 

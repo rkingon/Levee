@@ -159,6 +159,28 @@ public sealed class GeneratorTests
     }
 
     [Theory]
+    [InlineData("Effects.Write | Effects.External", "Idempotency.Conflicts", true)]
+    [InlineData("Effects.External", "Idempotency.None", true)]
+    [InlineData("Effects.Read | Effects.External", "Idempotency.Safe", true)]
+    [InlineData("Effects.Write | Effects.External", "Idempotency.Idempotent", false)]
+    public async Task An_operation_acting_outside_the_platform_declares_a_repeat_harmless(string effects, string idempotency, bool refused)
+    {
+        var output = await Probe.CompileAsync("Contracts", $$"""
+            using Levee;
+            namespace App;
+            [Operation("cards.charge", "member", Effects = {{effects}}, Idempotency = {{idempotency}}, Platform = true)]
+            public sealed record ChargeCard : IOperation<int>;
+            """, "App", Levee);
+
+        Assert.Equal(refused ? ["LEVEE105"] : [], output.Ids);
+        if (refused)
+        {
+            Assert.Contains("Fix: declare Idempotency = Idempotency.Idempotent", output.Errors.Single().GetMessage(System.Globalization.CultureInfo.InvariantCulture),
+                StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
     [InlineData("""[Operation("notes.list", "member")] public sealed record ListNotes : IOperation<int>;""", true)]
     [InlineData("""[Operation("notes.list", "member", Platform = true)] public sealed record ListNotes(string Tenant) : IOperation<int>, IScopedOperation { string IScopedOperation.ScopeKey => Tenant; }""", true)]
     [InlineData("""[Operation("notes.list", "member")] public sealed record ListNotes(string Tenant) : IOperation<int>, IScopedOperation { string IScopedOperation.ScopeKey => Tenant; }""", false)]

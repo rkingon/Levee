@@ -458,8 +458,8 @@ built by hand (`OperationDescriptor.Create`, `new OperationCatalog`, `AddLeveePa
 outside tests it fails the build. So does calling the composition's own plumbing by hand (an assembly's generated
 `LeveeRegistration_*`, `PortSelection`): public only because the root's generated code, in another assembly, calls it.
 And so does writing what the generator writes on an assembly (`[assembly: LeveeHandles(...)]`, `LeveeAdapts`,
-`LeveeRefuses`, `LeveeContract`): the composition takes each as the assembly's word, and `dotnet levee catalog` publishes
-an operation's contract from it.
+`LeveeRefuses`, `LeveeContract`, `LeveeServes`): the composition takes each as the assembly's word, and `dotnet levee
+catalog` publishes what a host serves, and each operation's contract, from them.
 
 Sending by name is Levee's projections' alone. A route of the app's that takes an operation's name and its input as
 JSON (reading the operation's type from its descriptor, `InputType` or `ResultType`, to deserialize it) is a second
@@ -591,7 +591,7 @@ internal sealed class StripePayments(HttpClient http) : IPayments
 [Provider("stripe", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class StripeApi(ProviderClient<StripeApi> stripe)
 {
-    [ProviderAction("charges.create", Repeats.ByKey)]
+    [ProviderAction("charges.create", Acts.ByKey)]
     public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string orderId, CancellationToken ct) =>
         stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey($"order-{orderId}"), ct);
 }
@@ -612,26 +612,38 @@ A typed client sends only from its own actions: a method of the class `ProviderC
 (an adapter holding `ProviderClient<T>`, a method of the client's that isn't an action, a helper over a
 `ProviderClient<T>` of a type parameter, which names no client's actions), one that passes its action by hand, and
 `SendAsync` taken as a method group are refused in every role: each sends as an action whose declaration it isn't, so
-why sending it again does nothing twice would be a guess. Two actions sharing a method's name (overloads) or an
+what it does at the vendor would be a guess. Two actions sharing a method's name (overloads) or an
 action's name are refused too: a send finds its action by its method's name, and its calls are logged by the action's.
 An overload that's the same action calls the one marked.
 
-Every action is sent again (Levee's retries, a job's, a process's next run, a run after a crash), so each is declared
-`Repeats.Safely`, harmless to send again by what it is, or `Repeats.ByKey`, held by the vendor to the idempotency key it
-carries. A keyed action sends its key (`.WithIdempotencyKey(key)`, anywhere in the action, its local functions and
-lambdas included), one it was handed rather than one it makes: a key built from `Guid.NewGuid()`, `Guid.CreateVersion7()`
-or a random number is a new act at the vendor each run, so it's refused. An action that repeats safely sends no key,
-which it has no header for. Taking the key from what the operation was asked (an order's id) is the action's to do: the
-rule sees that it's handed in, not where from.
+Every action is sent again (Levee's retries, a job's, a process's next run, a run after a crash), so each declares what
+it does at the vendor, as a kind sending it again does nothing twice to: `Acts.Reads`, changing nothing there;
+`Acts.Idempotently`, landing the same state however often it's sent (an upsert by id, a delete by id); or `Acts.ByKey`,
+held by the vendor to the idempotency key it carries. A keyed action sends a request that carries its key, one it was
+handed rather than one it makes, and no other action sends one, which it has no header for. The rule follows the request
+and the key through the method that sends them, its local functions and lambdas included: through its locals, the
+request's own `With...` calls and either arm of a condition. So these are refused:
+
+- a keyed action whose request, followed back, never had `.WithIdempotencyKey(key)` put on it;
+- a `WithIdempotencyKey` whose result is dropped: a `ProviderRequest` is never changed in place, so the request sent
+  carries none;
+- a key built from `Guid.NewGuid()`, `Guid.CreateVersion7()` or a random number, there or in a local it was kept in: a
+  new act at the vendor each run;
+- a key sent by an action that isn't `Acts.ByKey`.
+
+A request or a key handed in (a parameter, a field, what another method returns) isn't followed past where it came in:
+taking the key from what the operation was asked (an order's id) is the action's to do, and the rule sees that it's
+handed in, not where from. The client holds the rest before a send, and its last handler holds every attempt to the key
+it was taken with.
 
 ```csharp
 // Wrong: a key made where it's sent, a new one each run
-[ProviderAction("charges.create", Repeats.ByKey)]
+[ProviderAction("charges.create", Acts.ByKey)]
 public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, CancellationToken ct) =>
     stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey(Guid.NewGuid().ToString()), ct);
 
 // Right: the key handed in, from the order the operation was asked to charge
-[ProviderAction("charges.create", Repeats.ByKey)]
+[ProviderAction("charges.create", Acts.ByKey)]
 public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string orderId, CancellationToken ct) =>
     stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey($"order-{orderId}"), ct);
 ```
@@ -639,20 +651,22 @@ public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, strin
 A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`) or read (`ProviderReply.Read<T>`, or the 2xx body
 `SendAsync<T>(request, ct)` reads), is a record class of the vendor's, in every role: a record's members are its
 constructor's, required as declared, so the provider's strict wire holds the vendor to them, and the record is the
-vendor's schema. A `string`, a `JsonElement`, a collection at the root, a class with settable members or a record
-struct holds the vendor to nothing of its own. The rule is one definition (`VendorBodies`), compiled into this analyzer
-and into the client's check before a send, so the build and the wire can't disagree. A body with nothing to read is
+vendor's schema, written as an object of them. A `string`, a `JsonElement`, a collection, a record that's enumerable
+(the wire writes it as an array) or names its own `[JsonConverter]`, a class with settable members or a record struct
+holds the vendor to nothing of its own. The rule is one predicate (`VendorBodies.Admits`), compiled into this analyzer
+and into the client's check before a send, each handing it the same facts of the type (a record class or not; written
+as an object, a collection, or by its own converter), so the build and the wire can't disagree. A body with nothing to read is
 `Unit`; what an action's own read answers (a header's value) needn't be a record.
 
 ```csharp
 // Wrong: text, which holds the vendor to nothing
-[ProviderAction("status", Repeats.Safely)]
+[ProviderAction("status", Acts.Reads)]
 public Task<Result<string>> StatusAsync(CancellationToken ct) => acme.SendAsync(ProviderRequest.Get("status"), r => r.Read<string>(), ct);
 
 // Right: the vendor's record
 internal sealed record AcmeStatus(string State, string? Note);
 
-[ProviderAction("status", Repeats.Safely)]
+[ProviderAction("status", Acts.Reads)]
 public Task<Result<AcmeStatus>> StatusAsync(CancellationToken ct) => acme.SendAsync<AcmeStatus>(ProviderRequest.Get("status"), ct);
 ```
 
@@ -708,11 +722,14 @@ sees Application; a test may declare its own), as a public, top-level, non-gener
   property or field, a constructor, a base, a struct, an interface, a JSON attribute (`[JsonPropertyName]` aside). A
   checked value (an email, a positive quantity) is a value object, its converter the check. The catalog holds the same
   rule where it's made, from the wire's own metadata.
-- **What the published catalog shows is what the wire does**: an enum's members each have a value of their own (an
-  alias, `Big = Large`, is written by one name, so what a caller means by the other is lost) and a wire name of their own,
-  told apart whatever its case, since the wire reads it so (`Pro` and `PRO` are both `pro`; so is a
-  `[JsonStringEnumMemberName("pro")]` on another); a record's members are each written under a name of their own the same
-  way; and a member's default is a value the wire writes and reads back as itself, since `catalog.json` records it as what
+- **What the published catalog shows is what the wire does**: an enum is its members' names and nothing else, each
+  written by its own name camel cased and read back as one name whatever its case, never a number or names joined by
+  commas. So it isn't `[Flags]` (a set of them is a list of a plain enum), carries no System.Text.Json attribute
+  (`[JsonStringEnumMemberName]`, `[JsonConverter]`) on itself or a member, and isn't carried behind a value object
+  (`[ValueObject(typeof(Tier))]`: the member's type is the enum); its members each have a value of their own (an alias,
+  `Big = Large`, is written by one name, so what a caller means by the other is lost) and a name of their own, told apart
+  whatever its case (`Pro` and `PRO` are both `pro`); a record's members are each written under a name of their own the
+  same way; and a member's default is a value the wire writes and reads back as itself, since `catalog.json` records it as what
   a caller that leaves the member out is read as: not a struct's zero (`Guid Id = default`, whose JSON only its converter
   knows; make it `Guid? Id = null`), not null where the member takes none (`string Note = null!`, read in as a null the
   wire refuses to write back out), not an enum value no member names, not a number JSON has none for (`double.NaN`), not
@@ -721,13 +738,16 @@ sees Application; a test may declare its own), as a public, top-level, non-gener
 ```csharp
 public enum Plan { Free, Pro, Premium = Pro }                // refused: Pro and Premium are written by one name
 public enum Tier { Pro, PRO }                                // refused: both are pro on the wire
+[Flags] public enum Tags { None = 0, Red = 1, Blue = 2 }     // refused: Red | Blue has no name; a set is List<Tag>
+public enum Size { Small, [JsonStringEnumMemberName("xl")] Large } // refused: a member is written by its own name, large
 public sealed record Note(string Text = null!);              // refused: null where the member takes none
 public sealed record Order(int Copies = 1, Plan Plan = Plan.Free, Guid? Batch = null, string Note = ""); // in the language
 ```
 - **Value objects say what they write**: a type of the app's that a converter of its own writes, in the input or the
   result, declares the primitive it's written as. No schema can read a converter, so without it every client and agent
-  sees the member as anything at all. A value object is one JSON scalar (a string, number, bool, enum, Guid, date or
-  time): `[ValueObject(typeof(JsonElement))]` or a record would hand its converter whatever shape it likes. A value with
+  sees the member as anything at all. A value object is one JSON scalar (a string, number, bool, Guid, date or time):
+  `[ValueObject(typeof(JsonElement))]` or a record would hand its converter whatever shape it likes, and an enum's names
+  are the catalog's only where the enum is the member's own type. A value with
   members of its own is a record the serializer writes, with no converter. The converter goes on the value's type,
   never on a member, where it would outrank the type's and its check; a library's attribute deriving
   `JsonConverterAttribute` is a converter too. The contract wire holds the same at run time. The members checked, here
@@ -761,7 +781,8 @@ conventional answer:
 - **A create whose caller picks the id** is `Conflicts`: a repeat is refused, as a second insert of the same id. The
   conventional create.
 - **Any other write whose repeat is harmless** (set a status, upsert by key) is `Idempotent`.
-- `None` is only for a write that must never run twice and is never a job: a repeat duplicates, and `IJobs` refuses it.
+- `None` is only for a write that must never run twice and is never a job, nor sent from a process: a repeat duplicates,
+  and `IJobs` and a process refuse it.
   It's the easiest way past this rule, and the wrong one: declared on every write, none of them can ever be enqueued.
 
 ```csharp
@@ -779,6 +800,22 @@ public sealed record EditNote(Guid Id, string Tenant, string Text, uint Version)
 
 [Operation("tenants.create", "platform-admin", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
 public sealed record CreateTenant(Guid Id, string Name) : IOperation<TenantView>;
+```
+
+An operation that acts outside the platform (`Effects.External`) is `Idempotent`, always. No rollback undoes what it did
+there, and everything that runs an operation runs it again: a client's retry, a job's, a process's next run, a parent
+retried with what it sent. `Conflicts` and `None` hold a repeat by the database, which never sees the vendor. Through
+`Levee.Http` the declaration is true by construction: an action that only reads, one idempotent by what it is, or one
+held to the vendor's idempotency key taken from the operation's input. The catalog refuses the same where it's made.
+
+```csharp
+// Wrong: a charge whose repeat the database can't refuse, since the vendor has it (LEVEE105)
+[Operation("cards.charge", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Conflicts)]
+public sealed record ChargeCard(Guid Id, string Tenant, decimal Amount) : IOperation<Charged>, IScopedOperation { ... }
+
+// Right: Idempotent, the vendor holding each repeat to the charge's own id as its idempotency key
+[Operation("cards.charge", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record ChargeCard(Guid Id, string Tenant, decimal Amount) : IOperation<Charged>, IScopedOperation { ... }
 ```
 
 ## LEVEE106: Every operation declares its scope
@@ -1022,3 +1059,33 @@ public sealed record IssuedKey(Guid Id, [property: Secret] string Key);
 ```
 
 The catalog holds the same where it's made, so one built from an assembly the build didn't judge refuses it too.
+
+## LEVEE117: A check decides, it doesn't act
+
+An access policy or an admission decides whether a call runs. It runs for calls that are refused, for a read retried
+freely, for every recheck of a stream, and for a write whose own transaction may roll back: what it sent, enqueued or
+asked a vendor for would be done for a call that never ran, or done again. So it holds nothing that acts: the
+dispatcher, `IJobs` (a job or a process started), Oxbow's client, or a vendor's typed provider client, in its
+constructor, a field or a property, alone or inside another type (`Func<IJobs>`, `Lazy<Dispatcher>`).
+
+At run time the same holds for what the build can't see (a dependency of a dependency): a job is enqueued and a process
+started only from the handler that's running, and what a check sends is held to what a read may do.
+
+```csharp
+// Wrong: an admission that enqueues as it admits (LEVEE117)
+internal sealed class Quota(IJobs jobs, IUsage usage) : IAdmission
+{
+    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
+    {
+        await jobs.EnqueueAsync(new RecordUsage(context.Principal.Subject), null, ct);
+        return await usage.OverAsync(context.Principal.Subject, ct) ? Error.Forbidden("quota.exceeded", "Over quota.") : null;
+    }
+}
+
+// Right: the admission decides from what its port reads; the handler that does the work enqueues it
+internal sealed class Quota(IUsage usage) : IAdmission
+{
+    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) =>
+        await usage.OverAsync(context.Principal.Subject, ct) ? Error.Forbidden("quota.exceeded", "Over quota.") : null;
+}
+```

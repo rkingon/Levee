@@ -109,6 +109,17 @@ public sealed class IdempotencyTests
     }
 
     [Fact]
+    public async Task A_kept_answer_its_contract_cant_read_now_is_refused_on_the_wire_as_it_is_typed()
+    {
+        await ReplayKept("""{"name":"ci","copies":2}""");
+        var input = System.Text.Json.JsonSerializer.SerializeToElement(new Place("acme", "ci"), LeveeJson.Options);
+
+        var again = await _dispatcher.SendFromClientAsync("probe.place", input, Ada, "key-1", CancellationToken.None);
+
+        Assert.Equal(ErrorKind.Internal, again.Error!.Kind);
+    }
+
+    [Fact]
     public async Task A_kept_answer_with_a_member_removed_since_replays()
     {
         var again = await ReplayKept("""{"name":"ci","ref":"r-ci","copies":2,"rush":true}""");

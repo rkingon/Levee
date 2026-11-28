@@ -116,17 +116,6 @@ public sealed class ClientTests : IAsyncDisposable
         Assert.Equal(lost.Keys[0], lost.Keys[1]);
     }
 
-    [Fact]
-    public async Task An_outside_effect_not_declared_safe_to_repeat_is_never_sent_again()
-    {
-        var reference = $"c{Guid.NewGuid():N}";
-
-        var charged = await Client().SendAsync(new Charge("acme", reference), Ct);
-
-        Assert.Equal(ErrorKind.Internal, charged.Error!.Kind);
-        Assert.Equal(1, Counted.Runs[reference]);
-    }
-
     /// <summary>The platform answered, and the body broke off on the way: the status said it was coming.</summary>
     private sealed class CutOffFirstAnswer : DelegatingHandler
     {
@@ -774,8 +763,8 @@ public sealed class ClientTests : IAsyncDisposable
     }
 }
 
-/// <summary>Charges a card, then fails: what it did outside the platform isn't rolled back with it.</summary>
-[Operation("probe.charge", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Conflicts)]
+/// <summary>Charges a card, then fails: what it did outside the platform isn't rolled back with it, so a repeat is harmless only as it declares.</summary>
+[Operation("probe.charge", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
 public sealed record Charge(string Tenant, string Reference) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;

@@ -19,35 +19,46 @@ public sealed class ProviderAttribute(string name) : Attribute
 }
 
 /// <summary>
-/// On a method of a typed provider client: one of the vendor's actions, and why sending it again does nothing twice.
-/// Every action is sent again, by Levee's retries, a job's, a process's next run, or a run after a crash, since each of
-/// them runs at least once; so an action is either harmless to repeat by nature or keyed, and there's no third kind to
-/// hold to one send. The method that sends is the action it sends as: no call restates it.
+/// On a method of a typed provider client: one of the vendor's actions, and what it does at the vendor. Every action is sent
+/// again, by Levee's retries, a job's, a process's next run, or a run after a crash, since each of them runs at least once,
+/// so what an action does is something a repeat does nothing twice to: there's no kind to hold to one send. The method that
+/// sends is the action it sends as: no call restates it.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
-public sealed class ProviderActionAttribute(string name, Repeats repeats) : Attribute
+public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute
 {
     public string Name { get; } = name;
 
-    public Repeats Repeats { get; } = repeats;
+    public Acts Acts { get; } = acts;
 
     /// <summary>
-    /// The header a <see cref="Repeats.ByKey"/> action sends its key in, when the vendor doesn't take the IETF's
-    /// <c>Idempotency-Key</c>. Not for an action that repeats safely, which sends none.
+    /// The header an <see cref="Acts.ByKey"/> action sends its key in, when the vendor doesn't take the IETF's
+    /// <c>Idempotency-Key</c>. Not for any other action, which sends none.
     /// </summary>
     public string? KeyHeader { get; set; }
 }
 
-/// <summary>Why sending a vendor's action again does nothing twice.</summary>
-public enum Repeats
+/// <summary>
+/// What a vendor's action does there, so why sending it again does nothing twice. Only <see cref="Reads"/> is sent outside
+/// the handler of an operation declaring <see cref="Effects.External"/>: the others change the vendor's state, which is what
+/// that declaration says of an operation.
+/// </summary>
+public enum Acts
 {
-    /// <summary>By what it is: a read, or a write that lands the same state however often it's sent (an upsert by the caller's id).</summary>
-    Safely,
+    /// <summary>Changes nothing at the vendor (a lookup, a quote, a translation): sent again, it reads again.</summary>
+    Reads,
 
     /// <summary>
-    /// By the vendor's idempotency key it carries (<see cref="ProviderRequest.WithIdempotencyKey"/>), taken from what the
-    /// operation was asked (an order's id), so every send of it, from every run, carries the same key and the vendor acts once.
+    /// Changes the vendor's state to the same state however often it's sent (an upsert by the caller's id, a delete by id).
     /// Sent only from an operation declaring <see cref="Effects.External"/>.
+    /// </summary>
+    Idempotently,
+
+    /// <summary>
+    /// Changes the vendor's state, held by the vendor to the idempotency key it carries
+    /// (<see cref="ProviderRequest.WithIdempotencyKey"/>), taken from what the operation was asked (an order's id), so every
+    /// send of it, from every run, carries the same key and the vendor acts once. Sent only from an operation declaring
+    /// <see cref="Effects.External"/>.
     /// </summary>
     ByKey,
 }

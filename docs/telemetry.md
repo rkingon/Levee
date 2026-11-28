@@ -31,8 +31,9 @@ so an operation sent from inside another's handler never counts as that handler'
 before its span starts until after it stops, so a listener told of either never sees the sender's operation.
 
 What's told to an app's listeners never changes a call: one that throws as it's told a span started or stopped, or a
-measurement, is logged as a warning, and the call ends as it would have, everything decided on it (its result, whether
-a process may run again) decided first.
+measurement, is logged as a warning, and the call ends as it would have, its result decided first. Levee's histogram is
+made at its first measurement, not with the types every call needs, so one that throws as the meter publishes it is
+logged, that measurement skipped, and nothing else is touched: `Dispatcher.Source` and every call go on.
 
 | Attribute | What it says |
 |---|---|

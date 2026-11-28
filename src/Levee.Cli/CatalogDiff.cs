@@ -93,6 +93,17 @@ internal static class CatalogDiff
         {
             Change(false, "its summary changed.");
         }
+        // A key's retry is answered what was kept only while the result can carry no secret: kept no longer, it can't be read again.
+        if (was.Replayable != now.Replayable)
+        {
+            var kept = now.Replayable ? null : Exchange.OfResult(was).FirstOrDefault(e => e.Kept);
+            Change(kept is not null, now.Replayable
+                ? "its result carries no [Secret] now: a write retried under its key is answered what was kept."
+                : $"its result may carry a [Secret] now, so what it answers isn't kept, and a write retried under its key is refused idempotency.replayed"
+                    + (kept is null ? "."
+                        : $": {kept.Who} is never read again, so a caller retrying to learn its answer is refused. Fix: keep the secret out of this "
+                            + "result, answered once by an operation of its own that issues it."));
+        }
         foreach (var code in was.Errors.Except(now.Errors, StringComparer.Ordinal))
         {
             Change(true, $"no longer declares {code}. A client that branches on it never takes that branch again, and the failure it named comes back as another. "
@@ -149,16 +160,19 @@ internal static class CatalogDiff
     /// <param name="WrittenBefore">The writer is built on the published catalog and the reader on the build's; else the reverse.</param>
     /// <param name="Tolerant">The reader skips a member it doesn't know (<c>LeveeJson.Answers</c>); else it refuses one.</param>
     /// <param name="LeavesOut">The writer may leave out a member with a default, as a caller may; a serializer writes every one.</param>
-    private sealed record Exchange(string Who, bool WrittenBefore, bool Tolerant, bool LeavesOut)
+    /// <param name="Kept">The writer is the platform, keeping what it answered for its reader to read again later.</param>
+    private sealed record Exchange(string Who, bool WrittenBefore, bool Tolerant, bool LeavesOut, bool Kept = false)
     {
         /// <summary>
         /// What's sent: by a caller built on the published catalog, which may leave out what has a default; and kept by a job
-        /// queued under it, every member as the wire wrote it. The platform reads both strictly. A subscription isn't queued;
-        /// an internal operation has no caller outside the build.
+        /// queued under it, every member as the wire wrote it. The platform reads both strictly. Only what a job may run is
+        /// queued (<see cref="Queued"/>); an internal operation has no caller outside the build.
         /// </summary>
         public static Exchange[] OfInput(View was) => Of(
             was.Internal ? null : new Exchange($"a caller built on {CatalogFile.Name}", WrittenBefore: true, Tolerant: false, LeavesOut: true),
-            was.Streams ? null : new Exchange($"a job queued under {CatalogFile.Name}", WrittenBefore: true, Tolerant: false, LeavesOut: false));
+            Queued.Refusal(was.Name, was.Idempotency, was.Streams) is null
+                ? new Exchange($"a job queued under {CatalogFile.Name}", WrittenBefore: true, Tolerant: false, LeavesOut: false)
+                : null);
 
         /// <summary>
         /// What's answered: read by a client built on the published catalog, from the build's platform; and an answer the
@@ -167,7 +181,8 @@ internal static class CatalogDiff
         /// </summary>
         public static Exchange[] OfResult(View was) => Of(
             was.Internal ? null : new Exchange($"a client built on {CatalogFile.Name}", WrittenBefore: false, Tolerant: true, LeavesOut: false),
-            was.Streams ? null : new Exchange("an answer the platform kept before (a key's replay, a process's recorded step)", WrittenBefore: true, Tolerant: true, LeavesOut: false));
+            was.Streams ? null : new Exchange("an answer the platform kept before (a key's replay, a process's recorded step)", WrittenBefore: true, Tolerant: true,
+                LeavesOut: false, Kept: true));
 
         private static Exchange[] Of(params Exchange?[] exchanges) => [.. exchanges.OfType<Exchange>()];
 

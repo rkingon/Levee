@@ -9,7 +9,10 @@ public sealed class ProviderOptions
     /// <summary>One attempt's time, to its answer's last byte.</summary>
     public TimeSpan AttemptTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
-    /// <summary>How many times an action declared safe to repeat is sent again after a transient failure. Any other is sent once.</summary>
+    /// <summary>
+    /// How many times an action is sent again within its call after a transient failure that names no wait: every action, since
+    /// each is harmless to repeat by what it does (<see cref="Acts"/>), a keyed one with its one key.
+    /// </summary>
     public int Retries { get; set; } = 3;
 
     /// <summary>The wait before the first retry, doubled for each one after it, with jitter.</summary>

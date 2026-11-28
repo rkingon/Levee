@@ -17,7 +17,7 @@ public sealed class TurnAttribute(Reach reach) : Attribute
     public bool Pinned { get; set; }
 }
 
-[Operation("probe.speak", "member", Effects = Effects.External, Idempotency = Idempotency.Conflicts, Platform = true)]
+[Operation("probe.speak", "member", Effects = Effects.External, Idempotency = Idempotency.Idempotent, Platform = true)]
 [Turn(Reach.Outside, Pinned = true)]
 public sealed record Speak(string Text) : IOperation<Unit>;
 

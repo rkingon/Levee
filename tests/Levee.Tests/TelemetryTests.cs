@@ -17,6 +17,42 @@ public sealed class TelemetryTests
     private static object? Tag(Activity span, string name) => span.GetTagItem(name);
 
     [Fact]
+    public void A_listener_that_throws_as_the_meter_publishes_its_instrument_never_breaks_the_dispatcher()
+    {
+        // Levee loaded afresh, so its types are made again here, as they are once in an app's life; the listener is the
+        // process's, as an app's exporter is.
+        var fresh = new System.Runtime.Loader.AssemblyLoadContext("levee-fresh", isCollectible: true);
+        var armed = 0;
+        using var throwing = new System.Diagnostics.Metrics.MeterListener
+        {
+            InstrumentPublished = (instrument, _) =>
+            {
+                if (Volatile.Read(ref armed) == 1 && instrument.Meter.Name == LeveeTelemetry.MeterName)
+                {
+                    throw new InvalidOperationException("a listener, failing");
+                }
+            },
+        };
+        throwing.Start();
+        Interlocked.Exchange(ref armed, 1);
+        try
+        {
+            var levee = fresh.LoadFromAssemblyPath(typeof(Dispatcher).Assembly.Location);
+
+            var source = levee.GetType("Levee.Dispatcher")!.GetField("Source")!.GetValue(null);
+            var measure = levee.GetType("Levee.Telemetry")!.GetMethod("Measure", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+            measure.Invoke(null, [0.1, new TagList(), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "probe.echo"]);
+            measure.Invoke(null, [0.1, new TagList(), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "probe.echo"]);
+
+            Assert.NotNull(source);
+        }
+        finally
+        {
+            fresh.Unload();
+        }
+    }
+
+    [Fact]
     public async Task A_committed_write_says_its_handler_ran_and_its_transaction_committed_and_names_no_one()
     {
         using var traced = Traced.Start();
@@ -284,13 +320,14 @@ public sealed class TelemetryTests
     [Fact]
     public async Task A_write_whose_process_attempt_was_superseded_never_ran_and_rolled_back()
     {
-        var principal = new Member("ada", "acme");
+        // A process's run: what it sends may run again.
+        var principal = new Member("ada", "acme", Admin: true);
         Dispatcher.HoldToAttempt(principal, (_, _) => throw new AttemptSuperseded(new InvalidOperationException("taken over")));
         using var traced = Traced.Start();
 
-        await Assert.ThrowsAsync<AttemptSuperseded>(() => Build().SendAsync(new Remember("acme", "milk", "1234"), principal, Ct));
+        await Assert.ThrowsAsync<AttemptSuperseded>(() => Build().SendAsync(new ChildWrites(Guid.CreateVersion7()), principal, Ct));
 
-        var span = traced.Span("probe.remember");
+        var span = traced.Span("probe.child_writes");
         Assert.Equal((false, "rolled_back", LeveeErrors.Cancelled), (Tag(span, "levee.handler.ran"), Tag(span, "levee.transaction.outcome"), Tag(span, "levee.error.code")));
         Cancelled(Assert.Single(traced.Measurements), "send");
     }

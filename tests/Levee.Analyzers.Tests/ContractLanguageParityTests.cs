@@ -18,6 +18,17 @@ public sealed class ContractLanguageParityTests
 
         """;
 
+    private const string TierValue = """
+        public enum Plan { Pro, Free }
+        [System.Text.Json.Serialization.JsonConverter(typeof(TierJson))][ValueObject(typeof(Plan))] public readonly record struct Tier(Plan Value);
+        public sealed class TierJson : System.Text.Json.Serialization.JsonConverter<Tier>
+        {
+            public override Tier Read(ref System.Text.Json.Utf8JsonReader r, System.Type t, System.Text.Json.JsonSerializerOptions o) => new(System.Text.Json.JsonSerializer.Deserialize<Plan>(ref r, o));
+            public override void Write(System.Text.Json.Utf8JsonWriter w, Tier v, System.Text.Json.JsonSerializerOptions o) => System.Text.Json.JsonSerializer.Serialize(w, v.Value, o);
+        }
+
+        """;
+
     [Theory]
     // In the language.
     [InlineData("", "int A, string? B, System.Guid C, System.DateOnly D, System.TimeSpan E, System.Version F, System.Uri G", false, false)]
@@ -57,6 +68,10 @@ public sealed class ContractLanguageParityTests
     [InlineData("public sealed record Order(int Quantity, int Price) { public int Total => Quantity * Price; }", "Order A", true, false)]
     [InlineData("public sealed record Amount { public int Value { get; init; } }", "Amount A", true, false)]
     [InlineData("public sealed record Money { public int Amount { get; } public Money(int amount) => Amount = amount; }", "Money A", true, true)]
+    [InlineData("[System.Flags] public enum Tags { None = 0, Red = 1, Blue = 2 }", "Tags A", true, false)]
+    [InlineData("[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<Plan>))] public enum Plan { Pro, Free }", "Plan A", true, false)]
+    [InlineData("public enum Plan { [System.Text.Json.Serialization.JsonStringEnumMemberName(\"pro-plan\")] Pro, Free }", "Plan A", true, false)]
+    [InlineData(TierValue, "Tier A, Tier? B", true, false)]
     [InlineData("public sealed record Line([property: System.Text.Json.Serialization.JsonIgnore] int Sku);", "Line A", true, false)]
     [InlineData("[System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip)] public sealed record Line(int Sku);", "Line A", true, false)]
     // What only the source shows: a parameter's member declared again, set from something else.

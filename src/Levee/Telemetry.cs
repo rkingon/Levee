@@ -73,11 +73,11 @@ internal sealed class Observation : ITransactionWitness, IDisposable
     /// enqueued it, linked rather than made the parent: see <see cref="Telemetry.Links"/>. From before its span starts until
     /// after it stops, no operation is current but its own handler's: a call sent from inside another's handler (an admission,
     /// a handler sending another operation) never runs as that handler's, nor is any listener told it as that handler's.
+    /// <paramref name="sentFrom"/> is what sent it from inside another call, read before anything of this one ran.
     /// </summary>
-    public static Observation Start(Call call, OperationDescriptor operation, Principal? principal, OperationCatalog catalog, TimeProvider time, ILogger log,
-        ActivityContext enqueuedBy = default)
+    public static Observation Start(Call call, OperationDescriptor operation, Principal? principal, Sender? sentFrom, OperationCatalog catalog,
+        TimeProvider time, ILogger log, ActivityContext enqueuedBy = default)
     {
-        var sentFrom = AmbientOperation.Current is { } handler ? Sender.Of(handler.Descriptor) : AmbientOperation.Checking ? Sender.Check : null;
         var outside = AmbientOperation.Suspend();
         var before = Activity.Current;
         var activity = Telemetry.Start(call == Call.Recheck ? $"{operation.Name} recheck" : operation.Name, Telemetry.Links(enqueuedBy), before, log);
@@ -166,17 +166,58 @@ internal sealed class Observation : ITransactionWitness, IDisposable
 /// </summary>
 internal static partial class Telemetry
 {
-    internal static readonly string? Version = typeof(Telemetry).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-        .Split('+')[0];
+    /// <summary>
+    /// Levee's version, which its source and meter carry. Its own type, so that what <see cref="Dispatcher.Source"/> needs to be
+    /// made is nothing a listener is told of.
+    /// </summary>
+    internal static class Version
+    {
+        internal static readonly string? Of = typeof(Version).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            .Split('+')[0];
+    }
 
-    private static readonly Meter Meter = new(LeveeTelemetry.MeterName, Version);
+    private static readonly Meter Meter = new(LeveeTelemetry.MeterName, Version.Of);
 
     private const string DurationName = "levee.operation.duration";
 
-    // OpenTelemetry's advised boundaries for a request's duration, in seconds, as ASP.NET Core's own histograms use.
-    private static readonly Histogram<double> Duration = Meter.CreateHistogram(DurationName, "s",
-        "How long a call to an operation took, from its dispatch to its outcome, by how it ended.",
-        advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10] });
+    private static Histogram<double>? _duration;
+
+    /// <summary>
+    /// Made at the first measurement, not with the type: publishing it tells the app's listeners, and one that throws is
+    /// logged and that measurement skipped, never a failure of the type every call needs.
+    /// </summary>
+    private static Histogram<double>? Duration(ILogger log, string span)
+    {
+        if (Volatile.Read(ref _duration) is { } made)
+        {
+            return made;
+        }
+        try
+        {
+            // OpenTelemetry's advised boundaries for a request's duration, in seconds, as ASP.NET Core's own histograms use.
+            var created = Meter.CreateHistogram(DurationName, "s", "How long a call to an operation took, from its dispatch to its outcome, by how it ended.",
+                advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10] });
+            return Interlocked.CompareExchange(ref _duration, created, null) ?? created;
+        }
+        catch (Exception e)
+        {
+            LogListenerFailed(log, e, span);
+            return null;
+        }
+    }
+
+    /// <summary>One measurement of how long a call took: a listener that throws is logged, and the call goes on.</summary>
+    internal static void Measure(double seconds, in TagList tags, ILogger log, string span)
+    {
+        try
+        {
+            Duration(log, span)?.Record(seconds, tags);
+        }
+        catch (Exception e)
+        {
+            LogListenerFailed(log, e, span);
+        }
+    }
 
     /// <summary>OpenTelemetry's value for an attribute outside its known set: a code no catalog declares.</summary>
     internal const string Other = "_OTHER";
@@ -209,11 +250,11 @@ internal static partial class Telemetry
     /// A span of Levee's, started as a child of <paramref name="before"/> (what's current). A listener told it started that
     /// throws is logged: the span started before it was told, so it's current, and the call goes on with it.
     /// </summary>
-    internal static Activity? Start(string name, IEnumerable<ActivityLink>? links, Activity? before, ILogger log)
+    internal static Activity? Start(string name, IEnumerable<ActivityLink>? links, Activity? before, ILogger log, ActivityKind kind = ActivityKind.Internal)
     {
         try
         {
-            return Dispatcher.Source.StartActivity(name, ActivityKind.Internal, parentContext: default, links: links);
+            return Dispatcher.Source.StartActivity(name, kind, parentContext: default, links: links);
         }
         catch (Exception e)
         {
@@ -269,14 +310,7 @@ internal static partial class Telemetry
             tags.Add(Tag.ErrorType, LeveeErrors.Internal);
         }
         // Recorded while the call's span is current, so an exemplar points at its trace.
-        try
-        {
-            Duration.Record(elapsed.TotalSeconds, tags);
-        }
-        catch (Exception e)
-        {
-            LogListenerFailed(log, e, observed.Operation.Name);
-        }
+        Measure(elapsed.TotalSeconds, tags, log, observed.Operation.Name);
         if (activity is null)
         {
             return;

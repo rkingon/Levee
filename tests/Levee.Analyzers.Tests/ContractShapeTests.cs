@@ -14,7 +14,7 @@ public sealed class ContractShapeTests
         using System.Text.Json.Serialization;
         using Levee;
         namespace App;
-        public enum Tier { Free, [JsonStringEnumMemberName("pro_plus")] ProPlus }
+        public enum Tier { Free, ProPlus }
         [JsonConverter(typeof(ZipJson))][ValueObject(typeof(string), Pattern = "^[0-9]{5}$")] public readonly record struct Zip(string Value);
         public sealed class ZipJson : JsonConverter<Zip>
         {
@@ -52,6 +52,7 @@ public sealed class ContractShapeTests
             {
               "input": "App.PlaceOrder",
               "result": "App.Page<App.Line?>?",
+              "replayable": true,
               "types": {
                 "App.Card": { "kind": "record", "members": [{ "name": "last4", "type": "string" }] },
                 "App.Cash": { "kind": "record", "members": [] },
@@ -79,7 +80,7 @@ public sealed class ContractShapeTests
                   { "name": "tiers", "type": "list<App.Tier>" },
                   { "name": "note", "type": "string?", "default": null },
                   { "name": "size", "type": "int", "default": 1 }] },
-                "App.Tier": { "kind": "enum", "values": ["free", "pro_plus"] },
+                "App.Tier": { "kind": "enum", "values": ["free", "proPlus"] },
                 "App.Zip": { "kind": "value", "wire": "string", "format": null, "pattern": "^[0-9]{5}$" }
               }
             }
@@ -147,6 +148,7 @@ public sealed class ContractShapeTests
     [InlineData("[assembly: Levee.LeveeContract(typeof(App.Ping), \"{}\")]", true)]
     [InlineData("[assembly: Levee.LeveeHandles(typeof(App.Ping))]", true)]
     [InlineData("[assembly: Levee.LeveeRefuses(\"access.denied\")]", true)]
+    [InlineData("[assembly: Levee.LeveeServes(typeof(App.Ping))]", true)]
     [InlineData("[assembly: System.Reflection.AssemblyDescription(\"pings\")]", false)]
     public async Task What_the_generator_writes_on_an_assembly_is_never_written_by_hand(string attribute, bool refused)
     {

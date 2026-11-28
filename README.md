@@ -17,7 +17,7 @@ pipeline: authorize, scope, open the unit of work, run the handler, audit, commi
 | `Levee.Oxbow` | `IJobs` on Oxbow: an operation enqueued in its caller's transaction, run later through the pipeline. |
 | `Levee.AspNetCore` | `GET /ops`, `POST /ops/{name}` and, for a subscription, `GET /ops/{name}/events?input={json}` (server-sent events): the catalog over HTTP, no logic of its own. |
 | `Levee.Client` | A typed client for `/ops`: send an operation, get its `Result`, typed by a Contracts project's `LeveeCatalog`; a write retried under one idempotency key. For Client and Host projects; the core roles can't reference it. |
-| `Levee.Http` | A vendor's API from an adapter: a typed client per provider through `IHttpClientFactory`, every action safe to send again by what it is or by the vendor's idempotency key, so retried, its failures as Levee's, its logs the exchange's shape and never a body, an event per attempt ([docs/providers.md](docs/providers.md)). For Adapter and Infrastructure projects; the core roles, Client and Projection can't reference it. |
+| `Levee.Http` | A vendor's API from an adapter: a typed client per provider through `IHttpClientFactory`, every action declared by what it does at the vendor, each kind safe to send again, so retried, its failures as Levee's, its logs the exchange's shape and never a body, an event per attempt ([docs/providers.md](docs/providers.md)). For Adapter and Infrastructure projects; the core roles, Client and Projection can't reference it. |
 | `Levee.Mcp` | The catalog over MCP: a tool per operation a client may call, through the dispatcher, no logic of its own. |
 | `Levee.Testing` | Postgres for pipeline tests as production has it (Testcontainers): Levee's schema run by the owner, the app's role held to row-level security. Test and TestSupport projects only. |
 | `Levee.Cli` | `dotnet levee`: scaffold an app, generate operations, list and publish the catalog and hold the build to it, print the database's SQL. Pinned per app. |
@@ -141,7 +141,7 @@ line, with why. The Host composes and
 drives: it names nothing of Application's or Domain's, and reaches them only through the dispatcher (LEVEE013).
 
 An adapter calls a vendor over HTTP through a typed provider client (`Levee.Http`): the vendor's records and
-actions, each declared to repeat safely or by the vendor's idempotency key, mapped into the app's own types by the adapter, so none of the vendor's
+actions, each declared by what it does at the vendor (it reads, acts idempotently, or acts by the vendor's idempotency key), mapped into the app's own types by the adapter, so none of the vendor's
 leaves it ([docs/providers.md](docs/providers.md)).
 
 ## An operation
@@ -178,9 +178,11 @@ app.MapLeveeOperations(http => MyAuth.PrincipalAsync(http)); // a lookup if need
 - An operation declares only reads unless it says otherwise, and runs in a `read only` transaction: an undeclared write
   is `effects.undeclared`, refused by Postgres. What it sends from its handler is what it does: an operation sent there
   declares no effect its sender doesn't (a read sends reads; only an `External` one sends an `External` one), and a sender
-  that may be run again sends nothing that may not, since its repeat would send it again. A check (an access policy, an
-  admission) has no effects, so what it sends is held as a read's is. Each is a bug, answered `internal` before the sent
-  operation's handler runs.
+  that may be run again sends nothing that may not, since its repeat would send it again; a process, which runs at least
+  once, sends only what may run again. A check (an access policy, an admission) decides and doesn't act: it holds nothing
+  that acts (LEVEE117), what it sends is held as a read's is, and a job is enqueued or a process started only from the
+  handler that's running. A task a handler or a check left running after it ended sends nothing. Each is a bug, answered
+  `internal` before the sent operation's handler runs.
 - Every operation declares one scope (LEVEE106): its input's (`IScopedOperation`), its caller's (`CallerScoped = true`, from
   a principal that is an `IScopedPrincipal`: an API key issued to one tenant), none (`Unscoped = true`: it sees no tenant's
   rows, only `Shared` tables), or every scope (`Platform = true`). The
@@ -350,7 +352,7 @@ build output alone is enough to write it right. [docs/rules.md](docs/rules.md) i
 | LEVEE023 | An Adapter or Infrastructure project makes, asks for, holds or sends through no `HttpClient` of its own: a vendor is called through its typed provider client, which sends only from its declared actions, each repeating safely or by a key it's handed, and its bodies the vendor's records. |
 | LEVEE101–103 | Every operation has exactly one handler, and names are unique (checked where the catalog is built). |
 | LEVEE104 | An operation is a public top-level class with `[Operation(name, access)]` and `IOperation<T>`; names are lowercase and dotted. |
-| LEVEE105 | An operation with effects declares its idempotency. |
+| LEVEE105 | An operation with effects declares its idempotency; one acting outside the platform is `Idempotent`. |
 | LEVEE106 | An operation is scoped or declared platform-wide, never neither or both. |
 | LEVEE107 | Every port the Host sees has an adapter. |
 | LEVEE108 | A port is bound one way: one unnamed adapter, or named adapters chosen by its `SelectedBy` setting. |
@@ -362,6 +364,7 @@ build output alone is enough to write it right. [docs/rules.md](docs/rules.md) i
 | LEVEE114 | An `IVersionedOperation` declares a write: what it changes is held to the version its caller saw. |
 | LEVEE115 | A process's input and a step's result, which a job keeps and reads back, are in the contract language. |
 | LEVEE116 | A read's result (a subscription's item) holds no `[Secret]`, which is shown once, by the write that makes it: personal data is `[Personal]`. |
+| LEVEE117 | An access policy or an admission holds nothing that acts (the dispatcher, `IJobs`, Oxbow's client, a vendor's provider client): a check decides, the handler acts. |
 
 ## Decisions
 

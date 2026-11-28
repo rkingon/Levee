@@ -1,4 +1,5 @@
 using Levee.Cli;
+using Microsoft.CodeAnalysis;
 
 namespace Levee.Cli.Tests;
 
@@ -374,6 +375,7 @@ public sealed class CliTests : IDisposable
                 "summary": "The tenant's notes, oldest first.",
                 "type": "Sample.Contracts.ListNotes",
                 "result": "list<Sample.Contracts.NoteView?>",
+                "replayable": true,
                 "errors": [],
                 "refusals": [],
             """.ReplaceLineEndings("\n"), output, StringComparison.Ordinal);
@@ -392,13 +394,13 @@ public sealed class CliTests : IDisposable
     }
 
     /// <summary>A project whose build is the Sample beside these tests, for what reads a project's build with --no-build.</summary>
-    private string StandIn(string name = "Host", string? build = null)
+    private string StandIn(string name = "Host", string? build = null, string? assets = null)
     {
         Directory.CreateDirectory(Path.Combine(_dir, name));
         var project = Path.Combine(_dir, name, $"{name}.csproj");
         File.WriteAllText(project, $"""
             <Project>
-              <PropertyGroup><TargetPath>{build ?? Path.Combine(AppContext.BaseDirectory, "Sample.Application.dll")}</TargetPath></PropertyGroup>
+              <PropertyGroup><TargetPath>{build ?? Path.Combine(AppContext.BaseDirectory, "Sample.Application.dll")}</TargetPath><ProjectAssetsFile>{assets}</ProjectAssetsFile></PropertyGroup>
               <Target Name="Restore" />
               <Target Name="Build" />
             </Project>
@@ -536,12 +538,54 @@ public sealed class CliTests : IDisposable
 
         var (code, served, _) = await Run(_dir, "catalog", project, "--no-build", "--json");
         var (_, beside, _) = await Run(_dir, "catalog", output, "--json");
+        var (_, alone, _) = await Run(_dir, "catalog", stray.Directory, "--json");
 
         Assert.Equal(0, code);
         Assert.Contains(CatalogFile.Parse(served, "the build"), o => o.Name == "notes.create");
         Assert.DoesNotContain(CatalogFile.Parse(served, "the build"), o => o.Name == "stray.ping");
-        // A directory is every assembly in it.
-        Assert.Contains(CatalogFile.Parse(beside, "the directory"), o => o.Name == "stray.ping");
+        // A directory is every assembly in it: what its composition serves, when one is there, else what they declare.
+        Assert.Contains(CatalogFile.Parse(beside, "the directory"), o => o.Name == "notes.create");
+        Assert.DoesNotContain(CatalogFile.Parse(beside, "the directory"), o => o.Name == "stray.ping");
+        Assert.Contains(CatalogFile.Parse(alone, "the directory"), o => o.Name == "stray.ping");
+    }
+
+    [Fact]
+    public void Catalog_of_a_host_is_what_its_composition_serves_not_a_contracts_project_it_only_calls()
+    {
+        using var build = new Generated();
+        List<MetadataReference> framework = [.. Generated.Framework(Generated.Runtime), .. build.Levee()];
+        var contracts = build.Compile("Contracts", "App.Contracts", framework, Generated.Usings,
+            """using Levee; namespace App; [Operation("notes.ping", "member", Platform = true)] public sealed record Ping() : IOperation<int>;""");
+        var remote = build.Compile("Contracts", "Remote.Contracts", framework, Generated.Usings,
+            """using Levee; namespace Remote; [Operation("remote.ping", "member", Platform = true)] public sealed record Ping() : IOperation<int>;""");
+        var application = build.Compile("Application", "App.Application", [.. framework, MetadataReference.CreateFromFile(contracts)], Generated.Usings, """
+            using Levee;
+            namespace App;
+            public sealed class PingHandler : IOperationHandler<Ping, int>
+            {
+                public Task<Result<int>> HandleAsync(Ping operation, OperationContext context, CancellationToken ct) => Task.FromResult(Result<int>.Success(1));
+            }
+            """);
+        var composition = build.Compile("Composition", "App.Composition", [.. framework, MetadataReference.CreateFromFile(contracts), MetadataReference.CreateFromFile(application)],
+            Generated.Usings, "namespace App; internal static class Wiring;");
+        var host = build.Compile("Host", "App.Host", [.. framework, MetadataReference.CreateFromFile(composition), MetadataReference.CreateFromFile(remote)],
+            Generated.Usings, "namespace App; public static class Calls { public static System.Type Served => typeof(Levee.Generated.LeveeComposition); public static System.Type Remote => typeof(Remote.Ping); }");
+
+        Assert.Equal(["notes.ping"], CatalogCommand.Read(host).Select(o => o.Name));
+        Assert.Equal(["notes.ping"], CatalogCommand.Read(build.Directory).Select(o => o.Name));
+    }
+
+    [Fact]
+    public void Catalog_of_a_host_that_only_calls_serves_nothing()
+    {
+        using var build = new Generated();
+        List<MetadataReference> framework = [.. Generated.Framework(Generated.Runtime), .. build.Levee()];
+        var remote = build.Compile("Contracts", "Remote.Contracts", framework, Generated.Usings,
+            """using Levee; namespace Remote; [Operation("remote.ping", "member", Platform = true)] public sealed record Ping() : IOperation<int>;""");
+        var host = build.Compile("Host", "App.Host", [.. framework, MetadataReference.CreateFromFile(remote)], Generated.Usings,
+            "namespace App; public static class Calls { public static System.Type Remote => typeof(Remote.Ping); }");
+
+        Assert.Empty(CatalogCommand.Read(host));
     }
 
     [Fact]
@@ -579,20 +623,28 @@ public sealed class CliTests : IDisposable
             }
             """);
 
-        Assert.Contains(CatalogCommand.Read(output, packages), o => o.Name == "notes.create");
+        Assert.Contains(CatalogCommand.Read(output, [packages]), o => o.Name == "notes.create");
     }
 
     [Fact]
     public void Catalog_reads_the_operations_of_a_roled_assembly_restore_put_in_the_packages_folder()
     {
         // The app's Contracts shipped as a package: its operations are only where the deps.json says restore put it.
+        var packages = Path.Combine(_dir, "packages");
+        var output = ContractsRestoredTo(packages);
+
+        Assert.Contains(CatalogCommand.Read(output, [packages]), o => o.Name == "notes.create");
+    }
+
+    /// <summary>The Sample's Application built alone, its Contracts restored as a package to <paramref name="packages"/>: the deps.json naming it there.</summary>
+    private string ContractsRestoredTo(string packages)
+    {
         var output = Directory.CreateDirectory(Path.Combine(_dir, "bin")).FullName;
         foreach (var sample in Directory.GetFiles(AppContext.BaseDirectory, "Sample.*.dll").Where(f => !f.EndsWith("Sample.Contracts.dll", StringComparison.Ordinal)))
         {
             File.Copy(sample, Path.Combine(output, Path.GetFileName(sample)));
         }
         File.Copy(Path.Combine(AppContext.BaseDirectory, "Levee.dll"), Path.Combine(output, "Levee.dll"));
-        var packages = Path.Combine(_dir, "packages");
         Directory.CreateDirectory(Path.Combine(packages, "sample.contracts", "1.0.0", "lib", "net10.0"));
         File.Copy(Path.Combine(AppContext.BaseDirectory, "Sample.Contracts.dll"), Path.Combine(packages, "sample.contracts", "1.0.0", "lib", "net10.0", "Sample.Contracts.dll"));
         File.WriteAllText(Path.Combine(output, "Sample.Application.deps.json"), """
@@ -605,8 +657,38 @@ public sealed class CliTests : IDisposable
                 "Sample.Contracts/1.0.0": { "type": "package", "path": "sample.contracts/1.0.0" } }
             }
             """);
+        return output;
+    }
 
-        Assert.Contains(CatalogCommand.Read(output, packages), o => o.Name == "notes.create");
+    [Fact]
+    public async Task Catalog_of_a_project_reads_its_packages_from_the_folders_its_restore_resolved()
+    {
+        // A NuGet.Config of the app's put its packages somewhere of its own; restore's assets file says where.
+        var packages = Path.Combine(_dir, "own-packages");
+        var output = ContractsRestoredTo(packages);
+        var assets = Path.Combine(_dir, "project.assets.json");
+        File.WriteAllText(assets, $$"""{ "version": 3, "packageFolders": { {{System.Text.Json.JsonSerializer.Serialize(packages + Path.DirectorySeparatorChar)}}: {} } }""");
+        var project = StandIn(build: Path.Combine(output, "Sample.Application.dll"), assets: assets);
+
+        var (code, json, error) = await Run(_dir, "catalog", project, "--no-build", "--json");
+
+        Assert.True(code == 0, error);
+        Assert.Contains(CatalogFile.Parse(json, "the build"), o => o.Name == "notes.create");
+    }
+
+    [Fact]
+    public async Task Catalog_names_a_package_its_deps_json_says_restore_put_somewhere_it_isnt()
+    {
+        var output = ContractsRestoredTo(Path.Combine(_dir, "elsewhere"));
+        var assets = Path.Combine(_dir, "project.assets.json");
+        File.WriteAllText(assets, $$"""{ "version": 3, "packageFolders": { {{System.Text.Json.JsonSerializer.Serialize(Path.Combine(_dir, "empty") + Path.DirectorySeparatorChar)}}: {} } }""");
+        var project = StandIn(build: Path.Combine(output, "Sample.Application.dll"), assets: assets);
+
+        var (code, _, error) = await Run(_dir, "catalog", project, "--no-build", "--json");
+
+        Assert.Equal(1, code);
+        Assert.Contains("references Sample.Contracts, which its deps.json says restore put at sample.contracts/1.0.0/lib/net10.0/Sample.Contracts.dll", error, StringComparison.Ordinal);
+        Assert.Contains("Fix: restore the project", error, StringComparison.Ordinal);
     }
 
     [Fact]

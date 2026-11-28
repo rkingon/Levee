@@ -43,17 +43,18 @@ integration event is the same shape: the event is the job.
 - **At least once.** An operation declaring `Idempotency.None` can't be enqueued, nor a subscription (a job answers once). One carrying a `[Secret]` anywhere in its
   input is refused unless jobs seal their inputs.
 - **Failures:** a transient one (`Unavailable`, `internal`) is retried with Oxbow's backoff, or after the failure's own
-  `RetryAfter` when it has one (a vendor's rate limit); anything else cancels the job. An operation that acts outside the
-  platform (`Effects.External`) is retried only when it declares `Idempotency.Idempotent`, as a client retries it: its
-  writes rolled back, but what it did outside (a charge, a message) may have happened, so any other failure of one cancels
-  the job, its `RetryAfter` included, for a person to look at.
+  `RetryAfter` when it has one (a vendor's rate limit); anything else cancels the job. Its writes in the platform rolled
+  back, and what it did outside is harmless to repeat: an operation that acts outside the platform (`Effects.External`)
+  declares `Idempotency.Idempotent` (LEVEE105), true through `Levee.Http` by construction. What a job's run decided (a
+  cancellation, a retry) is what Oxbow is told: the run's services are disposed first, and one that throws as it's
+  disposed is logged, never the job's outcome.
 - **What it sends, it does:** an operation its handler sends is held to what the job's operation declares: an effect it
   doesn't declare, or one that may not run again sent from one that may, is a bug before the sent one's handler runs, so
   a job retried by what it declares never sends again what may not be.
 - **Interrupted is not failed.** A job stopped mid-handler (a shutdown, a crash, a lost lease) is run again: that's
   at-least-once delivery itself, and no rule of Levee's can tell whether a vendor call it had made went through. A
-  vendor's action through `Levee.Http` is harmless to send again, by what it is or by the idempotency key it carries,
-  taken from the operation's input (never made per send), so a run again is a repeat the vendor answers once
+  vendor's action through `Levee.Http` is harmless to send again, by what it does (a read, an idempotent change) or by the
+  idempotency key it carries, taken from the operation's input (never made per send), so a run again is a repeat the vendor answers once
   ([providers.md](providers.md)); an effect of another kind (an email over SMTP) is the operation's to hold.
 - **Traced:** its span links to the operation that enqueued it, whose trace it carries beside its input
   ([telemetry.md](telemetry.md#jobs-and-processes)).
@@ -110,12 +111,11 @@ the run.
   step again. A port's call and `SendAsync` both answer one.
 - **At least once.** A result is recorded after its step runs, so a run that dies in between runs it again: a vendor call
   takes an idempotency key.
-- **A failure that can't run again ends the process's runs.** The rule a job is retried by holds a process's next run too:
-  when an operation it sends (from a step, from its context, or through a helper it hands the principal to) fails, and
-  acts outside the platform without declaring `Idempotency.Idempotent` (or declares `Idempotency.None`), the failure is
-  answered to the run, which may carry on (record the decline, tell someone); but that run is its last. However it ends
-  other than by returning (an exception, a snooze), the job is cancelled with that failure's code, for a person to look
-  at, rather than run again from the top, which would send the operation again.
+- **It sends only what may run again.** A process runs at least once, from the top after a failure or a snooze, so an
+  operation it sends (from a step, from its context, or through a helper it hands the principal to) declares a repeat
+  safe, as a job's operation does: one declaring `Idempotency.None` is a bug, answered `internal` before its handler
+  runs. What the run decided (done, snoozed, retried, superseded) is what Oxbow is told, whatever its services' cleanup
+  does.
 - **Names identify results.** Name a step for what it does, unique in the process; renaming it runs it again.
 - **Results travel on the contract wire** (`LeveeJson.Options`), kept with the job (Oxbow's `job_step`), and are never
   null. A result whose type declares a `[Secret]` is refused before the step acts, unless jobs seal their inputs, which

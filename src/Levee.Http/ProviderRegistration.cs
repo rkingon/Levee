@@ -55,12 +55,10 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
 }
 
 /// <summary>One of a typed client's actions, as its method declares it: <paramref name="KeyHeader"/> is the header a keyed one sends its key in.</summary>
-internal sealed record ProviderAction(string Name, Repeats Repeats, string? KeyHeader)
+internal sealed record ProviderAction(string Name, Acts Acts, string? KeyHeader)
 {
     /// <summary>The IETF's header for a request's idempotency key (draft-ietf-httpapi-idempotency-key-header), which most vendors take.</summary>
     public const string StandardKeyHeader = "Idempotency-Key";
-
-    public bool Keyed => Repeats == Repeats.ByKey;
 }
 
 /// <summary>A typed client's actions, by the name of the method that sends as each: what a send is told by its caller's name.</summary>
@@ -76,7 +74,7 @@ internal static class ProviderActions<TClient>
             ? action
             : throw new InvalidOperationException(
                 $"{(method.Length == 0 ? "A method" : method)} sends through ProviderClient<{typeof(TClient).Name}> but isn't one of {typeof(TClient).Name}'s actions: "
-                + "mark it [ProviderAction(\"name\", Repeats.Safely)] or [ProviderAction(\"name\", Repeats.ByKey)], so why sending it again does nothing twice is declared, once, where it's sent.");
+                + "mark it [ProviderAction(\"name\", Acts.Reads)], Acts.Idempotently or Acts.ByKey, so what it does at the vendor is declared, once, where it's sent.");
 
     private static Dictionary<string, ProviderAction> Declared()
     {
@@ -103,20 +101,20 @@ internal static class ProviderActions<TClient>
 
     private static ProviderAction Of(string method, ProviderActionAttribute declared)
     {
-        if (!Enum.IsDefined(declared.Repeats))
+        if (!Enum.IsDefined(declared.Acts))
         {
-            throw new InvalidOperationException($"{typeof(TClient).Name}.{method}'s [ProviderAction] repeats as {(int)declared.Repeats}, which Repeats doesn't name.");
+            throw new InvalidOperationException($"{typeof(TClient).Name}.{method}'s [ProviderAction] acts as {(int)declared.Acts}, which Acts doesn't name.");
         }
-        if (declared.Repeats == Repeats.Safely && declared.KeyHeader is not null)
+        if (declared.Acts != Acts.ByKey && declared.KeyHeader is not null)
         {
             throw new InvalidOperationException(
-                $"{typeof(TClient).Name}.{method} repeats safely and names a key header, {declared.KeyHeader}: a key is what a keyed action repeats by. "
-                + "Fix: declare it Repeats.ByKey and send its key, or take KeyHeader off.");
+                $"{typeof(TClient).Name}.{method} acts {declared.Acts} and names a key header, {declared.KeyHeader}: a key is what an Acts.ByKey action is held by. "
+                + "Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.");
         }
         if (declared.KeyHeader is { } header && string.IsNullOrWhiteSpace(header))
         {
             throw new InvalidOperationException($"{typeof(TClient).Name}.{method}'s [ProviderAction] names an empty key header.");
         }
-        return new(declared.Name, declared.Repeats, declared.Repeats == Repeats.ByKey ? declared.KeyHeader ?? ProviderAction.StandardKeyHeader : null);
+        return new(declared.Name, declared.Acts, declared.Acts == Acts.ByKey ? declared.KeyHeader ?? ProviderAction.StandardKeyHeader : null);
     }
 }

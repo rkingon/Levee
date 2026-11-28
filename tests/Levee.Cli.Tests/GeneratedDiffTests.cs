@@ -112,13 +112,13 @@ public sealed class GeneratedDiffTests
     public void A_default_is_in_the_catalog_as_the_wire_writes_it()
     {
         var put = Assert.Single(Generated.Catalog(Put(
-            "int Size, int Copies = 1, string? Note = null, string Kind = \"a\\\"b\", Tier Tier = Tier.Pro, Tier? Was = Tier.Free, double Rate = 0.1, decimal Price = 1.50m, char Mark = 'x', bool Rush = true",
-            "public enum Tier { Free, [System.Text.Json.Serialization.JsonStringEnumMemberName(\"pro-plan\")] Pro }")));
+            "int Size, int Copies = 1, string? Note = null, string Kind = \"a\\\"b\", Tier Tier = Tier.ProPlan, Tier? Was = Tier.Free, double Rate = 0.1, decimal Price = 1.50m, char Mark = 'x', bool Rush = true",
+            "public enum Tier { Free, ProPlan }")));
 
         var defaults = ((RecordShape)put.Types["App.Put"]).Members.Select(m => m.Default?.Json).ToList();
 
-        Assert.Equal([null, "1", "null", "\"a\\\"b\"", "\"pro-plan\"", "\"free\"", "0.1", "1.50", "\"x\"", "true"], defaults);
-        object?[] wire = [1, null, "a\"b", Tier.Pro, Tier.Free, 0.1, 1.50m, 'x', true];
+        Assert.Equal([null, "1", "null", "\"a\\\"b\"", "\"proPlan\"", "\"free\"", "0.1", "1.50", "\"x\"", "true"], defaults);
+        object?[] wire = [1, null, "a\"b", Tier.ProPlan, Tier.Free, 0.1, 1.50m, 'x', true];
         Assert.All(wire.Select((value, i) => (value, i)), d =>
             Assert.True(JsonElement.DeepEquals(JsonDocument.Parse(defaults[d.i + 1]!).RootElement, JsonSerializer.SerializeToElement(d.value, LeveeJson.Options)), defaults[d.i + 1]));
     }
@@ -126,8 +126,48 @@ public sealed class GeneratedDiffTests
     public enum Tier
     {
         Free,
-        [System.Text.Json.Serialization.JsonStringEnumMemberName("pro-plan")]
-        Pro,
+        ProPlan,
+    }
+
+    private static string Issue(string issued) => $$"""
+        using Levee;
+        namespace App;
+        public sealed record Issued({{issued}});
+        [Operation("keys.issue", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+        public sealed record Issue(string Name) : IOperation<Issued>;
+        """;
+
+    [Fact]
+    public void A_result_that_comes_to_carry_a_secret_is_kept_no_longer_so_a_keyed_retry_is_refused()
+    {
+        Assert.True(Assert.Single(Generated.Catalog(Issue("string Key"))).Replayable);
+        Assert.False(Assert.Single(Generated.Catalog(Issue("[property: Secret] string Key"))).Replayable);
+
+        var lost = Assert.Single(Changes(Issue("string Key"), Issue("[property: Secret] string Key")));
+        var gained = Assert.Single(Changes(Issue("[property: Secret] string Key"), Issue("string Key")));
+
+        Assert.True(lost.Breaking);
+        Assert.Contains("idempotency.replayed", lost.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: ", lost.Message, StringComparison.Ordinal);
+        Assert.False(gained.Breaking);
+    }
+
+    private static string Purge(string idempotency, string members) => $$"""
+        using Levee;
+        namespace App;
+        [Operation("notes.purge", "member", Platform = true, Internal = true, Effects = Effects.Write, Idempotency = Idempotency.{{idempotency}})]
+        public sealed record Purge({{members}}) : IOperation<int>;
+        """;
+
+    [Fact]
+    public void Only_an_operation_a_job_may_run_has_a_queued_job_to_strand()
+    {
+        // Internal, so no caller outside the build: what's left to strand is a job queued under the catalog.
+        var unqueued = Changes(Purge("None", "string Tenant"), Purge("None", "string Tenant, int Days"));
+        var queued = Changes(Purge("Conflicts", "string Tenant"), Purge("Conflicts", "string Tenant, int Days"));
+
+        Assert.DoesNotContain(unqueued, c => c.Breaking);
+        Assert.Contains(queued, c => c.Breaking && c.Message.Contains("a job queued under catalog.json", StringComparison.Ordinal));
     }
 
     private sealed class ShapeOf : IEqualityComparer<TypeShape>

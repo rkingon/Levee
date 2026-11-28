@@ -88,6 +88,21 @@ public sealed class WireTests
         Assert.Equal(Size.Large, Read<Sized>("""{"size":"LARGE"}""")!.Size);
     }
 
+    public sealed record Keyed(Dictionary<Size, int> Counts);
+
+    /// <summary>So every value a caller reads is one the catalog lists: one name, never a combination or a number.</summary>
+    [Fact]
+    public void An_enum_is_one_of_its_names_and_nothing_else_either_way()
+    {
+        Assert.Throws<JsonException>(() => Read<Sized>("""{"size":"small, large"}"""));
+        Assert.Throws<JsonException>(() => Read<Sized>("""{"size":"1"}"""));
+        Assert.Throws<JsonException>(() => JsonSerializer.Serialize(new Sized((Size)3), LeveeJson.Options));
+        Assert.Equal(new Dictionary<Size, int> { [Size.Large] = 2 }, Read<Keyed>("""{"counts":{"LARGE":2}}""")!.Counts);
+        Assert.Throws<JsonException>(() => Read<Keyed>("""{"counts":{"small, large":2}}"""));
+        Assert.Throws<JsonException>(() => JsonSerializer.Serialize(new Keyed(new() { [(Size)3] = 1 }), LeveeJson.Options));
+        Assert.Equal("""{"counts":{"large":2}}""", JsonSerializer.Serialize(new Keyed(new() { [Size.Large] = 2 }), LeveeJson.Options));
+    }
+
     [Fact]
     public void A_choice_reads_only_the_cases_it_has()
     {

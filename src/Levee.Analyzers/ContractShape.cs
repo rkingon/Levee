@@ -14,13 +14,17 @@ internal sealed class ContractShape
 {
     private readonly SortedDictionary<string, string> _types = new(StringComparer.Ordinal);
 
-    /// <summary>The contract as JSON: its input's type, its result's, and the shape of every named type they reach.</summary>
-    public static string Of(INamedTypeSymbol operation, ITypeSymbol result)
+    /// <summary>
+    /// The contract as JSON: its input's type, its result's, whether a key's retry is answered what was kept
+    /// (<paramref name="replayable"/>), and the shape of every named type they reach.
+    /// </summary>
+    public static string Of(INamedTypeSymbol operation, ITypeSymbol result, bool replayable)
     {
         var shape = new ContractShape();
         var input = shape.Core(operation, register: true);
         var answer = shape.Ref(result, held: true, register: true);
-        var json = new StringBuilder().Append("{\"input\":").Append(Json(input)).Append(",\"result\":").Append(Json(answer)).Append(",\"types\":{");
+        var json = new StringBuilder().Append("{\"input\":").Append(Json(input)).Append(",\"result\":").Append(Json(answer))
+            .Append(",\"replayable\":").Append(replayable ? "true" : "false").Append(",\"types\":{");
         json.Append(string.Join(",", shape._types.Select(t => $"{Json(t.Key)}:{t.Value}")));
         return json.Append("}}").ToString();
     }
@@ -185,9 +189,8 @@ internal sealed class ContractShape
     private static IFieldSymbol Named(ITypeSymbol enumType, object value) =>
         enumType.GetMembers().OfType<IFieldSymbol>().Single(f => f.HasConstantValue && Equals(f.ConstantValue, value));
 
-    /// <summary>An enum's member as the wire writes it: its <c>[JsonStringEnumMemberName]</c>, or its name camel cased.</summary>
-    internal static string EnumName(IFieldSymbol member) =>
-        Argument(member, "System.Text.Json.Serialization.JsonStringEnumMemberNameAttribute") ?? CamelCase(member.Name);
+    /// <summary>An enum's member as the wire writes it: its name camel cased (LEVEE104 refuses one named otherwise).</summary>
+    internal static string EnumName(IFieldSymbol member) => CamelCase(member.Name);
 
     private static string? Argument(ISymbol symbol, string attribute) =>
         symbol.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == attribute)?.ConstructorArguments.FirstOrDefault().Value as string;

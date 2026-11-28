@@ -31,7 +31,7 @@ public sealed class CatalogDiffTests
     };
 
     private static View Op(string name = "orders.place", string type = "App.Place") =>
-        new(name, "member", Effects.Write, Idempotency.Conflicts, Platform: false, OperationScope.Input, Internal: false, Streams: false, Handled: true, "Places an order.", type, T("App.Placed"),
+        new(name, "member", Effects.Write, Idempotency.Conflicts, Platform: false, OperationScope.Input, Internal: false, Streams: false, Handled: true, "Places an order.", type, T("App.Placed"), Replayable: true,
             ["orders.closed"], ["access.denied"], Shapes);
 
     private static Dictionary<string, TypeShape> With(string type, TypeShape shape) => new(Shapes, StringComparer.Ordinal) { [type] = shape };

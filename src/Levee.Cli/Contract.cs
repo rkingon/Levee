@@ -268,7 +268,7 @@ internal static class CatalogNames
 }
 
 /// <summary>What the generator writes into the build for each operation (<c>LeveeContractAttribute</c>).</summary>
-internal sealed record ContractView(string Input, TypeRef Result, IReadOnlyDictionary<string, TypeShape> Types);
+internal sealed record ContractView(string Input, TypeRef Result, bool Replayable, IReadOnlyDictionary<string, TypeShape> Types);
 
 /// <summary>
 /// The published catalog, <c>catalog.json</c> beside the project it's the catalog of: what <c>dotnet levee catalog --json</c>
@@ -283,15 +283,15 @@ internal static class CatalogFile
 
     private static JsonSerializerOptions Indented()
     {
-        var options = new JsonSerializerOptions(LeveeJson.Options) { WriteIndented = true };
+        // Its line breaks are the writer's, one way on every machine; a string's own (a default holding U+2028) stay as they are.
+        var options = new JsonSerializerOptions(LeveeJson.Options) { WriteIndented = true, NewLine = "\n" };
         options.MakeReadOnly();
         return options;
     }
 
     public static string Beside(string project) => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(project))!, Name);
 
-    public static string Serialize(IReadOnlyList<CatalogCommand.OperationView> operations) =>
-        JsonSerializer.Serialize(operations, Options).ReplaceLineEndings("\n") + "\n";
+    public static string Serialize(IReadOnlyList<CatalogCommand.OperationView> operations) => JsonSerializer.Serialize(operations, Options) + "\n";
 
     public static void Write(string path, IReadOnlyList<CatalogCommand.OperationView> operations) =>
         File.WriteAllText(path, Serialize(operations), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
@@ -306,7 +306,7 @@ internal static class CatalogFile
         }
         catch (JsonException e)
         {
-            throw Unwritten(source, e.Message);
+            throw Unwritten(source, e.Path is { } at && !e.Message.Contains(at, StringComparison.Ordinal) ? $"{e.Message} at {at}" : e.Message);
         }
         if (operations is null)
         {

@@ -178,8 +178,9 @@ internal static partial class NewApp
                   in Application, or a repository (`IRepository<T>`). Adapters implement ports in the Adapters project and
                   register themselves; a port with several (`[Adapter("s3")]`, `[Adapter("embedded")]`) is chosen by its
                   `[Port(SelectedBy = "Setting:Key")]` setting. Contracts, Domain and Application do no I/O of their own.
-                - **A vendor over HTTP is a typed provider client** (`Levee.Http`) in its adapter: each action declared to repeat
-                  safely or by the vendor's idempotency key (one taken from the operation's input), its records mapped into
+                - **A vendor over HTTP is a typed provider client** (`Levee.Http`) in its adapter: each action declared by what it does
+                  at the vendor (reads, idempotently, or by the vendor's idempotency key, one taken from the operation's
+                  input), its records mapped into
                   the app's own types; never an `HttpClient` of its own
                   (https://rkingon.github.io/Levee/providers/, `dotnet levee explain LEVEE023`).
                 - **Roles**: Contracts and Domain reference nothing of the app's; Application references them; Adapters
@@ -357,7 +358,7 @@ internal static partial class NewApp
         return
         [
             new("health.ping", "anyone", Effects.Read, Idempotency.Safe, Platform: false, OperationScope.Unscoped, Internal: false, Streams: false, Handled: true,
-                "Answers with the platform's time.", ping, new NamedRef(pong, Nullable: false), Errors: [], Refusals: ["access.unconfigured"],
+                "Answers with the platform's time.", ping, new NamedRef(pong, Nullable: false), Replayable: true, Errors: [], Refusals: ["access.unconfigured"],
                 new Dictionary<string, TypeShape>(StringComparer.Ordinal)
                 {
                     [ping] = new RecordShape([]),

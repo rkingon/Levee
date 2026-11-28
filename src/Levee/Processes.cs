@@ -48,17 +48,18 @@ public sealed class ProcessContext
     /// <summary>Which attempt this is, from 1: a failed run is retried with the next. A snooze isn't an attempt, so a process that snoozes knows where it is from its own state, not from this.</summary>
     public int Attempt { get; }
 
-    /// <summary>Sends <paramref name="operation"/> through the pipeline as the process's caller, in its scope: one step, committed on its own.</summary>
+    /// <summary>
+    /// Sends <paramref name="operation"/> through the pipeline as the process's caller, in its scope: one step, committed on its
+    /// own. A process runs at least once, so it sends only what may run again: an operation declaring
+    /// <see cref="Idempotency.None"/> is a bug, answered <c>internal</c> before its handler runs.
+    /// </summary>
     public Task<Result<TResult>> SendAsync<TResult>(IOperation<TResult> operation, CancellationToken ct) => _dispatcher.SendAsync(operation, Principal, ct);
 
     /// <summary>
     /// One step of the process, recorded under <paramref name="name"/> once it succeeds: a later run (after a failed attempt,
     /// a snooze, a rescue) gets the recorded result back instead of running it again, so a process written from the top
-    /// resumes where it was. A failure records nothing, so the next run tries it again, unless it's one of an operation that
-    /// can't run again (<see cref="OperationDescriptor.MayRunAgain"/>: it acted outside the platform without declaring a
-    /// repeat harmless): this run may carry on, but it's the last, and the job is cancelled however it ends but by returning.
-    /// At least once: a run that dies after the step acted but before its result was recorded runs it again, so a vendor call
-    /// takes an idempotency key.
+    /// resumes where it was. A failure records nothing, so the next run tries it again. At least once: a run that dies after
+    /// the step acted but before its result was recorded runs it again, so a vendor call takes an idempotency key.
     /// </summary>
     /// <param name="name">What the step does, unique in the process: its result's identity, so renaming it runs it again.</param>
     /// <param name="run">The step: an operation sent (<see cref="SendAsync{TResult}"/>), or a port's call.</param>

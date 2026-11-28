@@ -12,7 +12,8 @@ public static class LeveeProviderServiceCollectionExtensions
     /// over a named client of <c>IHttpClientFactory</c>: set the vendor's base address in <paramref name="configure"/> (ending
     /// in <c>/</c>, so an action's path goes under it), and add its authentication to what this returns, as a
     /// <see cref="DelegatingHandler"/> (<c>.AddHttpMessageHandler&lt;T&gt;()</c>), which runs for every attempt. The
-    /// factory's own request logs are off for it, since they'd write each address whole: its calls are logged by Levee, redacted.
+    /// factory's own request logs are off for it, since they'd write each address whole: its calls are logged by Levee, by
+    /// their shape alone, never a body.
     /// </summary>
     public static IHttpClientBuilder AddLeveeProvider<TClient>(this IServiceCollection services, Action<HttpClient> configure,
         Action<ProviderOptions>? options = null)

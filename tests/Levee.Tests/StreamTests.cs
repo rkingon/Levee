@@ -23,20 +23,34 @@ public sealed class StreamTests
                 o.SubscriptionRecheck = TimeSpan.FromMilliseconds(150);
             });
         await using var app = builder.Build();
-        // The key is good when the stream opens and revoked by the first recheck, however slow the machine.
-        var checks = 0;
-        app.MapLeveeOperations(_ => Interlocked.Increment(ref checks) == 1 ? new Member("ada", "acme") : null);
+        // The key is good until the reader has seen the first item and a keepalive after it, and revoked from then: what the
+        // stream says is in that order, whenever its timers fire.
+        var revoked = 0;
+        app.MapLeveeOperations(_ => Volatile.Read(ref revoked) == 1 ? null : new Member("ada", "acme"));
         await app.StartAsync(TestContext.Current.CancellationToken);
         using var http = app.GetTestClient();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
 
-        var body = await http.GetStringAsync(new Uri("/ops/probe.forever/events", UriKind.Relative), timeout.Token);
+        using var response = await http.GetAsync(new Uri("/ops/probe.forever/events", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+        var said = new List<string>();
+        static bool First(string seen) => seen.Contains("data: {\"number\":1}", StringComparison.Ordinal);
+        string? line;
+        while ((line = await reader.ReadLineAsync(timeout.Token)) is not null)
+        {
+            said.Add(line);
+            if (line == "event: keepalive" && said.Exists(First))
+            {
+                Interlocked.Exchange(ref revoked, 1);
+            }
+        }
 
-        Assert.Contains("data: {\"number\":1}", body, StringComparison.Ordinal);
-        Assert.Contains("event: keepalive", body, StringComparison.Ordinal);
-        Assert.Contains("event: error", body, StringComparison.Ordinal);
-        Assert.Contains("\"code\":\"unauthenticated\"", body, StringComparison.Ordinal);
+        var item = said.FindIndex(First);
+        var kept = said.IndexOf("event: keepalive", Math.Max(item, 0));
+        var ended = said.IndexOf("event: error");
+        Assert.True(item >= 0 && kept > item && ended > kept, string.Join(" | ", said));
+        Assert.Contains(said, l => l.Contains("\"code\":\"unauthenticated\"", StringComparison.Ordinal));
     }
 
     [Fact]

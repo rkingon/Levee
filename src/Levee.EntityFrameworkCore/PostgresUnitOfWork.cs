@@ -455,6 +455,11 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
 
     public Error? Classify(Exception exception)
     {
+        // The caller's cancellation is the dispatcher's to answer (Npgsql wraps the server's 57014 in it), never the store's.
+        if (exception is OperationCanceledException)
+        {
+            return null;
+        }
         for (var e = exception; e is not null; e = e.InnerException)
         {
             switch (e)
@@ -476,6 +481,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                         PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected =>
                             Error.Unavailable(LeveeErrors.Contention, "It collided with another change; try again."),
                         _ when pg.IsTransient => Error.Unavailable(LeveeErrors.StoreUnavailable, "The database is busy; try again."),
+                        // The server stopped it (an operator's cancel, a statement timeout, a shutdown, a session ended by an
+                        // administrator), at a statement or at COMMIT: nothing of the request was wrong, so a repeat may help.
+                        _ when pg.SqlState.StartsWith("57", StringComparison.Ordinal) =>
+                            Error.Unavailable(LeveeErrors.StoreUnavailable, "The database stopped it; try again."),
                         _ => null,
                     };
                 case DbUpdateConcurrencyException:

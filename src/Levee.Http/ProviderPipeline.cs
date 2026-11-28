@@ -132,9 +132,11 @@ internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pi
 }
 
 /// <summary>
-/// The last handler before the wire: a request leaves only for its provider's origin, checked here on every attempt, so no
-/// handler before it can point it, and its credentials, elsewhere. An answer the action will read is read whole within the
-/// attempt, so an attempt's timeout and its retry cover a body that stalls or breaks off.
+/// The last handler before the wire, where what leaves is held whatever the handlers before it did: a request leaves only
+/// for its provider's origin, so no handler can point it, and its credentials, elsewhere; and a keyed action's request only
+/// with its key as it was taken, the one value of its header, since a key a handler changed is a new act at the vendor on
+/// the attempt it changed. An answer the action will read is read whole within the attempt, so an attempt's timeout and its
+/// retry cover a body that stalls or breaks off.
 /// </summary>
 internal sealed class ProviderWire : DelegatingHandler
 {
@@ -146,6 +148,12 @@ internal sealed class ProviderWire : DelegatingHandler
             throw new InvalidOperationException(
                 $"{call.Provider.Name} {call.Action.Name} was pointed away from its provider's origin, {call.Request.Origin}, by a handler of the provider's: "
                 + "a provider's handlers authenticate its requests and never change where they go.");
+        }
+        if (!call.Request.KeyHeld(request))
+        {
+            throw new InvalidOperationException(
+                $"{call.Provider.Name} {call.Action.Name}'s idempotency key, in {call.Request.Key!.Value.Key}, was changed by a handler of the provider's before it was sent: "
+                + "the vendor would take each attempt as a new act. A provider's handlers authenticate its requests and never touch its key.");
         }
         var attempt = call.Begin();
         var since = call.Timestamp();

@@ -429,6 +429,10 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     [InlineData("40001", LeveeErrors.Contention)]
     [InlineData("40P01", LeveeErrors.Contention)]
     [InlineData("57P03", LeveeErrors.StoreUnavailable)]
+    // The server stopped it (an operator's cancel or a statement timeout, a shutdown), at a statement or at COMMIT.
+    [InlineData("57014", LeveeErrors.StoreUnavailable)]
+    [InlineData("57P01", LeveeErrors.StoreUnavailable)]
+    [InlineData("57P02", LeveeErrors.StoreUnavailable)]
     public async Task Contention_and_an_unready_store_are_unavailable_so_callers_and_jobs_retry(string sqlState, string code)
     {
         using var host = Build();
@@ -476,6 +480,8 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
 
         Assert.Equal(LeveeErrors.StoreUnavailable, store.Classify(new NpgsqlException("down", new TimeoutException()))?.Code);
         Assert.Null(store.Classify(new InvalidOperationException("a bug")));
+        // The caller's own cancel, which Npgsql carries the server's 57014 inside: the dispatcher's to answer, not the store's.
+        Assert.Null(store.Classify(new OperationCanceledException("cancelled", new PostgresException("canceling statement", "ERROR", "ERROR", "57014"))));
         Assert.Equal((ErrorKind.Conflict, LeveeErrors.Stale), store.Classify(new DbUpdateConcurrencyException("0 rows")) is { } stale ? (stale.Kind, stale.Code) : default);
         Assert.Equal((ErrorKind.Validation, LeveeErrors.InvalidValue),
             store.Classify(new PostgresException("invalid input syntax for type uuid", "ERROR", "ERROR", PostgresErrorCodes.InvalidTextRepresentation)) is { } value ? (value.Kind, value.Code) : default);

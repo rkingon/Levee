@@ -1,11 +1,15 @@
 #nullable enable
+Levee.Http.Acts
+Levee.Http.Acts.ByKey = 2 -> Levee.Http.Acts
+Levee.Http.Acts.Idempotently = 1 -> Levee.Http.Acts
+Levee.Http.Acts.Reads = 0 -> Levee.Http.Acts
 Levee.Http.LeveeProviderServiceCollectionExtensions
 Levee.Http.ProviderActionAttribute
 Levee.Http.ProviderActionAttribute.KeyHeader.get -> string?
 Levee.Http.ProviderActionAttribute.KeyHeader.set -> void
 Levee.Http.ProviderActionAttribute.Name.get -> string!
-Levee.Http.ProviderActionAttribute.ProviderActionAttribute(string! name, Levee.Http.Repeats repeats) -> void
-Levee.Http.ProviderActionAttribute.Repeats.get -> Levee.Http.Repeats
+Levee.Http.ProviderActionAttribute.ProviderActionAttribute(string! name, Levee.Http.Acts acts) -> void
+Levee.Http.ProviderActionAttribute.Acts.get -> Levee.Http.Acts
 Levee.Http.ProviderAttribute
 Levee.Http.ProviderAttribute.Name.get -> string!
 Levee.Http.ProviderAttribute.Naming.get -> System.Text.Json.Serialization.JsonKnownNamingPolicy
@@ -33,9 +37,6 @@ Levee.Http.ProviderRequest
 Levee.Http.ProviderRequest.WithHeader(string! name, string! value) -> Levee.Http.ProviderRequest!
 Levee.Http.ProviderRequest.WithIdempotencyKey(string! key) -> Levee.Http.ProviderRequest!
 Levee.Http.ProviderRequest.WithQuery(string! name, string! value) -> Levee.Http.ProviderRequest!
-Levee.Http.Repeats
-Levee.Http.Repeats.ByKey = 1 -> Levee.Http.Repeats
-Levee.Http.Repeats.Safely = 0 -> Levee.Http.Repeats
 static Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeProvider<TClient>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<System.Net.Http.HttpClient!>! configure, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
 static Levee.Http.ProviderRequest.Delete(string! path) -> Levee.Http.ProviderRequest!
 static Levee.Http.ProviderRequest.Get(string! path) -> Levee.Http.ProviderRequest!

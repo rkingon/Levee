@@ -550,11 +550,11 @@ public sealed class CodeRules : DiagnosticAnalyzer
 
     /// <summary>What the generator writes on an assembly, which the composition and <c>dotnet levee catalog</c> read as its word.</summary>
     private static readonly ImmutableHashSet<string> GeneratedAttributes = ImmutableHashSet.Create(Known.RoleAttribute, Known.RegistrationAttribute,
-        Known.HandlesAttribute, Known.AdaptsAttribute, "Levee.LeveeRefusesAttribute", "Levee.LeveeContractAttribute");
+        Known.HandlesAttribute, Known.AdaptsAttribute, "Levee.LeveeRefusesAttribute", "Levee.LeveeContractAttribute", "Levee.LeveeServesAttribute");
 
     /// <summary>
-    /// One of the generator's assembly attributes written by hand: what an assembly handles, adapts or refuses, or an
-    /// operation's contract as the published catalog shows it, claimed where no rule checked it.
+    /// One of the generator's assembly attributes written by hand: what an assembly handles, adapts, refuses or serves, or
+    /// an operation's contract as the published catalog shows it, claimed where no rule checked it.
     /// </summary>
     private static void OnGeneratedAttributeWritten(SyntaxNodeAnalysisContext context)
     {

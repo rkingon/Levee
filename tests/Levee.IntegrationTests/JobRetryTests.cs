@@ -11,12 +11,15 @@ using Sample.Adapters;
 
 namespace Levee.IntegrationTests;
 
-/// <summary>A job tries a failed operation again by the rule a client does: only as far as the operation declares a repeat safe.</summary>
+/// <summary>
+/// A job tries a failed operation again by the rule a client does, as far as the operation declares a repeat safe; a process
+/// sends only what may run again; and what a job or a process decided, no cleanup changes.
+/// </summary>
 public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private IHost Build()
+    private IHost Build(bool principalsThatThrowOnCleanup = false)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "list";
@@ -28,12 +31,17 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
         services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 2 }).AddLeveeJobs();
         services.AddSingleton<IAccessPolicy, TenantAccess>();
         services.AddScoped<CleanupThatThrows>();
+        services.AddScoped<IAdmission, EnqueuesAsItAdmits>();
+        if (principalsThatThrowOnCleanup)
+        {
+            services.AddScoped<IJobPrincipals, PrincipalsThatThrowOnCleanup>();
+        }
         return builder.Build();
     }
 
-    private async Task<string> RunAsync(VendorWork work, Guid id)
+    private async Task<string> RunAsync(VendorWork work, Guid id, bool principalsThatThrowOnCleanup = false)
     {
-        using var host = Build();
+        using var host = Build(principalsThatThrowOnCleanup);
         await host.StartAsync(Ct);
         var tenant = $"t{Guid.NewGuid():N}";
         var enqueued = await host.Services.GetRequiredService<Dispatcher>()
@@ -52,23 +60,8 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
         return state;
     }
 
-    [Theory]
-    [InlineData(VendorWork.ChargeThenBreak)]
-    [InlineData(VendorWork.ChargeThenWait)]
-    public async Task A_job_that_acted_outside_the_platform_and_failed_is_never_tried_again_unless_it_declares_a_repeat_harmless(VendorWork work)
-    {
-        var id = Guid.CreateVersion7();
-
-        var state = await RunAsync(work, id);
-
-        Assert.Equal("cancelled", state);
-        Assert.Equal(1, Tries.Of[id]);
-        Assert.Contains("isn't tried again", await postgres.TextAsync("select errors::text from oxbow_job where args::text like '%' || $1 || '%'", id.ToString()),
-            StringComparison.Ordinal);
-    }
-
     [Fact]
-    public async Task A_job_that_acted_outside_the_platform_and_declares_a_repeat_harmless_is_tried_again()
+    public async Task A_job_that_acted_outside_the_platform_declaring_a_repeat_harmless_is_tried_again()
     {
         var id = Guid.CreateVersion7();
 
@@ -89,67 +82,75 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal(2, Tries.Of[id]);
     }
 
-    [Theory]
-    [InlineData(VendorWork.ProcessChargeThenFail)]
-    [InlineData(VendorWork.ProcessChargeThenSnooze)]
-    public async Task A_process_whose_step_acted_outside_the_platform_and_failed_isnt_run_again_to_send_it_twice(VendorWork work)
+    [Fact]
+    public async Task A_job_refused_for_good_is_cancelled_whatever_the_cleanup_of_what_ran_it_does()
     {
         var id = Guid.CreateVersion7();
 
-        var state = await RunAsync(work, id);
-
-        Assert.Equal("cancelled", state);
-        Assert.Equal(1, Tries.Of[id]);
-        Assert.Contains("the process isn't run again",
-            await postgres.TextAsync("select errors::text from oxbow_job where args::text like '%' || $1 || '%'", id.ToString()), StringComparison.Ordinal);
-    }
-
-    [Theory]
-    [InlineData(VendorWork.ProcessChargeThenFailAndCleanupThrows)]
-    [InlineData(VendorWork.ProcessChargeThenSnoozeAndCleanupThrows)]
-    public async Task A_process_whose_last_run_ends_with_a_cleanup_that_throws_is_still_never_run_again(VendorWork work)
-    {
-        var id = Guid.CreateVersion7();
-
-        var state = await RunAsync(work, id);
+        var state = await RunAsync(VendorWork.RefusedForGood, id, principalsThatThrowOnCleanup: true);
 
         Assert.Equal("cancelled", state);
         Assert.Equal(1, Tries.Of[id]);
     }
 
     [Fact]
-    public void A_run_superseded_is_its_rescuers_whatever_else_failed_and_a_run_that_returned_is_done()
-    {
-        var superseded = new InvalidOperationException("Oxbow's own: the attempt was superseded");
-
-        Assert.Same(superseded, Run.Ending(new AttemptSuperseded(superseded), last: "a charge that can't run again"));
-        Assert.Null(Run.Ending(null, last: "a charge that can't run again"));
-        Assert.IsType<JobCancelException>(Run.Ending(new InvalidOperationException("after the charge"), last: "a charge that can't run again"));
-    }
-
-    [Fact]
-    public async Task A_process_whose_step_declares_a_repeat_harmless_is_run_again_and_finishes()
+    public async Task A_process_that_returned_is_done_whatever_its_cleanup_does()
     {
         var id = Guid.CreateVersion7();
 
-        var state = await RunAsync(VendorWork.ProcessUpsertThenSnooze, id);
+        var state = await RunAsync(VendorWork.ProcessReturnsAndCleanupThrows, id);
 
         Assert.Equal("completed", state);
-        Assert.Equal(2, Tries.Of[id]);
+        Assert.Equal(1, Tries.Of[id]);
+    }
+
+    [Fact]
+    public async Task A_process_sends_only_what_may_run_again()
+    {
+        var id = Guid.CreateVersion7();
+
+        var state = await RunAsync(VendorWork.ProcessSendsWhatMayNotRunAgain, id);
+
+        Assert.Equal("completed", state);
+        Assert.False(Tries.Of.ContainsKey(id));
+        Assert.Equal(ErrorKind.Internal, OnceAnswered.Of[id]);
+    }
+
+    [Fact]
+    public async Task An_admission_enqueues_nothing_and_what_it_checks_commits_nothing()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var tenant = $"t{Guid.NewGuid():N}";
+        var id = Guid.CreateVersion7();
+
+        var checkedWrite = await host.Services.GetRequiredService<Dispatcher>()
+            .SendAsync(new EnqueuedByItsAdmission(id, tenant), new Member($"ada@{tenant}", tenant), Ct);
+        await host.StopAsync(Ct);
+
+        Assert.Equal(ErrorKind.Internal, checkedWrite.Error!.Kind);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where args::text like '%' || $1 || '%'", id.ToString()));
+    }
+
+    [Fact]
+    public void A_run_superseded_is_its_rescuers_whatever_else_failed()
+    {
+        var superseded = new InvalidOperationException("Oxbow's own: the attempt was superseded");
+        var failed = new InvalidOperationException("after the step");
+
+        Assert.Same(superseded, Run.Ending(new AttemptSuperseded(superseded)));
+        Assert.IsType<JobSnoozeException>(Run.Ending(new ProcessSnoozed(TimeSpan.FromSeconds(1), "ada")));
+        Assert.Same(failed, Run.Ending(failed));
     }
 }
 
 public enum VendorWork
 {
-    ChargeThenBreak,
-    ChargeThenWait,
     UpsertThenWaitOnce,
     WriteThenWaitOnce,
-    ProcessChargeThenFail,
-    ProcessChargeThenSnooze,
-    ProcessUpsertThenSnooze,
-    ProcessChargeThenFailAndCleanupThrows,
-    ProcessChargeThenSnoozeAndCleanupThrows,
+    RefusedForGood,
+    ProcessReturnsAndCleanupThrows,
+    ProcessSendsWhatMayNotRunAgain,
 }
 
 /// <summary>How many times each job's handler ran, by its id: for one that acts outside, how often that reached the vendor.</summary>
@@ -158,6 +159,12 @@ internal static class Tries
     public static readonly ConcurrentDictionary<Guid, int> Of = new();
 
     public static int Count(Guid id) => Of.AddOrUpdate(id, 1, (_, n) => n + 1);
+}
+
+/// <summary>What a process's send of an operation that may not run again was answered, by its id.</summary>
+internal static class OnceAnswered
+{
+    public static readonly ConcurrentDictionary<Guid, ErrorKind?> Of = new();
 }
 
 [Operation("probe.enqueue_vendor_work", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
@@ -170,42 +177,19 @@ internal sealed class EnqueueVendorWorkHandler(IJobs jobs) : IOperationHandler<E
 {
     public async Task<Result<Unit>> HandleAsync(EnqueueVendorWork operation, OperationContext context, CancellationToken ct)
     {
-        if (operation.Work is VendorWork.ProcessChargeThenFail or VendorWork.ProcessChargeThenSnooze or VendorWork.ProcessUpsertThenSnooze)
+        if (operation.Work is VendorWork.ProcessReturnsAndCleanupThrows or VendorWork.ProcessSendsWhatMayNotRunAgain)
         {
             await jobs.StartAsync(new VendorProcessInput(operation.Id, operation.Tenant, operation.Work), null, ct);
             return Unit.Value;
         }
-        if (operation.Work is VendorWork.ProcessChargeThenFailAndCleanupThrows or VendorWork.ProcessChargeThenSnoozeAndCleanupThrows)
-        {
-            await jobs.StartAsync(new CleanupProcessInput(operation.Id, operation.Tenant, operation.Work == VendorWork.ProcessChargeThenSnoozeAndCleanupThrows), null, ct);
-            return Unit.Value;
-        }
         IOperation job = operation.Work switch
         {
-            VendorWork.ChargeThenBreak or VendorWork.ChargeThenWait => new ChargeCard(operation.Id, operation.Tenant, operation.Work == VendorWork.ChargeThenBreak),
             VendorWork.UpsertThenWaitOnce => new UpsertContact(operation.Id, operation.Tenant),
+            VendorWork.RefusedForGood => new RefusedForGood(operation.Id, operation.Tenant),
             _ => new WriteThenWait(operation.Id, operation.Tenant),
         };
         var queued = await jobs.EnqueueAsync(job, null, ct);
         return queued.IsSuccess ? Unit.Value : queued.Error;
-    }
-}
-
-/// <summary>A charge, then a failure: a bug in what follows it, or a transient one with a short wait.</summary>
-[Operation("probe.charge_card", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Conflicts, Errors = ["probe.vendor_slow"])]
-public sealed record ChargeCard(Guid Id, string Tenant, bool Breaks) : IOperation<Unit>, IScopedOperation
-{
-    string IScopedOperation.ScopeKey => Tenant;
-}
-
-internal sealed class ChargeCardHandler : IOperationHandler<ChargeCard, Unit>
-{
-    public Task<Result<Unit>> HandleAsync(ChargeCard operation, OperationContext context, CancellationToken ct)
-    {
-        Tries.Count(operation.Id);
-        return operation.Breaks
-            ? throw new InvalidOperationException("the charge went through, and then this broke")
-            : Task.FromResult<Result<Unit>>(Error.Unavailable("probe.vendor_slow", "Try again shortly.", TimeSpan.FromMilliseconds(100)));
     }
 }
 
@@ -239,47 +223,92 @@ internal sealed class WriteThenWaitHandler : IOperationHandler<WriteThenWait, Un
             : Unit.Value);
 }
 
-public sealed record VendorProcessInput(Guid Id, string Tenant, VendorWork Work);
-
-/// <summary>Sends its vendor work from a step, then fails the run or snoozes when it failed: as a process written from the top does.</summary>
-internal sealed class VendorProcess : IProcess<VendorProcessInput>
+/// <summary>A write refused for good: its job is cancelled with the refusal.</summary>
+[Operation("probe.refused_for_good", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["probe.never"])]
+public sealed record RefusedForGood(Guid Id, string Tenant) : IOperation<Unit>, IScopedOperation
 {
-    public async Task RunAsync(VendorProcessInput input, ProcessContext context, CancellationToken ct)
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class RefusedForGoodHandler : IOperationHandler<RefusedForGood, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(RefusedForGood operation, OperationContext context, CancellationToken ct)
     {
-        var sent = await context.StepAsync("send", token => input.Work == VendorWork.ProcessUpsertThenSnooze
-            ? context.SendAsync(new UpsertContact(input.Id, input.Tenant), token)
-            : context.SendAsync(new ChargeCard(input.Id, input.Tenant, Breaks: true), token), ct);
-        if (sent.IsSuccess)
-        {
-            return;
-        }
-        if (input.Work != VendorWork.ProcessChargeThenFail)
-        {
-            context.Snooze(TimeSpan.FromMilliseconds(100));
-        }
-        throw new InvalidOperationException($"{sent.Error.Code}: {sent.Error.Message}");
+        Tries.Count(operation.Id);
+        return Task.FromResult<Result<Unit>>(Error.Conflict("probe.never", "It never will."));
     }
 }
 
-public sealed record CleanupProcessInput(Guid Id, string Tenant, bool Snoozes);
+/// <summary>A write that must never run twice: what a process, which runs at least once, can't send.</summary>
+[Operation("probe.write_never_twice", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
+public sealed record WriteNeverTwice(Guid Id, string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
 
-/// <summary>A scoped service of the process's whose disposal throws, as its run's scope is disposed.</summary>
+internal sealed class WriteNeverTwiceHandler : IOperationHandler<WriteNeverTwice, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(WriteNeverTwice operation, OperationContext context, CancellationToken ct)
+    {
+        Tries.Count(operation.Id);
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+public sealed record VendorProcessInput(Guid Id, string Tenant, VendorWork Work);
+
+/// <summary>Counts its run, then returns with a dependency whose cleanup throws; or sends what may not run again, and keeps its answer.</summary>
+internal sealed class VendorProcess(CleanupThatThrows cleanup) : IProcess<VendorProcessInput>
+{
+    public async Task RunAsync(VendorProcessInput input, ProcessContext context, CancellationToken ct)
+    {
+        _ = cleanup; // Held for the run's scope, which disposes it.
+        if (input.Work == VendorWork.ProcessReturnsAndCleanupThrows)
+        {
+            Tries.Count(input.Id);
+            return;
+        }
+        var sent = await context.SendAsync(new WriteNeverTwice(input.Id, input.Tenant), ct);
+        OnceAnswered.Of[input.Id] = sent.IsSuccess ? null : sent.Error.Kind;
+    }
+}
+
+/// <summary>A scoped service whose disposal throws, as the scope that holds it is disposed.</summary>
 internal sealed class CleanupThatThrows : IDisposable
 {
     public void Dispose() => throw new InvalidOperationException("a cleanup, failing");
 }
 
-/// <summary>Sends a charge from a step that fails, then fails the run or snoozes, with a dependency whose cleanup throws.</summary>
-internal sealed class CleanupProcess(CleanupThatThrows cleanup) : IProcess<CleanupProcessInput>
+/// <summary>Restores a job's caller as itself, held in the run's scope, whose cleanup throws.</summary>
+internal sealed class PrincipalsThatThrowOnCleanup : IJobPrincipals, IDisposable
 {
-    public async Task RunAsync(CleanupProcessInput input, ProcessContext context, CancellationToken ct)
+    public ValueTask<Principal> RestoreAsync(JobPrincipal job, CancellationToken ct) => ValueTask.FromResult<Principal>(job);
+
+    public void Dispose() => throw new InvalidOperationException("a cleanup, failing");
+}
+
+/// <summary>A write whose admission tries to enqueue a job as it checks it.</summary>
+[Operation("probe.enqueued_by_its_admission", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record EnqueuedByItsAdmission(Guid Id, string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class EnqueuedByItsAdmissionHandler : IOperationHandler<EnqueuedByItsAdmission, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(EnqueuedByItsAdmission operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+/// <summary>Enqueues a job as it admits an <see cref="EnqueuedByItsAdmission"/>: what a check never does.</summary>
+internal sealed class EnqueuesAsItAdmits(IJobs jobs) : IAdmission
+{
+    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
     {
-        _ = cleanup; // Held for the run's scope, which disposes it.
-        var sent = await context.StepAsync("send", token => context.SendAsync(new ChargeCard(input.Id, input.Tenant, Breaks: true), token), ct);
-        if (input.Snoozes)
+        if (operation is EnqueuedByItsAdmission { Id: var id, Tenant: var tenant })
         {
-            context.Snooze(TimeSpan.FromMilliseconds(100));
+            await jobs.EnqueueAsync(new WriteThenWait(id, tenant), null, ct);
         }
-        throw new InvalidOperationException($"{sent.Error?.Code}: the charge failed");
+        return null;
     }
 }

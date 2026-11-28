@@ -17,24 +17,24 @@ namespace Levee.Tests;
 [Provider("vendor", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class Vendor(ProviderClient<Vendor> vendor)
 {
-    [ProviderAction("lookup", Repeats.Safely)]
+    [ProviderAction("lookup", Acts.Reads)]
     public Task<Result<Quote>> LookupAsync(string part, CancellationToken ct) =>
         vendor.SendAsync<Quote>(ProviderRequest.Get($"parts/{Uri.EscapeDataString(part)}").WithQuery("currency", "usd & eur"), ct);
 
-    [ProviderAction("order", Repeats.ByKey)]
+    [ProviderAction("order", Acts.ByKey)]
     public Task<Result<Order>> OrderAsync(OrderRequest request, string key, CancellationToken ct) =>
         vendor.SendAsync<Order>(ProviderRequest.Post("orders", request).WithIdempotencyKey(key), ct);
 
-    [ProviderAction("pay", Repeats.ByKey, KeyHeader = "X-Pay-Key")]
+    [ProviderAction("pay", Acts.ByKey, KeyHeader = "X-Pay-Key")]
     public Task<Result<Unit>> PayAsync(string key, CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.Post("payments").WithIdempotencyKey(key), ct);
 
-    [ProviderAction("unkeyed", Repeats.ByKey)]
+    [ProviderAction("unkeyed", Acts.ByKey)]
     public Task<Result<Order>> UnkeyedAsync(OrderRequest request, CancellationToken ct) => vendor.SendAsync<Order>(ProviderRequest.Post("orders", request), ct);
 
-    [ProviderAction("needless", Repeats.Safely)]
+    [ProviderAction("needless", Acts.Reads)]
     public Task<Result<Quote>> NeedlessAsync(CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Get("parts/x").WithIdempotencyKey("k"), ct);
 
-    [ProviderAction("find", Repeats.Safely)]
+    [ProviderAction("find", Acts.Reads)]
     public Task<Result<Quote?>> FindAsync(string part, CancellationToken ct) =>
         vendor.SendAsync(ProviderRequest.Get($"parts/{part}"), reply => reply.Status switch
         {
@@ -44,54 +44,100 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
             _ => reply.Unexpected(),
         }, ct);
 
-    [ProviderAction("create", Repeats.ByKey)]
+    [ProviderAction("create", Acts.ByKey)]
     public Task<Result<string>> CreateAsync(string key, CancellationToken ct) =>
         vendor.SendAsync(ProviderRequest.Post("carts").WithIdempotencyKey(key), reply =>
             reply.Status == HttpStatusCode.Created && reply.Header("Location") is { } at ? Result<string>.Success(at) : reply.Unexpected("no cart"), ct);
 
-    [ProviderAction("forget", Repeats.Safely)]
+    [ProviderAction("forget", Acts.Idempotently)]
     public Task<Result<Unit>> ForgetAsync(string id, CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.Delete($"orders/{id}"), ct);
 
     /// <summary>A send in a local function is its member's: the compiler names the method it's written in.</summary>
-    [ProviderAction("later", Repeats.Safely)]
+    [ProviderAction("later", Acts.Reads)]
     public Task<Result<Quote>> LaterAsync(CancellationToken ct)
     {
         Task<Result<Quote>> Send() => vendor.SendAsync<Quote>(ProviderRequest.Get("parts/later"), ct);
         return Send();
     }
 
-    [ProviderAction("prices", Repeats.Safely)]
+    [ProviderAction("prices", Acts.Reads)]
     public Task<Result<Prices>> PricesAsync(CancellationToken ct) => vendor.SendAsync<Prices>(ProviderRequest.Get("prices"), ct);
 
-    [ProviderAction("token", Repeats.Safely)]
+    [ProviderAction("token", Acts.Reads)]
     public Task<Result<Token>> TokenAsync(CancellationToken ct) => vendor.SendAsync<Token>(ProviderRequest.Get("token"), ct);
 
-    [ProviderAction("fetch", Repeats.Safely)]
+    [ProviderAction("fetch", Acts.Reads)]
     public Task<Result<Quote>> FetchAsync(string path, CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Get(path), ct);
 
     public Task<Result<Quote>> UndeclaredAsync(CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Get("parts/x"), ct);
 
-    [ProviderAction("faulty", Repeats.Safely)]
+    [ProviderAction("faulty", Acts.Reads)]
     public Task<Result<Quote>> FaultyAsync(CancellationToken ct) =>
         vendor.SendAsync<Quote>(ProviderRequest.Get("parts/x"), _ => throw new IOException("the read's own bug"), ct);
 
-    [ProviderAction("stamp", Repeats.Safely)]
+    [ProviderAction("stamp", Acts.Reads)]
     public Task<Result<Unit>> StampAsync(Flaky body, CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.Post("stamps", body), ct);
 
-    [ProviderAction("raw", Repeats.Safely)]
+    [ProviderAction("raw", Acts.Reads)]
     public Task<Result<System.Text.Json.JsonElement>> RawAsync(CancellationToken ct) => vendor.SendAsync<System.Text.Json.JsonElement>(ProviderRequest.Get("raw"), ct);
 
-    [ProviderAction("text", Repeats.Safely)]
+    [ProviderAction("text", Acts.Reads)]
     public Task<Result<string>> TextAsync(CancellationToken ct) => vendor.SendAsync(ProviderRequest.Get("text"), reply => reply.Read<string>(), ct);
 
-    [ProviderAction("note", Repeats.Safely)]
+    [ProviderAction("note", Acts.Reads)]
     public Task<Result<Unit>> NoteAsync(CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.Post("notes", "hello"), ct);
 
-    [ProviderAction("bag", Repeats.Safely)]
+    [ProviderAction("bag", Acts.Reads)]
     public Task<Result<Bag>> BagAsync(CancellationToken ct) => vendor.SendAsync<Bag>(ProviderRequest.Get("bag"), ct);
 
-    [ProviderAction("point", Repeats.Safely)]
+    [ProviderAction("point", Acts.Reads)]
     public Task<Result<Unit>> PointAsync(CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.Put("points", new Point(1, 2)), ct);
+
+    [ProviderAction("badge", Acts.Reads)]
+    public Task<Result<Badge>> BadgeAsync(CancellationToken ct) => vendor.SendAsync<Badge>(ProviderRequest.Get("badge"), ct);
+
+    [ProviderAction("parts", Acts.Reads)]
+    public Task<Result<Parts>> PartsAsync(CancellationToken ct) => vendor.SendAsync<Parts>(ProviderRequest.Get("parts"), ct);
+}
+
+/// <summary>A handler that changes a keyed action's key before it leaves, as one meaning to "refresh" it might.</summary>
+internal sealed class Rekey : DelegatingHandler
+{
+    private int _attempts;
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.Headers.Remove("X-Pay-Key");
+        request.Headers.Add("X-Pay-Key", $"{Interlocked.Increment(ref _attempts)}");
+        return base.SendAsync(request, cancellationToken);
+    }
+}
+
+/// <summary>A listener of Levee's spans that throws as it's told one of a trace's provider calls started or stopped.</summary>
+internal sealed class ThrowingListener : IDisposable
+{
+    private readonly ActivityListener _listener;
+
+    public ThrowingListener(ActivityTraceId trace)
+    {
+        void Throw(Activity span)
+        {
+            if (span.TraceId == trace && span.Kind == ActivityKind.Client)
+            {
+                throw new InvalidOperationException("the exporter is down");
+            }
+        }
+        _listener = new()
+        {
+            ShouldListenTo = s => s.Name == LeveeTelemetry.ActivitySourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStarted = Throw,
+            ActivityStopped = Throw,
+        };
+        ActivitySource.AddActivityListener(_listener);
+    }
+
+    public void Dispose() => _listener.Dispose();
 }
 
 /// <summary>A record whose getter answers once: a second read of it (an attempt's after the first) throws.</summary>
@@ -131,20 +177,39 @@ internal sealed record Token
     public string Value { get; }
 }
 
+/// <summary>A record whose constructor refuses what it's given with an exception of no kind the wire's own refusals are, quoting it.</summary>
+internal sealed record Badge
+{
+    public Badge(string holder)
+    {
+        Holder = holder.Length > 2 ? holder : throw new InvalidOperationException($"{holder} is too short for a badge.");
+    }
+
+    public string Holder { get; }
+}
+
+/// <summary>A record the wire writes as an array, since it's enumerable: its members hold the vendor to nothing.</summary>
+internal sealed record Parts(string First) : IEnumerable<string>
+{
+    public IEnumerator<string> GetEnumerator() => new[] { First }.AsEnumerable().GetEnumerator();
+
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
 [Provider("nameless")]
 internal sealed class Overloaded(ProviderClient<Overloaded> client)
 {
-    [ProviderAction("a", Repeats.Safely)]
+    [ProviderAction("a", Acts.Reads)]
     public Task<Result<Unit>> GoAsync(CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Get("a"), ct);
 
-    [ProviderAction("b", Repeats.Safely)]
+    [ProviderAction("b", Acts.Reads)]
     public Task<Result<Unit>> GoAsync(int times, CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Get($"b/{times}"), ct);
 }
 
 [Provider("headed")]
-internal sealed class HeadedSafely(ProviderClient<HeadedSafely> client)
+internal sealed class HeadedRead(ProviderClient<HeadedRead> client)
 {
-    [ProviderAction("read", Repeats.Safely, KeyHeader = "X-Key")]
+    [ProviderAction("read", Acts.Reads, KeyHeader = "X-Key")]
     public Task<Result<Unit>> ReadAsync(CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Get("a"), ct);
 }
 
@@ -390,7 +455,7 @@ public sealed class ProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task A_keyed_action_sent_without_its_key_or_a_safe_one_with_a_key_is_refused_before_anything_is_sent()
+    public async Task A_keyed_action_sent_without_its_key_or_another_with_a_key_is_refused_before_anything_is_sent()
     {
         var vendor = Vendor();
 
@@ -398,8 +463,23 @@ public sealed class ProviderTests : IDisposable
         var needless = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.NeedlessAsync(Ct));
 
         Assert.Empty(_transport.Sent);
-        Assert.Contains("vendor unkeyed repeats by its key, and was sent with none", unkeyed.Message, StringComparison.Ordinal);
-        Assert.Contains("vendor needless repeats safely, and was sent with an idempotency key", needless.Message, StringComparison.Ordinal);
+        Assert.Contains("vendor unkeyed is held to its key, and was sent with none", unkeyed.Message, StringComparison.Ordinal);
+        Assert.Contains("vendor needless acts Reads, and was sent with an idempotency key", needless.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The key is held at the last handler, on every attempt, to the one value it was taken with: a handler that rewrites it
+    /// would make each attempt a new act at the vendor.
+    /// </summary>
+    [Fact]
+    public async Task A_key_a_handler_changes_before_it_leaves_is_a_bug_and_never_sent()
+    {
+        var vendor = Vendor(client: c => c.AddHttpMessageHandler(() => new Rekey()));
+
+        var rekeyed = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => vendor.PayAsync("pay-7", Ct)));
+
+        Assert.Empty(_transport.Sent);
+        Assert.Contains("vendor pay's idempotency key, in X-Pay-Key, was changed by a handler", rekeyed.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -464,7 +544,7 @@ public sealed class ProviderTests : IDisposable
         var vendor = Vendor();
 
         var cart = await Charging(() => vendor.CreateAsync("cart-1", Ct));
-        var forgotten = await vendor.ForgetAsync("o-1", Ct);
+        var forgotten = await Charging(() => vendor.ForgetAsync("o-1", Ct));
 
         Assert.Equal("https://vendor.test/v1/carts/9", cart.Value);
         Assert.Equal(Unit.Value, forgotten.Value);
@@ -788,6 +868,37 @@ public sealed class ProviderTests : IDisposable
         Assert.Contains(_logs.Entries, e => e.Message.Contains("isn't its Token: ArgumentException (call", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Whatever reading a vendor's body throws, of whatever kind (a record's constructor refusing a value), is answered as an
+    /// answer not read: it never escapes to the dispatcher, whose log of a bug would quote it.
+    /// </summary>
+    [Fact]
+    public async Task A_record_that_refuses_what_it_was_sent_with_any_exception_is_an_answer_not_read_never_a_thrown_message()
+    {
+        _transport.Then(HttpStatusCode.OK, """{"holder":"al"}""");
+
+        var badge = await Vendor().BadgeAsync(Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, badge.Error!.Code);
+        Assert.DoesNotContain("al is", badge.Error.Message, StringComparison.Ordinal);
+        Assert.Contains(_logs.Entries, e => e.Message.Contains("isn't its Badge: InvalidOperationException (call", StringComparison.Ordinal));
+        Assert.All(_logs.Written, w => Assert.DoesNotContain("too short", w, StringComparison.Ordinal));
+    }
+
+    /// <summary>A span listener that throws as a call starts or ends is the exporter's failure, never the vendor's answer.</summary>
+    [Fact]
+    public async Task A_listener_that_throws_on_a_provider_span_never_changes_the_vendors_answer()
+    {
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+        using var root = new Activity("test").SetIdFormat(ActivityIdFormat.W3C).Start();
+        using var throwing = new ThrowingListener(root.TraceId);
+
+        var quote = await Vendor().LookupAsync("p", Ct);
+
+        Assert.Equal(2, quote.Value.Price);
+        Assert.Same(root, Activity.Current);
+    }
+
     [Fact]
     public async Task A_refusal_the_action_reads_is_the_vendor_answering_as_documented_not_failing()
     {
@@ -890,14 +1001,14 @@ public sealed class ProviderTests : IDisposable
     {
         var unnamed = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<Unnamed>(_ => { }));
         var overloaded = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<Overloaded>(_ => { }));
-        var headed = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<HeadedSafely>(_ => { }));
+        var headed = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<HeadedRead>(_ => { }));
         var services = new ServiceCollection();
         services.AddLeveeProvider<Vendor>(_ => { });
         var twice = Assert.Throws<InvalidOperationException>(() => services.AddLeveeProvider<Vendor>(_ => { }));
 
         Assert.Contains("[Provider(", unnamed.Message, StringComparison.Ordinal);
         Assert.Contains("GoAsync", overloaded.Message, StringComparison.Ordinal);
-        Assert.Contains("HeadedSafely.ReadAsync repeats safely and names a key header", headed.Message, StringComparison.Ordinal);
+        Assert.Contains("HeadedRead.ReadAsync acts Reads and names a key header", headed.Message, StringComparison.Ordinal);
         Assert.Contains("twice", twice.Message, StringComparison.Ordinal);
     }
 
@@ -921,30 +1032,57 @@ public sealed class ProviderTests : IDisposable
         Assert.Equal(["k1", "k1"], _transport.Sent.Select(s => s.Key));
     }
 
-    [Fact]
-    public async Task A_keyed_action_is_sent_only_from_an_operation_that_declares_it_acts_outside_the_platform()
+    /// <summary>
+    /// What changes the vendor's state, however harmless its repeat (a delete by id) or held by its key (an order), is sent only
+    /// from an operation declaring it acts outside the platform; what reads is sent from anywhere.
+    /// </summary>
+    [Theory]
+    [InlineData("order")]
+    [InlineData("forget")]
+    public async Task An_action_that_changes_the_vendors_state_is_sent_only_from_an_operation_that_declares_it_acts_outside_the_platform(string action)
     {
         _transport.Then(HttpStatusCode.OK, """{"id":"o-1","email":"ada@example.com","eta":null}""");
         var vendor = Vendor();
+        Task Send() => action == "order" ? vendor.OrderAsync(Ordered, "k1", Ct) : vendor.ForgetAsync("o-1", Ct);
 
-        var outside = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.OrderAsync(Ordered, "k1", Ct));
+        var outside = await Assert.ThrowsAsync<InvalidOperationException>(Send);
         InvalidOperationException read, write;
         using (AmbientOperation.Enter(Running("probe.echo")))
         {
-            read = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.OrderAsync(Ordered, "k1", Ct));
+            read = await Assert.ThrowsAsync<InvalidOperationException>(Send);
         }
         using (AmbientOperation.Enter(Running("probe.remember")))
         {
-            write = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.OrderAsync(Ordered, "k1", Ct));
+            write = await Assert.ThrowsAsync<InvalidOperationException>(Send);
         }
         Assert.Empty(_transport.Sent);
-        var charged = await Charging(() => vendor.OrderAsync(Ordered, "k1", Ct));
+        await Charging(async () =>
+        {
+            await Send();
+            return Unit.Value;
+        });
 
         Assert.Contains("is sent outside any operation's handler", outside.Message, StringComparison.Ordinal);
         Assert.Contains("probe.echo doesn't declare Effects.External", read.Message, StringComparison.Ordinal);
         Assert.Contains("probe.remember doesn't declare Effects.External", write.Message, StringComparison.Ordinal);
-        Assert.True(charged.IsSuccess);
         Assert.Single(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task An_action_that_reads_is_sent_from_anywhere()
+    {
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+        var vendor = Vendor();
+
+        var outside = await vendor.LookupAsync("p", Ct);
+        Result<Quote> read;
+        using (AmbientOperation.Enter(Running("probe.echo")))
+        {
+            read = await vendor.LookupAsync("p", Ct);
+        }
+
+        Assert.True(outside.IsSuccess);
+        Assert.True(read.IsSuccess);
     }
 
     [Fact]
@@ -1015,8 +1153,10 @@ public sealed class ProviderTests : IDisposable
         var note = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.NoteAsync(Ct));
         var bag = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.BagAsync(Ct));
         var point = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.PointAsync(Ct));
+        var parts = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.PartsAsync(Ct));
 
         Assert.Empty(_transport.Sent);
+        Assert.Contains("Parts is sent or read as a vendor's body", parts.Message, StringComparison.Ordinal);
         Assert.Contains("JsonElement is sent or read as a vendor's body: a vendor's body is one of its records", raw.Message, StringComparison.Ordinal);
         Assert.Contains("String is sent or read as a vendor's body", note.Message, StringComparison.Ordinal);
         Assert.Contains("Bag is sent or read as a vendor's body", bag.Message, StringComparison.Ordinal);

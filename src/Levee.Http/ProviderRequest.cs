@@ -61,9 +61,9 @@ public sealed class ProviderRequest
 
     /// <summary>
     /// The same request carrying <paramref name="key"/>, the vendor's idempotency key, in the header its
-    /// <see cref="Repeats.ByKey"/> action names: what makes every send of it one act at the vendor. Taken from what the
+    /// <see cref="Acts.ByKey"/> action names: what makes every send of it one act at the vendor. Taken from what the
     /// operation was asked (an order's id, the operation's own key), never made where it's sent: a key made afresh is a
-    /// new act each run.
+    /// new act each run. The request it's called on is unchanged: send what it returns.
     /// </summary>
     public ProviderRequest WithIdempotencyKey(string key)
     {
@@ -106,18 +106,21 @@ public sealed class ProviderRequest
         {
             VendorRecords.Hold(_bodyType);
         }
-        return new(_method, target, baseAddress, [.. _headers, .. Keyed(action, provider)], _body is null ? null : JsonSerializer.SerializeToUtf8Bytes(_body, _bodyType!, wire));
+        return new(_method, target, baseAddress, _headers, Keyed(action, provider), _body is null ? null : JsonSerializer.SerializeToUtf8Bytes(_body, _bodyType!, wire));
     }
 
-    private KeyValuePair<string, string>[] Keyed(ProviderAction action, string provider) => (action.KeyHeader, _key) switch
+    private KeyValuePair<string, string>? Keyed(ProviderAction action, string provider) => (action.KeyHeader, _key) switch
     {
-        ({ } header, { } key) => [new(header, key)],
-        (null, null) => [],
+        ({ } header, _) when _headers.Any(h => string.Equals(h.Key, header, StringComparison.OrdinalIgnoreCase)) => throw new InvalidOperationException(
+            $"{provider} {action.Name} sends its key in {header}, and was sent with that header set by WithHeader: a key has one value, the one it's held to. "
+            + "Fix: send the key WithIdempotencyKey(...) alone."),
+        ({ } header, { } key) => new(header, key),
+        (null, null) => null,
         ({ }, null) => throw new InvalidOperationException(
-            $"{provider} {action.Name} repeats by its key, and was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. "
+            $"{provider} {action.Name} is held to its key, and was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. "
             + "Fix: send it WithIdempotencyKey(...), the key taken from what the operation was asked (an order's id), the same on every run."),
         (null, { }) => throw new InvalidOperationException(
-            $"{provider} {action.Name} repeats safely, and was sent with an idempotency key, which it has no header for. "
-            + "Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Repeats.ByKey)]; otherwise send no key."),
+            $"{provider} {action.Name} acts {action.Acts}, and was sent with an idempotency key, which it has no header for. "
+            + "Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key."),
     };
 }

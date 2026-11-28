@@ -34,7 +34,7 @@ internal static partial class CatalogCommand
         }
         if (operations.Count == 0)
         {
-            await output.WriteLineAsync($"No operations in {target}.");
+            await output.WriteLineAsync($"No operations in {target.Target}.");
             return;
         }
         string[] header = ["NAME", "ACCESS", "EFFECTS", "IDEMPOTENCY", "SCOPE", "HANDLED", "SUMMARY"];
@@ -56,7 +56,7 @@ internal static partial class CatalogCommand
     /// default the app's one Host, a .csproj, or a directory holding one project, each read as its build's assembly; else an
     /// assembly, or a build's directory.
     /// </summary>
-    private static async Task<(string Target, string? Project)> TargetAsync(Args args, string workingDirectory)
+    private static async Task<(Build Target, string? Project)> TargetAsync(Args args, string workingDirectory)
     {
         var target = args.Count > 0 ? Path.GetFullPath(args.Positional(0, "the host"), workingDirectory) : null;
         var project = target switch
@@ -69,31 +69,39 @@ internal static partial class CatalogCommand
             _ => null,
         };
         var read = project is not null ? await BuildAsync(project, args.Flag("no-build"))
-            : Directory.Exists(target) || File.Exists(target) ? target!
+            : Directory.Exists(target) || File.Exists(target) ? new Build(target!, null)
             : throw new CliException($"{target} isn't a project, an assembly or a directory.");
         return (read, project);
     }
 
+    /// <summary>What to read, and where restore put its packages: a project's own folders, as its restore resolved them, when it's known.</summary>
+    internal sealed record Build(string Target, IReadOnlyList<string>? Packages);
+
     /// <param name="Scope">Whose rows it sees: <c>input</c>, <c>caller</c>, <c>unscoped</c> (none) or <c>platform</c> (every tenant's).</param>
     /// <param name="Type">Its input's type: a record in <paramref name="Types"/>.</param>
     /// <param name="Result">What it answers with, or each item a subscription streams.</param>
+    /// <param name="Replayable">Whether a write retried under its key is answered what was kept: not when its result may carry a secret.</param>
     /// <param name="Errors">The codes its handler declares it fails with; Levee's own come on top of every operation's.</param>
     /// <param name="Refusals">What the access policy and admissions may refuse it with, before it runs: every operation's alike.</param>
     /// <param name="Types">Every named type its input and result reach, by name.</param>
     internal sealed record OperationView(string Name, string Access, [property: JsonConverter(typeof(CatalogNames.EffectsJson))] Effects Effects,
         Idempotency Idempotency, bool Platform, OperationScope Scope, bool Internal, bool Streams,
-        bool Handled, string Summary, string Type, TypeRef Result, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals,
+        bool Handled, string Summary, string Type, TypeRef Result, bool Replayable, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals,
         IReadOnlyDictionary<string, TypeShape> Types);
 
+    internal static IReadOnlyList<OperationView> Read(Build build) => Read(build.Target, build.Packages);
+
     /// <summary>
-    /// The operations <paramref name="target"/> serves: every roled assembly it references, transitively, which is what its
-    /// composition saw and catalogs. An assembly (a project's build) is that assembly's references; a directory is every
-    /// assembly in it, each with its own. A reference is found beside the target, else where a deps.json there says restore put
-    /// it (a library's output holds its project references but not its packages, and a package may be the app's own Contracts).
-    /// An assembly beside it that nothing references isn't the target's, however its role.
+    /// The operations <paramref name="target"/> serves: those its composition root (a Composition project, or a Host that
+    /// composes itself) says its catalog holds, found among the roled assemblies it references, transitively, which resolve
+    /// their contracts. Where nothing in reach composes (a Contracts project's build), the operations those assemblies declare.
+    /// An assembly (a project's build) is that assembly's references; a directory is every assembly in it, each with its own.
+    /// A reference is found beside the target, else where a deps.json there says restore put it (a library's output holds
+    /// its project references but not its packages, and a package may be the app's own Contracts).
     /// </summary>
-    /// <param name="packages">Where restore puts packages; by default NuGet's global folder.</param>
-    internal static IReadOnlyList<OperationView> Read(string target, string? packages = null)
+    /// <param name="packages">The folders restore put packages in, the first that holds one winning, as the project's restore
+    /// resolved them; when they aren't known (an assembly or a directory named alone), NuGet's global folder.</param>
+    internal static IReadOnlyList<OperationView> Read(string target, IReadOnlyList<string>? packages = null)
     {
         var assembly = File.Exists(target);
         var directory = assembly ? Path.GetDirectoryName(Path.GetFullPath(target))! : target;
@@ -101,12 +109,13 @@ internal static partial class CatalogCommand
         var deps = assembly
             ? Path.ChangeExtension(roots[0], ".deps.json") is var own && File.Exists(own) ? [own] : []
             : Directory.GetFiles(directory, "*.deps.json");
-        var restored = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var path in deps.SelectMany(d => Restored(d, packages ?? PackagesFolder())))
+        var folders = packages ?? [GlobalPackagesFolder()];
+        var restored = new Dictionary<string, Restore>(StringComparer.OrdinalIgnoreCase);
+        foreach (var asset in deps.SelectMany(d => Restored(d, folders)))
         {
-            restored.TryAdd(Path.GetFileNameWithoutExtension(path), path);
+            restored.TryAdd(asset.Name, asset);
         }
-        var graph = Referenced(roots, directory, restored);
+        var graph = Referenced(roots, directory, restored, folders);
         using var context = new MetadataLoadContext(new PathAssemblyResolver([.. Frameworks(), .. graph]));
         try
         {
@@ -124,7 +133,11 @@ internal static partial class CatalogCommand
     /// The roots and every assembly they reference, transitively, that's beside them or restored: by the references in their
     /// metadata, so nothing is loaded. What's beside wins over restore's copy; what's neither (a framework's) the resolver finds.
     /// </summary>
-    private static List<string> Referenced(IEnumerable<string> roots, string directory, Dictionary<string, string> restored)
+    /// <remarks>
+    /// A reference the deps.json says restore put somewhere, and that isn't there, is named, not passed over: an app's
+    /// Contracts restored as a package would otherwise be a catalog with its operations silently missing.
+    /// </remarks>
+    private static List<string> Referenced(IEnumerable<string> roots, string directory, Dictionary<string, Restore> restored, IReadOnlyList<string> folders)
     {
         var found = new List<string>();
         var named = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -140,12 +153,17 @@ internal static partial class CatalogCommand
                 }
                 else if (restored.TryGetValue(reference, out var package))
                 {
-                    pending.Enqueue(package);
+                    pending.Enqueue(package.Path ?? throw new CliException(
+                        $"{Path.GetFileName(path)} references {reference}, which its deps.json says restore put at {package.Asset}, and it isn't in "
+                        + $"{string.Join(" or ", folders)}. Fix: restore the project (dotnet restore), or name the project so its own package folders are read."));
                 }
             }
         }
         return found;
     }
+
+    /// <summary>A package's runtime asset a deps.json names: where it was found (the first folder that holds it), or null.</summary>
+    private sealed record Restore(string Name, string Asset, string? Path);
 
     private static IEnumerable<string> References(string path)
     {
@@ -190,7 +208,13 @@ internal static partial class CatalogCommand
                 ? (string)g.Single().ConstructorArguments[1].Value!
                 : throw new CliException($"{g.Key} has {g.Count()} contracts in its build, where the generator writes one: one is written by hand (LEVEE020)."), StringComparer.Ordinal);
 
-        return [.. roled.SelectMany(Types)
+        // A composition root's catalog is what it serves; with none in reach, what the assemblies declare.
+        var serves = generated.Where(d => d.AttributeType.FullName == "Levee.LeveeServesAttribute").ToList();
+        IEnumerable<Type> operations = serves.Count > 0
+            ? serves.SelectMany(d => (IReadOnlyCollection<CustomAttributeTypedArgument>)d.ConstructorArguments[0].Value!).Select(a => (Type)a.Value!)
+                .DistinctBy(t => t.FullName, StringComparer.Ordinal)
+            : roled.SelectMany(Types);
+        return [.. operations
             .Select(t => (Type: t, Attribute: t.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.OperationAttribute")))
             .Where(x => x.Attribute is not null)
             .Select(x => View(x.Type, x.Attribute!, handled.Contains(x.Type.FullName!), refusals,
@@ -245,14 +269,15 @@ internal static partial class CatalogCommand
             named.TryGetValue("Summary", out var s) && s is string summary ? summary : "",
             contract.Input,
             contract.Result,
+            contract.Replayable,
             errors,
             refusals,
             contract.Types.OrderBy(t => t.Key, StringComparer.Ordinal).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal));
     }
 
-    private static List<string> Restored(string depsJson, string packages)
+    private static List<Restore> Restored(string depsJson, IReadOnlyList<string> folders)
     {
-        List<string> found = [];
+        List<Restore> found = [];
         try
         {
             using var deps = JsonDocument.Parse(File.ReadAllText(depsJson));
@@ -267,7 +292,8 @@ internal static partial class CatalogCommand
                     && entry.TryGetProperty("type", out var type) && type.GetString() == "package"
                     && entry.TryGetProperty("path", out var path) && path.GetString() is { } folder)
                 {
-                    found.AddRange(runtime.EnumerateObject().Select(asset => Path.Combine(packages, folder, asset.Name)).Where(File.Exists));
+                    found.AddRange(runtime.EnumerateObject().Select(asset => new Restore(Path.GetFileNameWithoutExtension(asset.Name), Path.Combine(folder, asset.Name),
+                        folders.Select(f => Path.Combine(f, folder, asset.Name)).FirstOrDefault(File.Exists))));
                 }
             }
         }
@@ -278,10 +304,33 @@ internal static partial class CatalogCommand
         return found;
     }
 
-    private static string PackagesFolder() =>
+    private static string GlobalPackagesFolder() =>
         Environment.GetEnvironmentVariable("NUGET_PACKAGES") is { Length: > 0 } folder
             ? folder
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+
+    /// <summary>
+    /// The folders a project's restore put its packages in (its own NuGet.Config's included), from the assets file restore
+    /// wrote: the one record of them, where the deps.json names only a path inside one.
+    /// </summary>
+    private static IReadOnlyList<string>? PackageFolders(string? assets)
+    {
+        if (assets is null || !File.Exists(assets))
+        {
+            return null;
+        }
+        try
+        {
+            using var file = JsonDocument.Parse(File.ReadAllText(assets));
+            return file.RootElement.TryGetProperty("packageFolders", out var folders) && folders.ValueKind == JsonValueKind.Object
+                ? [.. folders.EnumerateObject().Select(f => f.Name)]
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// One version of every shared framework beside the tool's runtime, an app's ASP.NET Core not being in its output: the
@@ -359,25 +408,48 @@ internal static partial class CatalogCommand
         }
     }
 
-    /// <summary>Builds the project (unless told not to) and returns its assembly's path.</summary>
-    internal static async Task<string> BuildAsync(string project, bool noBuild)
+    /// <summary>Builds the project (unless told not to): its assembly, and the package folders its restore resolved.</summary>
+    internal static async Task<Build> BuildAsync(string project, bool noBuild)
     {
         var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
-        // -getProperty alone only evaluates; with a target it reports the property after running it.
-        foreach (var argument in noBuild ? ["msbuild", project, "-getProperty:TargetPath"] : new[] { "build", project, "-t:Build", "-getProperty:TargetPath" })
+        // -getProperty alone only evaluates; with a target it reports the properties after running it, as JSON for two.
+        foreach (var argument in noBuild ? ["msbuild", project] : new[] { "build", project, "-t:Build" })
         {
             start.ArgumentList.Add(argument);
         }
+        start.ArgumentList.Add("-getProperty:TargetPath");
+        start.ArgumentList.Add("-getProperty:ProjectAssetsFile");
         start.ArgumentList.Add("-nologo");
         using var process = Process.Start(start) ?? throw new CliException("Couldn't start dotnet.");
         var stdout = await process.StandardOutput.ReadToEndAsync();
         var stderr = await process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
-        var path = stdout.Trim().Split('\n').LastOrDefault()?.Trim();
-        if (process.ExitCode != 0 || path is null || !File.Exists(path))
+        var (path, assets) = process.ExitCode == 0 ? Properties(stdout) : (null, null);
+        if (path is null || !File.Exists(path))
         {
             throw new CliException($"Building {Path.GetFileName(project)} failed:{Environment.NewLine}{stdout}{stderr}".TrimEnd());
         }
-        return path;
+        return new Build(path, PackageFolders(assets));
+    }
+
+    /// <summary>What MSBuild reported: the JSON object it writes last, opening on a line of its own after anything else it said.</summary>
+    private static (string? TargetPath, string? Assets) Properties(string stdout)
+    {
+        var lines = stdout.ReplaceLineEndings("\n").Split('\n');
+        var opens = Array.FindLastIndex(lines, l => l.TrimEnd() == "{");
+        try
+        {
+            using var properties = JsonDocument.Parse(opens < 0 ? "{}" : string.Join('\n', lines[opens..]));
+            return properties.RootElement.TryGetProperty("Properties", out var values)
+                ? (Value(values, "TargetPath"), Value(values, "ProjectAssetsFile"))
+                : (null, null);
+        }
+        catch (JsonException)
+        {
+            return (null, null);
+        }
+
+        static string? Value(JsonElement values, string name) =>
+            values.TryGetProperty(name, out var value) && value.GetString() is { Length: > 0 } text ? text : null;
     }
 }

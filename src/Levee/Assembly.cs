@@ -44,8 +44,9 @@ public sealed class LeveeRefusesAttribute(string code) : Attribute
 
 /// <summary>
 /// Generated: one per operation the assembly declares, its contract as the wire holds it (each member's name, type,
-/// nullability and whether it's required, at every depth), for <c>dotnet levee catalog</c> to read from the build without
-/// running it. The generator alone knows what the source declares; metadata loses a reference's nullability.
+/// nullability and default, at every depth, and whether a key's retry is answered what was kept), for
+/// <c>dotnet levee catalog</c> to read from the build without running it. The generator alone knows what the source
+/// declares; metadata loses a reference's nullability.
 /// </summary>
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
 [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
@@ -55,4 +56,16 @@ public sealed class LeveeContractAttribute(Type operation, string contract) : At
 
     /// <summary>The contract as the catalog's JSON: the input, the result, and every type they reach.</summary>
     public string Contract { get; } = contract;
+}
+
+/// <summary>
+/// Generated on a composition root (the Composition project, or a Host that composes itself): the operations its catalog
+/// holds, which a host built on it serves. What <c>dotnet levee catalog</c> publishes, where a reference alone would also
+/// count a Contracts project the host only calls.
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly)]
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+public sealed class LeveeServesAttribute(params Type[] operations) : Attribute
+{
+    public IReadOnlyList<Type> Operations { get; } = operations;
 }

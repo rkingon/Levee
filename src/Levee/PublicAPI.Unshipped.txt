@@ -5,6 +5,9 @@ Levee.LeveeContractAttribute
 Levee.LeveeContractAttribute.Contract.get -> string!
 Levee.LeveeContractAttribute.LeveeContractAttribute(System.Type! operation, string! contract) -> void
 Levee.LeveeContractAttribute.Operation.get -> System.Type!
+Levee.LeveeServesAttribute
+Levee.LeveeServesAttribute.LeveeServesAttribute(params System.Type![]! operations) -> void
+Levee.LeveeServesAttribute.Operations.get -> System.Collections.Generic.IReadOnlyList<System.Type!>!
 Levee.LeveeTelemetry
 const Levee.LeveeErrors.ProviderRateLimited = "provider.rate_limited" -> string!
 const Levee.LeveeErrors.ProviderUnavailable = "provider.unavailable" -> string!

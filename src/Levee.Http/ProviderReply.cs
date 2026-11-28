@@ -36,6 +36,7 @@ public sealed class ProviderReply
     /// its schema: a body that isn't one (a required member missing, a null the record doesn't allow, what isn't JSON) is
     /// <see cref="LeveeErrors.ProviderUnexpectedResponse"/>. <see cref="Unit"/> reads nothing, whatever was sent.
     /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "Whatever reading a vendor's body throws is the vendor's answer refused, never text to repeat.")]
     public Result<T> Read<T>()
         where T : notnull
     {
@@ -49,10 +50,11 @@ public sealed class ProviderReply
         {
             value = JsonSerializer.Deserialize<T>(_body, _call.Provider.Wire);
         }
-        // A record that validates in its constructor refuses the value as an argument, or a format.
-        catch (Exception e) when (e is JsonException or ArgumentException or FormatException or OverflowException)
+        // Whatever reading it throws (the wire's refusal, a converter's, a record's constructor refusing a value) was thrown
+        // by what the vendor sent, and its message and path may quote it: no body is logged, so neither is that. The caller
+        // hears only that it wasn't read, and the log its record and the failure's type.
+        catch (Exception e)
         {
-            // Where, and why, may hold the body's data: the caller hears only that it wasn't read, and the log only its record and the failure's type.
             _call.Unread(typeof(T), e);
             return Unexpected($"its body isn't {typeof(T).Name}");
         }

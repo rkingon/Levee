@@ -474,7 +474,7 @@ internal sealed class EditHeldHandler(INotes notes, IFlush flush) : IOperationHa
         await Overlap.MeetAsync(operation.Id, ct);
         note.Edit(Sample.Domain.NoteText.From(operation.Text).Value);
         await flush.FlushAsync(ct);
-        return note.Text;
+        return note.Text.Value;
     }
 }
 

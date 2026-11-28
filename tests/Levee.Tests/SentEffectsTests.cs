@@ -116,6 +116,57 @@ internal sealed class SendsAsItAdmits(Dispatcher dispatcher) : IAdmission
     }
 }
 
+/// <summary>A read whose admission, or whose handler, leaves a task running that sends once the call has ended.</summary>
+[Operation("probe.lingers", "member", Platform = true)]
+public sealed record Lingers(Guid Id, bool FromItsAdmission) : IOperation<Unit>;
+
+/// <summary>The tasks a <see cref="Lingers"/> left running, by its id, and what each was answered once released.</summary>
+internal static class Lingered
+{
+    public static readonly ConcurrentDictionary<Guid, (TaskCompletionSource Release, Task<string> Sent)> Of = new();
+
+    public static void Leave(Dispatcher dispatcher, Guid id, Child child, OperationContext context)
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Of[id] = (release, Task.Run(async () =>
+        {
+            await release.Task;
+            var sent = await Senders.SendAsync(dispatcher, child, id, context, CancellationToken.None);
+            return sent.IsSuccess ? sent.Value : "failed";
+        }, CancellationToken.None));
+    }
+}
+
+internal sealed class LingersHandler(Dispatcher dispatcher) : IOperationHandler<Lingers, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(Lingers operation, OperationContext context, CancellationToken ct)
+    {
+        if (!operation.FromItsAdmission)
+        {
+            Lingered.Leave(dispatcher, operation.Id, Child.Reads, context);
+        }
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+internal sealed class LingersAsItAdmits(Dispatcher dispatcher) : IAdmission
+{
+    public Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
+    {
+        if (operation is Lingers { FromItsAdmission: true, Id: var id })
+        {
+            Lingered.Leave(dispatcher, id, Child.Writes, context);
+        }
+        return Task.FromResult<Error?>(null);
+    }
+}
+
+/// <summary>A scoped service of the operation's whose disposal throws, as the operation's scope is disposed.</summary>
+internal sealed class DisposesBadly : IDisposable
+{
+    public void Dispose() => throw new InvalidOperationException("a cleanup, failing");
+}
+
 /// <summary>What an operation sends from its handler is held to what it declares; and what's told of a call never changes it.</summary>
 public sealed class SentEffectsTests
 {
@@ -202,6 +253,54 @@ public sealed class SentEffectsTests
         Assert.Equal(ran, ChildrenRan.Of[Id.Value]);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_a_check_or_a_handler_left_running_sends_once_the_call_ended_never_runs(bool fromItsAdmission)
+    {
+        var id = Guid.CreateVersion7();
+        var dispatcher = DispatcherTests.Services(new Store(), new Outcomes(), more: s => s.AddScoped<IAdmission, LingersAsItAdmits>())
+            .GetRequiredService<Dispatcher>();
+
+        var lingered = await dispatcher.SendAsync(new Lingers(id, fromItsAdmission), Ada, Ct);
+        var (release, sent) = Lingered.Of[id];
+        release.SetResult();
+
+        Assert.True(lingered.IsSuccess);
+        Assert.Equal(LeveeErrors.Internal, await sent);
+        Assert.False(ChildrenRan.Of.ContainsKey(id));
+    }
+
+    [Fact]
+    public async Task A_process_sends_only_what_may_run_again()
+    {
+        var id = Guid.CreateVersion7();
+        var run = new Member("ada", "acme", Admin: true);
+        Dispatcher.HoldToAttempt(run, (_, _) => Task.CompletedTask);
+        var dispatcher = Build();
+
+        var once = await dispatcher.SendAsync(new ChildWritesOnce(id), run, Ct);
+        var again = await dispatcher.SendAsync(new ChildWrites(id), run, Ct);
+
+        Assert.Equal(ErrorKind.Internal, once.Error!.Kind);
+        Assert.True(again.IsSuccess, again.Error?.Code);
+        Assert.Equal("writes", ChildrenRan.Of[id]);
+    }
+
+    [Fact]
+    public async Task A_superseded_attempt_is_told_so_whatever_the_cleanup_of_the_operation_it_sent_does()
+    {
+        var run = new Member("ada", "acme", Admin: true);
+        Dispatcher.HoldToAttempt(run, (services, _) =>
+        {
+            services.GetRequiredService<DisposesBadly>();
+            throw new AttemptSuperseded(new InvalidOperationException("Oxbow's own: the attempt was superseded"));
+        });
+        var dispatcher = DispatcherTests.Services(new Store(), new Outcomes(), more: s => s.AddScoped<DisposesBadly>()).GetRequiredService<Dispatcher>();
+
+        await Assert.ThrowsAsync<AttemptSuperseded>(() => dispatcher.SendAsync(new ChildWrites(Guid.CreateVersion7()), run, Ct));
+    }
+
     public enum Told
     {
         Started,
@@ -213,24 +312,20 @@ public sealed class SentEffectsTests
     [InlineData(Told.Started)]
     [InlineData(Told.Stopped)]
     [InlineData(Told.Measured)]
-    public async Task A_listener_that_throws_never_changes_how_a_call_ended_nor_skips_what_was_decided_on_it(Told told)
+    public async Task A_listener_that_throws_never_changes_how_a_call_ended(Told told)
     {
         var store = new Store();
         var dispatcher = DispatcherTests.Services(store, new Outcomes()).GetRequiredService<Dispatcher>();
         using var root = new Activity("test").SetIdFormat(ActivityIdFormat.W3C).Start();
         using var throwing = new Throwing(root.TraceId, told);
         var principal = new Member("ada", "acme");
-        Error? lastRun = null;
-        Dispatcher.EndRunsOn(principal, (_, error) => lastRun = error);
 
         var written = await dispatcher.SendAsync(new Remember("acme", "milk", "1234"), principal, Ct);
-        // A failure of a write not harmless to repeat: what's decided on it (a process's last run) comes before it's told.
         var refused = await dispatcher.SendAsync(new Remember("globex", "milk", "1234"), principal, Ct);
 
         Assert.True(written.IsSuccess, written.Error?.Code);
         Assert.Equal(1, store.Commits);
         Assert.Equal("access.tenant", refused.Error!.Code);
-        Assert.Equal("access.tenant", lastRun?.Code);
         Assert.Same(root, Activity.Current);
         Assert.True(throwing.Threw);
     }

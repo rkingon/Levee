@@ -34,7 +34,7 @@ public sealed class MessageTests
     [Fact]
     public void A_writes_idempotency_names_the_conventional_answer_first_and_None_last()
     {
-        var fix = Fix("LEVEE105");
+        var fix = Fix("LEVEE105", "but not its idempotency");
 
         Assert.Contains("(IVersionedOperation) is Idempotent", fix, StringComparison.Ordinal);
         Assert.Contains("a create whose caller picks the id is Conflicts", fix, StringComparison.Ordinal);
@@ -51,9 +51,27 @@ public sealed class MessageTests
         Assert.Contains("answered only by the write that makes it", fix, StringComparison.Ordinal);
     }
 
-    private static string Fix(string id)
+    [Fact]
+    public void An_effect_outside_the_platform_is_held_to_Idempotent_by_how_Levee_Http_acts()
     {
-        var message = Rules.Single(r => r.Id == id).MessageFormat.ToString(CultureInfo.InvariantCulture);
+        var fix = Fix("LEVEE105", "acts outside the platform");
+
+        Assert.StartsWith("Fix: declare Idempotency = Idempotency.Idempotent", fix, StringComparison.Ordinal);
+        Assert.Contains("the vendor's idempotency key taken from this operation's input", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_check_that_acts_is_told_where_acting_belongs()
+    {
+        var fix = Fix("LEVEE117");
+
+        Assert.Contains("from the handler of the operation that does it", fix, StringComparison.Ordinal);
+    }
+
+    private static string Fix(string id, string? saying = null)
+    {
+        var message = Rules.Where(r => r.Id == id).Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture))
+            .Single(m => saying is null || m.Contains(saying, StringComparison.Ordinal));
         return message[message.IndexOf("Fix: ", StringComparison.Ordinal)..];
     }
 

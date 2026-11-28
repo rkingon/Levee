@@ -13,8 +13,10 @@ namespace Levee.AspNetCore;
 /// <summary>An operation as a client sees it: its contract, the JSON Schemas of its input and result, and the app's metadata.</summary>
 /// <param name="Streams">A subscription: <c>GET {prefix}/{name}/events?input={json}</c> streams its items as server-sent events; <see cref="Result"/> is one item.</param>
 /// <param name="Errors">The codes it fails with besides Levee's own (<see cref="LeveeErrors"/>).</param>
+/// <param name="Effects">Each effect it declares, camel cased and joined by commas (<c>write, external</c>).</param>
 /// <param name="Refusals">The codes the access policy and admissions may refuse it with, the same for every operation.</param>
-internal sealed record OperationView(string Name, string Summary, string Access, Effects Effects, Idempotency Idempotency, bool ReadOnly, bool Streams,
+internal sealed record OperationView(string Name, string Summary, string Access, [property: System.Text.Json.Serialization.JsonConverter(typeof(EffectsJson))] Effects Effects,
+    Idempotency Idempotency, bool ReadOnly, bool Streams,
     JsonNode Input, JsonNode Result, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals, IReadOnlyDictionary<string, JsonObject> Metadata);
 
 public static class LeveeEndpointRouteBuilderExtensions
@@ -22,8 +24,8 @@ public static class LeveeEndpointRouteBuilderExtensions
     /// <summary>
     /// <c>GET {prefix}</c> lists the catalog; <c>POST {prefix}/{name}</c> runs an operation with the body as its input. A write
     /// sent again with the same <c>Idempotency-Key</c> header answers the result it committed. One that failed rolled back and
-    /// kept no key, so what it did outside the platform (<see cref="Effects.External"/>) is repeated by a retry unless it
-    /// declares a repeat safe (<see cref="Idempotency.Idempotent"/>), as <c>LeveeClient</c> retries it.
+    /// kept no key, so a retry runs it again: what it did outside the platform (<see cref="Effects.External"/>) is harmless to
+    /// repeat, as it declares (<see cref="Idempotency.Idempotent"/>, LEVEE105).
     /// Both need a caller: <paramref name="principal"/> is the host's authentication, who the request runs as, or null for no one.
     /// Internal operations are neither listed nor run.
     /// </summary>
@@ -290,4 +292,21 @@ public static class LeveeProblems
         var problem = Problem(error, http);
         return Results.Json(problem, json ?? LeveeJson.Options, "application/problem+json", problem.Status);
     }
+}
+
+/// <summary>
+/// An operation's effects as the catalog shows them: a set, each camel cased and joined by commas. A contract's enum is held to
+/// one name on the wire; Levee's own flags aren't a contract's.
+/// </summary>
+internal sealed class EffectsJson : System.Text.Json.Serialization.JsonConverter<Effects>
+{
+    private static readonly Effects[] Each = [Effects.Read, Effects.Write, Effects.External];
+
+    public override Effects Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        throw new NotSupportedException("The catalog's effects are only written.");
+
+    public override void Write(Utf8JsonWriter writer, Effects value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value == Effects.None
+            ? "none"
+            : string.Join(", ", Each.Where(e => value.HasFlag(e)).Select(e => JsonNamingPolicy.CamelCase.ConvertName(e.ToString()))));
 }

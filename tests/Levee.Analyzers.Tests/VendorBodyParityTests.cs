@@ -22,6 +22,8 @@ public sealed class VendorBodyParityTests
     [InlineData("", "System.Text.Json.JsonElement", true)]
     [InlineData("public sealed record Quote(string Part);", "System.Collections.Generic.List<Quote>", true)]
     [InlineData("", "object", true)]
+    [InlineData("public sealed record Parts(int First) : System.Collections.Generic.IEnumerable<int> { public System.Collections.Generic.IEnumerator<int> GetEnumerator() { yield return First; } System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator(); }", "Parts", true)]
+    [InlineData("[System.Text.Json.Serialization.JsonConverter(typeof(CodedConverter))] public sealed record Coded(string Value); public sealed class CodedConverter : System.Text.Json.Serialization.JsonConverter<Coded> { public override Coded Read(ref System.Text.Json.Utf8JsonReader reader, Type type, System.Text.Json.JsonSerializerOptions options) => new(reader.GetString()!); public override void Write(System.Text.Json.Utf8JsonWriter writer, Coded value, System.Text.Json.JsonSerializerOptions options) => writer.WriteStringValue(value.Value); }", "Coded", true)]
     public async Task The_build_and_the_client_agree_on_a_vendors_body(string types, string body, bool refused)
     {
         var name = $"Bodies{(types + body).GetHashCode(StringComparison.Ordinal):x8}";
@@ -37,7 +39,7 @@ public sealed class VendorBodyParityTests
             [Provider("vendor")]
             public sealed class Vendor(ProviderClient<Vendor> vendor)
             {
-                [ProviderAction("read", Repeats.Safely)]
+                [ProviderAction("read", Acts.Reads)]
                 public Task<Result<{{body}}>> ReadAsync(CancellationToken ct) => vendor.SendAsync(ProviderRequest.Get("q"), reply => reply.Read<{{body}}>(), ct);
             }
 

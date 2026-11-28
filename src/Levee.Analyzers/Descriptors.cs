@@ -155,11 +155,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor RawHttp = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} in a {1} project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whether or not it's safe to, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare the vendor's API as a typed provider client, a class marked [Provider(\"name\")] that takes ProviderClient<itself>, each of the vendor's actions a method marked [ProviderAction(\"name\", Repeats.Safely)] or [ProviderAction(\"name\", Repeats.ByKey)] that sends through it; register it in the adapter's registration with services.AddLeveeProvider<TClient>(http => http.BaseAddress = ...), its authentication a DelegatingHandler added to what that returns; and have the adapter take the typed client");
+        "{0} in a {1} project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare the vendor's API as a typed provider client, a class marked [Provider(\"name\")] that takes ProviderClient<itself>, each of the vendor's actions a method marked [ProviderAction(\"name\", Acts.Reads)], Acts.Idempotently or Acts.ByKey that sends through it; register it in the adapter's registration with services.AddLeveeProvider<TClient>(http => http.BaseAddress = ...), its authentication a DelegatingHandler added to what that returns; and have the adapter take the typed client");
 
     public static readonly DiagnosticDescriptor UndeclaredAction = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} sends through ProviderClient<{1}> outside one of {1}'s actions, so nothing declares why sending it again does nothing twice. Fix: send only from a method of {1} marked [ProviderAction(\"name\", Repeats.Safely)] or [ProviderAction(\"name\", Repeats.ByKey)], calling SendAsync directly so the compiler names the action (never pass it by hand), and have the adapter call that method");
+        "{0} sends through ProviderClient<{1}> outside one of {1}'s actions, so nothing declares what it does at the vendor. Fix: send only from a method of {1} marked [ProviderAction(\"name\", Acts.Reads)], Acts.Idempotently or Acts.ByKey, calling SendAsync directly so the compiler names the action (never pass it by hand), and have the adapter call that method");
 
     public static readonly DiagnosticDescriptor ActionTwice = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
@@ -167,15 +167,19 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor VendorBody = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} takes {1} as a vendor's body, and {1} isn't a record class of the vendor's: " + VendorBodies.Refusal);
+        "{0} takes {1} as a vendor's body, and {1} isn't a record class of the vendor's written as an object: " + VendorBodies.Refusal);
 
     public static readonly DiagnosticDescriptor KeyMissing = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} repeats by its key and sends none: every send of it (Levee's retry, a job's, a process's next run, a run after a crash) would be a new act at the vendor. Fix: take the key as an argument of the action, from what the operation was asked (an order's id), and send the request WithIdempotencyKey(key); if it acts on nothing at the vendor, declare it [ProviderAction(\"name\", Repeats.Safely)]");
+        "{0} is held to its key, and the request it sends has none: every send of it (Levee's retry, a job's, a process's next run, a run after a crash) would be a new act at the vendor. Fix: take the key as an argument of the action, from what the operation was asked (an order's id), and send what WithIdempotencyKey(key) returns (vendor.SendAsync(request.WithIdempotencyKey(key), ct)); if it changes nothing at the vendor, declare it [ProviderAction(\"name\", Acts.Reads)]");
+
+    public static readonly DiagnosticDescriptor KeyDiscarded = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} makes a request with its idempotency key and drops it: a ProviderRequest is never changed in place, so the request sent carries none. Fix: send what WithIdempotencyKey returns (vendor.SendAsync(request.WithIdempotencyKey(key), ct)), or keep it (request = request.WithIdempotencyKey(key))");
 
     public static readonly DiagnosticDescriptor KeyUnneeded = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} repeats safely and sends an idempotency key, which an action that repeats safely has no header for. Fix: if the vendor holds the action to the key, declare it [ProviderAction(\"name\", Repeats.ByKey)]; otherwise send no key");
+        "{0} isn't held to a key, and sends an idempotency key, which it has no header for. Fix: if the vendor holds the action to the key, declare it [ProviderAction(\"name\", Acts.ByKey)]; otherwise send no key");
 
     public static readonly DiagnosticDescriptor KeyFresh = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
@@ -198,7 +202,15 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WriteIdempotency = Rule(
         "LEVEE105", "Operations with effects declare their idempotency",
-        "{0} declares effects {1} but not its idempotency, and a request is retried and a job runs at least once. Fix: an edit held to the version its caller saw (IVersionedOperation) is Idempotent, since a repeat is stale; a create whose caller picks the id is Conflicts, since a repeat is refused (the conventional create); any other write whose repeat is harmless (set a status, upsert by key) is Idempotent. None is only for a write that must never run twice and is never a job: IJobs refuses it");
+        "{0} declares effects {1} but not its idempotency, and a request is retried and a job runs at least once. Fix: an edit held to the version its caller saw (IVersionedOperation) is Idempotent, since a repeat is stale; a create whose caller picks the id is Conflicts, since a repeat is refused (the conventional create); any other write whose repeat is harmless (set a status, upsert by key) is Idempotent. None is only for a write that must never run twice and is never a job, nor sent from a process: IJobs and a process refuse it");
+
+    public static readonly DiagnosticDescriptor ExternalIdempotency = Rule(
+        "LEVEE105", "Operations with effects declare their idempotency",
+        "{0} acts outside the platform (Effects.External) and declares {1} for its idempotency, but what it does there no rollback undoes, and a request is retried, a job and a process run at least once. Fix: declare Idempotency = Idempotency.Idempotent: through Levee.Http every act at a vendor is harmless to repeat by construction (an action that only reads, one idempotent by what it is, or one held to the vendor's idempotency key taken from this operation's input); an effect reached some other way is made so by the same means before it's declared");
+
+    public static readonly DiagnosticDescriptor CheckActs = Rule(
+        "LEVEE117", "A check decides, it doesn't act",
+        "{0} is {1}, and it holds {2} ({3}): an access policy or an admission decides whether a call runs, and what it would send, enqueue or call at a vendor runs for a call that may be refused, retried as a read, or never run. Fix: decide from the request and what its ports read; send, enqueue and call vendors from the handler of the operation that does it, which declares those effects");
 
     public static readonly DiagnosticDescriptor ScopeUndeclared = Rule(
         "LEVEE106", "Every operation declares its scope",
@@ -249,6 +261,6 @@ internal static class Descriptors
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
         "LEVEE021", "LEVEE022", "LEVEE023",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
-        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116",
+        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117",
     ];
 }

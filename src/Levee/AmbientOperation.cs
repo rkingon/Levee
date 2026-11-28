@@ -1,62 +1,68 @@
 namespace Levee;
 
 /// <summary>
-/// The operation whose handler is running, one that answers once or a subscription between its pulls, wherever its awaits
-/// lead: into an adapter's <c>HttpClient</c> handlers, which run in a DI scope of their own and can't take its context.
-/// Internal on purpose: what an app's code knows of its operation is what the context it's handed says, so only Levee's own
-/// packages read this.
+/// What of a call is running, wherever its awaits lead: an operation's handler (one that answers once, or a subscription's
+/// between its pulls), into an adapter's <c>HttpClient</c> handlers, which run in a DI scope of their own and can't take its
+/// context; or a call's checks. Internal on purpose: what an app's code knows of its operation is what the context it's handed
+/// says, so only Levee's own packages read this.
 /// </summary>
 internal static class AmbientOperation
 {
-    // A holder, emptied as the handler ends, rather than the context itself: a task the handler started captured this
-    // AsyncLocal's value, and would otherwise go on seeing the operation after it ended (IHttpContextAccessor's pattern).
+    // A holder, ended as what it holds ends, rather than the context itself: a task started inside captured this AsyncLocal's
+    // value, and would otherwise go on seeing the operation after it ended (IHttpContextAccessor's pattern). Ended, it says so,
+    // so such a task is told from a call sent by no one at all.
     private static readonly AsyncLocal<Holder?> Running = new();
 
-    public static ICallContext? Current => Running.Value?.Context;
+    /// <summary>The handler running, or null: none, a check, or one that has ended.</summary>
+    public static ICallContext? Current => Running.Value is { State: State.Handler } holder ? holder.Context : null;
 
     /// <summary>
     /// Whether a call's checks are running (its access policy, its admissions, an authorization asked alone): no operation is
     /// current, and what they send is bounded as a read's is, since a check has no effects.
     /// </summary>
-    public static bool Checking => Running.Value is { Checking: true };
+    public static bool Checking => Running.Value is { State: State.Checking };
+
+    /// <summary>Whether what runs is a task a handler or a check left running after it ended: it acts for no call.</summary>
+    public static bool Expired => Running.Value is { State: State.Ended };
 
     /// <summary>
-    /// Makes <paramref name="context"/> current until the result is disposed, and the one before it current again after: around
+    /// Makes <paramref name="context"/> current until the result is disposed, and what ran before it current again after: around
     /// a handler's code, and nothing else of the call's.
     /// </summary>
-    public static Restore Enter(ICallContext context)
-    {
-        var outer = Running.Value;
-        var holder = new Holder { Context = context };
-        Running.Value = holder;
-        return new Restore(outer, holder);
-    }
+    public static Restore Enter(ICallContext context) => Hold(new Holder(State.Handler, context));
 
     /// <summary>
     /// Makes no operation current until the result is disposed, for a call of its own whose handler hasn't run yet: what runs
     /// meanwhile is its checks.
     /// </summary>
-    public static Restore Suspend()
+    public static Restore Suspend() => Hold(new Holder(State.Checking, context: null));
+
+    private static Restore Hold(Holder holder)
     {
         var outer = Running.Value;
-        var holder = new Holder { Checking = true };
         Running.Value = holder;
         return new Restore(outer, holder);
     }
 
-    internal sealed class Holder
+    internal enum State
     {
-        public ICallContext? Context { get; set; }
+        Handler,
+        Checking,
+        Ended,
+    }
 
-        public bool Checking { get; set; }
+    internal sealed class Holder(State state, ICallContext? context)
+    {
+        public State State { get; set; } = state;
+
+        public ICallContext? Context { get; } = context;
     }
 
     public readonly struct Restore(Holder? outer, Holder ended) : IDisposable
     {
         public void Dispose()
         {
-            ended.Context = null;
-            ended.Checking = false;
+            ended.State = State.Ended;
             Running.Value = outer;
         }
     }
