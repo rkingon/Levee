@@ -486,6 +486,14 @@ public sealed class CliTests : IDisposable
         Assert.Equal([("catalog", "Host", true), ("catalog", "Host", false)], entries.RootElement.EnumerateArray()
             .Select(e => (e.GetProperty("rule").GetString()!, e.GetProperty("project").GetString()!, e.GetProperty("breaking").GetBoolean())));
         Assert.All(entries.RootElement.EnumerateArray(), e => Assert.EndsWith("catalog.json", e.GetProperty("file").GetString(), StringComparison.Ordinal));
+
+        // One that can't be read is named, and isn't green, without ending the check.
+        File.WriteAllText(Path.Combine(_dir, "Host", "catalog.json"), "[{\"name\": \"notes.create\"}]");
+        var (unread, unreadOutput, _) = await Run(_dir, "check", _dir);
+        Assert.Equal(1, unread);
+        Assert.Contains("Host/catalog.json: not compared. ", unreadOutput, StringComparison.Ordinal);
+        Assert.Contains("isn't a catalog dotnet levee catalog writes", unreadOutput, StringComparison.Ordinal);
+        Assert.Equal("Not green: Host/catalog.json wasn't compared with the build.", unreadOutput.TrimEnd().Split('\n')[^1].TrimEnd());
     }
 
     [Fact]
@@ -566,7 +574,7 @@ public sealed class CliTests : IDisposable
         var (_, json, _) = await Run(_dir, "check", _dir, "--json");
 
         Assert.Equal(1, code);
-        Assert.Contains("Host/catalog.json: not compared with the build, which didn't compile", output, StringComparison.Ordinal);
+        Assert.Contains("Host/catalog.json: not compared. The build didn't compile", output, StringComparison.Ordinal);
         using var entries = System.Text.Json.JsonDocument.Parse(json);
         var uncompared = Assert.Single(entries.RootElement.EnumerateArray(), e => e.GetProperty("file").GetString()?.EndsWith("catalog.json", StringComparison.Ordinal) == true);
         Assert.Equal((System.Text.Json.JsonValueKind.Null, true), (uncompared.GetProperty("rule").ValueKind, uncompared.GetProperty("incomplete").GetBoolean()));
