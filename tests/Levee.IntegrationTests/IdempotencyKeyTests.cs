@@ -14,7 +14,7 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private IHost Build(string bannedWords = "none", TimeSpan? slowSave = null, bool admissionReadsTheNote = false, bool untracked = false)
+    private IHost Build(string bannedWords = "none", TimeSpan? slowSave = null, NoteRead? admissionReadsTheNote = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = bannedWords;
@@ -31,9 +31,9 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
         builder.Services.AddLeveePostgres<SampleDbContext>();
         builder.Services.AddLeveeOxbow();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
-        if (admissionReadsTheNote)
+        if (admissionReadsTheNote is { } read)
         {
-            builder.Services.AddScoped<IAdmission>(sp => new ReadsTheNoteItEdits(sp.GetRequiredService<SampleDbContext>(), untracked));
+            builder.Services.AddScoped<IAdmission>(sp => new ReadsTheNoteItEdits(sp.GetRequiredService<SampleDbContext>(), read));
         }
         return builder.Build();
     }
@@ -50,11 +50,12 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
         postgres.CountAsync("select count(*) from levee_audit where scope = $1 and operation = 'notes.create'", tenant);
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_versioned_edits_keyed_retry_answers_what_it_did_though_its_admission_reads_the_root_it_moved(bool untracked)
+    [InlineData(NoteRead.Tracked)]
+    [InlineData(NoteRead.Untracked)]
+    [InlineData(NoteRead.Attached)]
+    public async Task A_versioned_edits_keyed_retry_answers_what_it_did_though_its_admission_reads_the_root_it_moved(NoteRead read)
     {
-        using var host = Build(admissionReadsTheNote: true, untracked: untracked);
+        using var host = Build(admissionReadsTheNote: read);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var (tenant, ada) = NewTenant();
         var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "first"), ada, Ct)).Value;
@@ -70,11 +71,12 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_fresh_versioned_request_on_a_root_its_admission_read_since_it_moved_is_stale_before_its_handler_acts(bool untracked)
+    [InlineData(NoteRead.Tracked)]
+    [InlineData(NoteRead.Untracked)]
+    [InlineData(NoteRead.Attached)]
+    public async Task A_fresh_versioned_request_on_a_root_its_admission_read_since_it_moved_is_stale_before_its_handler_acts(NoteRead read)
     {
-        using var host = Build(admissionReadsTheNote: true, untracked: untracked);
+        using var host = Build(admissionReadsTheNote: read);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var (tenant, ada) = NewTenant();
         var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "first"), ada, Ct)).Value;
@@ -84,6 +86,20 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
 
         Assert.Equal(LeveeErrors.Stale, touched.Error!.Code);
         Assert.False(TouchNoteHandler.Acted.ContainsKey(note.Id));
+    }
+
+    [Fact]
+    public async Task A_root_its_handler_attaches_after_it_moved_fails_the_call_as_stale_though_nothing_writes_it()
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "first"), ada, Ct)).Value;
+        Assert.True((await dispatcher.SendAsync(new EditNote(note.Id, tenant, "second", note.Version), ada, Ct)).IsSuccess);
+
+        var attached = await dispatcher.SendAsync(new AttachNote(note.Id, tenant, note.Version), ada, Ct);
+
+        Assert.Equal(LeveeErrors.Stale, attached.Error!.Code);
     }
 
     [Fact]
@@ -317,8 +333,17 @@ internal sealed class SayNulHandler : IOperationHandler<SayNul, string>
         Task.FromResult<Result<string>>("a\u0000b");
 }
 
-/// <summary>Reads the note an edit names, tracked or not, as an admission deciding by its state would.</summary>
-internal sealed class ReadsTheNoteItEdits(SampleDbContext db, bool untracked) : IAdmission
+public enum NoteRead
+{
+    Tracked,
+    Untracked,
+
+    /// <summary>Projected and attached by hand, so the root is never materialized: only the tracker holds its version.</summary>
+    Attached,
+}
+
+/// <summary>Reads the note an edit names, as an admission deciding by its state would.</summary>
+internal sealed class ReadsTheNoteItEdits(SampleDbContext db, NoteRead read) : IAdmission
 {
     public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
     {
@@ -328,12 +353,52 @@ internal sealed class ReadsTheNoteItEdits(SampleDbContext db, bool untracked) : 
             TouchNote touch => touch.Id,
             _ => (Guid?)null,
         };
-        if (id is { } named)
+        if (id is null)
         {
-            var notes = untracked ? db.Set<Sample.Domain.Note>().AsNoTracking() : db.Set<Sample.Domain.Note>();
-            _ = await notes.SingleOrDefaultAsync(n => n.Id == named, ct);
+            return null;
         }
+        if (read == NoteRead.Attached)
+        {
+            await NoteAttaching.AttachAsync(db, id.Value, ct);
+            return null;
+        }
+        var notes = read == NoteRead.Untracked ? db.Set<Sample.Domain.Note>().AsNoTracking() : db.Set<Sample.Domain.Note>();
+        _ = await notes.SingleOrDefaultAsync(n => n.Id == id, ct);
         return null;
+    }
+}
+
+internal static class NoteAttaching
+{
+    /// <summary>The note rebuilt from a projection and attached at its own version, so it's never materialized.</summary>
+    public static async Task AttachAsync(SampleDbContext db, Guid id, CancellationToken ct)
+    {
+        var row = await db.Set<Sample.Domain.Note>().Where(n => n.Id == id)
+            .Select(n => new { n.Id, n.Tenant, n.Text, n.CreatedAt, n.Version }).SingleAsync(ct);
+        var note = Sample.Domain.Note.Create(row.Id, row.Tenant, row.Text, row.CreatedAt);
+        var entry = db.Attach(note);
+        entry.Property(n => n.Version).OriginalValue = row.Version;
+        entry.Property(n => n.Version).CurrentValue = row.Version;
+    }
+}
+
+/// <summary>Held to the version its caller saw, and attaches the note rebuilt from a projection, writing nothing.</summary>
+[Operation("probe.attach_note", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record AttachNote(Guid Id, string Tenant, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    uint IVersionedOperation.ExpectedVersion => Version;
+
+    Guid IVersionedOperation<Guid>.RootId => Id;
+}
+
+internal sealed class AttachNoteHandler(SampleDbContext db) : IOperationHandler<AttachNote, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(AttachNote operation, OperationContext context, CancellationToken ct)
+    {
+        await NoteAttaching.AttachAsync(db, operation.Id, ct);
+        return Unit.Value;
     }
 }
 

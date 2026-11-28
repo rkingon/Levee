@@ -126,7 +126,7 @@ public sealed class CatalogFileTests
             Types = new Dictionary<string, TypeShape>(StringComparer.Ordinal)
             {
                 ["App.Ping"] = new RecordShape([]),
-                ["App.Shape"] = new ChoiceShape([new(new("x", null), TypeRef.Parse("App.Circle")), new(new("x", null), TypeRef.Parse("App.Square"))]),
+                ["App.Shape"] = new ChoiceShape([new(new("x", null), new NamedRef("App.Circle", false)), new(new("x", null), new NamedRef("App.Square", false))]),
                 ["App.Circle"] = new RecordShape([]),
                 ["App.Square"] = new RecordShape([]),
             },
@@ -146,7 +146,7 @@ public sealed class CatalogFileTests
             Types = new Dictionary<string, TypeShape>(StringComparer.Ordinal)
             {
                 ["App.Ping"] = new RecordShape([]),
-                ["App.Shape"] = new ChoiceShape([new(new("a", null), TypeRef.Parse("App.Circle")), new(new("b", null), TypeRef.Parse("App.Circle"))]),
+                ["App.Shape"] = new ChoiceShape([new(new("a", null), new NamedRef("App.Circle", false)), new(new("b", null), new NamedRef("App.Circle", false))]),
                 ["App.Circle"] = new RecordShape([]),
             },
         };
@@ -156,11 +156,36 @@ public sealed class CatalogFileTests
         Assert.Contains("health.ping: its type App.Shape names App.Circle twice", refused.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>A case is a subtype, never null: <c>App.Circle?</c> beside <c>App.Circle</c> is the one subtype under two names.</summary>
+    [Theory]
+    [InlineData(true, "A choice's case is one of the app's records, never null, and App.Circle? isn't")]
+    [InlineData(false, "health.ping's choice names App.Line as a case, which isn't a record")]
+    public void A_choice_case_that_isnt_a_record_never_null_is_no_catalog(bool nullable, string why)
+    {
+        var choice = Ping("App.Shape") with
+        {
+            Types = new Dictionary<string, TypeShape>(StringComparer.Ordinal)
+            {
+                ["App.Ping"] = new RecordShape([]),
+                ["App.Shape"] = new ChoiceShape([new(new("a", null), new NamedRef("App.Circle", false)),
+                    new(new("b", null), nullable ? new NamedRef("App.Circle", true) : new NamedRef("App.Line", false))]),
+                ["App.Circle"] = new RecordShape([]),
+                ["App.Line"] = new EnumShape(["straight"]),
+            },
+        };
+
+        var refused = Assert.Throws<CliException>(() => CatalogDiff.Of(CatalogFile.Serialize([choice]), "catalog.json", [choice]));
+
+        Assert.Contains(why, refused.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>A value object is a scalar on the wire, so a wire that's anything else, itself included, is no catalog, and never walked.</summary>
     [Theory]
     [InlineData("App.Pong")]
     [InlineData("string?")]
     [InlineData("list<int>")]
+    [InlineData("Unit")]
+    [InlineData("Version")]
     public void A_value_whose_wire_isnt_one_scalar_is_no_catalog(string wire)
     {
         var value = Ping() with
@@ -172,5 +197,23 @@ public sealed class CatalogFileTests
         var refused = Assert.Throws<CliException>(() => CatalogDiff.Of(text, "catalog.json", [value]));
 
         Assert.Contains("A value object's wire is one scalar", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The catalog reads a value object's wire by the generator's own set (<c>ContractLanguage.ValueWires</c>), every scalar judged.</summary>
+    [Fact]
+    public void A_value_objects_wire_is_read_by_the_set_the_generator_writes_by()
+    {
+        foreach (var (metadata, name) in ContractLanguage.ScalarNames)
+        {
+            var value = Ping() with
+            {
+                Types = new Dictionary<string, TypeShape>(StringComparer.Ordinal) { ["App.Ping"] = new RecordShape([]), ["App.Pong"] = new ValueShape(new(name, false), null, null) },
+            };
+            var text = CatalogFile.Serialize([value]);
+
+            var read = Record.Exception(() => CatalogDiff.Of(text, "catalog.json", [value])) is null;
+
+            Assert.True(ContractLanguage.ValueWires.Contains(metadata) == read, $"{name}: read {read}");
+        }
     }
 }

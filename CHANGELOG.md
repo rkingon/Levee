@@ -2,6 +2,12 @@
 
 ## 0.0.1-alpha.4 (unreleased)
 
+**Upgrading:** rebuild every roled assembly on Levee 0.0.1-alpha.4 (Kernel, Contracts, Domain, Application, Adapters and
+the rest) and take each roled package's alpha.4 build: a contract that reaches one built earlier fails LEVEE020 until it's
+rebuilt. An operation acting outside the platform (`Effects.External`) declares `Idempotency.Idempotent`, a provider
+action declares `Acts`, and a keyed send is written in the send ([docs/providers.md](docs/providers.md)). Upgrade every
+worker of a queue before a producer writes a new input member.
+
 ### Levee
 - Telemetry through .NET's own APIs, with no OpenTelemetry dependency: an app's exporter subscribes to
   `LeveeTelemetry.ActivitySourceName` (`Dispatcher.Source`'s) and `LeveeTelemetry.MeterName`, both `"Levee"`
@@ -43,8 +49,9 @@
   its converter writes whole carries a `[Secret]` is one rule for the generator and the dispatcher (`SecretHolding`),
   counting a base class's private `[JsonInclude]` members and marked fields.
 - A versioned operation is held to its caller's version after its admissions and its key's claim: a keyed retry of a
-  committed edit answers what it did. Its root is named before the admissions read and seen as it materializes, tracked
-  or not, so an admission reading it `AsNoTracking` can't let a stale edit through.
+  committed edit answers what it did. Its root, however it's seen, is held at its caller's version: as a query reads it,
+  tracked or not, or as the change tracker holds it (attached by hand from a projection, already tracked). Seen by an
+  admission, it's refused after the key's claim; seen after, as it's read, or by the next flush or the commit.
 - `IOperationOutcome` recorders run as no call's: what one keeps, it keeps by dispatching an operation of its own, never
   bounded as the check or handler that ran before it.
 - An HTTP idempotency replay reads its kept answer as a typed one does: one its contract can't read now is answered
@@ -129,7 +136,8 @@
   is a span of the `Levee` source, linked to the operation whose handler made it, each attempt an event on it, and a call
   that ends in a bug ends its span as one; a span listener that throws is logged and never changes the vendor's answer.
   An attempt is told around every handler of the provider's, so one its authentication fails before anything leaves is
-  an attempt too.
+  an attempt too. What an attempt is told by (its status, its content's length) is read inside what's told, so a measure
+  that throws loses the line, never the answer its retries decide on.
 
 ### Levee.EntityFrameworkCore
 - A COMMIT that nothing confirmed (no answer: a connection broken or timed out mid-COMMIT; or a FATAL that ends the
@@ -197,7 +205,12 @@
   nest (`Lazy<Lazy<IJobs>>`); each constructed type is walked once, so a cycle ends the walk and there's no depth limit.
 - Each roled assembly writes, for every type whose members a reference assembly hides, whether those members hold a
   `[Secret]` (`LeveeHeldSecretAttribute`, generated only; LEVEE020 refuses it by hand), so a contract reaching such a
-  type from another assembly is `replayable` exactly as the dispatcher keeps it.
+  type from another assembly is `replayable` exactly as the dispatcher keeps it. It names the type as a generated file
+  can write it (a keyword escaped, `global::`); a file-local type, which no other assembly reaches, publishes nothing.
+- Each roled assembly's `LeveeRole` says what else its generator publishes (`Metadata = 1`: `LeveeHeldSecret`). A
+  contract reaching a roled assembly a Levee before 0.0.1-alpha.4 built, or a type whose hidden members do, fails the
+  build (LEVEE020): what it hides was never published, and the catalog would guess whether a key keeps the answer.
+- A value object's wire is one set for the build, the start check and the catalog (`ContractLanguage.ValueWires`).
 - LEVEE104 and LEVEE115 refuse one subtype under two discriminators, which the wire can't write.
 - LEVEE023: a vendor is called only through its typed provider client. It's held by type: an Adapter or Infrastructure
   project holds or uses nothing that sends HTTP or hands out what does (an `HttpClient` or any `HttpMessageInvoker`, a
@@ -208,7 +221,9 @@
   sends or reads is one `VendorBodies` admits. A keyed send is held by how it's written: its request is built in the send with
   `.WithIdempotencyKey(...)` on it, and its key is made only of the action's own parameters, their members, constants, and
   interpolation or `+` of those, each parameter taken by value and never written in the action, nor a member of it (an
-  assignment, `++`, a deconstruction, passing it by `ref` or `out`, a `ref` to it, in a lambda or local function too). A key that reads a local, a field or a call (`key += Guid.NewGuid()`,
+  assignment, `++`, a deconstruction, passing it by `ref` or `out`, a `ref` to it, in a lambda or local function too),
+  and read only through what can't change once made (a value type, a string, or a class whose members, its bases' too,
+  are `readonly` fields and get-only or `init` properties), so no alias of a parameter can change its key either. A key that reads a local, a field or a call (`key += Guid.NewGuid()`,
   `orderId.ToUpperInvariant()`), a key put on any request but the one sent there, a keyed request kept in a local or
   handed in, and a key sent by an action that isn't `Acts.ByKey` are refused.
 - LEVEE002 holds `Levee.Http` to Adapter and Infrastructure projects and what composes them: a Kernel, Contracts, Domain,
@@ -246,7 +261,10 @@
   release before, since one outlives a release: a result member that loses its default, or whose default changes, is
   breaking. Whether a key keeps an answer at all is compared on both sides, so a write that becomes a read is breaking for
   a keyed caller. A catalog whose choice names one subtype under two discriminators, or whose value object's wire isn't
-  one scalar, is malformed and never walked. No flag passes a breaking change: recording it, in the same change, is the deliberate act.
+  one scalar the generator allows (not `Unit` or `Version`), or whose choice case isn't a record never null
+  (`App.Circle?`), is malformed and never walked. A job's queued input is judged as written by any release before, as a
+  kept answer is: an input member that loses its default, or whose default changes, strands a job queued before it was
+  added, an internal operation's included. No flag passes a breaking change: recording it, in the same change, is the deliberate act.
   [docs/catalog.md](docs/catalog.md) has the table.
 - `dotnet levee check` holds every solution project that publishes a catalog to it, once the app compiles. In `--json`,
   each change is an entry of rule `catalog` whose file is the catalog, and every entry has `breaking` (null but for those).

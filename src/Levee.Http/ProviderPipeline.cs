@@ -104,7 +104,7 @@ internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pi
                 try
                 {
                     var response = await base.SendAsync(message, attempt.CancellationToken);
-                    call.Answered(number, response.StatusCode, response.Content.Headers.ContentLength, since);
+                    call.Answered(number, response, since);
                     return response;
                 }
                 catch (Exception e)

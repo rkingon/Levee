@@ -99,6 +99,48 @@ public sealed class ContractLanguageParityTests
         Assert.Equal(refused, built);
         Assert.Equal(sourceOnly ? true : !refused, started);
     }
+
+    /// <summary>Every scalar of the language, as Levee's own <c>ContractLanguage</c> lists it, with whether a value object may write it.</summary>
+    public static TheoryData<string, bool> Scalars()
+    {
+        var language = typeof(OperationCatalog).Assembly.GetType("Levee.ContractLanguage", throwOnError: true)!;
+        var scalars = (HashSet<string>)language.GetField("Scalars")!.GetValue(null)!;
+        var wires = (HashSet<string>)language.GetField("ValueWires")!.GetValue(null)!;
+        var data = new TheoryData<string, bool>();
+        foreach (var scalar in scalars.Order(StringComparer.Ordinal))
+        {
+            data.Add(scalar, wires.Contains(scalar));
+        }
+        return data;
+    }
+
+    /// <summary>A value object's wire: the build and the catalog at start admit the one set (<c>ContractLanguage.ValueWires</c>).</summary>
+    [Theory]
+    [MemberData(nameof(Scalars))]
+    public async Task The_build_and_the_catalog_agree_on_what_a_value_object_writes(string wire, bool admitted)
+    {
+        var name = $"Wire{wire.GetHashCode(StringComparison.Ordinal):x8}";
+        var output = await Probe.CompileAsync(new Probe.Settings("Contracts"), $$"""
+            using Levee;
+            [System.Text.Json.Serialization.JsonConverter(typeof(VJson))][ValueObject(typeof({{wire}}))] public readonly record struct V(int Value);
+            public sealed class VJson : System.Text.Json.Serialization.JsonConverter<V>
+            {
+                public override V Read(ref System.Text.Json.Utf8JsonReader r, System.Type t, System.Text.Json.JsonSerializerOptions o) => throw new System.NotSupportedException();
+                public override void Write(System.Text.Json.Utf8JsonWriter w, V v, System.Text.Json.JsonSerializerOptions o) => throw new System.NotSupportedException();
+            }
+            [Operation("parity.wire", "member", Platform = true)] public sealed record Check(V A) : IOperation<int>;
+            """, name, GeneratorTests.Levee);
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+
+        using var image = new MemoryStream();
+        Assert.True(output.Compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var check = Assembly.Load(image.ToArray()).GetType("Check", throwOnError: true)!;
+        var prove = typeof(OperationCatalog).GetMethod("Prove", BindingFlags.NonPublic | BindingFlags.Static, [typeof(IEnumerable<(string, Type)>), typeof(bool)])!;
+        var started = Record.Exception(() => prove.Invoke(null, [new[] { ("parity.wire", check) }, true])) is null;
+
+        Assert.Equal(!admitted, output.Ids.Contains("LEVEE104"));
+        Assert.Equal(admitted, started);
+    }
 }
 
 public sealed class ReferencedOperationTests

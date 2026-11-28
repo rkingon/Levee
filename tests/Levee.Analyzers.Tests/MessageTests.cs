@@ -115,6 +115,15 @@ public sealed class MessageTests
         Assert.Contains("WithIdempotencyKey($\"order-{{orderId}}\")", fix, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_vendor_key_another_reference_could_change_is_told_what_can_hold_it()
+    {
+        var fix = Fix("LEVEE023", "which another reference to the same object can change");
+
+        Assert.Contains("public sealed record Order(string Id)", fix, StringComparison.Ordinal);
+        Assert.Contains("WithIdempotencyKey($\"order-{{order.Id}}\")", fix, StringComparison.Ordinal);
+    }
+
     private static string Fix(string id, string? saying = null)
     {
         var message = Rules.Where(r => r.Id == id).Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture))

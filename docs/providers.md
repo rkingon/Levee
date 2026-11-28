@@ -87,7 +87,9 @@ public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, string ord
 A keyed send is written one way, and the build holds it to that shape rather than following values (LEVEE023): the
 request is built in the send, `.WithIdempotencyKey(...)` on it, and the key is made only of the action's own parameters
 (what the operation was asked, passed in by the adapter), their members, constants, and interpolation or `+` of those,
-each parameter taken by value and never written in the action (nor a member of it), so it's what it was handed.
+each parameter taken by value and never written in the action (nor a member of it), so it's what it was handed,
+and of types nothing can change once made (a value type, a string, or a record of positional or `init` members), so
+no alias of it can change it either.
 A request kept in a local or handed in, a key put anywhere but on the request sent, a key that reads a local, a field or
 a call (`Guid.NewGuid()`, `orderId.ToUpperInvariant()`; interpolate instead: `$"{orderId}"`), and a key sent by an action
 that isn't keyed each fail it, so there's no way of writing a fresh key the rule doesn't see. What the caller passes

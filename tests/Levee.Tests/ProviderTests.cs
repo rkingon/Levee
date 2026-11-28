@@ -301,6 +301,24 @@ internal sealed class Resend : DelegatingHandler
 }
 
 /// <summary>An authentication handler whose own read of its key fails before anything leaves.</summary>
+/// <summary>A handler that answers a rate limit itself, its content's length unmeasurable: what's told can't change it.</summary>
+internal sealed class Throttles : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests)
+        {
+            Content = new Unmeasurable(),
+            Headers = { RetryAfter = new(TimeSpan.FromSeconds(40)) },
+        });
+}
+
+internal sealed class Unmeasurable : HttpContent
+{
+    protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) => Task.CompletedTask;
+
+    protected override bool TryComputeLength(out long length) => throw new InvalidOperationException("no length here");
+}
+
 internal sealed class KeyUnreadable : DelegatingHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
@@ -649,6 +667,15 @@ public sealed class ProviderTests : IDisposable
         Assert.Equal(3, call.GetTagItem("levee.provider.attempts"));
         Assert.Equal([1, 2, 3], call.Events.Select(e => (int)e.Tags.Single(t => t.Key == "levee.provider.attempt").Value!));
         Assert.Equal(3, _logs.Entries.Count(e => e.Message.Contains("lookup attempt", StringComparison.Ordinal) && e.Message.Contains("failed", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task What_an_answer_is_measured_by_for_its_attempt_never_changes_it()
+    {
+        var quote = await Vendor(o => o.Retries = 2, client: c => c.AddHttpMessageHandler(() => new Throttles())).LookupAsync("p", Ct);
+
+        Assert.Equal((LeveeErrors.ProviderRateLimited, TimeSpan.FromSeconds(40)), (quote.Error!.Code, quote.Error.RetryAfter));
+        Assert.Empty(_transport.Sent);
     }
 
     [Fact]

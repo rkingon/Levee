@@ -6,6 +6,13 @@ namespace Levee;
 public sealed class LeveeRoleAttribute(string role) : Attribute
 {
     public string Role { get; } = role;
+
+    /// <summary>
+    /// What else the generator that built the assembly publishes on it: 1 from 0.0.1-alpha.4, whose
+    /// <see cref="LeveeHeldSecretAttribute"/> says which types its reference assembly hides a secret in. Without it (0), none
+    /// is said, which isn't the same as none held.
+    /// </summary>
+    public int Metadata { get; set; }
 }
 
 /// <summary>Generated: the type whose <c>Register(IServiceCollection)</c> adds this assembly's handlers and adapters.</summary>

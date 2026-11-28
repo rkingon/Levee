@@ -75,7 +75,7 @@ result by who writes them on one side of the deploy and reads them on the other:
 | Where | Written by | Read by | How it's read |
 |---|---|---|---|
 | An input | a caller built on the published catalog, which may leave out a member with a default | the platform you're deploying | strictly: a member it doesn't know is refused (`UnmappedMemberHandling.Disallow`) |
-| An input | a job queued under the published catalog, every member as the wire wrote it (only an operation a job may run: one that answers once and isn't `Idempotency.None`) | the platform you're deploying | strictly |
+| An input | a job queued under the published catalog or any release before (a job outlives a release), so without a member added since with a default (only an operation a job may run: one that answers once and isn't `Idempotency.None`) | the platform you're deploying | strictly |
 | A result | the platform you're deploying, every member | a client built on the published catalog | tolerantly: `LeveeClient` skips a member it doesn't know |
 | A result | the published platform, every member: an answer a key kept, for a retry under the key to be answered (only a write's, answered once, whose result carries no `[Secret]`: `replayable`) | the platform you're deploying | tolerantly, as a client reads |
 | A result | the published platform, every member: an answer a process's step recorded (only an operation a process may send: one that answers once, and reads or isn't `Idempotency.None`) | the platform you're deploying | tolerantly, as a client reads |
@@ -132,8 +132,8 @@ carry is judged from each, so a new value in an enum both carry is breaking, fro
 | A member removed, that had no default | breaking | breaking | A caller and a job carry it, refused once it's unknown; a client requires it, and it isn't answered. |
 | A member removed, that had a default | breaking | no | A caller and a job carry it; a client fills in its default, and an answer kept with it skips it. |
 | A member gains a default | no | no | No writer left it out while it had none. |
-| A member loses its default | breaking | breaking | A caller that left it out, as it could, is refused; so is an answer kept from before the member was added. |
-| Its default changed | breaking | breaking | A caller that leaves it out is read as something else; so is an answer kept from before the member was added. |
+| A member loses its default | breaking | breaking | A caller that left it out, as it could, is refused; so are a job and an answer kept from before the member was added. |
+| Its default changed | breaking | breaking | A caller that leaves it out is read as something else; so are a job and an answer kept from before the member was added. |
 | Takes null now | no | breaking | A client refuses the null it may be answered. |
 | No longer takes null | breaking | breaking | A caller or a job may hold null there, and so may an answer kept before. |
 | Its type changed | breaking | breaking | A writer writes the old one. The diff holds a member to its type, so a widening (`int` to `long`) counts too. |
@@ -147,7 +147,7 @@ carry is judged from each, so a new value in an enum both carry is breaking, fro
 | A record renamed or moved | no | no | Its name isn't on the wire. The file's text changed, so it still fails until recorded. |
 
 With fewer readers, fewer changes strand anyone: an internal operation's result is read only from what it kept, so a
-value added to it, or null taken now, strands no one, and its input only by its jobs, so a default changed doesn't either;
+value added to it, or null taken now, strands no one, and its input only by its jobs, though a job queued before a member was added reads its default, so a default changed or lost still strands one;
 an internal operation that keeps nothing (`Idempotency.None`, its result carrying a `[Secret]`) has no reader of its result
 across the deploy at all; a subscription's item is read only by its client, so a member added to it without a default, or
 a value removed, is safe.

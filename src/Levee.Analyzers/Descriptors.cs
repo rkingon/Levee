@@ -136,6 +136,10 @@ internal static class Descriptors
         "LEVEE020", "The catalog is the generator's",
         "{0} builds part of the catalog or the composition by hand, where no rule checks what it claims (Platform, Internal, Effects, which adapter serves a port) and the dispatcher trusts it. Fix: declare the operation with [Operation(...)] and let the generated AddLeveeOperations (or AddLeveeTestOperations) register it");
 
+    public static readonly DiagnosticDescriptor Unpublished = Rule(
+        "LEVEE020", "The catalog is the generator's",
+        "{0} reaches types of {1}, which a Levee before 0.0.1-alpha.4 built: it doesn't publish whether the members its reference assembly hides hold a [Secret], so whether a key keeps {0}'s answer can't be said, and the catalog would guess. Fix: rebuild {1} with Levee 0.0.1-alpha.4 (update its Levee package reference and build it again; for a package, take its release built on alpha.4)");
+
     public static readonly DiagnosticDescriptor ByName = Rule(
         "LEVEE020", "The catalog is the generator's",
         "{0}: a surface of the app's own that sends operations by name, beside Levee's, holds none of what Levee's does (the strict wire, the catalog's refusals, problem responses, rechecks). Fix: MapLeveeOperations (HTTP) and WithLeveeOperations (MCP) are the by-name surface; an API of the app's own design is a Projection project, its routes typed, each sending its operation through the Dispatcher");
@@ -195,6 +199,10 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor KeyRewritten = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} sends an idempotency key made of its parameter {1}, which it {2}: a parameter the action writes (an assignment, ++, a deconstruction, passing it or a member of it by ref or out, a ref to it), or takes by ref, out or in, may no longer be what the operation was asked, another each run, and every send a new act at the vendor. Fix: take a key's parameters by value and never write them or their members in the action; put anything computed in a parameter's place in the caller, and keep the key made of the parameters as handed (WithIdempotencyKey($\"order-{{orderId}}\"))");
+
+    public static readonly DiagnosticDescriptor KeyShared = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} sends an idempotency key made of {1}, which another reference to the same object can change: an action that never writes its parameter can still hold an alias of it, or be handed an object its caller goes on changing, and a key read through a settable member may be another each run, every send a new act at the vendor. Fix: make the key of what can't change once made: a value type, a string, or a record whose members are positional or init-only (public sealed record Order(string Id)), read through such members alone (WithIdempotencyKey($\"order-{{order.Id}}\"))");
 
     public static readonly DiagnosticDescriptor MissingHandler = Rule(
         "LEVEE101", "Every operation has a handler",

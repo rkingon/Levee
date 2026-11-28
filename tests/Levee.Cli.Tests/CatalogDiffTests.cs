@@ -26,8 +26,8 @@ public sealed class CatalogDiffTests
         ["App.Folder"] = R(M("name", "string"), M("parent", "App.Folder?", @default: "null")),
         ["App.Tier"] = new EnumShape(["free", "pro"]),
         ["App.Level"] = new EnumShape(["free", "pro"]),
-        ["App.Paid"] = new ChoiceShape([new(new("card", null), T("App.Card"))]),
-        ["App.Pay"] = new ChoiceShape([new(new("card", null), T("App.Card"))]),
+        ["App.Paid"] = new ChoiceShape([new(new("card", null), new NamedRef("App.Card", false))]),
+        ["App.Pay"] = new ChoiceShape([new(new("card", null), new NamedRef("App.Card", false))]),
         ["App.Card"] = R(M("last4", "string")),
         ["App.Zip"] = new ValueShape(S("string"), null, "^[0-9]{5}$"),
     };
@@ -76,9 +76,9 @@ public sealed class CatalogDiffTests
         ["the result, now maybe null"] = o => o with { Result = T("App.Placed?") },
         ["a result enum, with a value"] = o => o with { Types = With("App.Level", new EnumShape(["free", "pro", "team"])) },
         ["a result enum, without a value"] = o => o with { Types = With("App.Level", new EnumShape(["free"])) },
-        ["a result choice, with a case"] = o => o with { Types = With("App.Paid", new ChoiceShape([new(new("card", null), T("App.Card")), new(new(null, 2), T("App.Line"))])) },
+        ["a result choice, with a case"] = o => o with { Types = With("App.Paid", new ChoiceShape([new(new("card", null), new NamedRef("App.Card", false)), new(new(null, 2), new NamedRef("App.Line", false))])) },
         ["a result choice, without a case"] = o => o with { Types = With("App.Paid", new ChoiceShape([])) },
-        ["an input choice, with a case"] = o => o with { Types = With("App.Pay", new ChoiceShape([new(new("card", null), T("App.Card")), new(new("cash", null), T("App.Line"))])) },
+        ["an input choice, with a case"] = o => o with { Types = With("App.Pay", new ChoiceShape([new(new("card", null), new NamedRef("App.Card", false)), new(new("cash", null), new NamedRef("App.Line", false))])) },
         ["its access"] = o => o with { Access = "admin" },
         ["its scope"] = o => o with { Scope = OperationScope.Caller },
         ["its streaming"] = o => o with { Streams = true },
@@ -100,11 +100,11 @@ public sealed class CatalogDiffTests
         { "an input member, new and required", true, true, "input.priority is new and required: a caller built on catalog.json is without it, and it's required; a job queued under catalog.json is without it" },
         { "an input member, new with a default", false, true, "input.priority is new, with a default." },
         { "an input member, gone", true, false, "input.note is gone: a caller built on catalog.json carries it, and a member the platform doesn't know is refused; a job queued under catalog.json carries it" },
-        { "an input member, now required", true, false, "input.note no longer has a default: a caller built on catalog.json may leave it out, as its default allowed, and that's refused now." },
+        { "an input member, now required", true, false, "input.note no longer has a default: a caller built on catalog.json may leave it out, as its default allowed, and that's refused now; a job queued under catalog.json may be without it, written before it was added" },
         { "an input member, now with a default", false, true, "input.size now has a default, 1." },
         { "an input member, no longer taking null", true, false, "input.note no longer takes null: a caller built on catalog.json may hold null there, which is refused now; a job queued under catalog.json may hold null there" },
         { "an input member, now taking null", false, true, "input.tenant now takes null." },
-        { "an input member, with another default", true, true, "input.note defaults to \"none\", was null: a caller built on catalog.json that leaves it out is read as \"none\", where it meant null." },
+        { "an input member, with another default", true, true, "input.note defaults to \"none\", was null: a caller built on catalog.json that leaves it out is read as \"none\", where it meant null; a job queued under catalog.json, written without it, is read as \"none\", where it meant null" },
         { "an input member, of another type", true, true, "input.size is long, was int: a caller built on catalog.json carries the old one" },
         { "an input member's own member, gone", true, true, "input.lines[].sku is gone:" },
         { "an input enum, without a value", true, false, "input.tier no longer has pro: a caller built on catalog.json may hold pro, which is refused now" },
@@ -208,8 +208,8 @@ public sealed class CatalogDiffTests
 
     /// <summary>No client calls an internal operation, so what's read across the deploy is a job's input and an answer kept.</summary>
     [Theory]
-    [InlineData("an input member, with another default", false)]
-    [InlineData("an input member, now required", false)]
+    [InlineData("an input member, with another default", true)]
+    [InlineData("an input member, now required", true)]
     [InlineData("a result member, now maybe null", false)]
     [InlineData("a result enum, with a value", false)]
     [InlineData("an input member, gone", true)]

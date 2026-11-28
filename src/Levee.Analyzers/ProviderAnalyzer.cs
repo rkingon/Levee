@@ -35,7 +35,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.RawHttp, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.KeyMissing,
-            Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyFresh, Descriptors.KeyRewritten);
+            Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyFresh, Descriptors.KeyRewritten, Descriptors.KeyShared);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -193,6 +193,10 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         if (Unhanded(key, caller) is { } part)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyFresh, part.Syntax.GetLocation(), named, part.Syntax.ToString()));
+        }
+        else if (Shared(key) is { } shared)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyShared, shared.Syntax.GetLocation(), named, shared.Syntax.ToString()));
         }
         var body = Body(invocation);
         foreach (var parameter in key.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
@@ -352,6 +356,71 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         IBinaryOperation { OperatorKind: BinaryOperatorKind.Add } joined => Unhanded(joined.LeftOperand, action) ?? Unhanded(joined.RightOperand, action),
         _ => value,
     };
+
+    /// <summary>
+    /// The first part of a key (already made of what the action was handed) that another reference to the same object could
+    /// change: a value whose type can be written after it's made, or a member read through one. An action that never writes
+    /// its parameter can still hold an alias of it, or be handed an object its caller goes on changing, so what a key reads
+    /// is held to types that can't change at all: a value type, a string, or a class whose every member is read-only (fields
+    /// <c>readonly</c>, properties get-only or <c>init</c>), its bases' too.
+    /// </summary>
+    private static IOperation? Shared(IOperation key) => key switch
+    {
+        _ when key.ConstantValue.HasValue => null,
+        IConversionOperation conversion => Shared(conversion.Operand),
+        IInterpolatedStringOperation text => text.Parts.OfType<IInterpolationOperation>().Select(hole => Read(hole.Expression)).FirstOrDefault(p => p is not null),
+        IBinaryOperation { OperatorKind: BinaryOperatorKind.Add } joined => Shared(joined.LeftOperand) ?? Shared(joined.RightOperand),
+        _ => Read(key),
+    };
+
+    /// <summary>A value a key reads, and each member it's read through: the first that can change, or that's read through what can.</summary>
+    private static IOperation? Read(IOperation value)
+    {
+        var read = value is IConversionOperation conversion ? conversion.Operand : value;
+        if (read.Type is { } type && !Unchanging(type))
+        {
+            return read;
+        }
+        if (read is not IMemberReferenceOperation { Instance: { } instance })
+        {
+            return null;
+        }
+        var owner = instance is IConversionOperation cast ? cast.Operand : instance;
+        return owner.Type is { } held && !Unchanging(held) ? read : Read(owner);
+    }
+
+    /// <summary>
+    /// Whether nothing holding a <paramref name="type"/> can change what it reads, as written, its bases included. What a
+    /// read-only member holds is judged where it's read through, so this needn't follow it.
+    /// </summary>
+    private static bool Unchanging(ITypeSymbol type)
+    {
+        if (type.IsValueType || type.SpecialType == SpecialType.System_String)
+        {
+            return true;
+        }
+        if (type is not INamedTypeSymbol { TypeKind: TypeKind.Class } named)
+        {
+            return false;
+        }
+        for (var at = named; at is not null && at.SpecialType != SpecialType.System_Object; at = at.BaseType)
+        {
+            foreach (var member in at.GetMembers())
+            {
+                var changes = member switch
+                {
+                    IFieldSymbol { IsStatic: false, IsConst: false } field => !field.IsReadOnly,
+                    IPropertySymbol { IsStatic: false, SetMethod: { IsInitOnly: false } } => true,
+                    _ => false,
+                };
+                if (changes)
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
 
     /// <summary>What <paramref name="method"/> does at the vendor (a value of <c>Levee.Http.Acts</c>), or null when it isn't an action.</summary>
     private static int? Acts(ISymbol? method) =>

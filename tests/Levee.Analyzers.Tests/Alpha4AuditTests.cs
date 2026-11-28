@@ -147,6 +147,79 @@ public sealed class Alpha4AuditTests
         images.Unload();
     }
 
+    [Fact]
+    public async Task What_a_kernel_hides_is_published_by_a_name_the_generated_file_can_write_or_not_at_all()
+    {
+        var kernel = await Probe.CompileAsync("Kernel", """
+            using Levee;
+            using System.Text.Json.Serialization;
+            namespace Shop;
+            public sealed record @event(string Name) { [JsonInclude, Secret] private string Seal { get; init; } = ""; }
+            public sealed record Outer(int Id) { public sealed record Inner(int Id) { [JsonInclude, Secret] private string Seal { get; init; } = ""; } }
+            public sealed record Box<T>(T Item) { [JsonInclude, Secret] private string Seal { get; init; } = ""; }
+            file sealed record Local(int Id) { [JsonInclude, Secret] private string Seal { get; init; } = ""; }
+            """, "Shop.Kernel", [GeneratorTests.Levee]);
+
+        Assert.DoesNotContain(kernel.Errors, e => e.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+        var published = kernel.Generated("Levee.Assembly.g.cs");
+        Assert.Contains("LeveeHeldSecret(typeof(global::Shop.@event), \"Seal\", \"Seal\")", published, StringComparison.Ordinal);
+        Assert.Contains("LeveeHeldSecret(typeof(global::Shop.Outer.Inner), \"Seal\", \"Seal\")", published, StringComparison.Ordinal);
+        Assert.Contains("LeveeHeldSecret(typeof(global::Shop.Box<>), \"Seal\", \"Seal\")", published, StringComparison.Ordinal);
+        Assert.DoesNotContain("Local", published, StringComparison.Ordinal);
+    }
+
+    /// <summary>A kernel built before its generator published what it hides says nothing, which isn't "nothing hidden".</summary>
+    [Fact]
+    public async Task A_contract_reaching_a_kernel_built_before_it_published_what_it_hides_is_refused_rather_than_guessed()
+    {
+        var kernel = await Probe.CompileAsync("Kernel", """
+            using Levee;
+            using System.Text.Json;
+            using System.Text.Json.Serialization;
+            namespace Shop;
+            [JsonConverter(typeof(TokenJson))][ValueObject(typeof(string))]
+            public sealed record Token(string Value) { [JsonInclude, Secret] private string Seal { get; init; } = ""; }
+            public sealed class TokenJson : JsonConverter<Token>
+            {
+                public override Token Read(ref Utf8JsonReader r, System.Type t, JsonSerializerOptions o) => new(r.GetString()!);
+                public override void Write(Utf8JsonWriter w, Token v, JsonSerializerOptions o) => w.WriteStringValue(v.Value);
+            }
+            """, "Shop.Kernel", [GeneratorTests.Levee]);
+        var reference = Unpublished(kernel);
+        var contracts = await Probe.CompileAsync("Contracts", """
+            using Levee;
+            namespace Shop;
+            public sealed record Issued(Token Token);
+            [Operation("tokens.issue", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+            public sealed record Issue(string Name) : IOperation<Issued>;
+            """, "Shop.Contracts", [GeneratorTests.Levee, reference]);
+        var holder = await Probe.CompileAsync("Kernel", """
+            using Levee;
+            using System.Text.Json.Serialization;
+            namespace Shop.More;
+            public sealed record Wallet(int Id) { [JsonInclude] private Shop.Token Held { get; init; } = new(""); }
+            """, "Shop.More", [GeneratorTests.Levee, reference]);
+
+        var refused = Assert.Single(contracts.Errors, e => e.Id == "LEVEE020");
+        Assert.Contains("Shop.Issue reaches types of Shop.Kernel", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("rebuild Shop.Kernel with Levee 0.0.1-alpha.4", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.DoesNotContain("LeveeContract(", contracts.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
+        Assert.Contains(holder.Errors, e => e.Id == "LEVEE020" && e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).StartsWith("Shop.More.Wallet reaches types of Shop.Kernel", StringComparison.Ordinal));
+    }
+
+    /// <summary>The kernel as a Levee before alpha.4 built it: its role written, and nothing of what it hides.</summary>
+    private static Microsoft.CodeAnalysis.PortableExecutableReference Unpublished(Probe.Output output)
+    {
+        var generated = output.Compilation.SyntaxTrees.Single(t => t.FilePath.EndsWith("Levee.Assembly.g.cs", StringComparison.Ordinal));
+        var lines = generated.ToString().Split('\n').Where(l => !l.Contains("LeveeHeldSecret", StringComparison.Ordinal))
+            .Select(l => l.Replace(", Metadata = 1", "", StringComparison.Ordinal));
+        var before = output.Compilation.ReplaceSyntaxTree(generated,
+            Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(string.Join('\n', lines), (Microsoft.CodeAnalysis.CSharp.CSharpParseOptions)generated.Options, generated.FilePath));
+        using var image = new MemoryStream();
+        Assert.True(before.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        return Microsoft.CodeAnalysis.MetadataReference.CreateFromImage(image.ToArray());
+    }
+
     private static MemoryStream Image(Probe.Output output)
     {
         var image = new MemoryStream();

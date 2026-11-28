@@ -184,21 +184,21 @@ internal static class CatalogDiff
     /// <param name="WrittenBefore">The writer is built on the published catalog and the reader on the build's; else the reverse.</param>
     /// <param name="Tolerant">The reader skips a member it doesn't know (<c>LeveeJson.Answers</c>); else it refuses one.</param>
     /// <param name="LeavesOut">The writer may be without a member that has a default: a caller may leave it out, and what the
-    /// platform kept may have been written before the member was, since a key or a step outlives a release, so any older
-    /// writer may still be read. An answer written now writes every member.</param>
+    /// platform stored may have been written before the member was, since a queued job, a key's answer or a step outlives a
+    /// release, so any older writer may still be read. An answer written now writes every member.</param>
     /// <param name="Replay">The writer is the platform keeping a write's answer under its key, for a retry under the key to read.</param>
-    /// <param name="Kept">The writer is an answer the platform kept, a key's or a step's.</param>
-    private sealed record Exchange(string Who, bool WrittenBefore, bool Tolerant, bool LeavesOut, bool Replay = false, bool Kept = false)
+    /// <param name="Stored">The writer is what the platform stored to read later: a job queued, an answer a key or a step kept.</param>
+    private sealed record Exchange(string Who, bool WrittenBefore, bool Tolerant, bool LeavesOut, bool Replay = false, bool Stored = false)
     {
         /// <summary>
-        /// What's sent: by a caller built on the published catalog, which may leave out what has a default; and kept by a job
-        /// queued under it, every member as the wire wrote it. The platform reads both strictly. Only what a job may run is
-        /// queued (<see cref="Queued"/>); an internal operation has no caller outside the build.
+        /// What's sent: by a caller built on the published catalog, which may leave out what has a default; and stored by a job
+        /// queued under it or any release before. The platform reads both strictly. Only what a job may run is queued
+        /// (<see cref="Queued"/>); an internal operation has no caller outside the build.
         /// </summary>
         public static Exchange[] OfInput(View was) => Of(
             was.Internal ? null : new Exchange($"a caller built on {CatalogFile.Name}", WrittenBefore: true, Tolerant: false, LeavesOut: true),
             Queued.Refusal(was.Name, was.Idempotency, was.Streams) is null
-                ? new Exchange($"a job queued under {CatalogFile.Name}", WrittenBefore: true, Tolerant: false, LeavesOut: false)
+                ? new Exchange($"a job queued under {CatalogFile.Name}", WrittenBefore: true, Tolerant: false, LeavesOut: true, Stored: true)
                 : null);
 
         /// <summary>
@@ -210,10 +210,10 @@ internal static class CatalogDiff
         public static Exchange[] OfResult(View was) => Of(
             was.Internal ? null : new Exchange($"a client built on {CatalogFile.Name}", WrittenBefore: false, Tolerant: true, LeavesOut: false),
             Levee.Declared.KeptByKey(was.Effects, was.Streams, was.Replayable)
-                ? new Exchange("an answer kept under its key before (a retry's replay)", WrittenBefore: true, Tolerant: true, LeavesOut: true, Replay: true, Kept: true)
+                ? new Exchange("an answer kept under its key before (a retry's replay)", WrittenBefore: true, Tolerant: true, LeavesOut: true, Replay: true, Stored: true)
                 : null,
             Levee.Declared.KeptByStep(was.Effects, was.Idempotency, was.Streams)
-                ? new Exchange("an answer a process's step recorded before", WrittenBefore: true, Tolerant: true, LeavesOut: true, Kept: true)
+                ? new Exchange("an answer a process's step recorded before", WrittenBefore: true, Tolerant: true, LeavesOut: true, Stored: true)
                 : null);
 
         private static Exchange[] Of(params Exchange?[] exchanges) => [.. exchanges.OfType<Exchange>()];
@@ -360,8 +360,8 @@ internal static class CatalogDiff
                 e => !e.LeavesOut || e.Writer(before, after) is not { } left
                     ? null
                     : e.Reader(before, after) is { } read
-                        ? e.Kept ? $"{e.Who}, written without it, is read as {read}, where it meant {left}" : $"{e.Who} that leaves it out is read as {read}, where it meant {left}"
-                        : e.Kept ? $"{e.Who} may be without it, written before it was added, and that's refused now"
+                        ? e.Stored ? $"{e.Who}, written without it, is read as {read}, where it meant {left}" : $"{e.Who} that leaves it out is read as {read}, where it meant {left}"
+                        : e.Stored ? $"{e.Who} may be without it, written before it was added, and that's refused now"
                             : $"{e.Who} may leave it out, as its default allowed, and that's refused now",
                 before is null ? "keep it as it was." : $"keep defaulting to {before}; another default is a member of its own.");
         }

@@ -60,8 +60,14 @@ internal sealed partial class ProviderCall
 
     public long Timestamp() => _time.GetTimestamp();
 
-    public void Answered(int attempt, HttpStatusCode status, long? length, long since) => Tell(() =>
+    /// <summary>
+    /// The answer is read here, inside what's told, never before it: a measure of it that throws (its content's length) loses
+    /// the line, never the answer the retries decide on.
+    /// </summary>
+    public void Answered(int attempt, HttpResponseMessage response, long since) => Tell(() =>
     {
+        var status = response.StatusCode;
+        var length = response.Content.Headers.ContentLength;
         var elapsed = (long)_time.GetElapsedTime(since).TotalMilliseconds;
         Activity?.AddEvent(new ActivityEvent("levee.provider.attempt", tags: new ActivityTagsCollection
         {

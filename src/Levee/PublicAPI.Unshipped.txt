@@ -9,6 +9,8 @@ Levee.LeveeHeldSecretAttribute.Type.get -> System.Type!
 Levee.LeveeHeldSecretAttribute.TypeParameters.get -> System.Collections.Generic.IReadOnlyList<int>!
 Levee.LeveeHeldSecretAttribute.Whole.get -> string?
 Levee.LeveeHeldSecretAttribute.Wired.get -> string?
+Levee.LeveeRoleAttribute.Metadata.get -> int
+Levee.LeveeRoleAttribute.Metadata.set -> void
 Levee.LeveeServesAttribute
 Levee.LeveeServesAttribute.LeveeServesAttribute(params System.Type![]! operations) -> void
 Levee.LeveeServesAttribute.Operations.get -> System.Collections.Generic.IReadOnlyList<System.Type!>!

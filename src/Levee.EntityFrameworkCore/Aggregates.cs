@@ -216,7 +216,12 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
 
     private static readonly ConditionalWeakTable<DbContext, Unit> Units = [];
 
-    /// <summary>One unit of work's saves: the root its operation names and at which version, and the save that failed it.</summary>
+    /// <summary>
+    /// One unit of work's saves: the root its operation names and at which version, and the save that failed it. The named
+    /// root's version, however it was seen, is its caller's or the call is stale: as a query materialized it (tracked or
+    /// not), or as the change tracker holds it (attached by hand, already tracked). Seen before the key's claim, it's only
+    /// remembered; at the claim, and from then on to the commit, it fails the unit (<see cref="Saw"/>, its one place).
+    /// </summary>
     private sealed class Unit
     {
         public Identity? Named { get; set; }
@@ -231,7 +236,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         /// </summary>
         public bool Held { get; set; }
 
-        /// <summary>The version the named root was first read at, other than its caller's, before the unit was held.</summary>
+        /// <summary>The version the named root was first seen at, other than its caller's, before the unit was held.</summary>
         public uint? ReadAt { get; set; }
 
         public ExceptionDispatchInfo? Failure { get; set; }
@@ -269,8 +274,8 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
 
     /// <summary>
     /// Names the root <paramref name="operation"/> is held to, before anything of its call reads: from here every read of
-    /// that root, tracked or not, is seen as it's materialized, so what an admission read is known without the change
-    /// tracker, which holds no untracked read. Nothing is refused yet: see <see cref="Expect(DbContext)"/>.
+    /// that root, tracked or not, is seen as it's materialized, since the change tracker holds no untracked read. Nothing is
+    /// refused yet: see <see cref="Expect(DbContext)"/>.
     /// </summary>
     public static void Name(DbContext db, IVersionedOperation operation)
     {
@@ -282,12 +287,13 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         }
         unit.Named = new Identity(root!, [VersionedRoots.RootId(operation)]);
         unit.Expected = operation.ExpectedVersion;
+        SawTracked(db, unit);
     }
 
     /// <summary>
-    /// Holds the unit to the named root's caller's version from here, a fresh request's alone: read at any other since it was
-    /// named (an admission's read), or loaded at one from now, fails the unit as stale, so nothing its handler would do (a
-    /// vendor's call) runs on what its caller never saw.
+    /// Holds the unit to the named root's caller's version from here, a fresh request's alone: seen at any other since it was
+    /// named (an admission's read, a root it attached), or seen at one from now, fails the unit as stale, so nothing its
+    /// handler would do (a vendor's call) runs on what its caller never saw.
     /// </summary>
     public static void Expect(DbContext db)
     {
@@ -297,9 +303,34 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
             throw new InvalidOperationException("A unit of work is held to a version only once it names the root (Aggregates.Name).");
         }
         unit.Held = true;
+        SawTracked(db, unit);
         if (unit.ReadAt is { } read)
         {
             Stale(unit, named, read);
+        }
+    }
+
+    private static void Saw(Unit unit, uint version)
+    {
+        if (version == unit.Expected)
+        {
+            return;
+        }
+        if (unit.Held)
+        {
+            Stale(unit, unit.Named!, version);
+        }
+        unit.ReadAt ??= version;
+    }
+
+    // A root attached by hand is never materialized: the tracker's original version is what its code says it read. One added
+    // has no version yet, and is refused as a creation where it's saved.
+    private static void SawTracked(DbContext db, Unit unit)
+    {
+        foreach (var tracked in db.ChangeTracker.Entries()
+                     .Where(e => e.State != EntityState.Added && e.Metadata == unit.Named!.Type && unit.Named.Same(Identity.Of(e))))
+        {
+            Saw(unit, (uint)Token(tracked).OriginalValue!);
         }
     }
 
@@ -307,7 +338,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     private static void Stale(Unit unit, Identity named, uint version)
     {
         var stale = new DbUpdateConcurrencyException(
-            $"{named.Type.ClrType.Name} was at version {version} when it was loaded, not {unit.Expected}, the one its caller saw: it changed since.");
+            $"{named.Type.ClrType.Name} was at version {version} when it was seen, not {unit.Expected}, the one its caller saw: it changed since.");
         unit.Failure ??= ExceptionDispatchInfo.Capture(stale);
         throw stale;
     }
@@ -316,8 +347,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
 
     /// <summary>
     /// Every row a query reads into an entity, with no tracking too (a tracked query that finds the root already tracked
-    /// reads nothing new, and was seen as it first read): the root an operation names, read at a version but the one it's
-    /// held to, fails the unit once it's held, and is remembered until then.
+    /// reads nothing new, and the tracker holds what it first read): the named root is seen as it's read.
     /// </summary>
     public object InitializedInstance(MaterializationInterceptionData materializationData, object entity)
     {
@@ -330,16 +360,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         {
             return entity;
         }
-        var version = materializationData.GetPropertyValue<uint>(VersionOf(named.Type));
-        if (version == unit.Expected)
-        {
-            return entity;
-        }
-        if (unit.Held)
-        {
-            Stale(unit, named, version);
-        }
-        unit.ReadAt ??= version;
+        Saw(unit, materializationData.GetPropertyValue<uint>(VersionOf(named.Type)));
         return entity;
     }
 
@@ -361,6 +382,10 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
             List<Seen>? before = null;
             if (unit.Named is not null)
             {
+                if (unit.Held)
+                {
+                    SawTracked(db, unit);
+                }
                 HoldWrites(db, unit);
                 before = Roots(db);
                 db.ChangeTracker.Tracked += Arrived;

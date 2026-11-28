@@ -170,6 +170,27 @@ public sealed class GeneratedDiffTests
         Assert.Contains("an answer kept under its key before (a retry's replay) may be without it, written before it was added", lost.Message, StringComparison.Ordinal);
     }
 
+    private static string Expire(string members) => $$"""
+        using Levee;
+        namespace App;
+        [Operation("keys.expire", "platform", Platform = true, Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+        public sealed record Expire({{members}}) : IOperation<Unit>;
+        """;
+
+    /// <summary>A job queued under any release before is read by this one, so an input that loses its default strands it, internal or not.</summary>
+    [Fact]
+    public void An_input_member_that_loses_its_default_strands_a_job_queued_before_it_was_added()
+    {
+        var first = Expire("string Key");
+        var second = Expire("string Key, int Days = 2");
+        var third = Expire("string Key, int Days");
+
+        Assert.DoesNotContain(Changes(first, second), c => c.Breaking);
+        var lost = Assert.Single(Changes(second, third));
+        Assert.True(lost.Breaking);
+        Assert.Contains("a job queued under catalog.json may be without it, written before it was added", lost.Message, StringComparison.Ordinal);
+    }
+
     private static string Issued(string effects, string idempotency) => $$"""
         using Levee;
         namespace App;

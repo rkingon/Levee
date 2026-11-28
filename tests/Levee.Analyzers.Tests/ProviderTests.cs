@@ -480,6 +480,39 @@ public sealed class ProviderTests
         }
         """, "Other.ChargeAsync sends an idempotency key made of its parameter ticket, which it writes")]
     [InlineData("""
+        public sealed class Ticket { public string Id { get; set; } = ""; }
+
+        [ProviderAction("charge", Acts.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, Ticket ticket, CancellationToken ct)
+        {
+            var same = ticket;
+            same.Id = Guid.NewGuid().ToString();
+            return other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(ticket.Id), ct);
+        }
+        """, "Other.ChargeAsync sends an idempotency key made of ticket.Id, which another reference to the same object can change")]
+    [InlineData("""
+        public sealed class Ticket { public string Id = ""; }
+
+        [ProviderAction("charge", Acts.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, Ticket ticket, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey($"order-{ticket.Id}"), ct);
+        """, "Other.ChargeAsync sends an idempotency key made of ticket.Id, which another reference to the same object can change")]
+    [InlineData("""
+        public class Base { public string Note { get; set; } = ""; }
+        public sealed class Ticket : Base { public string Id { get; } = ""; }
+
+        [ProviderAction("charge", Acts.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, Ticket ticket, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(ticket.Id), ct);
+        """, "Other.ChargeAsync sends an idempotency key made of ticket.Id, which another reference to the same object can change")]
+    [InlineData("""
+        public sealed class Holder { public string[] Ids = []; }
+
+        [ProviderAction("charge", Acts.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, Holder holder, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey($"{holder.Ids}"), ct);
+        """, "Other.ChargeAsync sends an idempotency key made of holder.Ids, which another reference to the same object can change")]
+    [InlineData("""
         [ProviderAction("charge", Acts.ByKey)]
         public Task<Result<Unit>> ChargeAsync(Quote quote, in string orderId, CancellationToken ct) =>
             other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(orderId), ct);
@@ -504,6 +537,7 @@ public sealed class ProviderTests
     {
         var output = await Compile("Adapter", """
             public sealed record Order(string Id, int Attempt);
+            public sealed record Ticket { public required string Id { get; init; } public readonly string Note = ""; }
 
             [Provider("other")]
             public sealed class Other(ProviderClient<Other> other)
@@ -524,6 +558,10 @@ public sealed class ProviderTests
                     quote = quote with { };
                     return other.SendAsync<Unit>(ProviderRequest.Post("settlements", quote).WithIdempotencyKey(orderId), ct);
                 }
+
+                [ProviderAction("void", Acts.ByKey)]
+                public Task<Result<Unit>> VoidAsync(Ticket ticket, CancellationToken ct) =>
+                    other.SendAsync<Unit>(ProviderRequest.Post("voids").WithIdempotencyKey($"{ticket.Id}-{ticket.Note}"), ct);
 
                 [ProviderAction("capture", Acts.ByKey)]
                 public Task<Result<Unit>> CaptureAsync(Guid orderId, CancellationToken ct) =>

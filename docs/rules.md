@@ -469,6 +469,12 @@ And so does writing what the generator writes on an assembly (`[assembly: LeveeH
 `LeveeRefuses`, `LeveeContract`, `LeveeServes`, `LeveeHeldSecret`): the composition takes each as the assembly's word, and
 `dotnet levee catalog` publishes what a host serves, and each operation's contract, from them.
 
+What a reference assembly hides (a private `[JsonInclude, Secret]` member) its own generator publishes (`LeveeHeldSecret`),
+and `LeveeRole`'s `Metadata` says it does: a roled assembly a Levee before 0.0.1-alpha.4 built publishes nothing, which
+isn't the same as holding nothing. So a contract, or a type whose hidden members, reach one is refused rather than
+cataloged on a guess about whether a key keeps its answer: rebuild that assembly (a package: its release built on
+alpha.4) with Levee 0.0.1-alpha.4.
+
 Sending by name is Levee's projections' alone. A route of the app's that takes an operation's name and its input as
 JSON (reading the operation's type from its descriptor, `InputType` or `ResultType`, to deserialize it) is a second
 surface beside `MapLeveeOperations`, without the strict wire, the catalog's refusals, problem responses or rechecks. So
@@ -679,6 +685,12 @@ handed. So these are refused:
   a deconstruction, passing it by `ref` or `out`, or a `ref` taken to it, in the action or a lambda or local function in
   it (`orderId = Guid.NewGuid().ToString()`); and a key made of a parameter taken by `ref`, `out` or `in`, which the
   caller could change;
+- a key that reads what another reference to the same object can change: a value of a type with a settable member, or a
+  member read through one (`ticket.Id` where `Ticket` has `{ get; set; }`, a field that isn't `readonly`, or a base
+  class with either). An action that never writes its parameter can still hold an alias of it (`var same = ticket;
+  same.Id = ...`), or be handed an object its caller goes on changing, so a key reads only what can't change once made:
+  a value type, a string, or a class whose every member, its bases' too, is read-only (fields `readonly`, properties
+  get-only or `init`), as a record's positional members are;
 - a key sent by an action that isn't `Acts.ByKey`.
 
 What the caller passes the action's parameters is the caller's to take from what the operation was asked (an order's
@@ -798,8 +810,10 @@ public sealed record Order(int Copies = 1, Plan Plan = Plan.Free, Guid? Batch = 
 ```
 - **Value objects say what they write**: a type of the app's that a converter of its own writes, in the input or the
   result, declares the primitive it's written as. No schema can read a converter, so without it every client and agent
-  sees the member as anything at all. A value object is one JSON scalar (a string, number, bool, Guid, date or time):
-  `[ValueObject(typeof(JsonElement))]` or a record would hand its converter whatever shape it likes, and an enum's names
+  sees the member as anything at all. A value object is one JSON scalar a schema names (a string, number, bool, Guid,
+  date or time, URI; not `Unit`, which is no value, nor `Version`), one set the build, the start check and the catalog
+  read (`ContractLanguage.ValueWires`): `[ValueObject(typeof(JsonElement))]` or a record would hand its converter
+  whatever shape it likes, and an enum's names
   are the catalog's only where the enum is the member's own type. A value with
   members of its own is a record the serializer writes, with no converter. The converter goes on the value's type,
   never on a member, where it would outrank the type's and its check; a library's attribute deriving

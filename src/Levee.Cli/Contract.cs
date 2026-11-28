@@ -183,7 +183,29 @@ internal sealed record EnumShape(IReadOnlyList<string> Values) : TypeShape;
 /// <summary>An abstract record of shapes, each case named by its <c>$type</c>.</summary>
 internal sealed record ChoiceShape(IReadOnlyList<ChoiceCase> Cases) : TypeShape;
 
-internal sealed record ChoiceCase(Discriminator Discriminator, TypeRef Type);
+/// <param name="Type">A record of the app's, never null: a case is a subtype, so nothing else is one, and one subtype is one name.</param>
+internal sealed record ChoiceCase(Discriminator Discriminator, [property: JsonConverter(typeof(CaseTypeJson))] NamedRef Type);
+
+/// <summary>A choice case's type as the catalog names it: what isn't one of the app's types, or is one that may be null, is no catalog this command wrote.</summary>
+internal sealed class CaseTypeJson : JsonConverter<NamedRef>
+{
+    public override NamedRef Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        var text = reader.TokenType == JsonTokenType.String ? reader.GetString()! : throw new JsonException("A choice's case is a type's name, like App.Circle.");
+        try
+        {
+            return TypeRef.Parse(text) is NamedRef { Nullable: false } named
+                ? named
+                : throw new JsonException($"A choice's case is one of the app's records, never null, and {text} isn't.");
+        }
+        catch (FormatException e)
+        {
+            throw new JsonException(e.Message, e);
+        }
+    }
+
+    public override void Write(Utf8JsonWriter writer, NamedRef value, JsonSerializerOptions options) => writer.WriteStringValue(value.ToString());
+}
 
 /// <summary>A value object: the one scalar its converter writes, and what it promises of it.</summary>
 /// <param name="Wire">A scalar, never null: a value object is the language's own scalar, so nothing else is one's wire.</param>
@@ -192,14 +214,17 @@ internal sealed record ValueShape([property: JsonConverter(typeof(ScalarWireJson
 /// <summary>A value object's wire as the catalog names it: what isn't a scalar is no catalog this command wrote.</summary>
 internal sealed class ScalarWireJson : JsonConverter<ScalarRef>
 {
+    /// <summary>The catalog's names for what a value object may write (<see cref="ContractLanguage.ValueWires"/>), the generator's set.</summary>
+    internal static readonly HashSet<string> Names = new(ContractLanguage.ValueWires.Select(w => ContractLanguage.ScalarNames[w]), StringComparer.Ordinal);
+
     public override ScalarRef Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         var text = reader.TokenType == JsonTokenType.String ? reader.GetString()! : throw new JsonException("A value object's wire is a string, like string or Guid.");
         try
         {
-            return TypeRef.Parse(text) is ScalarRef { Nullable: false } scalar
+            return TypeRef.Parse(text) is ScalarRef { Nullable: false } scalar && Names.Contains(scalar.Name)
                 ? scalar
-                : throw new JsonException($"A value object's wire is one scalar, never null, and {text} isn't.");
+                : throw new JsonException($"A value object's wire is one scalar a schema names, never null, and {text} isn't.");
         }
         catch (FormatException e)
         {
@@ -352,6 +377,11 @@ internal static class CatalogFile
             if (Undescribed(operation) is { } missing)
             {
                 throw Unwritten(source, $"{operation.Name} names {missing}, which its types don't describe");
+            }
+            if (operation.Types.Values.OfType<ChoiceShape>().SelectMany(c => c.Cases)
+                .FirstOrDefault(c => operation.Types.GetValueOrDefault(c.Type.Name) is not RecordShape) is { } uncased)
+            {
+                throw Unwritten(source, $"{operation.Name}'s choice names {uncased.Type} as a case, which isn't a record");
             }
         }
         return operations;

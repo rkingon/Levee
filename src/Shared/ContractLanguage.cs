@@ -29,6 +29,13 @@ internal static class ContractLanguage
     /// <summary>Values the wire writes as one JSON scalar and reads back as written, by metadata name.</summary>
     public static readonly HashSet<string> Scalars = new(ScalarNames.Keys, StringComparer.Ordinal);
 
+    /// <summary>
+    /// What a value object's <c>[ValueObject(typeof(...))]</c> may say it writes, by metadata name: a scalar whose JSON a
+    /// schema names (a string, a number, a bool, a Guid, a date or time, a URI). <c>Unit</c> is no value, and a
+    /// <c>Version</c>'s string has no schema of its own. The generator, the start check and the catalog's parse read this one set.
+    /// </summary>
+    public static readonly HashSet<string> ValueWires = new(Scalars.Where(s => s is not ("Levee.Unit" or "System.Version")), StringComparer.Ordinal);
+
     /// <summary>Collections the wire builds back as it writes them: one dimension, and a dictionary by a <see cref="Key"/>.</summary>
     public static readonly HashSet<string> Collections = new(StringComparer.Ordinal)
     {
