@@ -221,6 +221,13 @@ public sealed class CliTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_dir, "Acme.Billing", "nuget.config")));
         // LEVEE113: the policy decides by scope from the start.
         Assert.Contains("request.Scope.Key", Read("Acme.Billing", "src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
+        // An agent reads it before designing anything: every shape the app will need is named there.
+        var agents = Read("Acme.Billing", "AGENTS.md");
+        foreach (var shape in new[] { "IVersionedOperation", "Idempotency-Key", "Levee.Client", "IProcess<TInput>", "StepAsync", "IJobs.EnqueueAsync",
+            "AddPeriodicJob", "LEVEE021", "[Personal]", "[Secret]", "Levee.Testing", "[ValueObject(" })
+        {
+            Assert.Contains(shape, agents, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -354,6 +361,70 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task Catalog_of_a_directory_holding_a_project_reads_that_projects_build()
+    {
+        var project = Directory.CreateDirectory(Path.Combine(_dir, "App.Composition")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(project, "App.Composition.csproj"),
+            $"<Project><PropertyGroup><TargetPath>{Path.Combine(AppContext.BaseDirectory, "Sample.Application.dll")}</TargetPath></PropertyGroup></Project>",
+            TestContext.Current.CancellationToken);
+
+        var (code, output, _) = await Run(_dir, "catalog", project, "--no-build");
+
+        Assert.Equal(0, code);
+        Assert.Contains("notes.create ", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Catalog_of_a_directory_holding_several_projects_asks_which()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_dir, "A.csproj"), "<Project />", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(_dir, "B.csproj"), "<Project />", TestContext.Current.CancellationToken);
+
+        var (code, _, error) = await Run(_dir, "catalog", _dir);
+
+        Assert.Equal(1, code);
+        Assert.Contains("holds several projects. Fix: name the one to read", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Catalog_of_a_librarys_output_finds_its_packages_where_its_deps_json_says_restore_put_them()
+    {
+        // A library's build copies its project references, not its packages: Levee here is only in the packages folder.
+        var output = Directory.CreateDirectory(Path.Combine(_dir, "bin")).FullName;
+        foreach (var sample in Directory.GetFiles(AppContext.BaseDirectory, "Sample.*.dll"))
+        {
+            File.Copy(sample, Path.Combine(output, Path.GetFileName(sample)));
+        }
+        var packages = Path.Combine(_dir, "packages");
+        Directory.CreateDirectory(Path.Combine(packages, "levee", "9.9.9", "lib", "net10.0"));
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Levee.dll"), Path.Combine(packages, "levee", "9.9.9", "lib", "net10.0", "Levee.dll"));
+        File.WriteAllText(Path.Combine(output, "Sample.Application.deps.json"), """
+            {
+              "targets": { ".NETCoreApp,Version=v10.0": {
+                "Sample.Application/1.0.0": { "dependencies": { "Levee": "9.9.9" }, "runtime": { "Sample.Application.dll": {} } },
+                "Levee/9.9.9": { "runtime": { "lib/net10.0/Levee.dll": {} } } } },
+              "libraries": {
+                "Sample.Application/1.0.0": { "type": "project" },
+                "Levee/9.9.9": { "type": "package", "path": "levee/9.9.9" } }
+            }
+            """);
+
+        Assert.Contains(CatalogCommand.Read(output, packages), o => o.Name == "notes.create");
+    }
+
+    [Fact]
+    public async Task Catalog_of_an_assembly_whose_references_cant_be_found_says_so()
+    {
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Sample.Contracts.dll"), Path.Combine(_dir, "Sample.Contracts.dll"));
+
+        var (code, _, error) = await Run(_dir, "catalog", Path.Combine(_dir, "Sample.Contracts.dll"));
+
+        Assert.Equal(1, code);
+        Assert.Contains("they reference Levee, which isn't beside them", error, StringComparison.Ordinal);
+        Assert.Contains("Fix: point at the project or its directory", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Db_prints_what_the_owner_runs()
     {
         var schema = (await Run(_dir, "db", "schema")).Output;
@@ -472,6 +543,52 @@ public sealed class CheckTests
 
             Assert.Equal(Levee.Cli.Check.RealPath(app), Levee.Cli.Check.RealPath(Path.Combine(link, "src")));
             Assert.DoesNotContain("link", Levee.Cli.Check.RealPath(Path.Combine(link, "src")), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_project_is_analyzed_only_once_the_projects_it_references_are()
+    {
+        var dir = Directory.CreateTempSubdirectory("levee-order-").FullName;
+        try
+        {
+            string Project(string name, params string[] references)
+            {
+                var path = Path.Combine(dir, name, $"{name}.csproj");
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, $"""<Project><ItemGroup>{string.Concat(references.Select(r => $"""<ProjectReference Include="..\{r}\{r}.csproj" />"""))}</ItemGroup></Project>""");
+                return path;
+            }
+            // The Host and the tests that reference it are the race seen: the tests copying the apphost the Host's build remade.
+            List<string> projects = [Project("Tests", "Host", "Outside"), Project("Host", "Composition"), Project("Composition"), Project("Alone")];
+            var log = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            var alone = new TaskCompletionSource();
+
+            await Levee.Cli.Check.InOrderAsync(projects, parallel: 4, async project =>
+            {
+                var name = Path.GetFileNameWithoutExtension(project);
+                log.Enqueue($"start {name}");
+                if (name == "Alone")
+                {
+                    alone.SetResult();
+                }
+                // A project nothing orders runs beside the rest: Composition finishes only once it has started.
+                if (name == "Composition")
+                {
+                    await alone.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+                }
+                await Task.Delay(50, TestContext.Current.CancellationToken);
+                log.Enqueue($"end {name}");
+            });
+
+            var order = log.ToList();
+            Assert.Equal(8, order.Count);
+            Assert.True(order.IndexOf("end Composition") < order.IndexOf("start Host"));
+            Assert.True(order.IndexOf("end Host") < order.IndexOf("start Tests"));
         }
         finally
         {

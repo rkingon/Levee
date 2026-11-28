@@ -406,12 +406,21 @@ free to set its own scope.
 // Wrong, in an adapter
 await using var connection = await dataSource.OpenConnectionAsync(ct);
 
-// Right: the context the unit of work holds, or its connection for something other than EF
-internal sealed class Ledger(AppDbContext db, IAmbientTransaction ambient) : ILedger { ... }
+// Right: the context the unit of work holds, and its own SQL, in the operation's transaction
+internal sealed class Ledger(AppDbContext db) : ILedger
+{
+    public Task<List<Balance>> BalancesAsync(CancellationToken ct) =>
+        db.Database.SqlQuery<Balance>($"select account, sum(amount) as total from entries group by account").ToListAsync(ct);
+}
 ```
 
-Holding the operation's own connection, from `IAmbientTransaction`, in a field or a record is fine: it's the
-transaction's. Hearing what changed (Postgres `LISTEN`) is Levee's own connection's: raise with `IChangeSignals.RaiseAsync`
+SQL has one path: the context's own `Database.SqlQuery` and `ExecuteSql`, in the unit of work's transaction, held to the
+raw SQL rules of LEVEE004. A set-based write (raw SQL, `ExecuteUpdate`) runs past the change tracker: it's rolled back
+and audited with the operation, but an update of a root's table isn't held to the version a caller saw
+(`IVersionedOperation`); a change that must be is the aggregate's own method, saved through its repository. The
+operation's connection is Levee's alone: Oxbow's inserts join it through `IOxbowTransactionAccessor`, which is Oxbow's
+to read, so the app's code reading its `Current` fails the build (a job is enqueued through `IJobs` or `IOxbowClient`),
+and a connection an app's type takes is one of its own, a record's too. Hearing what changed (Postgres `LISTEN`) is Levee's own connection's: raise with `IChangeSignals.RaiseAsync`
 in the operation, and watch with `IChangeSignals.WatchAsync` in a subscription. A record that must survive the operation rolling back (a paid vendor call) is an internal operation,
 sent as the system by Composition's or the Host's own code, which makes the principal there and hands it to nothing
 (LEVEE021): the adapter takes a shared interface that Composition implements by dispatching, as LEVEE016 shows. Work as the database's owner is a Tool's; Composition and a Host may resolve the data source
@@ -515,10 +524,12 @@ internal sealed class RecountProcess(Escalator escalator) : IProcess<RecountInpu
 
 Code in those roles acts as its caller, the one the context it's given names: a handler's `OperationContext.Principal`, a
 subscription's `SubscriptionContext.Principal`, a process's `ProcessContext.SendAsync`. A helper that sends takes the
-principal as a method's argument. Work that must run as the system (a record that outlives the operation's rollback, a
-nightly sweep) is the Host's or Composition's own code: a hosted service, a scheduled trigger, or a Composition class
-implementing a shared interface (LEVEE016's example), which makes the principal and sends through the `Dispatcher`
-there, and hands it to nothing.
+principal as a method's argument. Work that must run as the system is Composition's own code (or the Host's), which
+makes the principal and sends through the `Dispatcher` there, and hands it to nothing. A record that outlives the
+operation's rollback (a paid vendor call) is an internal operation a Composition class sends, implementing a shared
+interface (LEVEE016's example). Scheduled work (a nightly sweep) is an Oxbow periodic job, which Oxbow's leader enqueues
+once whichever node it's on, never a hosted service's loop, which runs on every node: its worker sends an operation as a
+`SystemPrincipal`, and that operation starts a process per tenant ([jobs.md](jobs.md#scheduled-work)).
 
 ## LEVEE022: Change signals go only through IChangeSignals
 
@@ -614,14 +625,30 @@ public sealed record FindHomes([property: Description("The area's five-digit zip
 
 ## LEVEE105: Operations with effects declare their idempotency
 
-Requests are retried and jobs run at least once, so a write says what a repeat does:
+Requests are retried and jobs run at least once, so a write says what a repeat does. Almost every write has a
+conventional answer:
 
-- `Idempotent`: a repeat changes nothing (set a status, upsert by key).
-- `Conflicts`: a repeat is refused. The conventional create: the client supplies the id, and a second insert is
-  `conflict`.
-- `None`: a repeat duplicates. Rarely right, and it can't be enqueued as a job.
+- **An edit held to the version its caller saw** (`IVersionedOperation`) is `Idempotent`: a repeat is stale, refused
+  as `store.stale`, so it changes nothing.
+- **A create whose caller picks the id** is `Conflicts`: a repeat is refused, as a second insert of the same id. The
+  conventional create.
+- **Any other write whose repeat is harmless** (set a status, upsert by key) is `Idempotent`.
+- `None` is only for a write that must never run twice and is never a job: a repeat duplicates, and `IJobs` refuses it.
+  It's the easiest way past this rule, and the wrong one: declared on every write, none of them can ever be enqueued.
 
 ```csharp
+// Wrong: a write that doesn't say what a repeat does (LEVEE105)
+[Operation("notes.edit", "member", Effects = Effects.Write)]
+public sealed record EditNote(Guid Id, string Tenant, string Text, uint Version) : IOperation<NoteView>, IScopedOperation, IVersionedOperation { ... }
+
+// Builds, but wrong too: the shortest way past the rule, and no job can ever run it
+[Operation("notes.edit", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
+public sealed record EditNote(Guid Id, string Tenant, string Text, uint Version) : IOperation<NoteView>, IScopedOperation, IVersionedOperation { ... }
+
+// Right: a versioned edit is Idempotent, a create with the caller's id is Conflicts
+[Operation("notes.edit", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record EditNote(Guid Id, string Tenant, string Text, uint Version) : IOperation<NoteView>, IScopedOperation, IVersionedOperation { ... }
+
 [Operation("tenants.create", "platform-admin", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
 public sealed record CreateTenant(Guid Id, string Name) : IOperation<TenantView>;
 ```
@@ -859,3 +886,30 @@ public sealed record Charge(int Cents);
 
 The runtime holds the same where it can see it (a constructor the wire calls, no public field), before a step acts or a
 process starts.
+
+## LEVEE116: A read answers no secret
+
+`[Secret]` on a result means it's shown once: an issued API key, a one-time token, answered by the write that makes it
+and never again. A keyed write whose result declares one is never replayed (its repeat is 409 `idempotency.replayed`),
+since replaying it would show the secret twice. A read answers whatever it answers every time it's sent, so a secret in
+its result (or a subscription's item), at any depth or in any subtype the contract declares, isn't shown once; and a
+view a read answers is usually the one its writes answer too, so marking a member of it `[Secret]` leaves every keyed
+write answering that view unreplayable, its client's retry a 409.
+
+`[Personal]` is the other mark, and usually the one meant: personal data (a name, a phone number, a customer's
+complaint) is kept out of the audit and outcomes, and answered as it is.
+
+```csharp
+// Wrong: answered by orders.get every time, and every order edit's retry is refused
+public sealed record OrderView(Guid Id, [property: Personal, Secret] string Complaint, uint Version);
+
+// Right: personal, not secret
+public sealed record OrderView(Guid Id, [property: Personal] string Complaint, uint Version);
+
+// A secret is answered by the write that makes it, in a result of its own
+[Operation("keys.issue", "admin", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record IssueKey(Guid Id, string Tenant) : IOperation<IssuedKey>, IScopedOperation { ... }
+public sealed record IssuedKey(Guid Id, [property: Secret] string Key);
+```
+
+The catalog holds the same where it's made, so one built from an assembly the build didn't judge refuses it too.

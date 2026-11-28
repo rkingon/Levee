@@ -91,7 +91,8 @@ Kernel, Contracts, Domain and Application reference nothing else but the BCL, `M
 `Levee` (LEVEE008). Configuration isn't theirs: the Composition project binds settings into plain records, and Application
 takes the record. What Application's handlers share (a store holding several repositories, a calculation over ports) is
 an internal class of its own that they take in their constructors: the generated registration finds and registers it,
-scoped, so nothing registers Application's classes by hand. A package that is pure (no I/O, no framework) can be allowed by name or prefix:
+scoped, so nothing registers Application's classes by hand. A record or a public class they take is settings, left to
+Composition to bind and register. A package that is pure (no I/O, no framework) can be allowed by name or prefix:
 
 ```xml
 <LeveeAllowedReferences>NodaTime;Vogen*</LeveeAllowedReferences>
@@ -329,6 +330,7 @@ build output alone is enough to write it right. [docs/rules.md](docs/rules.md) i
 | LEVEE113 | An access policy reads the key of the scope it authorizes (`AccessRequest.Scope.Key`), not only whether it's the platform's: it decides who may act in which tenant. |
 | LEVEE114 | An `IVersionedOperation` declares a write and names the root it edits (`IVersionedOperation<TId>`): that root is held to the version its caller saw. |
 | LEVEE115 | A process's input and a step's result, which a job keeps and reads back, are in the contract language. |
+| LEVEE116 | A read's result (a subscription's item) holds no `[Secret]`, which is shown once, by the write that makes it: personal data is `[Personal]`. |
 
 ## Decisions
 

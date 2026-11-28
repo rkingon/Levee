@@ -165,6 +165,6 @@ way: a transient failure answers `Unavailable`, which a client may repeat and a 
 
 The build refuses the other ways to a connection of the app's own outside a Tool: `new NpgsqlConnection`, a data
 source's connections, a context factory or a design-time factory's `CreateDbContext`, `new` on a context, the context's
-own connection (`GetDbConnection`; `IAmbientTransaction` has the operation's) or its internal services (`GetService<T>`),
+own connection (`GetDbConnection`: its SQL is `Database.SqlQuery` and `ExecuteSql`) or its internal services (`GetService<T>`),
 SQL that sets the scope settings or writes the audit by hand, and transaction control (LEVEE004, LEVEE005, LEVEE018).
 See the [trust model](decisions.md#trust-model) for where these guarantees stop.

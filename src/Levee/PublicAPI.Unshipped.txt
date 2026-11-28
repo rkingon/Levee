@@ -1,3 +1,5 @@
 #nullable enable
 Levee.IVersionedOperation<TId>
 Levee.IVersionedOperation<TId>.RootId.get -> TId
+*REMOVED*Levee.IAmbientTransaction
+*REMOVED*Levee.IAmbientTransaction.Current.get -> (System.Data.Common.DbConnection! Connection, System.Data.Common.DbTransaction! Transaction)?

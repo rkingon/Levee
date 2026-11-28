@@ -153,7 +153,25 @@ internal static partial class NewApp
                   refused by Postgres. Scoped (`IScopedOperation`) unless it says `Unscoped = true` (no tenant's rows: anyone's) or `Platform = true` (every tenant's: an operator's).
                 - **Nothing saves but the pipeline.** No `SaveChanges`, no transactions: the dispatcher commits once.
                 - **Time is `TimeProvider`**, or `OperationContext.Now` in a handler.
-                - **A job is an operation**: `IJobs.EnqueueAsync`, in the caller's transaction. Only operations safe to repeat.
+                - **Work after a commit is a job** (a text, an email): `IJobs.EnqueueAsync` from the operation, in its
+                  transaction, never a loop or a table of its own. A job is an operation; only those safe to repeat.
+                - **Scheduled work is an Oxbow periodic job** (`AddPeriodicJob`, in Composition) whose worker sends an
+                  operation, which may start a process; never a hosted loop (https://rkingon.github.io/Levee/jobs/, Scheduled work).
+                - **Long or resumable work is a process**: `IProcess<TInput>`, each step `ProcessContext.StepAsync`, its success
+                  recorded so a rerun resumes; a step may still run twice, so a vendor call takes an idempotency key
+                  (https://rkingon.github.io/Levee/jobs/, Long-running work).
+                - **An edit two people may make** is an `IVersionedOperation<TId>` naming its root's id and the view's
+                  `Version`: a stale one is refused as `store.stale` as it loads the root (`dotnet levee explain LEVEE114`).
+                - **A retried write carries an idempotency key** (`Idempotency-Key`), answered with the first result. A
+                  client of `/ops` is `Levee.Client` (https://rkingon.github.io/Levee/overview/).
+                - **A record that survives the operation's rollback** (a paid vendor call) is an internal operation sent by
+                  Composition's own code (`dotnet levee explain LEVEE021`).
+                - **`[Personal]` is about a person** (a name, an email), kept out of the audit; **`[Secret]` is write-only**
+                  (a key, a password), out of every schema, the audit and stored jobs. `[property: ...]` on a positional record.
+                - **A checked value is a value object**: `[ValueObject(typeof(string))]` on its type, beside its converter
+                  (`dotnet levee explain LEVEE104`).
+                - **Pipeline tests run on `Levee.Testing`**: Postgres as production has it, the app's role held to row-level
+                  security.
                 - **Ports and adapters.** Anything the application needs from outside (data, a vendor, a store) is a `[Port]`
                   in Application, or a repository (`IRepository<T>`). Adapters implement ports in the Adapters project and
                   register themselves; a port with several (`[Adapter("s3")]`, `[Adapter("embedded")]`) is chosen by its

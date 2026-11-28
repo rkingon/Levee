@@ -16,6 +16,11 @@ Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md)
   `HasConversion`). An operation that implements only `IVersionedOperation` is refused by LEVEE114.
 - **Breaking:** a stale edit that would write nothing is refused `store.stale`, where alpha.3 held it to nothing and let
   it succeed: the version is the edit's precondition, not a property of its write.
+- **Breaking:** `IAmbientTransaction` is internal, Levee's own (Oxbow's job queue enlists through it). An app's SQL on
+  the operation's connection kept row-level security and the audit but skipped what the context holds: the aggregate
+  rules, versioning, `IVersionedOperation`. SQL goes through the context the unit of work holds,
+  `db.Database.SqlQuery(...)` and `ExecuteSql(...)`, in the operation's transaction; a set-based write there (raw SQL,
+  `ExecuteUpdate`) isn't held to a caller's expected version, so a change that must be is the aggregate's own method.
 
 ### Levee.EntityFrameworkCore
 - A root that navigates to an entity, or refers to another by a key whose delete would write it, is told how to refer by
@@ -26,8 +31,38 @@ Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md)
   and what EF or Postgres answers when it's left out.
 
 ### Generator and analyzers
+- LEVEE116: a read's result, or a subscription's item, holds no `[Secret]` at any depth or in any subtype its contract
+  declares: a secret is shown once, by the write that makes it, and a keyed write answering a view that declares one is
+  never replayed. Its fix tells it from `[Personal]`. The catalog refuses the same where it's made, for an assembly the
+  build didn't judge.
+- LEVEE105's fix names the conventional answer for each write: a versioned edit is `Idempotent` (a repeat is stale), a
+  create whose caller picks the id is `Conflicts`, any other harmless repeat is `Idempotent`, and `None` is only for a
+  write that must never run twice and is never a job.
+- The generated registration claims only Application's own internal classes: a record or a public class a handler or
+  process takes is settings, which Composition binds, so registering it after `AddLeveeOperations` is no longer shadowed
+  by a scoped construction of it.
+- **Breaking:** LEVEE018's fix no longer offers `IAmbientTransaction`'s connection, and a record that takes a connection is one of
+  its own, as a class's is: with the operation's connection Levee's alone, the app has none to hand it. Reading Oxbow's
+  `IOxbowTransactionAccessor.Current`, the same connection Levee hands Oxbow for its inserts, is refused outside a Tool.
 
 ### Levee.Cli
+- `dotnet levee catalog` reads a Composition project, by its directory or its assembly: a directory holding one project
+  builds and reads that project (a Host's directory too, which answered "No operations"), and a library's output finds
+  the packages it references (Levee among them) where its `deps.json` says restore put them, and its frameworks (ASP.NET
+  Core) beside the tool's runtime. An assembly whose references can't be found is a message saying which, never a stack
+  trace.
+- `dotnet levee check` analyzes a project only once the projects it references are analyzed. An analyzed build remakes
+  its outputs, the apphost deleted and written again, and a test project referencing the Host copies them: analyzed side
+  by side, the copy could find nothing there (MSB3030), and the check came back incomplete for a clean app.
+- `dotnet levee new`'s `AGENTS.md` names alpha.3's shapes: a versioned edit, an idempotency key and `Levee.Client`, a
+  process and its steps, work after a commit as a job, scheduled work as an Oxbow periodic job, a record that outlives a
+  rollback as an internal operation Composition sends, `[Personal]` and `[Secret]`, a value object, pipeline tests on
+  `Levee.Testing`.
+
+### Documentation
+- Scheduled work is an Oxbow periodic job, not a hosted service's loop (LEVEE021, and [jobs.md](docs/jobs.md#scheduled-work)'s
+  new section): Oxbow's leader enqueues each run once, whichever node it's on; its worker sends an operation as a
+  `SystemPrincipal`, and that operation starts a process per tenant.
 
 ## 0.0.1-alpha.3 (2026-11-28)
 
