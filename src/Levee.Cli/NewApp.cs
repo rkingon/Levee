@@ -176,6 +176,9 @@ internal static partial class NewApp
                   in Application, or a repository (`IRepository<T>`). Adapters implement ports in the Adapters project and
                   register themselves; a port with several (`[Adapter("s3")]`, `[Adapter("embedded")]`) is chosen by its
                   `[Port(SelectedBy = "Setting:Key")]` setting. Contracts, Domain and Application do no I/O of their own.
+                - **A vendor over HTTP is a typed provider client** (`Levee.Http`) in its adapter: its actions declared safe to
+                  repeat or not, its records mapped into the app's own types; never an `HttpClient` of its own
+                  (https://rkingon.github.io/Levee/providers/, `dotnet levee explain LEVEE023`).
                 - **Roles**: Contracts and Domain reference nothing of the app's; Application references them; Adapters
                   implement Application's ports and never each other; the Host composes and reaches the application only
                   through the dispatcher. `dotnet levee catalog` lists what the Host serves.
