@@ -145,6 +145,9 @@ internal static partial class NewApp
                 A Levee app: the platform is a catalog of operations, and every call goes through one pipeline. Wrong code
                 fails the build (LEVEE rules) or fails at the database; fix the code, never the rule.
 
+                Read https://rkingon.github.io/Levee/llms-full.txt before designing anything: Levee's docs and every rule, as one
+                markdown file.
+
                 - **Every capability is an operation.** `dotnet levee generate operation <name> <Type> ...` writes the
                   contract (Contracts), its handler (Application) and a catalog test. The Host, API and jobs pick it up.
                 - **Handlers never authorize.** `src/{{name}}.Host/AccessPolicy.cs` decides, once, before the unit of work

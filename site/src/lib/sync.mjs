@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { base, read, repo, root, rules } from './source.mjs';
+import { base, mapProse, read, repo, root, rules } from './source.mjs';
 
 const out = path.join(root, 'site/src/content/docs');
 
@@ -12,8 +12,20 @@ const pages = [
 			source: `docs/${file}`,
 			slug: file === 'README.md' ? 'docs' : path.basename(file, '.md'),
 			title: file === 'README.md' ? 'Documentation' : undefined,
+			description: file === 'README.md' ? 'The index of these pages.' : undefined,
 		})),
 ];
+
+// docs/README.md's one line per page is the curated summary; elsewhere the first sentence stands in.
+const summaries = new Map(
+	[...read('docs/README.md').matchAll(/^- \[[^\]]+\]\(([^)]+)\): (.+)$/gm)].map(([, file, line]) => [`docs/${file}`, line]),
+);
+
+function summary(source, body) {
+	const paragraph = body.trim().split(/\n\s*\n/)[0].replace(/\s*\n\s*/g, ' ');
+	const line = summaries.get(source) ?? /^.+?\.(?=\s|$)/.exec(paragraph)?.[0] ?? paragraph;
+	return line[0].toUpperCase() + line.slice(1);
+}
 
 const slugOf = new Map([...pages.map((p) => [p.source, p.slug + '/']), ['docs/rules.md', 'rules/']]);
 
@@ -21,21 +33,15 @@ const sources = [...pages.map((p) => p.source), 'docs/rules.md', 'src/Levee.Anal
 
 // Repository links should keep readers on the rendered page when one exists.
 function relink(markdown, source) {
-	let fenced = false;
-	return markdown
-		.split('\n')
-		.map((line) => {
-			if (/^\s*```/.test(line)) fenced = !fenced;
-			if (fenced) return line;
-			return line.replace(/\]\(([^)\s]+)\)/g, (whole, target) => {
-				if (/^(https?:|mailto:|#)/.test(target)) return whole;
-				const [file, hash = ''] = target.split(/(?=#)/);
-				const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(source), file));
-				const slug = slugOf.get(resolved);
-				return `](${slug ? base + slug : `${repo}/blob/main/${resolved}`}${hash})`;
-			});
-		})
-		.join('\n');
+	return mapProse(markdown, (line) =>
+		line.replace(/\]\(([^)\s]+)\)/g, (whole, target) => {
+			if (/^(https?:|mailto:|#)/.test(target)) return whole;
+			const [file, hash = ''] = target.split(/(?=#)/);
+			const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(source), file));
+			const slug = slugOf.get(resolved);
+			return `](${slug ? base + slug : `${repo}/blob/main/${resolved}`}${hash})`;
+		}),
+	);
 }
 
 function frontmatter(fields) {
@@ -53,18 +59,28 @@ const edit = (source) => `${repo}/edit/main/${source}`;
 function sync() {
 	fs.rmSync(out, { recursive: true, force: true });
 
-	for (const { source, slug, title } of pages) {
+	for (const { source, slug, title, description } of pages) {
 		const markdown = read(source);
 		const h1 = /^# (.+)$/m.exec(markdown);
 		if (!h1) throw new Error(`${source} has no "# Title".`);
-		write(slug, { title: title ?? h1[1], editUrl: edit(source) }, relink(markdown.replace(h1[0], ''), source));
+		const body = markdown.replace(h1[0], '');
+		write(
+			slug,
+			{ title: title ?? h1[1], description: description ?? summary(source, body), editUrl: edit(source) },
+			relink(body, source),
+		);
 	}
 
 	const { intro, list } = rules();
 	const table = ['| Rule | Title |', '|---|---|', ...list.map((r) => `| [${r.id}](${base}rules/${r.slug}/) | ${r.title} |`)];
 	write(
 		'rules/index',
-		{ title: 'Rules', editUrl: edit('docs/rules.md'), sidebar: { label: 'All rules', order: 0 } },
+		{
+			title: 'Rules',
+			description: summary('docs/rules.md', intro),
+			editUrl: edit('docs/rules.md'),
+			sidebar: { label: 'All rules', order: 0 },
+		},
 		relink(intro, 'docs/rules.md') + '\n\n' + table.join('\n'),
 	);
 

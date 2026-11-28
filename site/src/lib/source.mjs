@@ -3,9 +3,24 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const repo = 'https://github.com/rkingon/Levee';
+export const site = 'https://rkingon.github.io';
 export const base = '/Levee/';
+export const origin = site + base;
+export const description = 'The .NET framework that keeps your AI in check.';
 export const root = fileURLToPath(new URL('../../../', import.meta.url));
 export const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
+
+// Code samples keep their text as written; only prose is rewritten.
+export function mapProse(markdown, map) {
+	let fenced = false;
+	return markdown
+		.split('\n')
+		.map((line) => {
+			if (/^\s*```/.test(line)) fenced = !fenced;
+			return fenced ? line : map(line);
+		})
+		.join('\n');
+}
 
 export function rules() {
 	const sections = [];
