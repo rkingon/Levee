@@ -6,7 +6,7 @@ pipeline: authorize, scope, open the unit of work, run the handler, audit, commi
 The docs are at <https://rkingon.github.io/Levee/>; an agent reads all of them in one fetch, as markdown, from
 [llms-full.txt](https://rkingon.github.io/Levee/llms-full.txt).
 
-> **0.0.1-alpha.3.** Out for feedback from the apps migrating onto it. Everything may change.
+> **0.0.1-alpha.3.1.** Out for feedback from the apps migrating onto it. Everything may change.
 
 ## Packages
 

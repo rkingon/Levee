@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.0.1-alpha.3.1 (unreleased)
+## 0.0.1-alpha.3.1 (2026-11-28)
 
-Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md).
+Fixes to alpha.3, from the repair shop trial ([alpha.3's](docs/trials/repair-shop.alpha3.md)), checked by a second
+run on the fixes ([alpha.3.1's](docs/trials/repair-shop.alpha3.1.md)).
 
 ### Levee
 - **Breaking:** a versioned edit names the root it edits, and is refused as it loads that root, not only as it writes.

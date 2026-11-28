@@ -129,9 +129,11 @@ public sealed class OperationAttribute(string name, string access) : Attribute
 public sealed class OperationMetadataAttribute : Attribute;
 
 /// <summary>
-/// Write-only input: write-only in every schema, replaced in the audit and in outcomes, and in a job's stored input only
-/// sealed. What a handler returns or throws is its own. Property-only, so on a positional record it must be
-/// <c>[property: Secret]</c>: a bare <c>[Secret]</c> there would land on the constructor parameter and protect nothing.
+/// Shown once. On an input: write-only in every schema, replaced in the audit and in outcomes, and in a job's stored input
+/// only sealed. On a result: answered by the write that makes it (an issued key) and never again, so a keyed retry of that
+/// write isn't replayed and a read never answers one (LEVEE116). Personal data that's shown every time is
+/// <see cref="PersonalAttribute"/>. Property-only, so on a positional record it must be <c>[property: Secret]</c>: a bare
+/// <c>[Secret]</c> there would land on the constructor parameter and protect nothing.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
 public sealed class SecretAttribute : Attribute;
