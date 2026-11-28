@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.1-alpha.3.2 (unreleased)
+
+Fixes to alpha.3.1, from its published repair shop trial (docs/trials/repair-shop.alpha3.1-published.md).
+
+### Levee
+
+### Levee.EntityFrameworkCore
+
+### Generator and analyzers
+
+### Levee.Cli
+
+### Documentation
+
 ## 0.0.1-alpha.3.1 (2026-11-28)
 
 Fixes to alpha.3, from the repair shop trial ([alpha.3's](docs/trials/repair-shop.alpha3.md)), checked by a second
