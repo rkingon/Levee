@@ -11,7 +11,7 @@ Read [docs/principles.md](docs/principles.md) first: what belongs here and what 
 - A consumer's request ends up in `docs/decisions.md`, built, held or open, with its reason.
 - Every rule has a test that proves it fires and one that proves it doesn't: `tests/Levee.Analyzers.Tests` for the build,
   `tests/Levee.IntegrationTests` for the database (run as the least-privilege role, never the owner).
-- `tests/Sample` is a consumer in four roles; it must keep building with no suppressions.
+- `tests/Sample` is a consumer in five roles; it must keep building with no suppressions.
 - All packages ship in lockstep at `Directory.Build.props`'s `Version`; record every change in `CHANGELOG.md`.
 - Internal by default: public is only what an app writes against. Levee's packages share the rest through
   `InternalsVisibleTo`; what generated code must reach stays public, and a rule refuses it written by hand (LEVEE020).
