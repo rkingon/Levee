@@ -12,7 +12,7 @@ pipeline: authorize, scope, open the unit of work, run the handler, audit, commi
 
 | Package | |
 |---|---|
-| `Levee` | Operations, `Result`/`Error`, `Principal`, the `Dispatcher`, the unit-of-work and job ports, the strict wire (`LeveeJson`). Ships the generator and analyzers. |
+| `Levee` | Operations, `Result`/`Error`, `Principal`, the `Dispatcher`, the unit-of-work and job ports, the wire (`LeveeJson`): strict on what's sent, tolerant of an answer's new member. Ships the generator and analyzers. |
 | `Levee.EntityFrameworkCore` | The unit of work on EF Core and Postgres: one transaction per operation, `read only` when declared, scoped by RLS, audited. |
 | `Levee.Oxbow` | `IJobs` on Oxbow: an operation enqueued in its caller's transaction, run later through the pipeline. |
 | `Levee.AspNetCore` | `GET /ops`, `POST /ops/{name}` and, for a subscription, `GET /ops/{name}/events?input={json}` (server-sent events): the catalog over HTTP, no logic of its own. |
@@ -63,8 +63,8 @@ such project beside the findings, as an entry with `"incomplete": true` and no r
 `catalog.json`, beside the Host, is the published catalog: what clients and queued jobs were built against, written one
 way (ordered, indented) so a change to it reads as a diff in review. `dotnet levee diff` fails on every change the build
 makes that it doesn't record, as a public API change fails until it's recorded, and names each that strands a client or a
-queued job, with its fix: a new required input, a removed member or error code, a renamed operation, an answer that grows
-a member or may now be null. Recording a breaking change, in the same change, is the deliberate act; no flag passes one.
+queued job, with its fix: a new required input, a removed member or error code, a renamed operation, an answer that may
+now be null. Recording a breaking change, in the same change, is the deliberate act; no flag passes one.
 `check` holds every project that publishes a catalog to it (in `--json`, each change is an entry of rule `catalog`), and
 `new` publishes the scaffold's. [docs/catalog.md](docs/catalog.md) has what strands whom, and why.
 

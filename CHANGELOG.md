@@ -2,6 +2,14 @@
 
 ## 0.0.1-alpha.4 (unreleased)
 
+### Levee.Client
+- A tolerant reader of what it's answered: a member a result, a stream's item or a problem carries that the client doesn't
+  know is skipped, where it was refused as `Unavailable` and retried. The platform may add a member to an answer without
+  stranding a client built before it. A member the client requires that's missing, null where it was promised a value,
+  and a value it can't name (an enum's, a choice's case) are still refused. Read with `LeveeJson.Answers`, the wire's
+  options for what's answered; what's sent stays held to `LeveeJson.Options`, and the platform refuses an input's unknown
+  member as before.
+
 ### Generator and analyzers
 - The generator writes each operation's contract into its assembly (`LeveeContractAttribute`, public for generated code
   alone): its input, its result, and every type they reach, each member with its wire name, its type, whether it's
@@ -20,8 +28,8 @@
   on every change the file doesn't record, and names each one that strands a client built on it or a job queued under it,
   with its fix: an operation removed or renamed, its access, scope or streaming changed, a repeat less safe than it
   promised, an error code or a refusal removed; an input member added without a default, removed, losing its default or
-  no longer taking null; an answer's member added, removed without a default, or now taking null; a type changed; an
-  input's enum value or choice case removed, or an answer's added. No flag passes a breaking change: recording it, in the
+  no longer taking null; an answer's member removed without a default, or now taking null; a type changed; an input's
+  enum value or choice case removed, or an answer's added. An answer's new member isn't breaking: the client skips it. No flag passes a breaking change: recording it, in the
   same change, is the deliberate act. [docs/catalog.md](docs/catalog.md) has the table.
 - `dotnet levee check` holds every solution project that publishes a catalog to it, once the app compiles. In `--json`,
   each change is an entry of rule `catalog` whose file is the catalog, and every entry has `breaking` (null but for those).

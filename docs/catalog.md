@@ -40,11 +40,12 @@ A type is named as the wire sees it:
 
 `diff` judges each change by what the wire does to a caller built on the published catalog, and to a job queued under it:
 
-- a caller sends every member it knows, and an unknown member is refused (`UnmappedMemberHandling.Disallow`);
+- a caller sends every member it knows, and the platform refuses one it doesn't know (`UnmappedMemberHandling.Disallow`);
 - a member without a default is required, and a member is held to its nullability (`RespectRequiredConstructorParameters`,
   `RespectNullableAnnotations`);
-- a caller reads an answer as strictly as the server reads a request: `LeveeClient` refuses a member it doesn't know, or
-  null where it was promised a value;
+- a caller reads an answer tolerantly of what the platform adds: `LeveeClient` skips a member it doesn't know, but
+  refuses one missing that it requires, null where it was promised a value, and a value it can't name (an enum's, a
+  choice's case);
 - names are read whatever their case;
 - a job keeps its input as the wire wrote it, every member included, and runs its operation by name;
 - `LeveeClient` retries a read, and a write by its declared idempotency, and a job runs at least once.
@@ -77,20 +78,20 @@ there's no flag that passes one otherwise.
 ### Members, values and cases
 
 An input is what a caller sends and a job keeps; a result (or a stream's item) is what a caller reads. A type both carry
-is judged from each side.
+is judged from each side: a new member with no default in a record both carry is breaking, from its input.
 
 | Change | In an input | In a result | Why |
 |---|---|---|---|
-| A member added, without a default | breaking | breaking | An input refuses a caller that doesn't send it; a caller refuses an answer's member it doesn't know. |
-| A member added, with a default | no | breaking | |
-| A member removed | breaking | breaking without a default, not with one | A caller sends every member it knows, refused once it's unknown; a caller requires an answer's member that had no default, and fills in one that did. |
+| A member added, without a default | breaking | no | An input refuses a caller that doesn't send it; a caller skips an answer's member it doesn't know. |
+| A member added, with a default | no | no | |
+| A member removed | breaking | breaking without a default, not with one | A caller sends every member it knows, refused once it's unknown; a caller requires an answer's member that had no default, and fills in one that did. A member renamed is one removed and one added. |
 | A member gains a default | no | no | An answer writes every member. |
 | A member loses its default | breaking | no | A caller that left it out, as it could, is refused. |
 | Takes null now | no | breaking | A caller refuses null where it was promised a value. |
 | No longer takes null | breaking | no | A caller that sends null is refused. |
 | Its type changed | breaking | breaking | A caller sends and reads the old one. The diff holds a member to its type, so a widening (`int` to `long`) counts too. |
 | Renamed only in case | no | no | Names are read whatever their case. |
-| An enum value added | no | breaking | A caller can't read a value it doesn't know. |
+| An enum value added | no | breaking | A caller skips a member it doesn't know, but can't read a value it doesn't know. |
 | An enum value removed | breaking | no | A caller that sends it is refused. |
 | A choice's case added | no | breaking | As an enum's value. |
 | A choice's case removed | breaking | no | |
@@ -98,9 +99,8 @@ is judged from each side.
 | A value object's format or pattern changed | breaking | breaking | Its converter holds it to them, which the diff can't see. |
 | A record renamed or moved | no | no | Its name isn't on the wire. The file's text changed, so it still fails until recorded. |
 
-A result's new member is breaking because a caller built on the published catalog reads answers strictly. To add one,
-every client first takes a contract that has it with a default, so it still reads today's answer; then the server answers
-with it, and the change is recorded.
+An answer's new enum value or choice case is breaking because a caller can't read a value it has no name for. To add one,
+every client first takes a contract that has it; then the server answers with it, and the change is recorded.
 
 ## What it can't see
 

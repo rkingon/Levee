@@ -5,7 +5,8 @@ namespace Levee.Cli.Tests;
 
 /// <summary>
 /// What the contract diff's table rests on, proved against the wire itself: each classification is what <c>LeveeJson</c>
-/// does to a caller built on the published catalog, or to a job queued under it.
+/// does to a caller built on the published catalog, or to a job queued under it. How a caller reads an answer, tolerant of
+/// a member it doesn't know, is proved where it's built: Levee.Tests' <c>AnswerWireTests</c> and <c>ClientTests</c>.
 /// </summary>
 public sealed class WireTests
 {
@@ -29,7 +30,7 @@ public sealed class WireTests
     private static T? Read<T>(string json) => JsonSerializer.Deserialize<T>(json, LeveeJson.Options);
 
     [Fact]
-    public void A_member_it_doesnt_know_is_refused_so_removing_an_input_member_or_adding_a_result_member_breaks()
+    public void A_member_the_platform_doesnt_know_is_refused_so_removing_an_input_member_breaks()
     {
         Assert.Throws<JsonException>(() => Read<Note>("""{"text":"a","size":1,"tag":null,"color":"red"}"""));
         Assert.NotNull(Read<Note>("""{"text":"a","size":1,"tag":null}"""));

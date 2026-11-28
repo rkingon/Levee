@@ -10,9 +10,10 @@ internal sealed record CatalogChange(string? Operation, bool Breaking, string Me
 
 /// <summary>
 /// The published catalog against the build's, judged by what the wire does to a caller built on the published one and to
-/// a job queued under it: a client sends every member it knows and reads an answer strictly (a member it doesn't know, or
-/// null where it was promised a value, is refused), a job keeps its input as the wire wrote it and runs its operation by
-/// name, and a client retries, and a job repeats, by what the operation declared of its effects.
+/// a job queued under it: a client sends every member it knows, and the platform refuses one it doesn't; a client skips an
+/// answer's member it doesn't know, but refuses one missing that it requires, null where it was promised a value, and a
+/// value it can't name; a job keeps its input as the wire wrote it and runs its operation by name; and a client retries,
+/// and a job repeats, by what the operation declared of its effects.
 /// </summary>
 internal static class CatalogDiff
 {
@@ -138,8 +139,8 @@ internal static class CatalogDiff
     /// <summary>
     /// Two contracts' types, side by side, from where an operation reads them (<c>input</c>: sent by a caller, kept by a
     /// job) or writes them (<c>result</c>: read by a caller). The same change strands one and not the other: a new member
-    /// with no default is refused from a caller that doesn't send it, and an answer's new member is refused by a caller
-    /// that doesn't know it.
+    /// with no default is refused from a caller that doesn't send it, and skipped in an answer by a caller that doesn't know
+    /// it; a new enum value is taken from a caller, and can't be read in an answer by one that doesn't know it.
     /// </summary>
     private sealed class Shapes(View was, View now, List<CatalogChange> changes)
     {
@@ -271,8 +272,7 @@ internal static class CatalogDiff
                 }
                 else
                 {
-                    Change(true, $"{at} is new, and a client reads an answer strictly, refusing a member it doesn't know: one built on {CatalogFile.Name} can't read it. "
-                        + "Fix: every client first takes a contract that has it, with a default so it still reads today's answer; then record it.");
+                    Change(false, $"{at} is new: a client skips an answer's member it doesn't know.");
                 }
             }
         }
