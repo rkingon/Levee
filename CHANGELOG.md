@@ -8,6 +8,10 @@ Fixes to alpha.3.1, from its published repair shop trial (docs/trials/repair-sho
 
 ### Levee.EntityFrameworkCore
 
+### Levee.Oxbow
+- Needs Oxbow 1.0.0-rc.1, up from 0.2.0-alpha.5: its load-testing fixes, with the same API and schema (version 3,
+  `job_step` included), so there's no migration to run and no grant to change.
+
 ### Generator and analyzers
 
 ### Levee.Cli

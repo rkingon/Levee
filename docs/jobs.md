@@ -105,7 +105,7 @@ the run.
   Every write a process sends takes Oxbow's attempt lock first, in the operation's own transaction, so a run the rescuer
   has taken over rolls back and ends there; its rescuer's run is the process now. A read takes no lock.
 
-Needs Oxbow's schema version 3 (0.2.0-alpha.5). A fresh installation gets it from `dotnet levee db schema --jobs`; one
+Needs Oxbow's schema version 3 (0.2.0-alpha.5 or later; Levee pins Oxbow 1.0.0-rc.1). A fresh installation gets it from `dotnet levee db schema --jobs`; one
 from before alpha.3 applies only Oxbow's pending migrations (`OxbowSchema.GetMigrations(fromVersion: 2)`), then runs
 `dotnet levee db grants <role> --jobs` again.
 
