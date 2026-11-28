@@ -7,15 +7,35 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace Levee;
 
-/// <summary>The wire format. Strict: unknown members and missing required parameters are refused.</summary>
+/// <summary>
+/// The wire format. Strict on what's sent (unknown members and missing required parameters are refused), and, on what's
+/// answered, tolerant of a member a caller doesn't know yet.
+/// </summary>
 public static class LeveeJson
 {
     /// <summary>
-    /// The contract wire, the only one: strict (unknown members refused, nullability and required parameters respected, every
-    /// member written, numbers as numbers), enums by name, and a value's own JSON its value object's. Nothing configures it:
-    /// every schema Levee shows is this wire's, so a setting changed would make each of them a promise the wire breaks.
+    /// The contract wire: strict (unknown members refused, nullability and required parameters respected, every member
+    /// written, numbers as numbers), enums by name, and a value's own JSON its value object's. Nothing configures it: every
+    /// schema Levee shows is this wire's, so a setting changed would make each of them a promise the wire breaks. What's
+    /// answered is read with <see cref="Answers"/>, this wire but for a member its reader doesn't know.
     /// </summary>
     public static JsonSerializerOptions Options { get; } = Create();
+
+    /// <summary>
+    /// The contract wire as a caller reads what it's answered (a result, a stream's item, a problem): a member it doesn't know
+    /// is skipped, so the platform may add one to its answers without stranding a caller built before it. The catalog is a
+    /// published language: its producer holds what it's sent to <see cref="Options"/>, and its reader tolerates what the
+    /// producer adds. Everything else holds: a member the reader requires, its nullability, a value it can't name (an enum's,
+    /// a choice's case).
+    /// </summary>
+    internal static JsonSerializerOptions Answers { get; } = Tolerant();
+
+    private static JsonSerializerOptions Tolerant()
+    {
+        var answers = new JsonSerializerOptions(Options) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
+        answers.MakeReadOnly();
+        return answers;
+    }
 
     private static JsonSerializerOptions Create()
     {
