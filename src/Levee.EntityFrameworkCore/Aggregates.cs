@@ -53,7 +53,8 @@ internal sealed class AggregateVersionConvention : IModelFinalizingConvention
 /// and every part of it a complex type on the root's own entry (<c>ComplexProperty</c>, <c>ComplexCollection(...).ToJson()</c>).
 /// A change anywhere in the aggregate is then a change of the root's entry and a write of its one row, which EF holds to its
 /// version like any other. Inside an aggregate only the root has an identity the outside sees: a part that needs one holds
-/// it as a value (a line's id). An entity of its own is an aggregate of its own, referenced by its id. Anything else is
+/// it as a value (a line's id). An entity of its own is an aggregate of its own, referenced by its id: a key with no navigation,
+/// restricted, which still has a save insert what it refers to first. Anything else is
 /// refused where the model is first used, with its fix.
 /// </summary>
 internal static class AggregateLanguage
@@ -96,7 +97,9 @@ internal static class AggregateLanguage
             ? $"{root.ClrType.Name}.{navigation.Name} navigates to {navigation.TargetEntityType.ClrType.Name}, an entity, from an aggregate root: a change "
                 + $"there isn't a change of {root.ClrType.Name}, so its version doesn't cover it. Fix: hold it as a value on the root's row "
                 + "(ComplexCollection(...).ToJson() for a collection, ComplexProperty for one; a part that needs an identity holds it as a value), "
-                + "or make it an aggregate of its own, referenced by its id."
+                + "or make it an aggregate of its own, referenced by its id: a key with no navigation, "
+                + $"HasOne<{navigation.TargetEntityType.ClrType.Name}>().WithMany().HasForeignKey(x => x.{navigation.TargetEntityType.ClrType.Name}Id).OnDelete(DeleteBehavior.Restrict), "
+                + "which also has one save insert the one it refers to first."
             : null;
 
     /// <summary>
@@ -107,7 +110,8 @@ internal static class AggregateLanguage
     private static string? Reaching(IEntityType root) =>
         root.GetForeignKeys().FirstOrDefault(k => k.DeleteBehavior is DeleteBehavior.Cascade or DeleteBehavior.SetNull) is { } reaching
             ? $"{root.ClrType.Name} refers to {reaching.PrincipalEntityType.ClrType.Name} by a key whose delete {(reaching.DeleteBehavior == DeleteBehavior.Cascade ? "deletes" : "changes")} "
-                + $"{root.ClrType.Name}: deleting it would write this aggregate, which no version covers. Fix: OnDelete(DeleteBehavior.Restrict) on that key; "
+                + $"{root.ClrType.Name}: deleting it would write this aggregate, which no version covers. Fix: OnDelete(DeleteBehavior.Restrict) on that key, "
+                + $"HasOne<{reaching.PrincipalEntityType.ClrType.Name}>().WithMany().HasForeignKey(...).OnDelete(DeleteBehavior.Restrict), with no navigation; "
                 + "what follows from the delete is an operation on this aggregate of its own."
             : null;
 }

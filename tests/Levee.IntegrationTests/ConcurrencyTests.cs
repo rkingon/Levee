@@ -42,6 +42,19 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
         }
     }
 
+    private async Task YardsAsync()
+    {
+        if (await postgres.CountAsync("select count(*) from pg_class where relname = 'yards'") == 0)
+        {
+            await postgres.ExecuteAsync($"""
+                create table yards (id uuid primary key, tenant text not null);
+                create table pallets (id uuid primary key, tenant text not null, yard_id uuid not null references yards (id));
+                {LeveeSchema.Isolation("yards", "tenant")}
+                {LeveeSchema.Isolation("pallets", "tenant")}
+                """);
+        }
+    }
+
     private static (string Tenant, Member Member) NewTenant()
     {
         var tenant = $"t{Guid.CreateVersion7():N}";
@@ -373,6 +386,21 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
 
         Assert.Equal(ErrorKind.Internal, added.Error!.Kind);
         Assert.Equal(0, await postgres.CountAsync("select sum(jsonb_array_length(lines))::bigint from orders where tenant = $1", tenant));
+    }
+
+    [Fact]
+    public async Task A_root_referring_to_another_by_a_key_alone_is_inserted_after_it_in_one_save()
+    {
+        await YardsAsync();
+        using var host = Build<YardsDb>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (yard, pallet) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+
+        var opened = await dispatcher.SendAsync(new OpenYard(tenant, yard, pallet), ada, Ct);
+
+        Assert.True(opened.IsSuccess, opened.Error?.Message);
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from pallets where yard_id = $1", yard));
     }
 
     public static TheoryData<string, string?> Mappings() => new()
@@ -1185,4 +1213,84 @@ public sealed class Lid
 public sealed class CrateTag
 {
     public Guid Id { get; private set; }
+}
+
+/// <summary>A pallet refers to its yard by a key alone: no navigation, restricted, and still inserted after it.</summary>
+internal sealed class YardsDb(DbContextOptions<YardsDb> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Yard>(e =>
+        {
+            e.ToTable("yards");
+            e.Property(y => y.Id).HasColumnName("id");
+            e.Property(y => y.Tenant).HasColumnName("tenant");
+        });
+        modelBuilder.Entity<Pallet>(e =>
+        {
+            e.ToTable("pallets");
+            e.Property(p => p.Id).HasColumnName("id");
+            e.Property(p => p.Tenant).HasColumnName("tenant");
+            e.Property(p => p.YardId).HasColumnName("yard_id");
+            e.HasOne<Yard>().WithMany().HasForeignKey(p => p.YardId).OnDelete(DeleteBehavior.Restrict);
+        });
+    }
+}
+
+public sealed class Yard(Guid id, string tenant) : IAggregateRoot
+{
+    public Guid Id { get; private set; } = id;
+
+    public string Tenant { get; private set; } = tenant;
+}
+
+public sealed class Pallet(Guid id, string tenant, Guid yardId) : IAggregateRoot
+{
+    public Guid Id { get; private set; } = id;
+
+    public string Tenant { get; private set; } = tenant;
+
+    public Guid YardId { get; private set; } = yardId;
+}
+
+/// <summary>Opens a yard with a pallet in it, the pallet added first.</summary>
+[Operation("probe.yard_open", "member", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record OpenYard(string Tenant, Guid Yard, Guid Pallet) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+public interface IYards : IRepository<Yard>
+{
+    void Add(Yard yard);
+}
+
+public interface IPallets : IRepository<Pallet>
+{
+    void Add(Pallet pallet);
+}
+
+[Adapter]
+internal sealed class EfYards(YardsDb db) : IYards
+{
+    public void Add(Yard yard) => db.Add(yard);
+}
+
+[Adapter]
+internal sealed class EfPallets(YardsDb db) : IPallets
+{
+    public void Add(Pallet pallet) => db.Add(pallet);
+}
+
+internal sealed class OpenYardHandler(IYards yards, IPallets pallets) : IOperationHandler<OpenYard, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(OpenYard operation, OperationContext context, CancellationToken ct)
+    {
+        pallets.Add(new Pallet(operation.Pallet, operation.Tenant, operation.Yard));
+        yards.Add(new Yard(operation.Yard, operation.Tenant));
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
 }

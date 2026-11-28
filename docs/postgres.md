@@ -27,6 +27,19 @@ modelBuilder.Entity<Order>(e =>
 });
 ```
 
+Another aggregate is referred to by its id, never navigated to: a key with no navigation, restricted, so deleting the one
+referred to never writes this one. The key is still a relationship EF knows, so a save that adds both inserts the one
+referred to first:
+
+```csharp
+modelBuilder.Entity<Invitation>().HasOne<Shop>().WithMany().HasForeignKey(i => i.ShopId).OnDelete(DeleteBehavior.Restrict);
+```
+
+A root's version is `xmin`, a system column `*` doesn't return, so a raw read of a root selects it too:
+`FromSql($"select o.*, o.xmin from work_orders o where ... for update skip locked")`. Without it EF answers
+`The required column 'xmin' was not present in the results of a 'FromSql' operation`, or, for a root with a JSON
+column (EF reads it from a query over the raw one), Postgres answers `column ... xmin does not exist`.
+
 An installation from before alpha.3 is brought up to date by `migrationBuilder.UpgradeLeveeSchema()`
 (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. Not `dotnet levee db schema`, which prints a fresh installation.
 `LeveeSchema.Create(schema)` and `Grants(role, schema)` put Levee's objects in a schema other than `public` (Oxbow's tables

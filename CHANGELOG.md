@@ -7,6 +7,12 @@ Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md)
 ### Levee
 
 ### Levee.EntityFrameworkCore
+- A root that navigates to an entity, or refers to another by a key whose delete would write it, is told how to refer by
+  key: `HasOne<Other>().WithMany().HasForeignKey(x => x.OtherId).OnDelete(DeleteBehavior.Restrict)`, with no navigation.
+  It passes the aggregate language, and a save that adds both inserts the one referred to first, where a key the model
+  doesn't know about left the order to chance and a foreign key refused it. `docs/postgres.md` shows the shape.
+- `docs/postgres.md` says a raw read of a root (`FromSql`) selects `xmin` too, since `*` doesn't return a system column,
+  and what EF or Postgres answers when it's left out.
 
 ### Generator and analyzers
 
