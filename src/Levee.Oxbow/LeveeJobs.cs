@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -76,21 +77,42 @@ internal sealed class LeveeTransactionAccessor(IAmbientTransaction ambient) : IO
 
 internal sealed record LeveeJobsOptions(bool SealSecrets);
 
-/// <summary>Every Levee job is one Oxbow kind: the operation's name, its input as the wire carries it, and who it runs for.</summary>
+/// <summary>
+/// Every Levee job is one Oxbow kind: the operation's name, its input as the wire carries it, who it runs for, and the trace
+/// that enqueued it, as W3C's traceparent. The trace is infrastructure, so it's beside the input and never in it, and no
+/// part of the unique key: the same work enqueued from two requests is one job, keyed as one queued without a trace is.
+/// </summary>
 [JobKind("levee_operation")]
-internal sealed record OperationJob(string Operation, JsonElement Input, string Subject, bool System, string? Scope = null) : IJobArgs;
+internal sealed record OperationJob([property: UniqueKey] string Operation, [property: UniqueKey] JsonElement Input, [property: UniqueKey] string Subject,
+    [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, string? TraceParent = null) : IJobArgs;
 
 /// <summary>The same, for an operation with secret inputs: encrypted at rest, decrypted only to run.</summary>
 [JobKind("levee_operation_sealed"), EncryptArgs]
-internal sealed record SealedOperationJob(string Operation, JsonElement Input, string Subject, bool System, string? Scope = null) : IJobArgs;
+internal sealed record SealedOperationJob([property: UniqueKey] string Operation, [property: UniqueKey] JsonElement Input,
+    [property: UniqueKey] string Subject, [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, string? TraceParent = null)
+    : IJobArgs;
 
-/// <summary>A process: its input's type by name and assembly, its input, and who it runs for, where.</summary>
+/// <summary>A process: its input's type by name and assembly, its input, who it runs for, where, and the trace that started it.</summary>
 [JobKind("levee_process")]
-internal sealed record ProcessJob(string Process, JsonElement Input, string Subject, bool System, string? Scope = null, bool Unscoped = false) : IJobArgs;
+internal sealed record ProcessJob([property: UniqueKey] string Process, [property: UniqueKey] JsonElement Input, [property: UniqueKey] string Subject,
+    [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, [property: UniqueKey] bool Unscoped = false, string? TraceParent = null)
+    : IJobArgs;
 
 [JobKind("levee_process_sealed"), EncryptArgs]
-internal sealed record SealedProcessJob(string Process, JsonElement Input, string Subject, bool System, string? Scope = null, bool Unscoped = false)
+internal sealed record SealedProcessJob([property: UniqueKey] string Process, [property: UniqueKey] JsonElement Input, [property: UniqueKey] string Subject,
+    [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, [property: UniqueKey] bool Unscoped = false, string? TraceParent = null)
     : IJobArgs;
+
+/// <summary>The trace a job carries from whoever enqueued it to the span that runs it.</summary>
+internal static class EnqueuedBy
+{
+    /// <summary>The current span, as W3C's traceparent: the enqueuing operation's, or whatever the caller runs under.</summary>
+    public static string? Current() => Activity.Current is { IdFormat: ActivityIdFormat.W3C } current ? current.Id : null;
+
+    /// <summary>What a job's span links to; none for a job enqueued with no trace, or before one was kept.</summary>
+    public static ActivityContext Read(string? traceParent) =>
+        ActivityContext.TryParse(traceParent, traceState: null, isRemote: true, out var context) ? context : default;
+}
 
 internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, CurrentOperation current, LeveeJobsOptions jobs,
     IServiceProvider services) : IJobs
@@ -141,9 +163,10 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
             Unique = options is { Unique: true } ? new UniqueOptions { ByArgs = true, ByState = LiveStates } : null,
         };
         // Sealed whenever jobs seal: its steps' results are sealed with its input, and any step may answer a secret.
+        var trace = EnqueuedBy.Current();
         var result = secret is null && !jobs.SealSecrets
-            ? await client.InsertAsync(new ProcessJob(name, stored, subject, system, scope, unscoped), insert, ct)
-            : await client.InsertAsync(new SealedProcessJob(name, stored, subject, system, scope, unscoped), insert, ct);
+            ? await client.InsertAsync(new ProcessJob(name, stored, subject, system, scope, unscoped, trace), insert, ct)
+            : await client.InsertAsync(new SealedProcessJob(name, stored, subject, system, scope, unscoped, trace), insert, ct);
         return new Enqueued(result.Job.Id, result.UniqueSkippedAsDuplicate);
     }
 
@@ -206,9 +229,10 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
             MaxAttempts = options?.MaxAttempts,
             Unique = options is { Unique: true } ? new UniqueOptions { ByArgs = true, ByState = LiveStates } : null,
         };
+        var trace = EnqueuedBy.Current();
         var result = secret is null
-            ? await client.InsertAsync(new OperationJob(descriptor.Name, input, subject, system, scope), insert, ct)
-            : await client.InsertAsync(new SealedOperationJob(descriptor.Name, input, subject, system, scope), insert, ct);
+            ? await client.InsertAsync(new OperationJob(descriptor.Name, input, subject, system, scope, trace), insert, ct)
+            : await client.InsertAsync(new SealedOperationJob(descriptor.Name, input, subject, system, scope, trace), insert, ct);
         return new Enqueued(result.Job.Id, result.UniqueSkippedAsDuplicate);
     }
 }
@@ -222,13 +246,15 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
 internal sealed class OperationJobWorker(Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals) : IWorker<OperationJob>
 {
     public Task WorkAsync(Job<OperationJob> job, CancellationToken cancellationToken) =>
-        Run.OperationAsync(dispatcher, principals, job.Args.Operation, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope, cancellationToken);
+        Run.OperationAsync(dispatcher, principals, job.Args.Operation, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
+            EnqueuedBy.Read(job.Args.TraceParent), cancellationToken);
 }
 
 internal sealed class SealedOperationJobWorker(Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals) : IWorker<SealedOperationJob>
 {
     public Task WorkAsync(Job<SealedOperationJob> job, CancellationToken cancellationToken) =>
-        Run.OperationAsync(dispatcher, principals, job.Args.Operation, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope, cancellationToken);
+        Run.OperationAsync(dispatcher, principals, job.Args.Operation, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
+            EnqueuedBy.Read(job.Args.TraceParent), cancellationToken);
 }
 
 /// <summary>
@@ -240,7 +266,8 @@ internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher d
 {
     public Task WorkAsync(Job<ProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, principals, levee, inputs, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
-            job.Args.Unscoped, job.Attempt, new Attempt(job.StepAsync, job.LockAttemptAsync, Sealed: false), cancellationToken);
+            job.Args.Unscoped, job.Attempt, new Attempt(job.StepAsync, job.LockAttemptAsync, Sealed: false), EnqueuedBy.Read(job.Args.TraceParent),
+            cancellationToken);
 }
 
 internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals, LeveeOptions levee,
@@ -248,7 +275,8 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
 {
     public Task WorkAsync(Job<SealedProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, principals, levee, inputs, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
-            job.Args.Unscoped, job.Attempt, new Attempt(job.StepAsync, job.LockAttemptAsync, Sealed: true), cancellationToken);
+            job.Args.Unscoped, job.Attempt, new Attempt(job.StepAsync, job.LockAttemptAsync, Sealed: true), EnqueuedBy.Read(job.Args.TraceParent),
+            cancellationToken);
 }
 
 /// <summary>A process's job attempt: its steps, recorded by Oxbow, and the lock that holds a write to it.</summary>
@@ -284,9 +312,12 @@ internal static class Run
 {
     public static async Task ProcessAsync(IServiceScopeFactory scopes, Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals, LeveeOptions levee,
         ProcessInputs inputs, string process, JsonElement input, string subject, bool system, string? scope, bool unscoped, int attempt, Attempt current,
-        CancellationToken ct)
+        ActivityContext startedBy, CancellationToken ct)
     {
         var type = inputs.Find(process) ?? throw new JobCancelException($"No process takes {process}: renamed or removed since it was started.");
+        // A run is no dispatched call, so its span is here: each step it sends is a child, and the run links to what started it.
+        using var activity = Dispatcher.Source.StartActivity(type.Name, ActivityKind.Internal, parentContext: default, links: Telemetry.Links(startedBy));
+        activity?.SetTag("levee.process", type.FullName);
         var job = new JobPrincipal(subject, system, scope);
         var principal = principals.FirstOrDefault() is { } restore ? await restore.RestoreAsync(job, ct) : job;
         if (principal.Subject != subject)
@@ -342,7 +373,7 @@ internal static class Run
         await services.GetRequiredService<IProcess<TInput>>().RunAsync((TInput)input, context, ct);
 
     public static async Task OperationAsync(Dispatcher dispatcher, IEnumerable<IJobPrincipals> principals, string operation, JsonElement input,
-        string subject, bool system, string? scope, CancellationToken ct)
+        string subject, bool system, string? scope, ActivityContext enqueuedBy, CancellationToken ct)
     {
         var job = new JobPrincipal(subject, system, scope);
         var principal = principals.FirstOrDefault() is { } restore ? await restore.RestoreAsync(job, ct) : job;
@@ -353,7 +384,7 @@ internal static class Run
             throw new JobCancelException($"Restored as {principal.Subject}, not {subject}, who enqueued it.");
         }
         // The dispatcher compares the scope it reads, once, with the one stored, and refuses a caller-scoped job moved elsewhere.
-        var result = await dispatcher.SendJsonAsync(operation, input, principal, scope, ct);
+        var result = await dispatcher.SendJsonAsync(operation, input, principal, scope, enqueuedBy, ct);
         if (result.IsSuccess)
         {
             return;

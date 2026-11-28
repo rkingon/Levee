@@ -1,0 +1,77 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
+
+namespace Levee.Tests;
+
+/// <summary>
+/// What an exporter subscribed to Levee's names would receive, under one root span: tests run at once, so each sees only the
+/// spans of its own trace and the measurements recorded while one of them was current.
+/// </summary>
+internal sealed class Traced : IDisposable
+{
+    private readonly Activity _root;
+    private readonly ActivityListener _spans;
+    private readonly MeterListener _metrics = new();
+    private readonly ConcurrentQueue<Activity> _ended = new();
+    private readonly ConcurrentQueue<Measured> _measured = new();
+
+    private Traced()
+    {
+        _root = new Activity("test").SetIdFormat(ActivityIdFormat.W3C).Start();
+        var trace = _root.TraceId;
+        _spans = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == LeveeTelemetry.ActivitySourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = span =>
+            {
+                if (span.TraceId == trace)
+                {
+                    _ended.Enqueue(span);
+                }
+            },
+        };
+        ActivitySource.AddActivityListener(_spans);
+        _metrics.InstrumentPublished = (instrument, listener) =>
+        {
+            if (instrument.Meter.Name == LeveeTelemetry.MeterName)
+            {
+                listener.EnableMeasurementEvents(instrument);
+            }
+        };
+        _metrics.SetMeasurementEventCallback<double>((instrument, value, tags, _) =>
+        {
+            if (Activity.Current?.TraceId == trace)
+            {
+                var named = new Dictionary<string, object?>(StringComparer.Ordinal);
+                foreach (var tag in tags)
+                {
+                    named[tag.Key] = tag.Value;
+                }
+                _measured.Enqueue(new Measured(instrument.Name, instrument.Unit, value, named));
+            }
+        });
+        _metrics.Start();
+    }
+
+    /// <summary>Started in the test's own flow, so what it dispatches runs under the root.</summary>
+    public static Traced Start() => new();
+
+    public ActivityTraceId Trace => _root.TraceId;
+
+    public IReadOnlyList<Activity> Spans => [.. _ended];
+
+    public IReadOnlyList<Measured> Measurements => [.. _measured];
+
+    public Activity Span(string name) => Assert.Single(_ended, s => s.DisplayName == name);
+
+    public void Dispose()
+    {
+        _root.Stop();
+        _spans.Dispose();
+        _metrics.Dispose();
+    }
+}
+
+internal sealed record Measured(string Instrument, string? Unit, double Value, IReadOnlyDictionary<string, object?> Tags);
