@@ -10,29 +10,32 @@ namespace Levee.Tests;
 /// </summary>
 internal sealed class Traced : IDisposable
 {
-    private readonly Activity _root;
-    private readonly ActivityListener _spans;
+    private readonly Activity? _root;
+    private readonly ActivityListener? _spans;
     private readonly MeterListener _metrics = new();
     private readonly ConcurrentQueue<Activity> _ended = new();
     private readonly ConcurrentQueue<Measured> _measured = new();
 
-    private Traced()
+    private Traced(bool rooted, bool spans)
     {
-        _root = new Activity("test").SetIdFormat(ActivityIdFormat.W3C).Start();
-        var trace = _root.TraceId;
-        _spans = new ActivityListener
+        _root = rooted ? new Activity("test").SetIdFormat(ActivityIdFormat.W3C).Start() : null;
+        var trace = _root?.TraceId;
+        if (spans)
         {
-            ShouldListenTo = source => source.Name == LeveeTelemetry.ActivitySourceName,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = span =>
+            _spans = new ActivityListener
             {
-                if (span.TraceId == trace)
+                ShouldListenTo = source => source.Name == LeveeTelemetry.ActivitySourceName,
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStopped = span =>
                 {
-                    _ended.Enqueue(span);
-                }
-            },
-        };
-        ActivitySource.AddActivityListener(_spans);
+                    if (trace is null || span.TraceId == trace)
+                    {
+                        _ended.Enqueue(span);
+                    }
+                },
+            };
+            ActivitySource.AddActivityListener(_spans);
+        }
         _metrics.InstrumentPublished = (instrument, listener) =>
         {
             if (instrument.Meter.Name == LeveeTelemetry.MeterName)
@@ -42,7 +45,7 @@ internal sealed class Traced : IDisposable
         };
         _metrics.SetMeasurementEventCallback<double>((instrument, value, tags, _) =>
         {
-            if (Activity.Current?.TraceId == trace)
+            if (trace is not null && Activity.Current?.TraceId == trace)
             {
                 var named = new Dictionary<string, object?>(StringComparer.Ordinal);
                 foreach (var tag in tags)
@@ -56,11 +59,17 @@ internal sealed class Traced : IDisposable
     }
 
     /// <summary>Started in the test's own flow, so what it dispatches runs under the root.</summary>
-    public static Traced Start() => new();
+    public static Traced Start() => new(rooted: true, spans: true);
 
-    public ActivityTraceId Trace => _root.TraceId;
+    /// <summary>The meter alone, as an app exporting metrics but no traces has it.</summary>
+    public static Traced Metrics() => new(rooted: true, spans: false);
+
+    /// <summary>Every span, under no root of the test's: for what's read back by the trace an error quotes.</summary>
+    public static Traced Unrooted() => new(rooted: false, spans: true);
 
     public IReadOnlyList<Activity> Spans => [.. _ended];
+
+    public IReadOnlyList<Activity> InTrace(string trace) => [.. _ended.Where(s => s.TraceId.ToHexString() == trace)];
 
     public IReadOnlyList<Measured> Measurements => [.. _measured];
 
@@ -68,8 +77,8 @@ internal sealed class Traced : IDisposable
 
     public void Dispose()
     {
-        _root.Stop();
-        _spans.Dispose();
+        _root?.Stop();
+        _spans?.Dispose();
         _metrics.Dispose();
     }
 }

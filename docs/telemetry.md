@@ -17,7 +17,8 @@ An app with Aspire's service defaults has this already, but for the two `Add*` c
 
 ## Spans
 
-One span per call, named by the operation, a child of whatever is current (the request, a job's attempt):
+One span per call, named by the operation, a child of whatever is current (the request, a job's attempt), from the moment
+its contract is found: input refused as it's read, or a scope that can't be read, is a call too.
 
 - an operation sent, by a client, the host or a job (`levee.call`: `send`);
 - a subscription opened, as it's scoped, authorized and admitted (`open`);
@@ -30,7 +31,7 @@ One span per call, named by the operation, a child of whatever is current (the r
 | `levee.scope.kind` | `scoped`, `unscoped` or `platform`: where it ran, never whose scope it was. |
 | `levee.refused_by` | `access_policy` or `admission`, when one refused it before its handler. |
 | `levee.access_policy`, `levee.admission` | The type that refused it: which admission, of every one registered. |
-| `levee.handler.ran` | Whether the handler ran (a send's). False for a refusal, a scope or key that didn't hold, and a repeat answered from its key. |
+| `levee.handler.ran` | Whether the handler ran (a send's). False for a refusal, a scope or key that didn't hold, a handler that couldn't be built, and a repeat answered from its key. |
 | `levee.idempotency.claim` | `claimed`, `kept` (answered with the first result), `replayed` or `mismatch`, for a write sent with a key. |
 | `levee.transaction.outcome` | `committed`, `rolled_back` or `unknown`, as the store confirmed it; absent when no transaction opened. |
 | `levee.error.kind`, `levee.error.code` | A failure's kind (as the problem names it: `forbidden`, `notFound`) and code. |

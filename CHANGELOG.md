@@ -6,7 +6,8 @@
 - Telemetry through .NET's own APIs, with no OpenTelemetry dependency: an app's exporter subscribes to
   `LeveeTelemetry.ActivitySourceName` (`Dispatcher.Source`'s) and `LeveeTelemetry.MeterName`, both `"Levee"`
   ([docs/telemetry.md](docs/telemetry.md)). A span for every operation sent, subscription opened and stream rechecked
-  (`notes.watch recheck`), a child of whatever is current, with `levee.operation`, `levee.call` (`send`, `open`,
+  (`notes.watch recheck`), from the moment its contract is found (input refused as it's read is a call too), a child of
+  whatever is current, with `levee.operation`, `levee.call` (`send`, `open`,
   `recheck`) and `levee.scope.kind`; who refused it before its handler (`levee.refused_by`: `access_policy` or
   `admission`, the refusing type in `levee.access_policy` or `levee.admission`, and a `levee.access.refused` or
   `levee.admission.refused` event as it did); whether the handler ran (`levee.handler.ran`); a keyed write's

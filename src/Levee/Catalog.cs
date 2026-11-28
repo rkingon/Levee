@@ -84,9 +84,8 @@ public abstract class OperationDescriptor
         where TSubscription : class, ISubscription<TItem> =>
         new SubscriptionDescriptor<TSubscription, TItem>(name, summary, access, platform, @internal, metadata ?? [], callerScoped, unscoped, resultNullable);
 
-    internal virtual Task<Result<object?>> InvokeAsync(IServiceProvider services, IOperation operation, OperationContext context,
-        CancellationToken ct) =>
-        throw new InvalidOperationException($"{Name} streams: subscribe to it.");
+    /// <summary>The handler, resolved with its dependencies from the call's scope: resolving can fail before any of it runs.</summary>
+    internal virtual HandleOperation HandlerOf(IServiceProvider services) => throw new InvalidOperationException($"{Name} streams: subscribe to it.");
 
     internal virtual IAsyncEnumerable<object?> SubscribeAsync(IServiceProvider services, IOperation operation, SubscriptionContext context,
         CancellationToken ct) =>
@@ -119,13 +118,19 @@ internal sealed class OperationDescriptor<TOperation, TResult>(string name, stri
         unscoped, resultNullable)
     where TOperation : class, IOperation<TResult>
 {
-    internal override async Task<Result<object?>> InvokeAsync(IServiceProvider services, IOperation operation, OperationContext context,
-        CancellationToken ct)
+    internal override HandleOperation HandlerOf(IServiceProvider services)
     {
-        var result = await services.GetRequiredService<IOperationHandler<TOperation, TResult>>().HandleAsync((TOperation)operation, context, ct);
-        return result.IsSuccess ? Result<object?>.Success(result.Value) : result.Error;
+        var handler = services.GetRequiredService<IOperationHandler<TOperation, TResult>>();
+        return async (operation, context, ct) =>
+        {
+            var result = await handler.HandleAsync((TOperation)operation, context, ct);
+            return result.IsSuccess ? Result<object?>.Success(result.Value) : result.Error;
+        };
     }
 }
+
+/// <summary>A resolved handler, run for the operation it was resolved for.</summary>
+internal delegate Task<Result<object?>> HandleOperation(IOperation operation, OperationContext context, CancellationToken ct);
 
 /// <summary>Operations a composition contributes to the catalog: the app's, then a test's own on top.</summary>
 public sealed class OperationCatalogPart(IReadOnlyList<OperationDescriptor> operations, IReadOnlyList<string>? refusals = null)

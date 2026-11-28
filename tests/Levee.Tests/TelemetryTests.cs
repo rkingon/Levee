@@ -203,4 +203,186 @@ public sealed class TelemetryTests
         Assert.Equal("probe.echo", traced.Span("probe.echo").DisplayName);
         Assert.Equal("levee.operation.duration", Assert.Single(traced.Measurements).Instrument);
     }
+
+    private static void Cancelled(Measured measured, string call) =>
+        Assert.Equal((call, "unavailable", LeveeErrors.Cancelled), (measured.Tags["levee.call"], measured.Tags["levee.error.kind"], measured.Tags["levee.error.code"]));
+
+    [Fact]
+    public async Task A_send_its_caller_cancels_is_measured_once_as_cancelled()
+    {
+        using var traced = Traced.Start();
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Build().SendAsync(new Wait(), Ada, cancel.Token));
+
+        Cancelled(Assert.Single(traced.Measurements), "send");
+        Assert.Equal((true, "rolled_back"), (Tag(traced.Span("probe.wait"), "levee.handler.ran"), Tag(traced.Span("probe.wait"), "levee.transaction.outcome")));
+    }
+
+    [Fact]
+    public async Task A_subscription_cancelled_as_it_opens_is_measured_once_as_cancelled()
+    {
+        var gate = new Gate { Held = true };
+        using var traced = Traced.Start();
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Build(s => s.AddSingleton(gate).AddScoped<IAdmission, HeldAtGate>()).SubscribeAsync(new Ticks(1), Ada, cancel.Token));
+
+        Cancelled(Assert.Single(traced.Measurements), "open");
+    }
+
+    [Fact]
+    public async Task A_recheck_its_caller_cancels_is_measured_once_as_cancelled()
+    {
+        var gate = new Gate();
+        var dispatcher = Build(s => s.AddSingleton(gate).AddScoped<IAdmission, HeldAtGate>());
+        var opened = (await dispatcher.OpenFromClientAsync("probe.ticks", JsonSerializer.SerializeToElement(new { count = 1 }), Ada, Ct)).Value;
+        gate.Held = true;
+        using var traced = Traced.Start();
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => dispatcher.RecheckAsync(opened, Ada, cancel.Token));
+
+        Cancelled(Assert.Single(traced.Measurements), "recheck");
+        Assert.Equal(LeveeErrors.Cancelled, Tag(traced.Span("probe.ticks recheck"), "levee.error.code"));
+    }
+
+    [Fact]
+    public async Task A_write_whose_process_attempt_was_superseded_never_ran_and_rolled_back()
+    {
+        var principal = new Member("ada", "acme");
+        Dispatcher.HoldToAttempt(principal, (_, _) => throw new AttemptSuperseded(new InvalidOperationException("taken over")));
+        using var traced = Traced.Start();
+
+        await Assert.ThrowsAsync<AttemptSuperseded>(() => Build().SendAsync(new Remember("acme", "milk", "1234"), principal, Ct));
+
+        var span = traced.Span("probe.remember");
+        Assert.Equal((false, "rolled_back", LeveeErrors.Cancelled), (Tag(span, "levee.handler.ran"), Tag(span, "levee.transaction.outcome"), Tag(span, "levee.error.code")));
+        Cancelled(Assert.Single(traced.Measurements), "send");
+    }
+
+    [Fact]
+    public async Task An_access_policy_that_throws_is_a_bug_before_any_transaction()
+    {
+        using var traced = Traced.Start();
+
+        var failed = await Build(s => s.AddSingleton<IAccessPolicy, ThrowingPolicy>()).SendAsync(new Remember("acme", "milk", "1234"), Ada, Ct);
+
+        var span = traced.Span("probe.remember");
+        Assert.Equal((ActivityStatusCode.Error, false), (span.Status, Tag(span, "levee.handler.ran")));
+        Assert.Null(Tag(span, "levee.refused_by"));
+        Assert.Null(Tag(span, "levee.transaction.outcome"));
+        Assert.Equal(span.TraceId.ToHexString(), failed.Error!.Trace);
+    }
+
+    [Fact]
+    public async Task An_admission_that_throws_is_a_bug_and_the_handler_never_ran()
+    {
+        using var traced = Traced.Start();
+
+        await Build(s => s.AddScoped<IAdmission, ThrowingAdmission>()).SendAsync(new Remember("acme", "milk", "1234"), Ada, Ct);
+
+        var span = traced.Span("probe.remember");
+        Assert.Equal((ActivityStatusCode.Error, false, "rolled_back"), (span.Status, Tag(span, "levee.handler.ran"), Tag(span, "levee.transaction.outcome")));
+    }
+
+    [Fact]
+    public async Task A_handler_that_cant_be_built_never_ran()
+    {
+        using var traced = Traced.Start();
+
+        await Build(s => s.AddScoped<IOperationHandler<Echo, EchoView>>(_ => throw new InvalidOperationException("a dependency that won't resolve")))
+            .SendAsync(new Echo("hi"), Ada, Ct);
+
+        var span = traced.Span("probe.echo");
+        Assert.Equal((ActivityStatusCode.Error, false, "rolled_back"), (span.Status, Tag(span, "levee.handler.ran"), Tag(span, "levee.transaction.outcome")));
+    }
+
+    [Fact]
+    public async Task Input_refused_as_it_is_read_is_a_call_observed()
+    {
+        var dispatcher = Build();
+        using var traced = Traced.Start();
+
+        var sent = await dispatcher.SendJsonAsync("probe.echo", JsonSerializer.SerializeToElement(new { said = "hi" }), Ada, Ct);
+        var subscribed = await dispatcher.SubscribeJsonAsync("probe.ticks", JsonSerializer.SerializeToElement(new { count = "many" }), Ada, Ct);
+
+        Assert.Equal((LeveeErrors.InvalidInput, LeveeErrors.InvalidInput), (sent.Error!.Code, subscribed.Error!.Code));
+        Assert.Equal([("send", LeveeErrors.InvalidInput), ("open", LeveeErrors.InvalidInput)],
+            traced.Spans.Select(s => (Tag(s, "levee.call"), Tag(s, "levee.error.code"))));
+        Assert.Equal(false, Tag(traced.Spans[0], "levee.handler.ran"));
+        Assert.Equal(2, traced.Measurements.Count);
+    }
+
+    [Fact]
+    public async Task A_scope_that_throws_as_a_subscription_opens_names_the_trace_of_its_own_span()
+    {
+        // No span of the test's: the trace the bug quotes is the one its call started.
+        Assert.Null(Activity.Current);
+        var dispatcher = Build();
+        using var traced = Traced.Unrooted();
+
+        var failed = await dispatcher.OpenFromClientAsync("probe.mine_stream", JsonSerializer.SerializeToElement(new { }), new UnreadableScope("ada"), Ct);
+
+        Assert.Equal(ErrorKind.Internal, failed.Error!.Kind);
+        var span = Assert.Single(traced.InTrace(failed.Error.Trace!));
+        Assert.Equal(("probe.mine_stream", "open", ActivityStatusCode.Error), (span.DisplayName, Tag(span, "levee.call"), span.Status));
+    }
+
+    /// <summary>Holds an admission until its caller gives up, while <see cref="Held"/>.</summary>
+    private sealed class Gate
+    {
+        public volatile bool Held;
+    }
+
+    private sealed class HeldAtGate(Gate gate) : IAdmission
+    {
+        public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
+        {
+            if (gate.Held)
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            return null;
+        }
+    }
+
+    private sealed class ThrowingPolicy : IAccessPolicy
+    {
+        public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) => throw new InvalidOperationException("the policy's own bug");
+    }
+
+    private sealed class ThrowingAdmission : IAdmission
+    {
+        public Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) =>
+            throw new InvalidOperationException("the admission's own bug");
+    }
+
+    private sealed record UnreadableScope(string Subject) : Principal(Subject), IScopedPrincipal
+    {
+        string IScopedPrincipal.ScopeKey => throw new InvalidOperationException("a scope that can't be read");
+    }
+}
+
+/// <summary>The meter on its own, as an app that exports metrics and no traces has it: nothing else listens while it runs.</summary>
+[CollectionDefinition(nameof(MetricsAlone), DisableParallelization = true)]
+public sealed class MetricsAlone;
+
+[Collection(nameof(MetricsAlone))]
+public sealed class MetricsAloneTests
+{
+    [Fact]
+    public async Task An_app_collecting_metrics_but_no_traces_gets_every_measurement()
+    {
+        Assert.False(Dispatcher.Source.HasListeners());
+        using var traced = Traced.Metrics();
+
+        await DispatcherTests.Services(new Store(), new Outcomes()).GetRequiredService<Dispatcher>()
+            .SendAsync(new Refuse(), new Member("ada", "acme"), TestContext.Current.CancellationToken);
+
+        var measured = Assert.Single(traced.Measurements);
+        Assert.Equal(("probe.refuse", "send", "probe.refused", "rolled_back"),
+            (measured.Tags["levee.operation"], measured.Tags["levee.call"], measured.Tags["levee.error.code"], measured.Tags["levee.transaction.outcome"]));
+    }
 }

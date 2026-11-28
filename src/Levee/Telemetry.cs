@@ -18,27 +18,19 @@ public static class LeveeTelemetry
     public const string MeterName = "Levee";
 }
 
-/// <summary>How a call reached the dispatcher.</summary>
 internal enum Call
 {
-    /// <summary>An operation sent, by a client, the host or a job: it answers once.</summary>
     Send,
-
-    /// <summary>A subscription opened: scoped, authorized and admitted before it streams.</summary>
     Open,
-
-    /// <summary>A stream checked again while it runs: whether its caller may still read it.</summary>
     Recheck,
 }
 
-/// <summary>Who refused a call before its handler: the app's two hooks, each a decision of its own.</summary>
 internal enum Refuser
 {
     AccessPolicy,
     Admission,
 }
 
-/// <summary>How a call's transaction ended, as far as the store confirmed it.</summary>
 internal enum TransactionOutcome
 {
     Committed,
@@ -48,7 +40,7 @@ internal enum TransactionOutcome
     Unknown,
 }
 
-/// <summary>A refusal before the handler: by which hook, and which of the app's types. What it answered is the observation's error.</summary>
+/// <summary>What it answered is the observation's <see cref="Observation.Error"/>, so it isn't kept twice.</summary>
 internal sealed record Refusal(Refuser By, Type Refuser);
 
 /// <summary>

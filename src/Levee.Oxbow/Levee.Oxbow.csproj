@@ -4,6 +4,10 @@
     <Description>Oxbow enlisted in Levee's unit of work: every job inserted in the operation's transaction, and operations themselves as jobs.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The job envelope is a stored format: its tests hold it to what jobs already queued were written as. -->
+    <InternalsVisibleTo Include="Levee.IntegrationTests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Levee/Levee.csproj" />
     <PackageReference Include="Oxbow" />
   </ItemGroup>

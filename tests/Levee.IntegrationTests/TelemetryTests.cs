@@ -167,6 +167,28 @@ public sealed class TelemetryTests(PostgresFixture postgres) : IClassFixture<Pos
     }
 
     [Fact]
+    public async Task Every_attempt_of_a_retried_job_links_to_the_one_operation_that_enqueued_it()
+    {
+        using var host = Build(work: true);
+        await host.StartAsync(Ct);
+        var (acme, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        using var root = Traced.Root();
+
+        Assert.True((await host.Services.GetRequiredService<Dispatcher>().SendAsync(new EnqueueFlaky(id, acme), ada, Ct)).IsSuccess);
+
+        var enqueuer = Assert.Single(_traced.InTrace(root.TraceId), s => s.DisplayName == "probe.enqueue_flaky");
+        var attempts = await Eventually(() => _traced.LinkedTo(root.TraceId).Where(s => s.DisplayName == "probe.flaky_once").OrderBy(s => s.StartTimeUtc).ToList()
+            is { Count: 2 } both ? both : null);
+        Assert.All(attempts, a => Assert.Equal((enqueuer.TraceId, enqueuer.SpanId), (Assert.Single(a.Links).Context.TraceId, a.Links.Single().Context.SpanId)));
+        Assert.NotEqual(attempts[0].TraceId, attempts[1].TraceId);
+        // The first attempt's failure is transient, an outcome the job retries on: not an error.
+        Assert.Equal(("probe.flaky", ActivityStatusCode.Unset), (Tag(attempts[0], "levee.error.code"), attempts[0].Status));
+        Assert.Null(Tag(attempts[1], "levee.error.code"));
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
     public async Task The_same_work_enqueued_from_two_traces_is_still_one_unique_job()
     {
         using var host = Build();
@@ -261,6 +283,38 @@ public sealed class TelemetryTests(PostgresFixture postgres) : IClassFixture<Pos
             await Task.Delay(50, Ct);
         }
         return value;
+    }
+}
+
+/// <summary>Fails once, transiently, with a short wait, then succeeds: a job its worker retries.</summary>
+[Operation("probe.flaky_once", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["probe.flaky"])]
+public sealed record FlakyOnce(Guid Id, string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class FlakyOnceHandler : IOperationHandler<FlakyOnce, Unit>
+{
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, int> Attempts = new();
+
+    public Task<Result<Unit>> HandleAsync(FlakyOnce operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<Unit>>(Attempts.AddOrUpdate(operation.Id, 1, (_, n) => n + 1) == 1
+            ? Error.Unavailable("probe.flaky", "Not yet.", TimeSpan.FromMilliseconds(100))
+            : Unit.Value);
+}
+
+[Operation("probe.enqueue_flaky", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record EnqueueFlaky(Guid Id, string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class EnqueueFlakyHandler(IJobs jobs) : IOperationHandler<EnqueueFlaky, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(EnqueueFlaky operation, OperationContext context, CancellationToken ct)
+    {
+        var queued = await jobs.EnqueueAsync(new FlakyOnce(operation.Id, operation.Tenant), null, ct);
+        return queued.IsSuccess ? Unit.Value : queued.Error;
     }
 }
 
