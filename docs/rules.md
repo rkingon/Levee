@@ -564,10 +564,13 @@ failure a client can read. A raw `HttpClient` has none of what holds those. A ty
 [providers.md](providers.md)) has all of it: its total timeout and retries, retries only for an action declared safe to
 repeat, its failures as Levee's kinds, its logs redacted by `[Secret]` and `[Personal]`, an event per attempt.
 
-In an Adapter or Infrastructure project, then, nothing makes, asks the factory for, or is handed an `HttpClient` of its
-own: `new HttpClient(...)` (or an `HttpMessageInvoker`), `IHttpClientFactory.CreateClient` (and the handler factory's
-`CreateHandler`), `WebClient` and `WebRequest`, and a constructor parameter, field or property holding a client or one of
-those factories (a typed client of `AddHttpClient<T>()`'s is handed one) are each refused.
+In an Adapter or Infrastructure project, then, nothing makes, asks the factory for, is handed or uses an `HttpClient` of
+its own: `new HttpClient(...)` (or an `HttpMessageInvoker`), `IHttpClientFactory.CreateClient` (and the handler factory's
+`CreateHandler`), `WebClient` and `WebRequest`; a constructor's or a method's parameter, a field or a property holding a
+client or one of those factories (a typed client of `AddHttpClient<T>()`'s is handed one), or a delegate that hands one
+back (`Func<HttpClient>`); and a client's own sends (`GetAsync`, `SendAsync`) and the extensions that send through one
+(`GetFromJsonAsync`), however the client was come by. A delegate that takes a client is given one and keeps none: the
+`http => http.BaseAddress = ...` a provider's registration configures is fine.
 
 ```csharp
 // Wrong: a client of its own; a 504 on a charge is an exception, retried by the job as a bug
@@ -599,8 +602,9 @@ services.AddLeveeProvider<StripeApi>(http => http.BaseAddress = new("https://api
 
 A typed client sends only from its own actions: a method of the class `ProviderClient<T>` names, marked
 `[ProviderAction]`, calling `SendAsync` itself, so the compiler names the action it sends as. A send from anywhere else
-(an adapter holding `ProviderClient<T>`, a method of the client's that isn't an action), one that passes its action by
-hand, and `SendAsync` taken as a method group are refused in every role: each sends as an action whose declaration it
+(an adapter holding `ProviderClient<T>`, a method of the client's that isn't an action, a helper over a
+`ProviderClient<T>` of a type parameter, which names no client's actions), one that passes its action by hand, and
+`SendAsync` taken as a method group are refused in every role: each sends as an action whose declaration it
 isn't, so whether it's safe to repeat would be a guess. Two actions sharing a method's name (overloads) or an action's
 name are refused too: a send finds its action by its method's name, and its calls are logged by the action's. An overload
 that's the same action calls the one marked.

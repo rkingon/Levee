@@ -69,6 +69,11 @@ public sealed class ProviderTests
     [InlineData("public sealed class Kept { private readonly Lazy<HttpClient> _http = new(() => null!); public object Http => _http; }", "Kept._http, a HttpClient,")]
     [InlineData("public sealed class Handed { public HttpClient? Http { get; init; } }", "Handed.Http, a HttpClient,")]
     [InlineData("public sealed class Maker(IHttpClientFactory clients) { public object Clients => clients; }", "Maker.clients, a IHttpClientFactory,")]
+    [InlineData("public static class Calls { public static object Go(HttpClient http) => http; }", "Calls.http, a HttpClient,")]
+    [InlineData("public static class Calls { public static object Go(Func<HttpClient> make) => make; }", "Calls.make, a HttpClient,")]
+    [InlineData("public static class Calls { public static object Go(object held) => ((HttpClient)held).GetAsync(\"x\"); }", "HttpClient.GetAsync")]
+    [InlineData("public static class Calls { public static object Go(object held) => ((HttpMessageInvoker)held).SendAsync(new HttpRequestMessage(), default); }", "HttpMessageInvoker.SendAsync")]
+    [InlineData("public static class Calls { public static object Go(object held) => System.Net.Http.Json.HttpClientJsonExtensions.GetFromJsonAsync<Quote>((HttpClient)held, \"x\"); }", "HttpClientJsonExtensions.GetFromJsonAsync")]
     public async Task An_adapter_sends_no_http_around_a_typed_provider_client(string source, string named)
     {
         foreach (var role in new[] { "Adapter", "Infrastructure" })
@@ -86,6 +91,25 @@ public sealed class ProviderTests
     public async Task What_composes_may_hold_a_client_of_its_own(string role)
     {
         var output = await Compile(role, "public sealed class Typed(HttpClient http) { public object Go() => new HttpClient(); public Uri? At => http.BaseAddress; }");
+
+        Assert.Empty(Raw(output));
+    }
+
+    [Fact]
+    public async Task A_provider_registered_with_a_delegate_that_sets_its_address_holds_no_client()
+    {
+        var output = await Compile("Adapter", """
+            public static class Registration
+            {
+                public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddVendor(Microsoft.Extensions.DependencyInjection.IServiceCollection services)
+                {
+                    LeveeProviderServiceCollectionExtensions.AddLeveeProvider<Vendor>(services, http => http.BaseAddress = new Uri("https://vendor.test/"));
+                    return services;
+                }
+
+                public static void Configure(Action<HttpClient> configure) => configure(null!);
+            }
+            """);
 
         Assert.Empty(Raw(output));
     }
@@ -165,6 +189,27 @@ public sealed class ProviderTests
             public Func<ProviderRequest, CancellationToken, string, Task<Result<Quote>>> Send => vendor.SendAsync<Quote>;
         }
         """, "Around.get_Send, naming its action by hand,")]
+    [InlineData("""
+        public static class Helper
+        {
+            public static Task<Result<Quote>> ChargeAsync<T>(ProviderClient<T> client, CancellationToken ct) where T : class =>
+                client.SendAsync<Quote>(ProviderRequest.Post("charges", new Quote("p")), ct, action: "LookupAsync");
+        }
+        """, "Helper.ChargeAsync, naming its action by hand, sends through ProviderClient<T>")]
+    [InlineData("""
+        public static class Helper
+        {
+            public static Task<Result<Quote>> ChargeAsync<T>(ProviderClient<T> client, CancellationToken ct) where T : class =>
+                client.SendAsync<Quote>(ProviderRequest.Post("charges", new Quote("p")), ct);
+        }
+        """, "Helper.ChargeAsync sends through ProviderClient<T>")]
+    [InlineData("""
+        public abstract class Shared<TSelf>(ProviderClient<TSelf> client) where TSelf : class
+        {
+            [ProviderAction("lookup", SafeToRepeat = true)]
+            public Task<Result<Quote>> LookupAsync(CancellationToken ct) => client.SendAsync<Quote>(ProviderRequest.Get("q"), ct);
+        }
+        """, "Shared.LookupAsync sends through ProviderClient<TSelf>")]
     public async Task A_send_outside_one_of_its_clients_actions_is_refused_wherever_it_is(string source, string named)
     {
         foreach (var role in new[] { "Adapter", "Infrastructure", "Composition" })
