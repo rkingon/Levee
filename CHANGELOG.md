@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.0.1-alpha.4 (unreleased)
+
+### Levee.Http
+- A new package: outbound provider calls, for Adapter and Infrastructure projects ([docs/providers.md](docs/providers.md)).
+  A typed provider client is the vendor's API as the vendor writes it: a class marked `[Provider("name")]` that takes
+  `ProviderClient<itself>`, each action a method marked `[ProviderAction("name", SafeToRepeat = ...)]` that sends a
+  `ProviderRequest` through it. The method that sends is the action it sends as (the compiler names it), so whether it's
+  safe to repeat is declared once, on the action, and no call restates it. `AddLeveeProvider<TClient>(http => ..., options)`
+  registers it over `IHttpClientFactory`: the base address there, authentication a `DelegatingHandler` added to what it
+  returns, run for every attempt; a client without `[Provider]`, registered twice, with two actions of one method's or one
+  action's name, or with timeouts out of bounds, fails as it's registered.
+- Timeouts and retries from `Microsoft.Extensions.Http.Resilience`: a total timeout (30 seconds), retries (3, from 2 seconds,
+  doubling, with jitter) and each attempt's timeout (10 seconds), set by `ProviderOptions`, each attempt's answer read
+  whole within it. Only an action declared safe to repeat is retried, after a 5xx or 408 that names no wait, a transport's
+  failure, or an attempt's timeout; a rate limit, or any answer naming its wait, is answered with the wait. The provider's
+  resilience handler is Levee's alone: any other (added to the builder, or to every client by `ConfigureHttpClientDefaults`)
+  is taken out of its pipeline.
+- An answer is read strictly into one of the vendor's records (`SendAsync<T>` for a 2xx's body, or a read of the action's own
+  over `ProviderReply`: `Read<T>`, `Header`, `Unexpected`), with required members, nullability, members sent once and numbers
+  as numbers enforced; a member the record doesn't name is skipped. Its failures are Levee's: a 429 is
+  `provider.rate_limited`, a 503, a 408 or a vendor never reached `provider.unavailable`, each with the vendor's wait when it
+  says; a 5xx, a timeout or an answer cut off is `provider.unavailable` for an action safe to repeat and
+  `provider.outcome_unknown`, not transient, for one that isn't, so a job never repeats it; an answer the action doesn't read
+  is `provider.unexpected_response`. The caller's cancellation is thrown.
+- Logged under `Levee.Http` with no address (the factory's own request logs are off for a provider): each attempt at
+  Information, a failed call at Warning, and what a call sent and read at Debug, redacted by `[Secret]` and `[Personal]`.
+  Each call is a span of the `Levee` source, linked to the operation whose handler made it, and each attempt an event on it.
+
+### Levee
+- `LeveeErrors.ProviderUnavailable`, `ProviderRateLimited`, `ProviderUnexpectedResponse` and `ProviderOutcomeUnknown`:
+  Levee's own codes, so an operation whose port a vendor serves declares none of them.
+- The dispatcher makes an operation current around its handler, for Levee's own packages alone (the provider client links
+  a call to it); nothing public reads it.
+
+### Generator and analyzers
+- LEVEE023: a vendor is called only through its typed provider client. An Adapter or Infrastructure project makes, asks
+  the factory for, or is handed no `HttpClient` of its own (nor an `HttpMessageInvoker`, `WebClient`, `WebRequest`, or the
+  handler factory); a `ProviderClient<T>` sends only from one of `T`'s `[ProviderAction]` methods, never naming its action by
+  hand or as a method group; no two actions share a method's or an action's name.
+- LEVEE002 holds `Levee.Http` to Adapter and Infrastructure projects and what composes them: a Kernel, Contracts, Domain,
+  Application, Client or Projection project referencing it fails the build.
+
+### Documentation
+- `docs/providers.md`. The sample's `notes.translate` reaches a vendor through a translations port, its Lingo adapter a
+  typed provider client, and `Sample.Tests` composes the sample as an app does, faking only Lingo's wire.
+
 ## 0.0.1-alpha.3.1 (unreleased)
 
 Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md).

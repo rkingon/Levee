@@ -7,4 +7,5 @@
 - [jobs.md](jobs.md): operations as jobs, on Oxbow.
 - [subscriptions.md](subscriptions.md): streams, and their recheck.
 - [mcp.md](mcp.md): the catalog as MCP tools.
+- [providers.md](providers.md): calling a vendor from an adapter, through its typed provider client.
 - [benchmarks.md](benchmarks.md): what the pipeline costs.
