@@ -153,16 +153,25 @@ internal static partial class CatalogCommand
             ? folder
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
 
-    /// <summary>Every shared framework beside the tool's runtime, the latest of each: an app's ASP.NET Core isn't in its output.</summary>
+    /// <summary>
+    /// One version of every shared framework beside the tool's runtime, an app's ASP.NET Core not being in its output: the
+    /// runtime's own version where there is one, else the latest. Two versions of one framework load its core twice.
+    /// </summary>
     private static IEnumerable<string> Frameworks()
     {
         var runtime = RuntimeEnvironment.GetRuntimeDirectory().TrimEnd(Path.DirectorySeparatorChar);
         var shared = Path.GetDirectoryName(Path.GetDirectoryName(runtime));
-        var latest = shared is null || !Directory.Exists(shared) ? [] : Directory.GetDirectories(shared)
-            .Select(framework => Directory.GetDirectories(framework)
-                .MaxBy(v => Version.TryParse(Path.GetFileName(v).Split('-')[0], out var version) ? version : new Version()))
-            .OfType<string>();
-        return latest.Prepend(runtime).Distinct().SelectMany(d => Directory.GetFiles(d, "*.dll"));
+        if (shared is null || !Directory.Exists(shared))
+        {
+            return Directory.GetFiles(runtime, "*.dll");
+        }
+        var running = Path.GetFileName(runtime);
+        return Directory.GetDirectories(shared)
+            .Select(framework => Directory.Exists(Path.Combine(framework, running))
+                ? Path.Combine(framework, running)
+                : Directory.GetDirectories(framework).MaxBy(v => Version.TryParse(Path.GetFileName(v).Split('-')[0], out var version) ? version : new Version()))
+            .OfType<string>()
+            .SelectMany(d => Directory.GetFiles(d, "*.dll"));
     }
 
     private static Assembly? Load(MetadataLoadContext context, string path)
