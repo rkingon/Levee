@@ -87,20 +87,6 @@ public sealed class Adapters<TPort>(IServiceProvider services, IReadOnlyCollecti
 [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public static class PortSelection
 {
-    /// <returns>The configured adapter's name, one of <paramref name="adapters"/>; <paramref name="fallback"/> when the setting isn't set.</returns>
-    internal static string Select(IConfiguration? configuration, string setting, string port, IReadOnlyCollection<string> adapters, string? fallback = null)
-    {
-        if (configuration is null && fallback is null)
-        {
-            throw new InvalidOperationException($"{port} is chosen by the setting {setting}: pass the configuration to AddLeveeOperations.");
-        }
-        var value = configuration?[setting]?.Trim() is { Length: > 0 } set ? set : fallback;
-        return value is not null && adapters.Contains(value)
-            ? value
-            : throw new InvalidOperationException(
-                $"{setting} chooses the adapter for {port}: one of {string.Join(", ", adapters)}, not {(string.IsNullOrEmpty(value) ? "nothing" : $"'{value}'")}.");
-    }
-
     /// <summary>
     /// Whether <paramref name="adapter"/> is the one <paramref name="setting"/> chooses, or may be: with no configuration or no
     /// setting, every adapter is registered, and the port's first resolution (or the Host's start) reports the missing setting.
@@ -125,9 +111,8 @@ public static class PortSelection
         ArgumentNullException.ThrowIfNull(adapters);
         var choice = new PortChoice(configuration, setting, port, [.. adapters.Keys], fallback);
         var selected = new Lazy<string>(choice.Select);
-        var value = configuration?[setting]?.Trim() is { Length: > 0 } set ? set : fallback;
         // A setting that names no adapter fails as the port resolves, whatever lifetime it's registered with.
-        var lifetime = value is not null && adapters.TryGetValue(value, out var chosen) ? chosen : AdapterLifetime.Scoped;
+        var lifetime = choice.Chosen is { } named && adapters.TryGetValue(named, out var chosen) ? chosen : AdapterLifetime.Scoped;
         services.AddSingleton(choice);
         services.Add(new ServiceDescriptor(typeof(TPort), provider => provider.GetRequiredKeyedService<TPort>(selected.Value), lifetime switch
         {
@@ -141,7 +126,21 @@ public static class PortSelection
 /// <summary>A port's setting, as <see cref="PortSelection.Bind"/> recorded it: what a Host's start checks.</summary>
 internal sealed record PortChoice(IConfiguration? Configuration, string Setting, string Port, IReadOnlyCollection<string> Adapters, string? Fallback)
 {
-    public string Select() => PortSelection.Select(Configuration, Setting, Port, Adapters, Fallback);
+    /// <summary>The adapter the setting names, or the fallback when it isn't set; not yet checked against the adapters.</summary>
+    public string? Chosen => Configuration?[Setting]?.Trim() is { Length: > 0 } set ? set : Fallback;
+
+    /// <returns>The configured adapter's name, one of <see cref="Adapters"/>.</returns>
+    public string Select()
+    {
+        if (Configuration is null && Fallback is null)
+        {
+            throw new InvalidOperationException($"{Port} is chosen by the setting {Setting}: pass the configuration to AddLeveeOperations.");
+        }
+        return Chosen is { } value && Adapters.Contains(value)
+            ? value
+            : throw new InvalidOperationException(
+                $"{Setting} chooses the adapter for {Port}: one of {string.Join(", ", Adapters)}, not {(string.IsNullOrEmpty(Chosen) ? "nothing" : $"'{Chosen}'")}.");
+    }
 
     /// <summary>
     /// What every port's setting gets wrong, checked as a Host starts. A Tool's start checks none: it binds only what it uses,
