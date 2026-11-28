@@ -487,13 +487,22 @@ public sealed class CliTests : IDisposable
             .Select(e => (e.GetProperty("rule").GetString()!, e.GetProperty("project").GetString()!, e.GetProperty("breaking").GetBoolean())));
         Assert.All(entries.RootElement.EnumerateArray(), e => Assert.EndsWith("catalog.json", e.GetProperty("file").GetString(), StringComparison.Ordinal));
 
-        // One that can't be read is named, and isn't green, without ending the check.
-        File.WriteAllText(Path.Combine(_dir, "Host", "catalog.json"), "[{\"name\": \"notes.create\"}]");
-        var (unread, unreadOutput, _) = await Run(_dir, "check", _dir);
-        Assert.Equal(1, unread);
-        Assert.Contains("Host/catalog.json: not compared. ", unreadOutput, StringComparison.Ordinal);
-        Assert.Contains("isn't a catalog dotnet levee catalog writes", unreadOutput, StringComparison.Ordinal);
-        Assert.Equal("Not green: Host/catalog.json wasn't compared with the build.", unreadOutput.TrimEnd().Split('\n')[^1].TrimEnd());
+        // One that can't be read is named, and isn't green, without ending the check: another project's changes are still reported.
+        var second = StandIn("Worker");
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"), """<Solution><Project Path="Host/Host.csproj" /><Project Path="Worker/Worker.csproj" /></Solution>""");
+        await Run(_dir, "catalog", second, "--no-build", "--write");
+        Behind(Path.Combine(_dir, "Worker", "catalog.json"));
+        foreach (var unreadable in new[] { "[{\"name\": \"notes.create\"}]", "[null]" })
+        {
+            File.WriteAllText(Path.Combine(_dir, "Host", "catalog.json"), unreadable);
+            var (unread, unreadOutput, _) = await Run(_dir, "check", _dir);
+            Assert.Equal(1, unread);
+            Assert.Contains("Host/catalog.json: not compared. ", unreadOutput, StringComparison.Ordinal);
+            Assert.Contains("isn't a catalog dotnet levee catalog writes", unreadOutput, StringComparison.Ordinal);
+            Assert.Contains("  notes.create: input.priority is gone", unreadOutput, StringComparison.Ordinal);
+            Assert.Equal("Not green: Worker/catalog.json doesn't record 2 changes the build makes (1 breaking); Host/catalog.json wasn't compared with the build.",
+                unreadOutput.TrimEnd().Split('\n')[^1].TrimEnd());
+        }
     }
 
     [Fact]

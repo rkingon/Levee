@@ -87,6 +87,35 @@ public sealed class ContractShapeTests
     }
 
     [Fact]
+    public async Task A_byte_array_is_named_as_the_base64_string_the_wire_writes_and_any_other_array_as_a_list()
+    {
+        var output = await Probe.CompileAsync("Contracts", """
+            using System.Collections.Generic;
+            using Levee;
+            namespace App;
+            [Operation("files.put", "member", Platform = true)] public sealed record Put(byte[] Body, byte[]? Thumb, List<byte> Raw, int[] Sizes) : IOperation<int>;
+            """, "App", GeneratorTests.Levee);
+
+        Assert.Empty(output.Errors);
+        Assert.Contains("""[{"name":"body","type":"bytes","required":true},{"name":"thumb","type":"bytes?","required":true},{"name":"raw","type":"list<byte>","required":true},{"name":"sizes","type":"list<int>","required":true}]""",
+            Contract(output, "App.Put"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("System.Memory<byte>")]
+    [InlineData("System.ReadOnlyMemory<byte>")]
+    public async Task Bytes_the_wire_writes_as_a_string_but_no_list_reads_back_are_outside_the_language(string member)
+    {
+        var output = await Probe.CompileAsync("Contracts", $$"""
+            using Levee;
+            namespace App;
+            [Operation("files.put", "member", Platform = true)] public sealed record Put({{member}} Body) : IOperation<int>;
+            """, "App", GeneratorTests.Levee);
+
+        Assert.Contains("LEVEE104", output.Ids);
+    }
+
+    [Fact]
     public async Task A_type_in_the_global_namespace_is_named_so_it_never_reads_as_a_scalar()
     {
         var output = await Probe.CompileAsync("Contracts", """

@@ -42,6 +42,10 @@ internal sealed class ContractShape
 
     private string Core(ITypeSymbol type, bool register)
     {
+        if (type is IArrayTypeSymbol { Rank: 1, ElementType.SpecialType: SpecialType.System_Byte })
+        {
+            return ContractLanguage.BinaryName;
+        }
         if (type is IArrayTypeSymbol array)
         {
             return $"list<{Ref(array.ElementType, held: false, register)}>";
@@ -69,21 +73,14 @@ internal sealed class ContractShape
     }
 
     /// <summary>
-    /// A named type's full name, with no arity, and its arguments as the catalog names them. One in the global namespace is
-    /// <c>global::</c> so it can't read as a scalar.
+    /// A named type's full name, with no arity, and its arguments as the catalog names them; a nested type's under the type
+    /// that holds it, as constructed, so <c>Outer&lt;int&gt;.Row</c> and <c>Outer&lt;string&gt;.Row</c> are two. One in the
+    /// global namespace is <c>global::</c> so it can't read as a scalar.
     /// </summary>
     private string Label(INamedTypeSymbol type)
     {
-        var name = new StringBuilder(type.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() + "." : "global::");
-        var containing = new Stack<string>();
-        for (var outer = type.ContainingType; outer is not null; outer = outer.ContainingType)
-        {
-            containing.Push(outer.Name);
-        }
-        foreach (var outer in containing)
-        {
-            name.Append(outer).Append('.');
-        }
+        var name = new StringBuilder(type.ContainingType is { } outer ? Label(outer) + "."
+            : type.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() + "." : "global::");
         name.Append(type.Name);
         if (type.TypeArguments.Length > 0)
         {

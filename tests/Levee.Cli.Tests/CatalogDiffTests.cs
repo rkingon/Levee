@@ -31,7 +31,7 @@ public sealed class CatalogDiffTests
     };
 
     private static View Op(string name = "orders.place", string type = "App.Place") =>
-        new(name, "member", "write", "conflicts", Platform: false, "input", Internal: false, Streams: false, Handled: true, "Places an order.", type, T("App.Placed"),
+        new(name, "member", Effects.Write, Idempotency.Conflicts, Platform: false, OperationScope.Input, Internal: false, Streams: false, Handled: true, "Places an order.", type, T("App.Placed"),
             ["orders.closed"], ["access.denied"], Shapes);
 
     private static Dictionary<string, TypeShape> With(string type, TypeShape shape) => new(Shapes, StringComparer.Ordinal) { [type] = shape };
@@ -75,12 +75,12 @@ public sealed class CatalogDiffTests
         ["a result choice, without a case"] = o => o with { Types = With("App.Paid", new ChoiceShape([])) },
         ["an input choice, with a case"] = o => o with { Types = With("App.Pay", new ChoiceShape([new(new("card", null), T("App.Card")), new(new("cash", null), T("App.Line"))])) },
         ["its access"] = o => o with { Access = "admin" },
-        ["its scope"] = o => o with { Scope = "caller" },
+        ["its scope"] = o => o with { Scope = OperationScope.Caller },
         ["its streaming"] = o => o with { Streams = true },
         ["internal"] = o => o with { Internal = true },
-        ["now writing the world outside"] = o => o with { Effects = "write|external" },
-        ["no longer safe to repeat"] = o => o with { Idempotency = "none" },
-        ["safer to repeat"] = o => o with { Idempotency = "idempotent" },
+        ["now writing the world outside"] = o => o with { Effects = Effects.Write | Effects.External },
+        ["no longer safe to repeat"] = o => o with { Idempotency = Idempotency.None },
+        ["safer to repeat"] = o => o with { Idempotency = Idempotency.Idempotent },
         ["its summary"] = o => o with { Summary = "Places one order." },
         ["an error, no longer declared"] = o => o with { Errors = [] },
         ["an error, newly declared"] = o => o with { Errors = ["orders.closed", "orders.empty"] },
@@ -197,7 +197,7 @@ public sealed class CatalogDiffTests
     [Fact]
     public void A_read_that_now_writes_is_one_a_client_retries_without_a_key()
     {
-        var change = Assert.Single(CatalogDiff.Between([Op() with { Effects = "read", Idempotency = "safe" }], [Op() with { Effects = "write", Idempotency = "safe" }]));
+        var change = Assert.Single(CatalogDiff.Between([Op() with { Effects = Effects.Read, Idempotency = Idempotency.Safe }], [Op() with { Effects = Effects.Write, Idempotency = Idempotency.Safe }]));
 
         Assert.True(change.Breaking);
     }

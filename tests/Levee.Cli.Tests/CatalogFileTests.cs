@@ -14,6 +14,9 @@ public sealed class CatalogFileTests
     [InlineData("App.Page<App.Line?>?")]
     [InlineData("App.Pair<map<Guid, string?>, int>")]
     [InlineData("global::Guid")]
+    [InlineData("bytes?")]
+    [InlineData("App.Outer<int>.Row")]
+    [InlineData("App.Outer<map<string, int?>>.Row<App.Line?>?")]
     public void A_type_reads_back_as_it_was_written(string type) => Assert.Equal(type, TypeRef.Parse(type).ToString());
 
     [Fact]
@@ -35,7 +38,7 @@ public sealed class CatalogFileTests
     [InlineData("map<string,int>")]
     public void What_isnt_a_type_is_refused(string type) => Assert.Throws<FormatException>(() => TypeRef.Parse(type));
 
-    private static View Ping(string result = "App.Pong") => new("health.ping", "anyone", "read", "safe", Platform: false, "unscoped", Internal: false, Streams: false,
+    private static View Ping(string result = "App.Pong") => new("health.ping", "anyone", Effects.Read, Idempotency.Safe, Platform: false, OperationScope.Unscoped, Internal: false, Streams: false,
         Handled: true, "Answers.", "App.Ping", TypeRef.Parse(result), [], ["access.unconfigured"],
         new Dictionary<string, TypeShape>(StringComparer.Ordinal) { ["App.Ping"] = new RecordShape([]), ["App.Pong"] = new RecordShape([new("at", TypeRef.Parse("DateTimeOffset"), true)]) });
 
@@ -55,6 +58,13 @@ public sealed class CatalogFileTests
     [InlineData("\"summary\": \"Answers.\",", "\"summary\": \"Answers.\", \"owner\": \"me\",", "owner")]
     [InlineData("\"result\": \"App.Pong\"", "\"result\": \"App.Gone\"", "health.ping names App.Gone, which its types don't describe")]
     [InlineData("\"result\": \"App.Pong\"", "\"result\": \"Pong\"", "Pong is neither a scalar")]
+    [InlineData("\"idempotency\": \"safe\"", "\"idempotency\": \"maybe\"", "$[0].idempotency")]
+    [InlineData("\"effects\": \"read\"", "\"effects\": \"read|teleport\"", "'teleport' isn't an effect")]
+    [InlineData("\"effects\": \"read\"", "\"effects\": \"write|read\"", "isn't how the catalog writes read|write")]
+    [InlineData("\"scope\": \"unscoped\"", "\"scope\": \"tenant\"", "$[0].scope")]
+    [InlineData("\"refusals\": [\n      \"access.unconfigured\"\n    ]", "\"refusals\": [null]", "health.ping: its refusals hold null")]
+    [InlineData("\"errors\": []", "\"errors\": [null]", "health.ping: its errors hold null")]
+    [InlineData("\"members\": []", "\"members\": [null]", "health.ping: its type App.Ping holds null")]
     public void One_edited_by_hand_into_something_else_is_refused(string from, string to, string why)
     {
         var text = CatalogFile.Serialize([Ping()]).Replace(from, to, StringComparison.Ordinal);
@@ -64,6 +74,16 @@ public sealed class CatalogFileTests
         Assert.StartsWith("catalog.json isn't a catalog dotnet levee catalog writes", refused.Message, StringComparison.Ordinal);
         Assert.Contains(why, refused.Message, StringComparison.Ordinal);
         Assert.EndsWith("Fix: write it again, dotnet levee catalog --write, and review the change.", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("[null]", "an operation is null")]
+    [InlineData("null", "it's null")]
+    public void One_that_holds_null_where_its_writer_never_does_is_refused_never_thrown_on(string text, string why)
+    {
+        var refused = Assert.Throws<CliException>(() => CatalogFile.Parse(text, "catalog.json"));
+
+        Assert.Contains(why, refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

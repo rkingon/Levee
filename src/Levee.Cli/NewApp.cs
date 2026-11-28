@@ -352,7 +352,7 @@ internal static partial class NewApp
         var pong = $"{name}.Contracts.Health.Pong";
         return
         [
-            new("health.ping", "anyone", "read", "safe", Platform: false, "unscoped", Internal: false, Streams: false, Handled: true,
+            new("health.ping", "anyone", Effects.Read, Idempotency.Safe, Platform: false, OperationScope.Unscoped, Internal: false, Streams: false, Handled: true,
                 "Answers with the platform's time.", ping, new NamedRef(pong, Nullable: false), Errors: [], Refusals: ["access.unconfigured"],
                 new Dictionary<string, TypeShape>(StringComparer.Ordinal)
                 {

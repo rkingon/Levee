@@ -5,8 +5,9 @@ using System.Text.Json.Serialization;
 namespace Levee.Cli;
 
 /// <summary>
-/// A type as the published catalog names it: a scalar (<c>string</c>, <c>Guid</c>), a named type of the app's (its full name,
-/// <c>global::</c> in the global namespace), a <c>list&lt;T&gt;</c> or a <c>map&lt;K, V&gt;</c>; <c>?</c> where the wire takes null.
+/// A type as the published catalog names it: a scalar (<c>string</c>, <c>Guid</c>, <c>bytes</c>), a named type of the app's
+/// (its full name, a nested one's under its holder's, <c>global::</c> in the global namespace), a <c>list&lt;T&gt;</c> or a
+/// <c>map&lt;K, V&gt;</c>; <c>?</c> where the wire takes null.
 /// </summary>
 [JsonConverter(typeof(TypeRefJson))]
 internal abstract record TypeRef(bool Nullable)
@@ -35,47 +36,67 @@ internal abstract record TypeRef(bool Nullable)
 
     private static TypeRef Read(string text, ref int at)
     {
-        var start = at;
-        while (at < text.Length && text[at] is not ('<' or '>' or ',' or '?' or ' '))
+        var name = Name(text, ref at);
+        var arguments = Arguments(text, ref at);
+        var written = Written(name, arguments);
+        // A type nested in a generic one goes on after its holder's arguments (Outer<int>.Row): it's the app's, whatever its first name.
+        var nested = false;
+        for (var held = arguments; held.Count > 0 && at < text.Length && text[at] == '.';)
         {
             at++;
-        }
-        var name = text[start..at];
-        if (name.Length == 0)
-        {
-            throw new FormatException($"'{text}' isn't a type the catalog names: a name is missing at {start}.");
-        }
-        List<TypeRef> arguments = [];
-        if (at < text.Length && text[at] == '<')
-        {
-            do
-            {
-                at++;
-                if (arguments.Count > 0)
-                {
-                    Expect(text, ref at, ' ');
-                }
-                arguments.Add(Read(text, ref at));
-            }
-            while (at < text.Length && text[at] == ',');
-            Expect(text, ref at, '>');
+            var inner = Name(text, ref at);
+            held = Arguments(text, ref at);
+            written += "." + Written(inner, held);
+            nested = true;
         }
         var nullable = at < text.Length && text[at] == '?';
         if (nullable)
         {
             at++;
         }
-        return (name, arguments) switch
+        return (name, arguments, nested) switch
         {
-            ("list", [var item]) => new ListRef(item, nullable),
-            ("map", [var key, var value]) => new MapRef(key, value, nullable),
-            (_, []) when ScalarNames.Contains(name) => new ScalarRef(name, nullable),
+            ("list", [var item], false) => new ListRef(item, nullable),
+            ("map", [var key, var value], false) => new MapRef(key, value, nullable),
+            (_, [], false) when ScalarNames.Contains(name) => new ScalarRef(name, nullable),
             // An app's type always has a namespace (or global::), so it never reads as a scalar or a collection.
-            _ when name.Contains('.', StringComparison.Ordinal) || name.StartsWith("global::", StringComparison.Ordinal) =>
-                new NamedRef(arguments.Count == 0 ? name : $"{name}<{string.Join(", ", arguments)}>", nullable),
+            _ when name.Contains('.', StringComparison.Ordinal) || name.StartsWith("global::", StringComparison.Ordinal) => new NamedRef(written, nullable),
             _ => throw new FormatException($"'{text}' isn't a type the catalog names: {name} is neither a scalar, list, map, nor a type with its namespace."),
         };
     }
+
+    private static string Name(string text, ref int at)
+    {
+        var start = at;
+        while (at < text.Length && text[at] is not ('<' or '>' or ',' or '?' or ' '))
+        {
+            at++;
+        }
+        return at > start ? text[start..at] : throw new FormatException($"'{text}' isn't a type the catalog names: a name is missing at {start}.");
+    }
+
+    private static List<TypeRef> Arguments(string text, ref int at)
+    {
+        List<TypeRef> arguments = [];
+        if (at >= text.Length || text[at] != '<')
+        {
+            return arguments;
+        }
+        do
+        {
+            at++;
+            if (arguments.Count > 0)
+            {
+                Expect(text, ref at, ' ');
+            }
+            arguments.Add(Read(text, ref at));
+        }
+        while (at < text.Length && text[at] == ',');
+        Expect(text, ref at, '>');
+        return arguments;
+    }
+
+    private static string Written(string name, List<TypeRef> arguments) => arguments.Count == 0 ? name : $"{name}<{string.Join(", ", arguments)}>";
 
     private static void Expect(string text, ref int at, char expected)
     {
@@ -86,7 +107,7 @@ internal abstract record TypeRef(bool Nullable)
         at++;
     }
 
-    private static readonly HashSet<string> ScalarNames = new(ContractLanguage.ScalarNames.Values, StringComparer.Ordinal);
+    private static readonly HashSet<string> ScalarNames = new(ContractLanguage.ScalarNames.Values.Append(ContractLanguage.BinaryName), StringComparer.Ordinal);
 
     private sealed class TypeRefJson : JsonConverter<TypeRef>
     {
@@ -170,6 +191,56 @@ internal readonly record struct Discriminator(string? Name, int? Number)
     }
 }
 
+/// <summary>Whose rows an operation sees: its input's scope, its caller's, none, or every tenant's.</summary>
+internal enum OperationScope
+{
+    Input,
+    Caller,
+    Unscoped,
+    Platform,
+}
+
+/// <summary>
+/// The names the catalog writes Levee's enums by: an effect's, joined by <c>|</c> in the order Levee declares them
+/// (<c>read|write</c>), and any other enum's camel cased, as the wire writes it.
+/// </summary>
+internal static class CatalogNames
+{
+    private static readonly (Effects Flag, string Name)[] EffectNames = [(Effects.Read, "read"), (Effects.Write, "write"), (Effects.External, "external")];
+
+    private const Effects Declared = Effects.Read | Effects.Write | Effects.External;
+
+    public static string Of(Effects effects) =>
+        (effects & ~Declared) == 0
+            ? string.Join("|", EffectNames.Where(e => effects.HasFlag(e.Flag)).Select(e => e.Name))
+            : throw new ArgumentOutOfRangeException(nameof(effects), effects, "Levee declares no such effect.");
+
+    public static string Of<TEnum>(TEnum value)
+        where TEnum : struct, Enum =>
+        Enum.IsDefined(value)
+            ? JsonNamingPolicy.CamelCase.ConvertName(value.ToString())
+            : throw new ArgumentOutOfRangeException(nameof(value), value, $"{typeof(TEnum).Name} declares no such value.");
+
+    /// <summary>Effects as the catalog writes them; a name Levee doesn't declare is no catalog's.</summary>
+    internal sealed class EffectsJson : JsonConverter<Effects>
+    {
+        public override Effects Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var written = reader.TokenType == JsonTokenType.String ? reader.GetString()! : throw new JsonException("Effects are a string, like read|write.");
+            var effects = Effects.None;
+            foreach (var name in written.Length == 0 ? [] : written.Split('|'))
+            {
+                effects |= EffectNames.FirstOrDefault(e => e.Name == name) is { Name: not null } known
+                    ? known.Flag
+                    : throw new JsonException($"'{name}' isn't an effect: read, write and external are.");
+            }
+            return Of(effects) == written ? effects : throw new JsonException($"'{written}' isn't how the catalog writes {Of(effects)}.");
+        }
+
+        public override void Write(Utf8JsonWriter writer, Effects value, JsonSerializerOptions options) => writer.WriteStringValue(Of(value));
+    }
+}
+
 /// <summary>What the generator writes into the build for each operation (<c>LeveeContractAttribute</c>).</summary>
 internal sealed record ContractView(string Input, TypeRef Result, IReadOnlyDictionary<string, TypeShape> Types);
 
@@ -215,6 +286,11 @@ internal static class CatalogFile
         {
             throw Unwritten(source, "it's null");
         }
+        // The wire holds a member's nullability, not a list's items or a map's values: those are checked here.
+        if (Null(operations) is { } hole)
+        {
+            throw Unwritten(source, hole);
+        }
         if (operations.GroupBy(o => o.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } twice)
         {
             throw Unwritten(source, $"{twice.Key} is in it twice");
@@ -227,6 +303,34 @@ internal static class CatalogFile
             }
         }
         return operations;
+    }
+
+    /// <summary>Where the catalog holds null in a list or a map, which nothing it writes does, or null.</summary>
+    private static string? Null(IReadOnlyList<CatalogCommand.OperationView?> operations)
+    {
+        if (operations.Any(o => o is null))
+        {
+            return "an operation is null";
+        }
+        foreach (var operation in operations.OfType<CatalogCommand.OperationView>())
+        {
+            var hole = operation.Errors.Any(e => e is null) ? "its errors hold null"
+                : operation.Refusals.Any(r => r is null) ? "its refusals hold null"
+                : operation.Types.FirstOrDefault(t => t.Value is null) is { Key: { } empty } ? $"its type {empty} is null"
+                : operation.Types.FirstOrDefault(t => t.Value switch
+                    {
+                        RecordShape record => record.Members.Any(m => m is null),
+                        EnumShape values => values.Values.Any(v => v is null),
+                        ChoiceShape choice => choice.Cases.Any(c => c is null),
+                        _ => false,
+                    }) is { Key: { } holding } ? $"its type {holding} holds null"
+                : null;
+            if (hole is not null)
+            {
+                return $"{operation.Name}: {hole}";
+            }
+        }
+        return null;
     }
 
     private static CliException Unwritten(string source, string why) =>

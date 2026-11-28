@@ -19,6 +19,13 @@ internal static class ContractLanguage
         ["System.DateTimeOffset"] = "DateTimeOffset", ["System.Uri"] = "Uri", ["System.Version"] = "Version", ["Levee.Unit"] = "Unit",
     };
 
+    /// <summary>
+    /// The catalog's name for <c>byte[]</c>, the one collection the wire writes as a scalar: System.Text.Json writes it as a
+    /// base64 string, where any other array or list is an array. Named apart, so a <c>byte[]</c> changed to a
+    /// <c>List&lt;byte&gt;</c> is a change of type. (<c>Memory&lt;byte&gt;</c>, written the same way, is outside the language.)
+    /// </summary>
+    public const string BinaryName = "bytes";
+
     /// <summary>Values the wire writes as one JSON scalar and reads back as written, by metadata name.</summary>
     public static readonly HashSet<string> Scalars = new(ScalarNames.Keys, StringComparer.Ordinal);
 

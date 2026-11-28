@@ -26,9 +26,11 @@ without running the app. It's written one way, ordered and indented, so the same
 
 A type is named as the wire sees it:
 
-- a scalar: `string`, `int`, `bool`, `Guid`, `DateOnly`, `DateTimeOffset`, `Unit`, ...;
+- a scalar: `string`, `int`, `bool`, `Guid`, `DateOnly`, `DateTimeOffset`, `Unit`, ..., and `bytes` for a `byte[]`, which
+  the wire writes as a base64 string, not an array;
 - `list<T>` for an array, a list or a set (the wire writes each as an array), and `map<K, V>` for a dictionary;
-- a type of the app's by its full name (`Acme.Billing.Contracts.InvoiceView`; `global::Name` in the global namespace),
+- a type of the app's by its full name (`Acme.Billing.Contracts.InvoiceView`; a nested one under its holder as it's
+  closed, `Acme.Outer<int>.Row`; `global::Name` in the global namespace),
   described once in the entry's `types`: a record's members (each with its wire name, its type, and whether it's
   `required`, having no default), an enum's values, a choice's cases by their `$type`, or a value object's scalar,
   format and pattern;

@@ -80,7 +80,7 @@ internal static class CatalogDiff
         }
         if (was.Scope != now.Scope)
         {
-            Change(true, $"scoped by {now.Scope}, was {was.Scope}. Whose rows a call sees, and where a queued job runs, move with it, so a call or a job "
+            Change(true, $"scoped by {CatalogNames.Of(now.Scope)}, was {CatalogNames.Of(was.Scope)}. Whose rows a call sees, and where a queued job runs, move with it, so a call or a job "
                 + "runs somewhere else or is refused. Fix: an operation of its own in the new scope, beside this one.");
         }
         if (was.Effects != now.Effects || was.Idempotency != now.Idempotency)
@@ -109,7 +109,8 @@ internal static class CatalogDiff
         shapes.Compare(was.Result, now.Result, input: false, "result");
     }
 
-    private static string Declared(View operation) => $"{(operation.Effects.Length == 0 ? "no effects" : operation.Effects)} ({operation.Idempotency})";
+    private static string Declared(View operation) =>
+        $"{(operation.Effects == Effects.None ? "no effects" : CatalogNames.Of(operation.Effects))} ({CatalogNames.Of(operation.Idempotency)})";
 
     /// <summary>
     /// A client retries, and a job repeats, by what the operation said: from reads to a write, a write gaining the world
@@ -117,10 +118,17 @@ internal static class CatalogDiff
     /// </summary>
     private static bool LessSafe(View was, View now)
     {
-        static bool Has(View o, string effect) => o.Effects.Split('|').Contains(effect, StringComparer.Ordinal);
-        static bool Writes(View o) => Has(o, "write") || Has(o, "external");
-        static int Rank(string idempotency) => idempotency switch { "safe" => 0, "idempotent" => 1, "conflicts" => 2, _ => 3 };
-        return !Writes(was) && Writes(now) || !Has(was, "external") && Has(now, "external") || Rank(now.Idempotency) > Rank(was.Idempotency);
+        static bool Writes(Effects effects) => (effects & (Effects.Write | Effects.External)) != 0;
+        static int Rank(Idempotency idempotency) => idempotency switch
+        {
+            Idempotency.Safe => 0,
+            Idempotency.Idempotent => 1,
+            Idempotency.Conflicts => 2,
+            Idempotency.None => 3,
+            _ => throw new ArgumentOutOfRangeException(nameof(idempotency), idempotency, "Levee declares no such idempotency."),
+        };
+        return !Writes(was.Effects) && Writes(now.Effects) || !was.Effects.HasFlag(Effects.External) && now.Effects.HasFlag(Effects.External)
+            || Rank(now.Idempotency) > Rank(was.Idempotency);
     }
 
     private static void Refusals(HashSet<string> was, HashSet<string> now, List<CatalogChange> changes)

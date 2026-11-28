@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace Levee.Cli;
@@ -37,7 +38,8 @@ internal static partial class CatalogCommand
         string[] header = ["NAME", "ACCESS", "EFFECTS", "IDEMPOTENCY", "SCOPE", "HANDLED", "SUMMARY"];
         var rows = operations.Select(o => new[]
         {
-            o.Name, o.Access, o.Effects, o.Idempotency, o.Scope + (o.Internal ? ", internal" : "") + (o.Streams ? ", streams" : ""),
+            o.Name, o.Access, CatalogNames.Of(o.Effects), CatalogNames.Of(o.Idempotency),
+            CatalogNames.Of(o.Scope) + (o.Internal ? ", internal" : "") + (o.Streams ? ", streams" : ""),
             o.Handled ? "yes" : "NO", o.Summary,
         }).ToList();
         var widths = header.Select((h, i) => rows.Select(r => r[i].Length).Append(h.Length).Max()).ToArray();
@@ -76,7 +78,8 @@ internal static partial class CatalogCommand
     /// <param name="Errors">The codes its handler declares it fails with; Levee's own come on top of every operation's.</param>
     /// <param name="Refusals">What the access policy and admissions may refuse it with, before it runs: every operation's alike.</param>
     /// <param name="Types">Every named type its input and result reach, by name.</param>
-    internal sealed record OperationView(string Name, string Access, string Effects, string Idempotency, bool Platform, string Scope, bool Internal, bool Streams,
+    internal sealed record OperationView(string Name, string Access, [property: JsonConverter(typeof(CatalogNames.EffectsJson))] Effects Effects,
+        Idempotency Idempotency, bool Platform, OperationScope Scope, bool Internal, bool Streams,
         bool Handled, string Summary, string Type, TypeRef Result, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals,
         IReadOnlyDictionary<string, TypeShape> Types);
 
@@ -154,8 +157,12 @@ internal static partial class CatalogCommand
     private static OperationView View(Type type, CustomAttributeData attribute, bool handled, IReadOnlyList<string> refusals, ContractView contract)
     {
         var named = attribute.NamedArguments.ToDictionary(a => a.MemberName, a => a.TypedValue.Value);
-        var effects = named.TryGetValue("Effects", out var e) ? Convert.ToInt32(e, System.Globalization.CultureInfo.InvariantCulture) : 1;
-        var idempotency = named.TryGetValue("Idempotency", out var i) ? Convert.ToInt32(i, System.Globalization.CultureInfo.InvariantCulture) : 0;
+        var effects = named.TryGetValue("Effects", out var e) ? (Effects)Convert.ToInt32(e, System.Globalization.CultureInfo.InvariantCulture) : Effects.Read;
+        var idempotency = named.TryGetValue("Idempotency", out var i) ? (Idempotency)Convert.ToInt32(i, System.Globalization.CultureInfo.InvariantCulture) : Idempotency.Safe;
+        if (!Enum.IsDefined(idempotency) || (effects & ~(Effects.Read | Effects.Write | Effects.External)) != 0)
+        {
+            throw new CliException($"{type.FullName} declares effects or an idempotency Levee doesn't ({(int)effects}, {(int)idempotency}). Fix: build it with this version of Levee ({Cli.Version}).");
+        }
         var streams = type.GetInterfaces().Any(t => t.IsGenericType && t.GetGenericTypeDefinition().FullName == "Levee.ISubscription`1");
         var errors = named.TryGetValue("Errors", out var declared) && declared is IReadOnlyCollection<CustomAttributeTypedArgument> codes
             ? codes.Select(c => (string)c.Value!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList()
@@ -163,13 +170,13 @@ internal static partial class CatalogCommand
         return new OperationView(
             (string)attribute.ConstructorArguments[0].Value!,
             (string)attribute.ConstructorArguments[1].Value!,
-            string.Join("|", new[] { (1, "read"), (2, "write"), (4, "external") }.Where(f => (effects & f.Item1) != 0).Select(f => f.Item2)),
-            ((Idempotency)idempotency).ToString().ToLowerInvariant(),
+            effects,
+            idempotency,
             named.TryGetValue("Platform", out var p) && p is true,
-            p is true ? "platform"
-                : named.TryGetValue("Unscoped", out var u) && u is true ? "unscoped"
-                : named.TryGetValue("CallerScoped", out var c) && c is true ? "caller"
-                : "input",
+            p is true ? OperationScope.Platform
+                : named.TryGetValue("Unscoped", out var u) && u is true ? OperationScope.Unscoped
+                : named.TryGetValue("CallerScoped", out var c) && c is true ? OperationScope.Caller
+                : OperationScope.Input,
             named.TryGetValue("Internal", out var internalValue) && internalValue is true,
             streams,
             handled,
