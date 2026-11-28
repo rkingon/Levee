@@ -29,7 +29,7 @@ public sealed class CodeRules : DiagnosticAnalyzer
         "CreateAsyncScope", "CreateInstance", "GetServiceOrCreateInstance", "CreateFactory");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.WallClock, Descriptors.Transaction, Descriptors.ScopeSetting, Descriptors.ServiceLocation, Descriptors.SideConnection, Descriptors.HandlerClock, Descriptors.HelperClock,
+        ImmutableArray.Create(Descriptors.WallClock, Descriptors.Transaction, Descriptors.ScopeSetting, Descriptors.ServiceLocation, Descriptors.SideConnection, Descriptors.OperationConnection, Descriptors.HandlerClock, Descriptors.HelperClock,
             Descriptors.SeparateContextReach, Descriptors.ByName, Descriptors.Reflected, Descriptors.SignalByHand, Descriptors.ProcessSends, Descriptors.PrincipalMade, Descriptors.PrincipalHeld,
             Descriptors.OwnerRun, Descriptors.CatalogByHand, Descriptors.StoredShape);
 
@@ -100,6 +100,11 @@ public sealed class CodeRules : DiagnosticAnalyzer
         else if (ReflectionProperties.Contains(property.Name) && owner is "System.Type" or "System.Reflection.TypeInfo")
         {
             OnReflected(context, role, property.Name, Denoted(((IPropertyReferenceOperation)context.Operation).Instance, 0));
+        }
+        // Oxbow's accessor is how its inserts join the operation's transaction: Levee registers it for Oxbow, not for the app.
+        else if (role != Role.Tool && owner == "Oxbow.IOxbowTransactionAccessor" && property.Name == "Current")
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.OperationConnection, context.Operation.Syntax.GetLocation(), $"{property.ContainingType!.Name}.{property.Name}"));
         }
         // An operation's type, read from its descriptor, is what turns a name into an input to send.
         else if (owner == "Levee.OperationDescriptor" && property.Name is "InputType" or "ResultType")

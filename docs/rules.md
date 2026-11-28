@@ -418,8 +418,9 @@ SQL has one path: the context's own `Database.SqlQuery` and `ExecuteSql`, in the
 raw SQL rules of LEVEE004. A set-based write (raw SQL, `ExecuteUpdate`) runs past the change tracker: it's rolled back
 and audited with the operation, but an update of a root's table isn't held to the version a caller saw
 (`IVersionedOperation`); a change that must be is the aggregate's own method, saved through its repository. The
-operation's connection is Levee's alone (Oxbow's job queue enlists through it), so a connection an app's type takes is
-one of its own, a record's too. Hearing what changed (Postgres `LISTEN`) is Levee's own connection's: raise with `IChangeSignals.RaiseAsync`
+operation's connection is Levee's alone: Oxbow's inserts join it through `IOxbowTransactionAccessor`, which is Oxbow's
+to read, so the app's code reading its `Current` fails the build (a job is enqueued through `IJobs` or `IOxbowClient`),
+and a connection an app's type takes is one of its own, a record's too. Hearing what changed (Postgres `LISTEN`) is Levee's own connection's: raise with `IChangeSignals.RaiseAsync`
 in the operation, and watch with `IChangeSignals.WatchAsync` in a subscription. A record that must survive the operation rolling back (a paid vendor call) is an internal operation,
 sent as the system by Composition's or the Host's own code, which makes the principal there and hands it to nothing
 (LEVEE021): the adapter takes a shared interface that Composition implements by dispatching, as LEVEE016 shows. Work as the database's owner is a Tool's; Composition and a Host may resolve the data source

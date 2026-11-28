@@ -108,6 +108,10 @@ internal static class Descriptors
         "LEVEE018", "Data is reached only through the operation's unit of work",
         "{0} opens a connection of its own, outside the operation's transaction: it isn't read-only when declared, isn't rolled back, isn't audited, and can set its own scope. Fix: use the DbContext the unit of work holds, and its SqlQuery or ExecuteSql for SQL; a write that must outlive the operation is an internal operation sent as the system by code of Composition's or the Host's own, which makes the principal there and never hands it on (LEVEE021); to hear what changed (LISTEN), raise and watch IChangeSignals; work as the database's owner is a Tool's");
 
+    public static readonly DiagnosticDescriptor OperationConnection = Rule(
+        "LEVEE018", "Data is reached only through the operation's unit of work",
+        "{0} takes the operation's connection past the context the unit of work holds: SQL on it skips the aggregate rules and the versions the context holds its writes to. Fix: use the DbContext the unit of work holds, and its SqlQuery or ExecuteSql for SQL; a job is enqueued through IJobs or IOxbowClient, which join the operation's transaction themselves");
+
     public static readonly DiagnosticDescriptor SeparateContextReach = Rule(
         "LEVEE018", "Data is reached only through the operation's unit of work",
         "{0} reaches {1}, a separate bounded context's store ([SeparateContext]), from the app's own code: its data is outside every operation, unscoped and unaudited. Fix: leave {1} to the library it serves, and name it only as a registration's type argument in Composition or the Host (AddDbContext<{1}>, UseDbContext<{1}>), never as a parameter, field, property or local, nor resolved from the container; what the app needs of that context is an operation of its own, or a port the context's adapter serves through the unit of work");

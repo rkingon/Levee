@@ -139,6 +139,31 @@ public sealed class TrialTests
         Assert.Equal(refused, output.Ids.Contains("LEVEE018"));
     }
 
+    private const string Oxbow = """
+        namespace Oxbow
+        {
+            public interface IOxbowTransactionAccessor { object? Current { get; } }
+            public interface IOxbowClient { }
+        }
+        public interface ICursor { object? Current { get; } }
+
+        """;
+
+    [Theory]
+    [InlineData("Adapter", "public sealed class Sql(Oxbow.IOxbowTransactionAccessor tx) { public object? Connection => tx.Current; }", true)]
+    [InlineData("Application", "public sealed class Sql(Oxbow.IOxbowTransactionAccessor tx) { public object? Connection => tx.Current; }", true)]
+    [InlineData("Host", "public static class Program { public static void Main() { } public static object? Run(Oxbow.IOxbowTransactionAccessor tx) => tx.Current; }", true)]
+    [InlineData("Tool", "public static class Program { public static void Main() { } public static object? Run(Oxbow.IOxbowTransactionAccessor tx) => tx.Current; }", false)]
+    [InlineData("Adapter", "public sealed class Enqueue(Oxbow.IOxbowClient client) { public object Client => client; }", false)]
+    [InlineData("Adapter", "public sealed class Reader(ICursor cursor) { public object? Row => cursor.Current; }", false)]
+    public async Task Oxbows_transaction_accessor_is_Oxbows_not_the_apps(string role, string declaration, bool refused)
+    {
+        var output = await Probe.CompileAsync(new Probe.Settings(role, Exe: role is "Host" or "Tool"), Oxbow + declaration, "App." + role, GeneratorTests.Levee);
+
+        Assert.Empty(output.Errors.Where(e => e.Id.StartsWith("CS", StringComparison.Ordinal)));
+        Assert.Equal(refused, output.Ids.Contains("LEVEE018"));
+    }
+
     [Fact]
     public async Task A_process_in_Application_is_registered_and_held_to_no_rule()
     {

@@ -15,7 +15,8 @@ Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md)
 
 ### Generator and analyzers
 - **Breaking:** LEVEE018's fix no longer offers `IAmbientTransaction`'s connection, and a record that takes a connection is one of
-  its own, as a class's is: with the operation's connection Levee's alone, the app has none to hand it.
+  its own, as a class's is: with the operation's connection Levee's alone, the app has none to hand it. Reading Oxbow's
+  `IOxbowTransactionAccessor.Current`, the same connection Levee hands Oxbow for its inserts, is refused outside a Tool.
 
 ### Levee.Cli
 
