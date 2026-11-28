@@ -65,6 +65,13 @@ internal static class Roles
     /// <summary>The roles that compose: they alone may take the system clock and locate services.</summary>
     public static bool Composes(Role role) => role is Role.Composition or Role.Host or Role.Tool;
 
+    /// <summary>
+    /// The roles that may reference Levee.Http: an adapter calls a vendor, Infrastructure holds what several share, and what
+    /// composes them sees it through them. The core and a client reach no vendor; a Projection reaches only the dispatcher.
+    /// </summary>
+    public static bool MayReachVendors(Role role) =>
+        role is Role.Adapter or Role.Infrastructure or Role.Composition or Role.Host or Role.Tool || IsTest(role);
+
     /// <summary>The processes: they drive the application only through the dispatcher (LEVEE013).</summary>
     public static bool Drives(Role role) => role is Role.Host or Role.Tool;
 

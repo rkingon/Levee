@@ -42,6 +42,11 @@ doesn't compose. A reference outward lets the core depend on a detail.
 Every project an app builds declares a role, so none sits outside these rules: a project without Levee that another
 references fails the build. Code several adapters share (a vendor transport, `DelegatingHandler`s) is Infrastructure.
 
+Levee's own packages are held the same way. `Levee.Http`, the provider client, is referenced by an Adapter or an
+Infrastructure project, and seen by what composes them (Composition, a Host, a Tool, tests): a Kernel, Contracts, Domain,
+Application, Client or Projection project that references it fails the build, since a vendor is reached by an adapter,
+behind a port. `Levee.Testing` is a test's alone.
+
 Wrong: Application references the Postgres adapter to use its `DbContext`. Right: Application declares a port
 (`INotes`), the adapter implements it, and composition binds it. Wrong: two adapters share code by referencing each other.
 Right: what they share is Kernel (values) or a port both serve.
@@ -326,8 +331,8 @@ Composition constructs, binds and registers. Calling into the application from t
 task) skips the pipeline: send an operation through the `Dispatcher` instead, as the app's own principal. A delegate to
 an Application method (a method group handed to a registration, a loop or a timer) is a call all the same.
 
-An adapter's own setup is the exception: what it needs beyond its ports (its options, an `HttpClient`, a vendor's SDK)
-is one `IServiceCollection` extension in its Adapter project, and Composition calls it. Nothing else of an adapter's is
+An adapter's own setup is the exception: what it needs beyond its ports (its options, a typed provider client, a
+vendor's SDK) is one `IServiceCollection` extension in its Adapter project, and Composition calls it. Nothing else of an adapter's is
 called from Composition, so its options are parsed inside that extension, not by Composition. The extension has the
 registration's shape: it returns the `IServiceCollection` (or nothing), and Composition calls it to register, as a
 statement, chained into the next registration, or returned from its own; one called for a value (a count, a client it
@@ -549,6 +554,60 @@ await signals.RaiseAsync("notes.changed", note.Id.ToString(), ct);
 Watch with `IChangeSignals.WatchAsync` in a subscription's handler. The analyzer sees the channel's name in a literal, a
 constant, a concatenation or an interpolation; a name put together at run time by a call (`string.Join`, configuration)
 isn't seen, and is the trust model's to answer.
+
+## LEVEE023: A vendor is called only through its typed provider client
+
+A vendor's call is where an app loses money and data the quiet way: a charge retried after a timeout runs twice, a
+request with no total timeout holds the operation's transaction open, a log line writes a customer's email in the URL, a
+vendor's 503 thrown by `EnsureSuccessStatusCode` is a bug (answered `internal`, and retried by every job) instead of a
+failure a client can read. A raw `HttpClient` has none of what holds those. A typed provider client (`Levee.Http`, see
+[providers.md](providers.md)) has all of it: its total timeout and retries, retries only for an action declared safe to
+repeat, its failures as Levee's kinds, its logs redacted by `[Secret]` and `[Personal]`, an event per attempt.
+
+In an Adapter or Infrastructure project, then, nothing makes, asks the factory for, or is handed an `HttpClient` of its
+own: `new HttpClient(...)` (or an `HttpMessageInvoker`), `IHttpClientFactory.CreateClient` (and the handler factory's
+`CreateHandler`), `WebClient` and `WebRequest`, and a constructor parameter, field or property holding a client or one of
+those factories (a typed client of `AddHttpClient<T>()`'s is handed one) are each refused.
+
+```csharp
+// Wrong: a client of its own; a 504 on a charge is an exception, retried by the job as a bug
+internal sealed class StripePayments(HttpClient http) : IPayments
+{
+    public async Task<Result<Receipt>> ChargeAsync(Charge charge, CancellationToken ct) =>
+        Map(await http.PostAsJsonAsync("v1/charges", charge, ct));
+}
+
+// Right: the vendor's API as the vendor writes it, each action declared once
+[Provider("stripe", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class StripeApi(ProviderClient<StripeApi> stripe)
+{
+    [ProviderAction("charges.create")]
+    public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, CancellationToken ct) =>
+        stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request), ct);
+}
+
+// Right: the adapter maps the vendor's records into the app's own
+internal sealed class StripePayments(StripeApi stripe) : IPayments
+{
+    public async Task<Result<Receipt>> ChargeAsync(Charge charge, CancellationToken ct) =>
+        (await stripe.ChargeAsync(new StripeChargeRequest(charge.Cents, charge.Currency), ct)).Map(c => new Receipt(c.Id));
+}
+
+// Its registration: the base address and authentication, once
+services.AddLeveeProvider<StripeApi>(http => http.BaseAddress = new("https://api.stripe.com/")).AddHttpMessageHandler<StripeAuth>();
+```
+
+A typed client sends only from its own actions: a method of the class `ProviderClient<T>` names, marked
+`[ProviderAction]`, calling `SendAsync` itself, so the compiler names the action it sends as. A send from anywhere else
+(an adapter holding `ProviderClient<T>`, a method of the client's that isn't an action), one that passes its action by
+hand, and `SendAsync` taken as a method group are refused in every role: each sends as an action whose declaration it
+isn't, so whether it's safe to repeat would be a guess. Two actions sharing a method's name (overloads) or an action's
+name are refused too: a send finds its action by its method's name, and its calls are logged by the action's. An overload
+that's the same action calls the one marked.
+
+A vendor's SDK that builds its own transport isn't seen, so it isn't refused, and has none of this; one that asks to be
+handed an `HttpClient` is refused, since the client would be one of its own. The rule doesn't hold a vendor's types inside
+its adapter: Application can't reference an adapter (LEVEE002), so they can't leave it.
 
 ## LEVEE101: Every operation has a handler
 

@@ -295,7 +295,7 @@ build output alone is enough to write it right. [docs/rules.md](docs/rules.md) i
 | ID | Rule |
 |---|---|
 | LEVEE001 | A project that references Levee declares its `LeveeRole`. |
-| LEVEE002 | A role references only the roles it may (table above). |
+| LEVEE002 | A role references only the roles it may (table above), and `Levee.Http` only where a vendor is reached (Adapter, Infrastructure) or what does is composed. |
 | LEVEE003 | No `DateTime.Now`/`UtcNow`/`Today` or `DateTimeOffset.Now`/`UtcNow` outside tests; `Guid.CreateVersion7()` with no time; `TimeProvider.System` only where the app composes (Composition, Host, Tool); no `TimeProvider` or `IClock` held by a handler, whose time is `OperationContext.Now`. |
 | LEVEE004 | No `SaveChanges`, transaction control, `Commit`/`Rollback`, or opening or committing Levee's unit of work outside tests: the dispatcher commits. |
 | LEVEE005 | No service location (`GetService`, keyed services, `ActivatorUtilities`) outside where the app composes (Composition, Host, Tool) or tests. |
@@ -316,6 +316,7 @@ build output alone is enough to write it right. [docs/rules.md](docs/rules.md) i
 | LEVEE020 | Only generated code builds the catalog: no descriptor, catalog or catalog part by hand outside tests. |
 | LEVEE021 | A principal is made and held only where the app composes (Composition, Host, Tool): Kernel, Contracts, Domain, Application and adapters act as the caller their context names. A process sends through its `ProcessContext`, never the `Dispatcher`. |
 | LEVEE022 | No SQL names `levee_signals`: a change signal is raised with `IChangeSignals.RaiseAsync` and watched with `WatchAsync`. |
+| LEVEE023 | An Adapter or Infrastructure project makes, asks for or holds no `HttpClient` of its own: a vendor is called through its typed provider client, which sends only from its declared actions. |
 | LEVEE101–103 | Every operation has exactly one handler, and names are unique (checked where the catalog is built). |
 | LEVEE104 | An operation is a public top-level class with `[Operation(name, access)]` and `IOperation<T>`; names are lowercase and dotted. |
 | LEVEE105 | An operation with effects declares its idempotency. |
