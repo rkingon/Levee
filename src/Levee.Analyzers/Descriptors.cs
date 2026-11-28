@@ -178,11 +178,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor KeyMissing = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} is held to its key, and the request it sends has none: every send of it (Levee's retry, a job's, a process's next run, a run after a crash) would be a new act at the vendor. Fix: take the key as an argument of the action, from what the operation was asked (an order's id), and send what WithIdempotencyKey(key) returns (vendor.SendAsync(request.WithIdempotencyKey(key), ct)); if it changes nothing at the vendor, declare it [ProviderAction(\"name\", Acts.Reads)]");
+        "{0} is held to its key, and the request it sends isn't written in the send with one: a request kept in a local, handed in or made elsewhere could carry none, and every send of it (Levee's retry, a job's, a process's next run, a run after a crash) would be a new act at the vendor. Fix: build the request in the send, its key on it, made of the action's own parameters: vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey($\"order-{{orderId}}\"), ct); if it changes nothing at the vendor, declare it [ProviderAction(\"name\", Acts.Reads)]");
 
     public static readonly DiagnosticDescriptor KeyDiscarded = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} makes a request with its idempotency key and drops it: a ProviderRequest is never changed in place, so the request sent carries none. Fix: send what WithIdempotencyKey returns (vendor.SendAsync(request.WithIdempotencyKey(key), ct)), or keep it (request = request.WithIdempotencyKey(key))");
+        "{0} puts an idempotency key on a request it doesn't send there: a keyed request is written in the send, so nothing between can drop it or send another (a ProviderRequest is never changed in place). Fix: write the request, its key on it, as the request SendAsync is passed: vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey($\"order-{{orderId}}\"), ct)");
 
     public static readonly DiagnosticDescriptor KeyUnneeded = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
@@ -190,7 +190,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor KeyFresh = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} sends an idempotency key made where it's sent ({1}): every run makes another, so every send is a new act at the vendor. Fix: take the key from what the operation was asked (an order's id, an id its input carries), the same on every run, and pass it into the action");
+        "{0} sends an idempotency key made of {1}, which isn't what the action was handed: anything but its parameters (a local, a call, a field, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: make the key in WithIdempotencyKey(...) of the action's own parameters (what the operation was asked: an order's id), their members, constants, and interpolation of those (WithIdempotencyKey($\"order-{{orderId}}\")), and have the caller pass in what the operation was asked");
 
     public static readonly DiagnosticDescriptor MissingHandler = Rule(
         "LEVEE101", "Every operation has a handler",
@@ -218,6 +218,16 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor CheckActs = Rule(
         "LEVEE117", "A check decides, it doesn't act",
         "{0} is {1}, and it holds {2} ({3}): an access policy or an admission decides whether a call runs, and what it would send, enqueue or call at a vendor runs for a call that may be refused, retried as a read, or never run. Fix: decide from the request and what its ports read; send, enqueue and call vendors from the handler of the operation that does it, which declares those effects");
+
+    public static readonly DiagnosticDescriptor CheckLooksUp = Rule(
+        "LEVEE117", "A check decides, it doesn't act",
+        "{0} is {1}, and it holds {2} ({3}), which resolves services by type as it runs: what it reaches the build can't follow, so it may be the dispatcher, the job queue or a vendor, for a call that may be refused, retried as a read, or never run. Fix: take what the check reads as its constructor's parameters (the app's DbContext, a port), each a type the build can follow");
+
+    /// <summary>At a composition root, for a check of a project it references, reached through an adapter only the root sees.</summary>
+    public static readonly DiagnosticDescriptor CheckActsThrough = Rule(
+        "LEVEE117", "A check decides, it doesn't act",
+        "{0} is {1}, and what it holds as {2} reaches, through a port's adapter its own project doesn't see, what acts or resolves services ({3}): an access policy or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, and holds nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it",
+        WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor ScopeUndeclared = Rule(
         "LEVEE106", "Every operation declares its scope",

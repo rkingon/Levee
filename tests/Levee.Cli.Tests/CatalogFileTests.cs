@@ -65,6 +65,7 @@ public sealed class CatalogFileTests
     [InlineData("\"refusals\": [\n      \"access.unconfigured\"\n    ]", "\"refusals\": [null]", "health.ping: its refusals hold null")]
     [InlineData("\"errors\": []", "\"errors\": [null]", "health.ping: its errors hold null")]
     [InlineData("\"members\": []", "\"members\": [null]", "health.ping: its type App.Ping holds null")]
+    [InlineData("\"name\": \"at\",", "\"name\": \"at\", \"type\": \"string\" }, { \"name\": \"AT\",", "health.ping: its type App.Pong names at and AT twice")]
     public void One_edited_by_hand_into_something_else_is_refused(string from, string to, string why)
     {
         var text = CatalogFile.Serialize([Ping()]).Replace(from, to, StringComparison.Ordinal);
@@ -94,6 +95,9 @@ public sealed class CatalogFileTests
 
         Assert.Equal(text, CatalogFile.Serialize(read));
         Assert.Equal(separators, System.Text.Json.JsonDocument.Parse(((RecordShape)read.Single().Types["App.Put"]).Members.Single().Default!.Json).RootElement.GetString());
+        // What's written is what diff compares: the build against its own catalog, as committed and as a CRLF checkout has it.
+        Assert.Empty(CatalogDiff.Of(text, "catalog.json", put));
+        Assert.Empty(CatalogDiff.Of(text.Replace("\n", "\r\n", StringComparison.Ordinal), "catalog.json", put));
     }
 
     [Theory]
@@ -112,5 +116,25 @@ public sealed class CatalogFileTests
         var refused = Assert.Throws<CliException>(() => CatalogFile.Parse(CatalogFile.Serialize([Ping(), Ping()]), "catalog.json"));
 
         Assert.Contains("health.ping is in it twice", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_choice_naming_two_cases_by_one_discriminator_is_no_catalog_and_diff_says_so_rather_than_throwing()
+    {
+        var choice = Ping("App.Shape") with
+        {
+            Types = new Dictionary<string, TypeShape>(StringComparer.Ordinal)
+            {
+                ["App.Ping"] = new RecordShape([]),
+                ["App.Shape"] = new ChoiceShape([new(new("x", null), TypeRef.Parse("App.Circle")), new(new("x", null), TypeRef.Parse("App.Square"))]),
+                ["App.Circle"] = new RecordShape([]),
+                ["App.Square"] = new RecordShape([]),
+            },
+        };
+        var text = CatalogFile.Serialize([choice]);
+
+        var refused = Assert.Throws<CliException>(() => CatalogDiff.Of(text, "catalog.json", [choice]));
+
+        Assert.Contains("health.ping: its type App.Shape names x twice", refused.Message, StringComparison.Ordinal);
     }
 }

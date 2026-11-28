@@ -41,7 +41,8 @@ integration event is the same shape: the event is the job.
   restores as another subject, or a caller-scoped run whose caller is now scoped elsewhere, cancels the job rather than
   moving it.
 - **At least once.** An operation declaring `Idempotency.None` can't be enqueued, nor a subscription (a job answers once). One carrying a `[Secret]` anywhere in its
-  input is refused unless jobs seal their inputs.
+  input is refused unless jobs seal their inputs. A job is held to the same before it runs, on every delivery: one whose
+  operation has come to declare `Idempotency.None`, or to stream, since it was queued is cancelled, never run.
 - **Failures:** a transient one (`Unavailable`, `internal`) is retried with Oxbow's backoff, or after the failure's own
   `RetryAfter` when it has one (a vendor's rate limit); anything else cancels the job. Its writes in the platform rolled
   back, and what it did outside is harmless to repeat: an operation that acts outside the platform (`Effects.External`)

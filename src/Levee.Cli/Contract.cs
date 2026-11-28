@@ -321,6 +321,10 @@ internal static class CatalogFile
         {
             throw Unwritten(source, $"{twice.Key} is in it twice");
         }
+        if (Twice(operations) is { } named)
+        {
+            throw Unwritten(source, named);
+        }
         foreach (var operation in operations)
         {
             if (Undescribed(operation) is { } missing)
@@ -329,6 +333,36 @@ internal static class CatalogFile
             }
         }
         return operations;
+    }
+
+    /// <summary>
+    /// Where a type names two of its parts as the wire reads one, which the contract language refuses, so no build writes it,
+    /// or null: a record's members or an enum's values whatever their case, a choice's cases by their discriminator.
+    /// </summary>
+    private static string? Twice(IReadOnlyList<CatalogCommand.OperationView> operations)
+    {
+        static string? Repeated<T>(IEnumerable<T> parts, IEqualityComparer<T> same) =>
+            parts.GroupBy(p => p, same).FirstOrDefault(g => g.Count() > 1) is { } twice
+                ? string.Join(" and ", twice.Select(p => p!.ToString()).Distinct(StringComparer.Ordinal))
+                : null;
+        foreach (var operation in operations)
+        {
+            foreach (var (name, shape) in operation.Types)
+            {
+                var repeated = shape switch
+                {
+                    RecordShape record => Repeated(record.Members.Select(m => m.Name), StringComparer.OrdinalIgnoreCase),
+                    EnumShape values => Repeated(values.Values, StringComparer.OrdinalIgnoreCase),
+                    ChoiceShape choice => Repeated(choice.Cases.Select(c => c.Discriminator), EqualityComparer<Discriminator>.Default),
+                    _ => null,
+                };
+                if (repeated is not null)
+                {
+                    return $"{operation.Name}: its type {name} names {repeated} twice";
+                }
+            }
+        }
+        return null;
     }
 
     /// <summary>Where the catalog holds null in a list or a map, which nothing it writes does, or null.</summary>

@@ -10,6 +10,22 @@ export const description = 'The .NET framework that keeps your AI in check.';
 export const root = fileURLToPath(new URL('../../../', import.meta.url));
 export const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
 
+// Every page the site publishes from the repository, beside the rules: what's built, and what the llms check holds the
+// sidebar and the llms files to, so a page neither lists is caught rather than agreed on.
+export function pages() {
+	return [
+		{ source: 'README.md', slug: 'overview', title: 'Overview' },
+		...fs.readdirSync(path.join(root, 'docs'))
+			.filter((file) => file.endsWith('.md') && file !== 'rules.md')
+			.map((file) => ({
+				source: `docs/${file}`,
+				slug: file === 'README.md' ? 'docs' : path.basename(file, '.md'),
+				title: file === 'README.md' ? 'Documentation' : undefined,
+				description: file === 'README.md' ? 'The index of these pages.' : undefined,
+			})),
+	];
+}
+
 // Code samples keep their text as written; only prose is rewritten.
 export function mapProse(markdown, map) {
 	let fenced = false;

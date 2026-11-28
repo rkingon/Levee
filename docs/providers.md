@@ -84,12 +84,14 @@ public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, string ord
     acme.SendAsync<AcmeCharge>(ProviderRequest.Post("charges", charge).WithIdempotencyKey($"order-{orderId}"), ct);
 ```
 
-The build follows a keyed action's request and key through the method that sends them (its locals, the request's own
-`With...` calls, either arm of a condition): a request it sends that never had a key, a `WithIdempotencyKey` whose
-result is dropped (a `ProviderRequest` is never changed in place), a key made where it's sent, even by way of a local,
-and a key sent by an action that isn't keyed each fail it (LEVEE023). A request or key handed in (a parameter, a field,
-what another method returns) isn't followed past where it came in; the client holds the rest before anything is sent:
-a keyed action without a key, any other with one, or a key header set by `.WithHeader` is a bug. And at the last handler
+A keyed send is written one way, and the build holds it to that shape rather than following values (LEVEE023): the
+request is built in the send, `.WithIdempotencyKey(...)` on it, and the key is made only of the action's own parameters
+(what the operation was asked, passed in by the adapter), their members, constants, and interpolation or `+` of those.
+A request kept in a local or handed in, a key put anywhere but on the request sent, a key that reads a local, a field or
+a call (`Guid.NewGuid()`, `orderId.ToUpperInvariant()`; interpolate instead: `$"{orderId}"`), and a key sent by an action
+that isn't keyed each fail it, so there's no way of writing a fresh key the rule doesn't see. What the caller passes
+those parameters is the caller's: take it from what the operation was asked. The client holds the rest before anything
+is sent: a keyed action without a key, any other with one, or a key header set by `.WithHeader` is a bug. And at the last handler
 before the wire, on every attempt, the key is held to the one value it was taken with: a handler that rewrites, adds to
 or drops it is a bug, thrown before it's sent, since each attempt it changed would be a new act at the vendor. A vendor
 that offers no key for an action that acts can't be called through `Levee.Http` as one: what it does would happen twice,
@@ -181,7 +183,8 @@ exception of anything else's (a read that throws, an auth handler's bug that isn
 Levee's resilience handler is the provider's outermost: a total timeout over the whole call (30 seconds), retries (3,
 from 2 seconds, doubling, with jitter), and each attempt's own timeout (10 seconds), each attempt's answer read whole
 within it, so a body that stalls or breaks off is the attempt's failure. `ProviderOptions` sets them per deployment;
-they're checked as the client is registered.
+they're checked as the client is registered. The total timeout is the call's one deadline: the provider's
+`HttpClient.Timeout` (100 seconds unless set) is off, whatever its registration sets, so it can't cut a longer call short.
 
 Every action is retried, a keyed one with its one key on every attempt, held there by the last handler, for what may succeed if it's sent again now: a
 5xx or 408 that names no wait, a transport's failure, an attempt's timeout. A rate limit, or any answer that names its

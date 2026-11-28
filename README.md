@@ -374,7 +374,7 @@ build output alone is enough to write it right. [docs/rules.md](docs/rules.md) i
 | LEVEE114 | An `IVersionedOperation` declares a write and names the root it edits (`IVersionedOperation<TId>`): that root is held to the version its caller saw. |
 | LEVEE115 | A process's input and a step's result, which a job keeps and reads back, are in the contract language. |
 | LEVEE116 | A read's result (a subscription's item) holds no `[Secret]`, which is shown once, by the write that makes it: personal data is `[Personal]`. |
-| LEVEE117 | An access policy or an admission holds nothing that acts (the dispatcher, `IJobs`, Oxbow's client, a vendor's provider client): a check decides, the handler acts. |
+| LEVEE117 | An access policy or an admission holds nothing that acts (the dispatcher, `IJobs`, Oxbow's client, a vendor's provider client) nor resolves services as it runs, directly or through the app's classes and ports it holds: a check decides, the handler acts. |
 
 ## Decisions
 

@@ -16,5 +16,6 @@
     <!-- The catalog names scalars as the generator does. -->
     <Compile Include="../Shared/ContractLanguage.cs" Link="ContractLanguage.cs" />
     <Compile Include="../Shared/Queued.cs" Link="Queued.cs" />
+    <Compile Include="../Shared/Declared.cs" Link="Declared.cs" />
   </ItemGroup>
 </Project>

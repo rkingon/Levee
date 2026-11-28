@@ -110,19 +110,19 @@ public sealed class CatalogDiffTests
         { "an input choice, without a case", true, false, "input.pay no longer has its card case: a caller built on catalog.json may hold its card case, which is refused now" },
         { "an input choice, with a case", false, true, "input.pay has its cash case now." },
         { "a value object, held to another pattern", true, true, "input.zip's pattern is '^[0-9]{9}$', was '^[0-9]{5}$': a caller built on catalog.json carries values its converter may refuse" },
-        { "a result member, new without a default", true, true, "result.eta is new and required: an answer the platform kept before (a key's replay, a process's recorded step) is without it, and it's required." },
+        { "a result member, new without a default", true, true, "result.eta is new and required: an answer kept under its key before (a retry's replay) is without it, and it's required" },
         { "a result member, new with a default", false, false, "result.eta is new, with a default." },
         { "a result member without a default, gone", true, true, "result.id is gone: a client built on catalog.json requires it, and it isn't answered." },
         { "a result member with a default, gone", false, false, "result.total is gone." },
         { "a result member, with another default", false, false, "result.total defaults to 5, was 0." },
         { "a result member, without its default now", false, false, "result.total no longer has a default." },
         { "a result member, now maybe null", true, true, "result.id now takes null: a client built on catalog.json refuses the null it may be answered now." },
-        { "a result member, never null now", true, true, "result.note no longer takes null: an answer the platform kept before (a key's replay, a process's recorded step) may hold null there, which is refused now." },
+        { "a result member, never null now", true, true, "result.note no longer takes null: an answer kept under its key before (a retry's replay) may hold null there, which is refused now" },
         { "the result, now maybe null", true, true, "result now takes null: a client built on catalog.json refuses the null it may be answered now." },
         { "a result enum, with a value", true, true, "result.level has team now: a client built on catalog.json can't read team, which it may be answered now." },
-        { "a result enum, without a value", true, true, "result.level no longer has pro: an answer the platform kept before (a key's replay, a process's recorded step) may hold pro, which is refused now." },
+        { "a result enum, without a value", true, true, "result.level no longer has pro: an answer kept under its key before (a retry's replay) may hold pro, which is refused now" },
         { "a result choice, with a case", true, true, "result.card has its 2 case now: a client built on catalog.json can't read its 2 case" },
-        { "a result choice, without a case", true, true, "result.card no longer has its card case: an answer the platform kept before" },
+        { "a result choice, without a case", true, true, "result.card no longer has its card case: an answer kept under its key before" },
         { "its access", true, true, "access is 'admin', was 'member'" },
         { "its scope", true, true, "scoped by caller, was input" },
         { "its streaming", true, true, "now a subscription, and was answered once" },
@@ -171,6 +171,37 @@ public sealed class CatalogDiffTests
         var watch = Op() with { Streams = true, Effects = Effects.Read, Idempotency = Idempotency.Safe };
 
         Assert.Equal(breaking, Assert.Single(CatalogDiff.Between([watch], [Built[change](watch)])).Breaking);
+    }
+
+    /// <summary>
+    /// What the platform kept is read again only where it keeps one: a key keeps a write's answer that carries no secret, and
+    /// a process's step records an answer of what a process may send (not <c>Idempotency.None</c>). An internal operation
+    /// answers no client, so with neither kept, a result read across the deploy has no reader.
+    /// </summary>
+    [Theory]
+    [InlineData(true, Idempotency.Conflicts, true, "an answer kept under its key before (a retry's replay) is without it, and it's required; an answer a process's step recorded before is without it")]
+    [InlineData(false, Idempotency.Conflicts, true, "an answer a process's step recorded before is without it")]
+    [InlineData(true, Idempotency.None, true, "an answer kept under its key before (a retry's replay) is without it, and it's required.")]
+    [InlineData(false, Idempotency.None, false, "result.eta is new and required.")]
+    public void An_answer_is_read_again_only_where_the_platform_keeps_one(bool replayable, Idempotency idempotency, bool breaking, string message)
+    {
+        var inside = Op() with { Internal = true, Replayable = replayable, Idempotency = idempotency };
+
+        var change = Assert.Single(CatalogDiff.Between([inside], [Built["a result member, new without a default"](inside)]));
+
+        Assert.Equal(breaking, change.Breaking);
+        Assert.Contains(message, change.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_read_keeps_nothing_under_a_key_but_a_process_records_its_answer()
+    {
+        var read = Op() with { Internal = true, Effects = Effects.Read, Idempotency = Idempotency.Safe };
+
+        var change = Assert.Single(CatalogDiff.Between([read], [Built["a result member, new without a default"](read)]));
+
+        Assert.StartsWith("result.eta is new and required: an answer a process's step recorded before is without it, and it's required. Fix: ",
+            change.Message, StringComparison.Ordinal);
     }
 
     /// <summary>No client calls an internal operation, so what's read across the deploy is a job's input and an answer kept.</summary>

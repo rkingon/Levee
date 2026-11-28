@@ -659,30 +659,35 @@ An overload that's the same action calls the one marked.
 Every action is sent again (Levee's retries, a job's, a process's next run, a run after a crash), so each declares what
 it does at the vendor, as a kind sending it again does nothing twice to: `Acts.Reads`, changing nothing there;
 `Acts.Idempotently`, landing the same state however often it's sent (an upsert by id, a delete by id); or `Acts.ByKey`,
-held by the vendor to the idempotency key it carries. A keyed action sends a request that carries its key, one it was
-handed rather than one it makes, and no other action sends one, which it has no header for. The rule follows the request
-and the key through the method that sends them, its local functions and lambdas included: through its locals, the
-request's own `With...` calls and either arm of a condition. So these are refused:
+held by the vendor to the idempotency key it carries. A keyed action sends a request that carries its key, made of what
+it was handed, and no other action sends one, which it has no header for. A key is held by how it's written, not by
+following its values, since a rule that follows them through a method always misses one more way (a compound
+assignment, a helper): the request is built in the send, with `.WithIdempotencyKey(...)` on it, and the key is made
+only of the action's own parameters (what the operation was asked, passed in by the adapter), their members, constants,
+and interpolation or `+` of those. So these are refused:
 
-- a keyed action whose request, followed back, never had `.WithIdempotencyKey(key)` put on it;
-- a `WithIdempotencyKey` whose result is dropped: a `ProviderRequest` is never changed in place, so the request sent
-  carries none;
-- a key built from `Guid.NewGuid()`, `Guid.CreateVersion7()` or a random number, there or in a local it was kept in: a
-  new act at the vendor each run;
+- a keyed action whose request isn't written in the send with `.WithIdempotencyKey(...)` on it: one kept in a local,
+  handed in or made elsewhere could carry none;
+- a `WithIdempotencyKey` put on any request but the one sent there, its result dropped or kept;
+- a key that reads anything but the action's parameters: a local (`key += Guid.NewGuid()`), a field, a call
+  (`Guid.NewGuid()`, `orderId.ToUpperInvariant()`), each of which may be made where it's sent, a new act at the vendor
+  each run;
 - a key sent by an action that isn't `Acts.ByKey`.
 
-A request or a key handed in (a parameter, a field, what another method returns) isn't followed past where it came in:
-taking the key from what the operation was asked (an order's id) is the action's to do, and the rule sees that it's
-handed in, not where from. The client holds the rest before a send, and its last handler holds every attempt to the key
-it was taken with.
+What the caller passes the action's parameters is the caller's to take from what the operation was asked (an order's
+id); the client holds the rest before a send, and its last handler holds every attempt to the key it was taken with.
 
 ```csharp
 // Wrong: a key made where it's sent, a new one each run
 [ProviderAction("charges.create", Acts.ByKey)]
-public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, CancellationToken ct) =>
-    stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey(Guid.NewGuid().ToString()), ct);
+public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string orderId, CancellationToken ct)
+{
+    var key = orderId;
+    key += Guid.NewGuid();
+    return stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey(key), ct);
+}
 
-// Right: the key handed in, from the order the operation was asked to charge
+// Right: the request built in the send, its key made of what the action was handed
 [ProviderAction("charges.create", Acts.ByKey)]
 public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string orderId, CancellationToken ct) =>
     stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey($"order-{orderId}"), ct);
@@ -769,7 +774,8 @@ sees Application; a test may declare its own), as a public, top-level, non-gener
   (`[ValueObject(typeof(Tier))]`: the member's type is the enum); its members each have a value of their own (an alias,
   `Big = Large`, is written by one name, so what a caller means by the other is lost) and a name of their own, told apart
   whatever its case (`Pro` and `PRO` are both `pro`); a record's members are each written under a name of their own the
-  same way; and a member's default is a value the wire writes and reads back as itself, since `catalog.json` records it as what
+  same way; a choice's cases each have a discriminator of their own (two under `"x"` leave a reader no way to tell which it
+  was sent; `"1"` and `1` are two); and a member's default is a value the wire writes and reads back as itself, since `catalog.json` records it as what
   a caller that leaves the member out is read as: not a struct's zero (`Guid Id = default`, whose JSON only its converter
   knows; make it `Guid? Id = null`), not null where the member takes none (`string Note = null!`, read in as a null the
   wire refuses to write back out), not an enum value no member names, not a number JSON has none for (`double.NaN`), not
@@ -1126,10 +1132,21 @@ An access policy or an admission decides whether a call runs. It runs for calls 
 freely, for every recheck of a stream, and for a write whose own transaction may roll back: what it sent, enqueued or
 asked a vendor for would be done for a call that never ran, or done again. So it holds nothing that acts: the
 dispatcher, `IJobs` (a job or a process started), Oxbow's client, or a vendor's typed provider client, in its
-constructor, a field or a property, alone or inside another type (`Func<IJobs>`, `Lazy<Dispatcher>`).
+constructor, a field or a property, alone or inside another type (`Func<IJobs>`, `Lazy<Dispatcher>`). Nor anything that
+resolves services as it runs (`IServiceProvider`, `IServiceScopeFactory`, a keyed provider, an `ObjectFactory`, a class
+of the app's that is one): what that reaches is whatever is asked for, which the build can't follow.
 
-At run time the same holds for what the build can't see (a dependency of a dependency): a job is enqueued and a process
-started only from the handler that's running, and what a check sends is held to what a read may do.
+It reaches none of them through what it holds either. The rule follows the app's own classes a check takes, by their
+constructors, fields and properties (`Quota(Ledger ledger)`, where `Ledger` holds `IJobs`, is refused, the message naming
+the path), and a port by every adapter of it the project sees; at a composition root, a referenced project's check is
+followed through the adapters only the root sees. A vendor's client reached through a port is that adapter's to use: it
+sends nothing but a read (`Acts.Reads`) outside an operation's handler, and a check runs as none.
+
+What the build can't follow, the dispatcher still bounds as it runs: an interface that isn't a port (its implementation
+is whatever the app registers), a port whose adapters the project doesn't reference (a check in Application, reported at
+the composition root instead), a framework type's own members. A job is enqueued and a process started only from the
+handler that's running; what a check sends is held to what a read may do, each check in a holder of its own; and a task a
+check started acts for no call once that check returns, whatever else of its call still runs.
 
 ```csharp
 // Wrong: an admission that enqueues as it admits (LEVEE117)

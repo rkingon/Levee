@@ -117,6 +117,39 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task A_job_whose_operation_has_since_come_to_declare_a_repeat_unsafe_is_cancelled_before_it_runs()
+    {
+        using var host = Build();
+        var tenant = $"t{Guid.NewGuid():N}";
+        var id = Guid.CreateVersion7();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var input = ContractWire.Snapshot(dispatcher.Catalog.Find(typeof(WriteNeverTwice))!, new WriteNeverTwice(id, tenant)).Value.Wire;
+        // Queued when it declared a repeat safe, as an earlier build's IJobs would have; it declares Idempotency.None now.
+        var queuer = Host.CreateApplicationBuilder();
+        queuer.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        queuer.Services.AddOxbow();
+        using (var earlier = queuer.Build())
+        {
+            await earlier.Services.GetRequiredService<IOxbowClient>().InsertAsync(new OperationJob("probe.write_never_twice", input, $"ada@{tenant}", false, tenant),
+                cancellationToken: Ct);
+        }
+
+        await host.StartAsync(Ct);
+        const string Ended = "select coalesce(max(state::text), '') from oxbow_job where args::text like '%' || $1 || '%' "
+            + "and state in ('completed', 'cancelled', 'discarded')";
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        string state;
+        while ((state = await postgres.TextAsync(Ended, id.ToString())) == "" && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100, Ct);
+        }
+        await host.StopAsync(Ct);
+
+        Assert.Equal("cancelled", state);
+        Assert.False(Tries.Of.ContainsKey(id));
+    }
+
+    [Fact]
     public async Task An_admission_enqueues_nothing_and_what_it_checks_commits_nothing()
     {
         using var host = Build();

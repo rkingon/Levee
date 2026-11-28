@@ -14,7 +14,7 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private IHost Build(string bannedWords = "none", TimeSpan? slowSave = null)
+    private IHost Build(string bannedWords = "none", TimeSpan? slowSave = null, bool admissionReadsTheNote = false)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = bannedWords;
@@ -31,6 +31,10 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
         builder.Services.AddLeveePostgres<SampleDbContext>();
         builder.Services.AddLeveeOxbow();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        if (admissionReadsTheNote)
+        {
+            builder.Services.AddScoped<IAdmission, ReadsTheNoteItEdits>();
+        }
         return builder.Build();
     }
 
@@ -44,6 +48,39 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
 
     private Task<long> Audited(string tenant) =>
         postgres.CountAsync("select count(*) from levee_audit where scope = $1 and operation = 'notes.create'", tenant);
+
+    [Fact]
+    public async Task A_versioned_edits_keyed_retry_answers_what_it_did_though_its_admission_reads_the_root_it_moved()
+    {
+        using var host = Build(admissionReadsTheNote: true);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "first"), ada, Ct)).Value;
+        var edit = new EditNote(note.Id, tenant, "second", note.Version);
+
+        var first = await dispatcher.SendAsync(edit, ada, "edit-1", Ct);
+        var again = await dispatcher.SendAsync(edit, ada, "edit-1", Ct);
+        var stale = await dispatcher.SendAsync(new EditNote(note.Id, tenant, "third", note.Version), ada, "edit-2", Ct);
+
+        Assert.True(first.IsSuccess, first.Error?.Code);
+        Assert.Equal(first.Value, again.Value);
+        Assert.Equal(LeveeErrors.Stale, stale.Error!.Code);
+    }
+
+    [Fact]
+    public async Task A_fresh_versioned_request_on_a_root_its_admission_read_since_it_moved_is_stale_before_its_handler_acts()
+    {
+        using var host = Build(admissionReadsTheNote: true);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "first"), ada, Ct)).Value;
+        Assert.True((await dispatcher.SendAsync(new EditNote(note.Id, tenant, "second", note.Version), ada, Ct)).IsSuccess);
+
+        var touched = await dispatcher.SendAsync(new TouchNote(note.Id, tenant, note.Version), ada, "touch-1", Ct);
+
+        Assert.Equal(LeveeErrors.Stale, touched.Error!.Code);
+        Assert.False(TouchNoteHandler.Acted.ContainsKey(note.Id));
+    }
 
     [Fact]
     public async Task Equal_requests_at_once_make_one_write_and_both_answer_it()
@@ -274,4 +311,45 @@ internal sealed class SayNulHandler : IOperationHandler<SayNul, string>
 {
     public Task<Result<string>> HandleAsync(SayNul operation, OperationContext context, CancellationToken ct) =>
         Task.FromResult<Result<string>>("a\u0000b");
+}
+
+/// <summary>Reads, tracked, the note an edit names, as an admission deciding by its state would.</summary>
+internal sealed class ReadsTheNoteItEdits(SampleDbContext db) : IAdmission
+{
+    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
+    {
+        var id = operation switch
+        {
+            EditNote edit => edit.Id,
+            TouchNote touch => touch.Id,
+            _ => (Guid?)null,
+        };
+        if (id is { } named)
+        {
+            _ = await db.Set<Sample.Domain.Note>().SingleOrDefaultAsync(n => n.Id == named, ct);
+        }
+        return null;
+    }
+}
+
+/// <summary>Held to the note's version its caller saw, and acts on it (a vendor's call, say) without writing it.</summary>
+[Operation("probe.touch_note", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record TouchNote(Guid Id, string Tenant, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    uint IVersionedOperation.ExpectedVersion => Version;
+
+    Guid IVersionedOperation<Guid>.RootId => Id;
+}
+
+internal sealed class TouchNoteHandler : IOperationHandler<TouchNote, Unit>
+{
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, bool> Acted = new();
+
+    public Task<Result<Unit>> HandleAsync(TouchNote operation, OperationContext context, CancellationToken ct)
+    {
+        Acted[operation.Id] = true;
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
 }

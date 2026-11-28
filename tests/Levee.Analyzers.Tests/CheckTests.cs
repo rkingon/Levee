@@ -7,7 +7,7 @@ public sealed class CheckTests
 {
     private static readonly MetadataReference Http = MetadataReference.CreateFromFile(typeof(Levee.Http.ProviderClient<>).Assembly.Location);
 
-    private static Task<Probe.Output> Compile(string role, string source) =>
+    private static Task<Probe.Output> Compile(string role, string source, params MetadataReference[] more) =>
         Probe.CompileAsync(role, $$"""
             using System;
             using System.Threading;
@@ -17,7 +17,9 @@ public sealed class CheckTests
             namespace App;
             public interface IMembers { Task<bool> HasAsync(string subject, CancellationToken ct); }
             {{source}}
-            """, $"App.{role}", GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, Http);
+            """, $"App.{role}", [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, Http, .. more]);
+
+    private const string Admits = "public Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) => Task.FromResult<Error?>(null);";
 
     private static string[] Checks(Probe.Output output) => [.. output.Errors.Where(d => d.Id == "LEVEE117").Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture))];
 
@@ -34,6 +36,60 @@ public sealed class CheckTests
         var refused = Assert.Single(Checks(output));
         Assert.Contains($"it holds {held}", refused, StringComparison.Ordinal);
         Assert.Contains("Fix: decide from the request and what its ports read", refused, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("internal sealed class Gate(IServiceProvider services) : IAdmission { " + Admits + " }", "services (IServiceProvider)")]
+    [InlineData("internal sealed class Gate(Func<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory> scopes) : IAdmission { " + Admits + " }",
+        "scopes (Func<IServiceScopeFactory>)")]
+    [InlineData("internal sealed class Container : System.IServiceProvider { public object? GetService(Type type) => null; } internal sealed class Gate(Container container) : IAdmission { " + Admits + " }",
+        "container (Container)")]
+    public async Task A_check_that_holds_a_service_lookup_is_refused_since_the_build_cant_follow_it(string check, string held)
+    {
+        var output = await Compile("Application", check);
+
+        var refused = Assert.Single(Checks(output));
+        Assert.Contains($"it holds {held}, which resolves services by type as it runs", refused, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task What_a_check_holds_is_followed_into_the_apps_own_classes()
+    {
+        var output = await Compile("Application", "internal sealed class Ledger(Ledgers ledgers) { } internal sealed class Ledgers(IJobs jobs) { } "
+            + "internal sealed class Gate(Ledger ledger) : IAdmission { " + Admits + " }");
+
+        Assert.Contains("it holds ledger (Ledger → Ledgers → IJobs)", Assert.Single(Checks(output)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_port_is_followed_to_its_adapters_where_the_build_sees_them_and_a_vendor_read_through_one_is_the_adapters()
+    {
+        var output = await Compile("Adapter", """
+            [Port] public interface IUsage { Task<int> UsedAsync(CancellationToken ct); }
+            [Port] public interface IQuotes { Task<int> QuoteAsync(CancellationToken ct); }
+            internal sealed class Usage(IJobs jobs) : IUsage { public Task<int> UsedAsync(CancellationToken ct) => Task.FromResult(jobs is null ? 0 : 1); }
+            [Provider("vendor")]
+            public sealed class Vendor(ProviderClient<Vendor> vendor) { private readonly ProviderClient<Vendor> _vendor = vendor; }
+            internal sealed class Quotes(Vendor vendor) : IQuotes { public Task<int> QuoteAsync(CancellationToken ct) => Task.FromResult(vendor is null ? 0 : 1); }
+            """ + "internal sealed class ByUsage(IUsage usage) : IAdmission { " + Admits + " } internal sealed class ByQuotes(IQuotes quotes) : IAdmission { " + Admits + " }");
+
+        Assert.Contains("ByUsage is an admission, and it holds usage (IUsage → Usage → IJobs)", Assert.Single(Checks(output)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_referenced_projects_check_is_followed_at_the_composition_root_through_the_adapters_only_it_sees()
+    {
+        var application = await Compile("Application", "[Port] public interface IUsage { Task<int> UsedAsync(CancellationToken ct); } "
+            + "public sealed class ByUsage(IUsage usage) : IAdmission { " + Admits + " }");
+        Assert.Empty(Checks(application));
+        var adapter = await Compile("Adapter",
+            "internal sealed class Usage(Dispatcher dispatcher) : IUsage { public Task<int> UsedAsync(CancellationToken ct) => Task.FromResult(dispatcher is null ? 0 : 1); }",
+            application.Reference());
+
+        var composition = await Compile("Composition", "", application.Reference(), adapter.Reference());
+
+        Assert.Contains("App.ByUsage is an admission, and what it holds as usage reaches, through a port's adapter its own project doesn't see, what acts or "
+            + "resolves services (IUsage → Usage → Dispatcher)", Assert.Single(Checks(composition)), StringComparison.Ordinal);
     }
 
     [Fact]

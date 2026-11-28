@@ -35,6 +35,10 @@ measurement, is logged as a warning, and the call ends as it would have, its res
 made at its first measurement, not with the types every call needs, so one that throws as the meter publishes it is
 logged, that measurement skipped, and nothing else is touched: `Dispatcher.Source` and every call go on.
 
+One listener failure is .NET's to hold, not Levee's: an `ActivityListener` whose `ShouldListenTo` throws breaks making any
+`ActivitySource` in the process, Levee's `Dispatcher.Source` among them (shipped public API, made as the dispatcher's type
+is), and every library's alike. Keep `ShouldListenTo` to a comparison of the source's name.
+
 | Attribute | What it says |
 |---|---|
 | `levee.operation` | The operation's name in the catalog. |

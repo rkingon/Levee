@@ -123,7 +123,7 @@ public abstract class OperationDescriptor
     public bool ResultNullable { get; }
 
     /// <summary>Runs in a read-only transaction: a write fails at the database.</summary>
-    public bool ReadOnly => (Effects & ~Effects.Read) == Effects.None;
+    public bool ReadOnly => Declared.ReadOnly(Effects);
 
     public bool Audited => !ReadOnly;
 
@@ -136,11 +136,8 @@ public abstract class OperationDescriptor
     /// </summary>
     internal bool MayTryAgain(bool writesHeld) => ReadOnly || writesHeld;
 
-    /// <summary>
-    /// <see cref="MayTryAgain"/> for work that runs at least once (a job, a process's run), which holds a repeat of its writes
-    /// by nothing but what it declares: anything but <see cref="Idempotency.None"/>.
-    /// </summary>
-    internal bool MayRunAgain => MayTryAgain(writesHeld: Idempotency != Idempotency.None);
+    /// <summary><see cref="MayTryAgain"/> for work that runs at least once (a job, a process's run), held by what it declares alone.</summary>
+    internal bool MayRunAgain => Declared.MayRunAgain(Effects, Idempotency);
 
     public static OperationDescriptor Create<TOperation, TResult>(string name, string summary, string access, Effects effects,
         Idempotency idempotency, bool platform, bool @internal = false, IReadOnlyList<Attribute>? metadata = null, IReadOnlyList<string>? errors = null,

@@ -595,7 +595,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             foreach (var admission in admissions)
             {
-                if (await admission.AdmitAsync(operation, context, ct) is { } refused)
+                if (await AdmitOneAsync(admission, operation, context, ct) is { } refused)
                 {
                     observed?.Refused(Refuser.Admission, admission.GetType(), refused);
                     return refused;
@@ -609,6 +609,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
     }
 
+    /// <summary>One admission's decision, in a check's holder of its own: what it left running acts for no call once it returns.</summary>
+    private static async Task<Error?> AdmitOneAsync(IAdmission admission, IOperation operation, OperationContext context, CancellationToken ct)
+    {
+        using (AmbientOperation.Check())
+        {
+            return await admission.AdmitAsync(operation, context, ct);
+        }
+    }
+
     /// <summary>The operation's one time. Postgres keeps microseconds; Linux's clock ticks in 100ns, so an unrounded time wouldn't read back equal.</summary>
     private DateTimeOffset Now()
     {
@@ -619,7 +628,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     private async Task<Error?> AuthorizeAsync(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope,
         Observation? observed, CancellationToken ct)
     {
-        var denied = await access.AuthorizeAsync(new AccessRequest(principal, descriptor, operation, scope), ct);
+        Error? denied;
+        using (AmbientOperation.Check())
+        {
+            denied = await access.AuthorizeAsync(new AccessRequest(principal, descriptor, operation, scope), ct);
+        }
         if (denied is not null)
         {
             LogDenied(log, descriptor.Name, denied.Code);
@@ -693,15 +706,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 await enlist(services.ServiceProvider, ct);
             }
-            if (operation is IVersionedOperation versioned)
-            {
-                unit.Expect(versioned);
-            }
             var context = new OperationContext(principal, descriptor, scope, Now());
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             foreach (var admission in services.ServiceProvider.GetServices<IAdmission>())
             {
-                if (await admission.AdmitAsync(operation, context, ct) is { } refused)
+                if (await AdmitOneAsync(admission, operation, context, ct) is { } refused)
                 {
                     observed.Refused(Refuser.Admission, admission.GetType(), refused);
                     return refused;
@@ -709,7 +718,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             // After the admissions, so a refused caller learns nothing of what a key did; before the handler, so a repeat never runs it.
             var claimed = key is not null && !scope.ReadOnly
-                ? new IdempotencyKey(principal.Subject, descriptor.Name, key, Hash(scope, sent), options.IdempotencyKeyLifetime, Replayable: !DeclaresSecret(descriptor))
+                ? new IdempotencyKey(principal.Subject, descriptor.Name, key, Hash(scope, sent), options.IdempotencyKeyLifetime,
+                    Replayable: Declared.KeptByKey(descriptor.Effects, descriptor.Streams, replayable: !DeclaresSecret(descriptor)))
                 : null;
             if (claimed is not null)
             {
@@ -731,6 +741,12 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                         var answer = Read(descriptor, first);
                         return Result<object?>.Success(wire is not null ? first : answer);
                 }
+            }
+            // Held to the version its caller saw from here, a fresh request's alone: a key's repeat answers what it did, whose own
+            // write moved that version. A root an admission already loaded is held as it was read; one loaded after, as it loads.
+            if (operation is IVersionedOperation versioned)
+            {
+                unit.Expect(versioned);
             }
             var handle = descriptor.HandlerOf(services.ServiceProvider);
             observed.Ran();

@@ -549,11 +549,17 @@ public static class LeveeJson
         {
             return null;
         }
-        // Every member, its mark and what its own type carries both counted: a [Personal] member holding a [Secret] is a secret.
-        var members = type.GetProperties(Everything)
-            .Where(p => p.GetIndexParameters().Length == 0 && (p.GetMethod?.IsPublic == true || p.IsDefined(typeof(JsonIncludeAttribute), inherit: true)))
-            .SelectMany(p => new string?[] { Mark(p, type), CarriedMark(p.PropertyType, seen) })
-            .Concat(type.GetFields(Everything).Where(f => f.IsDefined(typeof(JsonIncludeAttribute), inherit: false) || (f.IsPublic && !f.IsStatic)).Select(f => CarriedMark(f.FieldType, seen)))
+        // Every member each declaring type holds (SecretHolding's rule, the generator's too), a base's private ones included, its
+        // mark and what its own type carries both counted: a [Personal] member holding a [Secret] is a secret.
+        var members = Declaring(type).SelectMany(declaring => declaring.GetProperties(Everything | System.Reflection.BindingFlags.DeclaredOnly)
+                .Where(p => SecretHolding.Holds(property: true, instance: true, declaredByCompiler: false, indexer: p.GetIndexParameters().Length > 0,
+                    publicRead: p.GetMethod?.IsPublic == true, included: p.IsDefined(typeof(JsonIncludeAttribute), inherit: false)))
+                .SelectMany(p => new string?[] { Mark(p, type), CarriedMark(p.PropertyType, seen) })
+                .Concat(declaring.GetFields(Everything | System.Reflection.BindingFlags.DeclaredOnly)
+                    .Where(f => SecretHolding.Holds(property: false, instance: !f.IsStatic,
+                        declaredByCompiler: f.IsDefined(typeof(System.Runtime.CompilerServices.CompilerGeneratedAttribute), inherit: false), indexer: false,
+                        publicRead: f.IsPublic, included: f.IsDefined(typeof(JsonIncludeAttribute), inherit: false)))
+                    .SelectMany(f => new string?[] { Mark(f, type), CarriedMark(f.FieldType, seen) })))
             .Concat((type.IsGenericType ? type.GetGenericArguments() : []).Select(a => CarriedMark(a, seen)));
         string? strongest = null;
         foreach (var mark in members)
@@ -565,6 +571,18 @@ public static class LeveeJson
             strongest ??= mark;
         }
         return strongest;
+    }
+
+    /// <summary>The type and what declares its members besides: a class's bases, an interface's own interfaces, each the app's.</summary>
+    private static IEnumerable<Type> Declaring(Type type) =>
+        (type.IsInterface ? type.GetInterfaces().Prepend(type) : Bases(type)).Where(t => SecretHolding.Walks(t.Namespace));
+
+    private static IEnumerable<Type> Bases(Type type)
+    {
+        for (var t = type; t is not null; t = t.BaseType)
+        {
+            yield return t;
+        }
     }
 
     /// <summary>The first <see cref="SecretAttribute"/> property anywhere in <paramref name="type"/>'s wire shape, or null.</summary>

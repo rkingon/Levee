@@ -709,6 +709,30 @@ public sealed class ProviderTests : IDisposable
         Assert.Equal(2, _transport.Sent.Count);
     }
 
+    /// <summary>
+    /// Five minutes on the clock the provider's pipeline keeps, past <c>HttpClient</c>'s own 100 seconds: the deadline is
+    /// <see cref="ProviderOptions.TotalTimeout"/> alone. The client's own timer runs on the wall clock, so it's shown off by
+    /// a registration that sets it to 100 milliseconds and a call that outlives them.
+    /// </summary>
+    [Fact]
+    public async Task A_call_is_held_to_its_total_timeout_alone_whatever_the_clients_own_timer_says()
+    {
+        _transport.Hangs();
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var vendor = Vendor(o => (o.TotalTimeout, o.AttemptTimeout, o.Retries) = (TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5), 0),
+            client: b => b.ConfigureHttpClient(http => http.Timeout = TimeSpan.FromMilliseconds(100)), more: s => s.AddSingleton<TimeProvider>(clock));
+
+        var call = vendor.LookupAsync("p", Ct);
+        await Sent(1);
+        clock.Advance(TimeSpan.FromSeconds(120));
+        await Task.Delay(400, Ct);
+        Assert.False(call.IsCompleted);
+        clock.Advance(TimeSpan.FromMinutes(3));
+        var quote = await call;
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error!.Code);
+    }
+
     /// <summary>Until the vendor has had <paramref name="count"/> requests: what a test moving the clock waits for before each move.</summary>
     private async Task Sent(int count)
     {

@@ -161,6 +161,32 @@ internal sealed class LingersAsItAdmits(Dispatcher dispatcher) : IAdmission
     }
 }
 
+/// <summary>A read whose admission leaves a task that sends a read, which its own handler releases and waits on.</summary>
+[Operation("probe.released_by_its_handler", "member", Platform = true)]
+public sealed record ReleasedByItsHandler(Guid Id) : IOperation<string>;
+
+internal sealed class ReleasedByItsHandlerHandler : IOperationHandler<ReleasedByItsHandler, string>
+{
+    public async Task<Result<string>> HandleAsync(ReleasedByItsHandler operation, OperationContext context, CancellationToken ct)
+    {
+        var (release, sent) = Lingered.Of[operation.Id];
+        release.SetResult();
+        return await sent;
+    }
+}
+
+internal sealed class LeavesAReadAsItAdmits(Dispatcher dispatcher) : IAdmission
+{
+    public Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
+    {
+        if (operation is ReleasedByItsHandler { Id: var id })
+        {
+            Lingered.Leave(dispatcher, id, Child.Reads, context);
+        }
+        return Task.FromResult<Error?>(null);
+    }
+}
+
 /// <summary>A scoped service of the operation's whose disposal throws, as the operation's scope is disposed.</summary>
 internal sealed class DisposesBadly : IDisposable
 {
@@ -268,6 +294,19 @@ public sealed class SentEffectsTests
 
         Assert.True(lingered.IsSuccess);
         Assert.Equal(LeveeErrors.Internal, await sent);
+        Assert.False(ChildrenRan.Of.ContainsKey(id));
+    }
+
+    [Fact]
+    public async Task What_a_check_left_running_acts_for_no_call_once_the_check_returned_though_its_call_goes_on()
+    {
+        var id = Guid.CreateVersion7();
+        var dispatcher = DispatcherTests.Services(new Store(), new Outcomes(), more: s => s.AddScoped<IAdmission, LeavesAReadAsItAdmits>())
+            .GetRequiredService<Dispatcher>();
+
+        var answered = await dispatcher.SendAsync(new ReleasedByItsHandler(id), Ada, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, answered.Value);
         Assert.False(ChildrenRan.Of.ContainsKey(id));
     }
 

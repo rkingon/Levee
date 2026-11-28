@@ -38,6 +38,8 @@ public sealed class Alpha4AuditTests
     [InlineData("[System.Flags] public enum Tags { None = 0, Red = 1, Blue = 2 }", "Tags A", "is [Flags]")]
     [InlineData("[System.Flags] public enum Tags { None = 0, Red = 1, Blue = 2 }", "System.Collections.Generic.Dictionary<Tags, int> A", "is [Flags]")]
     [InlineData(TierValue, "Tier A", "is a value object written as the enum Plan")]
+    // Round four: a choice whose cases a reader can't tell apart.
+    [InlineData(TwoAsOne, "Shape A", "names Circle and Square by one discriminator, \"x\"")]
     public async Task What_the_catalog_cant_show_as_the_wire_writes_it_is_outside_the_language(string types, string members, string problem)
     {
         var output = await Compile(types, members);
@@ -47,7 +49,22 @@ public sealed class Alpha4AuditTests
         Assert.Contains("Fix: ", refused, StringComparison.Ordinal);
     }
 
+    private const string TwoAsOne = """
+        [System.Text.Json.Serialization.JsonDerivedType(typeof(Circle), "x")][System.Text.Json.Serialization.JsonDerivedType(typeof(Square), "x")]
+        public abstract record Shape;
+        public sealed record Circle(int R) : Shape;
+        public sealed record Square(int Side) : Shape;
+        """;
+
+    private const string StringAndNumber = """
+        [System.Text.Json.Serialization.JsonDerivedType(typeof(Circle), "1")][System.Text.Json.Serialization.JsonDerivedType(typeof(Square), 1)]
+        public abstract record Shape;
+        public sealed record Circle(int R) : Shape;
+        public sealed record Square(int Side) : Shape;
+        """;
+
     [Theory]
+    [InlineData(StringAndNumber, "Shape A")]
     [InlineData(Size, "Size A = Size.Large, Size? B = null, Size? C = Size.Small")]
     [InlineData("", "int A = 0, int B = default, int? C = default, string? D = null, System.Guid? E = null, double F = 0.5")]
     [InlineData("public enum Plan { ProPlan, Free }", "Plan A = Plan.ProPlan, System.Collections.Generic.Dictionary<Plan, int> B")]

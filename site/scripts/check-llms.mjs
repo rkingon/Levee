@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { origin, read, root, rules } from '../src/lib/source.mjs';
+import { origin, pages as publishedPages, read, root, rules } from '../src/lib/source.mjs';
 import { sidebar } from '../src/lib/sidebar.mjs';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
@@ -34,9 +34,18 @@ function prose(markdown) {
 		.join('\n');
 }
 
-const named = sidebar.flatMap(({ items }) => items.filter((item) => typeof item === 'string'));
+// What's expected is what the site publishes, not what the sidebar lists: the llms files follow the sidebar, so a page the
+// sidebar leaves out would be left out of both and agreed on.
+const published = publishedPages();
+const named = new Set(sidebar.flatMap(({ items }) => items.filter((item) => typeof item === 'string')));
+for (const { source, slug } of published) {
+	if (!named.has(slug)) fail(`the sidebar doesn't list ${source} (${slug}), so neither the site's navigation nor the llms files have it.`);
+}
+for (const slug of named) {
+	if (!published.some((page) => page.slug === slug)) fail(`the sidebar lists ${slug}, which no page in the repository is.`);
+}
 const ruleList = rules().list;
-const urls = [...named.map((slug) => `${origin}${slug}/`), `${origin}rules/`, ...ruleList.map((r) => `${origin}rules/${r.slug}/`)];
+const urls = [...published.map(({ slug }) => `${origin}${slug}/`), `${origin}rules/`, ...ruleList.map((r) => `${origin}rules/${r.slug}/`)];
 
 const index = load('llms.txt');
 const full = load('llms-full.txt');
@@ -59,7 +68,7 @@ for (const url of urls) {
 	if (!full.includes(`\nURL: ${url}\n`)) fail(`llms-full.txt doesn't have the page ${url}`);
 }
 const pages = full.match(/^URL: /gm)?.length ?? 0;
-if (pages !== urls.length) fail(`llms-full.txt has ${pages} pages; the sidebar and docs/rules.md have ${urls.length}.`);
+if (pages !== urls.length) fail(`llms-full.txt has ${pages} pages; the repository's pages and docs/rules.md are ${urls.length}.`);
 // Each page runs from its URL line to the next page's title; a title over nothing is a page lost.
 for (const page of full.split(/^URL: /m).slice(1)) {
 	const [url, ...rest] = page.split('\n');

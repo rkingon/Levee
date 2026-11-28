@@ -22,7 +22,7 @@ internal static class CatalogDiff
     public static IReadOnlyList<CatalogChange> Of(string publishedText, string source, IReadOnlyList<View> built)
     {
         var changes = Between(CatalogFile.Parse(publishedText, source), built);
-        return changes.Count == 0 && CatalogFile.Serialize(built) != publishedText.ReplaceLineEndings("\n")
+        return changes.Count == 0 && CatalogFile.Serialize(built) != Files.Lf(publishedText)
             ? [new CatalogChange(null, false, $"{CatalogFile.Name} isn't what the build writes, though nothing a client or a job reads changed (an order, a type's name).")]
             : changes;
     }
@@ -96,7 +96,7 @@ internal static class CatalogDiff
         // A key's retry is answered what was kept only while the result can carry no secret: kept no longer, it can't be read again.
         if (was.Replayable != now.Replayable)
         {
-            var kept = now.Replayable ? null : Exchange.OfResult(was).FirstOrDefault(e => e.Kept);
+            var kept = now.Replayable ? null : Exchange.OfResult(was).FirstOrDefault(e => e.Replay);
             Change(kept is not null, now.Replayable
                 ? "its result carries no [Secret] now: a write retried under its key is answered what was kept."
                 : $"its result may carry a [Secret] now, so what it answers isn't kept, and a write retried under its key is refused idempotency.replayed"
@@ -160,8 +160,8 @@ internal static class CatalogDiff
     /// <param name="WrittenBefore">The writer is built on the published catalog and the reader on the build's; else the reverse.</param>
     /// <param name="Tolerant">The reader skips a member it doesn't know (<c>LeveeJson.Answers</c>); else it refuses one.</param>
     /// <param name="LeavesOut">The writer may leave out a member with a default, as a caller may; a serializer writes every one.</param>
-    /// <param name="Kept">The writer is the platform, keeping what it answered for its reader to read again later.</param>
-    private sealed record Exchange(string Who, bool WrittenBefore, bool Tolerant, bool LeavesOut, bool Kept = false)
+    /// <param name="Replay">The writer is the platform keeping a write's answer under its key, for a retry under the key to read.</param>
+    private sealed record Exchange(string Who, bool WrittenBefore, bool Tolerant, bool LeavesOut, bool Replay = false)
     {
         /// <summary>
         /// What's sent: by a caller built on the published catalog, which may leave out what has a default; and kept by a job
@@ -175,14 +175,19 @@ internal static class CatalogDiff
                 : null);
 
         /// <summary>
-        /// What's answered: read by a client built on the published catalog, from the build's platform; and an answer the
-        /// published platform kept (a key's replay, a process's recorded step), read by the build's. Both read tolerantly, and
-        /// an answer writes every member. A stream's item isn't kept; an internal operation answers no client.
+        /// What's answered: read by a client built on the published catalog, from the build's platform; and what the published
+        /// platform kept, read by the build's: a write's answer under its key, and a process's recorded step, each only where
+        /// the platform keeps one (<see cref="Levee.Declared"/>). All read tolerantly, and an answer writes every member. An
+        /// internal operation answers no client.
         /// </summary>
         public static Exchange[] OfResult(View was) => Of(
             was.Internal ? null : new Exchange($"a client built on {CatalogFile.Name}", WrittenBefore: false, Tolerant: true, LeavesOut: false),
-            was.Streams ? null : new Exchange("an answer the platform kept before (a key's replay, a process's recorded step)", WrittenBefore: true, Tolerant: true,
-                LeavesOut: false, Kept: true));
+            Levee.Declared.KeptByKey(was.Effects, was.Streams, was.Replayable)
+                ? new Exchange("an answer kept under its key before (a retry's replay)", WrittenBefore: true, Tolerant: true, LeavesOut: false, Replay: true)
+                : null,
+            Levee.Declared.KeptByStep(was.Effects, was.Idempotency, was.Streams)
+                ? new Exchange("an answer a process's step recorded before", WrittenBefore: true, Tolerant: true, LeavesOut: false)
+                : null);
 
         private static Exchange[] Of(params Exchange?[] exchanges) => [.. exchanges.OfType<Exchange>()];
 

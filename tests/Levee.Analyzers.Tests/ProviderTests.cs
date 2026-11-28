@@ -330,19 +330,28 @@ public sealed class ProviderTests
     [InlineData("""
         [ProviderAction("charge", Acts.ByKey)]
         public Task<Result<Unit>> ChargeAsync(Quote quote, CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Post("charges", quote), ct);
-        """, "Other.ChargeAsync is held to its key, and the request it sends has none")]
+        """, "Other.ChargeAsync MISSING")]
     [InlineData("""
         [ProviderAction("charge", Acts.ByKey)]
-        public Task<Result<Unit>> ChargeAsync(Quote quote, bool rush, CancellationToken ct)
+        public Task<Result<Unit>> ChargeAsync(Quote quote, bool rush, string orderId, CancellationToken ct)
         {
-            var request = ProviderRequest.Post("charges", quote);
-            if (rush)
-            {
-                request = request.WithHeader("X-Rush", "1");
-            }
+            var request = ProviderRequest.Post("charges", quote).WithIdempotencyKey(orderId);
             return other.SendAsync<Unit>(rush ? request : request.WithQuery("slow", "1"), ct);
         }
-        """, "Other.ChargeAsync is held to its key, and the request it sends has none")]
+        """, "Other.ChargeAsync MISSING")]
+    [InlineData("""
+        [ProviderAction("capture", Acts.ByKey)]
+        public Task<Result<Unit>> CaptureAsync(string orderId, CancellationToken ct)
+        {
+            var request = ProviderRequest.Post("captures");
+            request = request.WithIdempotencyKey(orderId).WithHeader("X-Version", "2");
+            return other.SendAsync<Unit>(request, ct);
+        }
+        """, "Other.CaptureAsync puts an idempotency key on a request it doesn't send there")]
+    [InlineData("""
+        [ProviderAction("void", Acts.ByKey)]
+        public Task<Result<Unit>> VoidAsync(ProviderRequest prepared, CancellationToken ct) => other.SendAsync<Unit>(prepared, ct);
+        """, "Other.VoidAsync MISSING")]
     [InlineData("""
         [ProviderAction("charge", Acts.ByKey)]
         public Task<Result<Unit>> ChargeAsync(Quote quote, string key, CancellationToken ct)
@@ -351,7 +360,7 @@ public sealed class ProviderTests
             request.WithIdempotencyKey(key);
             return other.SendAsync<Unit>(request, ct);
         }
-        """, "Other.ChargeAsync makes a request with its idempotency key and drops it")]
+        """, "Other.ChargeAsync puts an idempotency key on a request it doesn't send there")]
     [InlineData("""
         [ProviderAction("charge", Acts.ByKey)]
         public Task<Result<Unit>> ChargeAsync(Quote quote, string key, CancellationToken ct)
@@ -360,40 +369,47 @@ public sealed class ProviderTests
             _ = request.WithIdempotencyKey(key);
             return other.SendAsync<Unit>(request, ct);
         }
-        """, "Other.ChargeAsync is held to its key, and the request it sends has none")]
+        """, "Other.ChargeAsync MISSING")]
     [InlineData("""
         [ProviderAction("upsert", Acts.Idempotently)]
         public Task<Result<Unit>> UpsertAsync(Quote quote, string key, CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Put("quotes", quote).WithIdempotencyKey(key), ct);
         """, "Other.UpsertAsync isn't held to a key, and sends an idempotency key")]
-    [InlineData("""
-        [ProviderAction("charge", Acts.ByKey)]
-        public Task<Result<Unit>> ChargeAsync(Quote quote, CancellationToken ct)
-        {
-            var made = Guid.NewGuid();
-            var key = made.ToString("N");
-            return other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(key), ct);
-        }
-        """, "Other.ChargeAsync sends an idempotency key made where it's sent (Guid.NewGuid)")]
     [InlineData("""
         [ProviderAction("read", Acts.Reads)]
         public Task<Result<Quote>> ReadAsync(string key, CancellationToken ct) => other.SendAsync<Quote>(ProviderRequest.Get("q").WithIdempotencyKey(key), ct);
         """, "Other.ReadAsync isn't held to a key, and sends an idempotency key")]
     [InlineData("""
         [ProviderAction("charge", Acts.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, string orderId, CancellationToken ct)
+        {
+            var key = orderId;
+            key += Guid.NewGuid();
+            return other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(key), ct);
+        }
+        """, "Other.ChargeAsync sends an idempotency key made of key, which isn't what the action was handed")]
+    [InlineData("""
+        [ProviderAction("charge", Acts.ByKey)]
         public Task<Result<Unit>> ChargeAsync(Quote quote, CancellationToken ct) =>
             other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(Guid.NewGuid().ToString()), ct);
-        """, "Other.ChargeAsync sends an idempotency key made where it's sent (Guid.NewGuid)")]
+        """, "Other.ChargeAsync sends an idempotency key made of Guid.NewGuid().ToString(), which isn't what the action was handed")]
     [InlineData("""
         [ProviderAction("charge", Acts.ByKey)]
         public Task<Result<Unit>> ChargeAsync(Quote quote, CancellationToken ct) =>
             other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey($"charge-{Guid.CreateVersion7():N}"), ct);
-        """, "Other.ChargeAsync sends an idempotency key made where it's sent (Guid.CreateVersion7)")]
+        """, "Other.ChargeAsync sends an idempotency key made of Guid.CreateVersion7(), which isn't what the action was handed")]
     [InlineData("""
         [ProviderAction("charge", Acts.ByKey)]
-        public Task<Result<Unit>> ChargeAsync(Quote quote, CancellationToken ct) =>
-            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(Random.Shared.Next().ToString(System.Globalization.CultureInfo.InvariantCulture)), ct);
-        """, "Other.ChargeAsync sends an idempotency key made where it's sent (Random.Next)")]
-    public async Task A_keyed_action_sends_a_request_with_a_key_it_was_handed_and_no_other_action_sends_one(string action, string named)
+        public Task<Result<Unit>> ChargeAsync(Quote quote, string orderId, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(orderId.ToUpperInvariant()), ct);
+        """, "Other.ChargeAsync sends an idempotency key made of orderId.ToUpperInvariant(), which isn't what the action was handed")]
+    [InlineData("""
+        private string _prefix = "order-";
+
+        [ProviderAction("charge", Acts.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, string orderId, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(_prefix + orderId), ct);
+        """, "Other.ChargeAsync sends an idempotency key made of _prefix, which isn't what the action was handed")]
+    public async Task A_keyed_action_sends_its_key_written_in_the_send_of_what_it_was_handed_and_no_other_action_sends_one(string action, string named)
     {
         var output = await Compile("Adapter", $$"""
             [Provider("other")]
@@ -403,38 +419,34 @@ public sealed class ProviderTests
             }
             """);
 
-        Assert.Contains(Raw(output), m => m.StartsWith(named, StringComparison.Ordinal));
+        Assert.Contains(Raw(output), m => m.StartsWith(named.Replace("MISSING", Missing, StringComparison.Ordinal), StringComparison.Ordinal));
     }
 
+    private const string Missing = "is held to its key, and the request it sends isn't written in the send with one";
+
     [Fact]
-    public async Task A_keyed_action_handed_its_key_wherever_in_it_its_sent_is_held()
+    public async Task A_keyed_action_whose_key_is_made_of_its_parameters_in_the_send_is_held()
     {
         var output = await Compile("Adapter", """
+            public sealed record Order(string Id, int Attempt);
+
             [Provider("other")]
             public sealed class Other(ProviderClient<Other> other)
             {
+                private const string Prefix = "order-";
+
                 [ProviderAction("charge", Acts.ByKey)]
                 public Task<Result<Unit>> ChargeAsync(Quote quote, string orderId, CancellationToken ct) =>
                     other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey($"order-{orderId}"), ct);
 
                 [ProviderAction("refund", Acts.ByKey, KeyHeader = "X-Refund-Key")]
-                public Task<Result<Unit>> RefundAsync(string orderId, CancellationToken ct)
-                {
-                    var request = ProviderRequest.Post($"refunds/{Uri.EscapeDataString(orderId)}");
-                    Task<Result<Unit>> Send() => other.SendAsync<Unit>(request.WithIdempotencyKey(orderId), ct);
-                    return Send();
-                }
+                public Task<Result<Unit>> RefundAsync(Order order, CancellationToken ct) =>
+                    other.SendAsync<Unit>(ProviderRequest.Post($"refunds/{Uri.EscapeDataString(order.Id)}").WithIdempotencyKey(Prefix + order.Id + "-" + order.Attempt), ct);
 
                 [ProviderAction("capture", Acts.ByKey)]
-                public Task<Result<Unit>> CaptureAsync(string orderId, CancellationToken ct)
-                {
-                    var request = ProviderRequest.Post("captures");
-                    request = request.WithIdempotencyKey(orderId).WithHeader("X-Version", "2");
-                    return other.SendAsync<Unit>(request, ct);
-                }
-
-                [ProviderAction("void", Acts.ByKey)]
-                public Task<Result<Unit>> VoidAsync(ProviderRequest prepared, CancellationToken ct) => other.SendAsync<Unit>(prepared, ct);
+                public Task<Result<Unit>> CaptureAsync(Guid orderId, CancellationToken ct) =>
+                    other.SendAsync(ProviderRequest.Post("captures").WithIdempotencyKey($"capture-{orderId:N}").WithHeader("X-Version", "2"),
+                        reply => reply.Status == HttpStatusCode.NoContent ? reply.Read<Unit>() : reply.Unexpected(), ct);
             }
             """);
 

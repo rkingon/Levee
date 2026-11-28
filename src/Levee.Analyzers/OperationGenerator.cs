@@ -813,6 +813,12 @@ public sealed class OperationGenerator : IIncrementalGenerator
             {
                 return (here, $"isn't a choice of shapes the wire reads: an abstract record with no members and no base, each subtype deriving from it and named by a discriminator. {Language}");
             }
+            // "1" and 1 are two discriminators on the wire; two subtypes under one leave a reader no way to tell them apart.
+            if (subtypes.GroupBy(d => (d.ConstructorArguments[1].Type?.SpecialType, d.ConstructorArguments[1].Value)).FirstOrDefault(g => g.Count() > 1) is { } shared)
+            {
+                return (here, $"names {string.Join(" and ", shared.Select(d => ((ITypeSymbol)d.ConstructorArguments[0].Value!).Name))} by one discriminator, "
+                    + $"{shared.First().ConstructorArguments[1].ToCSharpString()}, so a reader can't tell which it was sent. Fix: give each [JsonDerivedType] a discriminator of its own");
+            }
             return subtypes.Select(d => (ITypeSymbol)d.ConstructorArguments[0].Value!).Select(t => Shapeless(t, seen, path, input, compilation, stored, own)).FirstOrDefault(p => p is not null);
         }
         if (named.BaseType is { SpecialType: not SpecialType.System_Object } baseType
@@ -1042,7 +1048,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
 
     /// <summary>The path to the first [Secret] member of a contract type, at any depth and in any declared subtype, or null.</summary>
     /// <param name="whole">Inside a value its own converter writes: the wire's redaction can't see which members it writes, so
-    /// every one it holds counts, by its CLR shape, as <c>LeveeJson.FindSecret</c> counts them.</param>
+    /// every one it holds counts, by the rule <c>LeveeJson.FindSecret</c> counts them by (<c>SecretHolding</c>).</param>
     private static string? SecretIn(ITypeSymbol type, HashSet<ITypeSymbol> seen, string path, bool whole = false)
     {
         if (!seen.Add(type) || type is not INamedTypeSymbol named)
@@ -1105,21 +1111,18 @@ public sealed class OperationGenerator : IIncrementalGenerator
         return null;
     }
 
-    private static bool Bcl(INamedTypeSymbol type) =>
-        type.ContainingNamespace?.ToDisplayString() is { } ns && (ns == "System" || ns.StartsWith("System.", StringComparison.Ordinal));
+    private static bool Bcl(INamedTypeSymbol type) => type.ContainingNamespace is { IsGlobalNamespace: false } ns && !SecretHolding.Walks(ns.ToDisplayString());
 
-    /// <summary>The member's type if a value holds it where anything may read it, written on the wire or not: a public getter or field, or one [JsonInclude] adds.</summary>
+    /// <summary>The member's type if a value written whole holds it where anything may read it, by the rule the dispatcher keeps answers by (SecretHolding).</summary>
     private static ITypeSymbol? Held(ISymbol member)
     {
-        if (member.IsStatic || member.IsImplicitlyDeclared)
-        {
-            return null;
-        }
         var included = member.GetAttributes().Any(a => JsonAttribute(a, "JsonIncludeAttribute"));
         return member switch
         {
-            IPropertySymbol { IsIndexer: false } p when p.GetMethod is { DeclaredAccessibility: Accessibility.Public } || included => p.Type,
-            IFieldSymbol f when f.DeclaredAccessibility == Accessibility.Public || included => f.Type,
+            IPropertySymbol p when SecretHolding.Holds(property: true, instance: !p.IsStatic, declaredByCompiler: p.IsImplicitlyDeclared, indexer: p.IsIndexer,
+                publicRead: p.GetMethod is { DeclaredAccessibility: Accessibility.Public }, included) => p.Type,
+            IFieldSymbol f when SecretHolding.Holds(property: false, instance: !f.IsStatic, declaredByCompiler: f.IsImplicitlyDeclared, indexer: false,
+                publicRead: f.DeclaredAccessibility == Accessibility.Public, included) => f.Type,
             _ => null,
         };
     }

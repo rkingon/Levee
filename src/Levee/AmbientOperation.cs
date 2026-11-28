@@ -17,8 +17,8 @@ internal static class AmbientOperation
     public static ICallContext? Current => Running.Value is { State: State.Handler } holder ? holder.Context : null;
 
     /// <summary>
-    /// Whether a call's checks are running (its access policy, its admissions, an authorization asked alone): no operation is
-    /// current, and what they send is bounded as a read's is, since a check has no effects.
+    /// Whether a check is running (an access policy, an admission), or the dispatcher's own code around a call's checks and
+    /// its handler: no operation is current, and what's sent from there is bounded as a read's is, since a check has no effects.
     /// </summary>
     public static bool Checking => Running.Value is { State: State.Checking };
 
@@ -33,9 +33,15 @@ internal static class AmbientOperation
 
     /// <summary>
     /// Makes no operation current until the result is disposed, for a call of its own whose handler hasn't run yet: what runs
-    /// meanwhile is its checks.
+    /// meanwhile is the dispatcher's, its checks each in a holder of its own (<see cref="Check"/>).
     /// </summary>
     public static Restore Suspend() => Hold(new Holder(State.Checking, context: null));
+
+    /// <summary>
+    /// Around one check's own code (an access policy's decision, one admission's), ended as it returns: a task it started and
+    /// left running acts for no call from then on, not as a check until the whole call ends.
+    /// </summary>
+    public static Restore Check() => Hold(new Holder(State.Checking, context: null));
 
     private static Restore Hold(Holder holder)
     {

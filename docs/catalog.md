@@ -75,15 +75,18 @@ result by who writes them on one side of the deploy and reads them on the other:
 | An input | a caller built on the published catalog, which may leave out a member with a default | the platform you're deploying | strictly: a member it doesn't know is refused (`UnmappedMemberHandling.Disallow`) |
 | An input | a job queued under the published catalog, every member as the wire wrote it (only an operation a job may run: one that answers once and isn't `Idempotency.None`) | the platform you're deploying | strictly |
 | A result | the platform you're deploying, every member | a client built on the published catalog | tolerantly: `LeveeClient` skips a member it doesn't know |
-| A result | the published platform, every member: an answer it kept (an idempotency key's replay, a process's recorded step) | the platform you're deploying | tolerantly, as a client reads |
+| A result | the published platform, every member: an answer a key kept, for a retry under the key to be answered (only a write's, answered once, whose result carries no `[Secret]`: `replayable`) | the platform you're deploying | tolerantly, as a client reads |
+| A result | the published platform, every member: an answer a process's step recorded (only an operation a process may send: one that answers once, and reads or isn't `Idempotency.None`) | the platform you're deploying | tolerantly, as a client reads |
 
 A change is breaking when any reader can't read what its writer wrote. Every reader, strict or tolerant, holds a member
 without a default as required, holds a member to its nullability (`RespectRequiredConstructorParameters`,
 `RespectNullableAnnotations`), refuses a value it can't name (an enum's, a choice's case), and reads names whatever their
 case. A default is read only when a writer leaves its member out, which a caller may and a serializer never does. Who reads
-across the deploy follows from the operation: an internal one has no caller or client outside the build, only its jobs
-and what it kept; one a job can't run (`Idempotency.None`, by the rule `IJobs` enqueues by) has no job; a subscription is
-never queued, and its items aren't kept, so its caller and its client are all.
+across the deploy follows from the operation, by the rules the platform runs by (`Queued` for what's enqueued,
+`Declared` for what's kept): an internal one has no caller or client outside the build, only its jobs and what it kept;
+one a job can't run (`Idempotency.None`) has no job, and no step records it, since a process sends only what may run
+again; a read keeps nothing under a key, since a key's retry of it runs it again; a result that may carry a `[Secret]` is
+never kept under a key; a subscription is never queued, and its items aren't kept, so its caller and its client are all.
 
 Every difference fails `diff`, breaking or not: a change left out of `catalog.json` would hide the next one, which the file
 would no longer see as a change (an optional member added unrecorded, then removed). A breaking one is named with whom it
@@ -114,7 +117,7 @@ there's no flag that passes one otherwise.
 
 ### Members, values and cases
 
-Each row follows from the readers above, for an operation answered once that clients call; a type both input and result
+Each row follows from the readers above, for a write answered once that clients call and a key and a step keep; a type both input and result
 carry is judged from each, so a new value in an enum both carry is breaking, from its result.
 
 | Change | In an input | In a result | Why |
@@ -140,7 +143,9 @@ carry is judged from each, so a new value in an enum both carry is breaking, fro
 
 With fewer readers, fewer changes strand anyone: an internal operation's result is read only from what it kept, so a
 value added to it, or null taken now, strands no one, and its input only by its jobs, so a default changed doesn't either;
-a subscription's item is read only by its client, so a member added to it without a default, or a value removed, is safe.
+an internal operation that keeps nothing (`Idempotency.None`, its result carrying a `[Secret]`) has no reader of its result
+across the deploy at all; a subscription's item is read only by its client, so a member added to it without a default, or
+a value removed, is safe.
 
 An answer's new enum value or choice case is breaking because a client can't read a value it has no name for. To add one,
 every client first takes a contract that has it; then the server answers with it, and the change is recorded. One removed

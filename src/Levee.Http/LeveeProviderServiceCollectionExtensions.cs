@@ -13,7 +13,8 @@ public static class LeveeProviderServiceCollectionExtensions
     /// in <c>/</c>, so an action's path goes under it), and add its authentication to what this returns, as a
     /// <see cref="DelegatingHandler"/> (<c>.AddHttpMessageHandler&lt;T&gt;()</c>), which runs for every attempt. The
     /// factory's own request logs are off for it, since they'd write each address whole: its calls are logged by Levee, by
-    /// their shape alone, never a body.
+    /// their shape alone, never a body. Its <c>HttpClient.Timeout</c> is off, whatever is set here: a call's one deadline is
+    /// <see cref="ProviderOptions.TotalTimeout"/>.
     /// </summary>
     public static IHttpClientBuilder AddLeveeProvider<TClient>(this IServiceCollection services, Action<HttpClient> configure,
         Action<ProviderOptions>? options = null)
@@ -31,8 +32,14 @@ public static class LeveeProviderServiceCollectionExtensions
         services.AddSingleton(provider);
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHttpMessageHandlerBuilderFilter, ProviderPipeline>());
-        services.AddTransient(s => new ProviderClient<TClient>(s.GetRequiredService<IHttpClientFactory>().CreateClient(provider.ClientName), provider,
-            s.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http"), s.GetRequiredService<TimeProvider>()));
+        services.AddTransient(s =>
+        {
+            var http = s.GetRequiredService<IHttpClientFactory>().CreateClient(provider.ClientName);
+            // The pipeline's total timeout is the call's one deadline; the client's own (100 seconds unless set) would cut a
+            // longer one short, on a clock the pipeline doesn't keep.
+            http.Timeout = Timeout.InfiniteTimeSpan;
+            return new ProviderClient<TClient>(http, provider, s.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http"), s.GetRequiredService<TimeProvider>());
+        });
         services.TryAddTransient<TClient>();
         return services.AddHttpClient(provider.ClientName, configure).RemoveAllLoggers();
     }

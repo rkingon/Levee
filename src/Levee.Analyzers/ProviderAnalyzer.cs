@@ -10,15 +10,14 @@ namespace Levee.Analyzers;
 /// holds or uses a type that sends HTTP, but a provider's registration setting its client's properties; a
 /// <c>ProviderClient&lt;T&gt;</c> sends only from one of the declared actions of a <c>T</c> it names (a type parameter
 /// names none), the compiler naming the action; no two actions share a method's or an action's name; a keyed action sends
-/// a request that carries its key, one it's handed rather than one it makes, and no other action sends one; and a vendor's
+/// a request that carries its key, written in the send and made of what it was handed, and no other action sends one; and a vendor's
 /// body is a record class of the vendor's written as an object (<see cref="VendorBodies"/>).
 /// </summary>
 /// <remarks>
 /// Held by the type, not by how a value of it was come by: whatever makes, hands over, keeps or calls a sender is the same
 /// sender, so a way in nobody listed (a client the container hands back, an older client injected) is held all the same.
-/// A key and a request are followed through the method that sends them, through its locals and the request's own
-/// <c>With...</c> calls; one handed in (a parameter, a field, what another method returns) isn't seen past where it came in,
-/// and the client holds the rest before a send.
+/// A keyed request and its key are held by how they're written, not followed: the request built in the send, its key made
+/// of the action's parameters. What a caller passes those parameters is the caller's: what the operation was asked.
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ProviderAnalyzer : DiagnosticAnalyzer
@@ -32,14 +31,6 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
 
     // Levee.Http.Acts' ByKey.
     private const int ByKey = 2;
-
-    /// <summary>What makes a value afresh each run (a new Guid, a random number): a key made of one is a new act at the vendor every time.</summary>
-    private static bool Fresh(IMethodSymbol method) => method.ContainingType.ToDisplayString() switch
-    {
-        "System.Guid" => method.Name is "NewGuid" or "CreateVersion7",
-        "System.Random" or "System.Security.Cryptography.RandomNumberGenerator" => true,
-        _ => false,
-    };
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.RawHttp, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.KeyMissing,
@@ -68,7 +59,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             {
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnSend(c, client)), OperationKind.Invocation, OperationKind.MethodReference);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnBody(c, client)), OperationKind.Invocation);
-                start.RegisterOperationAction(c => Known.Unless(c, () => OnKey(c)), OperationKind.Invocation);
+                start.RegisterOperationAction(c => Known.Unless(c, () => OnKey(c, client)), OperationKind.Invocation);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnKeyedSend(c, client)), OperationKind.Invocation);
                 start.RegisterSymbolAction(OnActions, SymbolKind.NamedType);
             }
@@ -173,10 +164,11 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// A key put on a request: kept (a <c>ProviderRequest</c> is never changed in place, so a dropped one sends nothing), put
-    /// only by a keyed action, and never one made where it's sent, followed through the method's locals to where it came from.
+    /// A key put on a request: only by a keyed action, only on the request it sends, written in the send, and made only of
+    /// what the action was handed (<see cref="Unhanded"/>). Each is held by what the code is where it's written, not by where
+    /// a value came from, so there's no way round it the rule doesn't see.
     /// </summary>
-    private static void OnKey(OperationAnalysisContext context)
+    private static void OnKey(OperationAnalysisContext context, INamedTypeSymbol client)
     {
         var invocation = (IInvocationOperation)context.Operation;
         if (!PutsKey(invocation))
@@ -185,33 +177,30 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         }
         var caller = Caller(context.ContainingSymbol);
         var named = $"{caller?.ContainingType?.Name}.{caller?.Name}";
-        if (invocation.Parent is IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation })
-        {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyDiscarded, invocation.Syntax.GetLocation(), named));
-        }
         if (Acts(caller) is { } acts && acts != ByKey)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyUnneeded, invocation.Syntax.GetLocation(), named));
         }
-        var root = Root(invocation);
-        if (invocation.Arguments.Select(a => Made(a.Value, root, [])).FirstOrDefault(m => m is not null) is { } made)
+        else if (Sent(invocation, client) is null)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyFresh, invocation.Syntax.GetLocation(), named,
-                $"{made.TargetMethod.ContainingType.Name}.{made.TargetMethod.Name}"));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyDiscarded, invocation.Syntax.GetLocation(), named));
+        }
+        if (invocation.Arguments.FirstOrDefault()?.Value is { } key && Unhanded(key, caller) is { } part)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyFresh, part.Syntax.GetLocation(), named, part.Syntax.ToString()));
         }
     }
 
-    /// <summary>A keyed action's send, of a request that, followed back through the method, never had its key put on it.</summary>
+    /// <summary>A keyed action's send of a request not written in it with its key: one kept, handed in or made elsewhere could be any.</summary>
     private static void OnKeyedSend(OperationAnalysisContext context, INamedTypeSymbol client)
     {
         var invocation = (IInvocationOperation)context.Operation;
-        if (invocation.TargetMethod is not { Name: "SendAsync" } send || !SymbolEqualityComparer.Default.Equals(send.ContainingType.OriginalDefinition, client)
-            || Caller(context.ContainingSymbol) is not IMethodSymbol action || Acts(action) != ByKey
+        if (!IsSend(invocation, client) || Caller(context.ContainingSymbol) is not IMethodSymbol action || Acts(action) != ByKey
             || invocation.Arguments.FirstOrDefault(a => a.Parameter?.Name == "request")?.Value is not { } request)
         {
             return;
         }
-        if (Keyed(request, Root(invocation), []) == Followed.Never)
+        if (!Carries(request))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyMissing, invocation.Syntax.GetLocation(), $"{action.ContainingType?.Name}.{action.Name}"));
         }
@@ -220,74 +209,59 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     private static bool PutsKey(IInvocationOperation invocation) =>
         invocation.TargetMethod.Name == WithKey && invocation.TargetMethod.ContainingType.ToDisplayString() == ProviderRequest;
 
-    /// <summary>What a value was followed back to: a key on it, never one, or somewhere this method doesn't show.</summary>
-    private enum Followed
-    {
-        Keyed,
-        Never,
-        Unseen,
-    }
+    private static bool IsSend(IInvocationOperation invocation, INamedTypeSymbol client) =>
+        invocation.TargetMethod.Name == "SendAsync" && SymbolEqualityComparer.Default.Equals(invocation.TargetMethod.ContainingType.OriginalDefinition, client);
 
-    /// <summary>
-    /// Whether <paramref name="request"/> carries a key, followed back through its <c>With...</c> calls, the locals it was kept
-    /// in and either arm of a condition; a request made here (<c>ProviderRequest.Post</c>) and never keyed is
-    /// <see cref="Followed.Never"/>, and one handed in is <see cref="Followed.Unseen"/>.
-    /// </summary>
-    private static Followed Keyed(IOperation request, IOperation root, HashSet<ILocalSymbol> seen) => Unwrapped(request) switch
+    /// <summary>Whether a request, as written, carries a key: a chain of <c>ProviderRequest</c>'s own calls with <c>WithIdempotencyKey</c> in it.</summary>
+    private static bool Carries(IOperation request) => Unwrapped(request) switch
     {
-        IInvocationOperation i when i.TargetMethod.ContainingType.ToDisplayString() == ProviderRequest => i.TargetMethod switch
-        {
-            { Name: WithKey } => Followed.Keyed,
-            { IsStatic: true } => Followed.Never,
-            _ when i.Instance is not null => Keyed(i.Instance, root, seen),
-            _ => Followed.Unseen,
-        },
-        // A local met again (request = request.WithHeader(...)) is the values it's already being followed through: no way of its own.
-        ILocalReferenceOperation local => seen.Add(local.Local) ? Either([.. Assigned(local.Local, root).Select(v => Keyed(v, root, seen))]) : Followed.Never,
-        IConditionalOperation { WhenFalse: { } otherwise } condition => Either([Keyed(condition.WhenTrue, root, seen), Keyed(otherwise, root, seen)]),
-        _ => Followed.Unseen,
+        IInvocationOperation i when i.TargetMethod.ContainingType.ToDisplayString() == ProviderRequest =>
+            i.TargetMethod.Name == WithKey || (i.Instance is { } instance && Carries(instance)),
+        _ => false,
     };
 
-    /// <summary>Keyed if any way here is, never only if every way is never: a key is refused only where it's surely missing.</summary>
-    private static Followed Either(IReadOnlyList<Followed> ways) =>
-        ways.Contains(Followed.Keyed) ? Followed.Keyed : ways.Count > 0 && ways.All(w => w == Followed.Never) ? Followed.Never : Followed.Unseen;
-
-    /// <summary>A call that makes a value afresh each run, in <paramref name="value"/> or in what a local it reads was set to.</summary>
-    private static IInvocationOperation? Made(IOperation value, IOperation root, HashSet<ILocalSymbol> seen)
+    /// <summary>The send a keyed request goes straight into, through the rest of its own <c>With...</c> chain; null when it goes anywhere else.</summary>
+    private static IInvocationOperation? Sent(IOperation request, INamedTypeSymbol client)
     {
-        foreach (var part in value.DescendantsAndSelf())
+        for (var at = request; at.Parent is { } parent; at = parent)
         {
-            var made = part switch
+            switch (parent)
             {
-                IInvocationOperation i when Fresh(i.TargetMethod) => i,
-                ILocalReferenceOperation local when seen.Add(local.Local) => Assigned(local.Local, root).Select(v => Made(v, root, seen)).FirstOrDefault(m => m is not null),
-                _ => null,
-            };
-            if (made is not null)
-            {
-                return made;
+                case IConversionOperation:
+                    continue;
+                case IInvocationOperation chained when ReferenceEquals(chained.Instance, at) && chained.TargetMethod.ContainingType.ToDisplayString() == ProviderRequest:
+                    continue;
+                case IArgumentOperation { Parameter.Name: "request", Parent: IInvocationOperation send } when IsSend(send, client):
+                    return send;
+                default:
+                    return null;
             }
         }
         return null;
     }
 
-    /// <summary>Every value <paramref name="local"/> is set to in the method: its initializer, and each assignment to it.</summary>
-    private static IEnumerable<IOperation> Assigned(ILocalSymbol local, IOperation root) => root.DescendantsAndSelf().Select(o => o switch
+    /// <summary>
+    /// The first part of a key that isn't what the action was handed: its own parameters (what the operation was asked, by
+    /// way of the port), their members, constants, and text made of those (interpolation, <c>+</c>). Anything else (a local,
+    /// a call, a field) could be made where it's sent, a new act at the vendor each run, so it's refused as written.
+    /// </summary>
+    private static IOperation? Unhanded(IOperation value, ISymbol? action) => value switch
     {
-        IVariableDeclaratorOperation { Initializer.Value: { } value } declarator when SymbolEqualityComparer.Default.Equals(declarator.Symbol, local) => value,
-        ISimpleAssignmentOperation { Target: ILocalReferenceOperation target, Value: var value } when SymbolEqualityComparer.Default.Equals(target.Local, local) => value,
-        _ => null,
-    }).OfType<IOperation>();
-
-    /// <summary>The method's whole body an operation is in, its lambdas and local functions with it.</summary>
-    private static IOperation Root(IOperation operation)
-    {
-        while (operation.Parent is { } parent)
+        _ when value.ConstantValue.HasValue => null,
+        IConversionOperation conversion => Unhanded(conversion.Operand, action),
+        IParameterReferenceOperation parameter when SymbolEqualityComparer.Default.Equals(parameter.Parameter.ContainingSymbol, action) => null,
+        IPropertyReferenceOperation { Instance: { } instance, Arguments.Length: 0 } => Unhanded(instance, action),
+        IFieldReferenceOperation { Instance: { } instance } => Unhanded(instance, action),
+        IInterpolatedStringOperation text => text.Parts.Select(part => part switch
         {
-            operation = parent;
-        }
-        return operation;
-    }
+            IInterpolatedStringTextOperation => null,
+            IInterpolationOperation hole => Unhanded(hole.Expression, action) ?? (hole.Alignment is { } alignment ? Unhanded(alignment, action) : null)
+                ?? (hole.FormatString is { } format ? Unhanded(format, action) : null),
+            _ => part,
+        }).FirstOrDefault(p => p is not null),
+        IBinaryOperation { OperatorKind: BinaryOperatorKind.Add } joined => Unhanded(joined.LeftOperand, action) ?? Unhanded(joined.RightOperand, action),
+        _ => value,
+    };
 
     /// <summary>What <paramref name="method"/> does at the vendor (a value of <c>Levee.Http.Acts</c>), or null when it isn't an action.</summary>
     private static int? Acts(ISymbol? method) =>

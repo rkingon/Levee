@@ -435,26 +435,28 @@ internal static class Run
         bool system, string? scope, ActivityContext enqueuedBy, CancellationToken ct) =>
         DecideAsync(scopes, log, operation, async services =>
         {
+            // Held to what may run as a job now, before it runs: a job is delivered at least once, so an operation that has since
+            // come to declare otherwise (Idempotency.None, or streaming) never runs from the queue, first delivery or a redelivery.
+            if (dispatcher.Catalog.Find(operation) is { } now && Queued.Refusal(now.Name, now.Idempotency, now.Streams) is { } refused)
+            {
+                return new JobCancelException($"{refused} It was enqueued before it declared so, and isn't run.");
+            }
             var principal = await RestoreAsync(services, subject, system, scope, "enqueued", ct);
             // The dispatcher compares the scope it reads, once, with the one stored, and refuses a caller-scoped job moved elsewhere.
             var result = await dispatcher.SendJsonAsync(operation, input, principal, scope, enqueuedBy, ct);
-            return result.IsSuccess ? null : Ending(result.Error, dispatcher.Catalog.Find(operation));
+            return result.IsSuccess ? null : Ending(result.Error);
         });
 
     /// <summary>
     /// What Oxbow is told of a job whose operation failed: a refusal is final; a transient failure is retried, after the cause's
-    /// own wait when it names one, since its writes in the platform rolled back. One whose operation now declares a repeat
-    /// unsafe (<see cref="Idempotency.None"/>, which its enqueue refused, so it changed since) isn't: what it wrote may have
-    /// committed.
+    /// own wait when it names one, since its writes in the platform rolled back and what it did outside is harmless to repeat.
     /// </summary>
-    internal static Exception Ending(Error error, OperationDescriptor? operation)
+    internal static Exception Ending(Error error)
     {
         var refusal = $"{error.Code}: {error.Message}";
         return error switch
         {
             { Transient: false } => new JobCancelException(refusal),
-            _ when operation is { MayRunAgain: false } => new JobCancelException(
-                $"{refusal} ({operation.Name} declares that repeating it isn't safe (Idempotency.None), and what it wrote may have committed: it isn't tried again)"),
             { RetryAfter: { } after } => new JobRetryException(after, refusal),
             _ => new OperationUnavailableException(refusal),
         };

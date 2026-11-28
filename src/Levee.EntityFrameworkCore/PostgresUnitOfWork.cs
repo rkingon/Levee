@@ -31,12 +31,12 @@ public static class LeveePostgresServiceCollectionExtensions
         services.ConfigureDbContext<TContext>(o => o.AddInterceptors(OutsideOperationGuard.Instance, Aggregates.Instance));
         // The guard is on TContext alone: a second context would reach the database around every operation.
         services.AddSingleton<IValidateOptions<OneContext>>(provider =>
-            new OneContextValidation(services, typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>()));
+            new OneContextValidation(services, typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>(), Validated.Log(provider)));
         services.AddOptions<OneContext>().ValidateOnStart();
         // Apart from OneContext, which the first operation also validates: a test's host may share one catalog across contexts,
         // and each versioned operation is checked again as it runs.
         services.AddSingleton<IValidateOptions<VersionedOperations>>(provider =>
-            new VersionedOperationsValidation(typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>()));
+            new VersionedOperationsValidation(typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>(), Validated.Log(provider)));
         services.AddOptions<VersionedOperations>().ValidateOnStart();
         // Beside the unit of work's own checks, since Levee's core holds no hosting: every port's setting, at a Host's start.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<PortSettings>, PortSettingsValidation>());
@@ -127,22 +127,48 @@ internal sealed class PortSettingsValidation(IEnumerable<PortChoice> choices) : 
 
 internal sealed class VersionedOperations;
 
-/// <summary>Every versioned operation in the catalog names one root of the app's context.</summary>
-internal sealed class VersionedOperationsValidation(Type context, IServiceScopeFactory scopes) : IValidateOptions<VersionedOperations>
+/// <summary>
+/// What start validates in a scope of its own: disposed asynchronously, as a scoped service that's only async-disposable
+/// needs, and without its disposal deciding what was validated.
+/// </summary>
+internal static class Validated
 {
-    public ValidateOptionsResult Validate(string? name, VersionedOperations options)
+    public static Microsoft.Extensions.Logging.ILogger Log(IServiceProvider provider) =>
+        provider.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("Levee.EntityFrameworkCore")
+        ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+    // Options validation is synchronous: start waits on the disposal here, where nothing else runs.
+    public static ValidateOptionsResult In(IServiceScopeFactory scopes, Microsoft.Extensions.Logging.ILogger log, string of,
+        Func<IServiceProvider, ValidateOptionsResult> validate)
     {
-        using var scope = scopes.CreateScope();
-        if (scope.ServiceProvider.GetService<OperationCatalog>() is not { } catalog)
+        var scope = OwnedScope.Of(scopes, log, of);
+        try
+        {
+            return validate(scope.ServiceProvider);
+        }
+        finally
+        {
+            scope.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+    }
+}
+
+/// <summary>Every versioned operation in the catalog names one root of the app's context.</summary>
+internal sealed class VersionedOperationsValidation(Type context, IServiceScopeFactory scopes, Microsoft.Extensions.Logging.ILogger log)
+    : IValidateOptions<VersionedOperations>
+{
+    public ValidateOptionsResult Validate(string? name, VersionedOperations options) => Validated.In(scopes, log, "the versioned operations' check", services =>
+    {
+        if (services.GetService<OperationCatalog>() is not { } catalog)
         {
             return ValidateOptionsResult.Success;
         }
         // A context unfit to run at all is refused for that, once.
-        if (OneContextValidation.BuiltElsewhere(scope.ServiceProvider, context) is not null)
+        if (OneContextValidation.BuiltElsewhere(services, context) is not null)
         {
             return ValidateOptionsResult.Success;
         }
-        var db = (DbContext)scope.ServiceProvider.GetRequiredService(context);
+        var db = (DbContext)services.GetRequiredService(context);
         if (OneContextValidation.Unfit(db) is not null)
         {
             return ValidateOptionsResult.Success;
@@ -150,10 +176,11 @@ internal sealed class VersionedOperationsValidation(Type context, IServiceScopeF
         var problems = catalog.All.Where(o => typeof(IVersionedOperation).IsAssignableFrom(o.InputType))
             .Select(o => VersionedRoots.Of(db, o.InputType).Problem).OfType<string>().ToList();
         return problems.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(problems);
-    }
+    });
 }
 
-internal sealed class OneContextValidation(IServiceCollection services, Type context, IServiceScopeFactory scopes) : IValidateOptions<OneContext>
+internal sealed class OneContextValidation(IServiceCollection services, Type context, IServiceScopeFactory scopes, Microsoft.Extensions.Logging.ILogger log)
+    : IValidateOptions<OneContext>
 {
     public ValidateOptionsResult Validate(string? name, OneContext options)
     {
@@ -185,12 +212,17 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
                 $"{twice.Name} is registered more than once, so it resolves as more than one context and only one is checked. "
                 + $"Fix: register it once, with {(twice == context ? "AddDbContext" : "AddLeveeSeparateContext")}<{twice.Name}>, and nothing else.");
         }
-        using var scope = scopes.CreateScope();
-        if (BuiltElsewhere(scope.ServiceProvider, context) is { } elsewhere)
+        return Validated.In(scopes, log, "the context's check", resolved => Contexts(resolved, sanctioned));
+    }
+
+    /// <summary>The app's context and each separate one, as resolved: fit to run, each a library's alone, none connecting as the app.</summary>
+    private ValidateOptionsResult Contexts(IServiceProvider resolved, HashSet<Type> sanctioned)
+    {
+        if (BuiltElsewhere(resolved, context) is { } elsewhere)
         {
             return ValidateOptionsResult.Fail(elsewhere);
         }
-        var app = (DbContext)scope.ServiceProvider.GetRequiredService(context);
+        var app = (DbContext)resolved.GetRequiredService(context);
         if (Unfit(app) is { } problem)
         {
             return ValidateOptionsResult.Fail(problem);
@@ -198,7 +230,7 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
         var appRole = Role(app);
         foreach (var type in sanctioned)
         {
-            var other = (DbContext)scope.ServiceProvider.GetRequiredService(type);
+            var other = (DbContext)resolved.GetRequiredService(type);
             var library = type.GetCustomAttribute<SeparateContextAttribute>()!.Library;
             if (other.Model.GetEntityTypes().FirstOrDefault(e => !e.HasSharedClrType && !Of(e.ClrType, library)) is { } foreign)
             {

@@ -186,8 +186,14 @@ internal static class Files
         foreach (var (path, content) in files)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, content.ReplaceLineEndings("\n"));
+            File.WriteAllText(path, Lf(content));
             output.WriteLine($"  create  {path}");
         }
     }
+
+    /// <summary>
+    /// A file's line breaks as one, LF: a checkout may turn them to CRLF. Nothing else, since U+2028 and its kin inside a
+    /// string (a default the catalog writes) are text, not breaks.
+    /// </summary>
+    public static string Lf(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
 }

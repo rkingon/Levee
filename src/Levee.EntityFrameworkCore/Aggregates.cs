@@ -260,7 +260,8 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     /// <summary>
     /// Holds the unit of work to the root <paramref name="operation"/> names, from before its handler runs: that root loaded at
     /// any version but its caller's, tracked or not, fails the unit as stale, thrown from the load itself, so nothing the
-    /// handler would do after it (a vendor's call) runs on what its caller never saw.
+    /// handler would do after it (a vendor's call) runs on what its caller never saw. One already tracked (an admission read it
+    /// before the unit knew which root it's held to) is held as it was read, now.
     /// </summary>
     public static void Expect(DbContext db, IVersionedOperation operation)
     {
@@ -270,8 +271,17 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         {
             throw new InvalidOperationException(problem);
         }
-        unit.Named = new Identity(root!, [VersionedRoots.RootId(operation)]);
+        var named = new Identity(root!, [VersionedRoots.RootId(operation)]);
+        unit.Named = named;
         unit.Expected = operation.ExpectedVersion;
+        if (db.ChangeTracker.Entries().FirstOrDefault(e => e.Metadata == named.Type && named.Same(Identity.Of(e))) is { } tracked
+            && (uint)Token(tracked).OriginalValue! != unit.Expected)
+        {
+            var stale = new DbUpdateConcurrencyException(
+                $"{named.Type.ClrType.Name} was at version {Token(tracked).OriginalValue} when it was loaded, not {unit.Expected}, the one its caller saw: it changed since.");
+            unit.Failure ??= ExceptionDispatchInfo.Capture(stale);
+            throw stale;
+        }
     }
 
     public static void End(DbContext db) => Units.Remove(db);

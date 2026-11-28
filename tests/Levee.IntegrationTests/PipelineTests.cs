@@ -1523,6 +1523,32 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task A_context_whose_configuration_resolves_a_service_only_async_disposable_starts()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddScoped<OnlyAsyncDisposable>();
+        builder.Services.AddDbContext<SampleDbContext>((services, o) =>
+        {
+            _ = services.GetRequiredService<OnlyAsyncDisposable>();
+            o.UseNpgsql(postgres.App);
+        });
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        using var host = builder.Build();
+
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>A scoped service that can only be disposed asynchronously: a synchronous scope refuses to dispose it.</summary>
+    private sealed class OnlyAsyncDisposable : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
     public async Task An_interceptor_of_EFs_transactions_registered_in_EFs_own_services_is_refused_at_start()
     {
         // EF runs every IInterceptor its own service provider holds, as it runs those in the options; an options extension
