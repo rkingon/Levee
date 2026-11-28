@@ -238,6 +238,71 @@ public sealed class ClientTests : IAsyncDisposable
         Assert.Equal(LeveeErrors.Unreachable, failed.Error.Code);
     }
 
+    /// <summary>The platform answered with a body of a later contract's: each answer rewritten to it, and each send counted.</summary>
+    private sealed class LaterContract(string body, string mediaType = "application/json") : DelegatingHandler
+    {
+        public int Sent { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Sent++;
+            var answer = await base.SendAsync(request, cancellationToken);
+            answer.Content = new StringContent(body, System.Text.Encoding.UTF8, mediaType);
+            return answer;
+        }
+    }
+
+    [Fact]
+    public async Task An_answers_member_the_client_doesnt_know_is_skipped_not_retried()
+    {
+        var later = new LaterContract("""{"said":"hi","mood":"glad"}""");
+
+        var said = await Client(between: later).SendAsync(new Echo("hi"), Ct);
+
+        Assert.Equal("hi", said.Value.Said);
+        Assert.Equal(1, later.Sent);
+    }
+
+    [Fact]
+    public async Task An_answer_without_a_member_the_client_requires_is_still_refused()
+    {
+        var renamed = await Client(between: new LaterContract("""{"spoken":"hi"}"""), retries: 0).SendAsync(new Echo("hi"), Ct);
+        var nulled = await Client(between: new LaterContract("""{"said":null}"""), retries: 0).SendAsync(new Echo("hi"), Ct);
+
+        Assert.Equal(LeveeErrors.Unreachable, renamed.Error!.Code);
+        Assert.Equal(LeveeErrors.Unreachable, nulled.Error!.Code);
+    }
+
+    [Fact]
+    public async Task A_stream_items_member_the_client_doesnt_know_is_skipped()
+    {
+        var opened = await Client(between: new LaterContract("data: {\"number\":1,\"late\":true}\n\n", "text/event-stream")).SubscribeAsync(new Ticks(1), Ct);
+
+        List<int> numbers = [];
+        await foreach (var tick in opened.Value.WithCancellation(Ct))
+        {
+            numbers.Add(tick.Number);
+        }
+
+        Assert.Equal([1], numbers);
+    }
+
+    [Fact]
+    public async Task A_problems_member_the_client_doesnt_know_is_skipped()
+    {
+        var problem = """{"title":"Refused","status":400,"detail":"No.","code":"probe.refused","kind":"validation","transient":false,"trace":"t","errors":null,"hint":"later"}""";
+        var later = new Rewrite(answer =>
+        {
+            answer.StatusCode = HttpStatusCode.BadRequest;
+            answer.Content = new StringContent(problem, System.Text.Encoding.UTF8, "application/problem+json");
+            return answer;
+        });
+
+        var refused = await Client(between: later).SendAsync(new Echo("hi"), Ct);
+
+        Assert.Equal((ErrorKind.Validation, "probe.refused"), (refused.Error!.Kind, refused.Error.Code));
+    }
+
     [Fact]
     public async Task No_retry_is_sent_past_the_window_a_key_is_kept_for()
     {

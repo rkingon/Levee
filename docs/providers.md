@@ -165,8 +165,10 @@ holds what was put into it. Levee logs instead, under `Levee.Http`:
 - what a call sent and read, at Debug, redacted by `[Secret]` and `[Personal]` as the audit is. An answer that wasn't
   read into a record isn't logged at all.
 
-Each call is a span of the `Levee` activity source (`lingo translate`, a client span, under the operation's), tagged
-with its provider, action, call id, operation, attempts and outcome, and each attempt an event on it
+Each call is a span of the `Levee` activity source ([telemetry.md](telemetry.md)): `lingo translate`, a client span,
+under the operation's, tagged with `levee.provider`, `levee.provider.action`, `levee.provider.call`, `levee.operation`
+and `levee.provider.attempts`, and a failure's `levee.error.kind` and `levee.error.code` as the dispatcher's spans have
+them. A vendor's failure is no bug, so its status stays unset. Each attempt is an event on it
 (`levee.provider.attempt`: its number, status or `error.type`, and time). The operation is the one whose handler is
 running, which Levee carries to the provider's handlers itself: an app's code reads its operation only from the context
 it's handed.

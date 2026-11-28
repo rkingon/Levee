@@ -1,7 +1,9 @@
 # Levee
 
-A .NET framework for platforms whose rules hold by construction: wrong code fails the build, or fails at the database.
-The platform is a catalog of declared operations, and every call, from every client and every job, goes through one
+The .NET framework that keeps your AI in check: wrong code fails the build with the fix in the error, and what the build
+can't see, Postgres refuses.
+
+A platform on Levee is a catalog of declared operations, and every call, from every client and every job, goes through one
 pipeline: authorize, scope, open the unit of work, run the handler, audit, commit. See [docs/principles.md](docs/principles.md) for why.
 
 > **0.0.1-alpha.3.** Out for feedback from the apps migrating onto it. Everything may change.
@@ -10,7 +12,7 @@ pipeline: authorize, scope, open the unit of work, run the handler, audit, commi
 
 | Package | |
 |---|---|
-| `Levee` | Operations, `Result`/`Error`, `Principal`, the `Dispatcher`, the unit-of-work and job ports, the strict wire (`LeveeJson`). Ships the generator and analyzers. |
+| `Levee` | Operations, `Result`/`Error`, `Principal`, the `Dispatcher`, the unit-of-work and job ports, the wire (`LeveeJson`): strict on what's sent, tolerant of an answer's new member. Ships the generator and analyzers. |
 | `Levee.EntityFrameworkCore` | The unit of work on EF Core and Postgres: one transaction per operation, `read only` when declared, scoped by RLS, audited. |
 | `Levee.Oxbow` | `IJobs` on Oxbow: an operation enqueued in its caller's transaction, run later through the pipeline. |
 | `Levee.AspNetCore` | `GET /ops`, `POST /ops/{name}` and, for a subscription, `GET /ops/{name}/events?input={json}` (server-sent events): the catalog over HTTP, no logic of its own. |
@@ -18,7 +20,7 @@ pipeline: authorize, scope, open the unit of work, run the handler, audit, commi
 | `Levee.Http` | A vendor's API from an adapter: a typed client per provider through `IHttpClientFactory`, retried only where an action is declared safe to repeat, its failures as Levee's, its logs redacted, an event per attempt ([docs/providers.md](docs/providers.md)). For Adapter and Infrastructure projects; the core roles, Client and Projection can't reference it. |
 | `Levee.Mcp` | The catalog over MCP: a tool per operation a client may call, through the dispatcher, no logic of its own. |
 | `Levee.Testing` | Postgres for pipeline tests as production has it (Testcontainers): Levee's schema run by the owner, the app's role held to row-level security. Test and TestSupport projects only. |
-| `Levee.Cli` | `dotnet levee`: scaffold an app, generate operations, list the catalog, print the database's SQL. Pinned per app. |
+| `Levee.Cli` | `dotnet levee`: scaffold an app, generate operations, list and publish the catalog and hold the build to it, print the database's SQL. Pinned per app. |
 
 `MapLeveeOperations` (`/ops`) is the platform's own surface, for its own clients and agents, which reach it through
 `Levee.Client`:
@@ -39,6 +41,8 @@ dotnet levee new Acme.Billing                     # a project per role, one oper
 dotnet levee generate operation notes.create CreateNote --access member --summary "Writes a note." \
     --scoped-by Tenant --writes --idempotency conflicts --result NoteView --errors notes.too_long
 dotnet levee catalog                              # builds the Host and lists what it serves (--json)
+dotnet levee catalog --write                      # publishes it: catalog.json beside the Host, committed with the code
+dotnet levee diff                                 # the build's catalog against catalog.json: fails on what it doesn't record
 dotnet levee check                                # every LEVEE rule the app breaks or suppresses, by rule and project (--json)
 dotnet levee explain LEVEE004                     # a rule's why, the shape it refuses, the shape to write
 dotnet levee db schema --jobs                     # the owner's DDL: Levee's functions and audit, Oxbow's tables
@@ -56,6 +60,14 @@ it's green only once none is left. A suppression builds at all only while the ap
 rest still checked. A project whose analyzed build fails on anything but a LEVEE rule (a CA rule its `.editorconfig` makes an
 error) is named with its errors and its analysis is incomplete: the check isn't green until it builds. `--json` lists each
 such project beside the findings, as an entry with `"incomplete": true` and no rule.
+
+`catalog.json`, beside the Host, is the published catalog: what clients and queued jobs were built against, written one
+way (ordered, indented) so a change to it reads as a diff in review. `dotnet levee diff` fails on every change the build
+makes that it doesn't record, as a public API change fails until it's recorded, and names each that strands a client or a
+queued job, with its fix: a new required input, a removed member or error code, a renamed operation, an answer that may
+now be null. Recording a breaking change, in the same change, is the deliberate act; no flag passes one.
+`check` holds every project that publishes a catalog to it (in `--json`, each change is an entry of rule `catalog`), and
+`new` publishes the scaffold's. [docs/catalog.md](docs/catalog.md) has what strands whom, and why.
 
 `generate` asks up front for everything the build would otherwise refuse (scope, idempotency of a write) and what the
 scaffolded app's tests check (a summary),
@@ -291,6 +303,16 @@ await using var postgres = await LeveePostgres.StartAsync(new()
 });
 // postgres.App: the app's role, for AddLeveePostgres<AppDbContext>(); postgres.Owner: past row-level security.
 ```
+
+## Telemetry
+
+The dispatcher's spans and a metric, through .NET's own `ActivitySource` and `Meter`, with no OpenTelemetry dependency:
+the app's exporter subscribes to `LeveeTelemetry.ActivitySourceName` and `LeveeTelemetry.MeterName`. A span per call says
+who refused it (the access policy, or which admission), whether its handler ran, and its transaction's outcome as the
+store confirmed it (`unknown` when COMMIT's answer was lost); only a bug is an error. `levee.operation.duration` is in
+seconds, by operation and outcome, every dimension bounded by the catalog. A job's span links to the one that enqueued
+it. Aspire's dashboard is the local experience: an agent reads the trace a problem quotes with
+`aspire otel spans --trace-id <id> --format Json` ([docs/telemetry.md](docs/telemetry.md)).
 
 ## Rules
 

@@ -486,6 +486,26 @@ public sealed class ProviderTests : IDisposable
     }
 
     [Fact]
+    public async Task A_failed_calls_span_says_its_kind_and_code_as_the_dispatchers_do_and_isnt_an_error_since_its_no_bug()
+    {
+        var spans = new ConcurrentQueue<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = s => s.Name == "Levee",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = spans.Enqueue,
+        };
+        ActivitySource.AddActivityListener(listener);
+        _transport.Then(HttpStatusCode.InternalServerError);
+
+        await Vendor().OrderAsync(Ordered, Ct);
+
+        var call = Assert.Single(spans, s => s.DisplayName == "vendor order");
+        Assert.Equal(("conflict", LeveeErrors.ProviderOutcomeUnknown, ActivityStatusCode.Unset),
+            ((string?)call.GetTagItem("levee.error.kind"), (string?)call.GetTagItem("levee.error.code"), call.Status));
+    }
+
+    [Fact]
     public async Task Each_attempt_is_an_event_of_its_calls_span_linked_to_the_operation_its_made_in()
     {
         var spans = new ConcurrentQueue<Activity>();
@@ -507,8 +527,9 @@ public sealed class ProviderTests : IDisposable
         }
 
         var call = Assert.Single(spans, s => s.DisplayName == "vendor lookup");
-        Assert.Equal(new object?[] { "vendor", "lookup", "probe.echo", "ok", 2 },
-            new[] { "levee.provider", "levee.provider.action", "levee.operation", "levee.outcome", "levee.provider.attempts" }.Select(call.GetTagItem));
+        Assert.Equal(new object?[] { "vendor", "lookup", "probe.echo", 2, null },
+            new[] { "levee.provider", "levee.provider.action", "levee.operation", "levee.provider.attempts", "levee.error.code" }.Select(call.GetTagItem));
+        Assert.Equal(ActivityStatusCode.Unset, call.Status);
         Assert.Equal([(1, 503), (2, 200)], call.Events.Select(e => ((int)e.Tags.Single(t => t.Key == "levee.provider.attempt").Value!,
             (int)e.Tags.Single(t => t.Key == "http.response.status_code").Value!)));
         var attempts = _logs.Entries.Where(e => e.Message.Contains("attempt", StringComparison.Ordinal)).ToList();

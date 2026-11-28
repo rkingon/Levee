@@ -41,11 +41,19 @@ internal sealed class Store
     public Dictionary<string, (byte[] Hash, string? Result)> Keys { get; } = [];
     public int Commits { get; set; }
     public int Disposed { get; set; }
+
+    /// <summary>Every COMMIT sent and its answer lost, as a connection broken mid-COMMIT loses it.</summary>
+    public bool LoseCommits { get; set; }
 }
 
 internal sealed class FakeUnitOfWorkFactory(Store store) : IUnitOfWorkFactory
 {
-    public Error? Classify(Exception exception) => exception is StoreRefusal r ? Error.Forbidden(r.Code, "refused") : null;
+    public Error? Classify(Exception exception) => exception switch
+    {
+        StoreRefusal r => Error.Forbidden(r.Code, "refused"),
+        CommitUnconfirmedException { InnerException: { } cause } => Classify(cause),
+        _ => null,
+    };
 
     public Task<IUnitOfWork> BeginAsync(WorkScope scope, CancellationToken ct)
     {
@@ -92,6 +100,10 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope) : IUnitOfWork
 
     public Task CommitAsync(CancellationToken ct)
     {
+        if (store.LoseCommits)
+        {
+            throw new CommitUnconfirmedException(new StoreRefusal(LeveeErrors.StoreUnavailable));
+        }
         foreach (var (key, hash, result) in _claims)
         {
             store.Keys[key] = (hash, result);

@@ -457,6 +457,9 @@ writes descriptors only from `[Operation(...)]`, after LEVEE104–106 have check
 built by hand (`OperationDescriptor.Create`, `new OperationCatalog`, `AddLeveePart`) skips every one of those checks, so
 outside tests it fails the build. So does calling the composition's own plumbing by hand (an assembly's generated
 `LeveeRegistration_*`, `PortSelection`): public only because the root's generated code, in another assembly, calls it.
+And so does writing what the generator writes on an assembly (`[assembly: LeveeHandles(...)]`, `LeveeAdapts`,
+`LeveeRefuses`, `LeveeContract`): the composition takes each as the assembly's word, and `dotnet levee catalog` publishes
+an operation's contract from it.
 
 Sending by name is Levee's projections' alone. A route of the app's that takes an operation's name and its input as
 JSON (reading the operation's type from its descriptor, `InputType` or `ResultType`, to deserialize it) is a second

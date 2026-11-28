@@ -1,0 +1,76 @@
+using System.Text.Json;
+
+namespace Levee.Cli;
+
+/// <summary>
+/// <c>dotnet levee diff</c>: a project's build against the catalog published beside it. Any change the file doesn't record
+/// fails, as a public API change does until it's recorded: one left out would hide the next, which the file would no longer
+/// see as a change. Each that strands a client or a queued job is named with its fix. Recording it, in the same change, is
+/// the deliberate act; there's no flag to pass it otherwise.
+/// </summary>
+internal static class Diff
+{
+    public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output)
+    {
+        var named = args.Count > 0;
+        var project = named ? Path.GetFullPath(args.Positional(0, "the project"), workingDirectory) : Files.OneProjectOf(Files.AppRoot(workingDirectory), "Host");
+        if (!project.EndsWith(".csproj", StringComparison.Ordinal) || !File.Exists(project))
+        {
+            throw new CliException($"{project} isn't a project, and diff compares a project's build with the {CatalogFile.Name} beside it. Fix: name its .csproj.");
+        }
+        var write = WriteCommand(named ? Path.GetRelativePath(workingDirectory, project) : null);
+        var published = CatalogFile.Beside(project);
+        if (!File.Exists(published))
+        {
+            throw new CliException($"There's no {published}, so nothing is published to compare with. Fix: {write}, and commit it.");
+        }
+        var built = CatalogCommand.Read(Path.GetDirectoryName(await CatalogCommand.BuildAsync(project, args.Flag("no-build")))!);
+        var changes = CatalogDiff.Of(await File.ReadAllTextAsync(published), published, built);
+        if (args.Flag("json"))
+        {
+            await output.WriteLineAsync(JsonSerializer.Serialize(changes, LeveeJson.Options));
+        }
+        else
+        {
+            await WriteAsync(changes, Path.GetRelativePath(workingDirectory, published), write, output);
+        }
+        return changes.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>The command that records a project's catalog: the default Host's needs no project named.</summary>
+    internal static string WriteCommand(string? project) => project is null ? "dotnet levee catalog --write" : $"dotnet levee catalog {project} --write";
+
+    internal static async Task WriteAsync(IReadOnlyList<CatalogChange> changes, string published, string write, TextWriter output)
+    {
+        if (changes.Count == 0)
+        {
+            await output.WriteLineAsync($"{published} records the catalog the build serves.");
+            return;
+        }
+        var breaking = changes.Where(c => c.Breaking).ToList();
+        await output.WriteLineAsync($"{published} doesn't record {Count(changes.Count)} the build makes{(breaking.Count == 0 ? "" : $", {breaking.Count} of them breaking")}.");
+        if (breaking.Count > 0)
+        {
+            await output.WriteLineAsync($"Breaking: each strands a client built on {published}, or a job queued before this deploys.");
+            foreach (var change in breaking)
+            {
+                await output.WriteLineAsync($"  {Line(change)}");
+            }
+        }
+        if (breaking.Count < changes.Count)
+        {
+            await output.WriteLineAsync("Not breaking:");
+            foreach (var change in changes.Where(c => !c.Breaking))
+            {
+                await output.WriteLineAsync($"  {Line(change)}");
+            }
+        }
+        await output.WriteLineAsync(breaking.Count > 0
+            ? $"Fix: keep what each breaking change strands, as its Fix says. To strand it on purpose, and for the rest, {write} records the build's catalog, committed with the change, where its diff is reviewed."
+            : $"Fix: {write} records the build's catalog, committed with the change, where its diff is reviewed.");
+    }
+
+    internal static string Count(int changes) => changes == 1 ? "1 change" : $"{changes} changes";
+
+    internal static string Line(CatalogChange change) => change.Operation is null ? change.Message : $"{change.Operation}: {change.Message}";
+}

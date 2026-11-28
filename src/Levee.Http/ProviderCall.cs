@@ -34,7 +34,7 @@ internal sealed partial class ProviderCall
         activity?.SetTag("levee.provider.call", Id);
         if (operation is not null)
         {
-            activity?.SetTag("levee.operation", operation);
+            activity?.SetTag(Telemetry.Tag.Operation, operation);
         }
     }
 
@@ -133,14 +133,17 @@ internal sealed partial class ProviderCall
         LogUnread(_log, Provider.Name, Action.Name, record.Name, exception.GetType().Name,
             exception is JsonException { Path: { } path } ? ProviderPaths.Masked(path, record, Provider.Wire) : "$", Id);
 
-    /// <summary>How the call ended: its span's outcome, a warning for a failure, and what was sent and read, redacted, for debugging.</summary>
+    /// <summary>
+    /// How the call ended: its span's failure as the dispatcher's spans say one (its kind and code; a failure isn't a bug, so
+    /// the status stays unset), a warning for a failure, and what was sent and read, redacted, for debugging.
+    /// </summary>
     public void Ended<T>(Result<T> result, ProviderRequest request, ProviderReply? reply)
     {
         Activity?.SetTag("levee.provider.attempts", Attempts);
-        Activity?.SetTag("levee.outcome", result.IsSuccess ? "ok" : result.Error.Code);
         if (!result.IsSuccess)
         {
-            Activity?.SetStatus(ActivityStatusCode.Error);
+            Activity?.SetTag(Telemetry.Tag.ErrorKind, OneKind.Name(result.Error.Kind));
+            Activity?.SetTag(Telemetry.Tag.ErrorCode, result.Error.Code);
             // Levee's own codes are the vendor failing; an action's own is the vendor answering as it documents (a refusal).
             var level = LeveeErrors.All.Contains(result.Error.Code) ? LogLevel.Warning : LogLevel.Information;
             LogEnded(_log, level, Provider.Name, Action.Name, result.Error.Code, result.Error.Message, Id, Operation);
@@ -169,7 +172,8 @@ internal sealed partial class ProviderCall
     public void Cancelled()
     {
         Activity?.SetTag("levee.provider.attempts", Attempts);
-        Activity?.SetTag("levee.outcome", "cancelled");
+        Activity?.SetTag(Telemetry.Tag.ErrorKind, OneKind.Name(ErrorKind.Unavailable));
+        Activity?.SetTag(Telemetry.Tag.ErrorCode, LeveeErrors.Cancelled);
     }
 
     private string Named => $"{Provider.Name} {Action.Name}";

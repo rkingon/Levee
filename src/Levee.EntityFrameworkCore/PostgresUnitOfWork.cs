@@ -568,7 +568,17 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
                 $"select {Schema}.levee_idempotency_complete({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
                 key.Subject, key.Operation, key.Key, new NpgsqlParameter<string?>("result", NpgsqlTypes.NpgsqlDbType.Text) { TypedValue = result }, key.Lifetime), ct);
         }
-        await tx.CommitAsync(ct);
+        try
+        {
+            await tx.CommitAsync(ct);
+        }
+        // An ERROR answered to COMMIT (a deferred constraint, a serialization failure) is its rollback, confirmed. No answer, or
+        // one that ends the session, confirms nothing: a backend terminated as it waits on a synchronous replica has already
+        // committed locally, and says so only in a FATAL.
+        catch (NpgsqlException e) when (e is not PostgresException { InvariantSeverity: "ERROR" })
+        {
+            throw new CommitUnconfirmedException(e);
+        }
         _committed = true;
     }
 

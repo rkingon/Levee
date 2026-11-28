@@ -72,5 +72,5 @@ internal sealed class OneKind : System.Text.Json.Serialization.JsonConverter<Err
         writer.WriteStringValue(Name(value));
     }
 
-    private static string Name(ErrorKind kind) => System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(kind.ToString());
+    internal static string Name(ErrorKind kind) => System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(kind.ToString());
 }
