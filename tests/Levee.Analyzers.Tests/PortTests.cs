@@ -38,14 +38,15 @@ public sealed class PortTests
     }
 
     [Fact]
-    public async Task A_port_chosen_by_a_setting_is_bound_at_startup()
+    public async Task A_port_chosen_by_a_setting_is_bound_by_it()
     {
         var host = await Host("""[Port(SelectedBy = "Providers:Prices")] public interface IPrices;""",
             """[Adapter("s3")] internal sealed class S3Prices : IPrices;""",
             """[Adapter("embedded")] internal sealed class EmbeddedPrices : IPrices;""");
 
         Assert.Empty(host.Errors);
-        Assert.Contains("""global::Levee.PortSelection.Select(configuration, "Providers:Prices", "App.IPrices", new[] { "embedded", "s3" })""",
+        Assert.Contains("""global::Levee.PortSelection.Bind<global::App.IPrices>(services, configuration, "Providers:Prices", "App.IPrices", """
+            + """new global::System.Collections.Generic.Dictionary<string, global::Levee.AdapterLifetime> { ["embedded"] = (global::Levee.AdapterLifetime)0, ["s3"] = (global::Levee.AdapterLifetime)0 }, null);""",
             host.Generated("Levee.Composition.g.cs"), StringComparison.Ordinal);
     }
 
@@ -69,7 +70,8 @@ public sealed class PortTests
             """[Adapter("none")] internal sealed class NoMail : IMail;""");
 
         Assert.Empty(host.Errors);
-        Assert.Contains("""global::Levee.PortSelection.Select(configuration, "Grackle:Mail", "App.IMail", new[] { "none", "ses" }, "none")""",
+        Assert.Contains("""global::Levee.PortSelection.Bind<global::App.IMail>(services, configuration, "Grackle:Mail", "App.IMail", """
+            + """new global::System.Collections.Generic.Dictionary<string, global::Levee.AdapterLifetime> { ["none"] = (global::Levee.AdapterLifetime)0, ["ses"] = (global::Levee.AdapterLifetime)0 }, "none");""",
             host.Generated("Levee.Composition.g.cs"), StringComparison.Ordinal);
     }
 
