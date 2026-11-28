@@ -44,6 +44,8 @@ integration event is the same shape: the event is the job.
   input is refused unless jobs seal their inputs.
 - **Failures:** a transient one (`Unavailable`, `internal`) is retried with Oxbow's backoff, or after the failure's own
   `RetryAfter` when it has one (a vendor's rate limit); anything else cancels the job.
+- **Traced:** its span links to the operation that enqueued it, whose trace it carries beside its input
+  ([telemetry.md](telemetry.md#jobs-and-processes)).
 
 ## Long-running work
 
