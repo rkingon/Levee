@@ -2,35 +2,32 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace Levee.Cli;
 
 /// <summary>
 /// <c>dotnet levee catalog</c>: the operations a Host serves, read from its build's metadata. Nothing of the app runs: the
-/// same attributes the generator reads, from every roled assembly beside the Host's.
+/// attributes the generator reads, and those it writes, from every roled assembly beside the Host's.
 /// </summary>
 internal static partial class CatalogCommand
 {
     public static async Task RunAsync(Args args, string workingDirectory, TextWriter output)
     {
-        var target = args.Count > 0 ? Path.GetFullPath(args.Positional(0, "the host"), workingDirectory) : null;
-        var directory = target switch
-        {
-            null => Path.GetDirectoryName(await BuildAsync(Files.OneProjectOf(Files.AppRoot(workingDirectory), "Host"), args.Flag("no-build")))!,
-            _ when Directory.Exists(target) && Directory.GetFiles(target, "*.csproj") is [var project] => Path.GetDirectoryName(await BuildAsync(project, args.Flag("no-build")))!,
-            _ when Directory.Exists(target) && Directory.GetFiles(target, "*.csproj") is [var first, ..] =>
-                throw new CliException($"{target} holds several projects. Fix: name the one to read: dotnet levee catalog {first}"),
-            _ when Directory.Exists(target) => target,
-            _ when target.EndsWith(".csproj", StringComparison.Ordinal) => Path.GetDirectoryName(await BuildAsync(target, args.Flag("no-build")))!,
-            _ when File.Exists(target) => Path.GetDirectoryName(target)!,
-            _ => throw new CliException($"{target} isn't a project, an assembly or a directory."),
-        };
-
+        var (directory, project) = await TargetAsync(args, workingDirectory);
         var operations = Read(directory);
+        if (args.Flag("write"))
+        {
+            var path = CatalogFile.Beside(project ?? throw new CliException(
+                "--write puts catalog.json beside the project it's the catalog of. Fix: name the project (its .csproj), or run it inside the app for its one Host."));
+            CatalogFile.Write(path, operations);
+            await output.WriteLineAsync($"  write  {path}");
+            return;
+        }
         if (args.Flag("json"))
         {
-            await output.WriteLineAsync(JsonSerializer.Serialize(operations, LeveeJson.Options));
+            await output.WriteAsync(CatalogFile.Serialize(operations));
             return;
         }
         if (operations.Count == 0)
@@ -41,7 +38,8 @@ internal static partial class CatalogCommand
         string[] header = ["NAME", "ACCESS", "EFFECTS", "IDEMPOTENCY", "SCOPE", "HANDLED", "SUMMARY"];
         var rows = operations.Select(o => new[]
         {
-            o.Name, o.Access, o.Effects, o.Idempotency, o.Scope + (o.Internal ? ", internal" : "") + (o.Streams ? ", streams" : ""),
+            o.Name, o.Access, CatalogNames.Of(o.Effects), CatalogNames.Of(o.Idempotency),
+            CatalogNames.Of(o.Scope) + (o.Internal ? ", internal" : "") + (o.Streams ? ", streams" : ""),
             o.Handled ? "yes" : "NO", o.Summary,
         }).ToList();
         var widths = header.Select((h, i) => rows.Select(r => r[i].Length).Append(h.Length).Max()).ToArray();
@@ -51,9 +49,39 @@ internal static partial class CatalogCommand
         }
     }
 
+    /// <summary>
+    /// The build directory to read, and the project it's the build of when the target names one: by default the app's one
+    /// Host, a .csproj, or a directory holding one project (its build's, not the sources').
+    /// </summary>
+    private static async Task<(string Directory, string? Project)> TargetAsync(Args args, string workingDirectory)
+    {
+        var target = args.Count > 0 ? Path.GetFullPath(args.Positional(0, "the host"), workingDirectory) : null;
+        var project = target switch
+        {
+            null => Files.OneProjectOf(Files.AppRoot(workingDirectory), "Host"),
+            _ when target.EndsWith(".csproj", StringComparison.Ordinal) => target,
+            _ when Directory.Exists(target) && Directory.GetFiles(target, "*.csproj") is [var only] => only,
+            _ when Directory.Exists(target) && Directory.GetFiles(target, "*.csproj") is [var first, ..] =>
+                throw new CliException($"{target} holds several projects. Fix: name the one to read: dotnet levee catalog {first}"),
+            _ => null,
+        };
+        var directory = project is not null ? Path.GetDirectoryName(await BuildAsync(project, args.Flag("no-build")))!
+            : Directory.Exists(target) ? target
+            : File.Exists(target) ? Path.GetDirectoryName(target)!
+            : throw new CliException($"{target} isn't a project, an assembly or a directory.");
+        return (directory, project);
+    }
+
     /// <param name="Scope">Whose rows it sees: <c>input</c>, <c>caller</c>, <c>unscoped</c> (none) or <c>platform</c> (every tenant's).</param>
-    internal sealed record OperationView(string Name, string Access, string Effects, string Idempotency, bool Platform, string Scope, bool Internal, bool Streams,
-        bool Handled, string Summary, string Type, string Result);
+    /// <param name="Type">Its input's type: a record in <paramref name="Types"/>.</param>
+    /// <param name="Result">What it answers with, or each item a subscription streams.</param>
+    /// <param name="Errors">The codes its handler declares it fails with; Levee's own come on top of every operation's.</param>
+    /// <param name="Refusals">What the access policy and admissions may refuse it with, before it runs: every operation's alike.</param>
+    /// <param name="Types">Every named type its input and result reach, by name.</param>
+    internal sealed record OperationView(string Name, string Access, [property: JsonConverter(typeof(CatalogNames.EffectsJson))] Effects Effects,
+        Idempotency Idempotency, bool Platform, OperationScope Scope, bool Internal, bool Streams,
+        bool Handled, string Summary, string Type, TypeRef Result, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals,
+        IReadOnlyDictionary<string, TypeShape> Types);
 
     /// <param name="packages">Where restore puts packages; by default NuGet's global folder.</param>
     internal static IReadOnlyList<OperationView> Read(string directory, string? packages = null)
@@ -82,42 +110,82 @@ internal static partial class CatalogCommand
         var roled = assemblies.Select(path => Load(context, path)).OfType<Assembly>()
             .Where(a => a.GetCustomAttributesData().Any(d => d.AttributeType.FullName == "Levee.LeveeRoleAttribute"))
             .ToList();
-        var handled = roled.SelectMany(a => a.GetCustomAttributesData())
+        var generated = roled.SelectMany(a => a.GetCustomAttributesData()).ToList();
+        var handled = generated
             .Where(d => d.AttributeType.FullName == "Levee.LeveeHandlesAttribute")
             .Select(d => ((Type)d.ConstructorArguments[0].Value!).FullName)
             .ToHashSet(StringComparer.Ordinal);
+        // The same set the generated composition hands the catalog: every roled assembly's.
+        List<string> refusals = [.. generated
+            .Where(d => d.AttributeType.FullName == "Levee.LeveeRefusesAttribute")
+            .Select(d => (string)d.ConstructorArguments[0].Value!)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)];
+        var contracts = generated
+            .Where(d => d.AttributeType.FullName == "Levee.LeveeContractAttribute")
+            .GroupBy(d => ((Type)d.ConstructorArguments[0].Value!).FullName!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Count() == 1
+                ? (string)g.Single().ConstructorArguments[1].Value!
+                : throw new CliException($"{g.Key} has {g.Count()} contracts in its build, where the generator writes one: one is written by hand (LEVEE020)."), StringComparer.Ordinal);
 
         return [.. roled.SelectMany(Types)
             .Select(t => (Type: t, Attribute: t.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.OperationAttribute")))
             .Where(x => x.Attribute is not null)
-            .Select(x => View(x.Type, x.Attribute!, handled.Contains(x.Type.FullName!)))
+            .Select(x => View(x.Type, x.Attribute!, handled.Contains(x.Type.FullName!), refusals,
+                Contract(x.Type, contracts.GetValueOrDefault(x.Type.FullName!))))
             .OrderBy(o => o.Name, StringComparer.Ordinal)];
     }
 
-    private static OperationView View(Type type, CustomAttributeData attribute, bool handled)
+    /// <summary>What the generator wrote of the operation's contract, which metadata alone can't say (a reference's nullability).</summary>
+    private static ContractView Contract(Type type, string? written)
+    {
+        if (written is null)
+        {
+            throw new CliException($"{type.FullName}'s contract isn't in its build. Fix: build it with this version of Levee ({Cli.Version}), which writes it.");
+        }
+        try
+        {
+            return JsonSerializer.Deserialize<ContractView>(written, LeveeJson.Options)
+                ?? throw new JsonException("it's null");
+        }
+        catch (JsonException e)
+        {
+            throw new CliException($"{type.FullName}'s contract in its build isn't one this version of Levee ({Cli.Version}) reads ({e.Message}). Fix: build it with the version the tool is.");
+        }
+    }
+
+    private static OperationView View(Type type, CustomAttributeData attribute, bool handled, IReadOnlyList<string> refusals, ContractView contract)
     {
         var named = attribute.NamedArguments.ToDictionary(a => a.MemberName, a => a.TypedValue.Value);
-        var effects = named.TryGetValue("Effects", out var e) ? Convert.ToInt32(e, System.Globalization.CultureInfo.InvariantCulture) : 1;
-        var idempotency = named.TryGetValue("Idempotency", out var i) ? Convert.ToInt32(i, System.Globalization.CultureInfo.InvariantCulture) : 0;
-        var contract = type.GetInterfaces().FirstOrDefault(t => t.IsGenericType && t.GetGenericTypeDefinition().FullName is "Levee.IOperation`1" or "Levee.ISubscription`1");
-        var streams = contract?.GetGenericTypeDefinition().FullName == "Levee.ISubscription`1";
-        var result = contract?.GetGenericArguments()[0].Name ?? "?";
+        var effects = named.TryGetValue("Effects", out var e) ? (Effects)Convert.ToInt32(e, System.Globalization.CultureInfo.InvariantCulture) : Effects.Read;
+        var idempotency = named.TryGetValue("Idempotency", out var i) ? (Idempotency)Convert.ToInt32(i, System.Globalization.CultureInfo.InvariantCulture) : Idempotency.Safe;
+        if (!Enum.IsDefined(idempotency) || (effects & ~(Effects.Read | Effects.Write | Effects.External)) != 0)
+        {
+            throw new CliException($"{type.FullName} declares effects or an idempotency Levee doesn't ({(int)effects}, {(int)idempotency}). Fix: build it with this version of Levee ({Cli.Version}).");
+        }
+        var streams = type.GetInterfaces().Any(t => t.IsGenericType && t.GetGenericTypeDefinition().FullName == "Levee.ISubscription`1");
+        var errors = named.TryGetValue("Errors", out var declared) && declared is IReadOnlyCollection<CustomAttributeTypedArgument> codes
+            ? codes.Select(c => (string)c.Value!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList()
+            : [];
         return new OperationView(
             (string)attribute.ConstructorArguments[0].Value!,
             (string)attribute.ConstructorArguments[1].Value!,
-            string.Join("|", new[] { (1, "read"), (2, "write"), (4, "external") }.Where(f => (effects & f.Item1) != 0).Select(f => f.Item2)),
-            ((Idempotency)idempotency).ToString().ToLowerInvariant(),
+            effects,
+            idempotency,
             named.TryGetValue("Platform", out var p) && p is true,
-            p is true ? "platform"
-                : named.TryGetValue("Unscoped", out var u) && u is true ? "unscoped"
-                : named.TryGetValue("CallerScoped", out var c) && c is true ? "caller"
-                : "input",
+            p is true ? OperationScope.Platform
+                : named.TryGetValue("Unscoped", out var u) && u is true ? OperationScope.Unscoped
+                : named.TryGetValue("CallerScoped", out var c) && c is true ? OperationScope.Caller
+                : OperationScope.Input,
             named.TryGetValue("Internal", out var internalValue) && internalValue is true,
             streams,
             handled,
             named.TryGetValue("Summary", out var s) && s is string summary ? summary : "",
-            type.FullName!,
-            result);
+            contract.Input,
+            contract.Result,
+            errors,
+            refusals,
+            contract.Types.OrderBy(t => t.Key, StringComparer.Ordinal).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal));
     }
 
     private static List<string> Restored(string depsJson, string packages)
@@ -199,7 +267,7 @@ internal static partial class CatalogCommand
     }
 
     /// <summary>Builds the project (unless told not to) and returns its assembly's path.</summary>
-    private static async Task<string> BuildAsync(string project, bool noBuild)
+    internal static async Task<string> BuildAsync(string project, bool noBuild)
     {
         var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
         // -getProperty alone only evaluates; with a target it reports the property after running it.

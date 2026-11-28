@@ -68,8 +68,9 @@ internal static class ContractWire
     }
 
     /// <summary>
-    /// A result, or a stream's item, read as its contract's type: anything it won't read (what isn't its JSON, a value its
-    /// own type refuses, null where it promises a value) is <paramref name="unread"/>'s answer, never an exception.
+    /// A result, or a stream's item, read as its contract's type, as a caller reads it (<see cref="LeveeJson.Answers"/>: a
+    /// member it doesn't know is skipped): anything it won't read (what isn't its JSON, a member it requires missing, a value
+    /// its own type refuses, null where it promises a value) is <paramref name="unread"/>'s answer, never an exception.
     /// </summary>
     public static Result<object?> ReadResult(OperationDescriptor descriptor, JsonElement wire, Func<string, Error> unread)
     {
@@ -77,7 +78,7 @@ internal static class ContractWire
         object? value;
         try
         {
-            value = wire.Deserialize(descriptor.ResultType, LeveeJson.Options);
+            value = wire.Deserialize(descriptor.ResultType, LeveeJson.Answers);
         }
         catch (Exception e)
         {

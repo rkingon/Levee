@@ -41,3 +41,18 @@ public sealed class LeveeRefusesAttribute(string code) : Attribute
 {
     public string Code { get; } = code;
 }
+
+/// <summary>
+/// Generated: one per operation the assembly declares, its contract as the wire holds it (each member's name, type,
+/// nullability and whether it's required, at every depth), for <c>dotnet levee catalog</c> to read from the build without
+/// running it. The generator alone knows what the source declares; metadata loses a reference's nullability.
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+public sealed class LeveeContractAttribute(Type operation, string contract) : Attribute
+{
+    public Type Operation { get; } = operation;
+
+    /// <summary>The contract as the catalog's JSON: the input, the result, and every type they reach.</summary>
+    public string Contract { get; } = contract;
+}

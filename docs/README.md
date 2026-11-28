@@ -7,4 +7,5 @@
 - [jobs.md](jobs.md): operations as jobs, on Oxbow.
 - [subscriptions.md](subscriptions.md): streams, and their recheck.
 - [mcp.md](mcp.md): the catalog as MCP tools.
+- [catalog.md](catalog.md): the published catalog, and the changes that strand a client or a queued job.
 - [benchmarks.md](benchmarks.md): what the pipeline costs.
