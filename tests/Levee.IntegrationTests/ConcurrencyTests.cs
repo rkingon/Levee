@@ -42,19 +42,6 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
         }
     }
 
-    private async Task YardsAsync()
-    {
-        if (await postgres.CountAsync("select count(*) from pg_class where relname = 'yards'") == 0)
-        {
-            await postgres.ExecuteAsync($"""
-                create table yards (id uuid primary key, tenant text not null);
-                create table pallets (id uuid primary key, tenant text not null, yard_id uuid not null references yards (id));
-                {LeveeSchema.Isolation("yards", "tenant")}
-                {LeveeSchema.Isolation("pallets", "tenant")}
-                """);
-        }
-    }
-
     private static (string Tenant, Member Member) NewTenant()
     {
         var tenant = $"t{Guid.CreateVersion7():N}";
@@ -391,7 +378,15 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
     [Fact]
     public async Task A_root_referring_to_another_by_a_key_alone_is_inserted_after_it_in_one_save()
     {
-        await YardsAsync();
+        if (await postgres.CountAsync("select count(*) from pg_class where relname = 'yards'") == 0)
+        {
+            await postgres.ExecuteAsync($"""
+                create table yards (id uuid primary key, tenant text not null);
+                create table pallets (id uuid primary key, tenant text not null, yard_id uuid not null references yards (id));
+                {LeveeSchema.Isolation("yards", "tenant")}
+                {LeveeSchema.Isolation("pallets", "tenant")}
+                """);
+        }
         using var host = Build<YardsDb>();
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var (tenant, ada) = NewTenant();

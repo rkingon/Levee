@@ -32,7 +32,8 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddSingleton<IValidateOptions<OneContext>>(provider =>
             new OneContextValidation(services, typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>()));
         services.AddOptions<OneContext>().ValidateOnStart();
-        // At start alone: a test's host may share one catalog across contexts, and each operation is checked again as it runs.
+        // Apart from OneContext, which the first operation also validates: a test's host may share one catalog across contexts,
+        // and each versioned operation is checked again as it runs.
         services.AddSingleton<IValidateOptions<VersionedOperations>>(provider =>
             new VersionedOperationsValidation(typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>()));
         services.AddOptions<VersionedOperations>().ValidateOnStart();

@@ -173,7 +173,7 @@ internal static class VersionedRoots
             return (null, $"{name} names the root it edits by a {id.Name}, but {composite.ClrType.Name}'s key is composite "
                 + $"({string.Join(", ", composite.FindPrimaryKey()!.Properties.Select(p => p.Name))}), which one id can't name. Fix: key "
                 + $"{composite.ClrType.Name} by one id, a typed id in Kernel (public readonly record struct {composite.ClrType.Name}Id(Guid Value), its key "
-                + $"mapped with HasConversion(id => id.Value, value => new {composite.ClrType.Name}Id(value))), what the composite said values on its row, "
+                + $"mapped with HasConversion(id => id.Value, value => new {composite.ClrType.Name}Id(value))), the rest of its key kept as values on its row, "
                 + $"and name it: IVersionedOperation<{composite.ClrType.Name}Id>.");
         }
         return (null, $"{name} names the root it edits by a {id.Name}, but no aggregate root in {context} is keyed by one, so there's no root to hold "
