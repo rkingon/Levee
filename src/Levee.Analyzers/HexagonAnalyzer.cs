@@ -15,7 +15,8 @@ namespace Levee.Analyzers;
 /// port. LEVEE013: a Host names nothing of Application's or Domain's: it reaches them through the dispatcher. LEVEE014–015:
 /// Composition exposes only registration and never calls into the application. LEVEE016: Application and Domain implement
 /// nothing of Kernel's, Contracts' or a package's, which would hand them to whoever holds that interface. Kernel, Contracts,
-/// Domain and Application do no I/O (LEVEE012).
+/// Domain and Application do no I/O (LEVEE012). LEVEE002, a Tool's half: it names nothing of a Projection's or a Client's,
+/// which it may carry through the Composition it registers from.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class HexagonAnalyzer : DiagnosticAnalyzer
@@ -48,7 +49,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.PortPlacement, Descriptors.AdapterPlacement, Descriptors.CoreIo, Descriptors.HostReach, Descriptors.CompositionSurface,
-            Descriptors.CompositionDrives, Descriptors.ApplicationExposed);
+            Descriptors.CompositionDrives, Descriptors.ApplicationExposed, Descriptors.ToolUses);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -182,6 +183,11 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         {
             return;
         }
+        if (role == Role.Tool && symbol is not INamespaceSymbol && symbol.ContainingAssembly is { } from && Roles.ToolMayCarry(roleOf(from)))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.ToolUses, context.Node.GetLocation(), symbol.Name, from.Name, roleOf(from)));
+            return;
+        }
         if (Roles.Drives(role))
         {
             // Naming an adapter is how a Host without a Composition project registers it; calling it is what's refused.
@@ -207,6 +213,15 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
             IMethodReferenceOperation m => (null, m.Method),
             _ => (null, null!),
         };
+        // A Projection's or a Client's value a Tool holds without naming it (var, another's result, a Task or a list of one):
+        // named, OnName reports it.
+        if (role == Role.Tool && !(member?.ContainingAssembly is { } owner && Roles.ToolMayCarry(roleOf(owner)))
+            && (type is null ? null : Expand(type).FirstOrDefault(t => t.ContainingAssembly is { } a && Roles.ToolMayCarry(roleOf(a)))) is { } carried)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.ToolUses, context.Operation.Syntax.GetLocation(), carried.Name,
+                carried.ContainingAssembly.Name, roleOf(carried.ContainingAssembly)));
+            return;
+        }
         // A Tool drives adapters (a migrator, the role bootstrap) as the owner; a Host never does.
         Role? Drives(ITypeSymbol t) => Reached(t, roleOf) is { } r && !(role == Role.Tool && r == Role.Adapter) ? r : null;
         var reached = new[] { type, member?.ContainingType }.OfType<ITypeSymbol>().SelectMany(Expand).FirstOrDefault(t => Drives(t) is not null);

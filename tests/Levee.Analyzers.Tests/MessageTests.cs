@@ -51,6 +51,17 @@ public sealed class MessageTests
         Assert.Contains("answered only by the write that makes it", fix, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_Projections_caller_and_a_Tools_composition_name_their_conventional_shapes()
+    {
+        var messages = Rules.Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture)).ToList();
+
+        Assert.Contains(messages, m => m.Contains("in a Projection project", StringComparison.Ordinal)
+            && m.Contains("Func<HttpContext, ValueTask<Principal>> caller", StringComparison.Ordinal) && m.Contains("LinkPrincipal", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("which a Tool may not use", StringComparison.Ordinal)
+            && m.Contains("call the Composition's registration alone (AddX), never its mapping (MapX)", StringComparison.Ordinal));
+    }
+
     private static string Fix(string id)
     {
         var message = Rules.Single(r => r.Id == id).MessageFormat.ToString(CultureInfo.InvariantCulture);

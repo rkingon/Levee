@@ -184,6 +184,10 @@ internal static partial class NewApp
                 - **Roles**: Contracts and Domain reference nothing of the app's; Application references them; Adapters
                   implement Application's ports and never each other; the Host composes and reaches the application only
                   through the dispatcher. `dotnet levee catalog` lists what the Host serves.
+                - **Levee is pinned** at {{version}}, the tool (`.config/dotnet-tools.json`) and the packages
+                  (`Directory.Packages.props`) alike: move them together, to a version named exactly
+                  (`dotnet tool update Levee.Cli --version <version>`). Just after a release, `--prerelease` can still
+                  resolve the version before it, from NuGet's local cache: `dotnet nuget locals http-cache --clear`.
                 - **Suppress a LEVEE rule only beside the code, with a reason** (`Justification = "..."`, or `// why` on the
                   pragma). Project-wide suppression fails the build.
 

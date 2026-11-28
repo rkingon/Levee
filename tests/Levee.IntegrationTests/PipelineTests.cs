@@ -324,11 +324,24 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     [Theory]
     [InlineData(null)]
     [InlineData("shouty")]
-    public void A_port_without_a_valid_setting_fails_at_startup(string? bannedWords)
+    public async Task A_port_without_a_valid_setting_fails_at_startup(string? bannedWords)
     {
-        var refused = Assert.Throws<InvalidOperationException>(() => Build(bannedWords: bannedWords));
+        using var host = Build(bannedWords: bannedWords);
+
+        var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
 
         Assert.Contains("Sample:BannedWords chooses the adapter for Sample.Application.IBannedWords: one of list, none", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A process that never starts its host, but isn't a Tool, is held to every setting before its first operation.</summary>
+    [Fact]
+    public void A_host_never_started_is_refused_its_first_operation()
+    {
+        using var host = Build(bannedWords: null);
+
+        var refused = Assert.Throws<InvalidOperationException>(() => host.Services.GetRequiredService<Dispatcher>());
+
+        Assert.Contains("Sample:BannedWords chooses the adapter for Sample.Application.IBannedWords", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

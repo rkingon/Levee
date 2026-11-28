@@ -36,8 +36,14 @@ doesn't compose. A reference outward lets the core depend on a detail.
 | Host | all but Host, Tool and Test |
 | Client | Kernel, Contracts, Client |
 | Projection | Kernel, Contracts, Projection |
-| Tool | what a Host sees, but Client and Projection; nothing references a Tool |
+| Tool | what a Host sees, but Client and Projection (carried through a Composition, so long as it names nothing of theirs); nothing references a Tool |
 | Test | all |
+
+A Tool may carry a Projection or a Client among its references, through the Composition it registers from: a Composition
+that maps the app's public API is still the Tool's to reference. What the Tool names of a Projection's or a Client's
+(a type, a `Map` extension, a value of theirs) is what's refused, since a Tool drives the application in-process and
+neither serves its public API nor calls it over the wire. So a Composition's registration (`AddX`) and its mapping
+(`MapX`) are separate extensions, and a Tool calls `AddX` alone.
 
 Every project an app builds declares a role, so none sits outside these rules: a project without Levee that another
 references fails the build. Code several adapters share (a vendor transport, `DelegatingHandler`s) is Infrastructure.
@@ -509,7 +515,7 @@ internal sealed class RecountProcess : IProcess<RecountInput>
 ```
 
 A principal is made only in Composition, a Host or a Tool (and tests): constructing one (or a `with` of one) in Kernel,
-Contracts, Domain, Application or an Adapter fails the build. Nor is one held there: a constructor's parameter, a field
+Contracts, Domain, Application, an Adapter or a Projection fails the build. Nor is one held there: a constructor's parameter, a field
 or a property of a principal type (`SystemPrincipal`, `Principal`, the app's own, or one wrapped in `Lazy<T>`, `Func<T>`
 or an array) is refused, because what holds one sends as it, and so does whatever holds the holder:
 
@@ -530,6 +536,40 @@ operation's rollback (a paid vendor call) is an internal operation a Composition
 interface (LEVEE016's example). Scheduled work (a nightly sweep) is an Oxbow periodic job, which Oxbow's leader enqueues
 once whichever node it's on, never a hosted service's loop, which runs on every node: its worker sends an operation as a
 `SystemPrincipal`, and that operation starts a process per tenant ([jobs.md](jobs.md#scheduled-work)).
+
+A Projection's routes act as the caller the app authenticates, where it authenticates them: its `Map` extension takes the
+caller as a delegate the Host or Composition supplies, as `MapLeveeOperations` does. A route whose credential is in its
+URL (a customer's status link) is no exception: its caller is the token, so the delegate reads the token and makes a
+principal scoped to what it opens, and the access policy grants that principal that one thing. An anonymous caller and a
+token in the input leave the operation to authenticate, which the policy never sees:
+
+```csharp
+// Wrong: the Projection decides its caller is anyone, and the operation checks the token
+endpoints.MapGet("/status/{token}", (string token, Dispatcher dispatcher, CancellationToken ct) =>
+    dispatcher.SendAsync(new GetOrderStatus(token), new AnonymousPrincipal(), ct));
+
+// Right. Kernel: the caller a link makes, scoped to its shop and naming its one order
+public sealed record LinkPrincipal(Guid Shop, Guid Order) : Principal($"link/{Order}"), IScopedPrincipal
+{
+    string IScopedPrincipal.ScopeKey => Shop.ToString();
+}
+
+// Projection: the caller is the delegate's to make; the route reads it
+public static IEndpointRouteBuilder MapStatusPage(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller)
+{
+    endpoints.MapGet("/status/{token}", async (HttpContext http, Dispatcher dispatcher, CancellationToken ct) =>
+        await caller(http) is LinkPrincipal link
+            ? Page(await dispatcher.SendAsync(new GetOrderStatus(link.Order), link, ct), http)
+            : Results.NotFound());
+    return endpoints;
+}
+
+// Composition: verifies the route's token, a LinkPrincipal for that order or an AnonymousPrincipal
+endpoints.MapStatusPage(http => StatusLinks.PrincipalAsync(http));
+
+// Composition's access policy: a link opens its one order (GetOrderStatus is CallerScoped, in the link's shop)
+LinkPrincipal link => request.Input is GetOrderStatus status && status.Order == link.Order ? null : Error.Forbidden(...),
+```
 
 ## LEVEE022: Change signals go only through IChangeSignals
 
@@ -698,7 +738,8 @@ and chosen by setting:
 
 - One adapter: unnamed, no `SelectedBy`.
 - Several, one at a time: `[Port(SelectedBy = "Section:Key")]`, every adapter named, the setting naming one. Always
-  set, never inferred.
+  set, never inferred: a Host's start refuses every one that's missing or names no adapter, and a Tool, which binds only
+  what it uses, is refused one as the port resolves.
 - Several, all at once: `[Port(Many = true)]`, taken as `IEnumerable<TPort>`; name every adapter (or none) to route
   by name with `IAdapters<TPort>`. A set has no `SelectedBy` and no `Default`: every adapter serves, so there's no one
   for a setting to choose or a fallback to stand in for.
