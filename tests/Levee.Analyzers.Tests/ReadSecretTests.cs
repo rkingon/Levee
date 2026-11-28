@@ -12,6 +12,16 @@ public sealed class ReadSecretTests
         public sealed record Customer(string Name, [property: Personal] string Phone);
         [System.Text.Json.Serialization.JsonDerivedType(typeof(Issued), "issued")] public abstract record Outcome;
         public sealed record Issued([property: Secret] string Token) : Outcome;
+        public sealed record Reference<T>(System.Guid Id);
+        public sealed record Box<T>(T Value);
+        [System.Text.Json.Serialization.JsonConverter(typeof(TokenJson))][ValueObject(typeof(string))]
+        public readonly record struct Token(string Value) { [System.Text.Json.Serialization.JsonIgnore, Secret] public string Raw => Value; }
+        public sealed class TokenJson : System.Text.Json.Serialization.JsonConverter<Token>
+        {
+            public override Token Read(ref System.Text.Json.Utf8JsonReader r, System.Type t, System.Text.Json.JsonSerializerOptions o) => new(r.GetString()!);
+            public override void Write(System.Text.Json.Utf8JsonWriter w, Token v, System.Text.Json.JsonSerializerOptions o) => w.WriteStringValue(v.Value);
+        }
+        public sealed record Session(string Name, Token Token);
         """;
 
     [Theory]
@@ -20,9 +30,14 @@ public sealed class ReadSecretTests
     [InlineData("""[Operation("keys.list", "member", Platform = true)] public sealed record Op : IOperation<System.Collections.Generic.IReadOnlyList<Key>>;""", "Value")]
     [InlineData("""[Operation("keys.outcome", "member", Platform = true)] public sealed record Op : IOperation<Outcome>;""", "Token")]
     [InlineData("""[Operation("keys.watch", "member", Platform = true)] public sealed record Op : ISubscription<Key>;""", "Value")]
+    [InlineData("""[Operation("keys.boxed", "member", Platform = true)] public sealed record Op : IOperation<Box<Key>>;""", "Value.Value")]
+    // A value its own converter writes holds its secret whether the wire writes the member or not.
+    [InlineData("""[Operation("sessions.get", "member", Platform = true)] public sealed record Op : IOperation<Session>;""", "Token.Raw", "token.Token")]
     [InlineData("""[Operation("keys.issue", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Conflicts)] public sealed record Op : IOperation<Key>;""", null)]
     [InlineData("""[Operation("customers.get", "member", Platform = true)] public sealed record Op : IOperation<Customer>;""", null)]
-    public async Task A_read_answers_no_secret(string operation, string? secret)
+    // A type argument no member carries isn't on the wire.
+    [InlineData("""[Operation("keys.reference", "member", Platform = true)] public sealed record Op : IOperation<Reference<Key>>;""", null)]
+    public async Task A_read_answers_no_secret(string operation, string? secret, string? wire = null)
     {
         var name = $"Reads{operation.GetHashCode(StringComparison.Ordinal):x8}";
         var output = await Probe.CompileAsync(new Probe.Settings("Contracts"), $"using Levee;\n{Types}\n{operation}", name, GeneratorTests.Levee);
@@ -50,7 +65,7 @@ public sealed class ReadSecretTests
         else
         {
             var refused = Assert.IsType<InvalidOperationException>(Assert.IsType<TypeInitializationException>(Assert.IsType<TargetInvocationException>(made).InnerException).InnerException);
-            Assert.Contains($"'s {secret} is a [Secret]", refused.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains($"'s {wire ?? secret} is a [Secret]", refused.Message, StringComparison.OrdinalIgnoreCase);
         }
     }
 }

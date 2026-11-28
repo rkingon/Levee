@@ -626,7 +626,11 @@ conventional answer:
   It's the easiest way past this rule, and the wrong one: declared on every write, none of them can ever be enqueued.
 
 ```csharp
-// Wrong: the shortest way past the rule, and no job can ever run it
+// Wrong: a write that doesn't say what a repeat does (LEVEE105)
+[Operation("notes.edit", "member", Effects = Effects.Write)]
+public sealed record EditNote(Guid Id, string Tenant, string Text, uint Version) : IOperation<NoteView>, IScopedOperation, IVersionedOperation { ... }
+
+// Builds, but wrong too: the shortest way past the rule, and no job can ever run it
 [Operation("notes.edit", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
 public sealed record EditNote(Guid Id, string Tenant, string Text, uint Version) : IOperation<NoteView>, IScopedOperation, IVersionedOperation { ... }
 
