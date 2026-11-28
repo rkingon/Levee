@@ -524,6 +524,13 @@ public sealed class ProviderTests
         }
         """, "Other.ChargeAsync sends an idempotency key made of ticket.Id, which may read another each run")]
     [InlineData("""
+        public readonly record struct Ticket { public Ticket() { } public string Id { get => field + Guid.NewGuid().ToString(); } = "order-"; }
+
+        [ProviderAction("charge", Acts.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, Ticket ticket, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(ticket.Id), ct);
+        """, "Other.ChargeAsync sends an idempotency key made of ticket.Id, which may read another each run")]
+    [InlineData("""
         public sealed class Ticket { public string Id => Guid.NewGuid().ToString(); }
 
         [ProviderAction("charge", Acts.ByKey)]

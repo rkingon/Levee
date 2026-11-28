@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.0.1-alpha.4 (unreleased)
+## 0.0.1-alpha.4 (2026-11-28)
 
 **Upgrading:** rebuild every roled assembly on Levee 0.0.1-alpha.4 (Kernel, Contracts, Domain, Application, Adapters and
 the rest) and take each roled package's alpha.4 build: a contract that reaches one built earlier fails LEVEE020 until it's
@@ -235,7 +235,7 @@ worker of a queue before a producer writes a new input member.
   formatted) over constants and stored values of the action's own parameters, every node judged by one walk. A stored
   value is a parameter taken by value and never written in the action, read through members that keep what they were
   made with (a record's positional members, `readonly` fields, get-only or `init` auto-properties whose storage the build
-  sees), never a computed getter, an override, a settable member or an array's element, each read through a type nothing
+  sees, their getter without a body), never a computed getter or one that reads `field`, an override, a settable member or an array's element, each read through a type nothing
   can change once made. Each part is text the culture can't change: a string, a `Guid`, a `bool`, a `char` or an unsigned
   integer. A signed number (Swedish writes −5 with U+2212), an enum, a `decimal`, a float, a date or a formatted hole is
   refused, as is a key rooted anywhere else (a local, a call, a field of its own class, a static) and a key sent by an

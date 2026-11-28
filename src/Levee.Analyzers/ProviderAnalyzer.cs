@@ -419,8 +419,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
 
     /// <summary>
     /// Whether a property keeps what it was made with: get-only or <c>init</c>, never overridden as it's read (not virtual,
-    /// abstract, or an override left open), and auto-implemented, its storage seen: a backing field in source, or a getter
-    /// the compiler wrote in metadata. A getter of anyone's (a fresh <c>Guid</c>, a private field a method changes) may answer
+    /// abstract, or an override left open), and auto-implemented, its storage seen: a backing field in source read by a
+    /// getter with no body (one that reads <c>field</c> may answer anything), or a getter the compiler wrote in metadata. A getter of anyone's (a fresh <c>Guid</c>, a private field a method changes) may answer
     /// another each read.
     /// </summary>
     private static bool Stored(IPropertySymbol property) =>
@@ -429,6 +429,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         && (!property.IsOverride || property.IsSealed)
         && (property.Locations.Any(l => l.IsInSource)
             ? property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(f => SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, property))
+                && getter.DeclaringSyntaxReferences.All(r => r.GetSyntax() is not Microsoft.CodeAnalysis.CSharp.Syntax.AccessorDeclarationSyntax accessor
+                    || accessor is { Body: null, ExpressionBody: null })
             : getter.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CompilerGeneratedAttribute"));
 
     /// <summary>
