@@ -7,8 +7,10 @@ Fixes to alpha.3.1, from its published repair shop trial (docs/trials/repair-sho
 ### Levee
 - **Breaking (generated code only):** a port's `SelectedBy` setting is read as the port is first resolved, not as
   `AddLeveeOperations` registers it, so a Tool that reuses the app's Composition needs the settings only of the ports it
-  uses: the operator CLI needed `Providers:PartsHub` though it never prices a part. A Host still fails at start, now
-  naming every wrong setting at once (`AddLeveePostgres`'s start checks run it), and a Tool's start checks none. The
+  uses: the operator CLI needed `Providers:PartsHub` though it never prices a part. The setting is read once, as the
+  port is bound. A Host still fails at start, now naming every wrong setting at once (`AddLeveePostgres`'s start checks
+  run it), and any process but a Tool is refused them before its first operation (the `Dispatcher` isn't made); a Tool
+  checks each only as it resolves. The
   generated binding calls `PortSelection.Bind<TPort>(services, configuration, setting, port, adapters, fallback)`;
   `PortSelection.Select` and the old `Bind` are gone (the analyzers refused them by hand, LEVEE020).
 
@@ -22,7 +24,7 @@ Fixes to alpha.3.1, from its published repair shop trial (docs/trials/repair-sho
 
 ### Generator and analyzers
 - LEVEE021 holds a Projection too, as the README and the rule's page already said: a principal made or held there is
-  refused, with a fix of its own. A Projection's `Map` extension takes the caller as a delegate the Host or Composition
+  refused, with a fix of its own; the caller hook it's handed (a delegate) it may keep. A Projection's `Map` extension takes the caller as a delegate the Host or Composition
   supplies, as `MapLeveeOperations` does, and a route whose credential is in its URL (a status link) has that delegate
   turn the token into a principal scoped to what it opens, never an `AnonymousPrincipal` with the token in the input.
 - LEVEE002 judges a Tool's Projection or Client by what it names, not by its references: a Tool may reference a

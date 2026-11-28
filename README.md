@@ -122,8 +122,8 @@ public interface IHomePrices { Task<Result<HomePrice>> FindAsync(Zip3 area, Canc
 ```
 
 `Providers:HomePrices` names the adapter: set, never inferred. A Host checks every port's setting as it starts (with
-`AddLeveePostgres`'s checks), naming each one that's wrong; a Tool checks only a port it resolves, as it resolves it, so one
-that reuses the app's composition needn't set what it never uses. An optional port names its null object as the fallback, `[Port(SelectedBy = "App:Mail", Default = "none")]`,
+`AddLeveePostgres`'s checks), and any process but a Tool before its first operation, naming each one that's wrong; a Tool
+checks only a port it resolves, as it resolves it, so one that reuses the app's composition needn't set what it never uses. An optional port names its null object as the fallback, `[Port(SelectedBy = "App:Mail", Default = "none")]`,
 so a deployment that doesn't use it needn't say so; the null object is the domain's own answer to "not here". A port without `SelectedBy` has exactly one adapter; a repository (`IRepository<T>`) is a port without the
 attribute, and only an aggregate root has one. `[Port(Many = true)]` is a set every adapter serves (integrations,
 channels), taken as `IEnumerable<TPort>`; name its adapters (`[Adapter("ecs")]`) and it's routed too: `IAdapters<TPort>`

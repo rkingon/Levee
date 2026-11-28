@@ -8,7 +8,10 @@ public sealed class PublishedTrialTests
     [Theory]
     [InlineData("public static class StatusPage { public static Principal Caller() => new AnonymousPrincipal(); }", true)]
     [InlineData("public static class StatusPage { public static Principal Caller(string token) => new SystemPrincipal(\"status/\" + token); }", true)]
-    [InlineData("public sealed class StatusPage(System.Func<Principal> caller) { public string Who => caller().Subject; }", true)]
+    [InlineData("public sealed class StatusPage(Principal caller) { public string Who => caller.Subject; }", true)]
+    [InlineData("public sealed class StatusPage { private System.Lazy<Principal>? _caller; public string? Who => _caller?.Value.Subject; }", true)]
+    // The hook the Host or Composition supplies, kept by a route's class and asked per request.
+    [InlineData("public sealed class StatusPage(System.Func<object, System.Threading.Tasks.ValueTask<Principal>> caller) { public string Who => caller(new()).Result.Subject; }", false)]
     [InlineData("public static class StatusPage { public static string Who(System.Func<System.Threading.Tasks.ValueTask<Principal>> caller) => caller().Result.Subject; }", false)]
     [InlineData("public sealed record LinkPrincipal(string Order) : Principal(\"link/\" + Order);", false)]
     public async Task A_Projection_takes_its_callers_principal_from_where_the_app_composes(string code, bool refused)
@@ -31,6 +34,8 @@ public sealed class PublishedTrialTests
     [InlineData("Projection", "public static class Program { public static void Main() => App.Referenced.StatusPage.MapStatusPage(); }", true)]
     [InlineData("Projection", "public static class Program { public static void Main() { } private static System.Type Page => typeof(App.Referenced.StatusPage); }", true)]
     [InlineData("Projection", "public static class Program { public static void Main() { var page = App.Composition.Wiring.Page(); } }", true)]
+    [InlineData("Projection", "public static class Program { public static async System.Threading.Tasks.Task Main() { var page = await App.Composition.Wiring.PageAsync(); } }", true)]
+    [InlineData("Projection", "public static class Program { public static void Main() { var pages = App.Composition.Wiring.Pages(); } }", true)]
     [InlineData("Client", "public static class Program { public static void Main() => App.Composition.Wiring.AddApp(); }", false)]
     [InlineData("Client", "public static class Program { public static void Main() => App.Referenced.StatusPage.MapStatusPage(); }", true)]
     public async Task A_Tool_registers_from_a_Composition_that_maps_what_it_may_not_use(string carried, string code, bool refused)
@@ -46,6 +51,8 @@ public sealed class PublishedTrialTests
                 public static void AddApp() { }
                 public static void MapApp() => App.Referenced.StatusPage.MapStatusPage();
                 public static App.Referenced.StatusPage Page() => new();
+                public static System.Threading.Tasks.Task<App.Referenced.StatusPage> PageAsync() => System.Threading.Tasks.Task.FromResult(new App.Referenced.StatusPage());
+                public static System.Collections.Generic.List<App.Referenced.StatusPage> Pages() => [];
             }
             """, "App.Composition", GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, referenced.Reference());
 

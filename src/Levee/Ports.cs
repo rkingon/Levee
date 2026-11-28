@@ -109,7 +109,9 @@ public static class PortSelection
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(adapters);
-        var choice = new PortChoice(configuration, setting, port, [.. adapters.Keys], fallback);
+        // Read once, here, as the adapters' own registration read it: resolution and the start check agree with what was registered.
+        var choice = new PortChoice(configuration is not null, setting, port, [.. adapters.Keys],
+            configuration?[setting]?.Trim() is { Length: > 0 } set ? set : fallback);
         var selected = new Lazy<string>(choice.Select);
         // A setting that names no adapter fails as the port resolves, whatever lifetime it's registered with.
         var lifetime = choice.Chosen is { } named && adapters.TryGetValue(named, out var chosen) ? chosen : AdapterLifetime.Scoped;
@@ -123,16 +125,16 @@ public static class PortSelection
     }
 }
 
-/// <summary>A port's setting, as <see cref="PortSelection.Bind"/> recorded it: what a Host's start checks.</summary>
-internal sealed record PortChoice(IConfiguration? Configuration, string Setting, string Port, IReadOnlyCollection<string> Adapters, string? Fallback)
+/// <summary>
+/// A port's setting, as <see cref="PortSelection.Bind"/> read it: <c>Chosen</c> is the adapter it named as the port was bound,
+/// or its fallback, not yet checked against the adapters. What a Host's start checks.
+/// </summary>
+internal sealed record PortChoice(bool Configured, string Setting, string Port, IReadOnlyCollection<string> Adapters, string? Chosen)
 {
-    /// <summary>The adapter the setting names, or the fallback when it isn't set; not yet checked against the adapters.</summary>
-    public string? Chosen => Configuration?[Setting]?.Trim() is { Length: > 0 } set ? set : Fallback;
-
     /// <returns>The configured adapter's name, one of <see cref="Adapters"/>.</returns>
     public string Select()
     {
-        if (Configuration is null && Fallback is null)
+        if (!Configured && Chosen is null)
         {
             throw new InvalidOperationException($"{Port} is chosen by the setting {Setting}: pass the configuration to AddLeveeOperations.");
         }

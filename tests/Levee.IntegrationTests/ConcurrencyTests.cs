@@ -130,6 +130,16 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
     }
 
     [Fact]
+    public async Task A_uint_token_of_the_apps_own_is_no_version_moved()
+    {
+        using var host = Build<RevisedOrdersDb>();
+
+        var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("Order is an aggregate root without a version", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_version_a_naming_pass_renamed_is_refused_naming_its_column()
     {
         using var host = Build<RenamedVersionNotesDb>();
@@ -878,6 +888,20 @@ internal sealed class SnakeCaseColumns : Microsoft.EntityFrameworkCore.Metadata.
         {
             property.Builder.HasColumnName(Snake(property.Name));
         }
+    }
+}
+
+/// <summary>Its root held by a uint token of the app's own, without Levee's conventions.</summary>
+internal sealed class RevisedOrdersDb(DbContextOptions<RevisedOrdersDb> options) : OrdersDb(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+    }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<Order>().Property<uint>("Revision").IsConcurrencyToken();
     }
 }
 

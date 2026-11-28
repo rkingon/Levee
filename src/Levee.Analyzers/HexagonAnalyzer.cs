@@ -213,11 +213,13 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
             IMethodReferenceOperation m => (null, m.Method),
             _ => (null, null!),
         };
-        // A Projection's or a Client's value a Tool holds without naming it (var, another's result): named, OnName reports it.
-        if (role == Role.Tool && type?.ContainingAssembly is { } carried && Roles.ToolMayCarry(roleOf(carried))
-            && !(member?.ContainingAssembly is { } owner && Roles.ToolMayCarry(roleOf(owner))))
+        // A Projection's or a Client's value a Tool holds without naming it (var, another's result, a Task or a list of one):
+        // named, OnName reports it.
+        if (role == Role.Tool && !(member?.ContainingAssembly is { } owner && Roles.ToolMayCarry(roleOf(owner)))
+            && (type is null ? null : Expand(type).FirstOrDefault(t => t.ContainingAssembly is { } a && Roles.ToolMayCarry(roleOf(a)))) is { } carried)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.ToolUses, context.Operation.Syntax.GetLocation(), type.Name, carried.Name, roleOf(carried)));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.ToolUses, context.Operation.Syntax.GetLocation(), carried.Name,
+                carried.ContainingAssembly.Name, roleOf(carried.ContainingAssembly)));
             return;
         }
         // A Tool drives adapters (a migrator, the role bootstrap) as the owner; a Host never does.

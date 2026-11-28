@@ -92,8 +92,9 @@ internal static class AggregateLanguage
         {
             return null;
         }
-        // AddLeveeConventions makes the version a token even where it can't name its column, so a uint token is the version moved.
-        if (root.GetProperties().FirstOrDefault(p => p.IsConcurrencyToken && p.ClrType == typeof(uint)
+        // AddLeveeConventions makes its version (Version, or the shadow xmin) a token even where it can't name its column; a token
+        // of the app's own by another name isn't one moved.
+        if (root.GetProperties().FirstOrDefault(p => p.IsConcurrencyToken && p.ClrType == typeof(uint) && p.Name is Aggregates.VersionName or "xmin"
                 && !string.Equals(p.GetColumnName(table), "xmin", StringComparison.Ordinal)) is { } moved)
         {
             var property = moved.IsShadowProperty() ? $"Property<uint>(\"{moved.Name}\")" : $"Property(x => x.{moved.Name})";

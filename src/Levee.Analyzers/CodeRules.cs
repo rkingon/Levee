@@ -696,6 +696,11 @@ public sealed class CodeRules : DiagnosticAnalyzer
             .Concat(type.GetMembers().OfType<IPropertySymbol>().Select(p => ((ISymbol)p, p.Type)));
         foreach (var (symbol, heldType) in held)
         {
+            // A Projection keeps the caller hook its Host or Composition supplies: a delegate asked per request, never a principal.
+            if (role == Role.Projection && heldType.TypeKind == TypeKind.Delegate)
+            {
+                continue;
+            }
             if (HeldPrincipal(heldType) is { } principal && symbol.Locations.FirstOrDefault() is { IsInSource: true } location && !Known.IsLeveeGenerated(location.SourceTree))
             {
                 context.ReportDiagnostic(role == Role.Projection
