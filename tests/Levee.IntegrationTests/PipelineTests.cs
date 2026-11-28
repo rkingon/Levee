@@ -1147,6 +1147,19 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task Default_named_oxbow_tables_beside_an_oxbow_registered_elsewhere_get_isolate_or_share()
+    {
+        // Registered under another prefix, Oxbow is registered: "doesn't register Oxbow" would be false.
+        var refused = await Refusal<OxbowElsewhereDb>(postgres.App, configure: o => o.TablePrefix = "elsewhere_");
+
+        Assert.Contains("oxbow_job: no forced row-level security", refused, StringComparison.Ordinal);
+        Assert.Contains("EnableScopeIsolation(table, column)", refused, StringComparison.Ordinal);
+        Assert.DoesNotContain("doesn't register Oxbow", refused, StringComparison.Ordinal);
+    }
+
+    private sealed class OxbowElsewhereDb(DbContextOptions<OxbowElsewhereDb> options) : DbContext(options);
+
+    [Fact]
     public void The_tables_named_as_unregistered_oxbows_are_the_ones_its_schema_installs()
     {
         var services = new ServiceCollection();
@@ -1288,10 +1301,10 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
 
     private sealed class ReadsOverLoose(DbContextOptions<ReadsOverLoose> options) : ReadsDb(options, "over_loose");
 
-    private async Task<string> Refusal<TContext>(string connection, bool oxbow = true) where TContext : DbContext =>
-        await RefusalOrNull<TContext>(connection, oxbow) ?? throw new InvalidOperationException($"{typeof(TContext).Name} passed.");
+    private async Task<string> Refusal<TContext>(string connection, bool oxbow = true, Action<OxbowOptions>? configure = null) where TContext : DbContext =>
+        await RefusalOrNull<TContext>(connection, oxbow, configure) ?? throw new InvalidOperationException($"{typeof(TContext).Name} passed.");
 
-    private async Task<string?> RefusalOrNull<TContext>(string connection, bool oxbow = true) where TContext : DbContext
+    private async Task<string?> RefusalOrNull<TContext>(string connection, bool oxbow = true, Action<OxbowOptions>? configure = null) where TContext : DbContext
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "none";
@@ -1301,7 +1314,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         // The fixture's database has Oxbow's queue, granted to the app: its tables are Oxbow's once Levee.Oxbow says so.
         if (oxbow)
         {
-            builder.Services.AddLeveeOxbow();
+            builder.Services.AddLeveeOxbow(configure);
         }
         using var host = builder.Build();
         await using var scope = host.Services.CreateAsyncScope();
