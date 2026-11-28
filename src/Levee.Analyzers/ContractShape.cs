@@ -138,7 +138,7 @@ internal sealed class ContractShape
         value.Value is int number ? number.ToString(CultureInfo.InvariantCulture) : Json(value.Value as string ?? "");
 
     /// <summary>System.Text.Json's camel case (<c>JsonNamingPolicy.CamelCase</c>), the wire's: <c>URLValue</c> is <c>urlValue</c>.</summary>
-    internal static string CamelCase(string name)
+    private static string CamelCase(string name)
     {
         if (name.Length == 0 || !char.IsUpper(name[0]))
         {

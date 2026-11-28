@@ -263,7 +263,7 @@ internal static class CatalogFile
         return null;
     }
 
-    internal static IEnumerable<TypeRef> Reached(TypeShape shape) => shape switch
+    private static IEnumerable<TypeRef> Reached(TypeShape shape) => shape switch
     {
         RecordShape record => record.Members.Select(m => m.Type),
         ChoiceShape choice => choice.Cases.Select(c => c.Type),

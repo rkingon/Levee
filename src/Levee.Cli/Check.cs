@@ -24,9 +24,9 @@ internal static partial class Check
     internal sealed record Entry(string? Rule, string Project, string? File, int? Line, string Message, string? Suppressed, bool Incomplete, bool? Breaking = null);
 
     /// <summary>A project's published catalog, and what its build changes that the catalog doesn't record, or why they weren't compared.</summary>
-    private sealed record Published(string Path, string Catalog, IReadOnlyList<CatalogChange> Changes, string? Uncompared = null)
+    private sealed record Published(string ProjectFile, string Catalog, IReadOnlyList<CatalogChange> Changes, string? Uncompared = null)
     {
-        public string Project => System.IO.Path.GetFileNameWithoutExtension(Path);
+        public string Project => Path.GetFileNameWithoutExtension(ProjectFile);
     }
 
     private const string CatalogRule = "catalog";
@@ -147,7 +147,7 @@ internal static partial class Check
         }
         foreach (var p in unrecorded)
         {
-            await Diff.WriteAsync(p.Changes, Path.GetRelativePath(root, p.Catalog), Diff.Write(Path.GetRelativePath(root, p.Path)), output);
+            await Diff.WriteAsync(p.Changes, Path.GetRelativePath(root, p.Catalog), Diff.WriteCommand(Path.GetRelativePath(root, p.ProjectFile)), output);
         }
         if (distinct.Count == 0 && broken.Count == 0 && incomplete.Count == 0 && unrecorded.Count == 0 && uncompared.Count == 0)
         {

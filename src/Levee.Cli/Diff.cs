@@ -18,7 +18,7 @@ internal static class Diff
         {
             throw new CliException($"{project} isn't a project, and diff compares a project's build with the {CatalogFile.Name} beside it. Fix: name its .csproj.");
         }
-        var write = Write(named ? Path.GetRelativePath(workingDirectory, project) : null);
+        var write = WriteCommand(named ? Path.GetRelativePath(workingDirectory, project) : null);
         var published = CatalogFile.Beside(project);
         if (!File.Exists(published))
         {
@@ -38,7 +38,7 @@ internal static class Diff
     }
 
     /// <summary>The command that records a project's catalog: the default Host's needs no project named.</summary>
-    internal static string Write(string? project) => project is null ? "dotnet levee catalog --write" : $"dotnet levee catalog {project} --write";
+    internal static string WriteCommand(string? project) => project is null ? "dotnet levee catalog --write" : $"dotnet levee catalog {project} --write";
 
     internal static async Task WriteAsync(IReadOnlyList<CatalogChange> changes, string published, string write, TextWriter output)
     {

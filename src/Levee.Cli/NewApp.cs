@@ -183,8 +183,8 @@ internal static partial class NewApp
                   through the dispatcher. `dotnet levee catalog` lists what the Host serves.
                 - **The catalog is published.** `src/{{name}}.Host/catalog.json` is what clients and queued jobs were built
                   against; `dotnet levee diff` (and `check`) fails on any change it doesn't record, naming each that strands
-                  them, with its fix. Keep what it strands; record a change with `dotnet levee catalog --write`, in the same
-                  change, where it's reviewed.
+                  them, with its fix. Keep the old shape beside the new rather than strand them; record a change with
+                  `dotnet levee catalog --write`, in the same change, where it's reviewed.
                 - **Suppress a LEVEE rule only beside the code, with a reason** (`Justification = "..."`, or `// why` on the
                   pragma). Project-wide suppression fails the build.
 
