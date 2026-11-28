@@ -13,5 +13,7 @@
     <PackageReference Include="System.Reflection.MetadataLoadContext" />
     <InternalsVisibleTo Include="Levee.Cli.Tests" />
     <EmbeddedResource Include="../../docs/rules.md" LogicalName="Levee.Cli.rules.md" />
+    <!-- The catalog names scalars as the generator does. -->
+    <Compile Include="../Shared/ContractLanguage.cs" Link="ContractLanguage.cs" />
   </ItemGroup>
 </Project>
