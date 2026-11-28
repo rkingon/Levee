@@ -194,7 +194,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor KeyFresh = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} sends an idempotency key made of {1}, which isn't what the action was handed: anything but its parameters (a local, a call, a field, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: make the key in WithIdempotencyKey(...) of the action's own parameters (what the operation was asked: an order's id), their members, constants, and interpolation of those (WithIdempotencyKey($\"order-{{orderId}}\")), and have the caller pass in what the operation was asked");
+        "{0} sends an idempotency key made of {1}, which isn't what the action was handed: anything but its parameters (a local, a call, a field of its own class, a static, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: take the stable key as a parameter of the action (what the operation was asked: an order's id) and make the key in WithIdempotencyKey(...) of the action's own parameters alone: their members, constants, and + or interpolation of those (WithIdempotencyKey($\"order-{{orderId}}\")), and have the caller pass in what the operation was asked");
 
     public static readonly DiagnosticDescriptor KeyRewritten = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
@@ -202,7 +202,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor KeyShared = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} sends an idempotency key made of {1}, which another reference to the same object can change: an action that never writes its parameter can still hold an alias of it, or be handed an object its caller goes on changing, and a key read through a settable member may be another each run, every send a new act at the vendor. Fix: make the key of what can't change once made: a value type, a string, or a record whose members are positional or init-only (public sealed record Order(string Id)), read through such members alone (WithIdempotencyKey($\"order-{{order.Id}}\"))");
+        "{0} sends an idempotency key made of {1}, which may read another each run: a member that can be set, a getter (computed, or over storage the build can't see), one an override can replace, an array's element, or one read through what another reference to the same object can change, every send a new act at the vendor. Fix: take the stable key as a parameter (string orderId), or read it through members that keep what they were made with: a record's positional members (public sealed record Order(string Id)), get-only or init auto-properties, readonly fields (WithIdempotencyKey($\"order-{{order.Id}}\"))");
+
+    public static readonly DiagnosticDescriptor KeyCulture = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} sends an idempotency key made of {1}, which the culture writes: a signed number, a decimal, a float, a date, an enum (a value no member names is written as a signed number), or any hole with a format is written one way on one worker and another on the next (Swedish writes -5 with U+2212, French writes 12,5), and every send a new act at the vendor. Fix: make the key of text, a Guid, a bool, a char or an unsigned integer, with no format in a hole; take anything else as a string the caller made (string amount)");
 
     public static readonly DiagnosticDescriptor MissingHandler = Rule(
         "LEVEE101", "Every operation has a handler",

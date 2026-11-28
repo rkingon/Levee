@@ -35,7 +35,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.RawHttp, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.KeyMissing,
-            Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyFresh, Descriptors.KeyRewritten, Descriptors.KeyShared);
+            Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyFresh, Descriptors.KeyRewritten, Descriptors.KeyShared, Descriptors.KeyCulture);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -165,8 +165,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// A key put on a request: only by a keyed action, only on the request it sends, written in the send, and made only of
-    /// what the action was handed (<see cref="Unhanded"/>). Each is held by what the code is where it's written, not by where
+    /// A key put on a request: only by a keyed action, only on the request it sends, written in the send, and in the key
+    /// language (<see cref="Refused"/>). Each is held by what the code is where it's written, not by where
     /// a value came from, so there's no way round it the rule doesn't see.
     /// </summary>
     private static void OnKey(OperationAnalysisContext context, INamedTypeSymbol client)
@@ -190,13 +190,9 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         {
             return;
         }
-        if (Unhanded(key, caller) is { } part)
+        if (Refused(key, caller) is var (part, why))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyFresh, part.Syntax.GetLocation(), named, part.Syntax.ToString()));
-        }
-        else if (Shared(key) is { } shared)
-        {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyShared, shared.Syntax.GetLocation(), named, shared.Syntax.ToString()));
+            context.ReportDiagnostic(Diagnostic.Create(why, part.Syntax.GetLocation(), named, part.Syntax.ToString()));
         }
         var body = Body(invocation);
         foreach (var parameter in key.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
@@ -335,58 +331,117 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// The first part of a key that isn't what the action was handed: its own parameters (what the operation was asked, by
-    /// way of the port), their members, constants, and text made of those (interpolation, <c>+</c>). Anything else (a local,
-    /// a call, a field) could be made where it's sent, a new act at the vendor each run, so it's refused as written.
+    /// The key language, every node of it judged by this one walk, so no shape nests a part the rule doesn't see. A key is a
+    /// tree: its interior nodes are <c>+</c> on text and interpolation, each hole a key itself (aligned by a constant, never
+    /// formatted); its leaves are constants and stored values of the action's own parameters. Each leaf is text the culture
+    /// can't change (<see cref="Invariant"/>), since a key formatted one way on one worker and another on the next is a new
+    /// act at the vendor. Null when the whole key is in the language; otherwise its first part that isn't, and why.
     /// </summary>
-    private static IOperation? Unhanded(IOperation value, ISymbol? action) => value switch
+    private static (IOperation Part, DiagnosticDescriptor Why)? Refused(IOperation node, ISymbol? action) => node switch
     {
-        _ when value.ConstantValue.HasValue => null,
-        IConversionOperation conversion => Unhanded(conversion.Operand, action),
-        IParameterReferenceOperation parameter when SymbolEqualityComparer.Default.Equals(parameter.Parameter.ContainingSymbol, action) => null,
-        IPropertyReferenceOperation { Instance: { } instance, Arguments.Length: 0 } => Unhanded(instance, action),
-        IFieldReferenceOperation { Instance: { } instance } => Unhanded(instance, action),
-        IInterpolatedStringOperation text => text.Parts.Select(part => part switch
-        {
-            IInterpolatedStringTextOperation => null,
-            IInterpolationOperation hole => Unhanded(hole.Expression, action) ?? (hole.Alignment is { } alignment ? Unhanded(alignment, action) : null)
-                ?? (hole.FormatString is { } format ? Unhanded(format, action) : null),
-            _ => part,
-        }).FirstOrDefault(p => p is not null),
-        IBinaryOperation { OperatorKind: BinaryOperatorKind.Add } joined => Unhanded(joined.LeftOperand, action) ?? Unhanded(joined.RightOperand, action),
-        _ => value,
+        IConversionOperation { OperatorMethod: null } conversion => Refused(conversion.Operand, action),
+        IInterpolatedStringOperation text => text.Parts.Select(part => Part(part, action)).FirstOrDefault(refused => refused is not null),
+        IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String } joined =>
+            Refused(joined.LeftOperand, action) ?? Refused(joined.RightOperand, action),
+        _ => Leaf(node, action),
     };
 
-    /// <summary>
-    /// The first part of a key (already made of what the action was handed) that another reference to the same object could
-    /// change: a value whose type can be written after it's made, or a member read through one. An action that never writes
-    /// its parameter can still hold an alias of it, or be handed an object its caller goes on changing, so what a key reads
-    /// is held to types that can't change at all: a value type, a string, or a class whose every member is read-only (fields
-    /// <c>readonly</c>, properties get-only or <c>init</c>), its bases' too.
-    /// </summary>
-    private static IOperation? Shared(IOperation key) => key switch
+    /// <summary>An interpolation's part: text, or a hole that's a key itself, aligned by a constant and given no format.</summary>
+    private static (IOperation Part, DiagnosticDescriptor Why)? Part(IInterpolatedStringContentOperation part, ISymbol? action)
     {
-        _ when key.ConstantValue.HasValue => null,
-        IConversionOperation conversion => Shared(conversion.Operand),
-        IInterpolatedStringOperation text => text.Parts.OfType<IInterpolationOperation>().Select(hole => Read(hole.Expression)).FirstOrDefault(p => p is not null),
-        IBinaryOperation { OperatorKind: BinaryOperatorKind.Add } joined => Shared(joined.LeftOperand) ?? Shared(joined.RightOperand),
-        _ => Read(key),
-    };
-
-    /// <summary>A value a key reads, and each member it's read through: the first that can change, or that's read through what can.</summary>
-    private static IOperation? Read(IOperation value)
-    {
-        var read = value is IConversionOperation conversion ? conversion.Operand : value;
-        if (read.Type is { } type && !Unchanging(type))
-        {
-            return read;
-        }
-        if (read is not IMemberReferenceOperation { Instance: { } instance })
+        if (part is IInterpolatedStringTextOperation)
         {
             return null;
         }
-        var owner = instance is IConversionOperation cast ? cast.Operand : instance;
-        return owner.Type is { } held && !Unchanging(held) ? read : Read(owner);
+        if (part is not IInterpolationOperation hole)
+        {
+            return (part, Descriptors.KeyFresh);
+        }
+        if (Refused(hole.Expression, action) is { } refused)
+        {
+            return refused;
+        }
+        if (hole.Alignment is { ConstantValue.HasValue: false } alignment)
+        {
+            return (alignment, Descriptors.KeyFresh);
+        }
+        return hole.FormatString is null ? null : (hole, Descriptors.KeyCulture);
+    }
+
+    /// <summary>
+    /// A constant, or a stored value of the action's own parameter: the parameter (what the operation was asked, by way of the
+    /// port), then members that keep what they were made with (<see cref="Stored"/>), each read through a type nothing can
+    /// change once made (<see cref="Unchanging"/>), so no alias, override or getter can make it another each run. Anything
+    /// rooted elsewhere (a local, a call, a field of the action's own class, a static) could be made where it's sent.
+    /// </summary>
+    private static (IOperation Part, DiagnosticDescriptor Why)? Leaf(IOperation leaf, ISymbol? action)
+    {
+        if (!leaf.ConstantValue.HasValue)
+        {
+            for (var at = leaf; ; )
+            {
+                var (instance, stored) = at switch
+                {
+                    IFieldReferenceOperation { Instance: { } owner } field => (owner, field.Field.IsReadOnly),
+                    IPropertyReferenceOperation { Instance: { } owner, Arguments.Length: 0 } property => (owner, Stored(property.Property)),
+                    IArrayElementReferenceOperation element => (element.ArrayReference, false),
+                    IParameterReferenceOperation parameter when SymbolEqualityComparer.Default.Equals(parameter.Parameter.ContainingSymbol, action) => (null, true),
+                    _ => (null, false),
+                };
+                if (instance is null)
+                {
+                    if (!stored)
+                    {
+                        return (at, Descriptors.KeyFresh);
+                    }
+                    break;
+                }
+                var owned = instance is IConversionOperation { OperatorMethod: null } cast ? cast.Operand : instance;
+                if (Rooted(owned, action) && (!stored || owned.Type is not { } type || !Unchanging(type)))
+                {
+                    return (at, Descriptors.KeyShared);
+                }
+                at = owned;
+            }
+        }
+        return leaf.Type is { } text && !Invariant(text) ? (leaf, Descriptors.KeyCulture) : null;
+    }
+
+    /// <summary>Whether a chain of member reads starts at the action's own parameter, so what fails along it is how it's read, not where it's from.</summary>
+    private static bool Rooted(IOperation value, ISymbol? action) => value switch
+    {
+        IParameterReferenceOperation parameter => SymbolEqualityComparer.Default.Equals(parameter.Parameter.ContainingSymbol, action),
+        IConversionOperation { OperatorMethod: null } conversion => Rooted(conversion.Operand, action),
+        IMemberReferenceOperation { Instance: { } instance } => Rooted(instance, action),
+        IArrayElementReferenceOperation element => Rooted(element.ArrayReference, action),
+        _ => false,
+    };
+
+    /// <summary>
+    /// Whether a property keeps what it was made with: get-only or <c>init</c>, never overridden as it's read (not virtual,
+    /// abstract, or an override left open), and auto-implemented, its storage seen: a backing field in source, or a getter
+    /// the compiler wrote in metadata. A getter of anyone's (a fresh <c>Guid</c>, a private field a method changes) may answer
+    /// another each read.
+    /// </summary>
+    private static bool Stored(IPropertySymbol property) =>
+        property is { IsStatic: false, IsVirtual: false, IsAbstract: false, GetMethod: { } getter }
+        && (property.SetMethod is null || property.SetMethod.IsInitOnly)
+        && (!property.IsOverride || property.IsSealed)
+        && (property.Locations.Any(l => l.IsInSource)
+            ? property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(f => SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, property))
+            : getter.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CompilerGeneratedAttribute"));
+
+    /// <summary>
+    /// Whether a value of <paramref name="type"/> is written the same under every culture: text, a <c>Guid</c>, a <c>bool</c>,
+    /// a <c>char</c>, or an unsigned integer. A signed one isn't (Swedish writes −5 with U+2212, Persian with a direction
+    /// mark), nor an enum, whose value no member names is written as such a number, nor a decimal, a float or a date.
+    /// </summary>
+    private static bool Invariant(ITypeSymbol type)
+    {
+        var value = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : type;
+        return value.SpecialType is SpecialType.System_String or SpecialType.System_Boolean or SpecialType.System_Char
+                or SpecialType.System_Byte or SpecialType.System_UInt16 or SpecialType.System_UInt32 or SpecialType.System_UInt64
+            || value.ToDisplayString() == "System.Guid";
     }
 
     /// <summary>

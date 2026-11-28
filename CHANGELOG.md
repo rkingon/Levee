@@ -51,7 +51,9 @@ worker of a queue before a producer writes a new input member.
 - A versioned operation is held to its caller's version after its admissions and its key's claim: a keyed retry of a
   committed edit answers what it did. Its root, however it's seen, is held at its caller's version: as a query reads it,
   tracked or not, or as the change tracker holds it (attached by hand from a projection, already tracked). Seen by an
-  admission, it's refused after the key's claim; seen after, as it's read, or by the next flush or the commit.
+  admission, it's refused after the key's claim; seen after, as it's read, or by the next flush or the commit. A root that
+  leaves the change tracker is judged by the version it was last held at: as it's detached, or, cleared with no event
+  (`ChangeTracker.Clear`), at the next check.
 - `IOperationOutcome` recorders run as no call's: what one keeps, it keeps by dispatching an operation of its own, never
   bounded as the check or handler that ran before it.
 - An HTTP idempotency replay reads its kept answer as a typed one does: one its contract can't read now is answered
@@ -137,7 +139,8 @@ worker of a queue before a producer writes a new input member.
   that ends in a bug ends its span as one; a span listener that throws is logged and never changes the vendor's answer.
   An attempt is told around every handler of the provider's, so one its authentication fails before anything leaves is
   an attempt too. What an attempt is told by (its status, its content's length) is read inside what's told, so a measure
-  that throws loses the line, never the answer its retries decide on.
+  that throws loses the line, never the answer its retries decide on. An attempt whose content's length can't be read is
+  told by its status, its size unknown.
 
 ### Levee.EntityFrameworkCore
 - A COMMIT that nothing confirmed (no answer: a connection broken or timed out mid-COMMIT; or a FATAL that ends the
@@ -205,12 +208,21 @@ worker of a queue before a producer writes a new input member.
   nest (`Lazy<Lazy<IJobs>>`); each constructed type is walked once, so a cycle ends the walk and there's no depth limit.
 - Each roled assembly writes, for every type whose members a reference assembly hides, whether those members hold a
   `[Secret]` (`LeveeHeldSecretAttribute`, generated only; LEVEE020 refuses it by hand), so a contract reaching such a
-  type from another assembly is `replayable` exactly as the dispatcher keeps it. It names the type as a generated file
+  type from another assembly is `replayable` exactly as the dispatcher keeps it. It numbers the type parameters in a
+  type's scope, its containing types' first, so a hidden member typed by an enclosing type's parameter (`Outer<T>.Slot`)
+  is counted with its argument. It names the type as a generated file
   can write it (a keyword escaped, `global::`); a file-local type, which no other assembly reaches, publishes nothing.
 - Each roled assembly's `LeveeRole` says what else its generator publishes (`Metadata = 1`: `LeveeHeldSecret`). A
   contract reaching a roled assembly a Levee before 0.0.1-alpha.4 built, or a type whose hidden members do, fails the
   build (LEVEE020): what it hides was never published, and the catalog would guess whether a key keeps the answer.
-- A value object's wire is one set for the build, the start check and the catalog (`ContractLanguage.ValueWires`).
+- A value object's wire is one set for the build, the start check and the catalog (`ContractLanguage.ValueWires`), and a
+  framework type is the framework's by its full metadata name and assembly on both sides: a type of the app's that
+  shares a name (`System.Partner.Guid`, a `System.Guid` declared in the app) is the app's.
+- A choice's case is a record, never a value object, an enum or another choice: LEVEE104, the start check and the
+  catalog's parse ask one rule (`ContractLanguage.CaseProblem`), so no clean build publishes a catalog its next `diff`
+  refuses.
+- A contract reaching a roled assembly built before 0.0.1-alpha.4 is refused (LEVEE020) whatever else it carries, a
+  `[Secret]` of its own included.
 - LEVEE104 and LEVEE115 refuse one subtype under two discriminators, which the wire can't write.
 - LEVEE023: a vendor is called only through its typed provider client. It's held by type: an Adapter or Infrastructure
   project holds or uses nothing that sends HTTP or hands out what does (an `HttpClient` or any `HttpMessageInvoker`, a
@@ -219,13 +231,15 @@ worker of a queue before a producer writes a new input member.
   only from one of `T`'s `[ProviderAction]` methods (a helper over a `ProviderClient<T>` of a type parameter is refused),
   never naming its action by hand or as a method group; no two actions share a method's or an action's name; a body it
   sends or reads is one `VendorBodies` admits. A keyed send is held by how it's written: its request is built in the send with
-  `.WithIdempotencyKey(...)` on it, and its key is made only of the action's own parameters, their members, constants, and
-  interpolation or `+` of those, each parameter taken by value and never written in the action, nor a member of it (an
-  assignment, `++`, a deconstruction, passing it by `ref` or `out`, a `ref` to it, in a lambda or local function too),
-  and read only through what can't change once made (a value type, a string, or a class whose members, its bases' too,
-  are `readonly` fields and get-only or `init` properties), so no alias of a parameter can change its key either. A key that reads a local, a field or a call (`key += Guid.NewGuid()`,
-  `orderId.ToUpperInvariant()`), a key put on any request but the one sent there, a keyed request kept in a local or
-  handed in, and a key sent by an action that isn't `Acts.ByKey` are refused.
+  `.WithIdempotencyKey(...)` on it, and its key is a tree of `+` and interpolation (holes aligned by a constant, never
+  formatted) over constants and stored values of the action's own parameters, every node judged by one walk. A stored
+  value is a parameter taken by value and never written in the action, read through members that keep what they were
+  made with (a record's positional members, `readonly` fields, get-only or `init` auto-properties whose storage the build
+  sees), never a computed getter, an override, a settable member or an array's element, each read through a type nothing
+  can change once made. Each part is text the culture can't change: a string, a `Guid`, a `bool`, a `char` or an unsigned
+  integer. A signed number (Swedish writes −5 with U+2212), an enum, a `decimal`, a float, a date or a formatted hole is
+  refused, as is a key rooted anywhere else (a local, a call, a field of its own class, a static) and a key sent by an
+  action that isn't `Acts.ByKey`.
 - LEVEE002 holds `Levee.Http` to Adapter and Infrastructure projects and what composes them: a Kernel, Contracts, Domain,
   Application, Client or Projection project referencing it fails the build.
 

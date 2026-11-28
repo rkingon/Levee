@@ -53,6 +53,8 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
     [InlineData(NoteRead.Tracked)]
     [InlineData(NoteRead.Untracked)]
     [InlineData(NoteRead.Attached)]
+    [InlineData(NoteRead.AttachedThenCleared)]
+    [InlineData(NoteRead.AttachedThenDetached)]
     public async Task A_versioned_edits_keyed_retry_answers_what_it_did_though_its_admission_reads_the_root_it_moved(NoteRead read)
     {
         using var host = Build(admissionReadsTheNote: read);
@@ -74,6 +76,8 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
     [InlineData(NoteRead.Tracked)]
     [InlineData(NoteRead.Untracked)]
     [InlineData(NoteRead.Attached)]
+    [InlineData(NoteRead.AttachedThenCleared)]
+    [InlineData(NoteRead.AttachedThenDetached)]
     public async Task A_fresh_versioned_request_on_a_root_its_admission_read_since_it_moved_is_stale_before_its_handler_acts(NoteRead read)
     {
         using var host = Build(admissionReadsTheNote: read);
@@ -88,8 +92,11 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
         Assert.False(TouchNoteHandler.Acted.ContainsKey(note.Id));
     }
 
-    [Fact]
-    public async Task A_root_its_handler_attaches_after_it_moved_fails_the_call_as_stale_though_nothing_writes_it()
+    [Theory]
+    [InlineData(NoteRead.Attached)]
+    [InlineData(NoteRead.AttachedThenCleared)]
+    [InlineData(NoteRead.AttachedThenDetached)]
+    public async Task A_root_its_handler_attaches_after_it_moved_fails_the_call_as_stale_though_nothing_writes_it(NoteRead read)
     {
         using var host = Build();
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
@@ -97,9 +104,27 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
         var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "first"), ada, Ct)).Value;
         Assert.True((await dispatcher.SendAsync(new EditNote(note.Id, tenant, "second", note.Version), ada, Ct)).IsSuccess);
 
-        var attached = await dispatcher.SendAsync(new AttachNote(note.Id, tenant, note.Version), ada, Ct);
+        var attached = await dispatcher.SendAsync(new AttachNote(note.Id, tenant, note.Version, read), ada, Ct);
 
         Assert.Equal(LeveeErrors.Stale, attached.Error!.Code);
+    }
+
+    [Fact]
+    public void A_context_hears_only_the_unit_of_work_running_on_it_now_whatever_ran_before()
+    {
+        var options = new DbContextOptionsBuilder<SampleDbContext>().UseNpgsql(postgres.App).Options;
+        using var db = new SampleDbContext(options);
+        var note = Sample.Domain.Note.Create(Guid.CreateVersion7(), "t", Sample.Domain.NoteText.From("first").Value, DateTimeOffset.UtcNow);
+        Aggregates.Begin(db);
+        Aggregates.Name(db, new EditNote(note.Id, "t", "second", 1));
+        Aggregates.Expect(db);
+        Aggregates.End(db);
+
+        var entry = db.Attach(note);
+        entry.Property(n => n.Version).OriginalValue = 5;
+        entry.State = EntityState.Detached;
+
+        Assert.Equal(EntityState.Detached, entry.State);
     }
 
     [Fact]
@@ -340,6 +365,12 @@ public enum NoteRead
 
     /// <summary>Projected and attached by hand, so the root is never materialized: only the tracker holds its version.</summary>
     Attached,
+
+    /// <summary>Attached, then the tracker cleared, which raises no event: the root leaves without a word.</summary>
+    AttachedThenCleared,
+
+    /// <summary>Attached, then detached by its entry.</summary>
+    AttachedThenDetached,
 }
 
 /// <summary>Reads the note an edit names, as an admission deciding by its state would.</summary>
@@ -357,9 +388,9 @@ internal sealed class ReadsTheNoteItEdits(SampleDbContext db, NoteRead read) : I
         {
             return null;
         }
-        if (read == NoteRead.Attached)
+        if (read is NoteRead.Attached or NoteRead.AttachedThenCleared or NoteRead.AttachedThenDetached)
         {
-            await NoteAttaching.AttachAsync(db, id.Value, ct);
+            await NoteAttaching.AttachAsync(db, id.Value, read, ct);
             return null;
         }
         var notes = read == NoteRead.Untracked ? db.Set<Sample.Domain.Note>().AsNoTracking() : db.Set<Sample.Domain.Note>();
@@ -371,7 +402,7 @@ internal sealed class ReadsTheNoteItEdits(SampleDbContext db, NoteRead read) : I
 internal static class NoteAttaching
 {
     /// <summary>The note rebuilt from a projection and attached at its own version, so it's never materialized.</summary>
-    public static async Task AttachAsync(SampleDbContext db, Guid id, CancellationToken ct)
+    public static async Task AttachAsync(SampleDbContext db, Guid id, NoteRead then, CancellationToken ct)
     {
         var row = await db.Set<Sample.Domain.Note>().Where(n => n.Id == id)
             .Select(n => new { n.Id, n.Tenant, n.Text, n.CreatedAt, n.Version }).SingleAsync(ct);
@@ -379,12 +410,20 @@ internal static class NoteAttaching
         var entry = db.Attach(note);
         entry.Property(n => n.Version).OriginalValue = row.Version;
         entry.Property(n => n.Version).CurrentValue = row.Version;
+        if (then == NoteRead.AttachedThenCleared)
+        {
+            db.ChangeTracker.Clear();
+        }
+        else if (then == NoteRead.AttachedThenDetached)
+        {
+            entry.State = EntityState.Detached;
+        }
     }
 }
 
 /// <summary>Held to the version its caller saw, and attaches the note rebuilt from a projection, writing nothing.</summary>
 [Operation("probe.attach_note", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record AttachNote(Guid Id, string Tenant, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
+public sealed record AttachNote(Guid Id, string Tenant, uint Version, NoteRead Then) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
 {
     string IScopedOperation.ScopeKey => Tenant;
 
@@ -397,7 +436,7 @@ internal sealed class AttachNoteHandler(SampleDbContext db) : IOperationHandler<
 {
     public async Task<Result<Unit>> HandleAsync(AttachNote operation, OperationContext context, CancellationToken ct)
     {
-        await NoteAttaching.AttachAsync(db, operation.Id, ct);
+        await NoteAttaching.AttachAsync(db, operation.Id, operation.Then, ct);
         return Unit.Value;
     }
 }

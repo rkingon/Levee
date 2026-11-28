@@ -85,14 +85,15 @@ public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, string ord
 ```
 
 A keyed send is written one way, and the build holds it to that shape rather than following values (LEVEE023): the
-request is built in the send, `.WithIdempotencyKey(...)` on it, and the key is made only of the action's own parameters
-(what the operation was asked, passed in by the adapter), their members, constants, and interpolation or `+` of those,
-each parameter taken by value and never written in the action (nor a member of it), so it's what it was handed,
-and of types nothing can change once made (a value type, a string, or a record of positional or `init` members), so
-no alias of it can change it either.
-A request kept in a local or handed in, a key put anywhere but on the request sent, a key that reads a local, a field or
-a call (`Guid.NewGuid()`, `orderId.ToUpperInvariant()`; interpolate instead: `$"{orderId}"`), and a key sent by an action
-that isn't keyed each fail it, so there's no way of writing a fresh key the rule doesn't see. What the caller passes
+request is built in the send, `.WithIdempotencyKey(...)` on it, and the key is a tree of `+` and interpolation (holes
+aligned by a constant, never formatted) over constants and stored values of the action's own parameters. A stored value
+is a parameter taken by value and never written in the action, read through members that keep what they were made with
+(a record's positional members, `readonly` fields, get-only or `init` auto-properties, never a computed getter, an
+override or a settable member), of types nothing can change once made. Each part is text the culture can't change: a
+string, a `Guid`, a `bool`, a `char` or an unsigned integer. Take anything else (a signed id, an amount, a date, an enum)
+as a string the caller made, since a key written one way on one worker and another on the next is a new act at the
+vendor. LEVEE023's section of [rules.md](rules.md) has the whole language and what it refuses, so there's no way of
+writing a key that may change the rule doesn't see. What the caller passes
 those parameters is the caller's: take it from what the operation was asked. The client holds the rest before anything
 is sent: a keyed action without a key, any other with one, or a key header set by `.WithHeader` is a bug. And at the last handler
 before the wire, on every attempt, the key is held to the one value it was taken with: a handler that rewrites, adds to

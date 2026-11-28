@@ -42,6 +42,8 @@ public sealed class Alpha4AuditTests
     [InlineData(TwoAsOne, "Shape A", "names Circle and Square by one discriminator, \"x\"")]
     // Round five: a case under two names, which the wire can't write.
     [InlineData(OneAsTwo, "Shape A", "names Circle by \"a\" and \"b\"")]
+    // Its verification: a case is a record, as the catalog's parse reads one, never a value object.
+    [InlineData(ValueCase, "Shape A", "names Code as a case, which is a value object")]
     public async Task What_the_catalog_cant_show_as_the_wire_writes_it_is_outside_the_language(string types, string members, string problem)
     {
         var output = await Compile(types, members);
@@ -62,6 +64,18 @@ public sealed class Alpha4AuditTests
         [System.Text.Json.Serialization.JsonDerivedType(typeof(Circle), "a")][System.Text.Json.Serialization.JsonDerivedType(typeof(Circle), "b")]
         public abstract record Shape;
         public sealed record Circle(int R) : Shape;
+        """;
+
+    internal const string ValueCase = """
+        [System.Text.Json.Serialization.JsonDerivedType(typeof(Circle), "c")][System.Text.Json.Serialization.JsonDerivedType(typeof(Code), "k")]
+        public abstract record Shape;
+        public sealed record Circle(int R) : Shape;
+        [System.Text.Json.Serialization.JsonConverter(typeof(CodeJson))][ValueObject(typeof(string))] public sealed record Code(string Value) : Shape;
+        public sealed class CodeJson : System.Text.Json.Serialization.JsonConverter<Code>
+        {
+            public override Code Read(ref System.Text.Json.Utf8JsonReader r, System.Type t, System.Text.Json.JsonSerializerOptions o) => new(r.GetString()!);
+            public override void Write(System.Text.Json.Utf8JsonWriter w, Code v, System.Text.Json.JsonSerializerOptions o) => w.WriteStringValue(v.Value);
+        }
         """;
 
     private const string StringAndNumber = """
@@ -205,6 +219,86 @@ public sealed class Alpha4AuditTests
         Assert.Contains("rebuild Shop.Kernel with Levee 0.0.1-alpha.4", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
         Assert.DoesNotContain("LeveeContract(", contracts.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
         Assert.Contains(holder.Errors, e => e.Id == "LEVEE020" && e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).StartsWith("Shop.More.Wallet reaches types of Shop.Kernel", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A secret found first doesn't settle the rest: a contract reaching a kernel built before alpha.4 is refused whatever
+    /// else it carries, since every roled assembly it reaches must publish what it hides.
+    /// </summary>
+    [Fact]
+    public async Task A_contract_reaching_an_unpublished_kernel_is_refused_though_it_carries_a_secret_of_its_own()
+    {
+        var kernel = await Probe.CompileAsync("Kernel", """
+            using Levee;
+            using System.Text.Json;
+            using System.Text.Json.Serialization;
+            namespace Shop;
+            [JsonConverter(typeof(TokenJson))][ValueObject(typeof(string))]
+            public sealed record Token(string Value);
+            public sealed class TokenJson : JsonConverter<Token>
+            {
+                public override Token Read(ref Utf8JsonReader r, System.Type t, JsonSerializerOptions o) => new(r.GetString()!);
+                public override void Write(Utf8JsonWriter w, Token v, JsonSerializerOptions o) => w.WriteStringValue(v.Value);
+            }
+            """, "Shop.Kernel", [GeneratorTests.Levee]);
+        var contracts = await Probe.CompileAsync("Contracts", """
+            using Levee;
+            namespace Shop;
+            [Operation("tokens.issue", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+            public sealed record Issue([property: Secret] string Password, Token Token) : IOperation<int>;
+            """, "Shop.Contracts", [GeneratorTests.Levee, Unpublished(kernel)]);
+
+        var refused = Assert.Single(contracts.Errors, e => e.Id == "LEVEE020");
+        Assert.Contains("Shop.Issue reaches types of Shop.Kernel", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A kernel's nested record whose hidden member is typed by its holder's type parameter (<c>Outer&lt;T&gt;.Slot</c>): what
+    /// it carries is the holder's argument, so the kernel publishes that parameter, and a contract compiled against it finds the
+    /// secret its argument holds, as the dispatcher does.
+    /// </summary>
+    [Fact]
+    public async Task A_secret_carried_through_an_enclosing_types_parameter_is_counted_across_assemblies()
+    {
+        var kernel = await Probe.CompileAsync("Kernel", """
+            using Levee;
+            using System.Text.Json.Serialization;
+            namespace Shop;
+            public sealed record Password([property: Secret] string Value);
+            public static class Outer<T>
+            {
+                public sealed record Slot(int Id) { [JsonInclude] private T Held { get; init; } = default!; }
+            }
+            """, "Shop.Kernel", [GeneratorTests.Levee]);
+        var contracts = await Probe.CompileAsync("Contracts", """
+            using Levee;
+            using System.Text.Json;
+            using System.Text.Json.Serialization;
+            namespace Shop;
+            [JsonConverter(typeof(TokenJson))][ValueObject(typeof(string))]
+            public sealed record Token(string Value) { [JsonInclude] public Outer<Password>.Slot? Slot { get; init; } }
+            public sealed class TokenJson : JsonConverter<Token>
+            {
+                public override Token Read(ref Utf8JsonReader r, System.Type t, JsonSerializerOptions o) => new(r.GetString()!);
+                public override void Write(Utf8JsonWriter w, Token v, JsonSerializerOptions o) => w.WriteStringValue(v.Value);
+            }
+            public sealed record Issued(Token Token);
+            [Operation("tokens.issue", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+            public sealed record Issue(string Name) : IOperation<Issued>;
+            """, "Shop.Contracts", [GeneratorTests.Levee, kernel.Reference()]);
+        Assert.DoesNotContain(kernel.Errors.Concat(contracts.Errors), e => e.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+
+        Assert.Contains("LeveeHeldSecret(typeof(global::Shop.Outer<>.Slot), null, null, 0)", kernel.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
+        Assert.Contains("\\\"replayable\\\":false", contracts.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
+
+        var images = new System.Runtime.Loader.AssemblyLoadContext("enclosing", isCollectible: true);
+        var kernelAssembly = images.LoadFromStream(Image(kernel));
+        images.Resolving += (_, name) => name.Name == "Shop.Kernel" ? kernelAssembly : null;
+        var issued = images.LoadFromStream(Image(contracts)).GetType("Shop.Issued", throwOnError: true)!;
+        var find = typeof(OperationCatalog).Assembly.GetType("Levee.LeveeJson", throwOnError: true)!
+            .GetMethod("FindSecret", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static, [typeof(System.Type), typeof(System.Text.Json.JsonSerializerOptions)])!;
+        Assert.NotNull(find.Invoke(null, [issued, null]));
+        images.Unload();
     }
 
     /// <summary>The kernel as a Levee before alpha.4 built it: its role written, and nothing of what it hides.</summary>

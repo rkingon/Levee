@@ -29,6 +29,22 @@ public sealed class ContractLanguageParityTests
 
         """;
 
+    // A framework name on a type of the app's: System.Partner.Guid is the app's, whatever its last name says.
+    private const string Partner = """
+        namespace System { public static class Partner { public readonly record struct Guid(int Value); } }
+
+        """;
+
+    private const string PartnerWire = Partner + """
+        [System.Text.Json.Serialization.JsonConverter(typeof(CodeJson))][ValueObject(typeof(System.Partner.Guid))] public readonly record struct Code(int Value);
+        public sealed class CodeJson : System.Text.Json.Serialization.JsonConverter<Code>
+        {
+            public override Code Read(ref System.Text.Json.Utf8JsonReader r, System.Type t, System.Text.Json.JsonSerializerOptions o) => new(r.GetInt32());
+            public override void Write(System.Text.Json.Utf8JsonWriter w, Code v, System.Text.Json.JsonSerializerOptions o) => w.WriteNumberValue(v.Value);
+        }
+
+        """;
+
     [Theory]
     // In the language.
     [InlineData("", "int A, string? B, System.Guid C, System.DateOnly D, System.TimeSpan E, System.Version F, System.Uri G", false, false)]
@@ -76,6 +92,10 @@ public sealed class ContractLanguageParityTests
     [InlineData("[System.Text.Json.Serialization.JsonDerivedType(typeof(Card), \"a\")][System.Text.Json.Serialization.JsonDerivedType(typeof(Card), \"b\")] public abstract record Pay; public sealed record Card(string Last4) : Pay;", "Pay A", true, false)]
     [InlineData("[System.Text.Json.Serialization.JsonDerivedType(typeof(Card), \"1\")][System.Text.Json.Serialization.JsonDerivedType(typeof(Cash), 1)] public abstract record Pay; public sealed record Card(string Last4) : Pay; public sealed record Cash(int Amount) : Pay;", "Pay A", false, false)]
     [InlineData("public sealed record Line([property: System.Text.Json.Serialization.JsonIgnore] int Sku);", "Line A", true, false)]
+    [InlineData(Alpha4AuditTests.ValueCase, "Shape A", true, false)]
+    [InlineData(PartnerWire, "Code A", true, false)]
+    [InlineData(Partner, "System.Partner.Guid A", true, false)]
+    [InlineData("namespace System { public readonly record struct Guid(int Value); }", "System.Guid A", true, false)]
     [InlineData("[System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip)] public sealed record Line(int Sku);", "Line A", true, false)]
     // What only the source shows: a parameter's member declared again, set from something else.
     [InlineData("public sealed record Q(int Ordered, int Delivered) { public int Ordered { get; init; } = Delivered; }", "Q A", true, true)]

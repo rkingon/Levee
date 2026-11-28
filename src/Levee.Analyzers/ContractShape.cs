@@ -55,11 +55,11 @@ internal sealed class ContractShape
             return $"list<{Ref(array.ElementType, held: false, register)}>";
         }
         var named = (INamedTypeSymbol)type;
-        if (ContractLanguage.ScalarNames.TryGetValue(OperationGenerator.MetadataName(named), out var scalar))
+        if (OperationGenerator.MetadataName(named) is { } name && ContractLanguage.ScalarNames.TryGetValue(name, out var scalar))
         {
             return scalar;
         }
-        if (ContractLanguage.Collections.Contains(OperationGenerator.MetadataName(named.OriginalDefinition)))
+        if (OperationGenerator.MetadataName(named.OriginalDefinition) is { } collection && ContractLanguage.Collections.Contains(collection))
         {
             return named.TypeArguments.Length == 1
                 ? $"list<{Ref(named.TypeArguments[0], held: false, register)}>"

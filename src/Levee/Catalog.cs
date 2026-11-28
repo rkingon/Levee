@@ -303,7 +303,12 @@ public sealed class OperationCatalog
         }
     }
 
-    private static string MetadataName(Type type) => (type.IsGenericType ? type.GetGenericTypeDefinition() : type).FullName ?? type.Name;
+    /// <summary>
+    /// A type's full metadata name, as <see cref="ContractLanguage"/> names the framework's, or null for a type of the app's (a
+    /// roled assembly's): the generator reads the same from the symbol, so the two can't name a type apart.
+    /// </summary>
+    private static string? MetadataName(Type type) =>
+        type.Assembly.IsDefined(typeof(LeveeRoleAttribute), inherit: false) ? null : (type.IsGenericType ? type.GetGenericTypeDefinition() : type).FullName;
 
     /// <summary>
     /// The first type a contract carries outside the contract language, with why, or null: LEVEE104's rule again, from the wire's
@@ -350,8 +355,9 @@ public sealed class OperationCatalog
                 }
                 continue;
             }
-            if (ContractLanguage.Scalars.Contains(name) || LeveeJson.IsValueObject(type)
-                || type.Assembly == typeof(OperationCatalog).Assembly && !type.IsNested && ContractLanguage.LeveeRecords.Contains(name))
+            if (name is not null && (ContractLanguage.Scalars.Contains(name)
+                    || type.Assembly == typeof(OperationCatalog).Assembly && !type.IsNested && ContractLanguage.LeveeRecords.Contains(name))
+                || LeveeJson.IsValueObject(type))
             {
                 continue;
             }
@@ -364,10 +370,10 @@ public sealed class OperationCatalog
                 next.Push(type.GetElementType()!);
                 continue;
             }
-            if (type.IsGenericType && ContractLanguage.Collections.Contains(name))
+            if (type.IsGenericType && name is not null && ContractLanguage.Collections.Contains(name))
             {
                 var arguments = type.GetGenericArguments();
-                if (arguments.Length == 2 && !(arguments[0].IsEnum || ContractLanguage.Key(MetadataName(arguments[0]))))
+                if (arguments.Length == 2 && !(arguments[0].IsEnum || MetadataName(arguments[0]) is { } key && ContractLanguage.Key(key)))
                 {
                     return $"{type.Name} is keyed by {arguments[0].Name}. Fix: key it by a string, number, Guid, date or enum (LEVEE104).";
                 }
@@ -400,6 +406,14 @@ public sealed class OperationCatalog
                 }
                 foreach (var derived in choice.DerivedTypes)
                 {
+                    var shape = derived.DerivedType.IsEnum ? ContractLanguage.Shape.Enum
+                        : LeveeJson.IsValueObject(derived.DerivedType) ? ContractLanguage.Shape.Value
+                        : derived.DerivedType.IsAbstract ? ContractLanguage.Shape.Choice
+                        : ContractLanguage.Shape.Record;
+                    if (ContractLanguage.CaseProblem(derived.DerivedType.Name, shape) is { } uncased)
+                    {
+                        return $"{type.Name} {uncased} (LEVEE104).";
+                    }
                     next.Push(derived.DerivedType);
                 }
                 continue;

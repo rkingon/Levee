@@ -85,7 +85,10 @@ public sealed class LeveeServesAttribute(params Type[] operations) : Attribute
 /// <param name="type">The type, unbound if it's generic.</param>
 /// <param name="wired">Where the secret is when the type's members are written as the wire writes them; null when not there.</param>
 /// <param name="whole">Where it is when a converter writes the type whole, every member it holds counted; null when not there.</param>
-/// <param name="typeParameters">The type's own parameters those members are typed by, whose arguments may carry one too.</param>
+/// <param name="typeParameters">
+/// The type parameters in the type's scope those members are typed by, numbered its containing types' first (<c>Outer&lt;T&gt;.Slot</c>'s
+/// <c>T</c> is 0), whose arguments may carry one too.
+/// </param>
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
 [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public sealed class LeveeHeldSecretAttribute(Type type, string? wired, string? whole, params int[] typeParameters) : Attribute

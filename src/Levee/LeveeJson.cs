@@ -188,6 +188,13 @@ public static class LeveeJson
                 $"{value.Name} is a value object written as the enum {w.Name}, whose names the catalog doesn't show through it. Fix: make the member's "
                 + $"type {w.Name} itself, or write the value object as a string, [ValueObject(typeof(string))] (LEVEE104).");
         }
+        // Which wires a value object may write is the build's set (ContractLanguage.ValueWires): what follows only says how each is written.
+        if (w.Assembly.IsDefined(typeof(LeveeRoleAttribute), inherit: false) || w.FullName is not { } name || !ContractLanguage.ValueWires.Contains(name))
+        {
+            throw new InvalidOperationException(
+                $"{value.Name} is a value object written as {wire.Name}, which isn't one JSON value. A value object is one JSON scalar: a string, "
+                + "number, bool, Guid or date (LEVEE104).");
+        }
         if (Formats.TryGetValue(w, out var format))
         {
             return ([JsonTokenType.String], new JsonObject { ["type"] = "string", ["format"] = format });
@@ -199,9 +206,7 @@ public static class LeveeJson
             TypeCode.Byte or TypeCode.SByte or TypeCode.Int16 or TypeCode.UInt16 or TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Int64
                 or TypeCode.UInt64 => ([JsonTokenType.Number], new JsonObject { ["type"] = "integer" }),
             TypeCode.Single or TypeCode.Double or TypeCode.Decimal => ([JsonTokenType.Number], new JsonObject { ["type"] = "number" }),
-            _ => throw new InvalidOperationException(
-                $"{value.Name} is a value object written as {wire.Name}, which isn't one JSON value. A value object is one JSON scalar: a string, "
-                + "number, bool, Guid or date (LEVEE104)."),
+            _ => throw new System.Diagnostics.UnreachableException($"ContractLanguage.ValueWires names {w.FullName}, which nothing here writes."),
         };
     }
 

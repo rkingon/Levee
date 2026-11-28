@@ -47,15 +47,30 @@ internal sealed class Generated : IDisposable
     /// <summary>A project of <paramref name="role"/>, compiled with the generator and emitted beside the others; its path.</summary>
     public string Compile(string role, string assembly, IEnumerable<MetadataReference> references, params string[] sources)
     {
+        var (generated, failures) = Drive(role, assembly, references, sources);
+        var path = Path.Combine(Directory, assembly + ".dll");
+        var emitted = generated.Emit(path);
+        Assert.True(emitted.Success && failures.IsEmpty, string.Join(Environment.NewLine, failures.Concat(emitted.Diagnostics).Where(d => d.Severity == DiagnosticSeverity.Error)));
+        return path;
+    }
+
+    private static (Compilation Generated, System.Collections.Immutable.ImmutableArray<Diagnostic> Failures) Drive(string role, string assembly,
+        IEnumerable<MetadataReference> references, string[] sources)
+    {
         var parse = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Latest);
         var compilation = CSharpCompilation.Create(assembly, sources.Select(s => CSharpSyntaxTree.ParseText(s, parse)), references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         CSharpGeneratorDriver.Create([Generator.AsSourceGenerator()], optionsProvider: new RoleOptions(role), parseOptions: parse)
             .RunGeneratorsAndUpdateCompilation(compilation, out var generated, out var failures);
-        var path = Path.Combine(Directory, assembly + ".dll");
-        var emitted = generated.Emit(path);
-        Assert.True(emitted.Success && failures.IsEmpty, string.Join(Environment.NewLine, failures.Concat(emitted.Diagnostics).Where(d => d.Severity == DiagnosticSeverity.Error)));
-        return path;
+        return (generated, failures);
+    }
+
+    /// <summary>The ids of what the generator refuses in one Contracts project's source, compiled as <c>App.Contracts</c>.</summary>
+    public static IReadOnlyList<string> Refusals(string contracts)
+    {
+        using var build = new Generated();
+        return [.. Drive("Contracts", "App.Contracts", [.. Framework(Runtime), .. build.Levee()], [Usings, contracts]).Failures
+            .Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Id)];
     }
 
     /// <summary>The catalog of one Contracts project, its source compiled as <c>App.Contracts</c>.</summary>

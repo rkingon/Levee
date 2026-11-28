@@ -378,10 +378,15 @@ internal static class CatalogFile
             {
                 throw Unwritten(source, $"{operation.Name} names {missing}, which its types don't describe");
             }
-            if (operation.Types.Values.OfType<ChoiceShape>().SelectMany(c => c.Cases)
-                .FirstOrDefault(c => operation.Types.GetValueOrDefault(c.Type.Name) is not RecordShape) is { } uncased)
+            foreach (var @case in operation.Types.Values.OfType<ChoiceShape>().SelectMany(c => c.Cases))
             {
-                throw Unwritten(source, $"{operation.Name}'s choice names {uncased.Type} as a case, which isn't a record");
+                var problem = operation.Types.TryGetValue(@case.Type.Name, out var shape)
+                    ? ContractLanguage.CaseProblem(@case.Type.Name, Kind(shape))
+                    : $"names {@case.Type.Name} as a case, which its types don't describe";
+                if (problem is not null)
+                {
+                    throw Unwritten(source, $"{operation.Name}'s choice {problem}");
+                }
             }
         }
         return operations;
@@ -480,6 +485,15 @@ internal static class CatalogFile
         }
         return null;
     }
+
+    private static ContractLanguage.Shape Kind(TypeShape shape) => shape switch
+    {
+        RecordShape => ContractLanguage.Shape.Record,
+        ChoiceShape => ContractLanguage.Shape.Choice,
+        EnumShape => ContractLanguage.Shape.Enum,
+        ValueShape => ContractLanguage.Shape.Value,
+        _ => throw new InvalidOperationException($"{shape.GetType().Name} isn't a shape the catalog describes."),
+    };
 
     private static IEnumerable<TypeRef> Reached(TypeShape shape) => shape switch
     {

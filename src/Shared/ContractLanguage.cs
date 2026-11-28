@@ -2,7 +2,9 @@ namespace Levee;
 
 /// <summary>
 /// The contract language's types, by metadata name: one definition, compiled into both LEVEE104 and the catalog's check at
-/// start, so what the build allows and what a host starts with can't drift apart.
+/// start, so what the build allows and what a host starts with can't drift apart. A name here is the framework's type by its
+/// full metadata name (a nested type's holder in it, <c>System.Partner+Guid</c>), from an assembly no app built: a type of the
+/// app's that shares a framework name is the app's own, whatever it's called.
 /// </summary>
 internal static class ContractLanguage
 {
@@ -53,6 +55,29 @@ internal static class ContractLanguage
 
     /// <summary>A dictionary key: a scalar the wire writes as a property name (Unit has none), or an enum.</summary>
     public static bool Key(string name) => name != "Levee.Unit" && Scalars.Contains(name);
+
+    /// <summary>What a type of the app's in a contract is, as the catalog describes it.</summary>
+    public enum Shape
+    {
+        Record,
+        Choice,
+        Enum,
+        Value,
+    }
+
+    /// <summary>
+    /// Why a choice's case isn't one, or null. A case is a plain positional record: the wire writes it as an object carrying its
+    /// <c>$type</c>, which a value object (one scalar), an enum or another choice has nowhere to carry. The generator, the start
+    /// check and the catalog's parse each hand this the shape they see, so a build can't publish a catalog its own parse refuses.
+    /// </summary>
+    public static string? CaseProblem(string name, Shape shape) => shape switch
+    {
+        Shape.Record => null,
+        Shape.Value => $"names {name} as a case, which is a value object: the wire writes a case as an object carrying its $type, and a value "
+            + "object is one scalar. Fix: make the case a plain positional record holding the value, record X(V Value)",
+        Shape.Enum => $"names {name} as a case, which is an enum. Fix: make the case a plain positional record",
+        _ => $"names {name} as a case, which is itself a choice. Fix: name each of its records as a case of this one",
+    };
 
     /// <summary>
     /// Why an enum isn't one the wire writes as the catalog shows it, or null. A contract's enum is its members' names and

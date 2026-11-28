@@ -18,6 +18,68 @@ public sealed class GeneratedDiffTests
 
     private static IReadOnlyList<CatalogChange> Changes(string was, string now) => CatalogDiff.Between(Generated.Catalog(was), Generated.Catalog(now));
 
+    private const string Converter = """
+        public sealed class CodeJson : System.Text.Json.Serialization.JsonConverter<Code>
+        {
+            public override Code Read(ref System.Text.Json.Utf8JsonReader r, System.Type t, System.Text.Json.JsonSerializerOptions o) => throw new System.NotSupportedException();
+            public override void Write(System.Text.Json.Utf8JsonWriter w, Code v, System.Text.Json.JsonSerializerOptions o) => throw new System.NotSupportedException();
+        }
+        """;
+
+    private const string Choice = """
+        [System.Text.Json.Serialization.JsonDerivedType(typeof(Circle), "1")][System.Text.Json.Serialization.JsonDerivedType(typeof(Square), 1)]
+        public abstract record Shape;
+        public sealed record Circle(int R) : Shape;
+        public sealed record Square(int Side, Shape? Inner = null) : Shape;
+        """;
+
+    private const string ValueCase = """
+        [System.Text.Json.Serialization.JsonDerivedType(typeof(Circle), "c")][System.Text.Json.Serialization.JsonDerivedType(typeof(Code), "k")]
+        public abstract record Shape;
+        public sealed record Circle(int R) : Shape;
+        [System.Text.Json.Serialization.JsonConverter(typeof(CodeJson))][ValueObject(typeof(string))] public sealed record Code(string Value) : Shape;
+        """ + Converter;
+
+    private const string Partner = "namespace System { public static class Partner { public readonly record struct Guid(int Value); } }";
+
+    private const string Values = """
+        public enum Size { Small, Large }
+        [System.Text.Json.Serialization.JsonConverter(typeof(CodeJson))][ValueObject(typeof(System.Guid), Format = "uuid")] public readonly record struct Code(System.Guid Value);
+        namespace App { public static class Outer<T> { public sealed record Row(T Value, int Count = 2); } }
+        """ + Converter;
+
+    /// <summary>
+    /// What the build publishes, its own parse reads: each refusal the catalog's parse makes of a shape, the generator makes of
+    /// the source that would publish it, so no clean build writes a catalog its next <c>diff</c> refuses.
+    /// </summary>
+    [Theory]
+    [InlineData(Choice, "Shape A", false)]
+    [InlineData(Values, "Size A, Code B, Code? C, App.Outer<int>.Row D, Dictionary<Size, Code> E, byte[] F, string G = \"a\\u2028b\", Size? H = Size.Large", false)]
+    [InlineData(ValueCase, "Shape A", true)]
+    [InlineData(Partner, "System.Partner.Guid A", true)]
+    [InlineData(Partner + "\n[System.Text.Json.Serialization.JsonConverter(typeof(CodeJson))][ValueObject(typeof(System.Partner.Guid))] public readonly record struct Code(int Value);\n" + Converter, "Code A", true)]
+    public void What_the_generator_publishes_its_own_parse_reads_or_the_generator_refuses_it(string types, string members, bool refused)
+    {
+        var source = $$"""
+            using Levee;
+            {{types}}
+            namespace App
+            {
+                [Operation("files.put", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+                public sealed record Put({{members}}) : IOperation<int>;
+            }
+            """;
+
+        if (refused)
+        {
+            Assert.Contains("LEVEE104", Generated.Refusals(source));
+            return;
+        }
+        Assert.Empty(Generated.Refusals(source));
+        var catalog = Generated.Catalog(source);
+        Assert.Empty(CatalogDiff.Of(CatalogFile.Serialize(catalog), CatalogFile.Name, catalog));
+    }
+
     [Fact]
     public void A_byte_array_is_the_wires_base64_string_so_one_made_a_list_of_bytes_is_a_change_of_type()
     {

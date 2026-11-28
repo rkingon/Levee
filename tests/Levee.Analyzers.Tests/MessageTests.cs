@@ -116,12 +116,22 @@ public sealed class MessageTests
     }
 
     [Fact]
-    public void A_vendor_key_another_reference_could_change_is_told_what_can_hold_it()
+    public void A_vendor_key_that_may_read_another_each_run_is_told_what_can_hold_it()
     {
-        var fix = Fix("LEVEE023", "which another reference to the same object can change");
+        var fix = Fix("LEVEE023", "which may read another each run");
 
+        Assert.StartsWith("Fix: take the stable key as a parameter", fix, StringComparison.Ordinal);
         Assert.Contains("public sealed record Order(string Id)", fix, StringComparison.Ordinal);
         Assert.Contains("WithIdempotencyKey($\"order-{{order.Id}}\")", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_vendor_key_the_culture_writes_is_told_what_to_write_it_of()
+    {
+        var fix = Fix("LEVEE023", "which the culture writes");
+
+        Assert.Contains("text, a Guid, a bool, a char or an unsigned integer, with no format in a hole", fix, StringComparison.Ordinal);
+        Assert.Contains("take anything else as a string the caller made", fix, StringComparison.Ordinal);
     }
 
     private static string Fix(string id, string? saying = null)

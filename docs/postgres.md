@@ -112,9 +112,11 @@ app has checked isn't seen until it restarts.
    as `store.stale` by the load itself, before the handler acts on it, and its writes are held to the version in their
    `where`; it changes that aggregate alone. It's held from after its admissions and its key's claim: a key's repeat
    answers what the first did, whose own write moved that version. However the root was seen, as a query read it,
-   tracked or not, or as the change tracker holds it (attached by hand from a projection, already tracked), its version
+   tracked or not, or as the change tracker held it (attached by hand from a projection, already tracked), its version
    is its caller's or the call is stale: seen by an admission, it's refused at the claim; seen after, as it's read, or by
-   the next flush or the commit. A version the code projects without reading or attaching the root isn't seen. Its `TId`
+   the next flush or the commit. A root that leaves the tracker is judged by the version it was last held at, as it's
+   detached or, cleared with no event (`ChangeTracker.Clear`), at the next check. A version the code projects without
+   reading or attaching the root isn't seen. Its `TId`
    is the type the root is keyed by, which keys no other root (start
    refuses one that keys none, or several: give the root a typed id in Kernel). A flush that fails fails
    the operation: every later flush, and the commit, throws the same failure, however the handler caught it. A save of

@@ -80,7 +80,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
         foreach (var op in operations)
         {
             // Kept for a key's retry unless it may carry a secret, as the dispatcher decides from the same marks (LeveeJson.FindSecret).
-            var replayable = SecretIn(op.Result, new SecretWalk(), "") is null;
+            var replayable = SecretIn(op.Result, Walked(), "") is null;
             source.AppendLine($"[assembly: global::Levee.LeveeContract(typeof({op.Type.ToDisplayString(Global)}), {Literal(ContractShape.Of(op.Type, op.Result, replayable))})]");
         }
         foreach (var type in own)
@@ -516,7 +516,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
                 return null;
             }
         }
-        if (compilation is not null && Unpublished(type, contract.TypeArguments[0]) is { } unpublished)
+        if (compilation is not null && Unpublished([type, contract.TypeArguments[0]]) is { } unpublished)
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.Unpublished, location, type.ToDisplayString(), unpublished.Identity.Name));
             return null;
@@ -570,12 +570,12 @@ public sealed class OperationGenerator : IIncrementalGenerator
             Report("a subscription only reads, and holds nothing to repeat. Fix: leave Effects and Idempotency unset; a write is its own operation");
             return null;
         }
-        if (streams && SecretIn(type, new SecretWalk(), "") is { } secret)
+        if (streams && SecretIn(type, Walked(), "") is { } secret)
         {
             Report($"its input's {secret} is a [Secret], but a subscription's input travels in its URL, which proxies and access logs keep. Fix: pass a reference to the secret, or open the stream with an operation that takes it in its body");
             return null;
         }
-        if ((effects & ~1) == 0 && SecretIn(contract.TypeArguments[0], new SecretWalk(), "") is { } shown)
+        if ((effects & ~1) == 0 && SecretIn(contract.TypeArguments[0], Walked(), "") is { } shown)
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ReadSecret, location, name, streams ? "item" : "result", shown));
         }
@@ -716,8 +716,17 @@ public sealed class OperationGenerator : IIncrementalGenerator
     private static bool IsUntypedNamespace(ITypeSymbol type) =>
         type.ContainingNamespace?.ToDisplayString() is "System.Collections" or "System.Dynamic";
 
-    /// <summary>A type's metadata name, as <see cref="ContractLanguage"/> names it: System.Int32, System.Collections.Generic.List`1.</summary>
-    internal static string MetadataName(INamedTypeSymbol type) => $"{type.ContainingNamespace.ToDisplayString()}.{type.MetadataName}";
+    /// <summary>
+    /// A type's full metadata name, as <see cref="ContractLanguage"/> names the framework's (System.Int32,
+    /// System.Collections.Generic.List`1, a nested one's holder in it), or null for a type of the app's: declared in source, or
+    /// by a roled assembly. The runtime check reads the same from <c>Type.FullName</c>, so the two can't name a type apart.
+    /// </summary>
+    internal static string? MetadataName(INamedTypeSymbol type) =>
+        !type.DeclaringSyntaxReferences.IsEmpty || Roles.Of(type.ContainingAssembly) != Role.None ? null : FullName(type);
+
+    private static string FullName(INamedTypeSymbol type) =>
+        type.ContainingType is { } holder ? $"{FullName(holder)}+{type.MetadataName}"
+            : type.ContainingNamespace is { IsGlobalNamespace: false } ns ? $"{ns.ToDisplayString()}.{type.MetadataName}" : type.MetadataName;
 
     private const string Language = "Fix: a contract is values (strings, numbers, bool, Guid, dates and times, enums, value objects), lists and "
         + "dictionaries of them, and plain positional records, record X(A a, B b), whose members are their parameters; a choice of shapes is "
@@ -763,15 +772,15 @@ public sealed class OperationGenerator : IIncrementalGenerator
                 ? (here, problem)
                 : null;
         }
-        if (ContractLanguage.Scalars.Contains(name)
-            || named.ContainingType is null && named.ContainingAssembly.Name == "Levee" && ContractLanguage.LeveeRecords.Contains(name))
+        if (name is not null && (ContractLanguage.Scalars.Contains(name)
+            || named.ContainingType is null && named.ContainingAssembly.Name == "Levee" && ContractLanguage.LeveeRecords.Contains(name)))
         {
             return null;
         }
-        if (ContractLanguage.Collections.Contains(MetadataName(named.OriginalDefinition)))
+        if (MetadataName(named.OriginalDefinition) is { } collection && ContractLanguage.Collections.Contains(collection))
         {
             if (named.TypeArguments.Length == 2 && named.TypeArguments[0] is var key && key.TypeKind != TypeKind.Enum
-                && !(key is INamedTypeSymbol keyType && ContractLanguage.Key(MetadataName(keyType))))
+                && !(key is INamedTypeSymbol keyType && MetadataName(keyType) is { } keyName && ContractLanguage.Key(keyName)))
             {
                 return (here, $"is a dictionary keyed by {key.ToDisplayString()}. Fix: key it by a string, number, Guid, date or enum");
             }
@@ -791,7 +800,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
                         ? scalar.TypeKind == TypeKind.Enum
                             ? (here, $"is a value object written as the enum {scalar.Name}, whose names the catalog doesn't show through it. Fix: make the member's "
                                 + $"type {scalar.Name} itself, or write the value object as a string, [ValueObject(typeof(string))]")
-                            : !(scalar is INamedTypeSymbol wired && ContractLanguage.ValueWires.Contains(MetadataName(wired)))
+                            : !(scalar is INamedTypeSymbol wired && MetadataName(wired) is { } wireName && ContractLanguage.ValueWires.Contains(wireName))
                                 ? (here, $"is a value object written as {scalar.ToDisplayString()}, which isn't one JSON value. Fix: [ValueObject(typeof(string))], or a number, bool, Guid or date")
                                 : null
                         : null;
@@ -838,6 +847,10 @@ public sealed class OperationGenerator : IIncrementalGenerator
                 return (here, $"names {twice.Key.Name} by {string.Join(" and ", twice.Select(d => d.ConstructorArguments[1].ToCSharpString()))}, and the wire can't "
                     + "write one case under two names. Fix: name each subtype by one [JsonDerivedType]");
             }
+            if (subtypes.Select(d => (INamedTypeSymbol)d.ConstructorArguments[0].Value!).Select(t => ContractLanguage.CaseProblem(t.Name, ShapeOf(t))).FirstOrDefault(p => p is not null) is { } uncased)
+            {
+                return (here, uncased);
+            }
             return subtypes.Select(d => (ITypeSymbol)d.ConstructorArguments[0].Value!).Select(t => Shapeless(t, seen, path, input, compilation, stored, own)).FirstOrDefault(p => p is not null);
         }
         if (named.BaseType is { SpecialType: not SpecialType.System_Object } baseType
@@ -876,6 +889,13 @@ public sealed class OperationGenerator : IIncrementalGenerator
         }
         return null;
     }
+
+    /// <summary>What a type of the app's is to the catalog, as <see cref="ContractShape"/> describes it.</summary>
+    private static ContractLanguage.Shape ShapeOf(INamedTypeSymbol type) =>
+        type.TypeKind == TypeKind.Enum ? ContractLanguage.Shape.Enum
+        : type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Levee.ValueObjectAttribute" || JsonAttribute(a, "JsonConverterAttribute")) ? ContractLanguage.Shape.Value
+        : type.IsAbstract ? ContractLanguage.Shape.Choice
+        : ContractLanguage.Shape.Record;
 
     /// <summary>
     /// Why a member's default isn't a value the wire writes and reads back as itself, so the published catalog can't show what
@@ -1068,9 +1088,9 @@ public sealed class OperationGenerator : IIncrementalGenerator
     /// <summary>The path to the first [Secret] member of a contract type, at any depth and in any declared subtype, or null.</summary>
     /// <param name="whole">Inside a value its own converter writes: the wire's redaction can't see which members it writes, so
     /// every one it holds counts, by the rule <c>LeveeJson.FindSecret</c> counts them by (<c>SecretHolding</c>).</param>
-    private static string? SecretIn(ITypeSymbol type, SecretWalk walk, string path, bool whole = false)
+    private static string? SecretIn(ITypeSymbol type, HashSet<ITypeSymbol> walk, string path, bool whole = false)
     {
-        if (!walk.Seen.Add(type) || type is not INamedTypeSymbol named)
+        if (!walk.Add(type) || type is not INamedTypeSymbol named)
         {
             return type is IArrayTypeSymbol array ? SecretIn(array.ElementType, walk, path, whole) : null;
         }
@@ -1134,12 +1154,15 @@ public sealed class OperationGenerator : IIncrementalGenerator
         return null;
     }
 
+    private static HashSet<ITypeSymbol> Walked() => new(SymbolEqualityComparer.Default);
+
     /// <summary>
     /// What a type compiled elsewhere holds where this compilation can't look (a reference assembly keeps only what another
     /// assembly may touch), as its own generator published it (<c>LeveeHeldSecret</c>): where a secret is, and the type
-    /// arguments its unseen members carry, walked here.
+    /// arguments its unseen members carry, walked here. An assembly built before Levee published what it hides is refused on
+    /// its own (<see cref="Unpublished(IEnumerable{ITypeSymbol})"/>), not answered here.
     /// </summary>
-    private static string? Unseen(INamedTypeSymbol type, SecretWalk walk, string path, bool whole)
+    private static string? Unseen(INamedTypeSymbol type, HashSet<ITypeSymbol> walk, string path, bool whole)
     {
         if (!type.DeclaringSyntaxReferences.IsEmpty)
         {
@@ -1151,25 +1174,29 @@ public sealed class OperationGenerator : IIncrementalGenerator
             && SymbolEqualityComparer.Default.Equals(published.OriginalDefinition, definition));
         if (held is null)
         {
-            if (type.ContainingAssembly is { } assembly && Published(assembly) is < HeldSecretsMetadata and >= 0)
-            {
-                walk.Unpublished.Add(assembly);
-            }
             return null;
         }
         if (held.ConstructorArguments[whole ? 2 : 1].Value is string at)
         {
             return path.Length == 0 ? at : $"{path}.{at}";
         }
-        foreach (var ordinal in held.ConstructorArguments[3].Values.Select(v => v.Value).OfType<int>().Where(o => o < type.TypeArguments.Length))
+        var arguments = InScope(type, t => t.TypeArguments).ToList();
+        foreach (var ordinal in held.ConstructorArguments[3].Values.Select(v => v.Value).OfType<int>().Where(o => o < arguments.Count))
         {
-            if (SecretIn(type.TypeArguments[ordinal], walk, path, whole) is { } carried)
+            if (SecretIn(arguments[ordinal], walk, path, whole) is { } carried)
             {
                 return carried;
             }
         }
         return null;
     }
+
+    /// <summary>
+    /// What a type has for each type parameter in its scope, its containing types' first (<c>Outer&lt;T&gt;.Slot</c>'s members may
+    /// be typed by <c>T</c>): the order <c>LeveeHeldSecret</c> numbers them in, published and read back.
+    /// </summary>
+    private static IEnumerable<T> InScope<T>(INamedTypeSymbol type, Func<INamedTypeSymbol, IEnumerable<T>> own) =>
+        (type.ContainingType is { } holder ? InScope(holder, own) : []).Concat(own(type));
 
     /// <summary>What a roled assembly's generator publishes on it (<c>LeveeRole</c>'s <c>Metadata</c>); -1 for one Levee didn't build.</summary>
     private static int Published(IAssemblySymbol assembly) =>
@@ -1178,28 +1205,56 @@ public sealed class OperationGenerator : IIncrementalGenerator
             : -1;
 
     /// <summary>
-    /// Where <see cref="SecretIn"/> has been: the types it met, and the roled assemblies it reached built before their
-    /// generator published what they hide, whose answer it can't give.
+    /// The first roled assembly the types reach that was built before its generator published what it hides, or null: what
+    /// such an assembly hides no compilation against it can see, so whether a key keeps an answer reaching it can't be said.
+    /// A pass of its own over everything the types reach (type arguments, subtypes, bases, items, members), apart from
+    /// <see cref="SecretIn"/>, which stops at the first secret it finds.
     /// </summary>
-    private sealed class SecretWalk
+    private static IAssemblySymbol? Unpublished(IEnumerable<ITypeSymbol> types)
     {
-        public HashSet<ITypeSymbol> Seen { get; } = new(SymbolEqualityComparer.Default);
-
-        public HashSet<IAssemblySymbol> Unpublished { get; } = new(SymbolEqualityComparer.Default);
-    }
-
-    /// <summary>
-    /// The roled assembly a contract type reaches (its input and its result) that was built before its generator published
-    /// what it hides, or null: a contract reaching one can't say whether a key keeps its answer, so it isn't cataloged.
-    /// </summary>
-    private static IAssemblySymbol? Unpublished(params ITypeSymbol[] types)
-    {
-        foreach (var type in types)
+        var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        var pending = new Stack<ITypeSymbol>(types);
+        while (pending.Count > 0)
         {
-            var walk = new SecretWalk();
-            if (SecretIn(type, walk, "") is null && walk.Unpublished.FirstOrDefault() is { } assembly)
+            var type = pending.Pop();
+            if (!seen.Add(type))
+            {
+                continue;
+            }
+            if (type is IArrayTypeSymbol array)
+            {
+                pending.Push(array.ElementType);
+                continue;
+            }
+            if (type is not INamedTypeSymbol named)
+            {
+                continue;
+            }
+            if (named.DeclaringSyntaxReferences.IsEmpty && named.ContainingAssembly is { } assembly && Published(assembly) is < HeldSecretsMetadata and >= 0)
             {
                 return assembly;
+            }
+            foreach (var argument in InScope(named, t => t.TypeArguments))
+            {
+                pending.Push(argument);
+            }
+            foreach (var derived in named.GetAttributes().Where(a => JsonAttribute(a, "JsonDerivedTypeAttribute")))
+            {
+                if (derived.ConstructorArguments.FirstOrDefault().Value is ITypeSymbol subtype)
+                {
+                    pending.Push(subtype);
+                }
+            }
+            foreach (var related in Bases(named).Concat(named.AllInterfaces))
+            {
+                pending.Push(related);
+            }
+            foreach (var member in Bcl(named) ? [] : named.GetMembers())
+            {
+                if ((Held(member) ?? Wired(member)) is { } memberType)
+                {
+                    pending.Push(memberType);
+                }
             }
         }
         return null;
@@ -1208,8 +1263,9 @@ public sealed class OperationGenerator : IIncrementalGenerator
     /// <summary>
     /// A type of this assembly whose members another assembly can't see (neither public nor protected: a reference assembly
     /// drops them) hold a secret, by the rule <see cref="SecretIn"/> counts members by, each way: as the wire writes the type,
-    /// and as a converter writes it whole. Published for <see cref="Unseen"/> in the generator compiling against it. Its
-    /// hidden members reaching an assembly that publishes nothing (<paramref name="unpublished"/>) leave it unsaid.
+    /// and as a converter writes it whole. Published for <see cref="Unseen"/> in the generator compiling against it, with the
+    /// type parameters in its scope those members are typed by. Hidden members reaching an assembly that publishes nothing
+    /// (<paramref name="unpublished"/>) leave it unsaid.
     /// </summary>
     private static string? HeldUnseen(INamedTypeSymbol type, out IAssemblySymbol? unpublished)
     {
@@ -1219,7 +1275,12 @@ public sealed class OperationGenerator : IIncrementalGenerator
             return null;
         }
         var unseen = type.GetMembers().Where(m => m.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal)).ToList();
-        IAssemblySymbol? reached = null;
+        var typed = unseen.Select(m => Held(m) ?? Wired(m)).OfType<ITypeSymbol>().ToList();
+        if (Unpublished(typed) is { } reached)
+        {
+            unpublished = reached;
+            return null;
+        }
         string? Found(Func<ISymbol, ITypeSymbol?> holds, bool whole)
         {
             foreach (var member in unseen)
@@ -1232,23 +1293,16 @@ public sealed class OperationGenerator : IIncrementalGenerator
                 {
                     return member.Name;
                 }
-                var walk = new SecretWalk();
-                if (SecretIn(memberType, walk, member.Name, whole) is { } nested)
+                if (SecretIn(memberType, Walked(), member.Name, whole) is { } nested)
                 {
                     return nested;
                 }
-                reached ??= walk.Unpublished.FirstOrDefault();
             }
             return null;
         }
         var wired = Found(Wired, whole: false);
         var written = Found(Held, whole: true);
-        if ((wired is null || written is null) && reached is not null)
-        {
-            unpublished = reached;
-            return null;
-        }
-        var carried = type.TypeParameters.Where(p => unseen.Any(m => (Held(m) ?? Wired(m)) is { } t && Mentions(t, p))).Select(p => p.Ordinal).ToList();
+        var carried = InScope(type, t => t.TypeParameters).Select((p, ordinal) => (p, ordinal)).Where(x => typed.Any(t => Mentions(t, x.p))).Select(x => x.ordinal).ToList();
         return wired is null && written is null && carried.Count == 0
             ? null
             : $"[assembly: global::Levee.LeveeHeldSecret(typeof({Unbound(type)}), {Optional(wired)}, {Optional(written)}{string.Concat(carried.Select(o => $", {o}"))})]";

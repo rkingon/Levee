@@ -670,12 +670,25 @@ public sealed class ProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task What_an_answer_is_measured_by_for_its_attempt_never_changes_it()
+    public async Task What_an_answer_is_measured_by_for_its_attempt_never_changes_it_and_an_unknown_length_still_tells_it()
     {
+        var spans = new ConcurrentQueue<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = s => s.Name == "Levee",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = spans.Enqueue,
+        };
+        ActivitySource.AddActivityListener(listener);
+
         var quote = await Vendor(o => o.Retries = 2, client: c => c.AddHttpMessageHandler(() => new Throttles())).LookupAsync("p", Ct);
 
         Assert.Equal((LeveeErrors.ProviderRateLimited, TimeSpan.FromSeconds(40)), (quote.Error!.Code, quote.Error.RetryAfter));
         Assert.Empty(_transport.Sent);
+        var attempt = Assert.Single(Assert.Single(spans, s => s.DisplayName == "vendor lookup").Events);
+        Assert.Equal(429, attempt.Tags.Single(t => t.Key == "http.response.status_code").Value);
+        Assert.DoesNotContain(attempt.Tags, t => t.Key == "http.response.body.size");
+        Assert.Single(_logs.Entries, e => e.Message.Contains("lookup attempt 1 answered 429", StringComparison.Ordinal));
     }
 
     [Fact]

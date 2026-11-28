@@ -11,7 +11,7 @@ public sealed class ProviderTests
     private static readonly MetadataReference Di =
         MetadataReference.CreateFromFile(typeof(Microsoft.Extensions.DependencyInjection.IServiceCollection).Assembly.Location);
 
-    private static Task<Probe.Output> Compile(string role, string source) =>
+    private static Task<Probe.Output> Compile(string role, string source, params MetadataReference[] more) =>
         Probe.CompileAsync(role, $$"""
             using System;
             using System.Net;
@@ -31,7 +31,7 @@ public sealed class ProviderTests
             }
 
             {{source}}
-            """, "App", Levee, Http, Factory, Di);
+            """, "App", [Levee, Http, Factory, Di, .. more]);
 
     private static IEnumerable<string> Raw(Probe.Output output) =>
         output.Errors.Where(d => d.Id == "LEVEE023").Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture));
@@ -489,14 +489,14 @@ public sealed class ProviderTests
             same.Id = Guid.NewGuid().ToString();
             return other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(ticket.Id), ct);
         }
-        """, "Other.ChargeAsync sends an idempotency key made of ticket.Id, which another reference to the same object can change")]
+        """, "Other.ChargeAsync sends an idempotency key made of ticket.Id, which may read another each run")]
     [InlineData("""
         public sealed class Ticket { public string Id = ""; }
 
         [ProviderAction("charge", Acts.ByKey)]
         public Task<Result<Unit>> ChargeAsync(Quote quote, Ticket ticket, CancellationToken ct) =>
             other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey($"order-{ticket.Id}"), ct);
-        """, "Other.ChargeAsync sends an idempotency key made of ticket.Id, which another reference to the same object can change")]
+        """, "Other.ChargeAsync sends an idempotency key made of ticket.Id, which may read another each run")]
     [InlineData("""
         public class Base { public string Note { get; set; } = ""; }
         public sealed class Ticket : Base { public string Id { get; } = ""; }
@@ -504,14 +504,59 @@ public sealed class ProviderTests
         [ProviderAction("charge", Acts.ByKey)]
         public Task<Result<Unit>> ChargeAsync(Quote quote, Ticket ticket, CancellationToken ct) =>
             other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(ticket.Id), ct);
-        """, "Other.ChargeAsync sends an idempotency key made of ticket.Id, which another reference to the same object can change")]
+        """, "Other.ChargeAsync sends an idempotency key made of ticket.Id, which may read another each run")]
     [InlineData("""
         public sealed class Holder { public string[] Ids = []; }
 
         [ProviderAction("charge", Acts.ByKey)]
         public Task<Result<Unit>> ChargeAsync(Quote quote, Holder holder, CancellationToken ct) =>
             other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey($"{holder.Ids}"), ct);
-        """, "Other.ChargeAsync sends an idempotency key made of holder.Ids, which another reference to the same object can change")]
+        """, "Other.ChargeAsync sends an idempotency key made of holder.Ids, which may read another each run")]
+    [InlineData("""
+        public sealed class Ticket { public string Id { get; set; } = ""; }
+
+        [ProviderAction("charge", Acts.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, Ticket ticket, CancellationToken ct)
+        {
+            var same = ticket;
+            same.Id = Guid.NewGuid().ToString();
+            return other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey($"order-{ticket.Id + "-v1"}"), ct);
+        }
+        """, "Other.ChargeAsync sends an idempotency key made of ticket.Id, which may read another each run")]
+    [InlineData("""
+        public sealed class Ticket { public string Id => Guid.NewGuid().ToString(); }
+
+        [ProviderAction("charge", Acts.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, Ticket ticket, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(ticket.Id), ct);
+        """, "Other.ChargeAsync sends an idempotency key made of ticket.Id, which may read another each run")]
+    [InlineData("""
+        public abstract record Ticket { public abstract string Id { get; } }
+
+        [ProviderAction("charge", Acts.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, Ticket ticket, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(ticket.Id), ct);
+        """, "Other.ChargeAsync sends an idempotency key made of ticket.Id, which may read another each run")]
+    [InlineData("""
+        [ProviderAction("charge", Acts.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, decimal amount, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey($"order-{amount}"), ct);
+        """, "Other.ChargeAsync sends an idempotency key made of amount, which the culture writes")]
+    [InlineData("""
+        [ProviderAction("charge", Acts.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, string orderId, int attempt, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(orderId + "-" + attempt), ct);
+        """, "Other.ChargeAsync sends an idempotency key made of attempt, which the culture writes")]
+    [InlineData("""
+        [ProviderAction("charge", Acts.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, DayOfWeek day, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey($"order-{day}"), ct);
+        """, "Other.ChargeAsync sends an idempotency key made of day, which the culture writes")]
+    [InlineData("""
+        [ProviderAction("charge", Acts.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, Guid orderId, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey($"order-{orderId:N}"), ct);
+        """, "Other.ChargeAsync sends an idempotency key made of {orderId:N}, which the culture writes")]
     [InlineData("""
         [ProviderAction("charge", Acts.ByKey)]
         public Task<Result<Unit>> ChargeAsync(Quote quote, in string orderId, CancellationToken ct) =>
@@ -530,14 +575,39 @@ public sealed class ProviderTests
         Assert.Contains(Raw(output), m => m.StartsWith(named.Replace("MISSING", Missing, StringComparison.Ordinal), StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task A_key_read_through_a_getter_another_assembly_wrote_over_its_own_storage_is_refused()
+    {
+        var kernel = (await Probe.CompileAsync("Kernel", """
+            public sealed class Ticket
+            {
+                private string _id = "first";
+                public string Id => _id;
+                public void Change() => _id = "second";
+            }
+            """, "Kernel")).Reference();
+        var output = await Compile("Adapter", """
+            [Provider("other")]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("charge", Acts.ByKey)]
+                public Task<Result<Unit>> ChargeAsync(Quote quote, Ticket ticket, CancellationToken ct) =>
+                    other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(ticket.Id), ct);
+            }
+            """, kernel);
+
+        Assert.Contains(Raw(output), m => m.StartsWith("Other.ChargeAsync sends an idempotency key made of ticket.Id, which may read another each run", StringComparison.Ordinal));
+    }
+
     private const string Missing = "is held to its key, and the request it sends isn't written in the send with one";
 
     [Fact]
     public async Task A_keyed_action_whose_key_is_made_of_its_parameters_in_the_send_is_held()
     {
+        var kernel = (await Probe.CompileAsync("Kernel", "public sealed record Account(string Number, uint Branch);", "Kernel")).Reference();
         var output = await Compile("Adapter", """
-            public sealed record Order(string Id, int Attempt);
-            public sealed record Ticket { public required string Id { get; init; } public readonly string Note = ""; }
+            public sealed record Order(string Id, uint Attempt);
+            public sealed record Ticket { public required string Id { get; init; } public readonly string Note = ""; public Guid Batch { get; } }
 
             [Provider("other")]
             public sealed class Other(ProviderClient<Other> other)
@@ -560,15 +630,15 @@ public sealed class ProviderTests
                 }
 
                 [ProviderAction("void", Acts.ByKey)]
-                public Task<Result<Unit>> VoidAsync(Ticket ticket, CancellationToken ct) =>
-                    other.SendAsync<Unit>(ProviderRequest.Post("voids").WithIdempotencyKey($"{ticket.Id}-{ticket.Note}"), ct);
+                public Task<Result<Unit>> VoidAsync(Ticket ticket, bool partial, char tier, uint? split, CancellationToken ct) =>
+                    other.SendAsync<Unit>(ProviderRequest.Post("voids").WithIdempotencyKey($"{ticket.Id}-{ticket.Note}-{ticket.Batch,8}-{partial}-{tier}-{split}"), ct);
 
                 [ProviderAction("capture", Acts.ByKey)]
-                public Task<Result<Unit>> CaptureAsync(Guid orderId, CancellationToken ct) =>
-                    other.SendAsync(ProviderRequest.Post("captures").WithIdempotencyKey($"capture-{orderId:N}").WithHeader("X-Version", "2"),
+                public Task<Result<Unit>> CaptureAsync(Guid orderId, Account account, CancellationToken ct) =>
+                    other.SendAsync(ProviderRequest.Post("captures").WithIdempotencyKey($"capture-{orderId}-{$"{account.Number}/{account.Branch}" + "-" + 7u}").WithHeader("X-Version", "2"),
                         reply => reply.Status == HttpStatusCode.NoContent ? reply.Read<Unit>() : reply.Unexpected(), ct);
             }
-            """);
+            """, kernel);
 
         Assert.Empty(output.Errors);
     }

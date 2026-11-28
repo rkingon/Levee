@@ -470,10 +470,12 @@ And so does writing what the generator writes on an assembly (`[assembly: LeveeH
 `dotnet levee catalog` publishes what a host serves, and each operation's contract, from them.
 
 What a reference assembly hides (a private `[JsonInclude, Secret]` member) its own generator publishes (`LeveeHeldSecret`),
-and `LeveeRole`'s `Metadata` says it does: a roled assembly a Levee before 0.0.1-alpha.4 built publishes nothing, which
-isn't the same as holding nothing. So a contract, or a type whose hidden members, reach one is refused rather than
-cataloged on a guess about whether a key keeps its answer: rebuild that assembly (a package: its release built on
-alpha.4) with Levee 0.0.1-alpha.4.
+with the type parameters in its scope those members are typed by (an enclosing type's included: `Outer<T>.Slot`'s
+member typed `T`), and `LeveeRole`'s `Metadata` says it does: a roled assembly a Levee before 0.0.1-alpha.4 built
+publishes nothing, which isn't the same as holding nothing. So a contract, or a type whose hidden members, reach one is
+refused rather than cataloged on a guess about whether a key keeps its answer, whatever else it carries (a `[Secret]` of
+its own included): every roled assembly a contract reaches is rebuilt (a package: its release built on alpha.4) with
+Levee 0.0.1-alpha.4.
 
 Sending by name is Levee's projections' alone. A route of the app's that takes an operation's name and its input as
 JSON (reading the operation's type from its descriptor, `InputType` or `ResultType`, to deserialize it) is a second
@@ -667,30 +669,40 @@ An overload that's the same action calls the one marked.
 Every action is sent again (Levee's retries, a job's, a process's next run, a run after a crash), so each declares what
 it does at the vendor, as a kind sending it again does nothing twice to: `Acts.Reads`, changing nothing there;
 `Acts.Idempotently`, landing the same state however often it's sent (an upsert by id, a delete by id); or `Acts.ByKey`,
-held by the vendor to the idempotency key it carries. A keyed action sends a request that carries its key, made of what
-it was handed, and no other action sends one, which it has no header for. A key is held by how it's written, not by
-following its values, since a rule that follows them through a method always misses one more way (a compound
-assignment, a helper): the request is built in the send, with `.WithIdempotencyKey(...)` on it, and the key is made
-only of the action's own parameters (what the operation was asked, passed in by the adapter), their members, constants,
-and interpolation or `+` of those, each parameter taken by value and never written in the action, so it's what it was
-handed. So these are refused:
+held by the vendor to the idempotency key it carries. A keyed action sends a request that carries its key, and no other
+action sends one, which it has no header for. A key is held by how it's written, not by following its values, since a
+rule that follows them through a method always misses one more way (a compound assignment, a helper, an alias): the
+request is built in the send, with `.WithIdempotencyKey(...)` on it, and the key is written in the key language, every
+part of it judged the same way:
+
+- **A key is a tree.** Its interior nodes are `+` on text and interpolation; each hole is a key itself, aligned (if at
+  all) by a constant, and never given a format (`{orderId:N}`). Its leaves are constants and stored values.
+- **A stored value** is one of the action's own parameters (what the operation was asked, passed in by the adapter),
+  taken by value and never written in the action, nor a member of it (an assignment of any kind, `++` or `--`, a
+  deconstruction, passing it by `ref` or `out`, a `ref` taken to it, in a lambda or local function too), read through
+  members that keep what they were made with: a record's positional members, `readonly` fields, and get-only or `init`
+  auto-properties, whose storage the build sees (a backing field in source, a getter the compiler wrote in metadata),
+  never virtual, abstract or an override left open. Each type it's read through is one nothing can change once made: a
+  value type, a string, or a class whose every member, its bases' too, is read-only.
+- **Each leaf is text the culture can't change:** a string, a `Guid`, a `bool`, a `char`, or an unsigned integer. A
+  signed number (Swedish writes `-5` with U+2212, Persian with a direction mark), an enum (a value no member names is
+  written as a signed number), a `decimal`, a float or a date is written one way on one worker and another on the next.
+
+So these are refused, each where it's written:
 
 - a keyed action whose request isn't written in the send with `.WithIdempotencyKey(...)` on it: one kept in a local,
   handed in or made elsewhere could carry none;
 - a `WithIdempotencyKey` put on any request but the one sent there, its result dropped or kept;
-- a key that reads anything but the action's parameters: a local (`key += Guid.NewGuid()`), a field, a call
-  (`Guid.NewGuid()`, `orderId.ToUpperInvariant()`), each of which may be made where it's sent, a new act at the vendor
-  each run;
-- a key made of a parameter the action writes anywhere, or writes a member of: an assignment of any kind, `++` or `--`,
-  a deconstruction, passing it by `ref` or `out`, or a `ref` taken to it, in the action or a lambda or local function in
-  it (`orderId = Guid.NewGuid().ToString()`); and a key made of a parameter taken by `ref`, `out` or `in`, which the
-  caller could change;
-- a key that reads what another reference to the same object can change: a value of a type with a settable member, or a
-  member read through one (`ticket.Id` where `Ticket` has `{ get; set; }`, a field that isn't `readonly`, or a base
-  class with either). An action that never writes its parameter can still hold an alias of it (`var same = ticket;
-  same.Id = ...`), or be handed an object its caller goes on changing, so a key reads only what can't change once made:
-  a value type, a string, or a class whose every member, its bases' too, is read-only (fields `readonly`, properties
-  get-only or `init`), as a record's positional members are;
+- a key with a part rooted anywhere but the action's parameters: a local (`key += Guid.NewGuid()`), a field of the
+  action's own class, a static, a call (`Guid.NewGuid()`, `orderId.ToUpperInvariant()`), each of which may be made where
+  it's sent, a new act at the vendor each run;
+- a key made of a parameter the action writes, or takes by `ref`, `out` or `in`;
+- a key that reads through what may answer another each run: a settable member, a field that isn't `readonly`, a
+  getter (`string Id => Guid.NewGuid().ToString()`, or one over a private field a referenced assembly's method changes),
+  an abstract or virtual member, an array's element, or any member of a type another reference can change (`var same =
+  ticket; same.Id = ...`), wherever in the key it's read (`$"order-{ticket.Id + "-v1"}"`);
+- a key with a part the culture writes (`$"order-{amount}"` of a `decimal`, `orderId + "-" + attempt` of an `int`) or a
+  hole with a format;
 - a key sent by an action that isn't `Acts.ByKey`.
 
 What the caller passes the action's parameters is the caller's to take from what the operation was asked (an order's
@@ -794,7 +806,8 @@ sees Application; a test may declare its own), as a public, top-level, non-gener
   `Big = Large`, is written by one name, so what a caller means by the other is lost) and a name of their own, told apart
   whatever its case (`Pro` and `PRO` are both `pro`); a record's members are each written under a name of their own the
   same way; a choice's cases each have a discriminator of their own (two under `"x"` leave a reader no way to tell which it
-  was sent; `"1"` and `1` are two); and a member's default is a value the wire writes and reads back as itself, since `catalog.json` records it as what
+  was sent; `"1"` and `1` are two), and each is a record, never a value object, an enum or another choice (the wire writes
+  a case as an object carrying its `$type`, which a scalar has nowhere to put); and a member's default is a value the wire writes and reads back as itself, since `catalog.json` records it as what
   a caller that leaves the member out is read as: not a struct's zero (`Guid Id = default`, whose JSON only its converter
   knows; make it `Guid? Id = null`), not null where the member takes none (`string Note = null!`, read in as a null the
   wire refuses to write back out), not an enum value no member names, not a number JSON has none for (`double.NaN`), not
@@ -812,7 +825,8 @@ public sealed record Order(int Copies = 1, Plan Plan = Plan.Free, Guid? Batch = 
   result, declares the primitive it's written as. No schema can read a converter, so without it every client and agent
   sees the member as anything at all. A value object is one JSON scalar a schema names (a string, number, bool, Guid,
   date or time, URI; not `Unit`, which is no value, nor `Version`), one set the build, the start check and the catalog
-  read (`ContractLanguage.ValueWires`): `[ValueObject(typeof(JsonElement))]` or a record would hand its converter
+  read (`ContractLanguage.ValueWires`), each the framework's own type, by its full name and assembly (a type of the app's
+  named `Guid`, `System.Partner.Guid` or a `System.Guid` declared in the app, is the app's own): `[ValueObject(typeof(JsonElement))]` or a record would hand its converter
   whatever shape it likes, and an enum's names
   are the catalog's only where the enum is the member's own type. A value with
   members of its own is a record the serializer writes, with no converter. The converter goes on the value's type,

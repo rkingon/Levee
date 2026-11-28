@@ -159,7 +159,7 @@ public sealed class CatalogFileTests
     /// <summary>A case is a subtype, never null: <c>App.Circle?</c> beside <c>App.Circle</c> is the one subtype under two names.</summary>
     [Theory]
     [InlineData(true, "A choice's case is one of the app's records, never null, and App.Circle? isn't")]
-    [InlineData(false, "health.ping's choice names App.Line as a case, which isn't a record")]
+    [InlineData(false, "health.ping's choice names App.Line as a case, which is an enum")]
     public void A_choice_case_that_isnt_a_record_never_null_is_no_catalog(bool nullable, string why)
     {
         var choice = Ping("App.Shape") with

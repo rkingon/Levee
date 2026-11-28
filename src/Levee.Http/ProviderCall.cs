@@ -61,13 +61,14 @@ internal sealed partial class ProviderCall
     public long Timestamp() => _time.GetTimestamp();
 
     /// <summary>
-    /// The answer is read here, inside what's told, never before it: a measure of it that throws (its content's length) loses
-    /// the line, never the answer the retries decide on.
+    /// The answer is read here, inside what's told, never before it, so a measure that throws never changes the answer the
+    /// retries decide on. Its length is measured apart: one that can't be read is unknown, and the attempt is told by its
+    /// status all the same.
     /// </summary>
     public void Answered(int attempt, HttpResponseMessage response, long since) => Tell(() =>
     {
         var status = response.StatusCode;
-        var length = response.Content.Headers.ContentLength;
+        var length = Length(response);
         var elapsed = (long)_time.GetElapsedTime(since).TotalMilliseconds;
         Activity?.AddEvent(new ActivityEvent("levee.provider.attempt", tags: new ActivityTagsCollection
         {
@@ -78,6 +79,19 @@ internal sealed partial class ProviderCall
         }));
         LogAnswered(_log, Provider.Name, Action.Name, attempt, (int)status, length, elapsed, Id, Operation);
     });
+
+    private static long? Length(HttpResponseMessage response)
+    {
+        try
+        {
+            return response.Content.Headers.ContentLength;
+        }
+        catch (Exception)
+        {
+            // A handler of the app's wrote the content: whatever reading its length throws, the size is unknown.
+            return null;
+        }
+    }
 
     public void Failed(int attempt, Exception failure, long since) => Tell(() =>
     {
