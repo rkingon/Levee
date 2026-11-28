@@ -60,6 +60,15 @@ for (const url of urls) {
 }
 const pages = full.match(/^URL: /gm)?.length ?? 0;
 if (pages !== urls.length) fail(`llms-full.txt has ${pages} pages; the sidebar and docs/rules.md have ${urls.length}.`);
+// Each page runs from its URL line to the next page's title; a title over nothing is a page lost.
+for (const page of full.split(/^URL: /m).slice(1)) {
+	const [url, ...rest] = page.split('\n');
+	if (!rest.join('\n').replace(/\n# [^\n]*\n*$/, '').trim()) fail(`llms-full.txt has no body for ${url}`);
+}
+const reference = new Set(sidebar.find(({ label }) => label === 'Reference').items.map((slug) => `${origin}${slug}/`));
+for (const url of urls) {
+	if (small.includes(`\nURL: ${url}\n`) === reference.has(url)) fail(`llms-small.txt ${reference.has(url) ? 'has' : "doesn't have"} ${url}`);
+}
 for (const { id, title } of ruleList) {
 	if (!full.includes(`\n# ${id}: ${title}\n`)) fail(`llms-full.txt doesn't have ${id} under its title.`);
 }
