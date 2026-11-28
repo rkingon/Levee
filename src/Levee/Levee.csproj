@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Description>Platforms whose rules hold by construction: a catalog of declared operations, one pipeline, and analyzers that fail the build on wrong code.</Description>
+    <Description>$(LeveeTagline) The core: a catalog of declared operations, one pipeline, the strict wire, and the generator and analyzers that hold them.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>

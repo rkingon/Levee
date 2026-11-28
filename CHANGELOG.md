@@ -2,7 +2,7 @@
 
 ## 0.0.1-alpha.4 (unreleased)
 
-### Levee
+### Generator and analyzers
 - The generator writes each operation's contract into its assembly (`LeveeContractAttribute`, public for generated code
   alone): its input, its result, and every type they reach, each member with its wire name, its type, whether it's
   required, and whether the wire takes null there. It's read from the source, where a reference's nullability still is,
@@ -27,6 +27,12 @@
   each change is an entry of rule `catalog` whose file is the catalog, and every entry has `breaking` (null but for those).
 - `dotnet levee new` publishes the scaffold's catalog (`src/<Name>.Host/catalog.json`), so a new app is held to it from
   its first change, and its `AGENTS.md` says what holds it.
+
+### Documentation
+- "The .NET framework that keeps your AI in check: wrong code fails the build with the fix in the error, and what the
+  build can't see, Postgres refuses." The README opens with it, as the site does, and every package's description leads
+  with it, from one property (`LeveeTagline` in `Directory.Build.props`).
+- [docs/catalog.md](docs/catalog.md): the published catalog, and what strands whom.
 
 ## 0.0.1-alpha.3.1 (unreleased)
 

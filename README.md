@@ -1,7 +1,9 @@
 # Levee
 
-A .NET framework for platforms whose rules hold by construction: wrong code fails the build, or fails at the database.
-The platform is a catalog of declared operations, and every call, from every client and every job, goes through one
+The .NET framework that keeps your AI in check: wrong code fails the build with the fix in the error, and what the build
+can't see, Postgres refuses.
+
+A platform on Levee is a catalog of declared operations, and every call, from every client and every job, goes through one
 pipeline: authorize, scope, open the unit of work, run the handler, audit, commit. See [docs/principles.md](docs/principles.md) for why.
 
 > **0.0.1-alpha.3.** Out for feedback from the apps migrating onto it. Everything may change.
