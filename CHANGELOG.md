@@ -70,6 +70,12 @@ Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md)
 - Scheduled work is an Oxbow periodic job, not a hosted service's loop (LEVEE021, and [jobs.md](docs/jobs.md#scheduled-work)'s
   new section): Oxbow's leader enqueues each run once, whichever node it's on; its worker sends an operation as a
   `SystemPrincipal`, and that operation starts a process per tenant.
+- The site serves its docs to agents as markdown, in one fetch: [llms.txt](https://rkingon.github.io/Levee/llms.txt)
+  indexes every page as the sidebar groups them, `llms-full.txt` is every page and rule under its title and URL, and
+  `llms-small.txt` leaves out decisions and benchmarks; each opens with the latest release tag. Every page's head links
+  `llms-full.txt`, and the scaffold's `AGENTS.md` says to read it before designing anything. The site builds on pull
+  requests too, and fails if a page or rule is missing from the files, or HTML, a relative link or `docs/trials` is in
+  them.
 
 ## 0.0.1-alpha.3 (2026-11-28)
 

@@ -226,7 +226,7 @@ public sealed class CliTests : IDisposable
         // An agent reads it before designing anything: every shape the app will need is named there.
         var agents = Read("Acme.Billing", "AGENTS.md");
         foreach (var shape in new[] { "IVersionedOperation", "Idempotency-Key", "Levee.Client", "IProcess<TInput>", "StepAsync", "IJobs.EnqueueAsync",
-            "AddPeriodicJob", "o.Queues[\"default\"]", "LEVEE021", "[Personal]", "[Secret]", "Levee.Testing", "[ValueObject(" })
+            "AddPeriodicJob", "o.Queues[\"default\"]", "LEVEE021", "[Personal]", "[Secret]", "Levee.Testing", "[ValueObject(", "llms-full.txt" })
         {
             Assert.Contains(shape, agents, StringComparison.Ordinal);
         }

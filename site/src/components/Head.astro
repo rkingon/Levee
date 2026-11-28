@@ -1,8 +1,10 @@
 ---
 import { Font } from 'astro:assets';
 import Head from '@astrojs/starlight/components/Head.astro';
+import { origin } from '../lib/source.mjs';
 ---
 
 <Head />
+<link rel="alternate" type="text/markdown" title="Levee documentation as markdown" href={origin + 'llms-full.txt'} />
 <Font cssVariable="--display" preload />
 <Font cssVariable="--sl-font" preload />
