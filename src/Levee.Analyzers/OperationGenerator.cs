@@ -545,6 +545,10 @@ public sealed class OperationGenerator : IIncrementalGenerator
             Report($"its input's {secret} is a [Secret], but a subscription's input travels in its URL, which proxies and access logs keep. Fix: pass a reference to the secret, or open the stream with an operation that takes it in its body");
             return null;
         }
+        if ((effects & ~1) == 0 && SecretIn(contract.TypeArguments[0], new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), "") is { } shown)
+        {
+            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ReadSecret, location, name, streams ? "item" : "result", shown));
+        }
         if ((effects & ~1) != 0 && idempotency == 0)
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.WriteIdempotency, location, name, EffectsText(effects)));
@@ -937,22 +941,27 @@ public sealed class OperationGenerator : IIncrementalGenerator
 
     private static bool IsSecret(AttributeData attribute) => attribute.AttributeClass?.ToDisplayString() == "Levee.SecretAttribute";
 
-    /// <summary>The path to the first [Secret] member of an input, at any depth, or null.</summary>
-    private static string? SecretIn(ITypeSymbol type, HashSet<ITypeSymbol> seen, string path)
+    /// <summary>The path to the first [Secret] member of a contract type, at any depth and in any declared subtype, or null.</summary>
+    /// <param name="whole">Inside a value its own converter writes: the wire's redaction can't see which members it writes, so
+    /// every one it holds counts, by its CLR shape, as <c>LeveeJson.FindSecret</c> counts them.</param>
+    private static string? SecretIn(ITypeSymbol type, HashSet<ITypeSymbol> seen, string path, bool whole = false)
     {
         if (!seen.Add(type) || type is not INamedTypeSymbol named)
         {
-            return type is IArrayTypeSymbol array ? SecretIn(array.ElementType, seen, path) : null;
+            return type is IArrayTypeSymbol array ? SecretIn(array.ElementType, seen, path, whole) : null;
         }
-        foreach (var argument in named.TypeArguments)
+        whole |= named.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Levee.ValueObjectAttribute" || JsonAttribute(a, "JsonConverterAttribute"));
+        // The BCL's own types hold no [Secret]; their type arguments may. A record of the app's carries a type argument only
+        // through a member typed by it, which its members, substituted, already show.
+        foreach (var argument in Bcl(named) || whole ? named.TypeArguments : [])
         {
-            if (SecretIn(argument, seen, path) is { } inArgument)
+            if (SecretIn(argument, seen, path, whole) is { } inArgument)
             {
                 return inArgument;
             }
         }
         // A declared polymorphic base may arrive as any of its derived types, each on the wire as itself.
-        foreach (var derived in named.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "System.Text.Json.Serialization.JsonDerivedTypeAttribute"))
+        foreach (var derived in whole ? [] : named.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "System.Text.Json.Serialization.JsonDerivedTypeAttribute"))
         {
             if (derived.ConstructorArguments.FirstOrDefault().Value is ITypeSymbol subtype && SecretIn(subtype, seen, path) is { } inDerived)
             {
@@ -961,7 +970,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
         }
         // A collection of the app's own (a named List<Leaf>) carries its items by what it derives from and implements.
         // Only a collection's items travel: an operation's or a subscription's own result types (IOperation<T>) don't.
-        foreach (var carried in Bases(named).Concat(named.AllInterfaces).Where(t => t.ContainingNamespace?.ToDisplayString() is { } ns
+        foreach (var carried in whole ? [] : Bases(named).Concat(named.AllInterfaces).Where(t => t.ContainingNamespace?.ToDisplayString() is { } ns
             && (ns == "System.Collections.Generic" || ns.StartsWith("System.Collections.", StringComparison.Ordinal))).SelectMany(t => t.TypeArguments))
         {
             if (SecretIn(carried, seen, path) is { } inItems)
@@ -971,12 +980,11 @@ public sealed class OperationGenerator : IIncrementalGenerator
         }
         // An interface's members include those it inherits; a class's, its bases'.
         IEnumerable<INamedTypeSymbol> declaring = named.TypeKind == TypeKind.Interface ? named.AllInterfaces.Prepend(named) : Bases(named).Prepend(named);
-        // The BCL's own types hold no [Secret]; their type arguments, above, may.
-        foreach (var t in declaring.Where(t => t.ContainingNamespace?.ToDisplayString() is not "System" && t.ContainingNamespace?.ToDisplayString().StartsWith("System.", StringComparison.Ordinal) != true))
+        foreach (var t in declaring.Where(t => !Bcl(t)))
         {
             foreach (var member in t.GetMembers())
             {
-                if (Wired(member) is not { } memberType)
+                if ((whole ? Held(member) : Wired(member)) is not { } memberType)
                 {
                     continue;
                 }
@@ -989,13 +997,32 @@ public sealed class OperationGenerator : IIncrementalGenerator
                 {
                     return at;
                 }
-                if (SecretIn(memberType, seen, at) is { } nested)
+                if (SecretIn(memberType, seen, at, whole) is { } nested)
                 {
                     return nested;
                 }
             }
         }
         return null;
+    }
+
+    private static bool Bcl(INamedTypeSymbol type) =>
+        type.ContainingNamespace?.ToDisplayString() is { } ns && (ns == "System" || ns.StartsWith("System.", StringComparison.Ordinal));
+
+    /// <summary>The member's type if a value holds it where anything may read it, written on the wire or not: a public getter or field, or one [JsonInclude] adds.</summary>
+    private static ITypeSymbol? Held(ISymbol member)
+    {
+        if (member.IsStatic || member.IsImplicitlyDeclared)
+        {
+            return null;
+        }
+        var included = member.GetAttributes().Any(a => JsonAttribute(a, "JsonIncludeAttribute"));
+        return member switch
+        {
+            IPropertySymbol { IsIndexer: false } p when p.GetMethod is { DeclaredAccessibility: Accessibility.Public } || included => p.Type,
+            IFieldSymbol f when f.DeclaredAccessibility == Accessibility.Public || included => f.Type,
+            _ => null,
+        };
     }
 
     /// <summary>The ports <paramref name="type"/> adapts. With a context, reports a named adapter that adapts none.</summary>
@@ -1032,8 +1059,8 @@ public sealed class OperationGenerator : IIncrementalGenerator
 
     /// <summary>
     /// Application's own classes its handlers and processes take, at any depth: the internal services they share (a store
-    /// holding several repositories, a calculation over ports), registered as they are, scoped. A class that takes a value
-    /// (a string, a number, a settings record's fields) isn't one: that's configuration, which Composition binds.
+    /// holding several repositories, a calculation over ports), registered as they are, scoped. A record, a public class, or a
+    /// class that takes a value (a string, a number) isn't one: that's settings, which Composition binds and registers.
     /// </summary>
     private static List<INamedTypeSymbol> Helpers(IEnumerable<INamedTypeSymbol> roots, IAssemblySymbol assembly)
     {
@@ -1048,7 +1075,8 @@ public sealed class OperationGenerator : IIncrementalGenerator
                 .FirstOrDefault();
             foreach (var parameter in constructor?.Parameters ?? [])
             {
-                if (parameter.Type is INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false, IsStatic: false } helper && Closed(helper)
+                if (parameter.Type is INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false, IsStatic: false, IsRecord: false } helper && Closed(helper)
+                    && !Public(helper)
                     && SymbolEqualityComparer.Default.Equals(helper.ContainingAssembly, assembly)
                     && Injectable(helper) && seen.Add(helper))
                 {
@@ -1059,6 +1087,9 @@ public sealed class OperationGenerator : IIncrementalGenerator
         }
         return [.. found.OrderBy(t => t.ToDisplayString(), StringComparer.Ordinal)];
     }
+
+    private static bool Public(INamedTypeSymbol type) =>
+        type.DeclaredAccessibility == Accessibility.Public && (type.ContainingType is not { } outer || Public(outer));
 
     /// <summary>A type the container can construct as named: no type parameter left open in it or in a type it's nested in.</summary>
     private static bool Closed(ITypeSymbol type) => type switch

@@ -9,6 +9,16 @@ Fixes to alpha.3, from the repair shop trial (docs/trials/repair-shop.alpha3.md)
 ### Levee.EntityFrameworkCore
 
 ### Generator and analyzers
+- LEVEE116: a read's result, or a subscription's item, holds no `[Secret]` at any depth or in any subtype its contract
+  declares: a secret is shown once, by the write that makes it, and a keyed write answering a view that declares one is
+  never replayed. Its fix tells it from `[Personal]`. The catalog refuses the same where it's made, for an assembly the
+  build didn't judge.
+- LEVEE105's fix names the conventional answer for each write: a versioned edit is `Idempotent` (a repeat is stale), a
+  create whose caller picks the id is `Conflicts`, any other harmless repeat is `Idempotent`, and `None` is only for a
+  write that must never run twice and is never a job.
+- The generated registration claims only Application's own internal classes: a record or a public class a handler or
+  process takes is settings, which Composition binds, so registering it after `AddLeveeOperations` is no longer shadowed
+  by a scoped construction of it.
 
 ### Levee.Cli
 

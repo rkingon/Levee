@@ -217,4 +217,30 @@ public sealed class TrialTests
         Assert.Contains("TryAddScoped<global::App.Pricing>(services);", registration, StringComparison.Ordinal);
         Assert.DoesNotContain("global::App.Limits>", registration, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("public sealed record PublicSite(System.Uri BaseUrl);")]
+    [InlineData("internal sealed record PublicSite(Pricing Pricing);")]
+    [InlineData("public sealed class PublicSite { public System.Uri? BaseUrl { get; init; } }")]
+    public async Task Application_leaves_a_settings_record_or_public_class_to_composition(string settings)
+    {
+        var output = await Probe.CompileAsync(new Probe.Settings("Application"), $$"""
+            using Levee;
+            namespace App;
+            [Port] public interface IPrices;
+            {{settings}}
+            internal sealed class Pricing(IPrices prices);
+            [Operation("quotes.make", "member", Internal = true, Platform = true)] public sealed record MakeQuote : IOperation<int>;
+            internal sealed class MakeQuoteHandler(Pricing pricing, PublicSite site) : IOperationHandler<MakeQuote, int>
+            {
+                public System.Threading.Tasks.Task<Result<int>> HandleAsync(MakeQuote operation, OperationContext context, System.Threading.CancellationToken ct) =>
+                    System.Threading.Tasks.Task.FromResult<Result<int>>(1);
+            }
+            """, "App.Application", GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration);
+        var registration = output.Generated("Levee.Assembly.g.cs");
+
+        Assert.Empty(output.Errors);
+        Assert.Contains("TryAddScoped<global::App.Pricing>(services);", registration, StringComparison.Ordinal);
+        Assert.DoesNotContain("global::App.PublicSite>", registration, StringComparison.Ordinal);
+    }
 }

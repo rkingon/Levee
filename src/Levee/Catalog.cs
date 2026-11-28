@@ -155,6 +155,7 @@ public sealed class OperationCatalog
         // when a caller first meets it: one the wire refuses would otherwise fail its calls, and every listing of the catalog.
         Prove(list.Select(o => (o.Name, o.InputType, true, o.InputType.Assembly))
             .Concat(list.Select(o => (o.Name, o.ResultType, false, o.InputType.Assembly))));
+        RefuseReadSecrets(list);
         _byName = list.ToFrozenDictionary(o => o.Name, StringComparer.Ordinal);
         _byType = list.ToFrozenDictionary(o => o.InputType);
         All = list;
@@ -173,6 +174,20 @@ public sealed class OperationCatalog
         {
             throw new InvalidOperationException(string.Join(Environment.NewLine,
                 refused.Select(c => $"{c.Operation}'s {c.Contract.Name} isn't one the contract wire carries: {c.Problem}")));
+        }
+    }
+
+    /// <summary>LEVEE116 again, for an assembly the build didn't judge.</summary>
+    private static void RefuseReadSecrets(IEnumerable<OperationDescriptor> operations)
+    {
+        var refused = operations.Where(o => o.ReadOnly).Select(o => (o.Name, o.Streams, Secret: LeveeJson.FindSecret(o.ResultType, LeveeJson.Options)))
+            .Where(o => o.Secret is not null).ToList();
+        if (refused.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, refused.Select(o =>
+                $"{o.Name} only reads, but its {(o.Streams ? "item" : "result")}'s {o.Secret} is a [Secret], which is shown once: a read answers it every time. "
+                + "Fix: personal data is [property: Personal], kept out of the audit and outcomes but answered; a secret is answered only by the write "
+                + "that makes it, in a result no read answers (LEVEE116).")));
         }
     }
 
