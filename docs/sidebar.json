@@ -29,8 +29,8 @@
     {
       "label": "Reference",
       "pages": [
-        "rules",
         "reference/needs",
+        "rules",
         "reference/cli",
         "reference/roles",
         "reference/errors",

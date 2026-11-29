@@ -5,14 +5,15 @@ import { base } from '../lib/source.mjs';
 import { tagged, tool } from '../lib/llms.mjs';
 
 const title = 'Levee: the .NET framework that keeps your AI in check.';
-const description = "Wrong code fails the build with the fix in the error, and what the build can't see, Postgres refuses. Every agent, every repo, the same shape.";
+const description = "Levee makes the architecture decisions and holds them: wrong code fails the build with the fix in the error, and what the build can't see, Postgres refuses. What's the app's to decide is one hook each. Every agent, every repo, the same shape.";
+const tagline = `Levee makes the architecture decisions (one pipeline, project roles, aggregates, jobs in the unit of work) and holds them: wrong code fails the build with the fix in the error, and what the build can't see, Postgres refuses. What's yours to decide is one hook each: who may do what (<code>IAccessPolicy</code>, <code>IAdmission</code>), who the caller is, which adapter serves a port, your public API.`;
 const install = `dnx levee.cli --prerelease new Acme.Billing
 cd Acme.Billing`;
 // The newest leads; a release's own docs also give the line pinned to it.
 const pinned = tagged ? `dotnet tool exec ${tool()} new Acme.Billing` : null;
 ---
 
-<StarlightPage frontmatter={{ title, description, template: 'splash', hero: {}, editUrl: false }}>
+<StarlightPage frontmatter={{ title, description, template: 'splash', hero: { tagline, actions: [{ text: 'Where you decide', link: base + 'why/#where-you-decide', variant: 'minimal', icon: 'right-arrow' }] }, editUrl: false }}>
 	<div class="home-content not-content">
 		<section aria-labelledby="guarantees">
 			<h2 id="guarantees">One operation, from build to commit.</h2>
