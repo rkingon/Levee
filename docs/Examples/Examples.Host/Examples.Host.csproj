@@ -7,4 +7,9 @@
     <ProjectReference Include="../../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
     <ProjectReference Include="../../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
+  </ItemGroup>
 </Project>
