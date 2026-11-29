@@ -11,8 +11,8 @@ commits, after its last save. `IAggregateHistory` reads them in the operation's 
 scopes it, and answers who (the subject), when and through which operation, not the input. It's Application's to take,
 as every port of Levee's is (LEVEE012).
 
-**Why:** Every app's spec has "every change records who made it and when", and `levee_audit` recorded it, but nothing
-read it per aggregate: both of a trial's agents built it themselves, twice (a table of their own, a `LIKE` over the
+**Why:** Who changed a record, and when, is something every app is asked for, and `levee_audit` recorded it, but
+nothing read it per aggregate: both of a trial's agents built it themselves, twice (a table of their own, a `LIKE` over the
 audit's input behind a port). What a save wrote is fixed as EF begins writing it: the roots then added, changed or
 deleted, each held by EF's row count since a root's version is a concurrency token; a versioned operation is held at the
 same point. A change EF sends nothing for (a property it doesn't write after an insert) comes back at the version it

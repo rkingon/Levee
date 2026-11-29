@@ -19,18 +19,36 @@ public sealed partial class SnippetTests
     public async Task A_wrong_shape_fails_the_build_with_its_rule_where_the_page_shows_it(string file)
     {
         var source = await File.ReadAllTextAsync(Path.Combine(Wrong, file), TestContext.Current.CancellationToken);
-        var fires = Header().Match(source) is { Success: true } header ? (Rule: header.Groups["rule"].Value, Role: header.Groups["role"].Value)
+        var (rule, role) = Header().Match(source) is { Success: true } header ? (header.Groups["rule"].Value, header.Groups["role"].Value)
             : throw new InvalidOperationException($"{file} opens with neither // fires: LEVEEnnn nor // role: Role.");
-        var lines = source.Split('\n');
-        var start = Array.FindIndex(lines, l => l.TrimStart().StartsWith("// begin-snippet: ", StringComparison.Ordinal));
-        var end = Array.FindIndex(lines, l => l.Trim() == "// end-snippet");
-        Assert.True(start >= 0 && end > start, $"{file} has no snippet for a page to show.");
+        var (start, end) = Region(file, source);
 
         // As the project's ImplicitUsings has them, on a line of their own before the file's.
-        var output = await Probe.CompileAsync(new Probe.Settings(fires.Role, Path: file), ImplicitUsings + "\n" + source, "Wrong", References);
+        var output = await Probe.CompileAsync(new Probe.Settings(role, Path: file), ImplicitUsings + "\n" + source, "Wrong", ReferencesOf(role));
 
-        Assert.All(output.Errors, e => Assert.Equal(fires.Rule, e.Id));
+        Assert.All(output.Errors, e => Assert.Equal(rule, e.Id));
         Assert.Contains(output.Errors, e => e.Location.GetLineSpan().StartLinePosition.Line - 1 is var line && line > start && line < end);
+    }
+
+    [Fact]
+    public void A_wrong_shape_shows_exactly_one_region()
+    {
+        const string Two = "// begin-snippet: a\nx\n// end-snippet\n// begin-snippet: b\ny\n// end-snippet\n";
+
+        Assert.Equal((0, 2), Region("One.cs", "// begin-snippet: a\nx\n// end-snippet\n"));
+        Assert.Contains("exactly one", Assert.Throws<InvalidOperationException>(() => Region("Two.cs", Two)).Message, StringComparison.Ordinal);
+        Assert.Contains("exactly one", Assert.Throws<InvalidOperationException>(() => Region("None.cs", "x")).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The lines of a wrong shape's one region: a second would be shown without being held to the rule.</summary>
+    private static (int Start, int End) Region(string file, string source)
+    {
+        var lines = source.Split('\n').Select(l => l.Trim()).ToArray();
+        var starts = lines.Select((l, i) => (l, i)).Where(x => x.l.StartsWith("// begin-snippet: ", StringComparison.Ordinal)).Select(x => x.i).ToList();
+        var ends = lines.Select((l, i) => (l, i)).Where(x => x.l == "// end-snippet").Select(x => x.i).ToList();
+        return starts.Count == 1 && ends.Count == 1 && ends[0] > starts[0]
+            ? (starts[0], ends[0])
+            : throw new InvalidOperationException($"{file} shows {starts.Count} regions: a wrong shape shows exactly one, the lines its rule is raised in.");
     }
 
     private const string ImplicitUsings =
@@ -39,11 +57,20 @@ public sealed partial class SnippetTests
     [GeneratedRegex(@"\A// fires: (?<rule>LEVEE\d{3})\r?\n// role: (?<role>\w+)\r?\n")]
     private static partial Regex Header();
 
-    /// <summary>Levee and what an adapter compiles against: EF Core and the abstractions it brings.</summary>
-    private static readonly MetadataReference[] References = [.. new[] { typeof(IOperation).Assembly.Location }
-        .Concat(Directory.GetFiles(AppContext.BaseDirectory, "Microsoft.EntityFrameworkCore*.dll"))
-        .Concat(Directory.GetFiles(AppContext.BaseDirectory, "Microsoft.Extensions.*.dll"))
-        .Select(p => MetadataReference.CreateFromFile(p))];
+    /// <summary>
+    /// What the example project of <paramref name="role"/> compiles against, as its build wrote it: a wrong shape sees what a
+    /// right one in that role does, and nothing that would raise another rule.
+    /// </summary>
+    private static MetadataReference[] ReferencesOf(string role)
+    {
+        var examples = Path.Combine(Repo(), "docs", "Examples");
+        var project = Directory.GetFiles(examples, "*.csproj", SearchOption.AllDirectories)
+            .SingleOrDefault(p => File.ReadAllText(p).Contains($"<LeveeRole>{role}</LeveeRole>", StringComparison.Ordinal))
+            ?? throw new InvalidOperationException($"No project in docs/Examples is a {role}: a wrong shape's role is one an example has.");
+        var written = Directory.GetFiles(Path.Combine(Path.GetDirectoryName(project)!, "obj"), "references.*.txt").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
+            ?? throw new InvalidOperationException($"{Path.GetFileName(project)} hasn't been built: build the solution first.");
+        return [.. File.ReadAllLines(written).Where(l => l.Length > 0).Select(p => MetadataReference.CreateFromFile(p))];
+    }
 
     private static string Repo()
     {

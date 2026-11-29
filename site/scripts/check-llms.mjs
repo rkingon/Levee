@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { manifest, origin, pages as publishedPages, rules } from '../src/lib/source.mjs';
 import { smallWithout } from '../src/lib/llms.mjs';
+import { leaks, quoted } from './leaks.mjs';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const failures = [];
@@ -66,6 +67,9 @@ for (const [name, text] of [['llms.txt', index], ['llms-full.txt', full], ['llms
 	}
 }
 
+for (const [name, text] of [['llms-full.txt', full], ['llms-small.txt', small]]) {
+	if (text.includes('@<version>')) fail(`${name} shows the tool's version as <version>, not the one these docs are.`);
+}
 for (const url of urls) {
 	if (!index.includes(`](${url})`)) fail(`llms.txt doesn't link ${url}`);
 	if (!full.includes(`\nURL: ${url}\n`)) fail(`llms-full.txt doesn't have the page ${url}`);
@@ -87,14 +91,14 @@ for (const { id, title } of ruleList) {
 	if (!full.includes(`\n# ${id}: ${title}\n`)) fail(`llms-full.txt doesn't have ${id} under its title.`);
 }
 
-// The trials are an answer key, kept in a private repository: none of their text is docs. CI has no checkout of it.
+// The trials are an answer key, kept in a private repository: no run of their words is docs. CI has no checkout of it.
 const trials = process.env.LEVEE_TRIALS ?? path.join(os.homedir(), 'levee-trials/repo/trials');
 if (fs.existsSync(trials)) {
 	for (const file of fs.readdirSync(trials).filter((f) => f.endsWith('.md'))) {
-		const lines = fs.readFileSync(path.join(trials, file), 'utf8').split('\n').map((l) => l.trim()).filter((l) => l.length >= 40);
+		const trial = fs.readFileSync(path.join(trials, file), 'utf8');
 		for (const [name, text] of [['llms-full.txt', full], ['llms-small.txt', small]]) {
-			const leaked = lines.find((line) => text.includes(line));
-			if (leaked) fail(`${name} has the trial ${file}: ${leaked}`);
+			const leaked = leaks(trial, text).filter((run) => !quoted.some((ours) => ours.includes(run)));
+			if (leaked.length) fail(`${name} has words of the trial ${file}: "${leaked.slice(0, 3).join('", "')}"`);
 		}
 	}
 } else {

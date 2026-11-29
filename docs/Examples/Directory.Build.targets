@@ -1,3 +1,10 @@
 <Project>
   <Import Project="../../src/Levee/build/Levee.targets" />
+  <!--
+    What this role's project compiles against, for SnippetTests to compile a wrong shape of the same role against the same:
+    a wrong shape sees exactly what the right one does, and nothing that would raise another rule.
+  -->
+  <Target Name="_LeveeExampleReferences" AfterTargets="ResolveAssemblyReferences" Condition="'$(DesignTimeBuild)' != 'true'">
+    <WriteLinesToFile File="$(MSBuildProjectDirectory)/obj/references.$(Configuration).txt" Lines="@(ReferencePath)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
 </Project>

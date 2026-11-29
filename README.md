@@ -22,10 +22,9 @@ which adapter serves a port, your public API, and your domain. [Why Levee](docs/
 ## Install
 
 ```sh
-dotnet new tool-manifest
-dotnet tool install Levee.Cli --version <version>
-dotnet levee new Acme.Billing          # a project per role, one operation end to end, building clean
-dotnet levee brief                     # what an agent reads before designing anything
+dotnet tool exec levee.cli@<version> new Acme.Billing   # a project per role, one operation end to end, building clean
+cd Acme.Billing
+dotnet levee brief                                     # what an agent reads before designing anything
 ```
 
 ## An operation

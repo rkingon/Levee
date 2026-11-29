@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <LeveeRole>Host</LeveeRole>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Examples.Adapters/Examples.Adapters.csproj" />
+    <ProjectReference Include="../../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
+    <ProjectReference Include="../../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
+  </ItemGroup>
+</Project>

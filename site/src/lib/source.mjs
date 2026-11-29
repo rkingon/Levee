@@ -14,7 +14,9 @@ export const versions = `${site}/Levee/v/`;
 export const ownTree = (line, to) => line.replace(/https:\/\/rkingon\.github\.io\/Levee\/(?!v\/)/g, to);
 export const description = 'The .NET framework that keeps your AI in check.';
 export const root = fileURLToPath(new URL('../../../', import.meta.url));
-export const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
+// A checkout may have CRLF line ends (core.autocrlf); every parser here reads LF.
+export const lf = (text) => text.replace(/\r\n/g, '\n');
+export const read = (relative) => lf(fs.readFileSync(path.join(root, relative), 'utf8'));
 
 // The site's pages, sections and old URLs, in the order the sidebar and the llms files list them: docs/sidebar.json, which
 // the C# tests read too, so a page a brief or a link names is one the site serves.
@@ -80,20 +82,21 @@ export function rules() {
 	};
 }
 
+/** A decision file's front matter, title and body. */
+export function parseDecision(file, text) {
+	const match = /^---\n([\s\S]*?)\n---\n\n# (.+)\n\n([\s\S]+)$/.exec(lf(text));
+	if (!match) throw new Error(`docs/decisions/${file} isn't front matter, a "# " title, then its answer and why.`);
+	const fields = Object.fromEntries(match[1].split('\n').map((l) => /^(\w+): (.*)$/.exec(l)?.slice(1) ?? [l, undefined]));
+	return { file, slug: file.replace(/\.md$/, ''), ...fields, title: match[2], body: match[3].trim() };
+}
+
 /** docs/decisions/*.md: each file's front matter, title and body. */
 export function decisions() {
-	const dir = path.join(root, 'docs/decisions');
 	return fs
-		.readdirSync(dir)
+		.readdirSync(path.join(root, 'docs/decisions'))
 		.filter((f) => f.endsWith('.md'))
 		.sort()
-		.map((file) => {
-			const text = read(`docs/decisions/${file}`);
-			const match = /^---\n([\s\S]*?)\n---\n\n# (.+)\n\n([\s\S]+)$/.exec(text);
-			if (!match) throw new Error(`docs/decisions/${file} isn't front matter, a "# " title, then its answer and why.`);
-			const fields = Object.fromEntries(match[1].split('\n').map((l) => /^(\w+): (.*)$/.exec(l)?.slice(1) ?? [l, undefined]));
-			return { file, slug: file.replace(/\.md$/, ''), ...fields, title: match[2], body: match[3].trim() };
-		});
+		.map((file) => parseDecision(file, read(`docs/decisions/${file}`)));
 }
 
 export const statuses = ['open', 'built', 'held', 'declined'];

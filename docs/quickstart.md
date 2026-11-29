@@ -1,18 +1,14 @@
 # Quickstart
 
-Start with the .NET 10 SDK. Install the CLI into a tool manifest, pinned to the version these docs are, and scaffold an
-app: a project per role, one operation end to end, building clean.
+Start with the .NET 10 SDK. One line scaffolds an app: a project per role, one operation end to end, building clean.
 
 ```sh
-dotnet new tool-manifest
-dotnet tool install Levee.Cli --version <version>
-dotnet levee new Acme.Billing
+dotnet tool exec levee.cli@<version> new Acme.Billing
 cd Acme.Billing
-dotnet tool restore && dotnet build
 ```
 
-Just after a release, `--prerelease` can still resolve the version before it, from NuGet's local cache of the package's
-versions; `dotnet nuget locals http-cache --clear` clears it.
+`dotnet tool exec` (`dnx` for short) runs the CLI without installing it. `new` writes the app's tool manifest pinned to
+the same version, restores and builds, so from then on `dotnet levee` inside the app is the version it was made with.
 
 ## The CLI
 

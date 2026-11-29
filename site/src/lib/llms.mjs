@@ -23,6 +23,12 @@ export const tagged = given !== undefined || describe('--exact-match') !== undef
 export const version = given?.slice(1).split('+')[0] ?? describe('--abbrev=0') ?? 'unreleased';
 export const tag = given ?? (tagged ? `v${version}` : undefined);
 
+/** The tool as `dotnet tool exec` runs it: this release's, pinned; a build no release is at, the newest prerelease. */
+export const tool = (pinned = tagged, at = version) => (pinned ? `levee.cli@${at}` : '--prerelease levee.cli');
+
+/** A page's `levee.cli@<version>` as the version these docs are. */
+export const versioned = (markdown, as = tool()) => markdown.replaceAll('levee.cli@<version>', as);
+
 const byOrder = (a, b) =>
 	(a.data.sidebar?.order ?? Infinity) - (b.data.sidebar?.order ?? Infinity) || a.id.localeCompare(b.id);
 

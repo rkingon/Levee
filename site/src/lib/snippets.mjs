@@ -4,7 +4,7 @@
 // always reads the source.
 import fs from 'node:fs';
 import path from 'node:path';
-import { root } from './source.mjs';
+import { read, root } from './source.mjs';
 
 export const examples = 'docs/Examples';
 
@@ -22,11 +22,28 @@ function dedent(lines) {
 	return lines.map((l) => l.slice(indent)).join('\n');
 }
 
+/** The projects the solution builds, by path: an example outside them is compiled by nothing. */
+export const built = (slnx = fs.readFileSync(path.join(root, 'Levee.slnx'), 'utf8')) => new Set([...slnx.matchAll(/Path="([^"]+\.csproj)"/g)].map((m) => m[1]));
+
+/**
+ * Why a snippet's file can't be shown as right: it's in no project the solution builds. A wrong shape is a file of
+ * docs/Examples/Wrong, compiled by its own test instead.
+ */
+export function unbuilt(file, projects = built(), exists = (p) => fs.existsSync(path.join(root, p))) {
+	if (path.posix.dirname(file) === `${examples}/Wrong`) return undefined;
+	for (let dir = path.posix.dirname(file); dir.startsWith(examples); dir = path.posix.dirname(dir)) {
+		const project = `${dir}/${path.posix.basename(dir)}.csproj`;
+		if (exists(project)) return projects.has(project) ? undefined : `${file} is in ${project}, which Levee.slnx doesn't build.`;
+	}
+	return `${file} is in no project, so nothing compiles it: put it in an example project of its role, or a wrong shape in ${examples}/Wrong.`;
+}
+
 /** Every snippet in docs/Examples, by name: its code and the file it's in. */
 export function snippets() {
 	const found = new Map();
+	const projects = built();
 	for (const file of files(examples)) {
-		const lines = fs.readFileSync(path.join(root, file), 'utf8').split(/\r?\n/);
+		const lines = read(file).split('\n');
 		let open;
 		lines.forEach((line, i) => {
 			const named = begin.exec(line);
@@ -36,6 +53,8 @@ export function snippets() {
 				open = { name: named[1], from: i + 1 };
 			} else if (end.test(line)) {
 				if (!open) throw new Error(`${file}:${i + 1}: end-snippet with no snippet open.`);
+				const outside = unbuilt(file, projects);
+				if (outside) throw new Error(`Snippet ${open.name}: ${outside}`);
 				found.set(open.name, { file, code: dedent(lines.slice(open.from, i)) });
 				open = undefined;
 			}
@@ -75,3 +94,16 @@ export function expand(markdown, source, all = snippets(), { strip = false } = {
 
 /** Each snippet a markdown file names. */
 export const named = (markdown) => [...markdown.matchAll(/^<!-- snippet: ([a-z0-9-]+) -->$/gm)].map((m) => m[1]);
+
+/** C# fenced on a page but not pulled from a snippet: code no build has compiled. */
+export function uncompiled(markdown) {
+	const lines = markdown.split('\n');
+	const found = [];
+	let fenced = false;
+	lines.forEach((line, i) => {
+		if (!/^\s*```/.test(line)) return;
+		if (!fenced && /^\s*```(csharp|cs|c#)\b/i.test(line) && !/^<!-- snippet: [a-z0-9-]+ -->$/.test(lines[i - 1] ?? '')) found.push(i + 1);
+		fenced = !fenced;
+	});
+	return found;
+}

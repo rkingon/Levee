@@ -119,12 +119,15 @@ internal sealed class CreateNoteHandler(INotes notes) : IOperationHandler<Create
 ```
 <!-- end-snippet -->
 
+<!-- snippet: host -->
 ```csharp
-// Host
-services.AddLeveeOperations(configuration);     // generated: the catalog, the dispatcher, every handler and adapter, ports bound
-services.AddLeveePostgres<AppDbContext>();      // the unit of work
-services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 }) // Oxbow in the operation's transaction;
-    .AddLeveeJobs();                                // IJobs on top. A process that works no queue runs none of its jobs
-services.AddSingleton<IAccessPolicy, MyAccess>(); // required: the app's authorization
-app.MapLeveeOperations(http => MyAuth.PrincipalAsync(http)); // a lookup if need be; both endpoints need a caller
+builder.Services.AddLeveeOperations(builder.Configuration); // generated: the catalog, the dispatcher, every handler and adapter, ports bound
+builder.Services.AddLeveePostgres<AppDbContext>();          // the unit of work
+builder.Services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 }) // Oxbow in the operation's transaction;
+    .AddLeveeJobs();                                        // IJobs on top. A process that works no queue runs none of its jobs
+builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the app's authorization
+
+var app = builder.Build();
+app.MapLeveeOperations(Authentication.Principal);           // the caller, from the request: the app's authentication
 ```
+<!-- end-snippet -->

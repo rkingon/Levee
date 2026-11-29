@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decisions, pages, read } from '../src/lib/source.mjs';
-import { expand, snippets } from '../src/lib/snippets.mjs';
-import { brokenLinks, decisionProblems, guideProblems, linkedFiles, siteAnchors, staleSnippets } from './docs.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { decisions, manifest, pages, parseDecision, read, root } from '../src/lib/source.mjs';
+import { leaks, quoted } from './leaks.mjs';
+import { expand, snippets, uncompiled, unbuilt } from '../src/lib/snippets.mjs';
+import { tool, versioned } from '../src/lib/llms.mjs';
+import { lands, published, reaches, releasedTags } from './moved.mjs';
+import { brokenLinks, decisionProblems, guideProblems, linkedFiles, siteAnchors, staleSnippets, startPages } from './docs.mjs';
 
 test("every page's copy of a snippet is the source's (npm run snippets)", () => {
 	assert.deepEqual(staleSnippets(), []);
@@ -32,7 +38,7 @@ test("the template refuses a guide out of order, a long opinion, no snippet, and
 	assert.deepEqual(guideProblems('g.md', page('One. Two.', '<!-- snippet: s -->', '- [x](decisions/x.md)'), list), []);
 	assert.deepEqual(guideProblems('g.md', page('One. Two.', '<!-- snippet: s -->', 'None yet.'), list), []);
 	assert.equal(guideProblems('g.md', page('One. Two. Three. Four.', '<!-- snippet: s -->', 'None yet.'), list).length, 1);
-	assert.equal(guideProblems('g.md', page('One. Two.', '```csharp\nx\n```', 'None yet.'), list).length, 1);
+	assert.equal(guideProblems('g.md', page('One. Two.', '```sh\nx\n```', 'None yet.'), list).length, 1);
 	assert.equal(guideProblems('g.md', page('One. Two.', '<!-- snippet: s -->', '- [x](decisions/y.md)'), list).length, 1);
 	assert.equal(guideProblems('g.md', '# G\n\n## You write\n\n## Levee decides\n\n## What holds it\n\n## Your choice\n\n## Not here\n', list).length, 1);
 	// A stub has the template's sections, written or not; a pending page that has them should say so.
@@ -57,4 +63,77 @@ test('a link to no file, no heading or no page fails', () => {
 
 test('every decision says its status, release, where it came from and why', () => {
 	assert.deepEqual(decisionProblems(), []);
+});
+
+test("the start pages and the README show only compiled C#", () => {
+	assert.deepEqual(startPages().flatMap((file) => uncompiled(read(file)).map((line) => `${file}:${line}`)), []);
+});
+
+test('C# not pulled from a snippet is found, and a written guide with it fails', () => {
+	assert.deepEqual(uncompiled('<!-- snippet: a -->\n```csharp\nx\n```\n\n```csharp\ny\n```\n```sh\nz\n```'), [6]);
+	const page = '# G\n\n## Levee decides\n\nOne. Two.\n\n## You write\n\n<!-- snippet: s -->\n```csharp\nx\n```\n\n```csharp\nnot compiled\n```\n\n## What holds it\n\nx\n\n## Your choice\n\nx\n\n## Not here\n\nNone yet.\n';
+	assert.equal(guideProblems('g.md', page, []).length, 1);
+});
+
+test('a snippet outside every project the solution builds is refused', () => {
+	const projects = new Set(['docs/Examples/Examples.Domain/Examples.Domain.csproj']);
+	const exists = (p) => ['docs/Examples/Examples.Domain/Examples.Domain.csproj', 'docs/Examples/Examples.Stray/Examples.Stray.csproj'].includes(p);
+	assert.equal(unbuilt('docs/Examples/Examples.Domain/Note.cs', projects, exists), undefined);
+	assert.equal(unbuilt('docs/Examples/Wrong/Levee004.cs', projects, exists), undefined);
+	assert.match(unbuilt('docs/Examples/Loose.cs', projects, exists), /in no project/);
+	assert.match(unbuilt('docs/Examples/Examples.Stray/X.cs', projects, exists), /doesn't build/);
+});
+
+test("a page's tool is the version the docs are: pinned at a release, the newest prerelease otherwise", () => {
+	const page = read('docs/quickstart.md');
+	assert.match(page, /dotnet tool exec levee\.cli@<version> new Acme\.Billing/);
+	assert.match(versioned(page, tool(true, '0.0.1-alpha.5')), /dotnet tool exec levee\.cli@0\.0\.1-alpha\.5 new Acme\.Billing/);
+	assert.match(versioned(page, tool(false)), /dotnet tool exec --prerelease levee\.cli new Acme\.Billing/);
+	assert.doesNotMatch(versioned(page), /@<version>/);
+});
+
+test('every fragment a release published lands on a page and heading, or where it moved', () => {
+	const tags = releasedTags();
+	assert.ok(tags.length > 0, 'No release tag has a site: fetch the tags (git fetch --tags).');
+	const site = siteAnchors();
+	assert.deepEqual([...published(tags).keys()].filter((key) => !lands(key, site)), []);
+});
+
+test("a moved page isn't published, a page that stayed is, and every moved fragment's target is somewhere", () => {
+	const site = siteAnchors();
+	for (const [slug, m] of Object.entries(manifest().moved)) {
+		assert.equal(site.has(slug), m.to === undefined, `${slug} is ${site.has(slug) ? '' : 'not '}a page, but ${m.to === undefined ? 'stayed' : 'moved'}.`);
+		if (m.to) assert.ok(site.has(m.to), `${slug} moved to ${m.to}, which isn't a page.`);
+		for (const [id, target] of Object.entries(m.fragments ?? {})) assert.ok(reaches(target, site), `${slug}#${id} moved to ${target}, which isn't there.`);
+	}
+});
+
+test("a fragment the page that took it doesn't have, and nothing maps, doesn't land", () => {
+	const site = siteAnchors();
+	const moved = { overview: { to: 'why' }, decisions: { fragments: {} } };
+	assert.equal(lands('overview#an-operation', site, moved), false);
+	assert.equal(lands('decisions#trust-model', site, moved), false);
+	assert.equal(lands('overview#', site, moved), true);
+	assert.equal(lands('catalog#whats-in-it', site, { catalog: { to: 'clients' } }), true);
+	assert.equal(lands('nowhere#', site, moved), false);
+});
+
+test("a trial's words are found quoted inside a line or wrapped across two, and Levee's own quoted back aren't", () => {
+	const trial = 'The spec says "every change records who made it and when, for the audit" and moves on.';
+	assert.equal(leaks(trial, 'Every app has\n"every change records who made it and when, for the audit", and Levee recorded it.').length > 0, true);
+	assert.deepEqual(leaks(trial, 'Who changed a record, and when, is something every app is asked for.'), []);
+	assert.ok(quoted.every((run) => run.split(' ').length >= 8));
+});
+
+test('a checkout with CRLF line ends reads as LF', () => {
+	const file = path.join(os.tmpdir(), `levee-crlf-${process.pid}.md`);
+	fs.writeFileSync(file, '---\r\nstatus: built\r\nrelease: 0.0.1-alpha.5\r\nfrom: a trial\r\n---\r\n\r\n# A question\r\n\r\nAn answer.\r\n\r\n**Why:** A reason.\r\n');
+	try {
+		const text = read(path.relative(root, file));
+		assert.doesNotMatch(text, /\r/);
+		assert.equal(parseDecision('x.md', text).status, 'built');
+		assert.equal(parseDecision('x.md', fs.readFileSync(file, 'utf8')).title, 'A question');
+	} finally {
+		fs.rmSync(file);
+	}
 });

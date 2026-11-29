@@ -8,14 +8,14 @@ from: a trial
 
 Levee holds every server span of ASP.NET Core's source: `url.path` becomes its `http.route`, goes when no route was
 named, and `url.query` and `url.full` go (a query holds a subscription's input). It's an `ActivityListener` of the
-process, made as `AddLeveeOperations` registers Levee, told as each span stops. `dotnet levee new`'s Host subscribes to
-Levee, Oxbow and ASP.NET Core and exports over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (Aspire's service
+process, made as `AddLeveeOperations` registers Levee, told as each span stops. `dotnet levee new`'s Host listens to
+Levee's, Oxbow's and ASP.NET Core's sources, exporting over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (Aspire's service
 defaults' shape), so telemetry is on before anyone asks; OpenTelemetry is the app's Host's dependency, never Levee's.
 
-**Why:** `docs/telemetry.md` told apps to subscribe to ASP.NET Core's spans, and OpenTelemetry's instrumentation records
+**Why:** `docs/telemetry.md` had apps take ASP.NET Core's spans too, and OpenTelemetry's instrumentation records
 `url.path`: on a Projection's route with a token in its path (`GET /links/{token}`), that's the customer's bearer token.
-Both of a trial's agents found it and redacted it by hand, differently (one stripped every tag but Levee's in a
-processor, one rewrote the path in an enrichment callback); an agent that missed it would ship the token. Listeners are
+Both of a trial's agents found it and redacted it by hand, differently (one dropped tags in a processor, one
+rewrote the path in an enrichment callback); an agent that didn't would send the token to its trace backend. Listeners are
 told in the order they were made and an exporter reads a span as it's told, so the one place that holds for every
 exporter is a listener made before the container that builds it. It reads only the span (its source's name,
 OpenTelemetry's conventions), so it's Levee's core, with no ASP.NET Core type and no OpenTelemetry package, and holds a

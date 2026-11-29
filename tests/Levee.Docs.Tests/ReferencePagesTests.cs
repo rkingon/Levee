@@ -66,6 +66,56 @@ public sealed partial class ReferencePagesTests
         Assert.All(checks, c => Assert.True(source.Contains($"{c.Declared}.{c.Name}.Format(", StringComparison.Ordinal), $"{c.Declared}.{c.Name} is declared but never refuses."));
     }
 
+    [Fact]
+    public async Task Every_command_the_reference_lists_is_one_the_tool_runs_and_nothing_else_runs()
+    {
+        var dir = Directory.CreateTempSubdirectory("levee-docs-").FullName;
+        try
+        {
+            foreach (var command in Levee.Cli.Cli.Commands)
+            {
+                using var error = new StringWriter();
+                await Levee.Cli.Cli.RunAsync([.. command.Name], TextWriter.Null, error, dir);
+
+                Assert.DoesNotContain("There's no command", error.ToString(), StringComparison.Ordinal);
+                Assert.DoesNotContain(" is one of: ", error.ToString(), StringComparison.Ordinal);
+            }
+            using var unknown = new StringWriter();
+            Assert.Equal(1, await Levee.Cli.Cli.RunAsync(["publish"], TextWriter.Null, unknown, dir));
+            Assert.Contains("There's no command publish.", unknown.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task The_packed_README_names_the_release_it_is_and_the_tool_at_it()
+    {
+        // As Pack writes it into each package (nuget.org's page), for a release the build is given.
+        var dir = Directory.CreateTempSubdirectory("levee-readme-").FullName + Path.DirectorySeparatorChar;
+        try
+        {
+            using var build = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("dotnet",
+                ["msbuild", Repo.Path("src", "Levee", "Levee.csproj"), "-nologo", "-t:_LeveePackedReadme", "-p:Version=0.0.1-alpha.5", $"-p:IntermediateOutputPath={dir}"])
+            { RedirectStandardOutput = true, RedirectStandardError = true })!;
+            var log = await build.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            await build.WaitForExitAsync(TestContext.Current.CancellationToken);
+            Assert.True(build.ExitCode == 0, log);
+            var readme = await File.ReadAllTextAsync(Path.Combine(dir, "README.md"), TestContext.Current.CancellationToken);
+
+            Assert.Contains("> **0.0.1-alpha.5.**", readme, StringComparison.Ordinal);
+            Assert.Contains("dotnet tool exec levee.cli@0.0.1-alpha.5 new Acme.Billing", readme, StringComparison.Ordinal);
+            Assert.DoesNotContain("<version>", readme.Replace("Levee/v/<version>/", "", StringComparison.Ordinal), StringComparison.Ordinal);
+            Assert.Contains("](https://rkingon.github.io/Levee/v/0.0.1-alpha.5/quickstart/)", readme, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     [GeneratedRegex(@"^## (?<id>LEVEE\d{3}): (?<title>.+)$", RegexOptions.Multiline)]
     private static partial Regex RuleHeading();
 }

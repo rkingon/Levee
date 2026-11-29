@@ -127,7 +127,7 @@ internal static partial class ReferencePages
             """);
         foreach (var command in Levee.Cli.Cli.Commands)
         {
-            var name = string.Join(' ', command.Synopsis[0].Split(' ').Skip(2).TakeWhile(w => w.Length > 0 && char.IsLower(w[0])));
+            var name = string.Join(' ', command.Name);
             text.Append(CultureInfo.InvariantCulture, $"\n## {name}\n\n```sh\n{string.Join('\n', command.Synopsis)}\n```\n\n{Prose(command.Summary)}\n");
         }
         return text.ToString();
@@ -193,11 +193,21 @@ internal static partial class ReferencePages
         foreach (var code in Codes().OrderBy(c => c.Value, StringComparer.Ordinal))
         {
             var kind = code.Kind!.Value;
-            var transient = kind switch { ErrorKind.Unavailable => "yes", ErrorKind.Internal => "unless it repeats", _ => "no" };
+            var transient = Transient(kind, code.Value);
             text.Append(CultureInfo.InvariantCulture, $"| `{code.Value}` | {kind} | {ProblemView.StatusOf(kind)} | {transient} | {Cell(code.Means!)} |\n");
         }
         return text.ToString();
     }
+
+    /// <summary>What <see cref="Error.Transient"/> answers for a failure of the code's kind: what jobs and clients act on.</summary>
+    private static string Transient(ErrorKind kind, string code) => kind == ErrorKind.Internal
+        ? (Error.Internal("trace").Transient, Error.Internal("trace", repeats: true).Transient) switch
+        {
+            (true, false) => "unless it repeats",
+            (true, true) => "yes",
+            _ => "no",
+        }
+        : Error.Of(kind, code, "").Transient ? "yes" : "no";
 
     private static string Xml(XElement element) => Regex.Replace(string.Concat(element.Nodes().Select(n => n switch
     {

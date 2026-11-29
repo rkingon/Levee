@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { base, decisions, mapProse, origin, ownTree, pages as published, read, repo, root, rules, statuses } from './source.mjs';
 import { expand, snippets } from './snippets.mjs';
-import { tag } from './llms.mjs';
+import { tag, versioned } from './llms.mjs';
 
 const out = path.join(root, 'site/src/content/docs');
 
@@ -34,6 +34,7 @@ const ref = tag ?? 'main';
 function linkTargets(pages, list) {
 	const targets = new Map(pages.map((p) => [p.source, `${p.slug}/`]));
 	targets.set('docs/rules.md', 'rules/');
+	targets.set('docs/decisions', 'decisions/');
 	for (const d of list) targets.set(`docs/decisions/${d.file}`, `decisions/#${anchor(d.title)}`);
 	return targets;
 }
@@ -46,7 +47,7 @@ function relinker(targets) {
 			ownTree(line, origin).replace(/\]\(([^)\s]+)\)/g, (whole, target) => {
 				if (/^(https?:|mailto:|#)/.test(target)) return whole;
 				const [file, hash = ''] = target.split(/(?=#)/);
-				const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(source), file));
+				const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(source), file)).replace(/\/$/, '');
 				const rule = resolved === 'docs/rules.md' && /^#(levee\d{3})/.exec(hash);
 				if (rule) return `](${base}rules/${rule[1]}/)`;
 				const slug = targets.get(resolved);
@@ -119,7 +120,7 @@ function sync() {
 	const all = snippets();
 
 	for (const { source, slug } of pages) {
-		const markdown = expand(read(source), source, all, { strip: true });
+		const markdown = versioned(expand(read(source), source, all, { strip: true }));
 		const h1 = /^# (.+)$/m.exec(markdown);
 		if (!h1) throw new Error(`${source} has no "# Title".`);
 		const body = unmarked(markdown.replace(h1[0], ''));

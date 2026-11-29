@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { decisions, manifest, pages, read, root, rules, statuses } from '../src/lib/source.mjs';
-import { expand, snippets } from '../src/lib/snippets.mjs';
+import { expand, snippets, uncompiled } from '../src/lib/snippets.mjs';
 import { anchor } from '../src/lib/sync.mjs';
 
 /** Every markdown file a reader opens: the README and docs/, the examples' build output aside. */
@@ -39,10 +39,10 @@ export function prose(markdown) {
 }
 
 /** A page's heading ids, as the site makes them: a repeated heading's id gets -1, -2. */
-export function anchors(markdown) {
+export function anchors(markdown, { from = 1 } = {}) {
 	const seen = new Map();
 	return new Set(
-		[...prose(markdown).matchAll(/^#{1,6} (.+)$/gm)].map(([, text]) => {
+		[...prose(markdown).matchAll(/^(#{1,6}) (.+)$/gm)].filter(([, level]) => level.length >= from).map(([, , text]) => {
 			const plain = text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/`/g, '');
 			const id = anchor(plain);
 			const n = seen.get(id) ?? 0;
@@ -85,6 +85,7 @@ export function guideProblems(source, markdown, list = decisions()) {
 		problems.push(`${source}'s "Levee decides" is ${sentences} sentences${decides.includes('\n\n') ? ' over several paragraphs' : ''}: one paragraph of 2-3, the opinion and why.`);
 	}
 	if (!/^<!-- snippet: /m.test(body('You write'))) problems.push(`${source}'s "You write" shows no compiled snippet (<!-- snippet: name -->).`);
+	for (const line of uncompiled(markdown)) problems.push(`${source}:${line} shows C# no build compiled: pull it from a snippet of docs/Examples.`);
 	if (!body('Your choice')) problems.push(`${source}'s "Your choice" is empty: name the hook, or say there's none, on purpose.`);
 	const notHere = body('Not here');
 	const declined = new Set(list.filter((d) => d.status === 'held' || d.status === 'declined').map((d) => d.file));
@@ -165,4 +166,10 @@ export function decisionProblems(list = decisions()) {
 		for (const k of keys) if (!['status', 'release', 'from', 'supersedes'].includes(k)) problems.push(`${at}: front matter has ${k}, which no decision has.`);
 	}
 	return problems;
+}
+
+/** The pages written in full outside the guides: the start pages and the README, held as a written guide's code is. */
+export function startPages() {
+	const start = manifest().sections.find((s) => s.label === 'Start').pages.map((slug) => `docs/${slug}.md`);
+	return ['README.md', ...start];
 }

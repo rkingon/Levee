@@ -234,28 +234,33 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   files name its version and say they were built from its tag. Each package's README on nuget.org links its own
   version's pages.
 - The docs are rebuilt around Levee's stance, "opinionated on purpose": the README is the stance, an install, an
-  operation and the packages; [Why Levee](docs/why.md) has the decisions Levee makes and the hooks where the app does.
+  operation and the packages, and the quickstart is one line (`dotnet tool exec levee.cli@<version> new Acme.Billing`,
+  the version the docs or the package are); [Why Levee](docs/why.md) has the decisions Levee makes and the hooks where the app does.
   The site's sections are Start (why, a quickstart, the shape of an app), Guides (one per area: operations and the
   pipeline, aggregates, Postgres and RLS, jobs and processes, vendor calls, subscriptions, clients and the catalog and
   MCP, failures, security, telemetry, testing), Reference and Decisions, listed in `docs/sidebar.json`, which the site,
   its llms files and the brief's links all read. `catalog.md` and `mcp.md` are one guide (`clients.md`); the old URLs
-  (`/overview/`, `/docs/`, `/principles/`, `/catalog/`, `/mcp/`) redirect. A guide follows one template (Levee decides,
+  (`/overview/`, `/docs/`, `/catalog/`, `/mcp/`) redirect, and every heading a release published still lands, on its
+  page or where it moved (`/overview/#an-operation` on the operations guide, `/decisions/#trust-model` on security's). A guide follows one template (Levee decides,
   You write, What holds it, Your choice, Not here), held by a test; the guides not yet in it are marked a stub or
   pending their rewrite.
 - Code on a page is compiled: named regions of `docs/Examples`, a project per role built with Levee's analyzers, pulled
   into the page by the site's build and kept as a copy beneath the page's marker for GitHub and `explain`. A wrong
-  shape is a file that must raise its rule inside the lines the page shows (LEVEE004's is the first). A page naming a
-  snippet that doesn't exist fails the build.
+  shape is a file that must raise its rule, and only it, inside the lines the page shows, compiled against what its role's
+  example references (LEVEE003's and LEVEE004's are the first). A page naming a snippet that doesn't exist, C# on a
+  written page that isn't a snippet, and a snippet no project builds all fail.
 - The reference is generated from code, each page held to it by `tests/Levee.Docs.Tests`: what the build says for each
-  rule (from the descriptors), the needs (the brief), the CLI (its command table, which `help` prints), the roles (the
-  analyzer's role graph), the error codes (`LeveeErrors`, each now declaring its kind), the startup checks (each
+  rule (from the descriptors), the needs (the brief), the CLI (its command table, which `help` prints and the tool dispatches from), the roles (the
+  analyzer's role graph), the error codes (`LeveeErrors`, each now declaring its kind; whether it's transient is `Error.Transient`'s answer), the startup checks (each
   declared once and raised from where it's declared: the aggregate refusals first) and the options types. The README's
   package table is each package's description; its version is the package's, named as it's packed.
 - Every link, the brief's docs included, is checked against the pages and headings the site serves.
 - The decisions are a file each in `docs/decisions/` (status, release, where they came from, and why), from which the
   site generates their index and "Why doesn't Levee…?". The roadmap is `docs/roadmap.md`, how a release ships is
   `RELEASING.md`, and the trust model is the security guide's. The trials moved to a repository of their own; the llms
-  check reads them from `$LEVEE_TRIALS` when it's there.
+  check reads them from `$LEVEE_TRIALS` when it's there, and fails on any eight words of theirs in a row, a quotation
+  inside a line or across one included. Line ends are LF in the repository (`.gitattributes`), and the docs' tooling
+  reads a CRLF checkout as LF.
 
 ## 0.0.1-alpha.4.2 (2026-11-28)
 
@@ -284,7 +289,7 @@ the isolation helpers in lower case.
 
 ### Levee
 - A request's span names its route, never a value it carried: every server span of ASP.NET Core's source, on Levee's
-  routes and the app's own (a Projection's `GET /status/{token}`), ends with `url.path` its `http.route`, none when no
+  routes and the app's own (a Projection's `GET /links/{token}`), ends with `url.path` its `http.route`, none when no
   route was named, and no `url.query` or `url.full`. OpenTelemetry's ASP.NET Core instrumentation, which
   `docs/telemetry.md` tells apps to subscribe to, recorded the path, and with it a link's token. Held by a listener
   `AddLeveeOperations` makes, before the container builds any exporter, with nothing for the app to write
@@ -664,7 +669,7 @@ calls a method alpha.3.1's doesn't have.
 - The site's quick start installs the CLI at the latest release (`--version`), and with the README says that just after a
   release `--prerelease` can resolve the version before it from NuGet's local cache, cleared with
   `dotnet nuget locals http-cache --clear`.
-- LEVEE021's page shows a Projection's caller made where the app composes: a status page's `MapStatusPage(caller)`, the
+- LEVEE021's page shows a Projection's caller made where the app composes: a shared note's `MapSharedNote(caller)`, the
   delegate in Composition turning the route's token into a `LinkPrincipal` for that one order.
 
 ## 0.0.1-alpha.3.1 (2026-11-28)

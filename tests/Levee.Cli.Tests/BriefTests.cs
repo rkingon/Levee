@@ -129,7 +129,7 @@ public sealed class BriefTests
         Assert.Equal((0, ""), (code, error.ToString()));
         var brief = output.ToString();
         Assert.StartsWith($"# Levee {Levee.Cli.Cli.Version}: an agent's brief", brief, StringComparison.Ordinal);
-        // The alpha.3 repair shop trial's agent hand-built an outbox and a hosted loop: each of these has its shape.
+        // An alpha.3 trial's agent hand-built an outbox and a hosted loop: each of these has its shape.
         foreach (var (need, shape, doc) in new[]
         {
             ("### An edit two people may make at once", "- `IVersionedOperation<TId>`: ", "`dotnet levee explain LEVEE114`"),
@@ -219,7 +219,7 @@ public sealed class BriefTests
     [Fact]
     public void An_identifier_with_a_fixed_format_is_briefed_as_a_value_object_with_its_pattern()
     {
-        // In each alpha.5 Astra trial an identifier with a fixed format was a bare string checked in a handler: the need
+        // In each alpha.5 trial an identifier with a fixed format was a bare string checked in a handler: the need
         // named an email, a postcode and a typed id, none of which reads as one.
         var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[ValueObject]");
 
@@ -231,7 +231,7 @@ public sealed class BriefTests
     [Fact]
     public void A_keyed_vendor_send_is_briefed_as_keyed_by_a_send_id_the_job_carries()
     {
-        // Both alpha.5 Astra trials keyed a send by the id of what it was about, so a second send about it was answered as
+        // Both alpha.5 trials keyed a send by the id of what it was about, so a second send about it was answered as
         // the first; a version the caller read is shared by two sends one edit decides.
         var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[ProviderAction]" && s.Text.Contains("Acts.ByKey", StringComparison.Ordinal));
 
@@ -256,7 +256,7 @@ public sealed class BriefTests
     [Fact]
     public void A_keyed_vendor_sends_index_line_names_the_send_id_not_the_thing_its_about()
     {
-        // The third alpha.5 Astra trial read the index alone and keyed by the entity: "once per thing it's for" reads as
+        // The third alpha.5 trials read the index alone and keyed by the entity: "once per thing it's for" reads as
         // one key per entity, and nothing on the line said where the send id comes from.
         var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[ProviderAction]" && s.Text.Contains("Acts.ByKey", StringComparison.Ordinal));
 
@@ -295,16 +295,21 @@ public sealed class BriefTests
     public void Guidance_an_app_reads_names_none_of_the_trial_specs_own_words()
     {
         // Guidance tuned to the trial's spec would pass the trial and teach no other app: its examples are their own.
-        var words = new Regex(@"partshub|work ?orders?|\bshops?\b|\bmechanics?\b|\bvins?\b|repair shop|/status/|MapStatusPage", RegexOptions.IgnoreCase);
-        var shipped = new[] { Path.Combine(Repo, "README.md") }
+        var words = new Regex(@"partshub|work ?orders?|\bshops?\b|\bmechanics?\b|\bvins?\b|repair shop|/status/|MapStatusPage|\bastra\b", RegexOptions.IgnoreCase);
+        // The tests too: they're as public as the docs, and an example in one is copied as readily.
+        var shipped = new[] { Path.Combine(Repo, "README.md"), Path.Combine(Repo, "CHANGELOG.md") }
+            .Concat(Directory.GetFiles(Path.Combine(Repo, "tests"), "*.cs", SearchOption.AllDirectories))
             // The decisions too: each names where it came from neutrally (a trial), never the trial's scenario.
             .Concat(Directory.GetFiles(Path.Combine(Repo, "docs"), "*.md", SearchOption.AllDirectories))
             .Concat(Directory.GetFiles(Path.Combine(Repo, "src"), "*.cs", SearchOption.AllDirectories)
                 .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
                     && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)));
 
-        Assert.Empty(shipped.SelectMany(f => File.ReadLines(f).Select((line, n) => (f, n, line)))
-            .Where(l => words.IsMatch(l.line)).Select(l => $"{Path.GetRelativePath(Repo, l.f)}:{l.n + 1}: {l.line.Trim()}"));
+        Assert.Empty(shipped.Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .SelectMany(f => File.ReadLines(f).Select((line, n) => (f, n, line)))
+            // This test's own pattern names them.
+            .Where(l => words.IsMatch(l.line) && !l.line.Contains("new Regex(", StringComparison.Ordinal)).Select(l => $"{Path.GetRelativePath(Repo, l.f)}:{l.n + 1}: {l.line.Trim()}"));
     }
 
     [Fact]

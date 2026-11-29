@@ -6,13 +6,15 @@ This file isn't on the site.
 ## Where a page goes
 
 `docs/sidebar.json` is the site: its sections, the pages in each (`docs/<slug>.md` at `/<slug>/`), the pages the site
-generates (the rules, the decisions) and the old URLs that redirect. A page not listed isn't published; a listed one
-that doesn't exist fails the build. The sidebar, `llms.txt`, `llms-full.txt` and `llms-small.txt` all follow it.
+generates (the rules, the decisions) and what moved (`moved`): a page that's gone redirects to the one that took its
+place, and a heading that moved, on a page gone or still there, goes on to where it is now. A page not listed isn't
+published; a listed one that doesn't exist fails the build. Every heading a release published must still land somewhere:
+when a heading moves or goes, map it in `moved`, or `npm test` fails. The sidebar, `llms.txt`, `llms-full.txt` and `llms-small.txt` all follow it.
 
 - **Start:** why Levee, the quickstart, the shape of an app.
 - **Guides:** one per opinionated area, each in the template below.
 - **Reference:** generated from code, never edited (below), and the benchmarks.
-- **Decisions:** generated from `docs/decisions/`, and the roadmap.
+- **Decisions:** generated from `docs/decisions/`, the principles they're made against, and the roadmap.
 
 `[Brief(Doc = "docs/jobs.md#Scheduled work")]` names a page and heading the same way; a test fails when it names one
 that isn't there.
@@ -82,8 +84,10 @@ and the role it's in:
 ```
 
 `SnippetTests` (in `Levee.Analyzers.Tests`) compiles it in that role and fails unless exactly that rule is raised,
-inside its snippet: the lines the page shows are the lines the build refuses. Code that isn't C# an app compiles (a
-shell session, SQL, an `.editorconfig`) stays a plain fenced block.
+inside its snippet, against the references of its role's example project: the lines the page shows are the lines the
+build refuses, and nothing else. A wrong-shape file has exactly one snippet. Code that isn't C# an app compiles (a shell
+session, SQL, an `.editorconfig`) stays a plain fenced block; C# in a written guide, a start page or the README that
+isn't a snippet fails `npm test`, and so does a snippet in a file no project of the solution builds.
 
 ## Generated pages
 
