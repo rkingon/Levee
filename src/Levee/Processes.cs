@@ -13,7 +13,7 @@ namespace Levee;
 /// </summary>
 /// <typeparam name="TInput">What it's started with, stored with the job: renaming it strands runs still queued.</typeparam>
 [Brief("Work that runs for minutes, or resumes where it stopped (an agent's turn, a backfill)",
-    Shape = "A process: an IProcess<TInput> in Application, started with IJobs.StartAsync, each step a ProcessContext.StepAsync recorded once it succeeds, so a rerun resumes. Each step sends an operation, which commits on its own under a key Levee derives from the process and the step, so a rerun of the step gets what it committed back instead of running its handler again; a port's call made in a step itself isn't an operation, and takes an idempotency key.",
+    Shape = "A process: an IProcess<TInput> in Application, started with IJobs.StartAsync, each step a ProcessContext.StepAsync recorded once it succeeds, so a rerun resumes. Each step sends an operation, which commits on its own under a key Levee makes of the process, the step and what the write is, so a rerun of the step gets what it committed back instead of running its handler again, whatever order it sends in (the same write twice in one run is refused); a port's call made in a step itself isn't an operation, and takes an idempotency key.",
     Index = "an `IProcess<TInput>`, started with `IJobs.StartAsync`",
     Doc = "docs/jobs.md#Long-running work")]
 [Brief("A nightly run over thousands of rows",
@@ -60,8 +60,9 @@ public sealed class ProcessContext
 
     /// <summary>
     /// Sends <paramref name="operation"/> through the pipeline as the process's caller, in its scope, committed on its own. A
-    /// write sent in a step runs once: it's keyed by the process, the step and its place among the step's sends of that
-    /// operation, so a rerun of the step is answered what it committed. One sent outside a step runs again on every run. A
+    /// write sent in a step runs once: it's keyed by the process, the step and what it is (its input, where it runs, the
+    /// caller's key when one is passed), so a rerun of the step is answered what it committed; the same write sent twice in
+    /// one run of a step is a bug, refused before its handler runs. One sent outside a step runs again on every run. A
     /// process runs at least once, so it sends only what may run again: an operation declaring <see cref="Idempotency.None"/>
     /// is a bug, answered <c>internal</c> before its handler runs.
     /// </summary>
@@ -141,10 +142,11 @@ public sealed class ProcessContext
 /// One run of a process, by the principal it sends as: what holds each write to the attempt, and what names the process in the
 /// keys its steps' writes are sent with.
 /// </summary>
-/// <param name="id">The process's job: the same on every run, so a rerun derives the keys its first run did, and no other process's.</param>
+/// <param name="jobs">The table its job is in: job ids are each table's own, so the table is the process's identity too.</param>
+/// <param name="job">Its job: the same on every run, so a rerun derives the keys its first run did, and no other process's.</param>
 /// <param name="enlist">Runs first in each write's transaction (the attempt's lock), and throws <see cref="AttemptSuperseded"/> once it's no longer the one running.</param>
 /// <param name="seal">How a kept result is sealed at rest, as the process's step results are; null where they aren't.</param>
-internal sealed class ProcessRun(string id, Func<IServiceProvider, CancellationToken, Task> enlist, ResultSeal? seal)
+internal sealed class ProcessRun(string jobs, long job, Func<IServiceProvider, CancellationToken, Task> enlist, ResultSeal? seal)
 {
     // A unit separator: no caller's key holds a control character, so none can name, or release, a process's.
     internal const char Separator = '\u001F';
@@ -153,8 +155,8 @@ internal sealed class ProcessRun(string id, Func<IServiceProvider, CancellationT
 
     public ResultSeal? Seal { get; } = seal;
 
-    /// <summary>What begins every key this process's writes are kept under, and nothing else's: what its end releases.</summary>
-    public string KeyPrefix { get; } = $"process{Separator}{id}{Separator}";
+    /// <summary>What begins every key this process's writes are kept under, and nothing else's: what the sweep releases by.</summary>
+    public string KeyPrefix { get; } = $"process{Separator}{jobs}{Separator}{job.ToString(System.Globalization.CultureInfo.InvariantCulture)}{Separator}";
 }
 
 /// <summary>Seals a kept result and opens it again: the protector the process's step results are sealed with.</summary>
@@ -162,13 +164,13 @@ internal sealed record ResultSeal(Func<string, string> Seal, Func<string, string
 
 /// <summary>
 /// The step a process's run is in, flowing with what it runs: each write the run's principal sends in it, by its context or a
-/// helper handed the principal, takes the next key of its operation in the step.
+/// helper handed the principal, is keyed by what it is, and sent once in the run.
 /// </summary>
 internal sealed class ProcessStep(ProcessRun run, string name)
 {
     private static readonly AsyncLocal<ProcessStep?> Ambient = new();
 
-    private readonly Dictionary<string, int> _sent = new(StringComparer.Ordinal);
+    private readonly HashSet<(string Scope, string Operation, string Key)> _sent = [];
 
     public static ProcessStep? Current
     {
@@ -180,23 +182,43 @@ internal sealed class ProcessStep(ProcessRun run, string name)
 
     public string Name { get; } = name;
 
-    // Hashed, so any name (its length, a separator in it) makes a key of one shape.
-    private readonly string _named = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(name)))[..32];
+    /// <summary>
+    /// The key a write is kept under: the process, then a hash of the step, the caller's own key when it sent one, and the
+    /// input with where it runs (<paramref name="input"/>, its scope's kind; the scope itself, the operation and the subject
+    /// are the key's row's own). What it is names it, not when it's sent, so a rerun matches each write to its first
+    /// whatever order it sends them in, or whichever it skips; another input, or another scope, is another write.
+    /// </summary>
+    public StepKey KeyOf(string operation, WorkScope scope, string? callerKey, byte[] input)
+    {
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        foreach (var part in (byte[][])[System.Text.Encoding.UTF8.GetBytes(Name), System.Text.Encoding.UTF8.GetBytes(callerKey ?? ""), input])
+        {
+            // Each part's length first, so no two splits of the same bytes hash alike.
+            hash.AppendData(BitConverter.GetBytes(part.Length));
+            hash.AppendData(part);
+        }
+        return new StepKey(this, operation, scope.Key ?? "", $"{Run.KeyPrefix}{Convert.ToHexStringLower(hash.GetHashAndReset())}");
+    }
 
     /// <summary>
-    /// The key of the next write of <paramref name="operation"/> in this step: the nth of that operation, counted as each is
-    /// sent, so a rerun that sends the step's writes in the order it did matches each to its first. The operation is the
-    /// key's own (a key is per operation), so a branch that sends another operation moves no other's count.
+    /// Takes <paramref name="key"/> for this run of the step: false when it's taken already, by a send still running or one
+    /// that succeeded, which a second send would only be answered as.
     /// </summary>
-    public StepKey Next(string operation)
+    public bool Take(StepKey key)
     {
-        int n;
         lock (_sent)
         {
-            n = _sent.TryGetValue(operation, out var sent) ? sent + 1 : 1;
-            _sent[operation] = n;
+            return _sent.Add((key.Scope, key.Operation, key.Key));
         }
-        return new StepKey(this, $"{Run.KeyPrefix}{_named}{ProcessRun.Separator}{n.ToString(System.Globalization.CultureInfo.InvariantCulture)}", n);
+    }
+
+    /// <summary>Gives a key back once its send failed: nothing of it committed, so sending it again is trying it again.</summary>
+    public void Release(StepKey key)
+    {
+        lock (_sent)
+        {
+            _sent.Remove((key.Scope, key.Operation, key.Key));
+        }
     }
 }
 

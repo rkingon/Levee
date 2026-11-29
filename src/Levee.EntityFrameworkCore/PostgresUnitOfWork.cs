@@ -783,7 +783,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             }
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
             Aggregates.Begin(db);
-            return new PostgresUnitOfWork(db, tx, scope, ambient, witness);
+            return new PostgresUnitOfWork(db, tx, scope, ambient, witness, target);
         }
         catch
         {
@@ -794,8 +794,9 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     }
 }
 
-internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx, WorkScope scope, AmbientTransaction ambient, ITransactionWitness witness)
-    : IUnitOfWork
+// target: where the transaction resolves names (server, database, role, search path), as the factory read it.
+internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx, WorkScope scope, AmbientTransaction ambient, ITransactionWitness witness,
+    string target) : IUnitOfWork
 {
     private bool _committed;
 
@@ -807,9 +808,19 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     private string Schema => db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
 
+    // Installations whose schema keeps a key with no lifetime, by model and target, once seen: checked before a step's claim, so
+    // a handler never runs with a write whose key can't be kept.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Microsoft.EntityFrameworkCore.Metadata.IModel, string), byte> Keeping = new();
+
     public async Task<IdempotencyClaim> ClaimAsync(IdempotencyKey key, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(key);
+        if (key.Lifetime is null && !Keeping.ContainsKey((db.Model, target)))
+        {
+            var keeps = await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select to_regprocedure('{Schema}.levee_idempotency_complete(text, text, text, text)') is not null as \"Value\"")).SingleAsync(ct);
+            _ = keeps ? Keeping.TryAdd((db.Model, target), 0) : throw new InvalidOperationException(IdempotencyChecks.StepKeysNotInstalled.Format(Schema));
+        }
         var answer = await db.Database.SqlQuery<string>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
             $"select {Schema}.levee_idempotency_claim({{0}}, {{1}}, {{2}}, {{3}}, {{4}})::text as \"Value\"",
             key.Subject, key.Operation, key.Key, key.InputHash, key.Replayable)).SingleAsync(ct);
@@ -828,9 +839,17 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     public void Keep(IdempotencyKey key, string? result) => _kept = (key, result);
 
-    public async Task ReleaseKeysAsync(string subject, string prefix, CancellationToken ct) =>
-        await db.Database.ExecuteSqlAsync(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-            $"select {Schema}.levee_idempotency_release({{0}}, {{1}})", subject, prefix), ct);
+    public async Task SweepProcessKeysAsync(string jobs, CancellationToken ct)
+    {
+        // Which jobs have ended is read here, as the runtime role reads Oxbow's table; the keys only through Levee's functions.
+        var table = string.Join('.', jobs.Split('.').Select(part => System.Text.RegularExpressions.Regex.IsMatch(part, "^[a-z_][a-z0-9_]{0,62}$")
+            ? $"\"{part}\"" : throw new ArgumentException($"\"{jobs}\" isn't a job table Levee can name.", nameof(jobs))));
+        await db.Database.ExecuteSqlAsync(System.Runtime.CompilerServices.FormattableStringFactory.Create($$"""
+            select {{Schema}}.levee_idempotency_release_jobs({0}, array(
+              select k from {{Schema}}.levee_idempotency_process_jobs({0}) k
+              where not exists (select 1 from {{table}} j where j.id = k and j.state <> 'completed')))
+            """, jobs), ct);
+    }
 
     private AuditEntry? _audit;
 

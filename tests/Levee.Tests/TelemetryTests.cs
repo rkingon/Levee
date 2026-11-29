@@ -337,7 +337,7 @@ public sealed class TelemetryTests
     {
         // A process's run: what it sends may run again.
         var principal = new Member("ada", "acme", Admin: true);
-        Dispatcher.HoldToAttempt(principal, new ProcessRun("1", (_, _) => throw new AttemptSuperseded(new InvalidOperationException("taken over")), seal: null));
+        Dispatcher.HoldToAttempt(principal, new ProcessRun("jobs", 1, (_, _) => throw new AttemptSuperseded(new InvalidOperationException("taken over")), seal: null));
         using var traced = Traced.Start();
 
         await Assert.ThrowsAsync<AttemptSuperseded>(() => Build().SendAsync(new ChildWrites(Guid.CreateVersion7()), principal, Ct));

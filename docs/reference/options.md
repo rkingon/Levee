@@ -25,7 +25,7 @@ When and where a job runs. `Unique` skips the insert while an equal job is still
 | `SubscriptionKeepAlive` | `TimeSpan` | `TimeSpan.FromSeconds(15)` | How often a projection streaming a subscription writes something, so an idle proxy doesn't close it. |
 | `SubscriptionRecheck` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How often a projection checks again that a subscription's caller may still read it (a revoked key, a lost membership), ending the stream when not: a subscription is authorized as it opens, and may outlive that. |
 | `OutcomeTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(5)` | How long the `IOperationOutcome` recorders, together, have to record how an operation ended: built, recording and disposed. The caller waits for them, after the commit too, so past it they're cancelled, logged, and left running, unawaited. |
-| `IdempotencyKeyLifetime` | `TimeSpan` | `TimeSpan.FromHours(24)` | How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. A process's step's key isn't held to it: it holds until the process completes. |
+| `IdempotencyKeyLifetime` | `TimeSpan` | `TimeSpan.FromHours(24)` | How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. A process's step's key isn't held to it: it holds until the process's job has completed. |
 
 ## Levee.Client
 

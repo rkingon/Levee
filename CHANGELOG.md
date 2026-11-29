@@ -9,9 +9,8 @@ that fills them. Until then, a write that names no aggregate (it saved none, or 
 or integer) is audited as before, and one that names an aggregate is answered `internal` and rolled back, its log naming
 the function it lacks. History is complete from when the installation is upgraded and every process writing to it runs
 alpha.5: records from before name no aggregate, and an earlier Levee keeps writing records that name none. It also adds
-the `levee_idempotency_complete` that keeps a key with no lifetime, and `levee_idempotency_release`, which a process's
-step's keys need: until then, a write a process's step sends is answered `internal` and rolled back, its log naming the
-function it lacks. A Domain,
+the functions a process's step's keys need: until then, a write a process's step sends is refused before its handler
+runs, answered `internal`, its log naming what to run. A Domain,
 Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: take it in the Application handler.
 
 ### Levee
@@ -33,13 +32,16 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   a step kept, and a client built before it went hold it as the type it had. The start check refuses a member under a
   retired name, as LEVEE104 does.
 - **A process's step runs its writes once.** Each write a step sends (through its context, or a helper handed its
-  principal) is kept under a key Levee derives from the process's job, the step's name and which of the step's sends of
-  that operation it is, so a rerun of the step (its run died, failed, snoozed or was rescued after the write committed,
-  before the step was recorded) is answered what it committed, and its handler doesn't run again. Before, the rerun ran
-  it again, and what it made fresh (`context.NewId()`, a send id) was made again: a second job, a second charge. A step's
-  key holds until the process completes, which releases it, however long its reruns take; a caller's key keeps
-  `IdempotencyKeyLifetime`. A step that sends other input on its rerun, at the same count, is refused before its handler
-  runs, with its fix. A sealed process keeps a step's answer sealed under the key, as it seals the step's record; an
+  principal) is kept under a key made of the process (its job and Oxbow's job table), the step's name and what the write
+  is (its operation, its input, the scope it runs in, and the caller's own key when a helper passes one), so a rerun of
+  the step (its run died, failed, snoozed or was rescued after the write committed, before the step was recorded) is
+  answered what it committed, and its handler doesn't run again, whatever order the rerun sends in and whichever sends it
+  skips. Before, the rerun ran it again, and what it made fresh (`context.NewId()`, a send id) was made again: a second
+  job, a second charge. A rerun that sends other input sends another write. The same write sent twice in one run of a step
+  is refused before its handler runs, with its fix; one that failed may be sent again. A step's key holds until Oxbow has
+  written that the process's job completed, or the job is gone (a discarded or cancelled job may be retried, so its keys
+  stay as long as it does): a periodic job, `levee_process_keys`, sweeps them, never the run itself. A caller's key keeps
+  `IdempotencyKeyLifetime`. A sealed process keeps a step's answer sealed under the key, as it seals the step's record; an
   unsealed one can't send a write answering a `[Secret]` from a step. A write sent outside a step, and a read, take no
   key; `Idempotency.None` stays refused from a process. ([The decision](docs/decisions/process-step-run-again.md))
 
@@ -127,10 +129,11 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   calls, still writes a record naming none. Neither is executable by `PUBLIC` any more (Postgres grants a new function to
   it, and the five-argument one was, since alpha.1): `Upgrade` revokes it, and `Grants` grants both to the runtime role.
   The audit's insert policies hold them when the schema's owner is an ordinary role.
-- `levee_idempotency_release(subject, prefix)`: a process's keys, released as it completes, only a process's (no
-  caller's key holds the control character theirs begin with), in the transaction's scope or, for the platform, every
-  scope's. `levee_idempotency_complete(subject, operation, key, result)`, with no lifetime, keeps a key until it's released. `LeveeSchema.SweepEndedProcessKeys(jobs)`, run by
-  the owner beside `SweepExpiredKeys`, removes what a process that never completed kept once Oxbow's job is gone.
+- A process's step's keys: `levee_idempotency_complete(subject, operation, key, result)`, with no lifetime, keeps one
+  until it's released; `levee_idempotency_process_jobs(jobs)` names the jobs of a job table that kept some, and
+  `levee_idempotency_release_jobs(jobs, ids)` releases theirs, only a process's (no caller's key holds the control
+  character theirs begin with), in the transaction's scope or, for the platform, every scope's. Which jobs have ended is
+  the runtime role's to read, from Oxbow's table, so the schema's owner needs no grant on it.
 
 ### Levee.Testing
 - `LeveePostgresOptions.Jobs`: Oxbow's grants after Levee's, and its tables unless `JobsSchema` is off, as
@@ -218,8 +221,7 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   in the job's input (the subscription and its billing period, the event's id), the entity's id alone only for an action
   meant once per entity, ever. The third alpha.5 trial read the index alone, where "once per thing it's for" read
   as one key per entity, and keyed every send about an entity as one. `context.NewId()` is a send id only in an operation
-  that runs once, held by its caller's idempotency key: a process's step run again runs its operation's handler again
-  (an open question in `decisions.md`), which would make another.
+  that runs once, held by an idempotency key: its caller's, or the one a process's step sends it under.
 - `dotnet levee new` scaffolds the pipeline test on `Levee.Testing`. Its Tests project references the Host, and
   `tests/<Name>.Tests/PipelineFixture.cs` starts `LeveePostgres` migrated as the owner (the app's EF migrations, Levee's
   and Oxbow's schema) and the Host's own composition on it, as the app's role (`WebApplicationFactory<Entry>`, the

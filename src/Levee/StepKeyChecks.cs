@@ -5,12 +5,10 @@ internal static class StepKeyChecks
 {
     private const string Area = "Jobs";
 
-    public static readonly RunTimeCheck SentOtherwise = new(Area,
-        "Step {0} sent {1} with other input than its first run did, in the step's send number {2} of {1}: a rerun matches each "
-        + "write a step sends to its first run's by its operation and its number among the step's sends of it, and the first committed. "
-        + "Fix: make what a step sends depend only on what's recorded (the process's input, earlier steps' results), never on a "
-        + "read made in the step or a value made fresh (a new id, the time): read in a step of its own first, then send in the "
-        + "next, one after another; or give the changed work a step of a new name, which runs it afresh.");
+    public static readonly RunTimeCheck SentTwice = new(Area,
+        "Step {0} sent {1} twice with the same input in one run: a step's write is kept under a key made of what it is, so the "
+        + "second would only be answered as the first, not done again. Fix: make each send's input name what it's for (carry the "
+        + "item's id, the line it's about), or send the repeat from a step of its own.");
 
     public static readonly RunTimeCheck SecretUnsealed = new(Area,
         "{0}, sent in step {1}, answers {2}, a secret, and a step's write is kept to answer its rerun, but this process's "

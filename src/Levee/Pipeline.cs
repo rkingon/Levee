@@ -272,10 +272,10 @@ internal interface IUnitOfWork : IAsyncDisposable
     void Keep(IdempotencyKey key, string? result);
 
     /// <summary>
-    /// Removes <paramref name="subject"/>'s keys that begin with <paramref name="prefix"/>, a process's, in this transaction:
-    /// what the process's completion releases.
+    /// Removes, in this transaction, the keys processes in the job table <paramref name="jobs"/> kept for their steps' writes,
+    /// once each one's job has completed or is gone.
     /// </summary>
-    Task ReleaseKeysAsync(string subject, string prefix, CancellationToken ct);
+    Task SweepProcessKeysAsync(string jobs, CancellationToken ct);
 
     /// <summary>
     /// Returns once the store answered that it committed. <paramref name="ct"/> stops what comes before COMMIT (the last save,

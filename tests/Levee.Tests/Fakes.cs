@@ -97,13 +97,7 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
         _claims[at] = _claims[at] with { Result = result };
     }
 
-    private readonly List<(string Subject, string Prefix)> _released = [];
-
-    public Task ReleaseKeysAsync(string subject, string prefix, CancellationToken ct)
-    {
-        _released.Add((subject, prefix));
-        return Task.CompletedTask;
-    }
+    public Task SweepProcessKeysAsync(string jobs, CancellationToken ct) => Task.CompletedTask;
 
     public void Audit(AuditEntry entry) => _pending.Add(entry);
 
@@ -117,14 +111,6 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
         foreach (var (key, hash, result) in _claims)
         {
             store.Keys[key] = (hash, result);
-        }
-        foreach (var (subject, prefix) in _released)
-        {
-            foreach (var id in store.Keys.Keys.Where(k => k.Split('/', 4) is [var s, var by, _, var key]
-                && s == (scope.Key ?? "") && by == subject && key.StartsWith(prefix, StringComparison.Ordinal)).ToList())
-            {
-                store.Keys.Remove(id);
-            }
         }
         store.Audited.AddRange(_pending);
         store.Commits++;

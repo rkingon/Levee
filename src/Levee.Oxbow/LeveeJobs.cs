@@ -36,6 +36,9 @@ public static partial class LeveeOxbowServiceCollectionExtensions
             .AddTransactionAccessor<LeveeTransactionAccessor>();
     }
 
+    /// <summary>How often the keys of processes whose jobs have completed are removed.</summary>
+    internal static readonly TimeSpan ProcessKeysSweep = TimeSpan.FromMinutes(10);
+
     /// <summary>The tables Oxbow's own migrations create, as configured: what it installs, read from its DDL rather than guessed by prefix.</summary>
     private static OwnedRelations OxbowTables(OxbowOptions options) => new(OxbowSchema.GetMigrations(0, OxbowSchema.LatestVersion, options.Schema, options.TablePrefix)
         .SelectMany(m => CreatedTable().Matches(m.Sql).Select(t => t.Groups[1].Value.Contains('.', StringComparison.Ordinal)
@@ -57,7 +60,19 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(oxbow);
         oxbow.AddWorker<OperationJob, OperationJobWorker>();
         oxbow.AddWorker<ProcessJob, ProcessJobWorker>();
+        oxbow.AddWorker<SweepProcessKeys, SweepProcessKeysWorker>();
         var services = oxbow.Services;
+        oxbow.Services.AddSingleton(sp => JobTable.Of(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value));
+        // A process's step's keys go once its job has completed, which Oxbow writes after the run returns: a sweep run by a
+        // process that works a queue, never the run's own. The queue is the first worked, by name, so some process works it.
+        oxbow.Services.PostConfigure<OxbowOptions>(o =>
+        {
+            if (o.Queues.Count > 0)
+            {
+                o.AddPeriodicJob("levee_process_keys", PeriodicSchedule.Every(ProcessKeysSweep), () => new SweepProcessKeys(),
+                    new InsertOptions { Queue = o.Queues.Keys.Order(StringComparer.Ordinal).First() });
+            }
+        });
         // Read at first use, once the composition has registered every process.
         oxbow.Services.AddSingleton(_ => new ProcessInputs(services));
         if (sealSecrets)
@@ -288,16 +303,16 @@ internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Disp
 /// it again later; an exception is a failed run, retried by Oxbow until its attempts run out. Like a job's worker, it holds
 /// nothing scoped.
 /// </summary>
-internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, ILogger<ProcessJobWorker> log)
+internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, JobTable jobs, ILogger<ProcessJobWorker> log)
     : IWorker<ProcessJob>
 {
     public Task WorkAsync(Job<ProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, inputs, log, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
-            job.Args.Unscoped, job.Attempt, new Attempt(job.Id, job.StepAsync, job.LockAttemptAsync, Seal: null), EnqueuedBy.Read(job.Args.TraceParent),
+            job.Args.Unscoped, job.Attempt, new Attempt(jobs.Name, job.Id, job.StepAsync, job.LockAttemptAsync, Seal: null), EnqueuedBy.Read(job.Args.TraceParent),
             cancellationToken);
 }
 
-internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, IJobArgsProtector protector,
+internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, JobTable jobs, IJobArgsProtector protector,
     ILogger<SealedProcessJobWorker> log) : IWorker<SealedProcessJob>
 {
     // Its own purpose, apart from the kind's args and its steps' results, so none is read as another.
@@ -306,19 +321,35 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
     public Task WorkAsync(Job<SealedProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, inputs, log, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
             job.Args.Unscoped, job.Attempt,
-            new Attempt(job.Id, job.StepAsync, job.LockAttemptAsync, new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p))),
+            new Attempt(jobs.Name, job.Id, job.StepAsync, job.LockAttemptAsync, new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p))),
             EnqueuedBy.Read(job.Args.TraceParent), cancellationToken);
 }
 
 /// <summary>
-/// A process's job attempt: the job, which names the process in its steps' keys; its steps, recorded by Oxbow; the lock that
-/// holds a write to it; and how what it keeps is sealed, null where its steps' results aren't.
+/// A process's job attempt: its job and the table it's in, which name the process in its steps' keys; its steps, recorded by
+/// Oxbow; the lock that holds a write to it; and how what it keeps is sealed, null where its steps' results aren't.
 /// </summary>
 internal sealed record Attempt(
+    string Jobs,
     long Job,
     Func<string, Func<CancellationToken, Task<string>>, CancellationToken, Task<string>> Step,
     Func<System.Data.Common.DbTransaction, CancellationToken, Task> Lock,
     ResultSeal? Seal);
+
+/// <summary>The table this configuration's jobs are in, schema-qualified: job ids are each table's own.</summary>
+internal sealed record JobTable(string Name)
+{
+    public static JobTable Of(OxbowOptions options) => new($"{options.Schema}.{options.TablePrefix}job");
+}
+
+/// <summary>Removes, every so often, the keys processes kept for their steps' writes once their jobs have completed or are gone.</summary>
+[JobKind("levee_process_keys")]
+internal sealed record SweepProcessKeys : IJobArgs;
+
+internal sealed class SweepProcessKeysWorker(Dispatcher dispatcher, JobTable jobs) : IWorker<SweepProcessKeys>
+{
+    public Task WorkAsync(Job<SweepProcessKeys> job, CancellationToken cancellationToken) => dispatcher.SweepProcessKeysAsync(jobs.Name, cancellationToken);
+}
 
 /// <summary>
 /// The inputs of every registered process, by the name a job stores: a stored name resolves to one of these or to nothing,
@@ -343,11 +374,8 @@ internal sealed class ProcessInputs(IServiceCollection services)
     public Func<IServiceProvider, object, ProcessContext, CancellationToken, Task> RunOf(string name) => _runs.Value[name];
 }
 
-internal static partial class Run
+internal static class Run
 {
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Process} completed, and the keys its steps' writes were kept under weren't released: the owner's sweep removes them")]
-    private static partial void LogKeysKept(ILogger logger, Exception exception, string process);
-
     /// <summary>
     /// A job's or a process's run, and what Oxbow is told of it: <paramref name="run"/> decides, in a DI scope of the run's own,
     /// disposed before what it decided is thrown, so no cleanup (the run's services, the job principals' lookup) can turn a
@@ -421,7 +449,7 @@ internal static partial class Run
                         throw new AttemptSuperseded(superseded);
                     }
                 }
-                var run = new ProcessRun(current.Job.ToString(System.Globalization.CultureInfo.InvariantCulture), Lock, current.Seal);
+                var run = new ProcessRun(current.Jobs, current.Job, Lock, current.Seal);
                 Dispatcher.HoldToAttempt(principal, run);
                 var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Seal is not null, run);
                 var value = input.Deserialize(type, LeveeJson.Options)
@@ -429,25 +457,12 @@ internal static partial class Run
                 try
                 {
                     await inputs.RunOf(process)(services, value, context, ct);
+                    return null;
                 }
                 catch (Exception e)
                 {
                     return Ending(e);
                 }
-                try
-                {
-                    await dispatcher.ReleaseKeysAsync(principal, ct);
-                }
-                catch (AttemptSuperseded superseded)
-                {
-                    return Ending(superseded);
-                }
-                catch (Exception e)
-                {
-                    // It completed: what's left is the owner's sweep's (LeveeSchema.SweepEndedProcessKeys), never a run again.
-                    LogKeysKept(log, e, type.Name);
-                }
-                return null;
             }
             finally
             {

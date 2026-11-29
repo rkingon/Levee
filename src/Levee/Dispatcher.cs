@@ -410,27 +410,21 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// <summary>
     /// Holds every write <paramref name="principal"/> sends to its process's <paramref name="run"/>: its attempt's lock runs
     /// first in each write's transaction, so a superseded run's write can't commit; and a write sent in a step is keyed by
-    /// the process and the step, so a rerun of the step is answered what it committed.
+    /// the process, the step and what it is, so a rerun of the step is answered what it committed.
     /// </summary>
     internal static void HoldToAttempt(Principal principal, ProcessRun run) => Runs.AddOrUpdate(principal, run);
 
     /// <summary>
-    /// Releases the keys <paramref name="principal"/>'s process kept for its steps' writes, as the process completes: every step
-    /// that sent one is recorded, so none is consulted again. Held to the attempt, as a write is, so a superseded run can't take
-    /// keys its rescuer's run still needs; in the scope the process was held to, or across every scope for one the platform
-    /// started, where its writes may be.
+    /// Removes the keys processes in <paramref name="jobs"/> kept for their steps' writes once each process's job has
+    /// completed, or is gone: only then is it sure never to run a step again. Never from a run, whose completion isn't
+    /// durable until Oxbow writes it. Across every scope, where a platform process's writes may be.
     /// </summary>
-    internal async Task ReleaseKeysAsync(Principal principal, CancellationToken ct)
+    internal async Task SweepProcessKeysAsync(string jobs, CancellationToken ct)
     {
-        if (!Runs.TryGetValue(principal, out var run))
-        {
-            return;
-        }
-        var scope = Confined.TryGetValue(principal, out var to) ? to : new WorkScope(null, ReadOnly: false);
-        await using var services = OwnedScope.Of(scopes, log, "a process's keys");
-        await using var unit = await services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(scope, Unwitnessed.Instance, ct);
-        await run.Enlist(services.ServiceProvider, ct);
-        await unit.ReleaseKeysAsync(principal.Subject, run.KeyPrefix, ct);
+        await using var services = OwnedScope.Of(scopes, log, "processes' keys");
+        await using var unit = await services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+            .BeginAsync(new WorkScope(null, ReadOnly: false), Unwitnessed.Instance, ct);
+        await unit.SweepProcessKeysAsync(jobs, ct);
         await unit.CommitAsync(ct);
     }
 
@@ -446,10 +440,6 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         JsonElement? wire, string? pinned, string? key, Observation observed, CancellationToken ct)
     {
         var run = Runs.TryGetValue(principal, out var held) ? held : null;
-        // Counted as it's sent, before anything awaits, so writes a step starts together are numbered in the order it started them.
-        var step = key is null && !descriptor.ReadOnly && run is not null && ProcessStep.Current is { } current && ReferenceEquals(current.Run, run)
-            ? current.Next(descriptor.Name)
-            : null;
         // A typed input is taken once, before any transaction opens: written and read back as the wire would (refused as it
         // would, if it holds what its own type refuses), and what's read back is what everything after reads.
         var sent = wire ?? default;
@@ -495,10 +485,21 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     $"{descriptor.Name} was sent with an idempotency key by no one: a key is held by a caller who signs in.");
             }
         }
-        Result<object?> result;
+        // A write the run sends in a step: kept under the step's key, the caller's own key, if any, part of what it is.
+        var step = refused is null && scoped.IsSuccess && !descriptor.ReadOnly && run is not null && ProcessStep.Current is { } current
+            && ReferenceEquals(current.Run, run)
+            ? current.KeyOf(descriptor.Name, scoped.Value, key, Hash(scoped.Value, sent))
+            : null;
+        var taken = false;
+        Result<object?> result = Error.Uninitialized;
         try
         {
             HoldToSender(descriptor, observed);
+            // Twice in one run of a step, the second would only be answered as the first: a loop that sends the same write is a bug.
+            if (step is not null && !(taken = step.Step.Take(step)))
+            {
+                throw new InvalidOperationException(StepKeyChecks.SentTwice.Format(step.Step.Name, descriptor.Name));
+            }
             result = refused ?? (scoped.IsSuccess
                 ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire, sent, key, step, run?.Enlist, observed, ct)
                 : scoped.Error);
@@ -525,6 +526,14 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             // Rolled back already: the unit of work was disposed on the way out.
             result = Unexpected(e, descriptor);
+        }
+        finally
+        {
+            // Failed, nothing of it committed (or it's unknown, which its key answers): sending it again is trying it again.
+            if (taken && !result.IsSuccess)
+            {
+                step!.Step.Release(step);
+            }
         }
         // After the commit, the caller's cancel can't undo the operation, so it doesn't stop it being told either.
         await RecordOutcomeAsync(new OperationOutcome(descriptor, input ?? SafeRedact(operation), scoped.IsSuccess ? scoped.Value : null, principal,
@@ -757,12 +766,12 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 throw new InvalidOperationException(StepKeyChecks.SecretUnsealed.Format(descriptor.Name, step.Step.Name, secret));
             }
             // After the admissions, so a refused caller learns nothing of what a key did; before the handler, so a repeat never runs it.
-            var claimed = key is not null && !scope.ReadOnly
-                ? new IdempotencyKey(principal.Subject, descriptor.Name, key, Hash(scope, sent), options.IdempotencyKeyLifetime,
-                    Replayable: Declared.KeptByKey(descriptor.Effects, descriptor.Streams, replayable: !DeclaresSecret(descriptor)))
-                // Kept until the process completes, however long its reruns take.
-                : step is not null && !scope.ReadOnly
-                    ? new IdempotencyKey(principal.Subject, descriptor.Name, step.Key, Hash(scope, sent), Lifetime: null, Replayable: true)
+            // A step's key, the caller's own part of it, is kept until the process's job has completed, however long its reruns take.
+            var claimed = step is not null
+                ? new IdempotencyKey(principal.Subject, descriptor.Name, step.Key, Hash(scope, sent), Lifetime: null, Replayable: true)
+                : key is not null && !scope.ReadOnly
+                    ? new IdempotencyKey(principal.Subject, descriptor.Name, key, Hash(scope, sent), options.IdempotencyKeyLifetime,
+                        Replayable: Declared.KeptByKey(descriptor.Effects, descriptor.Streams, replayable: !DeclaresSecret(descriptor)))
                     : null;
             if (claimed is not null)
             {
@@ -772,8 +781,6 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 observed.Claimed(claim);
                 switch (claim)
                 {
-                    case IdempotencyClaim.Mismatch when step is not null:
-                        throw new InvalidOperationException(StepKeyChecks.SentOtherwise.Format(step.Step.Name, descriptor.Name, step.Number));
                     case IdempotencyClaim.Mismatch:
                         return Error.Conflict(LeveeErrors.IdempotencyMismatch, $"{descriptor.Name} was sent with this idempotency key and other input: a key names one request.");
                     case IdempotencyClaim.Replayed:
@@ -1055,13 +1062,13 @@ public sealed class LeveeOptions
     /// <summary>
     /// How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred
     /// constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. A
-    /// process's step's key isn't held to it: it holds until the process completes.
+    /// process's step's key isn't held to it: it holds until the process's job has completed.
     /// </summary>
     public TimeSpan IdempotencyKeyLifetime { get; set; } = TimeSpan.FromHours(24);
 }
 
-/// <summary>The key a process's step sends a write under, the step it was counted in, and which of the step's sends of its operation it is, from 1.</summary>
-internal sealed record StepKey(ProcessStep Step, string Key, int Number);
+/// <summary>The key a process's step sends a write under, in the step that sent it, for the operation and the scope its row is under.</summary>
+internal sealed record StepKey(ProcessStep Step, string Operation, string Scope, string Key);
 
 /// <summary>A stream a projection opened: its items, and who it was opened for, where, for its rechecks.</summary>
 internal sealed record OpenedSubscription(IAsyncEnumerable<JsonElement> Items, OperationDescriptor Descriptor, IOperation Subscription, string Subject,

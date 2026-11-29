@@ -329,7 +329,7 @@ public sealed class SentEffectsTests
     {
         var id = Guid.CreateVersion7();
         var run = new Member("ada", "acme", Admin: true);
-        Dispatcher.HoldToAttempt(run, new ProcessRun("1", (_, _) => Task.CompletedTask, seal: null));
+        Dispatcher.HoldToAttempt(run, new ProcessRun("jobs", 1, (_, _) => Task.CompletedTask, seal: null));
         var dispatcher = Build();
 
         var once = await dispatcher.SendAsync(new ChildWritesOnce(id), run, Ct);
@@ -344,7 +344,7 @@ public sealed class SentEffectsTests
     public async Task A_superseded_attempt_is_told_so_whatever_the_cleanup_of_the_operation_it_sent_does()
     {
         var run = new Member("ada", "acme", Admin: true);
-        Dispatcher.HoldToAttempt(run, new ProcessRun("1", (services, _) =>
+        Dispatcher.HoldToAttempt(run, new ProcessRun("jobs", 1, (services, _) =>
         {
             services.GetRequiredService<DisposesBadly>();
             throw new AttemptSuperseded(new InvalidOperationException("Oxbow's own: the attempt was superseded"));

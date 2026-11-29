@@ -13,10 +13,10 @@ with what's wrong, then `Fix:` and the shape to write. "…" is what the check n
 …, sent in step …, answers …, a secret, and a step's write is kept to answer its rerun, but this process's results aren't sealed. Fix: answer a reference to the secret, not the secret; or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.
 ```
 
-### Sent otherwise
+### Sent twice
 
 ```text wrap
-Step … sent … with other input than its first run did, in the step's send number … of …: a rerun matches each write a step sends to its first run's by its operation and its number among the step's sends of it, and the first committed. Fix: make what a step sends depend only on what's recorded (the process's input, earlier steps' results), never on a read made in the step or a value made fresh (a new id, the time): read in a step of its own first, then send in the next, one after another; or give the changed work a step of a new name, which runs it afresh.
+Step … sent … twice with the same input in one run: a step's write is kept under a key made of what it is, so the second would only be answered as the first, not done again. Fix: make each send's input name what it's for (carry the item's id, the line it's about), or send the repeat from a step of its own.
 ```
 
 ## Operations & the pipeline
@@ -49,6 +49,14 @@ Step … sent … with other input than its first run did, in the step's send nu
 
 ```text wrap
 … was sent from …: it acts for no call, so nothing holds what it sends to anyone's contract. Fix: send it from the handler, awaited before the handler returns; work that runs after an operation is a job it enqueues (IJobs).
+```
+
+## Postgres
+
+### Step keys not installed
+
+```text wrap
+A process's step sent a write, and the schema … can't keep its key until the process's job completes: it lacks levee_idempotency_complete(text, text, text, text), which 0.0.1-alpha.5 adds. Fix: run LeveeSchema.Upgrade as the owner (migrationBuilder.UpgradeLeveeSchema()), then Levee's grants again.
 ```
 
 ## Vendor calls
