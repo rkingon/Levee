@@ -195,7 +195,7 @@ internal static partial class ReferencePages
 
     // --- Error codes. ---
 
-    public sealed record Code(string Name, string Value, ErrorKind? Kind, string? Means);
+    public sealed record Code(string Name, string Value, ErrorKind? Kind, string? Means, bool Web);
 
     public static IReadOnlyList<Code> Codes()
     {
@@ -203,7 +203,8 @@ internal static partial class ReferencePages
         var summaries = docs.Descendants("member").ToDictionary(m => (string)m.Attribute("name")!, m => m.Element("summary"), StringComparer.Ordinal);
         return [.. typeof(LeveeErrors).GetFields(BindingFlags.Public | BindingFlags.Static).Where(f => f.IsLiteral)
             .Select(f => new Code(f.Name, (string)f.GetRawConstantValue()!, f.GetCustomAttribute<LeveeCodeAttribute>()?.Kind,
-                summaries.GetValueOrDefault($"F:Levee.LeveeErrors.{f.Name}") is { } summary ? Xml(summary) : null))];
+                summaries.GetValueOrDefault($"F:Levee.LeveeErrors.{f.Name}") is { } summary ? Xml(summary) : null,
+                f.GetCustomAttribute<LeveeCodeAttribute>()?.Web == true))];
     }
 
     public static string Errors()
@@ -221,13 +222,29 @@ internal static partial class ReferencePages
             |---|---|---|---|---|
 
             """);
-        foreach (var code in Codes().OrderBy(c => c.Value, StringComparer.Ordinal))
-        {
-            var kind = code.Kind!.Value;
-            var transient = Transient(kind, code.Value);
-            text.Append(CultureInfo.InvariantCulture, $"| `{code.Value}` | {kind} | {ProblemView.StatusOf(kind)} | {transient} | {Cell(code.Means!)} |\n");
-        }
+        Rows(text, Codes().Where(c => !c.Web));
+        text.Append("""
+
+            ## A web's own
+
+            What a `Levee.Web` web answers a browser with itself, never an operation: no catalog lists them.
+
+            | Code | Kind | HTTP | Transient | What it means |
+            |---|---|---|---|---|
+
+            """);
+        Rows(text, Codes().Where(c => c.Web));
         return text.ToString();
+
+        void Rows(StringBuilder into, IEnumerable<Code> codes)
+        {
+            foreach (var code in codes.OrderBy(c => c.Value, StringComparer.Ordinal))
+            {
+                var kind = code.Kind!.Value;
+                var transient = Transient(kind, code.Value);
+                into.Append(CultureInfo.InvariantCulture, $"| `{code.Value}` | {kind} | {ProblemView.StatusOf(kind)} | {transient} | {Cell(code.Means!)} |\n");
+            }
+        }
     }
 
     /// <summary>What <see cref="Error.Transient"/> answers for a failure of the code's kind: what jobs and clients act on.</summary>

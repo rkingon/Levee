@@ -59,7 +59,7 @@ public sealed partial class ReferencePagesTests
         var codes = ReferencePages.Codes();
 
         Assert.All(codes, c => Assert.True(c.Kind is not null && !string.IsNullOrWhiteSpace(c.Means), $"{c.Name} needs [LeveeCode(kind)] and a <summary>."));
-        Assert.Equal(LeveeErrors.All.Order(StringComparer.Ordinal), codes.Select(c => c.Value).Order(StringComparer.Ordinal));
+        Assert.Equal(LeveeErrors.All.Order(StringComparer.Ordinal), codes.Where(c => !c.Web).Select(c => c.Value).Order(StringComparer.Ordinal));
     }
 
     [Fact]

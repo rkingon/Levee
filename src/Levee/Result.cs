@@ -220,7 +220,7 @@ public static class LeveeErrors
     public const string IdempotencyReplayed = "idempotency.replayed";
 
     /// <summary>A web refused a request that isn't a GET without its page's antiforgery token, or with one no longer valid (a sign-in since): reload the page.</summary>
-    [LeveeCode(ErrorKind.Validation)]
+    [LeveeCode(ErrorKind.Validation, Web = true)]
     public const string AntiforgeryInvalid = "antiforgery.invalid";
 
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
@@ -228,7 +228,6 @@ public static class LeveeErrors
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
-        AntiforgeryInvalid,
     };
 }
 
@@ -237,6 +236,12 @@ public static class LeveeErrors
 internal sealed class LeveeCodeAttribute(ErrorKind kind) : Attribute
 {
     public ErrorKind Kind { get; } = kind;
+
+    /// <summary>
+    /// A web answers it, never an operation: it stays out of <see cref="LeveeErrors.All"/>, so no operation counts as
+    /// declaring it and no catalog lists it.
+    /// </summary>
+    public bool Web { get; init; }
 }
 
 public readonly record struct Unit

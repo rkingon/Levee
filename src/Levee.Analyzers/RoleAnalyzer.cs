@@ -69,6 +69,11 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.PackageReference, Location.None, role, entry,
                     $"<LeveeAllowedReferences> admits only pure libraries, and {entry} reaches the database, the queue, a vendor or the dispatcher. Fix: remove {entry} from <LeveeAllowedReferences>; a web reaches the platform only through Levee.Client, sending the operation whose handler does what {entry} would"));
             }
+            foreach (var entry in allowed.Where(e => Admits(e, Retries)))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.PackageReference, Location.None, role, entry,
+                    $"<LeveeAllowedReferences> admits only pure libraries, and {entry} retries HTTP calls: around the Levee.Client it sends a write again, outside the idempotency key the client keeps across its own retries. Fix: remove {entry} from <LeveeAllowedReferences>; Levee.Client retries a transient failure itself, under one key (LeveeClientOptions.Retries and RetryWindow)"));
+            }
         }
         foreach (var assembly in context.Compilation.SourceModule.ReferencedAssemblySymbols)
         {
@@ -139,6 +144,9 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
 
     // The shared framework is a web's already, so its <LeveeAllowedReferences> is held only from the data, a vendor and the dispatcher.
     private static readonly string[] WebBarred = [.. DataAccess, "Levee.Http", "Levee.AspNetCore", "Levee.Mcp", "Levee.Testing"];
+
+    // A retry of its own around the Levee.Client repeats a write; the client's retries keep one idempotency key.
+    private static readonly string[] Retries = ["Polly"];
 
     /// <summary>
     /// ASP.NET Core's shared framework and what it brings (its auth handlers' token libraries among them), what a process

@@ -285,7 +285,8 @@ web's process.
 A pure library of values and functions (Markdig, Humanizer) is allowed by name, as in the core. A web's entry may not
 admit what reaches the data, a vendor or the dispatcher: an entry naming EF Core, Npgsql, `Microsoft.Data.*`, Dapper,
 Oxbow, `Levee.Http`, `Levee.AspNetCore`, `Levee.Mcp`, `Levee.EntityFrameworkCore`, `Levee.Oxbow` or `Levee.Testing`, or
-a wildcard wide enough to cover one, fails the build.
+a wildcard wide enough to cover one, fails the build. So does Polly: a retry of its own around the `LeveeClient` sends a
+write again outside the idempotency key the client keeps across its own retries (`LeveeClientOptions.Retries`).
 
 ```xml
 <LeveeAllowedReferences>Markdig;Humanizer*</LeveeAllowedReferences>

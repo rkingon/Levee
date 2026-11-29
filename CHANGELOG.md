@@ -19,7 +19,8 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   ignores a member it doesn't know, so a web newer than its platform is read without its `web`, never refused.
 - `LeveeErrors.AntiforgeryInvalid` (`antiforgery.invalid`, Validation): what `Levee.Web` refuses a request that isn't a
   GET with, without its page's antiforgery token or with one no longer valid; listed in
-  [the error codes](docs/reference/errors.md).
+  [the error codes](docs/reference/errors.md) as a web's own. It's not in `LeveeErrors.All`: no operation answers it, so
+  none counts as declaring it.
 
 ### Levee.Client
 - A web's calls carry the web, page and element they came from as one header, `Levee-Ui`, set for each request by
@@ -82,7 +83,7 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   (LEVEE002). Its packages are an allowlist, as the core's are (LEVEE008): the BCL, ASP.NET Core's shared framework and
   what it brings (`Microsoft.AspNetCore.*`, `Microsoft.Extensions.*`, `Microsoft.JSInterop`, `Microsoft.Net.Http.Headers`,
   `Microsoft.IdentityModel.*`), `Levee`, `Levee.Client`, `Levee.Web`, `OpenTelemetry*`, and the pure libraries its
-  `<LeveeAllowedReferences>` names, which may not admit EF Core, Npgsql, `Microsoft.Data.*`, Dapper, Oxbow or a Levee
+  `<LeveeAllowedReferences>` names, which may not admit EF Core, Npgsql, `Microsoft.Data.*`, Dapper, Oxbow, Polly or a Levee
   package a web may not reference. EF Core, Npgsql, `Microsoft.Data.*`, `System.Data.SqlClient`, Dapper, Oxbow,
   `Levee.EntityFrameworkCore` and `Levee.Oxbow` are told they reach the database or the queue. It does no I/O of its own
   (LEVEE012): what sends HTTP is held by its type however it's come by, but the `HttpClient` the `LeveeClient`'s

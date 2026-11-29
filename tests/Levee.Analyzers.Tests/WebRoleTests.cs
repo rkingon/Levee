@@ -173,6 +173,20 @@ public sealed class WebRoleTests
     }
 
     [Theory]
+    [InlineData("Polly", true)]
+    [InlineData("Polly.Core", true)]
+    [InlineData("Pol*", true)]
+    [InlineData("*", true)]
+    [InlineData("Markdig", false)]
+    public async Task A_webs_allowed_references_admit_no_retries_of_their_own(string entry, bool refused)
+    {
+        var output = await Probe.CompileAsync(new Probe.Settings("Web", new Dictionary<string, string> { ["LeveeAllowedReferences"] = entry }),
+            "public static class Mine;", "App", Levee);
+
+        Assert.Equal(refused, Messages(output, "LEVEE008").Any(m => m.Contains($"and {entry} retries HTTP calls", StringComparison.Ordinal)));
+    }
+
+    [Theory]
     [InlineData("Levee.AspNetCore")]
     [InlineData("Levee.Mcp")]
     public async Task A_web_that_serves_the_catalog_is_a_Host(string package)
