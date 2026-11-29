@@ -17,8 +17,8 @@ it (a test's fixture included). A principal made with a blank subject is refused
 - **Breaking:** a principal's subject is never blank. `Principal`'s constructor, and `with { Subject = ... }`, refuse a
   null, empty or whitespace subject with the fix (an opaque id that names no one, a token's `sub`; no subject is no one,
   `null`, 401), so the audit never records an operation as no one's, and no two callers without one share a subject. The
-  HTTP and MCP projections answer a principal the Host made so `internal`, logged with the fix, never the transient
-  `caller.unconfirmed` a client would retry; a job queued by one before this is cancelled rather than run as no one.
+  HTTP and MCP projections answer a principal the Host made so `internal`, not transient, logged with the fix, so neither
+  a client nor a job retries it; a job queued by one before this is cancelled rather than run as no one.
   `AnonymousPrincipal` ("anonymous") and a `SystemPrincipal` with a name are unchanged.
 - An `internal` failure says whether the same call may succeed later: one Levee knows the same call meets every time (an
   aggregate loaded in part, a child attached by hand, a save another interceptor suppressed) is answered not transient, so
@@ -56,7 +56,9 @@ it (a test's fixture included). A principal made with a blank subject is refused
   started and its first operation was answered `internal`. A database start didn't reach (a connection the context
   chooses per call, a server restarted since) and a Host built but never started (EF's design-time tools, a test that
   resolves the dispatcher) are still checked by their first operation; a Tool, the owner's work, checks nothing at its
-  start. The start's checks are a hook of Levee's own packages, so a check of what else a role reaches joins them.
+  start. Levee doesn't retry a database that isn't up: the start fails, and the orchestrator's restart policy retries it.
+  What passed is the Host's own, per model and target (each of server, database, role and search path apart), never
+  another Host's in the same process, whose registrations (Oxbow's) may differ. The start's checks are a hook of Levee's own packages, so a check of what else a role reaches joins them.
 - **An aggregate's parts in tables of their own.** A part that needs a table (a unique index, a foreign key of its own, a
   query of its rows) is a child row: an ordinary entity on a table of its own, held in one collection of one root
   (`HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()`), its required key to the root deleted

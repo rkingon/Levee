@@ -153,12 +153,15 @@ to register Oxbow or drop its tables, never to isolate or share its queue.
 
 The Host's start connects as the app's role, through the context's own connection, and runs the check before any hosted
 service starts: a database that doesn't hold, or that start can't reach, fails the start with the fix, so the Host never
-serves a request or works a queue against it. The database is migrated before the Host starts (a test's fixture
-migrates, then starts it); a Tool, the owner's work, checks nothing at its start. A database start didn't reach (a
-connection the context chooses per call, a server restarted since) and a Host built but never started are checked by
-their first operation, which fails with the same fix, answered `internal`, until the database holds. The check runs once
-per process for each server (its address, port and start time), database, role and search path: a policy dropped, or a
-grant added, after it ran isn't seen until the process restarts.
+serves a request or works a queue against it. Levee doesn't wait or retry: a database that isn't up yet fails the
+start, and the orchestrator's restart policy retries it with its backoff (Kubernetes' `restartPolicy: Always`, or
+`OnFailure` for a Job; Compose's `restart: on-failure`), so a rollout never completes on a Host that didn't start. The
+database is migrated before the Host starts (a test's fixture migrates, then starts it); a Tool, the owner's work, checks
+nothing at its start. A database start didn't reach (a connection the context chooses per call, a server restarted
+since) and a Host built but never started are checked by their first operation, which fails with the same fix, answered
+`internal`, until the database holds. The check runs once per Host for each server (its address, port and start time),
+database, role and search path, each its own, never joined into one name: a policy dropped, or a grant added, after it
+ran isn't seen until the process restarts.
 
 ## Per operation
 

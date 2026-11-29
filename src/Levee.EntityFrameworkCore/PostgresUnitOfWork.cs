@@ -23,6 +23,7 @@ public static class LeveePostgresServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         services.AddScoped<IUnitOfWorkFactory, PostgresUnitOfWorkFactory<TContext>>();
+        services.TryAddSingleton<IsolationChecked>();
         services.AddScoped<IFlush, EfFlush<TContext>>();
         services.AddScoped<AmbientTransaction>();
         services.AddScoped<IAmbientTransaction>(provider => provider.GetRequiredService<AmbientTransaction>());
@@ -470,16 +471,28 @@ internal static class UnregisteredOxbow
     ];
 }
 
+/// <summary>
+/// Where a transaction resolves names: the isolation check holds for that target alone. The server is named by its address and
+/// its start, since two clusters may share every name in it. Each part is its own, as quoted identifiers may hold any separator.
+/// </summary>
+internal sealed record IsolationTarget(string? Address, string? Port, string Started, string Database, string Role, string SearchPath);
+
+/// <summary>
+/// The targets a Host's isolation check passed, once per model and target: a table's policy comes with its migration, which runs
+/// before the app does, and the same context type may reach another database or schema by its options. The Host's own, not
+/// the process's: what it passed depends on what that Host registers (Oxbow's tables are left to the Host that registers it).
+/// </summary>
+internal sealed class IsolationChecked
+{
+    public System.Collections.Concurrent.ConcurrentDictionary<(Microsoft.EntityFrameworkCore.Metadata.IModel, IsolationTarget), byte> Passed { get; } = new();
+}
+
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
-    IEnumerable<OwnedRelations> owned) : IUnitOfWorkFactory
+    IEnumerable<OwnedRelations> owned, IsolationChecked isolated) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
     private readonly OneContext _one = one.Value;
-
-    // Once a process per model and target (server, database, role, search path): a table's policy comes with its migration, which runs
-    // before the app does, and the same context type may reach another database or schema by its options.
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Microsoft.EntityFrameworkCore.Metadata.IModel, string), byte> Isolated = new();
 
     /// <summary>
     /// Row-level security holds everything the context reads and writes: a migration that forgot a policy, or a view that reads
@@ -742,22 +755,19 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         return null;
     }
 
-    /// <summary>
-    /// Sets the transaction's scope, and in the same round trip says where it resolves names: the isolation check holds for
-    /// that target alone. The server is named by its address and its start, since two clusters may share every name in it.
-    /// </summary>
-    private Task<string> ScopeAsync(string key, string platform, CancellationToken ct) => db.Database.SqlQuery<string>($"""
-        select concat_ws(':', inet_server_addr(), inet_server_port(), pg_postmaster_start_time(), current_database(), current_user,
-          current_setting('search_path')) as "Value"
+    /// <summary>Sets the transaction's scope, and in the same round trip says where it resolves names.</summary>
+    private Task<IsolationTarget> ScopeAsync(string key, string platform, CancellationToken ct) => db.Database.SqlQuery<IsolationTarget>($"""
+        select inet_server_addr()::text as "Address", inet_server_port()::text as "Port", pg_postmaster_start_time()::text as "Started",
+          current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath"
         from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true)) as scoped
         """).SingleAsync(ct);
 
-    private async Task IsolatedAsync(string target, CancellationToken ct)
+    private async Task IsolatedAsync(IsolationTarget target, CancellationToken ct)
     {
-        if (!Isolated.ContainsKey((db.Model, target)))
+        if (!isolated.Passed.ContainsKey((db.Model, target)))
         {
             await VerifyIsolationAsync(ct);
-            Isolated.TryAdd((db.Model, target), 0);
+            isolated.Passed.TryAdd((db.Model, target), 0);
         }
     }
 

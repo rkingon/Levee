@@ -10,7 +10,8 @@ The Host's start runs them: connected as the app's role through the context's ow
 starts, it refuses a role row-level security doesn't bind, a table or view it doesn't hold, Oxbow's tables unregistered,
 a child table not held as its root, and a database it can't reach, and the Host doesn't start. A database start didn't
 reach (a connection chosen per call, a server restarted since) and a Host built but never started are still checked by
-their first operation; a Tool checks nothing at its start.
+their first operation; a Tool checks nothing at its start. Levee doesn't retry a database that isn't up: the start
+fails, and the orchestrator's restart policy (Kubernetes' `Always` or `OnFailure`, with its backoff) retries it.
 
 **Why:** A Host that starts answers its health checks and completes its rollout, so a refusal its first request finds is
 a deployment that looked healthy until traffic came. A Host already needs its database at start when it works a queue,

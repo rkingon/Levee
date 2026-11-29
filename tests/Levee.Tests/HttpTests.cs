@@ -89,6 +89,7 @@ public sealed class HttpTests : IAsyncDisposable
         // The host's bug, not a caller to retry: never caller.unconfirmed, which is transient.
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.Equal(LeveeErrors.Internal, problem.GetProperty("code").GetString());
+        Assert.False(problem.GetProperty("transient").GetBoolean());
         Assert.Empty(store.Begun);
         Assert.Empty(store.Audited);
     }

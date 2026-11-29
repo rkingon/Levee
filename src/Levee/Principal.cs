@@ -34,7 +34,8 @@ internal sealed class BlankSubjectException(string message) : ArgumentException(
     public static Error Answer(out string trace)
     {
         trace = System.Diagnostics.Activity.Current?.TraceId.ToHexString() ?? System.Diagnostics.ActivityTraceId.CreateRandom().ToHexString();
-        return Error.Internal(trace);
+        // Every call the Host makes so meets it again: a client or a job that retried would only repeat it.
+        return Error.Internal(trace, repeats: true);
     }
 }
 

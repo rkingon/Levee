@@ -846,6 +846,8 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         }
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
+        // The fixture's database has Oxbow's queue, which start refuses unless the Host registers Oxbow.
+        builder.Services.AddLeveeOxbow();
         using var host = builder.Build();
 
         if (refusal is null)
@@ -1379,6 +1381,43 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task A_host_doesnt_start_on_what_another_host_in_the_process_passed()
+    {
+        // Oxbow's tables are left to the Host that registers Oxbow: the same model and database passed by one is the other's to check.
+        Assert.Null(await RefusalOrNull<MapsNothingDb>(postgres.App));
+
+        Assert.Contains("Oxbow's tables are installed but the app doesn't register Oxbow", await Refusal<MapsNothingDb>(postgres.App, oxbow: false),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Targets_whose_names_would_join_alike_are_checked_each_on_its_own()
+    {
+        // ("app", "x:a,public") and ("app:x", "a,public") join alike with ':' between them; the second bypasses row-level security.
+        await postgres.ExecuteAsync("""create role "app:x" login password 'x' bypassrls; grant app to "app:x";""");
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddScoped<ChosenSchema>();
+        builder.Services.AddDbContext<MapsNothingDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<ChosenSchema>().Name == "per_call_a"
+            ? new NpgsqlConnectionStringBuilder(postgres.App) { SearchPath = "x:a,public" }.ConnectionString
+            : new NpgsqlConnectionStringBuilder(postgres.App) { Username = "app:x", Password = "x", SearchPath = "a,public" }.ConnectionString));
+        builder.Services.AddLeveePostgres<MapsNothingDb>();
+        builder.Services.AddLeveeOxbow();
+        using var host = builder.Build();
+
+        await host.StartAsync(Ct);
+        await using var scope = host.Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ChosenSchema>().Name = "colliding";
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Unwitnessed.Instance, Ct);
+        });
+        await host.StopAsync(Ct);
+
+        Assert.Contains("app:x bypasses row-level security", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_target_chosen_per_call_is_checked_by_its_first_operation_after_the_host_started()
     {
         await postgres.ExecuteAsync("""
@@ -1696,6 +1735,9 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         });
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
+        // The fixture's database has Oxbow's queue, which start refuses unless the Host registers Oxbow.
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddLeveeOxbow();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         using var host = builder.Build();
 
