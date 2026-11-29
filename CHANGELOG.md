@@ -26,6 +26,9 @@ Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-publ
   catalog against the scaffold's as one change that isn't breaking, where the placeholder's refusal (`access.unconfigured`)
   removed was breaking. Still a change, so `check` fails until it's written; once written, it's held as every catalog is.
 - `dotnet levee db isolate` and `share` take a table and column as the model maps them, case kept (`WorkOrders ShopId`).
+- `dotnet levee new`'s `.editorconfig` marks `src/**/Migrations/**.cs` generated code, so a migration `dotnet ef
+  migrations add` writes builds as written (its block namespace and array arguments were IDE0161 and CA1861, as errors).
+  Levee's rules still hold there: a forged scope setting or a wall-clock read in a migration still fails the build.
 
 ### Documentation
 - `docs/jobs.md`'s process example declares its input beside the process, in Application, where LEVEE115 wants it.
