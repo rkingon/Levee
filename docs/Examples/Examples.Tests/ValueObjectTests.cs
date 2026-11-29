@@ -13,6 +13,7 @@ public sealed class ValueObjectTests
     [InlineData("ABC123456")]
     [InlineData("ABC-12345")]
     [InlineData(" ABC-123456")]
+    [InlineData(@"ABC-123456\n")]
     public void A_serial_number_that_doesnt_match_its_pattern_is_refused_on_the_wire(string serial)
     {
         var sent = $$"""{ "tenant": "acme", "serial": "{{serial}}" }""";
@@ -41,16 +42,36 @@ public sealed class ValueObjectTests
         Assert.Equal("$.serial", refused.Path);
     }
 
-    [Fact]
-    public void An_email_address_is_read_as_one_or_refused()
+    [Theory]
+    [InlineData("ada.example.com")]
+    [InlineData("ada@")]
+    [InlineData("@example.com")]
+    [InlineData("a@b@example.com")]
+    [InlineData("ada@bad domain")]
+    [InlineData("ada@example")]
+    [InlineData(" ada@example.com")]
+    [InlineData("ada..lovelace@example.com")]
+    [InlineData(@"ada@example.com\n")]
+    public void An_address_the_email_format_doesnt_name_is_refused_on_the_wire(string owner)
     {
-        Assert.True(EmailAddress.TryParse(" Ada@Example.com ", out var ada));
-        Assert.Equal("ada@example.com", ada.Value);
-        Assert.False(EmailAddress.TryParse("ada.example.com", out _));
-        Assert.False(EmailAddress.TryParse("ada@", out _));
-        Assert.False(EmailAddress.TryParse("@example.com", out _));
-        Assert.False(EmailAddress.TryParse("a@b@example.com", out _));
-        Assert.Throws<JsonException>(() =>
-            JsonSerializer.Deserialize<DeviceView>("""{ "serial": "ABC-123456", "owner": "nobody" }""", LeveeJson.Options));
+        var sent = $$"""{ "serial": "ABC-123456", "owner": "{{owner}}" }""";
+
+        var refused = Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<DeviceView>(sent, LeveeJson.Options));
+
+        Assert.Equal("$.owner", refused.Path);
+    }
+
+    [Fact]
+    public void An_email_address_is_read_as_one_in_lower_case()
+    {
+        Assert.True(EmailAddress.TryParse("Ada.Lovelace+devices@Example.co.uk", out var ada));
+        Assert.Equal("ada.lovelace+devices@example.co.uk", ada.Value);
+    }
+
+    [Fact]
+    public void A_value_never_made_by_its_parse_isnt_written()
+    {
+        // Levee refuses a default on the wire, so the converters needn't guard against one.
+        Assert.ThrowsAny<InvalidOperationException>(() => JsonSerializer.Serialize(new DeviceView(default, default), LeveeJson.Options));
     }
 }

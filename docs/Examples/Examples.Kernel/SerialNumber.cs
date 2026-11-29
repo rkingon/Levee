@@ -19,7 +19,8 @@ public readonly partial record struct SerialNumber
 
     public static bool TryParse(string? text, out SerialNumber serial)
     {
-        var valid = text is not null && Matches().IsMatch(text);
+        // The whole string, as a schema's pattern reads it: .NET's $ also matches before a final newline.
+        var valid = text is not null && Matches().Match(text) is { Success: true } match && match.Length == text.Length;
         serial = valid ? new SerialNumber(text!) : default;
         return valid;
     }

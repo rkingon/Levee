@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Levee;
 
 namespace Examples.Kernel;
@@ -7,22 +8,25 @@ namespace Examples.Kernel;
 // begin-snippet: value-object
 [JsonConverter(typeof(EmailAddressJson))]
 [ValueObject(typeof(string), Format = "email")]
-public readonly record struct EmailAddress
+public readonly partial record struct EmailAddress
 {
     private EmailAddress(string value) => Value = value;
 
     public string Value { get; }
 
+    // Only what "email" names: a dot-atom local part, at most 64 long, at a domain of labels, 254 in all.
     public static bool TryParse(string? text, out EmailAddress address)
     {
-        var value = text?.Trim().ToLowerInvariant();
-        var at = value?.IndexOf('@') ?? -1;
-        var valid = value is { Length: <= 254 } && at > 0 && at == value.LastIndexOf('@') && at < value.Length - 1;
-        address = valid ? new EmailAddress(value!) : default;
+        var valid = text is { Length: <= 254 } && Mailbox().Match(text) is { Success: true } match && match.Length == text.Length
+            && text.IndexOf('@') <= 64;
+        address = valid ? new EmailAddress(text!.ToLowerInvariant()) : default;
         return valid;
     }
 
     public override string ToString() => Value;
+
+    [GeneratedRegex(@"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")]
+    private static partial Regex Mailbox();
 }
 
 internal sealed class EmailAddressJson : JsonConverter<EmailAddress>

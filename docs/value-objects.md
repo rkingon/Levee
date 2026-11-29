@@ -9,29 +9,34 @@ before any handler runs.
 
 ## You write
 
-The value in Kernel: a type the app owns, made only by its own parse, with a converter on the type that reads it through
-that parse and refuses what doesn't. `[ValueObject]` says what the converter writes, and what the value takes (`Format`).
+The value in Kernel: a type the app owns, made by its own parse, with a converter on the type that reads it through that
+parse and refuses what doesn't. `[ValueObject]` says what the converter writes, and what the value takes (`Format`): a
+promise every client reads, so the parse accepts only what the format names. A struct also has `default`, which no parse
+made; Levee refuses to write one as anything its schema doesn't allow (below), so the converter needn't guard it.
 
 <!-- snippet: value-object -->
 ```csharp
 [JsonConverter(typeof(EmailAddressJson))]
 [ValueObject(typeof(string), Format = "email")]
-public readonly record struct EmailAddress
+public readonly partial record struct EmailAddress
 {
     private EmailAddress(string value) => Value = value;
 
     public string Value { get; }
 
+    // Only what "email" names: a dot-atom local part, at most 64 long, at a domain of labels, 254 in all.
     public static bool TryParse(string? text, out EmailAddress address)
     {
-        var value = text?.Trim().ToLowerInvariant();
-        var at = value?.IndexOf('@') ?? -1;
-        var valid = value is { Length: <= 254 } && at > 0 && at == value.LastIndexOf('@') && at < value.Length - 1;
-        address = valid ? new EmailAddress(value!) : default;
+        var valid = text is { Length: <= 254 } && Mailbox().Match(text) is { Success: true } match && match.Length == text.Length
+            && text.IndexOf('@') <= 64;
+        address = valid ? new EmailAddress(text!.ToLowerInvariant()) : default;
         return valid;
     }
 
     public override string ToString() => Value;
+
+    [GeneratedRegex(@"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")]
+    private static partial Regex Mailbox();
 }
 
 internal sealed class EmailAddressJson : JsonConverter<EmailAddress>
@@ -45,7 +50,9 @@ internal sealed class EmailAddressJson : JsonConverter<EmailAddress>
 <!-- end-snippet -->
 
 A code or identifier with a fixed format declares it, `Pattern = ...`, from the same constant its converter matches
-against, so the pattern every schema shows is the one the converter holds a value to:
+against, so the pattern every schema shows is the one the converter holds a value to. A schema's pattern is read against
+the whole string, as JavaScript reads `$`; .NET's `$` also matches before a final newline, so the parse holds the match to
+the whole value:
 
 <!-- snippet: value-object-pattern -->
 ```csharp
@@ -62,7 +69,8 @@ public readonly partial record struct SerialNumber
 
     public static bool TryParse(string? text, out SerialNumber serial)
     {
-        var valid = text is not null && Matches().IsMatch(text);
+        // The whole string, as a schema's pattern reads it: .NET's $ also matches before a final newline.
+        var valid = text is not null && Matches().Match(text) is { Success: true } match && match.Length == text.Length;
         serial = valid ? new SerialNumber(text!) : default;
         return valid;
     }
@@ -119,16 +127,20 @@ internal sealed class FindDeviceHandler(IDevices devices) : IOperationHandler<Fi
 
 In Kernel, the one role Contracts, Domain and Application all reference ([roles](reference/roles.md)): Contracts can't see
 Domain, so a value that both a contract and an aggregate carry is declared below both. Kernel references nothing but the
-BCL, `Microsoft.Extensions.*.Abstractions` and Levee (LEVEE008), so a value's rules are its own and nothing else's. A value only the domain uses, which no contract carries (an aggregate's typed id that never crosses the
-wire, as [Aggregates](aggregates.md#you-write)' `TeamId`), can stay in Domain; it moves to Kernel the day a contract
-carries it.
+BCL, `Microsoft.Extensions.*.Abstractions` and Levee (LEVEE008), so a value's rules are its own and nothing else's. A
+value only the domain uses, which no contract carries (an aggregate's typed id that never crosses the wire, as
+[Aggregates](aggregates.md#you-write)' `TeamId`), can stay in Domain; it moves to Kernel the day a contract carries it.
 
-What isn't one value isn't a value object: a value with members of its own (an address, an amount and its currency) is a
-plain positional record the serializer writes, with no converter. A set of names is an enum, which the catalog lists by
-name and never carries behind a value object.
+What isn't one value isn't a value object. A value with members of its own (an address, an amount and its currency) is
+two types: the contract's, a plain positional record declared beside its operations in Contracts, which the serializer
+writes with no converter; and the domain's, in Domain or Kernel, with its rules. The handler maps one to the other.
+LEVEE104 refuses a contract's record from any other assembly, Kernel's included, because a contract's records are judged
+and published where its operations are: a record shared with the domain would change the wire whenever the domain
+changed it, with nothing to compare. A set of names is an enum, which the catalog lists by name and never carries behind
+a value object.
 
-The database stores what the converter writes: the context maps the type to its column with a value conversion, as
-[Aggregates](aggregates.md#you-write) maps `TeamId`.
+The converter is the wire, and only the wire. How the database stores the value is the context's choice, made apart from
+it: a value conversion to one column, as [Aggregates](aggregates.md#you-write) maps `TeamId`, or columns of its own.
 
 ## On the wire
 
@@ -155,9 +167,11 @@ converter that would take anything can't make its schema a lie. A `JsonException
 `input.invalid`, a validation failure whose fields name the member it broke on (`$.serial`); over HTTP, a 400
 `application/problem+json`.
 
-A value object for the scalar it writes, or back, changes nothing a caller sends, so it isn't breaking. A format or
-pattern changed is breaking ([What strands whom](clients.md#members-values-and-cases)): a caller, a queued job or a kept
-answer may hold a value the new one refuses.
+A scalar wrapped in a value object that declares no format or pattern, or unwrapped back, changes nothing a caller
+sends, so it isn't breaking. A format or pattern added, changed or removed is breaking, and `diff` says so
+([What strands whom](clients.md#members-values-and-cases)): a caller, a queued job or a kept answer may hold a value the
+new one refuses, and a client may hold one to what the old one promised. So a string made a `SerialNumber` with its
+pattern is a breaking change to every operation that carries it.
 
 ## What holds it
 
@@ -178,11 +192,19 @@ public readonly record struct PartCode(string Value);
 ```
 <!-- end-snippet -->
 
-- **Startup:** the catalog holds the same as the Host starts, from the wire's own metadata
-  ([startup checks](reference/startup-checks.md)).
-- **The wire:** Levee's one contract wire hands a converter only the JSON its `[ValueObject]` says it writes.
-- **What nothing holds:** that the converter matches the pattern it declares. One constant for both, as above, and a test
-  of the converter keep them together:
+- **Startup:** the catalog, as the Host starts, refuses a value object (`[ValueObject]` with a converter on its type)
+  written as an enum or as anything but one JSON scalar ([startup checks](reference/startup-checks.md)). That the two
+  attributes come together is the build's alone: a type with `[ValueObject]` and no converter passes the start and is
+  written as an object.
+- **The wire, reading:** Levee's one contract wire hands a converter only the JSON its `[ValueObject]` says it writes, so
+  `null` or a member left out where the member takes none is refused before the converter sees it.
+- **The wire, writing:** a struct's `default`, never made by its parse, written as anything its `[ValueObject]` doesn't
+  say (the `null` a string's default holds, or an exception from a converter that never expected one), is refused:
+  [Unset value object](reference/run-time-checks.md#unset-value-object), `internal`, since an unset value is a bug of
+  whatever made it. A result rolls back with it; an input sent typed runs nothing. A default its converter writes as its
+  scalar (a count of 0) is written as it is.
+- **What nothing holds:** that the converter matches the pattern or format it declares. One constant for both, as above,
+  and a test of the converter keep them together:
 
 <!-- snippet: value-object-test -->
 ```csharp
@@ -191,6 +213,7 @@ public readonly record struct PartCode(string Value);
 [InlineData("ABC123456")]
 [InlineData("ABC-12345")]
 [InlineData(" ABC-123456")]
+[InlineData(@"ABC-123456\n")]
 public void A_serial_number_that_doesnt_match_its_pattern_is_refused_on_the_wire(string serial)
 {
     var sent = $$"""{ "tenant": "acme", "serial": "{{serial}}" }""";

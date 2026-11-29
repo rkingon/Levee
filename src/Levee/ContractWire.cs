@@ -43,7 +43,8 @@ internal static class ContractWire
         {
             written = JsonSerializer.SerializeToElement(operation, descriptor.InputType, LeveeJson.Options);
         }
-        catch (Exception e)
+        // The sender's bug, not input a caller could correct: the dispatcher answers it internal.
+        catch (Exception e) when (e is not UnsetValueObjectException)
         {
             return Refused(descriptor, e, refused: null);
         }
@@ -118,3 +119,9 @@ internal static class ContractWire
         return Error.Validation(LeveeErrors.InvalidInput, $"{descriptor.Name}: its input was refused.");
     }
 }
+
+/// <summary>
+/// A value object's default written to the wire as something its schema doesn't allow: a bug of whatever made the value,
+/// answered <c>internal</c>, never a caller's input to correct.
+/// </summary>
+internal sealed class UnsetValueObjectException(string message, Exception? inner) : InvalidOperationException(message, inner);
