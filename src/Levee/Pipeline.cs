@@ -78,6 +78,41 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     public TPrincipal PrincipalAs<TPrincipal>()
         where TPrincipal : Principal =>
         Principal as TPrincipal ?? throw new InvalidOperationException($"{Descriptor.Name} runs as a {Principal.GetType().Name}, not a {typeof(TPrincipal).Name}.");
+
+    private readonly List<TrackedEvent> _tracked = [];
+
+    /// <summary>
+    /// A product event of the app's own (a <see cref="ProductEventAttribute"/> record), redacted as it's tracked. A write's
+    /// commits with its audit record, so a rollback sends nothing; a read's is observed once the read succeeds. Its type is
+    /// what makes it one: a name and a bag of properties would compile with a typo and couldn't be redacted (LEVEE119).
+    /// </summary>
+    public void Track<TEvent>(TEvent productEvent)
+        where TEvent : class
+    {
+        ArgumentNullException.ThrowIfNull(productEvent);
+        var type = productEvent.GetType();
+        if (!EventFacts.Declared(type))
+        {
+            throw new InvalidOperationException(EventChecks.TrackedNoEvent.Format(Descriptor.Name, type.Name));
+        }
+        var tracked = new TrackedEvent(type, EventFacts.EventOf(type), LeveeJson.Redact(productEvent, type, LeveeJson.Options));
+        lock (_tracked)
+        {
+            _tracked.Add(tracked);
+        }
+    }
+
+    /// <summary>What the handler tracked, in order.</summary>
+    internal IReadOnlyList<TrackedEvent> Tracked
+    {
+        get
+        {
+            lock (_tracked)
+            {
+                return [.. _tracked];
+            }
+        }
+    }
 }
 
 public sealed class SubscriptionContext(Principal principal, OperationDescriptor descriptor, WorkScope scope) : ICallContext
@@ -106,7 +141,11 @@ internal sealed class CurrentOperation
 /// Relations a Levee package installs and answers for (Oxbow's queue), by schema-qualified name: their owner's, so the
 /// isolation check leaves exactly these alone, never a whole prefix an app's table could share.
 /// </summary>
-internal sealed record OwnedRelations(IReadOnlyList<string> Names);
+/// <param name="Names">The relations, schema-qualified.</param>
+/// <param name="Verify">What the package holds the app's role to on them, asked on its connection before the first
+/// operation: each refusal, with its fix.</param>
+internal sealed record OwnedRelations(IReadOnlyList<string> Names,
+    Func<System.Data.Common.DbConnection, System.Data.Common.DbTransaction?, CancellationToken, Task<IReadOnlyList<string>>>? Verify = null);
 
 /// <summary>What a unit of work may see and do. A null <see cref="Key"/> is platform scope, or no scope at all when <see cref="Unscoped"/>.</summary>
 /// <param name="Key">The scope row-level security holds the operation to; null when it's every scope's or none's.</param>
@@ -126,6 +165,10 @@ public sealed record AccessRequest(Principal Principal, OperationDescriptor Oper
 /// The app's authorization, asked once per operation before its unit of work opens. Required: without one, resolving the
 /// dispatcher fails, at the first operation. Handlers never check permissions.
 /// </summary>
+[Brief("Who may do what",
+    Shape = "The app's one IAccessPolicy, in Composition (or the Host), asked once per operation before its unit of work opens: it decides by the operation's access and its scope (request.Scope.Key), and declares what it refuses with [Refuses]. Handlers never authorize.",
+    Index = "the app's one `IAccessPolicy`, in Composition",
+    Doc = "LEVEE113")]
 public interface IAccessPolicy
 {
     /// <returns>Null to allow; the refusal otherwise.</returns>
@@ -136,6 +179,10 @@ public interface IAccessPolicy
 /// An app's check that needs the operation's own transaction (a membership row, a lease), run after the unit of work opens
 /// and before the handler. Registered as scoped; every one is asked, in registration order.
 /// </summary>
+[Brief("A check that needs the database (a membership row, a lease)",
+    Shape = "An IAdmission in Composition, run in the operation's transaction before its handler, declaring what it refuses with [Refuses]. It decides, and sends, enqueues or calls nothing.",
+    Index = "an `IAdmission` in Composition, declaring `[Refuses]`",
+    Doc = "LEVEE117")]
 public interface IAdmission
 {
     /// <returns>Null to admit; the refusal otherwise.</returns>
@@ -146,12 +193,20 @@ public interface IAdmission
 /// How an operation ended: <see cref="Error"/> is null when it committed (or a subscription opened). <see cref="Input"/> is as
 /// the audit keeps it, secrets redacted; <see cref="Scope"/> is null when it never got one.
 /// </summary>
-public sealed record OperationOutcome(OperationDescriptor Operation, string Input, WorkScope? Scope, Principal Principal, Error? Error);
+public sealed record OperationOutcome(OperationDescriptor Operation, string Input, WorkScope? Scope, Principal Principal, Error? Error)
+{
+    /// <summary>What it answered, redacted as its input is (a [Secret] it issues is <c>"[secret]"</c>), when it succeeded; null otherwise.</summary>
+    public string? Result { get; init; }
+}
 
 /// <summary>
 /// Told how every dispatched operation ended, after its unit of work committed or rolled back, in a DI scope of its own: so
 /// what it keeps of a refusal isn't rolled back with it. To keep something, it dispatches an operation of its own.
 /// </summary>
+[Brief("A record of how every operation ended, a refusal included",
+    Shape = "An IOperationOutcome, told after each operation's unit of work commits or rolls back, with the input and a success's Result redacted as the audit keeps them, within LeveeOptions.OutcomeTimeout: what it keeps, it keeps by dispatching an operation of its own.",
+    Index = "an `IOperationOutcome`, keeping what it keeps through an operation",
+    Doc = "docs/operations.md#How an operation ended")]
 public interface IOperationOutcome
 {
     Task RecordAsync(OperationOutcome outcome, CancellationToken ct);
@@ -163,6 +218,10 @@ public interface IOperationOutcome
 /// calls instead of saving. A flush that fails fails the operation, however it's caught: every later flush, and the commit,
 /// throws the same failure, so nothing the operation wrote commits.
 /// </summary>
+[Brief("A later query in the same operation must see its own pending writes",
+    Shape = "Taken by the adapter, and flushed: pending writes go out inside the open transaction, which the dispatcher still commits. Never SaveChanges.",
+    Index = "`IFlush.FlushAsync`, never `SaveChanges`",
+    Doc = "LEVEE004")]
 public interface IFlush
 {
     Task FlushAsync(CancellationToken ct);
@@ -172,6 +231,10 @@ public interface IFlush
 /// Who a job runs as: given the <see cref="JobPrincipal"/> stored with it (whoever enqueued it), the app's own principal,
 /// looked up as it is now. Without one, jobs run as the <see cref="JobPrincipal"/> itself.
 /// </summary>
+[Brief("A job that runs as its enqueuer is now (their roles today, not at enqueue)",
+    Shape = "An IJobPrincipals in Composition, turning the JobPrincipal stored with each job back into the app's own principal; one restored as someone else cancels the job.",
+    Index = "an `IJobPrincipals` in Composition",
+    Doc = "docs/jobs.md#An operation as a job")]
 public interface IJobPrincipals
 {
     ValueTask<Principal> RestoreAsync(JobPrincipal job, CancellationToken ct);
@@ -187,14 +250,93 @@ internal interface IAmbientTransaction
     (System.Data.Common.DbConnection Connection, System.Data.Common.DbTransaction Transaction)? Current { get; }
 }
 
-internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subject, string Operation, string Input);
+/// <summary>
+/// One write's audit record: who, what, where, its input and result redacted, and how it came in (<see cref="Facts"/>), which
+/// product events are read from.
+/// </summary>
+internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subject, string Operation, string Input)
+{
+    public string? Result { get; init; }
+    public SubjectKind SubjectKind { get; init; }
+    public Entry Entry { get; init; }
+    public CredentialKind? Credential { get; init; }
+    public HttpArrival? Http { get; init; }
+    public string? TraceId { get; init; }
+    public string? AppVersion { get; init; }
+    public IReadOnlyList<TrackedEvent> Events { get; init; } = [];
+
+    /// <summary>
+    /// The stamps beyond the five every installation keeps, as one JSON object for <c>levee_audit_write</c>: a stamp a later
+    /// release adds is another member, never another signature.
+    /// </summary>
+    public string Facts()
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer = new System.Text.Json.Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            if (Result is not null)
+            {
+                writer.WritePropertyName("result");
+                writer.WriteRawValue(Storable(Result));
+            }
+            writer.WriteString("subject_kind", EventFacts.Name(SubjectKind));
+            writer.WriteString("entry", EventFacts.Name(Entry));
+            writer.WriteString("credential", EventFacts.Name(Credential));
+            if (Http is { } http)
+            {
+                writer.WriteStartObject("http");
+                writer.WriteString("route", http.Route);
+                writer.WriteString("method", http.Method);
+                writer.WriteEndObject();
+            }
+            writer.WriteString("trace_id", TraceId);
+            writer.WriteString("app_version", AppVersion);
+            if (Events.Count > 0)
+            {
+                writer.WriteStartArray("events");
+                foreach (var each in Events)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("event", each.Name);
+                    writer.WritePropertyName("properties");
+                    writer.WriteRawValue(Storable(each.Properties));
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+            }
+            writer.WriteEndObject();
+        }
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    /// <summary>
+    /// JSON as jsonb takes it: a NUL in a string, which the wire may carry and jsonb refuses, is U+FFFD, so a result that holds
+    /// one is still recorded rather than failing the write it records.
+    /// </summary>
+    private static string Storable(string json)
+    {
+        if (!json.Contains("\\u0000", StringComparison.OrdinalIgnoreCase))
+        {
+            return json;
+        }
+        static System.Text.Json.Nodes.JsonNode? Clean(System.Text.Json.Nodes.JsonNode? node) => node switch
+        {
+            System.Text.Json.Nodes.JsonObject o => new System.Text.Json.Nodes.JsonObject(o.Select(m => KeyValuePair.Create(m.Key.Replace('\0', '\uFFFD'), Clean(m.Value)))),
+            System.Text.Json.Nodes.JsonArray a => new System.Text.Json.Nodes.JsonArray([.. a.Select(Clean)]),
+            System.Text.Json.Nodes.JsonValue v when v.TryGetValue<string>(out var text) => System.Text.Json.Nodes.JsonValue.Create(text.Replace('\0', '\uFFFD')),
+            _ => node?.DeepClone(),
+        };
+        return Clean(System.Text.Json.Nodes.JsonNode.Parse(json))?.ToJsonString() ?? "null";
+    }
+}
 
 /// <summary>
 /// A retried write's key: one request, by who sent it, what to, and the hash of its input. <paramref name="Replayable"/> says
 /// whether its result may be answered again at all (not when its contract declares a secret), so what was kept is never read
-/// when it may not be.
+/// when it may not be. <paramref name="Lifetime"/> is null for a key held until it's released (a process's step's).
 /// </summary>
-internal sealed record IdempotencyKey(string Subject, string Operation, string Key, byte[] InputHash, TimeSpan Lifetime, bool Replayable);
+internal sealed record IdempotencyKey(string Subject, string Operation, string Key, byte[] InputHash, TimeSpan? Lifetime, bool Replayable);
 
 /// <summary>What claiming a key found: one of four, and only a kept result carries the wire it answered.</summary>
 internal abstract record IdempotencyClaim
@@ -233,8 +375,11 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// </summary>
     void Expect();
 
-    /// <summary>Records the entry in this transaction: it commits or rolls back with the operation.</summary>
-    Task AuditAsync(AuditEntry entry, CancellationToken ct);
+    /// <summary>
+    /// Records the entry in this transaction as it commits, after its last save, with every aggregate its saves wrote: it
+    /// commits or rolls back with the operation.
+    /// </summary>
+    void Audit(AuditEntry entry);
 
     /// <summary>
     /// Claims <paramref name="key"/> in this transaction, or says what the request that claimed it committed. An equal claim
@@ -249,7 +394,15 @@ internal interface IUnitOfWork : IAsyncDisposable
     void Keep(IdempotencyKey key, string? result);
 
     /// <summary>
-    /// Returns once the store answered that it committed. A refusal the store answers (a deferred constraint) rolled it
+    /// Removes, in this transaction, the keys processes in the job table <paramref name="jobs"/> kept for their steps' writes,
+    /// once each one's job has completed or is gone.
+    /// </summary>
+    Task SweepProcessKeysAsync(string jobs, CancellationToken ct);
+
+    /// <summary>
+    /// Returns once the store answered that it committed. <paramref name="ct"/> stops what comes before COMMIT (the last save,
+    /// the audit, the key's result), which then rolls back; once COMMIT is sent it isn't cancelled, since a cancelled wait
+    /// would leave the caller not knowing whether it happened. A refusal the store answers (a deferred constraint) rolled it
     /// back; a transaction the store had already aborted is <see cref="TransactionAbortedException"/>; one whose answer never
     /// came is <see cref="CommitUnconfirmedException"/>. Each way, its witness was told first.
     /// </summary>
@@ -320,8 +473,10 @@ internal sealed class TransactionAbortedException(Exception cause)
 /// </summary>
 internal interface IUnitOfWorkFactory
 {
-    /// <summary>Opens a transaction, telling <paramref name="witness"/> as it opens and as it ends.</summary>
-    Task<IUnitOfWork> BeginAsync(WorkScope scope, ITransactionWitness witness, CancellationToken ct);
+    /// <summary>
+    /// Opens a transaction for <paramref name="principal"/>, telling <paramref name="witness"/> as it opens and as it ends.
+    /// </summary>
+    Task<IUnitOfWork> BeginAsync(WorkScope scope, Principal principal, ITransactionWitness witness, CancellationToken ct);
 
     /// <summary>
     /// What a failure from the store, beginning or inside a unit of work, means for the caller: an undeclared write, a

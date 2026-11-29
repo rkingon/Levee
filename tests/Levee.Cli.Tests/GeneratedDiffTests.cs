@@ -16,7 +16,7 @@ public sealed class GeneratedDiffTests
         public sealed record Put({{members}}) : IOperation<int>;
         """;
 
-    private static IReadOnlyList<CatalogChange> Changes(string was, string now) => CatalogDiff.Between(Generated.Catalog(was), Generated.Catalog(now));
+    private static IReadOnlyList<CatalogChange> Changes(string was, string now) => CatalogDiff.Between(Generated.Published(was), Generated.Published(now));
 
     private const string Converter = """
         public sealed class CodeJson : System.Text.Json.Serialization.JsonConverter<Code>
@@ -76,7 +76,7 @@ public sealed class GeneratedDiffTests
             return;
         }
         Assert.Empty(Generated.Refusals(source));
-        var catalog = Generated.Catalog(source);
+        var catalog = Generated.Published(source);
         Assert.Empty(CatalogDiff.Of(CatalogFile.Serialize(catalog), CatalogFile.Name, catalog));
     }
 
@@ -232,6 +232,95 @@ public sealed class GeneratedDiffTests
         Assert.Contains("an answer kept under its key before (a retry's replay) may be without it, written before it was added", lost.Message, StringComparison.Ordinal);
     }
 
+    private static string Scored(string issued, string retired = "") => $$"""
+        using Levee;
+        namespace App;
+        {{retired}}
+        public sealed record Issued({{issued}});
+        [Operation("keys.issue", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+        public sealed record Issue(string Name) : IOperation<Issued>;
+        """;
+
+    /// <summary>
+    /// The alpha.4 audit's open item: a result member removed (it had a default) and added again with another type (it has
+    /// one) passed each step's diff, and an answer kept before both read the old shape under the new name. A removal now
+    /// retires its name on the record, which the build then refuses to take again, and dropping the retirement is a break.
+    /// </summary>
+    [Fact]
+    public void A_result_members_name_once_retired_never_comes_back_as_another_shape()
+    {
+        var first = Scored("string Key, int Score = 0");
+        var retired = Scored("string Key", "[Retired(\"score\")]");
+
+        var unretired = Assert.Single(Changes(first, Scored("string Key")));
+        Assert.True(unretired.Breaking);
+        Assert.Contains("an answer kept under its key before (a retry's replay) holds it as int, and its name, not retired, may come back as another shape", unretired.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Fix: retire its name, [Retired(\"score\")] on App.Issued, so nothing takes it again with another shape.", unretired.Message, StringComparison.Ordinal);
+        Assert.Equal(new CatalogChange("keys.issue", false, "result.score is gone, its name retired."), Assert.Single(Changes(first, retired)));
+
+        // The record carries its history: the catalog lists what it retired, read back as written.
+        var published = Generated.Published(retired);
+        Assert.Equal(["score"], ((RecordShape)Assert.Single(published.Operations).Types["App.Issued"]).Retired);
+        Assert.Contains("\"retired\": [\n", CatalogFile.Serialize(published), StringComparison.Ordinal);
+        Assert.Equal(CatalogFile.Serialize(published), CatalogFile.Serialize(CatalogFile.Parse(CatalogFile.Serialize(published), CatalogFile.Name)));
+        Assert.Empty(Changes(retired, retired));
+
+        Assert.Contains("LEVEE104", Generated.Refusals(Scored("string Key, string Score = \"\"", "[Retired(\"score\")]")));
+        var back = Changes(retired, Scored("string Key, string Score = \"\""));
+        Assert.Contains(back, c => c.Breaking && c.Message.StartsWith("result no longer retires score, so another member may take it: ", StringComparison.Ordinal)
+            && c.Message.Contains("an answer kept under its key before (a retry's replay) may hold score as the member it retired was", StringComparison.Ordinal)
+            && c.Message.EndsWith("Fix: keep [Retired(\"score\")] on App.Issued: a retired name stays retired.", StringComparison.Ordinal));
+        Assert.Contains(back, c => !c.Breaking && c.Message == "result.score is new, with a default.");
+    }
+
+    private static string Watched(string item, string retired = "") => $$"""
+        using Levee;
+        namespace App;
+        {{retired}}
+        public sealed record Item({{item}});
+        [Operation("scores.watch", "member", Platform = true)]
+        public sealed record Watch(string Name) : ISubscription<Item>;
+        """;
+
+    public sealed record ItemBefore(int Score = 0);
+
+    public sealed record ItemAfter(string Score = "gold");
+
+    /// <summary>
+    /// A stream's item is kept nowhere, but its client is built on some catalog: one built before a name was retired holds the
+    /// member it retired, so a retirement dropped strands it, as it does what was kept.
+    /// </summary>
+    [Fact]
+    public void A_retirement_dropped_from_a_stream_item_strands_a_client_built_before_it()
+    {
+        var first = Watched("int Score = 0");
+        var second = Watched("", "[Retired(\"score\")]");
+        var third = Watched("string Score = \"gold\"");
+
+        Assert.DoesNotContain(Changes(first, second), c => c.Breaking);
+        var dropped = Assert.Single(Changes(second, third), c => c.Breaking);
+        Assert.StartsWith("result no longer retires score, so another member may take it: a client built on catalog.json, or one built before it, may hold score as the member it retired was",
+            dropped.Message, StringComparison.Ordinal);
+
+        // The first release's client reading the third's item, as it reads every answer: tolerant of a member it doesn't know (LeveeJson.Answers).
+        var answers = new JsonSerializerOptions(LeveeJson.Options) { UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip };
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<ItemBefore>(JsonSerializer.Serialize(new ItemAfter(), LeveeJson.Options), answers));
+    }
+
+    /// <summary>A fix prints the attribute to write, so it's C# whatever the wire name holds: a quote, a backslash, a line break.</summary>
+    [Fact]
+    public void A_removals_fix_is_the_attribute_as_CSharp_writes_it()
+    {
+        const string Name = "x\"y\\z\n\u2028";
+        var issued = $$"""[property: System.Text.Json.Serialization.JsonPropertyName({{Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(Name, quote: true)}})] int Points = 0""";
+
+        var fix = Assert.Single(Changes(Scored($"string Key, {issued}"), Scored("string Key"))).Message;
+
+        var attribute = fix[fix.IndexOf("[Retired(", StringComparison.Ordinal)..(fix.IndexOf(")] on App.Issued", StringComparison.Ordinal) + 2)];
+        Assert.Empty(Generated.Refusals(Scored("string Key", attribute)));
+        Assert.Equal([Name], ((RecordShape)Assert.Single(Generated.Catalog(Scored("string Key", attribute))).Types["App.Issued"]).Retired);
+    }
+
     private static string Expire(string members) => $$"""
         using Levee;
         namespace App;
@@ -244,8 +333,9 @@ public sealed class GeneratedDiffTests
     public void An_input_member_that_loses_its_default_strands_a_job_queued_before_it_was_added()
     {
         var first = Expire("string Key");
-        var second = Expire("string Key, int Days = 2");
-        var third = Expire("string Key, int Days");
+        // Added nullable, as a write a process may send takes one: a step's key leaves a null out, as it was without it.
+        var second = Expire("string Key, int? Days = null");
+        var third = Expire("string Key, int? Days");
 
         Assert.DoesNotContain(Changes(first, second), c => c.Breaking);
         var lost = Assert.Single(Changes(second, third));

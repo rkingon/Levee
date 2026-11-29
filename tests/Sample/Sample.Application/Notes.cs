@@ -45,6 +45,8 @@ internal sealed class CreateNoteHandler(INotes notes, IBannedWords banned, IFlus
         }
         var note = Note.Create(operation.Id, operation.Tenant, text.Value, context.Now);
         notes.Add(note);
+        // Tracked before the write is flushed: one that fails to commit sends nothing.
+        context.Track(new NoteWritten(note.Id, note.Text.Value, note.Text.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length));
         // Written inside the operation, so the view carries the version just written.
         await flush.FlushAsync(ct);
         return View(note);
@@ -77,6 +79,12 @@ internal sealed class ListNotesHandler(INotes notes) : IOperationHandler<ListNot
 {
     public async Task<Result<IReadOnlyList<NoteView>>> HandleAsync(ListNotes operation, OperationContext context, CancellationToken ct) =>
         (await notes.ListAsync(ct)).Select(CreateNoteHandler.View).ToList();
+}
+
+internal sealed class NoteHistoryHandler(IAggregateHistory history) : IOperationHandler<NoteHistory, IReadOnlyList<NoteChangeView>>
+{
+    public async Task<Result<IReadOnlyList<NoteChangeView>>> HandleAsync(NoteHistory operation, OperationContext context, CancellationToken ct) =>
+        (await history.OfAsync(operation.Id, ct)).Select(c => new NoteChangeView(c.At, c.Subject, c.Operation)).ToList();
 }
 
 internal sealed class TranslateNoteHandler(INotes notes, ITranslations translations) : IOperationHandler<TranslateNote, TranslationView>

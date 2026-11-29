@@ -24,20 +24,8 @@ operations and sends them through the `Dispatcher`; Test, tests.
 Dependencies point inward: Domain knows nothing of Application, Application nothing of its adapters, a Host nothing it
 doesn't compose. A reference outward lets the core depend on a detail.
 
-| Role | May reference |
-|---|---|
-| Kernel | Kernel |
-| Contracts | Kernel, Contracts |
-| Domain | Kernel, Domain |
-| Application | Kernel, Contracts, Domain, Application |
-| Adapter | Kernel, Contracts, Domain, Application, Infrastructure (never another Adapter) |
-| Infrastructure | Kernel, Infrastructure |
-| Composition | all but Host, Tool and Test |
-| Host | all but Host, Tool and Test |
-| Client | Kernel, Contracts, Client |
-| Projection | Kernel, Contracts, Projection |
-| Tool | what a Host sees, but Client and Projection (carried through a Composition, so long as it names nothing of theirs); nothing references a Tool |
-| Test | all |
+What each role may reference is [the roles reference](reference/roles.md), generated from the analyzer's own role graph
+(`Roles.Allowed`), so it's the graph the build holds.
 
 A Tool may carry a Projection or a Client among its references, through the Composition it registers from: a Composition
 that maps the app's public API is still the Tool's to reference. What the Tool names of a Projection's or a Client's
@@ -99,29 +87,37 @@ and `TimeString` are the wall clock, like `DateTime.Now`.
 One operation is one transaction, committed once, after the handler and the audit. A `SaveChanges` or a transaction
 of your own commits half an operation, or commits what the audit never saw.
 
+Wrong:
+
+<!-- snippet: levee004-wrong -->
 ```csharp
-// Wrong
-db.Notes.Add(note);
-await db.SaveChangesAsync(ct);
+public async Task AddAsync(Note note, CancellationToken ct)
+{
+    db.Notes.Add(note);
+    await db.SaveChangesAsync(ct);
+}
+```
+<!-- end-snippet -->
 
-// Right: change state; the dispatcher commits, or rolls back on an error
-db.Notes.Add(note);
-return view;
+Right: change state and return; the dispatcher commits, or rolls back on an error. Where a later query in the same
+operation must see the insert, flush it, which sends it inside the open transaction without committing:
 
-// Right: a later query in the same operation must see the insert
+<!-- snippet: levee004-right -->
+```csharp
 internal sealed class EfNotes(AppDbContext db, IFlush flush) : INotes
 {
     public async Task AddAsync(Note note, CancellationToken ct)
     {
         db.Notes.Add(note);
-        await flush.FlushAsync(ct); // sent inside the open transaction, not committed
+        await flush.FlushAsync(ct);
     }
 }
 ```
+<!-- end-snippet -->
 
 Raw SQL is held to the same rule: a constant or interpolated statement that begins, commits, rolls back or shapes a
 transaction (`ExecuteSqlRaw("commit; begin")`, a command's `CommandText`) is refused, and so is `TransactionScope` and a
-savepoint. So is SQL that sets `levee.scope` or `levee.platform`, the settings row-level security trusts, however it's
+savepoint. So is SQL that sets `levee.scope` or `levee.platform`, the settings row-level security trusts, or the caller a job is held to (`levee.subject`, `levee.system`, `levee.caller_scope`), however it's
 spelled (`set_config`, `SET`, an update of `pg_settings`): set by code of the app's, they'd move the operation into another
 tenant's rows. Only the unit of work sets them, and only it calls the idempotency key functions (`levee_idempotency_*`)
 and `levee_audit_write`: SQL that does (text that begins as a statement does, `select`, `with` or a `DO` block, wherever
@@ -200,33 +196,49 @@ so a directory of the app's own named like a generator isn't exempt. LEVEE006 it
 
 An aggregate root guards its invariants. A public setter or a mutable collection lets anyone skip them, whether it's
 declared on the root or on a class the root derives from; a type deriving `List<T>` or implementing a writable collection
-interface is a mutable collection. So does one on a part the root hands out (a line in the list it shows, a value it
-holds): a part is a record whose members are its parameters, or a class with no public setter.
+interface is a mutable collection. So does one on a part the root hands out (a child row in the list it shows, a value it
+holds): a part is a class with no public setter, or a record whose members are its parameters.
 
 ```csharp
 // Wrong
-public sealed class Order : IAggregateRoot
+public sealed class Invoice : IAggregateRoot
 {
-    public OrderStatus Status { get; set; }
+    public InvoiceStatus Status { get; set; }
     public List<Line> Lines { get; } = [];
 }
 
-// Right
-public sealed record Line(Guid Id, int Units);
-public sealed class Order : IAggregateRoot
+// Right: each line a row of its own table, so the database holds one line per SKU (a unique index)
+public sealed class Line
+{
+    internal Line(Guid id, InvoiceId invoiceId, Guid tenantId, string sku, int units) { ... }
+    public Guid Id { get; private set; }
+    public InvoiceId InvoiceId { get; private set; }
+    public Guid TenantId { get; private set; }   // the invoice's scope, set as the invoice adds the line
+    public string Sku { get; private set; }
+    public int Units { get; private set; }
+}
+public sealed class Invoice : IAggregateRoot
 {
     private readonly List<Line> _lines = [];
-    public OrderStatus Status { get; private set; }
+    public InvoiceStatus Status { get; private set; }
     public IReadOnlyList<Line> Lines => _lines;
 
-    public Result<Order> Add(Line line)
+    public Result<Line> Add(Guid id, string sku, int units)
     {
-        if (Status != OrderStatus.Open) return Error.Conflict("order.closed", "A closed order takes no lines.");
+        if (Status != InvoiceStatus.Open) return Error.Conflict("invoice.closed", "A closed invoice takes no lines.");
+        var line = new Line(id, Id, TenantId, sku, units);
         _lines.Add(line);
-        return this;
+        return line;
     }
 }
 ```
+
+The line is an entity on a table of its own, `HasMany(i => i.Lines).WithOne().HasForeignKey(l => l.InvoiceId).IsRequired()`,
+its table isolated as the invoice's and held to its scope (`HoldChildToRoot`). Any change to a line is written as a write
+of the invoice's row, so the invoice's version covers it; a value with no constraint of its own (an address) is a record
+on the root's row, a complex type. [aggregates.md](aggregates.md) has the mapping, each concurrency case, what's
+refused at start and as a save runs, and the bypasses: a set-based write of a child table is refused, and raw SQL runs
+past every version. Write aggregates through their roots.
 
 ## LEVEE008: Inner roles reference only the BCL and abstractions
 
@@ -297,6 +309,21 @@ var json = await File.ReadAllTextAsync("rates.json", ct);
 internal sealed class QuoteHandler(IRates rates) : IOperationHandler<Quote, QuoteView> { ... }
 ```
 
+Levee's own ports reach the database or the queue (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the
+`Dispatcher`, a process's `ProcessContext`), so they're Application's alone, whether named, extended by an interface of
+anyone's, or called through one: a Domain type that takes one decides an invariant from what its caller's scope happens
+to hold. The handler takes the port and hands the aggregate what it read; a process sends from its own `RunAsync`, which
+is handed its `ProcessContext`. A name read for its text (`nameof`) is none.
+
+```csharp
+// Wrong, in Domain
+public bool CanClose(IAggregateHistory history) { ... }
+
+// Right: the handler reads, the aggregate decides from a value
+var changes = await history.OfAsync(order.Id, ct);
+order.Close(changes.Count, context.Now);
+```
+
 Naming an exception or an enum from an I/O namespace isn't I/O, nor is a doc comment's `cref`, nor a value like
 `HttpMethod` or a header value. A reader, writer or document given a path (`new StreamReader("x")`, `XDocument.Load("x")`), a
 temporary file, and a member named without its type (`using static System.IO.File`) are.
@@ -345,6 +372,10 @@ called from Composition, so its options are parsed inside that extension, not by
 registration's shape: it returns the `IServiceCollection` (or nothing), and Composition calls it to register, as a
 statement, chained into the next registration, or returned from its own; one called for a value (a count, a client it
 builds) is the adapter's logic run from Composition, and is refused.
+
+An app whose Host composes itself has no Composition to call it from, and a Host calls nothing of an adapter's
+(LEVEE013): there, and wherever else, the setup is marked `[AdapterSetup]` and its project's generated registration calls
+it (LEVEE118).
 
 ```csharp
 // Adapter
@@ -432,12 +463,26 @@ raw SQL rules of LEVEE004. A set-based write (raw SQL, `ExecuteUpdate`) runs pas
 and audited with the operation, but an update of a root's table isn't held to the version a caller saw
 (`IVersionedOperation`); a change that must be is the aggregate's own method, saved through its repository. The
 operation's connection is Levee's alone: Oxbow's inserts join it through `IOxbowTransactionAccessor`, which is Oxbow's
-to read, so the app's code reading its `Current` fails the build (a job is enqueued through `IJobs` or `IOxbowClient`),
+to read, so the app's code reading its `Current` fails the build (a job is enqueued through `IJobs`),
 and a connection an app's type takes is one of its own, a record's too. Hearing what changed (Postgres `LISTEN`) is Levee's own connection's: raise with `IChangeSignals.RaiseAsync`
 in the operation, and watch with `IChangeSignals.WatchAsync` in a subscription. A record that must survive the operation rolling back (a paid vendor call) is an internal operation,
 sent as the system by Composition's or the Host's own code, which makes the principal there and hands it to nothing
 (LEVEE021): the adapter takes a shared interface that Composition implements by dispatching, as LEVEE016 shows. Work as the database's owner is a Tool's; Composition and a Host may resolve the data source
 to configure the context with.
+
+Oxbow's client (`IOxbowClient`, `IOxbowNpgsqlClient`) is the queue's own, on the jobs role's data source: it reads,
+cancels and inserts any tenant's jobs, outside the operation's transaction and scope. Holding it (a parameter, a field, a
+property, a local, a lambda's, or resolving it from the container) fails the build in every role but a Tool, which
+administers the queue as the owner. A job is enqueued through `IJobs` from the handler, in the operation's transaction;
+what it does is an operation, run through the pipeline as whoever enqueued it.
+
+```csharp
+// Wrong, in an adapter: every tenant's jobs, as the jobs role
+internal sealed class Outbox(IOxbowClient oxbow) : IOutbox { ... }
+
+// Right: an operation enqueued from the handler, as its caller, in its transaction
+await jobs.EnqueueAsync(new SendReceipt(order.Id), null, ct);
+```
 
 A separate bounded context's context (`[SeparateContext]`: identity's, for the library that serves it) is outside every
 operation, so the app's own code never holds it, in any role: a field, a property, a parameter, a local, a return of it,
@@ -506,7 +551,7 @@ Reflection is refused where the analyzer can name the Levee type statically: a l
 `GetTypeInfo()`, or a local, or a field initialized in the same file, holding one; and an `[UnsafeAccessor]` whose target
 is one (its first parameter's type, or the type a constructor accessor returns; `[UnsafeAccessorType("Levee...")]` too).
 It's static analysis: a type reached through a parameter, a field set elsewhere, a name built at run time or an assembly's
-`GetTypes()` isn't seen. Those are deliberate, and the [trust model](decisions.md#trust-model) answers them, not the
+`GetTypes()` isn't seen. Those are deliberate, and the [trust model](security.md#what-holds-it) answers them, not the
 build.
 
 ## LEVEE021: Who an operation runs as is decided where the app composes
@@ -557,36 +602,36 @@ once whichever node it's on, never a hosted service's loop, which runs on every 
 
 A Projection's routes act as the caller the app authenticates, where it authenticates them: its `Map` extension takes the
 caller as a delegate the Host or Composition supplies, as `MapLeveeOperations` does. A route whose credential is in its
-URL (a customer's status link) is no exception: its caller is the token, so the delegate reads the token and makes a
+URL (a note's share link) is no exception: its caller is the token, so the delegate reads the token and makes a
 principal scoped to what it opens, and the access policy grants that principal that one thing. An anonymous caller and a
 token in the input leave the operation to authenticate, which the policy never sees:
 
 ```csharp
 // Wrong: the Projection decides its caller is anyone, and the operation checks the token
-endpoints.MapGet("/status/{token}", (string token, Dispatcher dispatcher, CancellationToken ct) =>
-    dispatcher.SendAsync(new GetOrderStatus(token), new AnonymousPrincipal(), ct));
+endpoints.MapGet("/shared/{token}", (string token, Dispatcher dispatcher, CancellationToken ct) =>
+    dispatcher.SendAsync(new GetSharedNote(token), new AnonymousPrincipal(), ct));
 
-// Right. Kernel: the caller a link makes, scoped to its shop and naming its one order
-public sealed record LinkPrincipal(Guid Shop, Guid Order) : Principal($"link/{Order}"), IScopedPrincipal
+// Right. Kernel: the caller a link makes, scoped to its tenant and naming its one note
+public sealed record LinkPrincipal(Guid Tenant, Guid Note) : Principal($"link/{Note}"), IScopedPrincipal
 {
-    string IScopedPrincipal.ScopeKey => Shop.ToString();
+    string IScopedPrincipal.ScopeKey => Tenant.ToString();
 }
 
 // Projection: the caller is the delegate's to make; the route reads it
-public static IEndpointRouteBuilder MapStatusPage(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller)
+public static IEndpointRouteBuilder MapSharedNote(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller)
 {
-    endpoints.MapGet("/status/{token}", async (HttpContext http, Dispatcher dispatcher, CancellationToken ct) =>
+    endpoints.MapGet("/shared/{token}", async (HttpContext http, Dispatcher dispatcher, CancellationToken ct) =>
         await caller(http) is LinkPrincipal link
-            ? Page(await dispatcher.SendAsync(new GetOrderStatus(link.Order), link, ct), http)
+            ? Page(await dispatcher.SendAsync(new GetSharedNote(link.Note), link, ct), http)
             : Results.NotFound());
     return endpoints;
 }
 
-// Composition: verifies the route's token, a LinkPrincipal for that order or an AnonymousPrincipal
-endpoints.MapStatusPage(http => StatusLinks.PrincipalAsync(http));
+// Composition: verifies the route's token, a LinkPrincipal for that note or an AnonymousPrincipal
+endpoints.MapSharedNote(http => ShareLinks.PrincipalAsync(http));
 
-// Composition's access policy: a link opens its one order (GetOrderStatus is CallerScoped, in the link's shop)
-LinkPrincipal link => request.Input is GetOrderStatus status && status.Order == link.Order ? null : Error.Forbidden(...),
+// Composition's access policy: a link opens its one note (GetSharedNote is CallerScoped, in the link's tenant)
+LinkPrincipal link => request.Input is GetSharedNote shared && shared.Note == link.Note ? null : Error.Forbidden(...),
 ```
 
 ## LEVEE022: Change signals go only through IChangeSignals
@@ -607,6 +652,16 @@ await signals.RaiseAsync("notes.changed", note.Id.ToString(), ct);
 Watch with `IChangeSignals.WatchAsync` in a subscription's handler. The analyzer sees the channel's name in a literal, a
 constant, a concatenation or an interpolation; a name put together at run time by a call (`string.Join`, configuration)
 isn't seen, and is the trust model's to answer.
+
+Oxbow's channels (`oxbow_control`, `oxbow_insert`, `oxbow_leadership`, `oxbow_sequence`) are its workers': a control
+message cancels, pauses or resumes any tenant's jobs, and a listener hears every tenant's queue. Postgres holds no
+privilege on a channel, so SQL of the app's own that notifies or listens on one fails the build the same way; `IJobs`
+notifies Oxbow with the operation's transaction ([open](decisions/oxbow-control-messages-held-to-the-queue.md)).
+
+```csharp
+// Wrong: every tenant's queue paused, by hand
+await db.Database.ExecuteSqlAsync($"select pg_notify('public.oxbow_control', {pause})", ct);
+```
 
 ## LEVEE023: A vendor is called only through its typed provider client
 
@@ -637,13 +692,13 @@ internal sealed class StripePayments(HttpClient http) : IPayments
         Map(await http.PostAsJsonAsync("v1/charges", charge, ct));
 }
 
-// Right: the vendor's API as the vendor writes it, each action declared once, a charge keyed by its order
+// Right: the vendor's API as the vendor writes it, each action declared once, a charge keyed by its send id
 [Provider("stripe", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class StripeApi(ProviderClient<StripeApi> stripe)
 {
     [ProviderAction("charges.create", Acts.ByKey)]
-    public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string orderId, CancellationToken ct) =>
-        stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey($"order-{orderId}"), ct);
+    public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string sendId, CancellationToken ct) =>
+        stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey(sendId), ct);
 }
 
 // Right: the adapter maps the vendor's records into the app's own
@@ -705,23 +760,28 @@ So these are refused, each where it's written:
   hole with a format;
 - a key sent by an action that isn't `Acts.ByKey`.
 
-What the caller passes the action's parameters is the caller's to take from what the operation was asked (an order's
-id); the client holds the rest before a send, and its last handler holds every attempt to the key it was taken with.
+What the caller passes the action's parameters is the caller's to take from what the operation was asked (a send id
+its input carries); the client holds the rest before a send, and its last handler holds every attempt to the key it was
+taken with. A key names each distinct send the app means: give each intended send its own stable key, made of what
+durably names it (the subscription and its billing period, the id of the event that calls for it) and kept in the job's
+input or on the aggregate; the entity's id alone only for an action meant once per entity, ever. A subscription's charge
+keyed by the subscription alone is charged once, whatever the billing periods after
+([what a key names](providers.md#what-a-key-names)).
 
 ```csharp
 // Wrong: a key made where it's sent, a new one each run
 [ProviderAction("charges.create", Acts.ByKey)]
-public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string orderId, CancellationToken ct)
+public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string sendId, CancellationToken ct)
 {
-    var key = orderId;
+    var key = sendId;
     key += Guid.NewGuid();
     return stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey(key), ct);
 }
 
-// Right: the request built in the send, its key made of what the action was handed
+// Right: the request built in the send, its key the send id the action was handed
 [ProviderAction("charges.create", Acts.ByKey)]
-public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string orderId, CancellationToken ct) =>
-    stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey($"order-{orderId}"), ct);
+public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string sendId, CancellationToken ct) =>
+    stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey(sendId), ct);
 ```
 
 A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`) or read (`ProviderReply.Read<T>`, or the 2xx body
@@ -805,7 +865,9 @@ sees Application; a test may declare its own), as a public, top-level, non-gener
   (`[ValueObject(typeof(Tier))]`: the member's type is the enum); its members each have a value of their own (an alias,
   `Big = Large`, is written by one name, so what a caller means by the other is lost) and a name of their own, told apart
   whatever its case (`Pro` and `PRO` are both `pro`); a record's members are each written under a name of their own the
-  same way; a choice's cases each have a discriminator of their own (two under `"x"` leave a reader no way to tell which it
+  same way, and never under one the record retired (`[Retired("score")]`, which a member removed leaves behind: what was
+  written with the old member, a job queued or an answer kept, would be read as the new; a choice has no members to retire);
+  a choice's cases each have a discriminator of their own (two under `"x"` leave a reader no way to tell which it
   was sent; `"1"` and `1` are two), and each is a record, never a value object, an enum or another choice (the wire writes
   a case as an object carrying its `$type`, which a scalar has nowhere to put); and a member's default is a value the wire writes and reads back as itself, since `catalog.json` records it as what
   a caller that leaves the member out is read as: not a struct's zero (`Guid Id = default`, whose JSON only its converter
@@ -819,6 +881,8 @@ public enum Tier { Pro, PRO }                                // refused: both ar
 [Flags] public enum Tags { None = 0, Red = 1, Blue = 2 }     // refused: Red | Blue has no name; a set is List<Tag>
 public enum Size { Small, [JsonStringEnumMemberName("xl")] Large } // refused: a member is written by its own name, large
 public sealed record Note(string Text = null!);              // refused: null where the member takes none
+[Retired("score")] public sealed record Player(string Score); // refused: score is retired, so a kept int is read as this string
+[Retired("score")] public sealed record Player(string Grade);  // in the language: a new shape under a name of its own
 public sealed record Order(int Copies = 1, Plan Plan = Plan.Free, Guid? Batch = null, string Note = ""); // in the language
 ```
 - **Value objects say what they write**: a type of the app's that a converter of its own writes, in the input or the
@@ -1100,20 +1164,22 @@ one (two roots keyed by `Guid`), or a root with a composite key; the fix is a ty
 reference:
 
 ```csharp
-public readonly record struct WorkOrderId(Guid Value);                              // Kernel
-e.Property(o => o.Id).HasConversion(id => id.Value, value => new WorkOrderId(value)); // the context
-public sealed record AddPart(WorkOrderId Order, string Part, uint Version) : ..., IVersionedOperation<WorkOrderId>
+public readonly record struct InvoiceId(Guid Value);                              // Kernel
+e.Property(i => i.Id).HasConversion(id => id.Value, value => new InvoiceId(value)); // the context
+public sealed record AddLine(InvoiceId Invoice, string Item, uint Version) : ..., IVersionedOperation<InvoiceId>
 {
     uint IVersionedOperation.ExpectedVersion => Version;
-    WorkOrderId IVersionedOperation<WorkOrderId>.RootId => Order;
+    InvoiceId IVersionedOperation<InvoiceId>.RootId => Invoice;
 }
 ```
 
 How the handler reaches the root (its repository, or a helper of Application's that holds it) is the build's to leave
-alone: it's held at run time. Other roots it reads first (the mechanic it assigns) aren't held. An edit on a version
+alone: it's held at run time. Other roots it reads first (the customer it bills) aren't held. An edit on a version
 that moved on is refused even when it would write nothing: its precondition failed. A versioned operation that creates a
 root, or changes any aggregate besides the one it names, is a bug, answered `internal`: what follows in another
-aggregate is an operation of its own, enqueued as a job.
+aggregate is an operation of its own, enqueued as a job. A change to one of the root's child rows is a change of the root:
+held to the version the caller saw as the root's own is, and a child added to another root's collection changes that
+aggregate, so it's refused the same way.
 
 ## LEVEE115: What a job keeps is in the contract language
 
@@ -1202,3 +1268,109 @@ internal sealed class Quota(IUsage usage) : IAdmission
         await usage.OverAsync(context.Principal.Subject, ct) ? Error.Forbidden("quota.exceeded", "Over quota.") : null;
 }
 ```
+
+## LEVEE118: An adapter's setup is its registration's to call
+
+What an adapter needs beyond its ports (a provider's typed client, its options, a vendor's SDK) is registered once,
+wherever the app composes: a Host that composes itself, a Composition project, a Tool, a test. A method marked
+`[AdapterSetup]` is that registration: the Adapter project's generated registration calls it from every root's
+`AddLeveeOperations`, with the root's configuration, once per service collection however many roots compose it, so no
+Host or Composition calls it, and a Host that composes itself needs no exception to LEVEE013. So it's held to what its
+registration can call, and to being called by nothing else: an internal static method of an Adapter project, neither
+generic nor async (the app's composition would end before what it awaits), in a type the registration can name (not a
+generic type, a file-local one or one private to another), taking `(IServiceCollection services, IConfiguration
+configuration)` and answering nothing or the `IServiceCollection`. A call to it written by hand, from another setup or
+anywhere else in its project, is refused: it would set it up twice, and a provider registered twice is refused as the
+app starts.
+
+One taking `IConfiguration?` is handed none when the root passed none, and reads what it needs as the adapter is
+resolved, so a root that never resolves the adapter (a Tool, a test of something else) composes without it. One taking
+`IConfiguration` needs it: a root that passes none is told so before anything of the project is registered.
+
+A typed client several adapters share is an Infrastructure project's, with a registration of its own that Composition,
+or a Host that composes itself, calls ([providers.md](providers.md)).
+
+```csharp
+// Adapter: called by the project's registration, wherever the app composes
+internal static class AcmeSetup
+{
+    [AdapterSetup]
+    internal static void AddAcme(IServiceCollection services, IConfiguration? configuration) =>
+        services.AddLeveeProvider<AcmeApi>(http => http.BaseAddress = new Uri(configuration?["Acme:Url"]
+            ?? throw new InvalidOperationException("Acme:Url is Acme's base address: set it wherever Acme serves.")));
+}
+
+// Wrong: public, so a Host or Composition could register it again (LEVEE118)
+[AdapterSetup]
+public static IServiceCollection AddAcme(this IServiceCollection services, IConfiguration configuration) => services;
+```
+
+## LEVEE119: A product event is declared, never improvised
+
+Every operation is a product event already: its call, committed with the audit or observed, under its catalog name.
+`[ProductEvent("Invoice Issued")]` on the operation renames it, `[ProductEvent(Ignore = true)]` leaves it out (a
+poll, a history read). A fact the operation doesn't say (a first invoice sent, a trial converted) is an event of the
+app's own, and it's a type: a `[ProductEvent]` record in Contracts, tracked from the handler with `context.Track`. Its
+type is what the catalog names and `dotnet levee diff` holds across a deploy (a report downstream is keyed by its name
+and reads its members), what the audit redacts by (`[Secret]`, `[Personal]`), and what a drain selects by. A name and a
+bag of properties would compile with a typo, change shape unseen, and leak what nothing marks.
+
+So the build holds four things:
+
+- **`context.Track` takes a declared event, by its static type**: a `[ProductEvent]` record that isn't an operation. An
+  anonymous type, `object`, a dictionary, a record without the mark, a type parameter, or an operation (whose own call
+  is its event) is refused where it's tracked.
+- **A declared event is a public sealed record in Contracts**, top-level and not generic, its members its parameters, in
+  the contract language as an operation's are (LEVEE104's: no `object`, no raw JSON, no member besides its parameters).
+  A test declares its own in its project. Its name, `[ProductEvent("Trial Converted")]` or its type's, is never empty and
+  never another event's in its project; `Ignore = true` means nothing on it, since it's sent only when a handler tracks it.
+- **On an operation**, a name is never empty, and never given with `Ignore = true`.
+- **A drain asks an event what it is by type**: `e.Is<IssueInvoice>()`, or `o.Filter.On<IssueInvoice>()` on the
+  drain, never `ProductEvent.Operation` or `ProductEvent.Event` compared to a name written by hand (`==`, `Equals`, a
+  pattern, a switch). A typo compiles, and renaming the operation or its event passes the comparison by. A test may
+  compare them: asserting the names its events go by is what it's for.
+
+Wrong: a name and a bag of properties, tracked as an event.
+
+<!-- snippet: levee119-wrong -->
+```csharp
+public static void Imported(OperationContext context, int count) =>
+    context.Track(new { Event = "Notes Imported", Count = count });
+```
+<!-- end-snippet -->
+
+Right: the event declared in Contracts, and tracked by its type.
+
+<!-- snippet: event-declared -->
+```csharp
+// A fact the operation itself doesn't say: a record in Contracts, its members in the contract language, marked as an input's are.
+[ProductEvent("Notes Imported")]
+public sealed record NotesImported(int Count, [property: Personal] string ImportedFrom);
+```
+<!-- end-snippet -->
+
+<!-- snippet: event-track -->
+```csharp
+internal sealed class ImportNotesHandler(INotes notes) : IOperationHandler<ImportNotes, int>
+{
+    public async Task<Result<int>> HandleAsync(ImportNotes operation, OperationContext context, CancellationToken ct)
+    {
+        foreach (var line in operation.Lines)
+        {
+            await notes.AddAsync(Note.Create(context.NewId(), operation.Tenant, line, context.Now), ct);
+        }
+        // Commits with the write's audit record, so a rollback sends nothing.
+        context.Track(new NotesImported(operation.Lines.Count, operation.ImportedFrom));
+        return operation.Lines.Count;
+    }
+}
+```
+<!-- end-snippet -->
+
+A drain asks by type too: `e.Is<ImportNotes>()`, or `o.Filter.On<ImportNotes>()` on the drain, never
+`e.Event == "Notes Imported"`.
+
+The catalog lists each operation's event where it isn't its catalog name (`"event": "Invoice Issued"`, or `"event":
+null` when it's left out) and every declared event under `events`, its name, type and shape, and `diff` holds them as
+it holds an operation's result: a renamed, removed or newly left-out event, or a change of shape a reader can't read, is
+breaking ([Product events](events.md#in-the-catalog)).

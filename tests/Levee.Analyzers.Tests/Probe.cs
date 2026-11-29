@@ -52,17 +52,22 @@ internal static class Probe
     /// <param name="Documented">GenerateDocumentationFile: doc comments are checked, and a public member without one is CS1591.</param>
     /// <param name="Config">Analyzer config keys, as an .editorconfig or .globalconfig sets them.</param>
     /// <param name="Exe">An executable, not a library.</param>
+    /// <param name="WarningsAsErrors">TreatWarningsAsErrors, as the solution builds: a compiler warning (a null dereference) is an error.</param>
+    /// <param name="Files">More files of the project beside the source, each at its path.</param>
     public sealed record Settings(string Role, IReadOnlyDictionary<string, string>? Properties = null, IReadOnlyList<string>? NoWarn = null,
-        bool Documented = false, IReadOnlyDictionary<string, string>? Config = null, bool Exe = false, string? Path = null);
+        bool Documented = false, IReadOnlyDictionary<string, string>? Config = null, bool Exe = false, string? Path = null, bool WarningsAsErrors = false,
+        IReadOnlyDictionary<string, string>? Files = null);
 
     public static async Task<Output> CompileAsync(Settings settings, string source, string assembly = "Probe", params MetadataReference[] references)
     {
         var compilationOptions = new CSharpCompilationOptions(settings.Exe ? OutputKind.ConsoleApplication : OutputKind.DynamicallyLinkedLibrary,
-                nullableContextOptions: NullableContextOptions.Enable)
+                nullableContextOptions: NullableContextOptions.Enable, generalDiagnosticOption: settings.WarningsAsErrors ? ReportDiagnostic.Error : ReportDiagnostic.Default)
             .WithSpecificDiagnosticOptions((settings.NoWarn ?? []).Select(id => KeyValuePair.Create(id, ReportDiagnostic.Suppress)));
         var parse = CSharpParseOptions.Default.WithDocumentationMode(settings.Documented ? DocumentationMode.Diagnose : DocumentationMode.Parse);
-        var compilation = CSharpCompilation.Create(assembly, [CSharpSyntaxTree.ParseText(source, parse, path: settings.Path ?? $"{assembly}.cs")],
-            [.. Framework, .. references, .. references.Any(r => r.Display?.EndsWith("Levee.dll", StringComparison.Ordinal) == true) ? LeveeDependencies : []],
+        var compilation = CSharpCompilation.Create(assembly, [CSharpSyntaxTree.ParseText(source, parse, path: settings.Path ?? $"{assembly}.cs"),
+                .. (settings.Files ?? new Dictionary<string, string>()).Select(f => CSharpSyntaxTree.ParseText(f.Value, parse, path: f.Key))],
+            // One assembly per file name, the first given: a project's own references repeat the framework and Levee's dependencies.
+            DistinctFiles([.. Framework, .. references, .. references.Any(r => r.Display?.EndsWith("Levee.dll", StringComparison.Ordinal) == true) ? LeveeDependencies : []]),
             compilationOptions);
         var properties = new Dictionary<string, string>(settings.Properties ?? new Dictionary<string, string>());
         if (settings.Role.Length > 0)
@@ -75,6 +80,12 @@ internal static class Probe
         var analyzers = Analyzers;
         var analyzed = await generated.WithAnalyzers([.. analyzers], new AnalyzerOptions([], options)).GetAllDiagnosticsAsync();
         return new Output(generated, [.. generatorErrors.Concat(analyzed).Where(d => d.Severity == DiagnosticSeverity.Error)]);
+    }
+
+    private static IEnumerable<MetadataReference> DistinctFiles(IEnumerable<MetadataReference> references)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        return references.Where(r => r is not PortableExecutableReference { FilePath: { } path } || seen.Add(Path.GetFileName(path)));
     }
 
     private sealed class BuildOptions(IReadOnlyDictionary<string, string> properties, IReadOnlyDictionary<string, string> config) : AnalyzerConfigOptionsProvider

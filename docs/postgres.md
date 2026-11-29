@@ -1,194 +1,336 @@
-# Postgres
+# Postgres & RLS
 
-Levee's unit of work is a Postgres transaction per operation, held by row-level security to the operation's scope.
+## Levee decides
+
+Every operation is one Postgres transaction, read-only unless the operation declares a write, and held by row-level
+security to the operation's scope (one tenant's rows, none, or a platform operation's every tenant); a write's audit
+record commits in it, and a read is observed, never audited. Isolation is the database's, not a filter each query must
+remember: the runtime role owns nothing and reaches only tables a policy holds (and, with jobs, enqueuing on Oxbow's queue, which a role of its own works), so a query
+that forgets its tenant still sees only its operation's scope. The owner migrates and grants; a drain reads every scope's
+audit as a role of its own ([The drains' role](#the-drains-role)).
+
+## You write
+
+A migration, run by the owner, that makes Levee's schema and gives each table its policy:
+
+<!-- snippet: postgres-migration -->
+```csharp
+protected override void Up(MigrationBuilder migrationBuilder)
+{
+    migrationBuilder.AddLeveeSchema(); // Levee's functions and its audit, once
+    migrationBuilder.CreateTable("notes", table => new
+    {
+        Id = table.Column<Guid>(type: "uuid"),
+        Tenant = table.Column<string>(type: "text"),
+        Text = table.Column<string>(type: "text"),
+        CreatedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone"),
+    }, constraints: table => table.PrimaryKey("PK_notes", x => x.Id));
+    migrationBuilder.EnableScopeIsolation("notes", "Tenant"); // a tenant's operations see and write only its rows
+}
+```
+<!-- end-snippet -->
+
+A context the unit of work holds: Levee's conventions (every root's version) and its audit's mapping.
+
+<!-- snippet: postgres-context -->
+```csharp
+public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
+{
+    public DbSet<Note> Notes => Set<Note>();
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Note>(e =>
+        {
+            e.ToTable("notes");
+            e.HasKey(n => n.Id);
+        });
+        modelBuilder.MapTeams();
+        modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
+    }
+}
+```
+<!-- end-snippet -->
+
+Registered in the Host by its options, over one data source connecting as the runtime role, with
+`AddLeveePostgres<AppDbContext>()` making it the unit of work ([the Host](operations.md#you-write)). With jobs, Oxbow
+works its queue on a second data source, the jobs role's (`ConnectionStrings:Jobs`), given to `AddLeveeOxbow`
+([Jobs](jobs.md#the-jobs-role)):
+
+<!-- snippet: postgres-registration -->
+```csharp
+builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Postgres")!)); // the runtime role, never the owner
+builder.Services.AddDbContext<AppDbContext>((services, options) => options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>()));
+```
+<!-- end-snippet -->
+
+Every query and write is the context's, inside the operation; SQL of the app's own is the context's too
+(`db.Database.SqlQuery`, `ExecuteSql`). A connection of the app's own is outside the operation, and fails the build
+(LEVEE018):
+
+<!-- snippet: levee018-wrong -->
+```csharp
+public async Task<long> CountAsync(CancellationToken ct)
+{
+    await using var connection = new NpgsqlConnection(connectionString);
+    await connection.OpenAsync(ct);
+    await using var command = new NpgsqlCommand("select count(*) from notes", connection);
+    return (long)(await command.ExecuteScalarAsync(ct))!;
+}
+```
+<!-- end-snippet -->
 
 ## Setup, as the owner
 
-The owner (the role that owns the schema; never the app's) runs, once:
+The owner (the role that owns the schema; never the app's) runs Levee's schema, each table's policy, then the runtime
+role's grants (and, with jobs, the jobs role's). The tool prints each, for a migration or a script:
 
 ```sh
-dotnet levee db schema [--jobs] [--schema S]   # Levee's functions and audit, and Oxbow's tables with --jobs
-dotnet levee db isolate notes tenant_id --type uuid
-dotnet levee db share plans                    # a table every scope reads, only platform operations write
-dotnet levee db grants app_role [--jobs]       # what the runtime role needs
+dotnet levee db schema [--jobs] [--schema S]        # Levee's functions and audit; Oxbow's tables with --jobs, held to who enqueues, its job table named for processes' keys
+dotnet levee db isolate notes Tenant --type text    # one scope's rows: EnableScopeIsolation
+dotnet levee db share plans                         # every scope reads, only platform operations write: ShareAcrossScopes
+dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope: HoldChildToRoot
+dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime role needs; with jobs, enqueuing, and the jobs role's
 ```
 
-or the same from a migration: `migrationBuilder.AddLeveeSchema()`, `EnableScopeIsolation("notes", "tenant_id", "uuid")`,
-`ShareAcrossScopes("plans")`. A table and column are named as the model maps them, case kept, and Levee quotes each:
-EF's defaults are `EnableScopeIsolation("WorkOrders", "ShopId", "uuid")`. A name of anything but letters, digits and
-underscores is refused.
-A scaffolded app builds a migration as `dotnet ef migrations add` writes it: its `.editorconfig` marks `Migrations/`
-generated code, which IDE0161, CA1861 and the other .NET rules that skip generated code skip; Levee's rules still hold it.
+- **Names.** A table and column are named as the model maps them, case kept, and Levee quotes each: EF's defaults are
+  `EnableScopeIsolation("Invoices", "TenantId", "uuid")`. A name of anything but letters, digits and underscores is
+  refused. A scope column of another type than `text` names it (`"uuid"`), so a key that isn't one is refused by Postgres
+  as `store.invalid_value`.
+- **A schema of Levee's own.** `LeveeSchema.Create(schema)` and `Grants(role, schema)` put Levee's objects in a schema other
+  than `public` (Oxbow's tables stay in `public`), each qualified by it, so they hold whatever a role's `search_path` is.
+  For `Isolation`, `Shared` and their migration helpers, `schema` names where Levee's functions are, not the table: pass
+  the table qualified (`EnableScopeIsolation("billing.invoices", "tenant_id", schema: "billing")`). `db isolate` and
+  `db share` qualify it for you.
+- **Child rows.** A table of an aggregate's parts is isolated as its root is and held to it by a key over the root's id
+  and scope (`HoldChildToRoot`), so a root that loads loads every child it has. [Aggregates](aggregates.md) has the
+  mapping and what a save does.
+- **Append-only.** `MakeAppendOnly(table)` refuses every update and delete on a table of the app's own, whoever asks.
+- **Upgrading.** An installation from an earlier release runs `migrationBuilder.UpgradeLeveeSchema()`
+  (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. `db schema` prints a fresh
+  installation, not an upgrade. The upgrade names Oxbow's job table (`public.oxbow_job`) for processes' keys where it's
+  there; one configured otherwise (another schema or prefix) is named by `LeveeSchema.ProcessJobTable(jobs)`.
+- **Generated code.** A scaffolded app's `.editorconfig` marks `Migrations/` generated, so a migration builds as
+  `dotnet ef migrations add` writes it; Levee's rules still hold it.
 
-An aggregate is its root's row: every part of it a complex type on the root, its lines in a JSON column. The root shows
-them read-only (LEVEE007), so EF maps the private list and ignores the view:
-
-```csharp
-modelBuilder.Entity<Order>(e =>
-{
-    e.Ignore(o => o.Lines);
-    e.ComplexCollection<List<Line>, Line>("_lines", l => l.ToJson("lines"));
-});
-```
-
-Another aggregate is referred to by its id, never navigated to: a key with no navigation, restricted, so deleting the one
-referred to never writes this one. The key is still a relationship EF knows, so a save that adds both inserts the one
-referred to first:
-
-```csharp
-modelBuilder.Entity<Invitation>().HasOne<Shop>().WithMany().HasForeignKey(i => i.ShopId).OnDelete(DeleteBehavior.Restrict);
-```
-
-A root's version is `xmin`, a system column `*` doesn't return, so a raw read of a root selects it too:
-`FromSql($"select o.*, o.xmin from work_orders o where ... for update skip locked")`. Without it EF answers
-`The required column 'xmin' was not present in the results of a 'FromSql' operation`, or, for a root with a JSON
-column (EF reads it from a query over the raw one), Postgres answers `column ... xmin does not exist`.
-
-An installation from before alpha.3 is brought up to date by `migrationBuilder.UpgradeLeveeSchema()`
-(`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. Not `dotnet levee db schema`, which prints a fresh installation.
-`LeveeSchema.Create(schema)` and `Grants(role, schema)` put Levee's objects in a schema other than `public` (Oxbow's tables
-stay in `public`), each qualified by it, so they hold whatever a role's `search_path` is. For `Isolation`, `Shared` and
-their migration helpers, `schema` names where Levee's functions are, not the table: pass the table qualified
-(`EnableScopeIsolation("billing.invoices", "tenant_id", schema: "billing")`), or the owner's `search_path` decides which
-table gets the policy. `dotnet levee db isolate` and `share` qualify it for you.
-
-`tests/Levee.IntegrationTests/PostgresFixture.cs` is the whole setup, run against Postgres 16 and 17 in CI.
+`tests/Levee.IntegrationTests/PostgresFixture.cs` is the whole setup, run against Postgres 16 and 17 in CI; `Levee.Testing`
+runs the same for an app's own tests ([Testing](testing.md)).
 
 ## The runtime role
 
-The app connects as a role that is not a superuser, owns nothing and doesn't bypass row-level security, granted only
-what `LeveeSchema.Grants(role)` prints. Before the first operation Levee checks the role it connected as and fails on
-one that row-level security doesn't bind (a container's default `postgres` user is a superuser). The owner also revokes what every role gets by default, as the tested setup does:
-`revoke create on schema public from public` and `revoke temporary on database <db> from public`. The grants are an
-allow-list, not a blanket:
+The app connects as a role that is no superuser, owns nothing and doesn't bypass row-level security, granted only what
+`LeveeSchema.Grants(role)` prints. The owner also revokes what every role gets by default, as the tested setup does:
+`revoke create on schema public from public` and `revoke temporary on database <db> from public`.
 
-- exactly the tables row-level security holds, each with a policy of this installation's (`Isolation` for one scope's
-  rows, `Shared` for rows every scope reads and only platform operations write, each calling this schema's
-  `levee_scope()` or `levee_platform()`), in whatever schema they are. A table without one isn't reachable at all: raw
-  SQL that names it, mapped or not, qualified or not, is denied by Postgres. A second installation's tables, and its
-  audit, are its own role's. `Grants` resets the role to that list (anything granted it before, in any schema, is
-  revoked) and records the role, so a table a later migration isolates is granted as its policy is made, whichever runs
-  first. It fails, naming them, on what it can't take back: a grant another role made, or a role the runtime role
-  belongs to (a group, or a predefined one such as `pg_read_all_data`), which lends it what no grant shows;
-- `levee_scope()` and `levee_platform()`, which the policies call;
-- the audit: `select`, and adding a record only through `levee_audit_write`, which runs with the owner's rights and stamps
-  the transaction's own time. No `insert`, `update` or `delete` of its own: the role can't change, remove or backdate a
-  record;
-- idempotency keys (`levee_idempotency`): nothing of the table, only `levee_idempotency_claim` and
-  `levee_idempotency_complete`. They read the transaction's own scope, which only the unit of work sets; the subject is the
-  dispatcher's, the authenticated caller it passes them. So a key is claimed, and its result replayed, only where and for
-  whom it was sent. An installation from before alpha.3 adds them as the owner, with
-  `migrationBuilder.UpgradeLeveeSchema()` (`LeveeSchema.Upgrade(schema)`), which grants the recorded role itself.
-  `LeveeSchema.SweepExpiredKeys()` removes the keys past their lifetime, on a schedule of the owner's.
+The grants are an allow-list:
 
-Run Levee's grants first, then anything the app grants itself (Oxbow's, `dotnet levee db grants <role> --jobs` prints
-both in order; a table with a policy of the app's own; a view). A grant of the app's own is the app's to answer for, so
-before the first operation Levee also checks what the role can reach that it didn't grant: everything the app's context
-maps, however it's mapped (split across tables, as a view, found through the search path), and everything in any
-schema the role may use that it may read or write, by table or column, since schema-qualified SQL reaches past the
-search path. Each is judged by what it is in the database, and every view among it by what it reads, down to the tables:
+- **Exactly the tables row-level security holds**, each with a policy of this installation's (`Isolation` or `Shared`),
+  in whatever schema they are. A table without one isn't granted: raw SQL that names it is denied by Postgres.
+  `Grants` resets the role to that list and records the role, so a table a later migration isolates is granted as its
+  policy is made. The reset revokes what was granted the role itself before, on any kind of object, in any schema:
+  tables, columns, sequences, functions, schemas, the database, large objects, types, and the defaults that would grant
+  it more. `connect` on the database stays, granted the role or PUBLIC, as do PUBLIC's other defaults that reach nothing
+  of the app's: `temporary` on the database, `usage` on `public`, `execute` on an ordinary function, `usage` on a type
+  or language. It fails, naming them, on what no revoke takes back: what the role owns, a grant another role made, a
+  role it belongs to (a group, or a predefined one such as `pg_read_all_data`), `superuser`, `bypassrls`, `createrole`,
+  `createdb` or `replication`, and what PUBLIC holds beyond the list (a table, sequence or large object, `create` in a
+  schema or the database, a `security definer` function in a schema the role can use).
+- **`levee_scope()` and `levee_platform()`**, which the policies call.
+- **The audit:** `select`, and adding a record only through `levee_audit_write`, which runs with the owner's rights and
+  stamps the transaction's own time. No `insert`, `update` or `delete` of its own, so the role can't change, remove or
+  backdate a record.
+- **Idempotency keys:** nothing of `levee_idempotency` itself, only `levee_idempotency_claim`,
+  `levee_idempotency_complete` and `levee_idempotency_sweep_processes`, which read the transaction's own scope; the subject
+  is the dispatcher's. A key is claimed, and its result replayed, only where and for whom it was sent.
+  `LeveeSchema.SweepExpiredKeys()` removes the expired ones, on a schedule of the owner's. A process's step's key has no
+  lifetime: Levee's periodic job removes it once its job's row is gone, reading the job table as the owner of Levee's
+  functions, only one the owner named (`levee_process_job_table`, which the role can't write), and never where row-level
+  security would hide a job from that owner.
 
-- a table must have forced row-level security and a policy;
-- a view must be `security_invoker` or owned by a role that is neither a superuser nor bypasses row-level security,
-  since a view reads with its owner's rights;
-- a materialized view or a foreign table is refused: row-level security can't hold either.
+Levee's grants run first, then the app's own (a table with a policy of the app's; a view), since `Grants` revokes what
+came before. With jobs, the runtime role may only enqueue on Oxbow's queue: insert one of Levee's jobs, naming the caller
+its unit of work runs as, and see only what its own transaction inserted; the jobs role works the queue and reaches
+nothing else ([Jobs](jobs.md#the-jobs-role)). A grant of the app's own is the app's to answer for, so the Host's
+start checks what the role can reach: everything the context maps, however it's mapped, and everything in any schema the role may use
+that it may read or write, since schema-qualified SQL reaches past the search path. Each is judged by what it is in the
+database, every view by what it reads, down to the tables:
 
-Oxbow's tables are left to it by name once the app registers `AddLeveeOxbow()`. Installed without it (`db schema --jobs`
-run, Oxbow never registered), they're refused as unprotected like any table, but the fix is to register Oxbow, or drop
-its tables if the app runs no jobs, never to isolate or share its queue; the message says so, telling them apart by the
-names `db schema --jobs` installs, not by prefix.
+- a table has forced row-level security and a policy;
+- a view is `security_invoker`, or owned by a role that is neither a superuser nor bypasses row-level security, since a
+  view reads with its owner's rights;
+- a materialized view or a foreign table is refused: row-level security holds neither.
 
-What fails is found before the first operation, which fails with the fix. The check runs once per process for each
-server (its address, port and start time), database, role and search path; a policy dropped, or a grant added, after the
-app has checked isn't seen until it restarts.
+Oxbow's tables are Oxbow's once the app registers `AddLeveeOxbow(jobs)`, and the runtime role is held there to
+enqueuing: holding more (any privilege on another of Oxbow's tables, a delete, an update of a column but `kind`, the
+worker's policy) fails the Host's start with the grants as the fix. Installed without it, they're refused, and the
+fix is to register Oxbow or drop its tables, never to isolate or share its queue.
+
+The Host's start connects as the app's role, through the context's own connection, and runs the check before any hosted
+service starts: a database that doesn't hold, or that start can't reach, fails the start with the fix, so the Host never
+serves a request or works a queue against it. Levee doesn't wait or retry: a database that isn't up yet fails the
+start, and the orchestrator's restart policy retries it with its backoff (Kubernetes' `restartPolicy: Always`, or
+`OnFailure` for a Job; Compose's `restart: on-failure`), so a rollout never completes on a Host that didn't start. The
+database is migrated before the Host starts (a test's fixture migrates, then starts it); a Tool, the owner's work, checks
+nothing at its start. A database start didn't reach (a connection the context chooses per call, a server restarted
+since) and a Host built but never started are checked by their first operation, which fails with the same fix, answered
+`internal`, until the database holds. The check runs once per Host for each server (its address, port and start time),
+database, role and search path, each its own, never joined into one name: a policy dropped, or a grant added, after it
+ran isn't seen until the process restarts.
+
+## The drains' role
+
+Product events ([events.md](events.md)) are read from the audit by drains, which read every scope's records: what the
+runtime role, held to one scope at a time, must never do. So a drain connects as a role of its own, made by the owner and
+granted, after Levee's grants:
+
+```sh
+dotnet levee db drain levee_drain    # LeveeSchema.DrainGrants("levee_drain")
+```
+
+It reads `levee_audit` and `levee_audit_aggregate`, every scope's, through a policy of its own (`levee_drain_<role>`, for
+select, to that role alone), keeps its place in `levee_event_cursor` and what it rejected for good in
+`levee_event_rejected`. `DrainGrants` resets the role to exactly these, as `Grants` resets the runtime role, and refuses
+by name what no revoke takes back. So a reused role is granted it as a fresh one is, and reaches nothing else: none of
+the app's tables, no write to the audit. The grant refuses the runtime role and the jobs role. The runtime role's
+allow-list is untouched: the drain's policy names only the drain's role, and the drains' tables are granted to it alone.
+
+Each record written from alpha.5's upgrade carries the transaction that wrote it (`txid xid8 default
+pg_current_xact_id()`, from the writer's own transaction). A drain reads past its cursor in `(txid, id)` order and only below `pg_snapshot_xmin(pg_current_snapshot())`,
+the oldest transaction still running: one that took a lower id may still commit, and is read once it has, never skipped.
+The price is that a long-running transaction holds every drain back ([events.md](events.md#lag)).
+
+alpha.5's upgrade adds the audit's stamps (`result`, `subject_kind`, `entry`, `credential`, `trace_id`, `app_version`,
+`events`, `http`), `txid`, and the drains' tables. `txid` is a column's definition alone, its default set after: no record
+from before is rewritten, and those keep none ([events.md](events.md#where-a-drain-starts)).
 
 ## Per operation
 
 `AddLeveePostgres<TContext>()` makes each operation's unit of work the scoped context and one transaction on it:
 
 1. `begin`; `set transaction read only` when the operation declares only reads.
-2. `levee.scope` (the operation's scope key) and `levee.platform` (`on` for a platform operation), local to the transaction.
-3. With an idempotency key, for a write: the key claimed, or what its first request committed answered without running
-   the handler again. An equal request still in flight is waited for, so equal requests at once make one write.
-4. The handler, with `IFlush` to make pending writes visible to a later query in the same transaction. An aggregate is
-   its root's row, parts included, and EF checks its version (`xmin`) as it writes it. A versioned operation
-   (`IVersionedOperation<TId>`) is held to the root it names: that root loaded, tracked or not, at any version but its caller's is refused
-   as `store.stale` by the load itself, before the handler acts on it, and its writes are held to the version in their
-   `where`; it changes that aggregate alone. It's held from after its admissions and its key's claim: a key's repeat
-   answers what the first did, whose own write moved that version. However the root was seen, as a query read it,
-   tracked or not, or as the change tracker held it (attached by hand from a projection, already tracked), its version
-   is its caller's or the call is stale: seen by an admission, it's refused at the claim; seen after, as it's read, or by
-   the next flush or the commit. A root that leaves the tracker is judged by the version it was last held at, as it's
-   detached or, cleared with no event (`ChangeTracker.Clear`), at the next check. A version the code projects without
-   reading or attaching the root isn't seen. Its `TId`
-   is the type the root is keyed by, which keys no other root (start
-   refuses one that keys none, or several: give the root a typed id in Kernel). A flush that fails fails
-   the operation: every later flush, and the commit, throws the same failure, however the handler caught it. A save of
-   the context's own (`SaveChanges`, which LEVEE004 refuses), a callback's inside the unit of work's own save included, is
-   refused inside an operation and fails it the same way.
-5. The audit record, for a write, through `levee_audit_write`.
-6. `commit`, never cancelled by the caller once sent; or a rollback, on any failure. The commit is the connection's own,
-   not EF's around it, so whether it committed is the store's answer alone, never what an EF callback after it did; a
-   context carrying an interceptor of EF's transactions (`IDbTransactionInterceptor`), in its options or in EF's own
-   service provider, which would never see a commit, is refused at start, as is one on a provider of EF's services the app
-   built (`UseInternalServiceProvider`), which Levee's own interceptors can't be added to. What follows a commit is a job the operation
-   enqueues, which commits with it. Postgres answers COMMIT in a transaction it aborted (a statement failed, and the
-   handler caught it and carried on) with ROLLBACK and no error, so a statement before COMMIT, in the same round trip, asks
-   first: refused there, nothing committed, and the caller is answered `internal`, the handler's bug. A statement that may
-   fail and be recovered from runs inside a savepoint.
+2. `levee.scope` (the operation's scope key) and `levee.platform` (`on` for a platform operation), local to the
+   transaction.
+3. The admissions (`IAdmission`), each in the transaction, in registration order; one that refuses ends the operation.
+4. With an idempotency key, for a write: the key claimed, or what its first request committed answered without running
+   the handler again. An equal request still in flight is waited for, so equal requests at once make one write. After
+   the admissions, so a refused caller learns nothing of what a key did.
+5. The handler. `IFlush` sends pending writes inside the transaction, so a later query sees them;
+   each flush, and the last save, writes every aggregate it changes held to the version it was read at
+   ([what a save does](aggregates.md#what-a-save-does)). A save of the context's own (`SaveChanges`, which LEVEE004 refuses) fails the
+   operation, as does a flush that failed, however the handler caught it: every later flush, and the commit, throws the
+   same failure.
+6. For a write, the audit record, through `levee_audit_write`, after the last save: who, which operation, its input
+   (`[Secret]` and `[Personal]` values replaced, [Security](security.md#redaction)), and every aggregate its saves wrote,
+   by table and key, with each child row's change. The caller's cancellation is heard up to here: everything before it
+   rolls back.
+7. `commit`, never cancelled by the caller once sent, or a rollback on a failure before it. The commit is the
+   connection's own, not EF's, so whether it committed is the store's answer alone; when that answer is lost (the
+   connection drops while COMMIT is in flight), the outcome is unknown, the caller is answered `store.unavailable`,
+   transient, and a retry under the same idempotency key answers what committed instead of writing again. Postgres answers COMMIT in a transaction it aborted (a
+   statement failed and the handler caught it) with ROLLBACK and no error, so the commit asks first: refused, nothing
+   committed, and the caller answered `internal`, the handler's bug. A statement that may fail and be recovered from runs
+   inside a savepoint. What follows a commit is a job the operation enqueues, which commits with it.
 
-Postgres's refusals come back classified: a write in a read-only transaction is `effects.undeclared`, a row inserted or
-moved outside the scope is `scope.violation`, an update or delete EF tracked that finds no row to change (another write
-changed it first, or row-level security hides it from this scope: EF's concurrency exception) is `store.stale`; a
-set-based `ExecuteUpdate` or `ExecuteDelete` returns how many rows it changed, and a handler that needs one checks the count
-(it runs as it's called, past the change tracker: an update of a root's table moves that root's `xmin` but isn't held to
-the version a caller saw), a duplicate is `conflict`, any other constraint
-or trigger refusal is `store.constraint`, a value its column's type refuses (a scope key that isn't the policy's uuid) is
-`store.invalid_value`, and contention or an unreachable database is `Unavailable` (so jobs retry it).
+Postgres's refusals come back as Levee's errors:
+
+| Postgres says | The caller gets |
+|---|---|
+| A write in a read-only transaction | `effects.undeclared` |
+| A row inserted or moved outside the scope | `scope.violation` |
+| An update or delete EF tracked finds no row (changed first, or hidden by the scope) | `store.stale` |
+| A unique key taken | `conflict` |
+| Any other constraint or trigger | `store.constraint` |
+| A value its column's type refuses (a scope key that isn't the policy's uuid) | `store.invalid_value` |
+| Serialization failure, deadlock, an unreachable database | `Unavailable`, transient: a job retries it |
+
+A set-based `ExecuteUpdate` or `ExecuteDelete` runs as it's called, past the change tracker: it answers how many rows it
+changed, and a handler that needs one checks the count. It's rolled back and audited with the operation, but the record
+doesn't name what it changed, and an update of a root's table isn't held to the version a caller saw. One of a child
+table is refused, since it would move no root's version ([bypasses](aggregates.md#bypasses)).
+
+An aggregate's history is read from the audit, `IAggregateHistory.OfAsync(id, ct)`, in the operation's own transaction,
+so row-level security holds it to the operation's scope ([history](aggregates.md#history)). It's kept for a root keyed by one
+`uuid`, `smallint`, `integer` or `bigint` column; the key is copied into the append-only audit, so it's a surrogate,
+never a person's data. It's kept by the stored schema and table, so a migration that renames a root's table leaves its
+history under the old name. Records from before an installation's upgrade to alpha.5 name no aggregate.
 
 ## Outside an operation
 
 The app's context refuses every command that isn't in a transaction the unit of work began: a seeder, a context a Host
 resolved, a hosted loop, `SaveChanges` in EF's own transaction. None of those is authorized, scoped or audited, so none
-runs. EF's connection probe (`SELECT 1`, from `CanConnect` and the health check on the context) is let through: it reads
-and changes nothing. A Tool's owner work (migrations, the role bootstrap) runs inside `LeveeOwner.Run()`, which the build
-allows only in a Tool (LEVEE018); runs nest.
+runs. EF's connection probe (`SELECT 1`, from `CanConnect` and a health check on the context) is let through: it reads
+and changes nothing. A Tool's owner work (migrations, the role bootstrap) runs inside `LeveeOwner.Run()`, which the
+build allows only in a Tool (LEVEE018).
 
-The guard is on the context `AddLeveePostgres` names, so another context registered beside it (`AddDbContext`,
-`AddDbContextFactory`, or the context itself, by its type or behind an interface) fails the host's start: map its entities
-in the one context. The guard reaches the context through `DbContextOptions<TContext>`, so a context that configures
-itself in `OnConfiguring` instead fails the host's start too (outside a host, its first transaction), with the fix.
+The guard is on the context `AddLeveePostgres` names, reached through its `DbContextOptions<TContext>`, so the host's
+start refuses what would run without it: another context registered beside it, by its options, as itself or behind an
+interface; the context registered twice; one configured in `OnConfiguring`; one on a provider of EF's services the app
+built (`UseInternalServiceProvider`); an interceptor of EF's transactions, which would never see a commit; a save
+interceptor registered after Levee's; and a retrying execution strategy (`EnableRetryOnFailure`), which can't run a
+transaction its caller began. A transient failure answers `Unavailable` instead, which a client may repeat and a job
+retries.
 
-One context is exempt: a separate bounded context's, marked `[SeparateContext("OpenIddict")]` with the library it
-serves. A generic subdomain the app doesn't model (identity: OpenIddict's applications, authorizations and tokens) keeps
-its own store, used by the library outside every operation, since it's not the product's data and not a tenant's. The
-database keeps it apart, not an inspection of what it maps: it connects as a role of its own, granted only its schema,
-while the app's role is granted only the tables Levee's policies hold. So it's registered one way,
-`AddLeveeSeparateContext<T>`, and the host's start refuses it registered any other way (keyed, behind an interface,
-through a factory), connecting as the app's own role, or mapping an entity that isn't the library's (an assembly built
-with Levee is the app's, whatever the attribute names). The build refuses the app's own code holding it (LEVEE018), so
-only the library's registration names it.
+One other context runs: a separate bounded context's, for a library's own store that isn't the product's data
+(identity: OpenIddict's applications and tokens), used by the library outside every operation. It's marked with the
+library it serves and maps that library's entities alone:
 
+<!-- snippet: separate-context -->
 ```csharp
 [SeparateContext("OpenIddict")]
 public sealed class IdentityDb(DbContextOptions<IdentityDb> options) : DbContext(options)
 {
-    protected override void OnModelCreating(ModelBuilder model) { model.HasDefaultSchema("identity"); model.UseOpenIddict(); }
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.HasDefaultSchema("identity");
 }
-
-// Composition: its own connection string, as its own role
-services.AddLeveeSeparateContext<IdentityDb>(o => o.UseNpgsql(identityConnectionString));
-services.AddOpenIddict().AddCore(o => o.UseEntityFrameworkCore().UseDbContext<IdentityDb>());
 ```
+<!-- end-snippet -->
 
-What the app needs of identity (who a client is, for its access policy) comes through an operation or a port, not the
-context.
+It's registered one way, connecting as a role of its own:
 
-A retrying execution strategy (`EnableRetryOnFailure`) can't run a transaction its caller began, so it's refused the same
-way: a transient failure answers `Unavailable`, which a client may repeat and a job retries.
+<!-- snippet: separate-context-registration -->
+```csharp
+public static IServiceCollection AddIdentityStore(this IServiceCollection services, IConfiguration configuration) =>
+    services.AddLeveeSeparateContext<IdentityDb>(o => o.UseNpgsql(configuration.GetConnectionString("Identity"))); // a role of its own
+```
+<!-- end-snippet -->
 
-The build refuses the other ways to a connection of the app's own outside a Tool: `new NpgsqlConnection`, a data
-source's connections, a context factory or a design-time factory's `CreateDbContext`, `new` on a context, the context's
-own connection (`GetDbConnection`: its SQL is `Database.SqlQuery` and `ExecuteSql`) or its internal services (`GetService<T>`),
-SQL that sets the scope settings or writes the audit by hand, and transaction control (LEVEE004, LEVEE005, LEVEE018).
-See the [trust model](decisions.md#trust-model) for where these guarantees stop.
+The database keeps the two apart, as the owner provisions it: the store's role is granted only its library's schema,
+and the app's role isn't granted that schema. Levee doesn't inspect the store's grants: the host's start refuses it
+registered any other way (keyed, behind an interface, through a factory), connecting under the app's role's user name,
+or mapping an entity of the app's. The build
+refuses the app's own code holding it (LEVEE018), so only the library's registration names it; what the app needs of
+identity comes through an operation or a port.
+
+## What holds it
+
+- **The build:** only the dispatcher saves and commits, and SQL of the app's own is the context's (LEVEE004); nothing
+  locates the context (LEVEE005); no connection, data source, context factory or `new` context of the app's own outside a
+  Tool, and no separate context held (LEVEE018). [The rules](rules.md) have each one's why and shape.
+- **The Host's start:** the contexts registered and how each is configured, and the role and every table and view it
+  reaches ([startup checks](reference/startup-checks.md#postgres)); an aggregate's mapping too
+  ([Aggregates](reference/startup-checks.md#aggregates)).
+- **At run time:** a command outside an operation, a name Levee can't write into SQL
+  ([run-time checks](reference/run-time-checks.md#postgres)); what start didn't reach, by the first operation on it.
+- **The database:** a write in a read-only transaction, a row outside the scope, a table with no policy, and a change to
+  an audit record are Postgres's refusals, whatever code asked. `tests/Levee.IntegrationTests` proves each as the
+  runtime role, never the owner.
+
+## Your choice
+
+The schema is the app's: its tables, its migrations, which tables are one scope's (`EnableScopeIsolation`) and which
+every scope reads (`ShareAcrossScopes`), the scope column's name and type. A policy over more than one column is written
+by hand over `levee_scope()` and `levee_platform()`. Everything else (one transaction per operation, the role, the guard,
+the audit) is Levee's, on purpose: each is what holds isolation, and none has a second right shape.
+
+## Not here
+
+- [A store besides Postgres (Valkey)](decisions/what-valkey-may-hold-is-not-levees.md): a port and its adapter, the
+  app's.
+- [One aggregate per transaction, held by the database](decisions/one-aggregate-per-transaction-in-the-database.md):
+  open; the unit of work holds it for a versioned operation.
+- [Set-based writes held to an expected version](decisions/set-based-writes-held-to-a-version.md): open; the change is
+  the aggregate's own method.
+- [A transaction opened lazily](decisions/transaction-opened-lazily.md): open; [benchmarks](benchmarks.md) measure what
+  one costs today.

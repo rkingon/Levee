@@ -9,12 +9,20 @@ public interface IOperation<TResult> : IOperation;
 /// A stream of <typeparamref name="TItem"/>: what changed, as it happens. Declared like an operation and authorized and
 /// scoped once, as it opens; it only reads, holds no transaction, and is projected as server-sent events.
 /// </summary>
+[Brief("A live screen",
+    Shape = "A subscription: an ISubscription<TItem> declared like an operation, its ISubscriptionHandler streaming items as they change, projected as server-sent events. It holds no transaction, so it reads through operations.",
+    Index = "an `ISubscription<TItem>` and its `ISubscriptionHandler`",
+    Doc = "docs/subscriptions.md")]
 public interface ISubscription<TItem> : IOperation;
 
 /// <summary>
 /// An operation that acts inside one scope (a tenant, a household: whatever the app isolates by). Its unit of work sees
 /// only that scope's rows. Every operation is scoped or declares <see cref="OperationAttribute.Platform"/> (LEVEE106).
 /// </summary>
+[Brief("Data that belongs to one tenant (a team, a household, an account)",
+    Shape = "An operation whose input names its scope (IScopedOperation.ScopeKey), each table it reads held to that scope by row-level security (LeveeSchema.Isolation), so it sees only that scope's rows. An operation over every tenant is Platform = true; one over none, Unscoped = true.",
+    Index = "`IScopedOperation.ScopeKey`, each table under `LeveeSchema.Isolation`",
+    Doc = "LEVEE106")]
 public interface IScopedOperation
 {
     /// <summary>Never null or blank: the dispatcher refuses an operation without its scope.</summary>
@@ -39,6 +47,10 @@ public interface IVersionedOperation
 /// that one root alone (a typed id in Kernel, when two roots share a key type). Start refuses an id that keys no root, or
 /// more than one.
 /// </summary>
+[Brief("An edit two people may make at once",
+    Shape = "An IVersionedOperation<TId> naming the root it edits (RootId) and the version its caller saw (ExpectedVersion, a view's Version): a stale edit is refused as store.stale before the handler acts on it.",
+    Index = "`IVersionedOperation<TId>` (`RootId`, `ExpectedVersion`)",
+    Doc = "LEVEE114")]
 public interface IVersionedOperation<TId> : IVersionedOperation
     where TId : notnull
 {
@@ -62,6 +74,10 @@ public enum Effects
     External = 4,
 }
 
+[Brief("A write a client may send again (a lost answer, a retry)",
+    Shape = "Its Idempotency on [Operation] (an edit is Idempotent; a create whose caller picks the id, Conflicts), and an idempotency key on the send (the Idempotency-Key header, or Levee.Client's own): sent again, it answers the first result instead of writing twice. A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed.",
+    Index = "its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send",
+    Doc = "LEVEE105")]
 public enum Idempotency
 {
     /// <summary>No effects: retry freely.</summary>
@@ -79,6 +95,10 @@ public enum Idempotency
 /// <param name="name">Stable, dotted and lowercase (<c>notes.create</c>): the name every projection exposes and jobs store.</param>
 /// <param name="access">What the caller needs, in the app's own vocabulary; the app's <see cref="IAccessPolicy"/> decides.</param>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
+[Brief("A capability: anything a caller, an agent or a job does",
+    Shape = "An operation: a record in Contracts declared with [Operation(name, access)] and implementing IOperation<TResult>, handled by one internal IOperationHandler in Application. `dotnet levee generate operation` writes both, and its test.",
+    Index = "an `[Operation(name, access)]` record and its handler: `dotnet levee generate operation`",
+    Doc = "docs/operations.md#An operation")]
 public sealed class OperationAttribute(string name, string access) : Attribute
 {
     public string Name { get; } = name;
@@ -128,6 +148,10 @@ public sealed class OperationAttribute(string name, string access) : Attribute
 /// (<see cref="OperationDescriptor.Get{TMetadata}"/>), where its rules and every projection read it.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
+[Brief("The app's own facts about an operation (which agent may call it, a feature it belongs to)",
+    Shape = "An attribute of the app's own, marked [OperationMetadata] and put on the operation: captured into the catalog (descriptor.Get<T>()), where the access policy and every projection read it.",
+    Index = "an attribute of the app's own, marked `[OperationMetadata]`",
+    Doc = "docs/operations.md#An operation")]
 public sealed class OperationMetadataAttribute : Attribute;
 
 /// <summary>
@@ -138,6 +162,10 @@ public sealed class OperationMetadataAttribute : Attribute;
 /// <c>[Secret]</c> there would land on the constructor parameter and protect nothing.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
+[Brief("A key, a password or a token",
+    Shape = "[Secret] on the property ([property: Secret] on a positional record): write-only in every schema, kept out of the audit and outcomes, a job carrying one sealed, and answered only by the write that issues it.",
+    Index = "`[Secret]` on the property",
+    Doc = "LEVEE116")]
 public sealed class SecretAttribute : Attribute;
 
 /// <summary>
@@ -147,6 +175,10 @@ public sealed class SecretAttribute : Attribute;
 /// </summary>
 /// <param name="wire">The JSON scalar the converter writes: <c>typeof(string)</c>, <c>typeof(int)</c>, <c>typeof(DateOnly)</c>. Nothing else is one JSON value.</param>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
+[Brief("A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)",
+    Shape = "A value object in Kernel with a converter of its own, declared [ValueObject(typeof(string))] so every schema shows the scalar it's written as; a fixed format is declared on it, [ValueObject(typeof(string), Pattern = \"^[A-Z0-9]{8}$\")], and its converter refuses what doesn't match, so no handler checks it.",
+    Index = "`[ValueObject(typeof(string), Pattern = ...)]` in Kernel, its converter the check",
+    Doc = "docs/value-objects.md#You write")]
 public sealed class ValueObjectAttribute(Type wire) : Attribute
 {
     public Type Wire { get; } = wire;
@@ -159,9 +191,29 @@ public sealed class ValueObjectAttribute(Type wire) : Attribute
 }
 
 /// <summary>
+/// A member's wire name its record no longer carries, kept from coming back as another shape (as protobuf reserves a field):
+/// what was written with it (a job queued, an answer a key or a step kept, a client not yet upgraded) outlives the release
+/// that removed it. <c>dotnet levee diff</c> refuses a member removed without it, and LEVEE104 a member written under it again.
+/// </summary>
+/// <param name="name">The name as the wire wrote it (<c>score</c>, or its <c>[JsonPropertyName]</c>), read whatever its case.</param>
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
+[Brief("A change to an operation clients or queued jobs were built against",
+    Shape = "A member removed from a contract's record leaves its name retired on the record, [Retired(\"score\")], so nothing takes it again with another shape; a new shape is a member of its own, under a name of its own.",
+    Index = "`[Retired(\"name\")]` on the record",
+    Doc = "docs/clients.md#A retired name")]
+public sealed class RetiredAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+}
+
+/// <summary>
 /// Personal data (a name, an address, an email): the handler and the result see it, but the audit and
 /// <see cref="IOperationOutcome"/> keep <c>[personal]</c> in its place, since an append-only record can never forget it.
 /// Property-only, like <see cref="SecretAttribute"/>: <c>[property: Personal]</c> on a positional record.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
+[Brief("Data about a person (a name, a phone number, an email)",
+    Shape = "[Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the append-only audit and outcomes.",
+    Index = "`[Personal]` on the property",
+    Doc = "LEVEE116")]
 public sealed class PersonalAttribute : Attribute;

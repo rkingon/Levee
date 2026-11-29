@@ -179,6 +179,21 @@ public sealed class Alpha2AuditTests
         Assert.Equal(refused, output.Errors.Any(e => e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("IChangeSignals.RaiseAsync", StringComparison.Ordinal)));
     }
 
+    [Theory]
+    [InlineData("\"select pg_notify('public.oxbow_control', '{\\\"action\\\": \\\"cancel\\\", \\\"queue\\\": \\\"default\\\"}')\"", true)]
+    [InlineData("\"NOTIFY \\\"public.oxbow_control\\\", 'x'\"", true)]
+    [InlineData("\"LISTEN \" + \"\\\"public.oxbow_insert\\\"\"", true)]
+    [InlineData("$\"select pg_notify('public.oxbow_sequence', {payload})\"", true)]
+    [InlineData("\"select count(*) from oxbow_job\"", false)]
+    [InlineData("\"The oxbow_control channel is Oxbow's\"", false)]
+    public async Task Oxbows_channels_are_Oxbows_not_the_apps_SQL(string sql, bool refused)
+    {
+        var output = await Compile("Adapter", $"public static class Feed {{ public static string Sql(string payload) => {sql}; }}");
+
+        Assert.Equal(refused ? ["LEVEE022"] : [], output.Ids.Distinct());
+        Assert.Equal(refused, output.Errors.Any(e => e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Oxbow's channels", StringComparison.Ordinal)));
+    }
+
     private const string NodaTime = """
         namespace NodaTime
         {

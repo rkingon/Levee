@@ -1,28 +1,29 @@
 using System.Text.RegularExpressions;
 using Levee.EntityFrameworkCore;
-using Oxbow;
 
 namespace Levee.Cli;
 
 /// <summary><c>dotnet levee db</c>: the SQL the schema's owner runs. Printed, never applied: migrations are the app's.</summary>
 internal static partial class Db
 {
+    public const string Command = "db";
+
     public static void Run(Args args, TextWriter output)
     {
         var schema = Identifier(args.Option("schema") ?? "public", "schema");
-        switch (args.Positional(0, "schema, isolate, share or grants"))
+        switch (args.Positional(0, "schema, jobs-guard, isolate, share, child, grants or drain"))
         {
             case "schema":
                 output.WriteLine("-- Levee: scope functions and the audit");
                 output.WriteLine(LeveeSchema.Create(schema));
                 if (args.Flag("jobs"))
                 {
-                    foreach (var migration in OxbowSchema.GetMigrations(0))
-                    {
-                        output.WriteLine($"-- Oxbow schema version {migration.Version}");
-                        output.WriteLine(migration.Sql);
-                    }
+                    output.WriteLine(OxbowSql.Sql);
+                    output.WriteLine(LeveeSchema.ProcessJobTable(schema: schema));
                 }
+                return;
+            case "jobs-guard":
+                output.WriteLine(OxbowSql.Guard());
                 return;
             case "isolate":
                 output.WriteLine(LeveeSchema.Isolation(
@@ -34,16 +35,35 @@ internal static partial class Db
             case "share":
                 output.WriteLine(LeveeSchema.Shared(Table(args.Positional(1, "the table"), schema), schema));
                 return;
+            case "child":
+                output.WriteLine(LeveeSchema.ChildOf(
+                    Table(args.Positional(1, "the child table"), schema),
+                    Name(args.Positional(2, "the child's key to its root"), "column"),
+                    Table(args.Positional(3, "the root's table"), schema),
+                    Name(args.Positional(4, "the root's key"), "column"),
+                    Name(args.Positional(5, "the scope column"), "column")));
+                return;
             case "grants":
                 var role = Identifier(args.Positional(1, "the app's role"), "role");
+                var jobs = args.Option("jobs-role") is { } named ? Identifier(named, "role") : null;
+                if (args.Flag("jobs") && jobs is null)
+                {
+                    throw new CliException("Jobs are worked by a role of their own: --jobs-role <jobs_role>, a login that isn't the app's.");
+                }
+                if (jobs == role)
+                {
+                    throw new CliException($"{role} can't be both: the app's role only enqueues, and the jobs role works the queue. Fix: a login of its own for --jobs-role.");
+                }
                 // One statement, so Levee's and Oxbow's grants hold together or not at all, standalone or in a caller's transaction.
                 // Oxbow's tables are in public whatever the app's schema is.
-                output.WriteLine(LeveeSchema.Grants(role, schema, args.Flag("jobs")
-                    ? OxbowSchema.GetGrants(role) + $"\nrevoke insert, update, delete on public.oxbow_migration from {role};"
-                    : null));
+                output.WriteLine(LeveeSchema.Grants(role, schema, jobs is null ? null : OxbowSql.Grants(role, jobs, schema)));
+                return;
+            case "drain":
+                // After the app's grants: the audit, every scope's, and the drains' cursors, to a role of their own.
+                output.WriteLine(LeveeSchema.DrainGrants(Identifier(args.Positional(1, "the drains' role"), "role"), schema));
                 return;
             case var other:
-                throw new CliException($"There's no db command {other}: schema, isolate, share or grants.");
+                throw new CliException($"There's no db command {other}: schema, jobs-guard, isolate, share, child, grants or drain.");
         }
     }
 
@@ -58,10 +78,10 @@ internal static partial class Db
     private static string Identifier(string value, string what) =>
         SqlName().IsMatch(value) ? value : throw new CliException($"'{value}' isn't a {what} name: lowercase letters, digits and underscores.");
 
-    /// <summary>A table's or column's name as the model maps it, case kept: Levee quotes it (WorkOrders, ShopId).</summary>
+    /// <summary>A table's or column's name as the model maps it, case kept: Levee quotes it (Invoices, TenantId).</summary>
     private static string Name(string value, string what) =>
         ModelName().IsMatch(value) ? value : throw new CliException(
-            $"'{value}' isn't a {what} name: letters, digits and underscores. Fix: pass it as the model maps it, unquoted, its case kept (WorkOrders ShopId).");
+            $"'{value}' isn't a {what} name: letters, digits and underscores. Fix: pass it as the model maps it, unquoted, its case kept (Invoices TenantId).");
 
     [GeneratedRegex("^[a-z_][a-z0-9_]{0,62}$")]
     private static partial Regex SqlName();

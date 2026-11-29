@@ -34,7 +34,7 @@ public sealed class DispatcherTests
     {
         var remember = LeveeComposition.Catalog.Find("probe.remember")!;
 
-        Assert.Equal(["auth.sign_in", "platform.reset", "probe.ambient", "probe.ambient_items", "probe.busy", "probe.cancel_self", "probe.charge", "probe.checked", "probe.child_acts_outside", "probe.child_reads", "probe.child_writes", "probe.child_writes_once", "probe.computed", "probe.count", "probe.crash", "probe.crashing_ticks", "probe.echo", "probe.empty_views", "probe.firehose", "probe.forever", "probe.halting", "probe.halts", "probe.issue_token", "probe.leaky", "probe.lingers", "probe.maybe", "probe.maybe_said", "probe.mine", "probe.mine_stream", "probe.mint", "probe.now", "probe.odd", "probe.parsed_scope", "probe.pay", "probe.place", "probe.quiet", "probe.reach", "probe.refuse", "probe.register", "probe.released_by_its_handler", "probe.remember", "probe.running_sum", "probe.say_empty", "probe.say_required", "probe.seal", "probe.sends_from_read", "probe.sends_from_write", "probe.sign_up", "probe.sneak", "probe.speak", "probe.stamp", "probe.stamp_input", "probe.strict", "probe.sum", "probe.tag", "probe.tally", "probe.ticks", "probe.unserializable", "probe.validated", "probe.visits", "probe.wait", "probe.watched", "probe.words", "probe.write_once"],
+        Assert.Equal(["auth.sign_in", "platform.reset", "probe.ambient", "probe.ambient_items", "probe.busy", "probe.cancel_self", "probe.charge", "probe.checked", "probe.child_acts_outside", "probe.child_reads", "probe.child_writes", "probe.child_writes_once", "probe.cleanup_fails", "probe.computed", "probe.count", "probe.crash", "probe.crashing_ticks", "probe.echo", "probe.empty_views", "probe.firehose", "probe.forever", "probe.halting", "probe.halts", "probe.heard", "probe.issue_token", "probe.leaky", "probe.lingers", "probe.maybe", "probe.maybe_said", "probe.mine", "probe.mine_stream", "probe.mint", "probe.now", "probe.odd", "probe.parsed_scope", "probe.pay", "probe.place", "probe.polled", "probe.quiet", "probe.reach", "probe.read_once", "probe.refuse", "probe.register", "probe.released_by_its_handler", "probe.remember", "probe.running_sum", "probe.say_empty", "probe.say_required", "probe.seal", "probe.sends_from_read", "probe.sends_from_write", "probe.serial", "probe.sign_up", "probe.sneak", "probe.speak", "probe.stamp", "probe.stamp_input", "probe.strict", "probe.sum", "probe.tag", "probe.tally", "probe.ticks", "probe.unserializable", "probe.validated", "probe.visits", "probe.wait", "probe.watched", "probe.words", "probe.write_once"],
             LeveeComposition.Catalog.All.Select(o => o.Name));
         Assert.Equal((Effects.Write, Idempotency.None, "member", false, false), (remember.Effects, remember.Idempotency, remember.Access, remember.ReadOnly, remember.Platform));
         Assert.True(LeveeComposition.Catalog.Find("platform.reset")!.Platform);
@@ -126,10 +126,10 @@ public sealed class DispatcherTests
     public async Task Json_in_and_out_is_strict()
     {
         var dispatcher = Build();
-        var ok = await dispatcher.SendJsonAsync("probe.echo", Json("""{"text":"hi"}"""), Ada, CancellationToken.None);
-        var unknownMember = await dispatcher.SendJsonAsync("probe.echo", Json("""{"text":"hi","extra":1}"""), Ada, CancellationToken.None);
-        var missing = await dispatcher.SendJsonAsync("probe.echo", Json("{}"), Ada, CancellationToken.None);
-        var unknownOperation = await dispatcher.SendJsonAsync("probe.nope", Json("{}"), Ada, CancellationToken.None);
+        var ok = await dispatcher.SendJsonAsync(Entry.App, "probe.echo", Json("""{"text":"hi"}"""), Ada, CancellationToken.None);
+        var unknownMember = await dispatcher.SendJsonAsync(Entry.App, "probe.echo", Json("""{"text":"hi","extra":1}"""), Ada, CancellationToken.None);
+        var missing = await dispatcher.SendJsonAsync(Entry.App, "probe.echo", Json("{}"), Ada, CancellationToken.None);
+        var unknownOperation = await dispatcher.SendJsonAsync(Entry.App, "probe.nope", Json("{}"), Ada, CancellationToken.None);
 
         Assert.Equal("""{"said":"hi"}""", ok.Value.GetRawText());
         Assert.Equal(("input.invalid", "input.invalid", "operation.unknown"), (unknownMember.Error!.Code, missing.Error!.Code, unknownOperation.Error!.Code));
@@ -206,7 +206,7 @@ public sealed class DispatcherTests
         var dispatcher = Build();
 
         Assert.Null((await dispatcher.SendAsync(new Maybe(false), Ada, CancellationToken.None)).Value);
-        Assert.Equal("null", (await dispatcher.SendJsonAsync("probe.maybe", Json("""{"some":false}"""), Ada, CancellationToken.None)).Value.GetRawText());
+        Assert.Equal("null", (await dispatcher.SendJsonAsync(Entry.App, "probe.maybe", Json("""{"some":false}"""), Ada, CancellationToken.None)).Value.GetRawText());
     }
 
     [Fact]
@@ -229,7 +229,7 @@ public sealed class DispatcherTests
             ticks.Add(tick.Number);
         }
         var denied = await dispatcher.SubscribeAsync(new Ticks(1), new Stranger("eve"), CancellationToken.None);
-        var sent = await dispatcher.SendJsonAsync("probe.ticks", Json("""{"count":1}"""), Ada, CancellationToken.None);
+        var sent = await dispatcher.SendJsonAsync(Entry.App, "probe.ticks", Json("""{"count":1}"""), Ada, CancellationToken.None);
 
         Assert.Equal([1, 2, 3], ticks);
         Assert.Empty(_store.Begun);
@@ -241,8 +241,8 @@ public sealed class DispatcherTests
     {
         var dispatcher = Build();
 
-        var client = await dispatcher.SendFromClientAsync("auth.sign_in", Json("""{"link":"x"}"""), new SystemPrincipal("api"), CancellationToken.None);
-        var inProcess = await dispatcher.SendJsonAsync("auth.sign_in", Json("""{"link":"x"}"""), new SystemPrincipal("api"), CancellationToken.None);
+        var client = await dispatcher.SendFromClientAsync(Entry.Http, "auth.sign_in", Json("""{"link":"x"}"""), new SystemPrincipal("api"), CancellationToken.None);
+        var inProcess = await dispatcher.SendJsonAsync(Entry.App, "auth.sign_in", Json("""{"link":"x"}"""), new SystemPrincipal("api"), CancellationToken.None);
 
         Assert.Equal("operation.unknown", client.Error!.Code);
         Assert.True(inProcess.IsSuccess);

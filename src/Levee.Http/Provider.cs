@@ -10,6 +10,10 @@ namespace Levee.Http;
 /// records into the app's own types, so none of the vendor's leaves the adapter.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
+[Brief("A vendor's API over HTTP",
+    Shape = "A typed provider client in its adapter: a class marked [Provider(\"name\")] taking ProviderClient<itself>, each action a method marked [ProviderAction] by what it does at the vendor (Acts.Reads, Acts.Idempotently or Acts.ByKey), its records mapped into the app's own types. Never an HttpClient of its own.",
+    Index = "a `[Provider(\"name\")]` class taking `ProviderClient<itself>`",
+    Doc = "docs/providers.md#The typed client")]
 public sealed class ProviderAttribute(string name) : Attribute
 {
     public string Name { get; } = name;
@@ -25,6 +29,14 @@ public sealed class ProviderAttribute(string name) : Attribute
 /// sends is the action it sends as: no call restates it.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
+[Brief("A vendor call that's billed per request",
+    Shape = "[ProviderAction(..., Billed = true)]: sent again within the call only after an attempt that failed before it reached the wire; one the vendor may have answered comes back transient, for its caller to decide.",
+    Index = "`[ProviderAction(..., Billed = true)]`",
+    Doc = "docs/providers.md#A send the vendor bills for")]
+[Brief("A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)",
+    Shape = "[ProviderAction(\"name\", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId). The key names each distinct send the app means: give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends, so every rerun of one send repeats it (a job's retry, a run after a crash) and the next send gets its own; context.NewId() only in an operation that runs once, held by an idempotency key (its caller's, or the one a process's step sends it under); the entity's id alone only for an action meant once per entity, ever.",
+    Index = "`[ProviderAction(\"name\", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`: each intended send its own stable key in the job's input (the subscription and its billing period, the event's id); the entity's id alone only for an action meant once per entity, ever",
+    Doc = "docs/providers.md#What a key names")]
 public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute
 {
     public string Name { get; } = name;
@@ -63,9 +75,10 @@ public enum Acts
 
     /// <summary>
     /// Changes the vendor's state, held by the vendor to the idempotency key it carries
-    /// (<see cref="ProviderRequest.WithIdempotencyKey"/>), taken from what the operation was asked (an order's id), so every
-    /// send of it, from every run, carries the same key and the vendor acts once. Sent only from an operation declaring
-    /// <see cref="Effects.External"/>.
+    /// (<see cref="ProviderRequest.WithIdempotencyKey"/>), taken from what the operation was asked, so every send of it,
+    /// from every run, carries the same key and the vendor acts once. The key names one send the app means: a send id the
+    /// operation that decided to send made and kept, since two sends about one thing are two acts. Sent only from an
+    /// operation declaring <see cref="Effects.External"/>.
     /// </summary>
     ByKey,
 }

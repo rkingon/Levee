@@ -9,6 +9,8 @@ public sealed record Stranger(string Subject) : Principal(Subject);
 /// <summary>An API key issued to one tenant: its credentials carry the scope.</summary>
 public sealed record Key(string Subject, string Tenant) : Principal(Subject), IScopedPrincipal
 {
+    public override CredentialKind? Credential => CredentialKind.ApiKey;
+
     string IScopedPrincipal.ScopeKey => Tenant;
 }
 
@@ -55,7 +57,7 @@ internal sealed class FakeUnitOfWorkFactory(Store store) : IUnitOfWorkFactory
         _ => null,
     };
 
-    public Task<IUnitOfWork> BeginAsync(WorkScope scope, ITransactionWitness witness, CancellationToken ct)
+    public Task<IUnitOfWork> BeginAsync(WorkScope scope, Principal principal, ITransactionWitness witness, CancellationToken ct)
     {
         store.Begun.Add(scope);
         witness.TransactionOpened();
@@ -97,11 +99,9 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
         _claims[at] = _claims[at] with { Result = result };
     }
 
-    public Task AuditAsync(AuditEntry entry, CancellationToken ct)
-    {
-        _pending.Add(entry);
-        return Task.CompletedTask;
-    }
+    public Task SweepProcessKeysAsync(string jobs, CancellationToken ct) => Task.CompletedTask;
+
+    public void Audit(AuditEntry entry) => _pending.Add(entry);
 
     public Task CommitAsync(CancellationToken ct)
     {

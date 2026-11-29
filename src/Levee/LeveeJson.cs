@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -29,6 +30,59 @@ public static class LeveeJson
     /// Everything else holds: a member the reader requires, its nullability, a value it can't name (an enum's, a choice's case).
     /// </summary>
     internal static JsonSerializerOptions Answers { get; } = Tolerant();
+
+    /// <summary>
+    /// A value as what it is, not as it was written: what a process's step's write is keyed by, so a rerun that builds the same
+    /// input (in another release, with a nullable member added since) is the same write. A number by its value (1.0 is 1, -0
+    /// is 0), an instant at UTC, as a value or a dictionary's key, and a member holding null left out, so leaving it out and
+    /// null are one. Any other default is written, as it's a value: whether a member has one is the contract's, which may
+    /// change. Written only to be hashed (<see cref="Dispatcher.StepHash"/>, which also writes each number a value object's
+    /// own converter wrote by its value), never read.
+    /// </summary>
+    internal static JsonSerializerOptions Canonical { get; } = CreateCanonical();
+
+    private static JsonSerializerOptions CreateCanonical()
+    {
+        var canonical = new JsonSerializerOptions(Options)
+        {
+            TypeInfoResolver = Options.TypeInfoResolver!.WithAddedModifier(LeaveOutNulls),
+        };
+        canonical.Converters.Insert(0, new CanonicalValue<decimal>(d => d == 0 ? "0" : d.ToString("G29", CultureInfo.InvariantCulture)));
+        canonical.Converters.Insert(0, new CanonicalValue<double>(d => d == 0 ? "0" : d.ToString("R", CultureInfo.InvariantCulture)));
+        canonical.Converters.Insert(0, new CanonicalValue<float>(f => f == 0 ? "0" : ((double)f).ToString("R", CultureInfo.InvariantCulture)));
+        canonical.Converters.Insert(0, new CanonicalValue<DateTimeOffset>(t => t.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)));
+        canonical.Converters.Insert(0, new CanonicalValue<DateTime>(t =>
+            (t.Kind == DateTimeKind.Local ? t.ToUniversalTime() : t).ToString("O", CultureInfo.InvariantCulture)));
+        canonical.MakeReadOnly();
+        return canonical;
+    }
+
+    private static void LeaveOutNulls(JsonTypeInfo type)
+    {
+        if (type.Kind != JsonTypeInfoKind.Object)
+        {
+            return;
+        }
+        foreach (var property in type.Properties)
+        {
+            var written = property.ShouldSerialize;
+            property.ShouldSerialize = (owner, value) => value is not null && (written?.Invoke(owner, value) ?? true);
+        }
+    }
+
+    /// <summary>A value written as one canonical string, for <see cref="Canonical"/> alone.</summary>
+    private sealed class CanonicalValue<T>(Func<T, string> write) : JsonConverter<T>
+    {
+        public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new NotSupportedException("The canonical form is written to be hashed, never read.");
+
+        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => writer.WriteStringValue(write(value));
+
+        public override T ReadAsPropertyName(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new NotSupportedException("The canonical form is written to be hashed, never read.");
+
+        public override void WriteAsPropertyName(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => writer.WritePropertyName(write(value));
+    }
 
     private static JsonSerializerOptions Tolerant()
     {
@@ -158,14 +212,55 @@ public static class LeveeJson
                     ? inner.Read(ref reader, typeToConvert, options)
                     : throw new JsonException($"{typeof(T).Name} is written as {declared.Wire.Name}, not {reader.TokenType}.");
 
-            public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => inner.Write(writer, value, options);
+            public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
+            {
+                if (!IsUnset(value))
+                {
+                    inner.Write(writer, value, options);
+                    return;
+                }
+                // A struct's default was never made by its parse, but may still be a value (a quantity of 0): written aside
+                // first, it's let through only as the scalar its schema promises, never a null its converter writes for it.
+                var written = new System.Buffers.ArrayBufferWriter<byte>();
+                using (var probe = new Utf8JsonWriter(written, new JsonWriterOptions { Encoder = options.Encoder }))
+                {
+                    try
+                    {
+                        inner.Write(probe, value, options);
+                    }
+                    catch (Exception e)
+                    {
+                        throw Unset(e.GetType().Name, e);
+                    }
+                }
+                var reader = new Utf8JsonReader(written.WrittenSpan);
+                if (!reader.Read() || !accepts.Contains(reader.TokenType))
+                {
+                    throw Unset(written.WrittenCount == 0 ? "nothing" : reader.TokenType.ToString().ToLowerInvariant(), null);
+                }
+                writer.WriteRawValue(written.WrittenSpan, skipInputValidation: true);
+            }
 
             // A dictionary keyed by the value object: its key is the converter's own, as System.Text.Json would ask it.
             public override T ReadAsPropertyName(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
                 inner.ReadAsPropertyName(ref reader, typeToConvert, options);
 
-            public override void WriteAsPropertyName(Utf8JsonWriter writer, T value, JsonSerializerOptions options) =>
-                inner.WriteAsPropertyName(writer, value!, options);
+            public override void WriteAsPropertyName(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
+            {
+                try
+                {
+                    inner.WriteAsPropertyName(writer, value!, options);
+                }
+                catch (Exception e) when (IsUnset(value))
+                {
+                    throw Unset(e.GetType().Name, e);
+                }
+            }
+
+            private static bool IsUnset(T value) => typeof(T).IsValueType && EqualityComparer<T>.Default.Equals(value, default!);
+
+            private UnsetValueObjectException Unset(string wrote, Exception? inner) =>
+                new(ContractChecks.UnsetValueObject.Format(typeof(T).Name, wrote, declared.Wire.Name), inner);
         }
     }
 
@@ -184,9 +279,7 @@ public static class LeveeJson
         var w = Nullable.GetUnderlyingType(wire) ?? wire;
         if (w.IsEnum)
         {
-            throw new InvalidOperationException(
-                $"{value.Name} is a value object written as the enum {w.Name}, whose names the catalog doesn't show through it. Fix: make the member's "
-                + $"type {w.Name} itself, or write the value object as a string, [ValueObject(typeof(string))] (LEVEE104).");
+            throw new InvalidOperationException(ContractChecks.ValueObjectEnum.Format(value.Name, w.Name));
         }
         // Which wires a value object may write is the build's set (ContractLanguage.ValueWires): what follows only says how each is written.
         if (w.Assembly.IsDefined(typeof(LeveeRoleAttribute), inherit: false) || w.FullName is not { } name || !ContractLanguage.ValueWires.Contains(name))
@@ -594,8 +687,21 @@ public static class LeveeJson
     internal static string? FindSecret(Type type, JsonSerializerOptions? options = null)
     {
         var json = options ?? Options;
-        return Find(json.GetTypeInfo(type), json, []);
+        return Find(json.GetTypeInfo(type), json, [], personal: false);
     }
+
+    /// <summary>
+    /// The first <see cref="SecretAttribute"/> or <see cref="PersonalAttribute"/> anywhere in <paramref name="type"/>'s wire
+    /// shape, or null: when there's none, what the wire wrote is already as the audit keeps it.
+    /// </summary>
+    internal static string? FindMarked(Type type, JsonSerializerOptions? options = null)
+    {
+        var json = options ?? Options;
+        return Find(json.GetTypeInfo(type), json, [], personal: true);
+    }
+
+    /// <summary>What the audit keeps in place of <paramref name="property"/>'s value on <paramref name="owner"/>: its marker, or null for the value.</summary>
+    internal static string? Redaction(System.Reflection.PropertyInfo? property, Type owner) => Mark(property, owner);
 
     private static string? Mark(System.Reflection.ICustomAttributeProvider? property, Type owner) =>
         Marked(property, owner, typeof(SecretAttribute)) ? "[secret]"
@@ -683,7 +789,7 @@ public static class LeveeJson
         property.AttributeProvider?.GetCustomAttributes(typeof(JsonIgnoreAttribute), inherit: false).OfType<JsonIgnoreAttribute>()
             .Any(a => a.Condition == JsonIgnoreCondition.Always) == true;
 
-    private static string? Find(System.Text.Json.Serialization.Metadata.JsonTypeInfo info, JsonSerializerOptions json, HashSet<Type> seen)
+    private static string? Find(System.Text.Json.Serialization.Metadata.JsonTypeInfo info, JsonSerializerOptions json, HashSet<Type> seen, bool personal)
     {
         if (!seen.Add(info.Type))
         {
@@ -691,32 +797,38 @@ public static class LeveeJson
         }
         if (Nullable.GetUnderlyingType(info.Type) is { } underlying)
         {
-            return Find(json.GetTypeInfo(underlying), json, seen);
+            return Find(json.GetTypeInfo(underlying), json, seen, personal);
         }
         // Written whole by a converter: what its type carries is all there is to go by.
-        if (info.Kind == JsonTypeInfoKind.None && CarriedMark(info.Type) == "[secret]")
+        if (info.Kind == JsonTypeInfoKind.None && CarriedMark(info.Type) is { } carried && (personal || carried == "[secret]"))
         {
             return info.Type.Name;
         }
         if (info.ElementType is { } element)
         {
-            return Find(json.GetTypeInfo(element), json, seen);
+            return Find(json.GetTypeInfo(element), json, seen, personal);
         }
         // A declared polymorphic base may arrive as any of its derived types: each is searched as well.
         foreach (var derived in info.PolymorphismOptions?.DerivedTypes ?? [])
         {
-            if (Find(json.GetTypeInfo(derived.DerivedType), json, seen) is { } inDerived)
+            if (Find(json.GetTypeInfo(derived.DerivedType), json, seen, personal) is { } inDerived)
             {
                 return inDerived;
             }
         }
         foreach (var property in (info.Kind == System.Text.Json.Serialization.Metadata.JsonTypeInfoKind.Object ? info.Properties : []).Where(p => !Ignored(p)))
         {
-            if (Marked(property.AttributeProvider, info.Type, typeof(SecretAttribute)))
+            if (Marked(property.AttributeProvider, info.Type, typeof(SecretAttribute))
+                || (personal && Marked(property.AttributeProvider, info.Type, typeof(PersonalAttribute))))
             {
                 return property.Name;
             }
-            if (Find(json.GetTypeInfo(property.PropertyType), json, seen) is { } nested)
+            // A member whose value's own type may mark it at run time (behind an interface, or virtual) can't be told from here.
+            if (personal && MayMarkAtRunTime(info, property))
+            {
+                return property.Name;
+            }
+            if (Find(json.GetTypeInfo(property.PropertyType), json, seen, personal) is { } nested)
             {
                 return $"{property.Name}.{nested}";
             }

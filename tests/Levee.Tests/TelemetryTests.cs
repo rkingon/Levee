@@ -215,7 +215,7 @@ public sealed class TelemetryTests
         var admitting = Build(s => s.AddSingleton(new Gate()).AddScoped<IAdmission, HeldAtGate>());
         using var traced = Traced.Start();
 
-        var opened = (await admitting.OpenFromClientAsync("probe.ticks", JsonSerializer.SerializeToElement(new { count = 1 }), Ada, Ct)).Value;
+        var opened = (await admitting.OpenFromClientAsync(Entry.Http, "probe.ticks", JsonSerializer.SerializeToElement(new { count = 1 }), Ada, Ct)).Value;
         await admitting.RecheckAsync(opened, Ada, Ct);
         await Build(s => s.AddScoped<IAdmission, RefuseEverything>()).SubscribeAsync(new Ticks(1), Ada, Ct);
 
@@ -242,11 +242,26 @@ public sealed class TelemetryTests
         Assert.Equal(LeveeErrors.Unreachable, read.Code);
     }
 
+    public static TheoryData<bool> Repeats() => [true, false];
+
+    /// <summary>A bug the same call meets every time is answered internal and not transient, and read back by a client as it was answered.</summary>
+    [Theory]
+    [MemberData(nameof(Repeats))]
+    public void An_internal_failure_says_whether_the_same_call_may_succeed_later(bool repeats)
+    {
+        var answered = Error.Internal("trace", repeats);
+
+        var read = ContractWire.ReadProblem(ProblemView.From(answered, "trace"), 500, null, why => Error.Unavailable(LeveeErrors.Unreachable, why));
+
+        Assert.Equal(!repeats, answered.Transient);
+        Assert.Equal((ErrorKind.Internal, !repeats), (read.Kind, read.Transient));
+    }
+
     [Fact]
     public async Task A_recheck_is_a_span_of_its_own_that_names_what_ended_the_stream()
     {
         var dispatcher = Build();
-        var opened = (await dispatcher.OpenFromClientAsync("probe.ticks", JsonSerializer.SerializeToElement(new { count = 1 }), Ada, Ct)).Value;
+        var opened = (await dispatcher.OpenFromClientAsync(Entry.Http, "probe.ticks", JsonSerializer.SerializeToElement(new { count = 1 }), Ada, Ct)).Value;
         using var traced = Traced.Start();
 
         var held = await dispatcher.RecheckAsync(opened, Ada, Ct);
@@ -306,7 +321,7 @@ public sealed class TelemetryTests
     {
         var gate = new Gate();
         var dispatcher = Build(s => s.AddSingleton(gate).AddScoped<IAdmission, HeldAtGate>());
-        var opened = (await dispatcher.OpenFromClientAsync("probe.ticks", JsonSerializer.SerializeToElement(new { count = 1 }), Ada, Ct)).Value;
+        var opened = (await dispatcher.OpenFromClientAsync(Entry.Http, "probe.ticks", JsonSerializer.SerializeToElement(new { count = 1 }), Ada, Ct)).Value;
         gate.Held = true;
         using var traced = Traced.Start();
         using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
@@ -322,7 +337,7 @@ public sealed class TelemetryTests
     {
         // A process's run: what it sends may run again.
         var principal = new Member("ada", "acme", Admin: true);
-        Dispatcher.HoldToAttempt(principal, (_, _) => throw new AttemptSuperseded(new InvalidOperationException("taken over")));
+        Dispatcher.HoldToAttempt(principal, new ProcessRun("jobs", 1, (_, _) => throw new AttemptSuperseded(new InvalidOperationException("taken over")), seal: null));
         using var traced = Traced.Start();
 
         await Assert.ThrowsAsync<AttemptSuperseded>(() => Build().SendAsync(new ChildWrites(Guid.CreateVersion7()), principal, Ct));
@@ -375,8 +390,8 @@ public sealed class TelemetryTests
         var dispatcher = Build();
         using var traced = Traced.Start();
 
-        var sent = await dispatcher.SendJsonAsync("probe.echo", JsonSerializer.SerializeToElement(new { said = "hi" }), Ada, Ct);
-        var subscribed = await dispatcher.SubscribeJsonAsync("probe.ticks", JsonSerializer.SerializeToElement(new { count = "many" }), Ada, Ct);
+        var sent = await dispatcher.SendJsonAsync(Entry.App, "probe.echo", JsonSerializer.SerializeToElement(new { said = "hi" }), Ada, Ct);
+        var subscribed = await dispatcher.SubscribeJsonAsync(Entry.App, "probe.ticks", JsonSerializer.SerializeToElement(new { count = "many" }), Ada, Ct);
 
         Assert.Equal((LeveeErrors.InvalidInput, LeveeErrors.InvalidInput), (sent.Error!.Code, subscribed.Error!.Code));
         Assert.Equal([("send", LeveeErrors.InvalidInput), ("open", LeveeErrors.InvalidInput)],
@@ -393,7 +408,7 @@ public sealed class TelemetryTests
         var dispatcher = Build();
         using var traced = Traced.Unrooted();
 
-        var failed = await dispatcher.OpenFromClientAsync("probe.mine_stream", JsonSerializer.SerializeToElement(new { }), new UnreadableScope("ada"), Ct);
+        var failed = await dispatcher.OpenFromClientAsync(Entry.Http, "probe.mine_stream", JsonSerializer.SerializeToElement(new { }), new UnreadableScope("ada"), Ct);
 
         Assert.Equal(ErrorKind.Internal, failed.Error!.Kind);
         var span = Assert.Single(traced.InTrace(failed.Error.Trace!));

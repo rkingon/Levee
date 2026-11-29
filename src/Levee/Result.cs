@@ -52,7 +52,10 @@ public sealed record Error
     public string? Trace { get; init; }
 
     /// <summary>The same call, unchanged, may succeed later: a client may retry it, and a job is retried.</summary>
-    public bool Transient => Kind is ErrorKind.Unavailable or ErrorKind.Internal;
+    public bool Transient => Kind is ErrorKind.Unavailable || (Kind is ErrorKind.Internal && !_repeats);
+
+    /// <summary>A bug the same call meets every time (<see cref="RepeatedBugException"/>): internal, and never worth trying again.</summary>
+    private bool _repeats;
 
     /// <summary>A failure of <paramref name="kind"/>, chosen at run time (mapping a vendor's status, say). Never <see cref="ErrorKind.Internal"/>.</summary>
     public static Error Of(ErrorKind kind, string code, string message) => kind == ErrorKind.Internal
@@ -73,12 +76,15 @@ public sealed record Error
     public static Error Unavailable(string code, string message, TimeSpan retryAfter) =>
         new(ErrorKind.Unavailable, code, message) { RetryAfter = retryAfter };
 
-    internal static Error Internal(string trace) =>
-        new(ErrorKind.Internal, LeveeErrors.Internal, $"Something went wrong on our side. Quote {trace} to find it.") { Trace = trace };
+    internal static Error Internal(string trace, bool repeats = false) =>
+        new(ErrorKind.Internal, LeveeErrors.Internal, $"Something went wrong on our side. Quote {trace} to find it.") { Trace = trace, _repeats = repeats };
 
     /// <summary>The failure a projection answered, as the client reads it back: the same kind, code, fields and trace.</summary>
     internal static Error FromProblem(ProblemView problem, TimeSpan? retryAfter) =>
-        new(problem.Kind, problem.Code, problem.Detail) { Fields = problem.Errors, RetryAfter = retryAfter, Trace = problem.Trace };
+        new(problem.Kind, problem.Code, problem.Detail)
+        {
+            Fields = problem.Errors, RetryAfter = retryAfter, Trace = problem.Trace, _repeats = problem.Kind == ErrorKind.Internal && !problem.Transient,
+        };
 
     internal static Error Uninitialized { get; } =
         new(ErrorKind.Internal, LeveeErrors.Internal, "A Result was used without being given a value or an error.");
@@ -96,59 +102,93 @@ public sealed record Error
 public static class LeveeErrors
 {
     /// <summary>The operation threw: a bug, logged under the error's trace.</summary>
+    [LeveeCode(ErrorKind.Internal)]
     public const string Internal = "internal";
 
+    /// <summary>The call has no caller the platform can confirm: no credentials, or ones it doesn't accept.</summary>
+    [LeveeCode(ErrorKind.Unauthenticated)]
     public const string Unauthenticated = "unauthenticated";
+
+    /// <summary>No operation of that name is in the catalog, or none a client may call.</summary>
+    [LeveeCode(ErrorKind.NotFound)]
     public const string UnknownOperation = "operation.unknown";
+
+    /// <summary>The input couldn't be read as the operation's (malformed, a member missing or mistyped) or its own validation refused it; the error's fields say where.</summary>
+    [LeveeCode(ErrorKind.Validation)]
     public const string InvalidInput = "input.invalid";
+
+    /// <summary>The operation is a subscription, sent as if it answered once: subscribe to it.</summary>
+    [LeveeCode(ErrorKind.Validation)]
     public const string Streams = "operation.streams";
+
+    /// <summary>The operation answers once, subscribed to as if it streamed: send it.</summary>
+    [LeveeCode(ErrorKind.Validation)]
     public const string AnswersOnce = "operation.answers_once";
+
+    /// <summary>An input-scoped operation's scope key is missing or blank.</summary>
+    [LeveeCode(ErrorKind.Validation)]
     public const string ScopeMissing = "scope.missing";
+
+    /// <summary>The operation declares no scope, or more than one: its contract is wrong (LEVEE106).</summary>
+    [LeveeCode(ErrorKind.Forbidden)]
     public const string ScopeUndeclared = "scope.undeclared";
 
     /// <summary>The caller cancelled before the operation ended: it was rolled back. What <see cref="IOperationOutcome"/> is told.</summary>
+    [LeveeCode(ErrorKind.Unavailable)]
     public const string Cancelled = "operation.cancelled";
 
     /// <summary>A caller-scoped operation's caller carries no scope.</summary>
+    [LeveeCode(ErrorKind.Forbidden)]
     public const string CallerUnscoped = "scope.caller";
 
     /// <summary>A generated handler that hasn't been written yet.</summary>
+    [LeveeCode(ErrorKind.Unavailable)]
     public const string NotImplemented = "not_implemented";
 
     /// <summary>A write through a read-only unit of work: the contract or the handler is wrong.</summary>
+    [LeveeCode(ErrorKind.Forbidden)]
     public const string UndeclaredWrite = "effects.undeclared";
 
     /// <summary>A write outside the unit of work's scope.</summary>
+    [LeveeCode(ErrorKind.Forbidden)]
     public const string ScopeViolation = "scope.violation";
 
     /// <summary>The store refused a duplicate: what a repeated <see cref="Idempotency.Conflicts"/> write gets.</summary>
+    [LeveeCode(ErrorKind.Conflict)]
     public const string Conflict = "conflict";
 
     /// <summary>The store refused the change by one of its rules (a check, a foreign key, a trigger): repeating it can't help.</summary>
+    [LeveeCode(ErrorKind.Conflict)]
     public const string ConstraintViolation = "store.constraint";
 
     /// <summary>Concurrent transactions collided (a serialization failure, a deadlock): try again.</summary>
+    [LeveeCode(ErrorKind.Unavailable)]
     public const string Contention = "store.contention";
 
     /// <summary>The store couldn't be reached, or timed out: try again.</summary>
+    [LeveeCode(ErrorKind.Unavailable)]
     public const string StoreUnavailable = "store.unavailable";
 
     /// <summary>A stream's caller couldn't be confirmed as it was rechecked (an identity lookup that failed or timed out): open it again.</summary>
+    [LeveeCode(ErrorKind.Unavailable)]
     public const string CallerUnconfirmed = "caller.unconfirmed";
 
     /// <summary>
     /// An update or delete found no row to change: another write changed it first (a concurrency token), or it isn't the
     /// operation's scope's (row-level security hides it). Nothing was written; repeating it as it is can't help.
     /// </summary>
+    [LeveeCode(ErrorKind.Conflict)]
     public const string Stale = "store.stale";
 
     /// <summary>
     /// The store refused a value as its column's type: invalid text for the type (a scope key that isn't the policy's uuid),
     /// out of range, too long, a malformed date. The rest of SQL's data exceptions are the query's own bug.
     /// </summary>
+    [LeveeCode(ErrorKind.Validation)]
     public const string InvalidValue = "store.invalid_value";
 
     /// <summary>A client couldn't reach the platform, or what answered wasn't it (a proxy's error page): try again.</summary>
+    [LeveeCode(ErrorKind.Unavailable)]
     public const string Unreachable = "platform.unreachable";
 
     /// <summary>
@@ -156,21 +196,27 @@ public static class LeveeErrors
     /// the error's <see cref="Error.RetryAfter"/> when the vendor said. Every action of a vendor's is safe to send again, by
     /// nature or by its key.
     /// </summary>
+    [LeveeCode(ErrorKind.Unavailable)]
     public const string ProviderUnavailable = "provider.unavailable";
 
     /// <summary>A vendor's rate limit refused the call (429): try again after the error's <see cref="Error.RetryAfter"/>, when it said.</summary>
+    [LeveeCode(ErrorKind.Unavailable)]
     public const string ProviderRateLimited = "provider.rate_limited";
 
     /// <summary>A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help.</summary>
+    [LeveeCode(ErrorKind.Conflict)]
     public const string ProviderUnexpectedResponse = "provider.unexpected_response";
 
-    /// <summary>An idempotency key that isn't one: empty, longer than 255 characters, or holding a control character.</summary>
+    /// <summary>An idempotency key that isn't one (empty, longer than 255 characters, or holding a control character), or any key an anonymous caller sends: a key is held by a caller who signs in.</summary>
+    [LeveeCode(ErrorKind.Validation)]
     public const string InvalidIdempotencyKey = "idempotency.invalid_key";
 
     /// <summary>The idempotency key was sent before with other input: a key names one request.</summary>
+    [LeveeCode(ErrorKind.Conflict)]
     public const string IdempotencyMismatch = "idempotency.mismatch";
 
     /// <summary>The request with this idempotency key was done already, and its result isn't kept: it carries a secret, shown once.</summary>
+    [LeveeCode(ErrorKind.Conflict)]
     public const string IdempotencyReplayed = "idempotency.replayed";
 
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
@@ -179,6 +225,13 @@ public static class LeveeErrors
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
     };
+}
+
+/// <summary>The kind a code of Levee's own always fails as, so the page that lists them is read from the code that raises them.</summary>
+[AttributeUsage(AttributeTargets.Field, Inherited = false)]
+internal sealed class LeveeCodeAttribute(ErrorKind kind) : Attribute
+{
+    public ErrorKind Kind { get; } = kind;
 }
 
 public readonly record struct Unit
@@ -236,5 +289,24 @@ public readonly struct Result<T>
     {
         ArgumentNullException.ThrowIfNull(next);
         return IsSuccess ? next(Value) : Error;
+    }
+}
+
+/// <summary>
+/// A bug the same call meets every time it's made (an aggregate loaded in part, a child attached by hand): answered
+/// <see cref="ErrorKind.Internal"/> and not transient, so no client or job tries it again unchanged.
+/// </summary>
+internal sealed class RepeatedBugException(string message) : InvalidOperationException(message)
+{
+    public static bool In(Exception? exception)
+    {
+        for (var e = exception; e is not null; e = e.InnerException)
+        {
+            if (e is RepeatedBugException)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 }

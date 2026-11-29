@@ -1,0 +1,664 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Threading.Channels;
+
+namespace Levee;
+
+/// <summary>
+/// One fact about the platform, as a drain receives it: an operation that committed, one that didn't, a stream opened or
+/// closed, or an event the app declared. <see cref="Source"/> says how sure it is: <c>committed</c> facts
+/// are read from the audit, written in the write's own transaction, so none is lost or invented, and each drain reads them
+/// from a durable cursor; <c>observed</c> ones are held in the process's memory, so what overflows is counted (an
+/// <c>events.dropped</c> event) while the process lives, and a crash loses the pending tail and its count. Redacted before it
+/// leaves the process, as the audit is: a <see cref="SecretAttribute"/> value is <c>"[secret]"</c>, a
+/// <see cref="PersonalAttribute"/> one <c>"[personal]"</c>. Delivered at least once: <see cref="EventId"/> is what a
+/// receiver dedupes on.
+/// </summary>
+public sealed record ProductEvent
+{
+    /// <summary>The dedupe key: a committed operation's audit id, its <c>n</c>th declared event's <c>{id}:{n}</c>; a new one for an observed fact.</summary>
+    public required string EventId { get; init; }
+
+    /// <summary><c>committed</c> (read from the audit: complete) or <c>observed</c> (buffered in the process: best effort).</summary>
+    public required string Source { get; init; }
+
+    /// <summary>
+    /// <c>operation</c>, <c>custom</c> (an event the app declared), <c>subscription.open</c>, <c>subscription.close</c>, or
+    /// <c>events.dropped</c>.
+    /// </summary>
+    public required string Kind { get; init; }
+
+    /// <summary>
+    /// What it's called downstream: the operation's catalog name, or the name its <see cref="ProductEventAttribute"/> gives
+    /// it; a declared event's name.
+    /// </summary>
+    public required string Event { get; init; }
+
+    /// <summary>When: the time of a committed write's transaction, or an observed call's start.</summary>
+    public required DateTimeOffset At { get; init; }
+
+    /// <summary>The operation that ran (its catalog name), or that a declared event was tracked in.</summary>
+    public string? Operation { get; init; }
+
+    /// <summary>The scope it ran in; null at platform scope, in no scope, or before it had one.</summary>
+    public string? Scope { get; init; }
+
+    /// <summary>The principal's subject: a surrogate id, never a person's name or address.</summary>
+    public string? Subject { get; init; }
+
+    /// <summary><c>user</c>, <c>anonymous</c>, <c>system</c> or <c>operator</c>, as the principal declares (<see cref="Principal.Kind"/>).</summary>
+    public string? SubjectKind { get; init; }
+
+    /// <summary>
+    /// How the principal was established (<see cref="CredentialKind"/>): <c>none</c>, <c>session</c>, <c>api_key</c>,
+    /// <c>token</c>. A job's is its enqueuer's.
+    /// </summary>
+    public string? Credential { get; init; }
+
+    /// <summary>
+    /// What dispatched it: <c>http</c>, <c>mcp</c>, <c>job</c>, <c>process</c>, <c>operation</c> (another's handler),
+    /// <c>subscription</c> (a stream's handler), <c>check</c> (an access policy or admission), or <c>app</c> (the app's own code).
+    /// </summary>
+    public string? Entry { get; init; }
+
+    /// <summary><c>ok</c>, <c>refused</c> (the platform said no), <c>failed</c> (a bug, or something unavailable: the store, a vendor) or <c>cancelled</c>.</summary>
+    public string? Outcome { get; init; }
+
+    /// <summary>The error's kind, lowercase, when it didn't end <c>ok</c>.</summary>
+    public string? ErrorKind { get; init; }
+
+    /// <summary>The error's code, when it didn't end <c>ok</c>: one the catalog declares.</summary>
+    public string? ErrorCode { get; init; }
+
+    /// <summary>The operation's input, redacted.</summary>
+    public JsonElement? Input { get; init; }
+
+    /// <summary>What it answered, redacted: a committed write's, or a read's.</summary>
+    public JsonElement? Result { get; init; }
+
+    /// <summary>A declared event's own members, redacted; the count of an <c>events.dropped</c>.</summary>
+    public JsonElement? Properties { get; init; }
+
+    /// <summary>The aggregates a committed write saved.</summary>
+    public IReadOnlyList<ProductEventAggregate> Aggregates { get; init; } = [];
+
+    public string? TraceId { get; init; }
+
+    /// <summary>How long an observed call took; null for a committed one, which the audit doesn't time.</summary>
+    public double? DurationMs { get; init; }
+
+    /// <summary>
+    /// For an operation sent over Levee's own HTTP endpoints: the route template (never its path), method and status it was
+    /// answered with. A request that never reached the dispatcher is no product event, only telemetry.
+    /// </summary>
+    public ProductEventHttp? Http { get; init; }
+
+    /// <summary>The release that wrote it (<see cref="LeveeOptions.AppVersion"/>).</summary>
+    public string? AppVersion { get; init; }
+
+    /// <summary>Reserved for the page and the element a request came from, once Levee serves pages; null until then.</summary>
+    public JsonElement? Ui { get; init; }
+
+    /// <summary>The operation's input type, found by its catalog name: what <see cref="Is{T}"/> compares an operation's event by.</summary>
+    internal Type? Declared { get; init; }
+
+    /// <summary>
+    /// Whether it's <typeparamref name="T"/>'s: an operation's event (its call, its stream's opening or close) or a declared
+    /// event of that type. What a drain's predicate asks instead of comparing <see cref="Operation"/> or <see cref="Event"/> to
+    /// a name, which would compile with a typo and miss a rename.
+    /// </summary>
+    public bool Is<T>()
+        where T : class => EventFacts.Is(this, typeof(T));
+}
+
+/// <summary>Where a product event was read from.</summary>
+public enum ProductEventSource
+{
+    /// <summary>The audit: written in the write's own transaction, complete and replayable.</summary>
+    Committed,
+
+    /// <summary>The process: buffered, best effort.</summary>
+    Observed,
+}
+
+/// <summary>How the call a product event records ended.</summary>
+public enum ProductEventOutcome
+{
+    Ok,
+    Refused,
+    Failed,
+    Cancelled,
+}
+
+/// <summary>Where a drain starts reading the audit the first time it runs; after that, its cursor says.</summary>
+public enum EventsFrom
+{
+    /// <summary>Every record the audit holds, the oldest first: a warehouse's backfill.</summary>
+    Beginning,
+
+    /// <summary>Only what commits from its first start: a receiver that acts on what it's sent must never be sent history.</summary>
+    Now,
+}
+
+/// <summary>
+/// What one drain takes, applied before anything is buffered or sent to it, so what it doesn't take costs it nothing. Each
+/// selector narrows: operations and declared events by their type (<see cref="On{T}"/>), never a name, the source, the
+/// outcome, and a predicate for the app's own conditions. A filter only narrows: every event is redacted before it's built,
+/// so no drain sees what the audit doesn't keep.
+/// </summary>
+public sealed class DrainFilter
+{
+    private readonly List<Type> _types = [];
+    private readonly HashSet<ProductEventOutcome> _outcomes = [];
+    private readonly List<Func<ProductEvent, bool>> _where = [];
+    private ProductEventSource? _source;
+
+    /// <summary>
+    /// Only <typeparamref name="T"/>'s events: an operation (its call and, for a subscription, its opening and close) or a
+    /// <see cref="ProductEventAttribute"/> record. Several widen the selection to each.
+    /// </summary>
+    public DrainFilter On<T>()
+        where T : class
+    {
+        _types.Add(typeof(T));
+        return this;
+    }
+
+    /// <summary>Only what the audit holds: no observed event is built for this drain, nor buffered.</summary>
+    public DrainFilter Committed()
+    {
+        _source = ProductEventSource.Committed;
+        return this;
+    }
+
+    /// <summary>Only what's observed in the process.</summary>
+    public DrainFilter Observed()
+    {
+        _source = ProductEventSource.Observed;
+        return this;
+    }
+
+    /// <summary>Only calls that ended one of these ways.</summary>
+    public DrainFilter Outcomes(params ProductEventOutcome[] outcomes)
+    {
+        ArgumentNullException.ThrowIfNull(outcomes);
+        _outcomes.UnionWith(outcomes);
+        return this;
+    }
+
+    /// <summary>The app's own condition (a subject kind, a scope): ask <see cref="ProductEvent.Is{T}"/>, never a name.</summary>
+    public DrainFilter Where(Func<ProductEvent, bool> predicate)
+    {
+        ArgumentNullException.ThrowIfNull(predicate);
+        _where.Add(predicate);
+        return this;
+    }
+
+    internal bool TakesObserved => _source != ProductEventSource.Committed;
+
+    internal IReadOnlyList<Type> Types => _types;
+
+    /// <summary>Whether this drain takes <paramref name="product"/>. What a drain loses is always its own to know.</summary>
+    internal bool Takes(ProductEvent product) =>
+        product.Kind == ObservedFacts.DroppedKind
+        || ((_source is null || (_source == ProductEventSource.Committed) == (product.Source == EventFacts.Committed))
+            && (_types.Count == 0 || _types.Any(t => EventFacts.Is(product, t)))
+            && (_outcomes.Count == 0 || _outcomes.Any(o => EventFacts.Name(o) == product.Outcome))
+            && _where.All(w => w(product)));
+
+    /// <summary>Why a selector names nothing that's ever an event, each with its fix; empty when every one does.</summary>
+    internal IEnumerable<string> Problems(string drain, OperationCatalog catalog)
+    {
+        foreach (var type in _types)
+        {
+            if (catalog.Find(type) is { } operation)
+            {
+                if (EventFacts.EventOf(operation) is null)
+                {
+                    yield return EventChecks.FilterIgnored.Format(drain, type.Name, operation.Name);
+                }
+            }
+            else if (!EventFacts.Declared(type))
+            {
+                yield return EventChecks.FilterNamesNoEvent.Format(drain, type.Name);
+            }
+        }
+    }
+}
+
+/// <summary>
+/// An aggregate a committed write saved: its table, its id, and its version as the write found it (null when the write added
+/// it) and left it (null when it removed it). Events aren't delivered in the order they committed: one aggregate's are put in
+/// order by these, each write's <see cref="VersionFrom"/> the <see cref="VersionTo"/> of the one before it.
+/// </summary>
+/// <param name="Schema">The schema of the root's table.</param>
+/// <param name="Table">The root's table.</param>
+/// <param name="Id">The root's key, as stored.</param>
+/// <param name="VersionFrom">Its version as the write found it; null when the write added it.</param>
+/// <param name="VersionTo">Its version as the write left it; null when the write removed it.</param>
+public sealed record ProductEventAggregate(string Schema, string Table, string Id, long? VersionFrom, long? VersionTo);
+
+/// <summary>
+/// Thrown by a drain that will never take some of a batch's events (a payload its receiver refuses, whatever it's sent):
+/// those are recorded (<c>levee_event_rejected</c>), counted (<c>levee.events.rejected</c>) and skipped, and the rest is sent
+/// again. Anything else a drain throws is transient: the batch is sent again, with backoff, until it's taken, and nothing is
+/// ever skipped for it.
+/// </summary>
+public sealed class ProductEventsRejectedException : Exception
+{
+    public ProductEventsRejectedException(IReadOnlyCollection<string> eventIds, string reason)
+        : base(reason)
+    {
+        ArgumentNullException.ThrowIfNull(eventIds);
+        EventIds = eventIds;
+    }
+
+    /// <summary>The <see cref="ProductEvent.EventId"/>s it will never take.</summary>
+    public IReadOnlyCollection<string> EventIds { get; }
+}
+
+/// <summary>An operation's request: its route template (<c>/ops/{name}</c>, never the path a caller sent), method and status.</summary>
+/// <param name="Route">The route template that answered.</param>
+/// <param name="Method">The request's method.</param>
+/// <param name="Status">The status it was answered with.</param>
+public sealed record ProductEventHttp(string Route, string Method, int Status);
+
+/// <summary>The route template and method an operation was sent by over HTTP: what its audit record and its event keep of the request.</summary>
+internal sealed record HttpArrival(string Route, string Method)
+{
+    /// <summary>The status Levee's endpoints answer it with: what a problem's kind is, or 200.</summary>
+    public ProductEventHttp Answered(Error? error) => new(Route, Method, error is null ? 200 : ProblemView.StatusOf(error.Kind));
+}
+
+/// <summary>What a stream's close is told with, as its opening was observed.</summary>
+internal sealed record StreamFacts(Entry Entry, string? TraceId, CredentialKind? Credential, HttpArrival? Http);
+
+/// <summary>
+/// One delivery to a drain. <see cref="Id"/> is stable across retries (the drain, the source, and the batch's first event),
+/// so a drain that writes an object per batch keys it by <see cref="Id"/> and a retry after a crash overwrites it rather
+/// than adding another. A retried batch may hold more than the one that failed (what committed past it since), never less
+/// at its start, so the overwrite is a superset.
+/// </summary>
+public sealed record EventBatch(string Drain, ProductEventSource Source, IReadOnlyList<ProductEvent> Events)
+{
+    public string Id { get; } = $"{Drain}.{(Source == ProductEventSource.Committed ? "committed" : "observed")}.{Events[0].EventId.Replace(':', '-')}";
+}
+
+/// <summary>
+/// Where product events go: an object store, a vendor's API, a file. Delivered in batches, at least once: a batch that
+/// throws is delivered again, so a receiver dedupes on <see cref="ProductEvent.EventId"/>, or keys what it writes by the
+/// batch's <see cref="EventBatch.Id"/>. Not in commit order (see docs/events.md): an aggregate's own events are ordered by
+/// their versions. Its committed and observed batches are delivered independently, so it may be called for both at once.
+/// Levee knows nothing downstream (funnels, identity, consent): a drain only carries the facts.
+/// </summary>
+[Brief("Product analytics: what every caller did, without instrumenting each screen",
+    Shape = "AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), o => o.ConnectionString = <the drain role's>) and an IEventDrain: every operation is an event, nothing tracked by hand; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. Rename or leave one out with [ProductEvent] on the operation.",
+    Index = "`AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` with an `IEventDrain`",
+    Doc = "docs/events.md")]
+public interface IEventDrain
+{
+    Task DeliverAsync(EventBatch batch, CancellationToken ct);
+}
+
+/// <summary>
+/// On an operation: the name its events go by downstream (<c>[ProductEvent("Invoice Created")]</c>), or none at all
+/// (<c>[ProductEvent(Ignore = true)]</c>, for a poll or a history read). On a record in Contracts: an event of the app's
+/// own, tracked from a handler with <see cref="OperationContext.Track{TEvent}"/>, named by its argument or its type. Either
+/// way it's in the catalog, so <c>dotnet levee diff</c> holds a change to it as it holds an operation's (LEVEE119).
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+[OperationMetadata]
+[Brief("A fact the operation itself doesn't say (First Invoice Sent, a trial converted)",
+    Shape = "A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new FirstInvoiceSent(...)): in a write it commits with the audit, and a rollback sends nothing. Never a name and a bag of properties.",
+    Index = "a `[ProductEvent]` record, `context.Track(...)`",
+    Doc = "LEVEE119")]
+public sealed class ProductEventAttribute : Attribute
+{
+    public ProductEventAttribute()
+    {
+    }
+
+    /// <param name="name">What it's called downstream (<c>Invoice Created</c>): fixed, since reports are keyed by it.</param>
+    public ProductEventAttribute(string name) => Name = name;
+
+    public string? Name { get; }
+
+    /// <summary>On an operation: it's no product event, observed or committed.</summary>
+    public bool Ignore { get; set; }
+}
+
+/// <summary>
+/// What dispatched a call: each of Levee's entry points names itself, and the dispatcher's internal sends take it, so a new
+/// transport can't be written without saying what it is.
+/// </summary>
+internal enum Entry
+{
+    App,
+    Http,
+    Mcp,
+    Job,
+    Process,
+    Operation,
+    Subscription,
+    Check,
+}
+
+/// <summary>The words an event is written in: each a value downstream reports group by, so none is free text.</summary>
+internal static class EventFacts
+{
+    public const string Committed = "committed";
+    public const string Observed = "observed";
+
+    public static string Name(Entry entry) => entry switch
+    {
+        Entry.Http => "http",
+        Entry.Mcp => "mcp",
+        Entry.Job => "job",
+        Entry.Process => "process",
+        Entry.Operation => "operation",
+        Entry.Subscription => "subscription",
+        Entry.Check => "check",
+        _ => "app",
+    };
+
+    public static string? Name(CredentialKind? credential) => credential switch
+    {
+        null => null,
+        CredentialKind.Session => "session",
+        CredentialKind.ApiKey => "api_key",
+        CredentialKind.Token => "token",
+        _ => "none",
+    };
+
+    public static string Name(SubjectKind kind) => kind switch
+    {
+        SubjectKind.Anonymous => "anonymous",
+        SubjectKind.System => "system",
+        SubjectKind.Operator => "operator",
+        _ => "user",
+    };
+
+    public static string Name(ProductEventOutcome outcome) => outcome switch
+    {
+        ProductEventOutcome.Refused => "refused",
+        ProductEventOutcome.Failed => "failed",
+        ProductEventOutcome.Cancelled => "cancelled",
+        _ => "ok",
+    };
+
+    /// <summary>A refusal is the platform saying no; only a bug or an unavailable store failed, and a caller that stopped waiting cancelled.</summary>
+    public static string Outcome(Error? error) => error switch
+    {
+        null => "ok",
+        { Code: LeveeErrors.Cancelled } => "cancelled",
+        { Kind: ErrorKind.Internal } or { Transient: true } => "failed",
+        _ => "refused",
+    };
+
+    /// <summary>The operation's event name, or null when it declares it's none.</summary>
+    public static string? EventOf(OperationDescriptor operation) =>
+        operation.Get<ProductEventAttribute>() is { } declared ? declared.Ignore ? null : declared.Name ?? operation.Name : operation.Name;
+
+    /// <summary>A declared event's name: its attribute's, or its type's.</summary>
+    public static string EventOf(Type declared) =>
+        (declared.GetCustomAttributes(typeof(ProductEventAttribute), inherit: false).FirstOrDefault() as ProductEventAttribute)?.Name ?? declared.Name;
+
+    /// <summary>
+    /// Whether <paramref name="product"/> is <paramref name="type"/>'s: an operation's by its catalog name, a declared event's by
+    /// its declared name, the one the catalog holds steady. A declared record's CLR name is free to move (a namespace, a type's
+    /// own name), so it's never what an event is known by.
+    /// </summary>
+    public static bool Is(ProductEvent product, Type type) =>
+        product.Kind == "custom" ? Declared(type) && product.Event == EventOf(type) : product.Declared is { } declared && declared == type;
+
+    public static bool Declared(Type type) =>
+        type.IsDefined(typeof(ProductEventAttribute), inherit: false) && !type.GetInterfaces().Any(i => i == typeof(IOperation));
+
+    public static JsonElement? Json(string? json)
+    {
+        if (json is null)
+        {
+            return null;
+        }
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.Clone();
+    }
+
+    /// <summary>The release that writes events: the entry assembly's informational version, without its source hash.</summary>
+    public static string? EntryVersion() =>
+        (System.Reflection.Assembly.GetEntryAssembly()?.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), inherit: false)
+            .FirstOrDefault() as System.Reflection.AssemblyInformationalVersionAttribute)?.InformationalVersion.Split('+')[0];
+}
+
+/// <summary>A declared event a handler tracked: its type, its name and its members as the audit keeps them, redacted.</summary>
+internal sealed record TrackedEvent(Type Type, string Name, string Properties);
+
+/// <summary>
+/// What's observed in the process and has no row to be read from (a refusal, a read, a stream, a request), handed to every
+/// drain's own buffer: a slow or failing drain fills its own and drops from it, never another's.
+/// </summary>
+internal sealed class ObservedEvents(IReadOnlyList<ObservedBuffer> drains, string? appVersion)
+{
+    public string? AppVersion { get; } = appVersion;
+
+    public IReadOnlyList<ObservedBuffer> Drains { get; } = drains;
+
+    public ObservedBuffer Of(string drain) => Drains.First(d => d.Drain == drain);
+
+    /// <summary>Into each drain's buffer that takes it: one drain's filter failing drops it from that drain alone.</summary>
+    public void Publish(ProductEvent observed)
+    {
+        foreach (var each in Drains)
+        {
+            each.Publish(observed);
+        }
+    }
+
+    public static string NewId() => Guid.CreateVersion7().ToString();
+}
+
+/// <summary>
+/// One drain's observed events, bounded: when its drain can't keep up, what doesn't fit is dropped and counted, never waited
+/// for, since a call never waits on analytics.
+/// </summary>
+internal sealed class ObservedBuffer
+{
+    private readonly Channel<ProductEvent> _channel;
+    private long _dropped;
+
+    private readonly Func<ProductEvent, bool>? _takes;
+
+    /// <param name="drain">The drain's name.</param>
+    /// <param name="capacity">How many wait before the newest are dropped.</param>
+    /// <param name="takes">The drain's filter: what it doesn't take is never buffered for it, so it costs it nothing.</param>
+    public ObservedBuffer(string drain, int capacity, Func<ProductEvent, bool>? takes = null)
+    {
+        Drain = drain;
+        _takes = takes;
+        _channel = Channel.CreateBounded<ProductEvent>(new BoundedChannelOptions(capacity)
+        {
+            FullMode = BoundedChannelFullMode.DropWrite,
+            SingleReader = true,
+        }, _ => Interlocked.Increment(ref _dropped));
+    }
+
+    public string Drain { get; }
+
+    public ChannelReader<ProductEvent> Reader => _channel.Reader;
+
+    public void Publish(ProductEvent observed)
+    {
+        bool taken;
+        try
+        {
+            taken = _takes?.Invoke(observed) ?? true;
+        }
+        catch (Exception)
+        {
+            // The drain's own filter failing loses the event for that drain, counted as one it had no room for.
+            Interlocked.Increment(ref _dropped);
+            return;
+        }
+        if (taken && !_channel.Writer.TryWrite(observed))
+        {
+            Interlocked.Increment(ref _dropped);
+        }
+    }
+
+    /// <summary>How many were dropped since this was last asked.</summary>
+    public long TakeDropped() => Interlocked.Exchange(ref _dropped, 0);
+}
+
+/// <summary>
+/// The reference drain: each batch a file of its own in <paramref name="directory"/>, named by its <see cref="EventBatch.Id"/>,
+/// one event per line, its members snake_cased (<c>event_id</c>). A retried batch overwrites its file, whole, as an object
+/// store's drain overwrites its object: for development and tests, or a shipper that collects the directory.
+/// </summary>
+public sealed class JsonLinesEventDrain(string directory) : IEventDrain
+{
+    /// <summary>How each line is written.</summary>
+    internal static JsonSerializerOptions Options { get; } = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    public async Task DeliverAsync(EventBatch batch, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+        var lines = new System.Text.StringBuilder();
+        foreach (var each in batch.Events)
+        {
+            lines.Append(JsonSerializer.Serialize(each, Options)).Append('\n');
+        }
+        Directory.CreateDirectory(directory);
+        // Written aside and moved over: a reader never sees half a batch, and a retry replaces the whole of it.
+        var path = Path.Combine(directory, batch.Id + ".jsonl");
+        var writing = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        await File.WriteAllTextAsync(writing, lines.ToString(), ct);
+        File.Move(writing, path, overwrite: true);
+    }
+}
+
+/// <summary>The product events an observed call makes, written from its <see cref="Observation"/> alone, as its span and metric are.</summary>
+internal static class ObservedFacts
+{
+    public const string DroppedKind = "events.dropped";
+
+    public static IEnumerable<ProductEvent> Of(Observation observed, TimeSpan elapsed, string? appVersion)
+    {
+        // A recheck is the stream going on, not a call; a write that committed is read from its audit record, and one answered
+        // from its idempotency key did nothing new.
+        if (observed.Call == Call.Recheck || EventFacts.EventOf(observed.Operation) is not { } name
+            || (observed.Call == Call.Send && !observed.Operation.ReadOnly && observed.Error is null))
+        {
+            yield break;
+        }
+        var call = Base(observed.Operation, name, observed.Principal, observed.Credential, observed.Scope, observed.Entry, observed.TraceId, appVersion) with
+        {
+            EventId = ObservedEvents.NewId(),
+            Kind = observed.Call == Call.Open ? "subscription.open" : "operation",
+            At = observed.At,
+            Outcome = EventFacts.Outcome(observed.Error),
+            ErrorKind = observed.Error is { } error ? OneKind.Name(error.Kind) : null,
+            ErrorCode = observed.Error?.Code,
+            Input = EventFacts.Json(observed.Input),
+            Result = observed.Error is null ? EventFacts.Json(observed.Result) : null,
+            DurationMs = elapsed.TotalMilliseconds,
+            Http = observed.Http?.Answered(observed.Error),
+            Declared = observed.Operation.InputType,
+        };
+        yield return call;
+        if (observed.Error is null)
+        {
+            foreach (var tracked in observed.Tracked)
+            {
+                yield return call with
+                {
+                    EventId = ObservedEvents.NewId(),
+                    Kind = "custom",
+                    Event = tracked.Name,
+                    Input = null,
+                    Result = null,
+                    Properties = EventFacts.Json(tracked.Properties),
+                    Declared = tracked.Type,
+                };
+            }
+        }
+    }
+
+    /// <summary>A stream's end, however it ended: its reader done with it (<c>ok</c>), its handler failing mid-way, or cancelled.</summary>
+    public static ProductEvent? Closed(SubscriptionContext context, StreamFacts facts, DateTimeOffset at, TimeSpan open, Error? error, string? appVersion) =>
+        EventFacts.EventOf(context.Descriptor) is { } name
+            ? Base(context.Descriptor, name, context.Principal, facts.Credential, context.Scope, facts.Entry, facts.TraceId, appVersion) with
+            {
+                EventId = ObservedEvents.NewId(),
+                Kind = "subscription.close",
+                At = at,
+                Outcome = EventFacts.Outcome(error),
+                ErrorKind = error is null ? null : OneKind.Name(error.Kind),
+                ErrorCode = error?.Code,
+                DurationMs = open.TotalMilliseconds,
+                Declared = context.Descriptor.InputType,
+            }
+            : null;
+
+    private static ProductEvent Base(OperationDescriptor operation, string name, Principal? principal, CredentialKind? credential, WorkScope? scope, Entry entry,
+        string? traceId, string? appVersion) => new()
+        {
+            EventId = "",
+            Source = EventFacts.Observed,
+            Kind = "operation",
+            Event = name,
+            At = default,
+            Operation = operation.Name,
+            Scope = scope?.Key,
+            Subject = principal?.Subject,
+            SubjectKind = principal is null ? null : EventFacts.Name(principal.Kind),
+            Credential = EventFacts.Name(credential),
+            Entry = EventFacts.Name(entry),
+            TraceId = traceId,
+            AppVersion = appVersion,
+        };
+}
+
+/// <summary>What a drain's registration is refused with as the app starts, each with its fix.</summary>
+internal static class EventChecks
+{
+    private const string Area = "Product events";
+
+    public static readonly StartupCheck FilterIgnored = new(Area,
+        "The drain {0} takes On<{1}>(), but {2} is [ProductEvent(Ignore = true)], so it's never an event. "
+        + "Fix: take it out of the drain's filter, or drop Ignore from {1}'s [ProductEvent].");
+
+    public static readonly StartupCheck FilterNamesNoEvent = new(Area,
+        "The drain {0} takes On<{1}>(), which is neither an operation in the catalog nor a [ProductEvent] record, so it's never an event. "
+        + "Fix: name an operation's type or a declared event's ([ProductEvent] public sealed record {1}(...) in Contracts).");
+
+    public static readonly StartupCheck NoConnection = new(Area,
+        "The drain {0} has no connection string, so it can't read the audit. Fix: set o.ConnectionString to the drain role's, a role of its "
+        + "own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).");
+
+    public static readonly StartupCheck IntervalUnderASecond = new(Area,
+        "The drain {0} runs every {1}, and Oxbow schedules at most once a second. Fix: set o.Interval to a second or more.");
+
+    public static readonly StartupCheck NameTaken = new(Area,
+        "A drain named {0} is registered already: each drain's cursor is its name's. Fix: name each drain apart.");
+
+    public static readonly RunTimeCheck NotRegisteredHere = new(Area,
+        "No drain named {0} is registered here: a job for it was enqueued by a process that registers it. Fix: register every drain in the "
+        + "composition every process shares (AddLeveeEvents).");
+
+    public static readonly RunTimeCheck TrackedNoEvent = new(Area,
+        "{0} tracked a {1}, which isn't a product event, so nothing names it or redacts it. Fix: declare it a [ProductEvent] record in Contracts, "
+        + "its members in the contract language: [ProductEvent] public sealed record {1}(...).");
+
+    public static readonly RunTimeCheck Unplaceable = new(Area,
+        "The drain {0} filters by type, and {1} is neither an operation in the catalog nor an event the app declares (renamed or removed), so "
+        + "its filter can't place it: recorded in levee_event_rejected and counted, never left out unseen. Fix: keep the operation's name, or "
+        + "the event's [ProductEvent(\"...\")] name, while its records may still be drained; to deliver it, send it again from levee_event_rejected.");
+
+    public static readonly RunTimeCheck NoCursor = new(Area,
+        "The drain {0} has no cursor row in levee_event_cursor, though its run placed one: something removed it. Fix: leave the drains' cursors "
+        + "to their runs; to rewind one, update its row as the owner, never delete it.");
+}

@@ -19,7 +19,18 @@
     <Project Path="tests/Levee.Analyzers.Tests/Levee.Analyzers.Tests.csproj" />
     <Project Path="tests/Levee.IntegrationTests/Levee.IntegrationTests.csproj" />
     <Project Path="tests/Levee.Cli.Tests/Levee.Cli.Tests.csproj" />
+    <Project Path="tests/Levee.Docs.Tests/Levee.Docs.Tests.csproj" />
     <Project Path="tests/Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />
+  </Folder>
+  <Folder Name="/docs/Examples/">
+    <Project Path="docs/Examples/Examples.Kernel/Examples.Kernel.csproj" />
+    <Project Path="docs/Examples/Examples.Contracts/Examples.Contracts.csproj" />
+    <Project Path="docs/Examples/Examples.Domain/Examples.Domain.csproj" />
+    <Project Path="docs/Examples/Examples.Application/Examples.Application.csproj" />
+    <Project Path="docs/Examples/Examples.Adapters/Examples.Adapters.csproj" />
+    <Project Path="docs/Examples/Examples.Host/Examples.Host.csproj" />
+    <Project Path="docs/Examples/Examples.Client/Examples.Client.csproj" />
+    <Project Path="docs/Examples/Examples.Tests/Examples.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/Sample/">
     <Project Path="tests/Sample/Sample.Domain/Sample.Domain.csproj" />

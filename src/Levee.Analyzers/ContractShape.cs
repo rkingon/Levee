@@ -29,6 +29,15 @@ internal sealed class ContractShape
         return json.Append("}}").ToString();
     }
 
+    /// <summary>A product event as JSON: its record's type, and the shape of every named type it reaches.</summary>
+    public static string OfEvent(INamedTypeSymbol record)
+    {
+        var shape = new ContractShape();
+        var type = shape.Core(record, register: true);
+        return new StringBuilder().Append("{\"type\":").Append(Json(type)).Append(",\"types\":{")
+            .Append(string.Join(",", shape._types.Select(t => $"{Json(t.Key)}:{t.Value}"))).Append("}}").ToString();
+    }
+
     /// <summary>
     /// A type as the catalog names it, <c>?</c> where the wire takes null: a value type that's <c>Nullable</c>, and a reference
     /// unless the wire holds it to its annotation, which it does only for a member or the result itself (<paramref name="held"/>),
@@ -119,8 +128,15 @@ internal sealed class ContractShape
             var fallback = p.HasExplicitDefaultValue ? $",\"default\":{Default(p)}" : "";
             return $"{{\"name\":{Json(WireName(type, p))},\"type\":{Json(Member(p))}{fallback}}}";
         });
-        return $"{{\"kind\":\"record\",\"members\":[{string.Join(",", members)}]}}";
+        var retired = Retired(type).OfType<string>().OrderBy(n => n, StringComparer.Ordinal).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var history = retired.Count == 0 ? "" : $",\"retired\":[{string.Join(",", retired.Select(Json))}]";
+        return $"{{\"kind\":\"record\",\"members\":[{string.Join(",", members)}]{history}}}";
     }
+
+    /// <summary>The wire names a record retired (<c>[Retired]</c>), which no member of it takes again; null as written, for LEVEE104 to refuse.</summary>
+    internal static IReadOnlyList<string?> Retired(INamedTypeSymbol record) =>
+        [.. record.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "Levee.RetiredAttribute")
+            .Select(a => a.ConstructorArguments.FirstOrDefault().Value as string)];
 
     /// <summary>A plain positional record's members: its constructor's parameters, the compiler's copy constructor aside.</summary>
     internal static IEnumerable<IParameterSymbol> Positional(INamedTypeSymbol record) =>

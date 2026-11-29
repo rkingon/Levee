@@ -1,0 +1,207 @@
+# Needs
+
+<!-- generated from each [Brief] in Levee's packages and the tool by tests/Levee.Docs.Tests: LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it. -->
+
+What `dotnet levee brief` prints, as a page: each need an app meets, what to write for it, and where it's documented. A
+need not listed has no shape in Levee yet: name it as a gap rather than build one. Inside an app, the pinned tool's
+`dotnet levee brief` is the version the app is on.
+
+## Index
+
+- [A caller bound to one tenant by its credentials (an API key issued to it)](#a-caller-bound-to-one-tenant-by-its-credentials-an-api-key-issued-to-it) → an `IScopedPrincipal`, its operations `CallerScoped = true`
+- [A capability: anything a caller, an agent or a job does](#a-capability-anything-a-caller-an-agent-or-a-job-does) → an `[Operation(name, access)]` record and its handler: `dotnet levee generate operation`
+- [A change to an operation clients or queued jobs were built against](#a-change-to-an-operation-clients-or-queued-jobs-were-built-against) → `[Retired("name")]` on the record; `dotnet levee diff`
+- [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission` in Composition, declaring `[Refuses]`
+- [A drain whose receiver acts on what it's sent (a workflow), or a second destination beside a warehouse](#a-drain-whose-receiver-acts-on-what-its-sent-a-workflow-or-a-second-destination-beside-a-warehouse) → `AddLeveeEvents(name, EventsFrom.Now, ...)` with `o.Filter.On<T>()`
+- [A fact the operation itself doesn't say (First Invoice Sent, a trial converted)](#a-fact-the-operation-itself-doesnt-say-first-invoice-sent-a-trial-converted) → a `[ProductEvent]` record, `context.Track(...)`
+- [A job that runs as its enqueuer is now (their roles today, not at enqueue)](#a-job-that-runs-as-its-enqueuer-is-now-their-roles-today-not-at-enqueue) → an `IJobPrincipals` in Composition
+- [A key, a password or a token](#a-key-a-password-or-a-token) → `[Secret]` on the property
+- [A later query in the same operation must see its own pending writes](#a-later-query-in-the-same-operation-must-see-its-own-pending-writes) → `IFlush.FlushAsync`, never `SaveChanges`
+- [A library that keeps tables of its own (OpenIddict, an identity store)](#a-library-that-keeps-tables-of-its-own-openiddict-an-identity-store) → `[SeparateContext("Library")]`, registered with `AddLeveeSeparateContext<T>`
+- [A live screen](#a-live-screen) → `IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription; an `ISubscription<TItem>` and its `ISubscriptionHandler`
+- [A nightly run over thousands of rows](#a-nightly-run-over-thousands-of-rows) → Oxbow's `AddPeriodicJob`, sending an operation that starts an `IProcess<TInput>` per tenant
+- [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → a Projection project's routes onto the `Dispatcher`, failing through `LeveeProblems`
+- [A record of how every operation ended, a refusal included](#a-record-of-how-every-operation-ended-a-refusal-included) → an `IOperationOutcome`, keeping what it keeps through an operation
+- [A record that outlives the operation's rollback (a paid vendor call)](#a-record-that-outlives-the-operations-rollback-a-paid-vendor-call) → an internal operation sent as the system by Composition, through the `Dispatcher`
+- [A rule across several rows that concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer](#a-rule-across-several-rows-that-concurrent-changes-mustnt-break-a-team-keeps-a-lead-or-work-split-across-workers-where-a-row-lock-looks-like-the-answer) → the rule a method of the one `IAggregateRoot` whose child rows those are, whose version every change moves; one job per item through `IJobs.EnqueueAsync(..., new JobOptions(Unique: true))`, its handler checking what's persisted, not a row lock
+- [A test of the pipeline as production runs it](#a-test-of-the-pipeline-as-production-runs-it) → `LeveePostgres.StartAsync` (Levee.Testing)
+- [A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)](#a-value-with-rules-of-its-own-an-email-address-a-postcode-a-typed-id-a-code-or-identifier-with-a-fixed-format-a-serial-number-a-registration) → `[ValueObject(typeof(string), Pattern = ...)]` in Kernel, its converter the check
+- [A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)](#a-vendor-call-that-acts-once-per-send-the-app-decides-on-a-charge-each-billing-period-a-message-each-event-that-calls-for-one) → `[ProviderAction("name", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`: each intended send its own stable key in the job's input (the subscription and its billing period, the event's id); the entity's id alone only for an action meant once per entity, ever
+- [A vendor call that's billed per request](#a-vendor-call-thats-billed-per-request) → `[ProviderAction(..., Billed = true)]`
+- [A vendor's API over HTTP](#a-vendors-api-over-http) → a `[Provider("name")]` class taking `ProviderClient<itself>`; `dotnet levee generate adapter`
+- [A write a client may send again (a lost answer, a retry)](#a-write-a-client-may-send-again-a-lost-answer-a-retry) → its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send
+- [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
+- [An adapter's own setup (a provider's typed client, its options, a vendor's SDK)](#an-adapters-own-setup-a-providers-typed-client-its-options-a-vendors-sdk) → an internal static `[AdapterSetup]` method in the Adapter project
+- [An edit two people may make at once](#an-edit-two-people-may-make-at-once) → `IVersionedOperation<TId>` (`RootId`, `ExpectedVersion`)
+- [Another service, a CLI or a web calling the platform](#another-service-a-cli-or-a-web-calling-the-platform) → `AddLeveeClient(...)`, then `LeveeClient.SendAsync(operation)`
+- [Data about a person (a name, a phone number, an email)](#data-about-a-person-a-name-a-phone-number-an-email) → `[Personal]` on the property
+- [Data that belongs to one tenant (a team, a household, an account)](#data-that-belongs-to-one-tenant-a-team-a-household-an-account) → `IScopedOperation.ScopeKey`, each table under `LeveeSchema.Isolation`
+- [One of several adapters, chosen at run time by name (a launcher per workbench)](#one-of-several-adapters-chosen-at-run-time-by-name-a-launcher-per-workbench) → `[Port(Many = true)]`, taken as `IAdapters<TPort>`
+- [Product analytics: what every caller did, without instrumenting each screen](#product-analytics-what-every-caller-did-without-instrumenting-each-screen) → `AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` with an `IEventDrain`
+- [Seeing what the platform serves (every operation, its input, result and errors)](#seeing-what-the-platform-serves-every-operation-its-input-result-and-errors) → `dotnet levee catalog`
+- [Something from outside the application (data, a vendor, a store)](#something-from-outside-the-application-data-a-vendor-a-store) → `[Port]` on an interface in Application, `[Adapter("name")]` on each implementation
+- [State with rules of its own (an order, an account)](#state-with-rules-of-its-own-an-order-an-account) → an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port
+- [The app's own facts about an operation (which agent may call it, a feature it belongs to)](#the-apps-own-facts-about-an-operation-which-agent-may-call-it-a-feature-it-belongs-to) → an attribute of the app's own, marked `[OperationMetadata]`
+- [Who changed a record, and when](#who-changed-a-record-and-when) → `IAggregateHistory.OfAsync(id, ct)` in a handler
+- [Who may do what](#who-may-do-what) → the app's one `IAccessPolicy`, in Composition
+- [Work after a commit (an email, a vendor call, an integration event)](#work-after-a-commit-an-email-a-vendor-call-an-integration-event) → `IJobs.EnqueueAsync(operation, ...)` from the handler; `AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()` where the app composes
+- [Work that runs for minutes, or resumes where it stopped (an agent's turn, a backfill)](#work-that-runs-for-minutes-or-resumes-where-it-stopped-an-agents-turn-a-backfill) → an `IProcess<TInput>`, started with `IJobs.StartAsync`
+
+## Every need
+
+### A caller bound to one tenant by its credentials (an API key issued to it)
+
+- `IScopedPrincipal`: A principal that is an IScopedPrincipal, made where the app authenticates, and operations declared CallerScoped = true: they run in its scope, so the input can't name another. ([LEVEE106](../rules.md#levee106-every-operation-declares-its-scope))
+
+### A capability: anything a caller, an agent or a job does
+
+- `[Operation]`: An operation: a record in Contracts declared with [Operation(name, access)] and implementing IOperation&lt;TResult>, handled by one internal IOperationHandler in Application. `dotnet levee generate operation` writes both, and its test. ([Operations & the pipeline: An operation](../operations.md#an-operation))
+
+### A change to an operation clients or queued jobs were built against
+
+- `[Retired]`: A member removed from a contract's record leaves its name retired on the record, [Retired("score")], so nothing takes it again with another shape; a new shape is a member of its own, under a name of its own. ([Clients, catalog & MCP: A retired name](../clients.md#a-retired-name))
+- `dotnet levee diff`: Keep the old shape beside the new rather than strand them (a member added with a default, a new operation beside the one it replaces). `dotnet levee diff` (and `check`) fails on every change catalog.json doesn't record, naming each that strands a client, a queued job or a kept answer, with its fix; record the change with `dotnet levee catalog --write`, in the same change, where it's reviewed. ([Clients, catalog & MCP: What strands whom](../clients.md#what-strands-whom))
+
+### A check that needs the database (a membership row, a lease)
+
+- `IAdmission`: An IAdmission in Composition, run in the operation's transaction before its handler, declaring what it refuses with [Refuses]. It decides, and sends, enqueues or calls nothing. ([LEVEE117](../rules.md#levee117-a-check-decides-it-doesnt-act))
+
+### A drain whose receiver acts on what it's sent (a workflow), or a second destination beside a warehouse
+
+- `LeveeEventsOxbowBuilderExtensions`: Another AddLeveeEvents(name, EventsFrom.Now, ...) with a filter of its own (o.Filter.Committed().On&lt;CreateInvoice>()): each drain has its own cursor, buffer and losses, starts where it's told, and takes only what its filter selects, by type. ([Product events: Several drains](../events.md#several-drains))
+
+### A fact the operation itself doesn't say (First Invoice Sent, a trial converted)
+
+- `[ProductEvent]`: A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new FirstInvoiceSent(...)): in a write it commits with the audit, and a rollback sends nothing. Never a name and a bag of properties. ([LEVEE119](../rules.md#levee119-a-product-event-is-declared-never-improvised))
+
+### A job that runs as its enqueuer is now (their roles today, not at enqueue)
+
+- `IJobPrincipals`: An IJobPrincipals in Composition, turning the JobPrincipal stored with each job back into the app's own principal; one restored as someone else cancels the job. ([Jobs & processes: An operation as a job](../jobs.md#an-operation-as-a-job))
+
+### A key, a password or a token
+
+- `[Secret]`: [Secret] on the property ([property: Secret] on a positional record): write-only in every schema, kept out of the audit and outcomes, a job carrying one sealed, and answered only by the write that issues it. ([LEVEE116](../rules.md#levee116-a-read-answers-no-secret))
+
+### A later query in the same operation must see its own pending writes
+
+- `IFlush`: Taken by the adapter, and flushed: pending writes go out inside the open transaction, which the dispatcher still commits. Never SaveChanges. ([LEVEE004](../rules.md#levee004-only-the-dispatcher-saves-and-commits))
+
+### A library that keeps tables of its own (OpenIddict, an identity store)
+
+- `[SeparateContext]`: A context of its own marked [SeparateContext("Library")], registered with AddLeveeSeparateContext&lt;T>: outside every operation, mapping that library's entities alone. ([Postgres & RLS: Outside an operation](../postgres.md#outside-an-operation))
+
+### A live screen
+
+- `IChangeSignals`: The operation that changes something raises a signal (RaiseAsync), delivered only if it commits, and the subscription's handler watches (WatchAsync) and reads again. A signal is a kind and a key, never the data. ([Subscriptions: Following changes](../subscriptions.md#following-changes))
+- `ISubscription<TItem>`: A subscription: an ISubscription&lt;TItem> declared like an operation, its ISubscriptionHandler streaming items as they change, projected as server-sent events. It holds no transaction, so it reads through operations. ([Subscriptions](../subscriptions.md))
+
+### A nightly run over thousands of rows
+
+- `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob, in Composition) whose worker sends an internal, platform operation as a SystemPrincipal; that operation starts an IProcess&lt;TInput> per tenant, so each retries and resumes on its own. Never a hosted loop, which runs on every node. ([Jobs & processes: Scheduled work](../jobs.md#scheduled-work))
+
+### A public API of the app's own design (routes, versions)
+
+- `LeveeProblems`: A Projection project: routes mapped onto operations sent through the Dispatcher, failing through LeveeProblems, the caller a delegate the Host or Composition supplies (MapX(http => ...)). ([LEVEE021](../rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes))
+
+### A record of how every operation ended, a refusal included
+
+- `IOperationOutcome`: An IOperationOutcome, told after each operation's unit of work commits or rolls back, with the input and a success's Result redacted as the audit keeps them, within LeveeOptions.OutcomeTimeout: what it keeps, it keeps by dispatching an operation of its own. ([Operations & the pipeline: How an operation ended](../operations.md#how-an-operation-ended))
+
+### A record that outlives the operation's rollback (a paid vendor call)
+
+- `Dispatcher`: An internal operation of its own, sent through the Dispatcher by a Composition class, as a principal it makes there, that implements an interface the handler takes: it commits whether or not the operation that called it does. ([LEVEE021](../rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes))
+
+### A rule across several rows that concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer
+
+- `IAggregateRoot`: The rows the rule is about are child rows of one aggregate (a team's members, HasMany(t => t.Members) on the team), the rule a method of its root that refuses the change (Team.StepDown: Error.Conflict when no other lead is left). A change to any child writes the root's row, so of two concurrent changes to two members one is refused as store.stale, and tried again it reads the first's result and the rule refuses it. Not a `for update` in an adapter, raw SQL that a renamed column breaks only at run time; with each row an aggregate of its own, two changes to two rows both commit. ([Aggregates: A rule across rows, without a row lock](../aggregates.md#a-rule-across-rows-without-a-row-lock))
+- `IJobs`: One job per item, enqueued by the run's operation, its result checked (var enqueued = await jobs.EnqueueAsync(new IssueBill(tenant, id), new JobOptions(Unique: true), ct); if (!enqueued.IsSuccess) return enqueued.Error;), each its own transaction changing one aggregate, held to its version: Oxbow spreads them across workers and retries each on its own. Unique skips only a job equal to one still to run, so the job's handler checks what's persisted (the bill already issued) before it acts. Not a worker claiming a batch with `for update skip locked`. ([Aggregates: A rule across rows, without a row lock](../aggregates.md#a-rule-across-rows-without-a-row-lock))
+
+### A test of the pipeline as production runs it
+
+- `LeveePostgres`: The scaffold's PipelineFixture: the Host's own composition (WebApplicationFactory&lt;Entry>) on LeveePostgres.StartAsync, migrated as the owner and connected as the app's role, held to row-level security. Each test sends operations through the Dispatcher as a principal in a tenant of its own; an adapter is tested over a fake of its vendor's wire. ([Testing](../testing.md))
+
+### A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)
+
+- `[ValueObject]`: A value object in Kernel with a converter of its own, declared [ValueObject(typeof(string))] so every schema shows the scalar it's written as; a fixed format is declared on it, [ValueObject(typeof(string), Pattern = "^[A-Z0-9]{8}$")], and its converter refuses what doesn't match, so no handler checks it. ([Value objects: You write](../value-objects.md#you-write))
+
+### A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)
+
+- `[ProviderAction]`: [ProviderAction("name", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId). The key names each distinct send the app means: give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends, so every rerun of one send repeats it (a job's retry, a run after a crash) and the next send gets its own; context.NewId() only in an operation that runs once, held by an idempotency key (its caller's, or the one a process's step sends it under); the entity's id alone only for an action meant once per entity, ever. ([Vendor calls: What a key names](../providers.md#what-a-key-names))
+
+### A vendor call that's billed per request
+
+- `[ProviderAction]`: [ProviderAction(..., Billed = true)]: sent again within the call only after an attempt that failed before it reached the wire; one the vendor may have answered comes back transient, for its caller to decide. ([Vendor calls: A send the vendor bills for](../providers.md#a-send-the-vendor-bills-for))
+
+### A vendor's API over HTTP
+
+- `[Provider]`: A typed provider client in its adapter: a class marked [Provider("name")] taking ProviderClient&lt;itself>, each action a method marked [ProviderAction] by what it does at the vendor (Acts.Reads, Acts.Idempotently or Acts.ByKey), its records mapped into the app's own types. Never an HttpClient of its own. ([Vendor calls: The typed client](../providers.md#the-typed-client))
+- `dotnet levee generate adapter`: `dotnet levee generate adapter Acme --port IPrices --transport http --acts reads` writes the port's adapter over a typed provider client, its registration and selection, and a test over a fake of the vendor's wire, red until the vendor's answer is mapped; previewed until `--write`, and never over an edit. ([Vendor calls: Scaffolding an adapter](../providers.md#scaffolding-an-adapter))
+
+### A write a client may send again (a lost answer, a retry)
+
+- `Idempotency`: Its Idempotency on [Operation] (an edit is Idempotent; a create whose caller picks the id, Conflicts), and an idempotency key on the send (the Idempotency-Key header, or Levee.Client's own): sent again, it answers the first result instead of writing twice. A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed. ([LEVEE105](../rules.md#levee105-operations-with-effects-declare-their-idempotency))
+
+### Agents calling the platform's operations as tools
+
+- `LeveeMcpBuilderExtensions`: WithLeveeOperations on the app's MCP server: a tool per operation a client may call, through the dispatcher, as the principal it resolves. ([Clients, catalog & MCP: MCP](../clients.md#mcp))
+
+### An adapter's own setup (a provider's typed client, its options, a vendor's SDK)
+
+- `[AdapterSetup]`: An internal static method in its Adapter project marked [AdapterSetup], taking (IServiceCollection services, IConfiguration configuration): every composition root's AddLeveeOperations calls it, so no Host or Composition registers the adapter's needs by hand. ([LEVEE118](../rules.md#levee118-an-adapters-setup-is-its-registrations-to-call))
+
+### An edit two people may make at once
+
+- `IVersionedOperation<TId>`: An IVersionedOperation&lt;TId> naming the root it edits (RootId) and the version its caller saw (ExpectedVersion, a view's Version): a stale edit is refused as store.stale before the handler acts on it. ([LEVEE114](../rules.md#levee114-a-versioned-operation-writes))
+
+### Another service, a CLI or a web calling the platform
+
+- `LeveeClient`: Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog, then SendAsync(operation) for a typed Result, a write retried under one idempotency key. Never an HttpClient of its own aimed at /ops. ([Clients, catalog & MCP: You write](../clients.md#you-write))
+
+### Data about a person (a name, a phone number, an email)
+
+- `[Personal]`: [Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the append-only audit and outcomes. ([LEVEE116](../rules.md#levee116-a-read-answers-no-secret))
+
+### Data that belongs to one tenant (a team, a household, an account)
+
+- `IScopedOperation`: An operation whose input names its scope (IScopedOperation.ScopeKey), each table it reads held to that scope by row-level security (LeveeSchema.Isolation), so it sees only that scope's rows. An operation over every tenant is Platform = true; one over none, Unscoped = true. ([LEVEE106](../rules.md#levee106-every-operation-declares-its-scope))
+
+### One of several adapters, chosen at run time by name (a launcher per workbench)
+
+- `IAdapters<TPort>`: [Port(Many = true)] with each adapter named ([Adapter("ecs")]), taken as IAdapters&lt;TPort> and asked for one by name: never a service locator. ([The shape of an app: Ports and adapters](../shape.md#ports-and-adapters))
+
+### Product analytics: what every caller did, without instrumenting each screen
+
+- `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => o.ConnectionString = &lt;the drain role's>) and an IEventDrain: every operation is an event, nothing tracked by hand; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. Rename or leave one out with [ProductEvent] on the operation. ([Product events](../events.md))
+
+### Seeing what the platform serves (every operation, its input, result and errors)
+
+- `dotnet levee catalog`: Builds the Host and lists every operation it serves; `--json` prints it as it's published. ([Clients, catalog & MCP: What's in it](../clients.md#whats-in-it))
+
+### Something from outside the application (data, a vendor, a store)
+
+- `[Port]`: A port: an interface in Application marked [Port], named for the need, implemented in an Adapter project. Several, chosen by a setting: [Port(SelectedBy = "Providers:Name")], and [Adapter("name")] on each. ([The shape of an app: Ports and adapters](../shape.md#ports-and-adapters))
+
+### State with rules of its own (an order, an account)
+
+- `IAggregateRoot`: An aggregate: its root an IAggregateRoot in Domain, changed only through its own methods, loaded whole and saved through an IRepository&lt;TAggregate> port its adapter implements; a part that needs a table (a unique index, a key of its own) is a child row of its own table, held in one collection of the root (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()), its scope the root's; a value with no constraint of its own is a complex type on the root's row. ([Aggregates: You write](../aggregates.md#you-write))
+
+### The app's own facts about an operation (which agent may call it, a feature it belongs to)
+
+- `[OperationMetadata]`: An attribute of the app's own, marked [OperationMetadata] and put on the operation: captured into the catalog (descriptor.Get&lt;T>()), where the access policy and every projection read it. ([Operations & the pipeline: An operation](../operations.md#an-operation))
+
+### Who changed a record, and when
+
+- `IAggregateHistory`: OfAsync(the root's id), in a handler: read from the audit every write already records, held to the operation's scope. No history table of the app's own. ([Postgres & RLS: Per operation](../postgres.md#per-operation))
+
+### Who may do what
+
+- `IAccessPolicy`: The app's one IAccessPolicy, in Composition (or the Host), asked once per operation before its unit of work opens: it decides by the operation's access and its scope (request.Scope.Key), and declares what it refuses with [Refuses]. Handlers never authorize. ([LEVEE113](../rules.md#levee113-an-access-policy-decides-by-scope))
+
+### Work after a commit (an email, a vendor call, an integration event)
+
+- `IJobs`: A job: IJobs.EnqueueAsync an operation from the handler, in its transaction, so it's queued only if the operation commits, and run at least once. Never a table or a loop of the app's own. ([Jobs & processes: Committed together](../jobs.md#committed-together))
+- `LeveeOxbowServiceCollectionExtensions`: AddLeveeOxbow(jobs, o => o.Queues["default"] = ...).AddLeveeJobs() where the app composes, jobs the jobs role's data source (ConnectionStrings:Jobs), never the app's: a process runs jobs only from the queues it works, and one that works none only enqueues, so every queue the app's jobs name is worked by some process. ([Jobs & processes: Which process works which queue](../jobs.md#which-process-works-which-queue))
+
+### Work that runs for minutes, or resumes where it stopped (an agent's turn, a backfill)
+
+- `IProcess<TInput>`: A process: an IProcess&lt;TInput> in Application, started with IJobs.StartAsync, each step a ProcessContext.StepAsync recorded once it succeeds, so a rerun resumes. Each step sends an operation, which commits on its own under a key Levee makes of the process, the step and what the write is, so a rerun of the step gets what it committed back instead of running its handler again, whatever order it sends in (the same write twice in one run is refused); a vendor's send is an Effects.External operation the step sends, keyed from the process's input, since its handler runs again if the run ends before it commits. ([Jobs & processes: Long-running work](../jobs.md#long-running-work))

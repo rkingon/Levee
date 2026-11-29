@@ -56,8 +56,10 @@ public sealed class Alpha2UpgradeReviewTests(PostgresFixture postgres) : IClassF
 
         var policies = Regex.Matches(LeveeSchema.Create("review_legacy"), @"create policy \w+ on review_legacy\.levee_audit\b[^;]+;");
         Assert.Equal(2, policies.Count);
+        // alpha.1's writer runs as its owner and was left to PUBLIC: what Upgrade revokes, and Grants refuses until it's revoked.
         await using var migration = owner.CreateCommand("drop policy levee_scope on review_legacy.levee_audit; " +
-            string.Join(" ", policies.Select(m => m.Value)) + LeveeSchema.Grants("legacy_app", "review_legacy"));
+            string.Join(" ", policies.Select(m => m.Value)) + " revoke all on function review_legacy.levee_audit_write(uuid, text, text, text, jsonb) from public; "
+            + LeveeSchema.Grants("legacy_app", "review_legacy"));
         await migration.ExecuteNonQueryAsync(Ct);
         var after = await dispatcher.SendAsync(new EmitUnscopedReview(), principal, Ct);
         Assert.True(after.IsSuccess, after.Error?.Message);
@@ -69,8 +71,11 @@ public sealed class Alpha2UpgradeReviewTests(PostgresFixture postgres) : IClassF
     [Fact]
     public async Task The_first_dispatch_refuses_bypass_and_inherited_ownership_and_accepts_the_repaired_role()
     {
-        await postgres.ExecuteAsync("create role review_guard_app login password 'audit' bypassrls; create role review_guard_owner; " +
-            "create schema review_guard; " + LeveeSchema.Create("review_guard") + LeveeSchema.Grants("review_guard_app", "review_guard"));
+        // Granted as it should be, then changed: Grants refuses a role that bypasses row-level security, so this is drift the
+        // first dispatch must catch.
+        await postgres.ExecuteAsync("create role review_guard_app login password 'audit'; create role review_guard_owner; " +
+            "create schema review_guard; " + LeveeSchema.Create("review_guard") + LeveeSchema.Grants("review_guard_app", "review_guard")
+            + "alter role review_guard_app bypassrls;");
 
         async Task Refuses(string connection, string reason)
         {
@@ -93,7 +98,7 @@ public sealed class Alpha2UpgradeReviewTests(PostgresFixture postgres) : IClassF
     }
 
     // Exact schema and grants emitted by the v0.0.1-alpha.1 CLI for review_legacy and legacy_app.
-    private const string Previous = """
+    internal const string Previous = """
         -- Levee: scope functions and the audit
         create function review_legacy.levee_scope() returns text language sql stable
           as $$ select coalesce(current_setting('levee.scope', true), '') $$;

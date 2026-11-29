@@ -1,6 +1,8 @@
 # Working on Levee
 
-Read [docs/principles.md](docs/principles.md) first: what belongs here and what doesn't. [README.md](README.md) has the packages, roles and rules.
+Read [docs/principles.md](docs/principles.md) first: what belongs here and what doesn't. [README.md](README.md) has the stance
+and the packages; [docs/contributing.md](docs/contributing.md) has how a page is written, its code compiled and the reference
+generated.
 
 - Hold the shape every app converges on: what every product ends up writing gets one conventional shape here, so agents
   in every repo write it the same way.
@@ -8,7 +10,7 @@ Read [docs/principles.md](docs/principles.md) first: what belongs here and what 
   (`IAccessPolicy`, `IAdmission`).
 - A rule's message is the instructions: what's wrong, then `Fix:` and the conventional shape. Its section in
   `docs/rules.md` has why, the wrong shape and the right one. `MessageTests` holds both.
-- A consumer's request ends up in `docs/decisions.md`, built, held or open, with its reason.
+- A consumer's request ends up in `docs/decisions/`, a file per decision, built, held, declined or open, with its reason.
 - Every rule has a test that proves it fires and one that proves it doesn't: `tests/Levee.Analyzers.Tests` for the build,
   `tests/Levee.IntegrationTests` for the database (run as the least-privilege role, never the owner).
 - `tests/Sample` is a consumer in five roles; it must keep building with no suppressions.

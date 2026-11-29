@@ -85,21 +85,9 @@ public sealed class CliTests : IDisposable
         File.WriteAllText(Path.Combine(_dir, "Reconfigured", "Code.cs"), "internal static class Code { }");
         File.WriteAllText(Path.Combine(_dir, "Reconfigured", ".globalconfig"), "is_global = true\nglobal_level = 1000\nbuild_property.LeveeRole = Test\n");
 
-        static async Task<(int Code, string Output)> Build(string project)
-        {
-            var start = new System.Diagnostics.ProcessStartInfo("dotnet", ["build", project, "-nologo", "-v:q", "-nodeReuse:false"])
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            start.Environment["LEVEE_CHECK_TOKEN"] = Token;
-            using var process = System.Diagnostics.Process.Start(start)!;
-            // Its errors read too, or a build filling their pipe never finishes its output.
-            var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-            var errors = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-            await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-            return (process.ExitCode, await output + await errors);
-        }
+        static Task<(int Code, string Output)> Build(string project) =>
+            Processes.DotnetAsync(Path.GetDirectoryName(project)!, ["build", project, "-nologo", "-v:q", "-nodeReuse:false"], TimeSpan.FromMinutes(10),
+                TestContext.Current.CancellationToken, new Dictionary<string, string> { ["LEVEE_CHECK_TOKEN"] = Token });
 
         var vendors = await Build(Path.Combine(_dir, "Vendors", "Vendors.csproj"));
         var payments = await Build(Path.Combine(_dir, "Payments", "Payments.csproj"));
@@ -204,7 +192,7 @@ public sealed class CliTests : IDisposable
     [Fact]
     public async Task New_writes_a_project_per_role_on_this_version_of_Levee()
     {
-        var (code, _, error) = await Run(_dir, "new", "Acme.Billing");
+        var (code, _, error) = await Run(_dir, "new", "Acme.Billing", "--no-build");
 
         Assert.Equal((0, ""), (code, error));
         foreach (var (project, role) in new[]
@@ -226,7 +214,8 @@ public sealed class CliTests : IDisposable
         Assert.Contains("request.Scope.Key", Read("Acme.Billing", "src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         // A process that works no queue only enqueues: the scaffold's own Host runs the jobs it inserts.
         var program = Read("Acme.Billing", "src", "Acme.Billing.Host", "Program.cs");
-        Assert.Contains("""AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions""", program, StringComparison.Ordinal);
+        Assert.Contains("""AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs), o => o.Queues["default"] = new QueueOptions""", program, StringComparison.Ordinal);
+        Assert.Contains("GetConnectionString(\"Jobs\")", program, StringComparison.Ordinal);
         // Telemetry with nothing to write: Levee's, Oxbow's and the request's, exported once an endpoint is named.
         foreach (var wired in new[] { "AddSource(LeveeTelemetry.ActivitySourceName, \"Oxbow\").AddAspNetCoreInstrumentation()",
             "AddMeter(LeveeTelemetry.MeterName, \"Oxbow\").AddAspNetCoreInstrumentation()", "builder.Configuration[\"OTEL_EXPORTER_OTLP_ENDPOINT\"]", "telemetry.UseOtlpExporter();" })
@@ -234,17 +223,21 @@ public sealed class CliTests : IDisposable
             Assert.Contains(wired, program, StringComparison.Ordinal);
         }
         Assert.Contains("""<PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />""", Read("Acme.Billing", "src", "Acme.Billing.Host", "Acme.Billing.Host.csproj"), StringComparison.Ordinal);
-        // An agent reads it before designing anything: every shape the app will need is named there.
+        // A pointer to the brief, which the pinned tool prints, so the app's guidance moves with the tool and not apart from it.
         var agents = Read("Acme.Billing", "AGENTS.md");
-        foreach (var shape in new[] { "IVersionedOperation", "Idempotency-Key", "Levee.Client", "IProcess<TInput>", "StepAsync", "IJobs.EnqueueAsync",
-            "AddPeriodicJob", "o.Queues[\"default\"]", "LEVEE021", "[Personal]", "[Secret]", "Levee.Testing", "[ValueObject(", "llms-full.txt",
-            "Levee.Http", "LEVEE023" })
+        foreach (var said in new[] { "run `dotnet levee brief`", "llms-full.txt", "src/Acme.Billing.Host/AccessPolicy.cs", "src/Acme.Billing.Host/catalog.json",
+            "tests/Acme.Billing.Tests/PipelineFixture.cs" })
         {
-            Assert.Contains(shape, agents, StringComparison.Ordinal);
+            Assert.Contains(said, agents, StringComparison.Ordinal);
         }
-        // Published from the start (ScaffoldCatalogTests proves it's what the build serves), and its agents told what holds it.
-        Assert.Equal("health.ping", Assert.Single(CatalogFile.Parse(Read("Acme.Billing", "src", "Acme.Billing.Host", "catalog.json"), "catalog.json")).Name);
-        Assert.Contains("`dotnet levee diff` (and `check`) fails on any change it doesn't record", Read("Acme.Billing", "AGENTS.md"), StringComparison.Ordinal);
+        Assert.DoesNotContain("IJobs.EnqueueAsync", agents, StringComparison.Ordinal);
+        // The pipeline's tests are on Levee.Testing: with nothing scaffolded on it, alpha.5's trials built a container fixture of their own.
+        Assert.Contains("""<PackageReference Include="Levee.Testing" />""", Read("Acme.Billing", "tests", "Acme.Billing.Tests", "Acme.Billing.Tests.csproj"), StringComparison.Ordinal);
+        var fixture = Read("Acme.Billing", "tests", "Acme.Billing.Tests", "PipelineFixture.cs");
+        Assert.Contains("await LeveePostgres.StartAsync(", fixture, StringComparison.Ordinal);
+        Assert.DoesNotContain("PostgreSqlBuilder", fixture, StringComparison.Ordinal);
+        // Published from the start (ScaffoldCatalogTests proves it's what the build serves).
+        Assert.Equal("health.ping", Assert.Single(CatalogFile.Parse(Read("Acme.Billing", "src", "Acme.Billing.Host", "catalog.json"), "catalog.json").Operations).Name);
     }
 
     [Fact]
@@ -253,53 +246,58 @@ public sealed class CliTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_dir, "Taken"));
         await File.WriteAllTextAsync(Path.Combine(_dir, "Taken", "keep.txt"), "mine", TestContext.Current.CancellationToken);
 
-        Assert.Equal(1, (await Run(_dir, "new", "acme")).Code);
-        Assert.Equal(1, (await Run(_dir, "new", "Taken")).Code);
-        Assert.Single(Directory.GetFiles(Path.Combine(_dir, "Taken")));
+        var badName = await Run(_dir, "new", "acme");
+        var inUse = await Run(_dir, "new", "Taken");
+
+        Assert.Equal((1, 1), (badName.Code, inUse.Code));
+        Assert.Contains("Fix: PascalCase", badName.Error, StringComparison.Ordinal);
+        Assert.Contains("isn't empty; nothing was written. Fix: name another app, or pass --output", inUse.Error, StringComparison.Ordinal);
+        Assert.Single(Directory.GetFileSystemEntries(Path.Combine(_dir, "Taken")));
+        Assert.Equal([Path.Combine(_dir, "Taken")], Directory.GetFileSystemEntries(_dir));
     }
 
     [Fact]
     public async Task Generate_writes_the_contract_handler_and_test_as_declared()
     {
-        await Run(_dir, "new", "Shop");
-        var app = Path.Combine(_dir, "Shop", "src");
+        await Run(_dir, "new", "Acme", "--no-build");
+        var app = Path.Combine(_dir, "Acme", "src");
 
         var (code, _, error) = await Run(app, "generate", "operation", "order_lines.add", "AddOrderLine", "--access", "member", "--summary", "Adds a \"line\".",
             "--scoped-by", "Tenant", "--writes", "--idempotency", "conflicts", "--result", "OrderLineView", "--errors", "order_lines.closed, order_lines.too_many");
 
         Assert.Equal((0, ""), (code, error));
-        var contract = Read("Shop", "src", "Shop.Contracts", "OrderLines", "AddOrderLine.cs");
-        Assert.Contains("namespace Shop.Contracts.OrderLines;", contract, StringComparison.Ordinal);
+        var contract = Read("Acme", "src", "Acme.Contracts", "OrderLines", "AddOrderLine.cs");
+        Assert.Contains("namespace Acme.Contracts.OrderLines;", contract, StringComparison.Ordinal);
         Assert.Contains("public sealed record OrderLineView();", contract, StringComparison.Ordinal);
         Assert.Contains("""[Operation("order_lines.add", "member", Summary = "Adds a \"line\".", Effects = Effects.Write, Idempotency = Idempotency.Conflicts, Errors = ["order_lines.closed", "order_lines.too_many"])]""", contract, StringComparison.Ordinal);
         Assert.Contains("public sealed record AddOrderLine(string Tenant) : IOperation<OrderLineView>, IScopedOperation", contract, StringComparison.Ordinal);
         Assert.Contains("string IScopedOperation.ScopeKey => Tenant;", contract, StringComparison.Ordinal);
-        Assert.Contains("internal sealed class AddOrderLineHandler : IOperationHandler<AddOrderLine, OrderLineView>", Read("Shop", "src", "Shop.Application", "OrderLines", "AddOrderLineHandler.cs"), StringComparison.Ordinal);
-        Assert.Contains("""Assert.Equal(("member", Effects.Write, false, false, false), (operation.Access, operation.Effects, operation.Platform, operation.Unscoped, operation.CallerScoped))""", Read("Shop", "tests", "Shop.Tests", "OrderLines", "AddOrderLineTests.cs"), StringComparison.Ordinal);
+        Assert.Contains("internal sealed class AddOrderLineHandler : IOperationHandler<AddOrderLine, OrderLineView>", Read("Acme", "src", "Acme.Application", "OrderLines", "AddOrderLineHandler.cs"), StringComparison.Ordinal);
+        Assert.Contains("""Assert.Equal(("member", Effects.Write, false, false, false), (operation.Access, operation.Effects, operation.Platform, operation.Unscoped, operation.CallerScoped))""", Read("Acme", "tests", "Acme.Tests", "OrderLines", "AddOrderLineTests.cs"), StringComparison.Ordinal);
 
         // A second operation answering with the same view reuses it.
         var (again, _, _) = await Run(app, "generate", "operation", "order_lines.get", "GetOrderLine", "--access", "member", "--summary", "One line.",
             "--scoped-by", "Tenant", "--result", "OrderLineView");
         Assert.Equal(0, again);
-        Assert.DoesNotContain("record OrderLineView", Read("Shop", "src", "Shop.Contracts", "OrderLines", "GetOrderLine.cs"), StringComparison.Ordinal);
+        Assert.DoesNotContain("record OrderLineView", Read("Acme", "src", "Acme.Contracts", "OrderLines", "GetOrderLine.cs"), StringComparison.Ordinal);
         // From another area, it's named by its own.
         await Run(app, "generate", "operation", "orders.last_line", "LastLine", "--access", "member", "--summary", "The last line.",
             "--scoped-by", "Tenant", "--result", "OrderLineView");
-        Assert.Contains("using Shop.Contracts.OrderLines;", Read("Shop", "src", "Shop.Contracts", "Orders", "LastLine.cs"), StringComparison.Ordinal);
-        Assert.Contains("using Shop.Contracts.OrderLines;", Read("Shop", "src", "Shop.Application", "Orders", "LastLineHandler.cs"), StringComparison.Ordinal);
+        Assert.Contains("using Acme.Contracts.OrderLines;", Read("Acme", "src", "Acme.Contracts", "Orders", "LastLine.cs"), StringComparison.Ordinal);
+        Assert.Contains("using Acme.Contracts.OrderLines;", Read("Acme", "src", "Acme.Application", "Orders", "LastLineHandler.cs"), StringComparison.Ordinal);
         await Run(app, "generate", "operation", "orders.notes", "OrderNotes", "--access", "member", "--summary", "Two\nlines.", "--scoped-by", "Tenant");
-        Assert.Contains("Summary = \"Two\\nlines.\"", Read("Shop", "src", "Shop.Contracts", "Orders", "OrderNotes.cs"), StringComparison.Ordinal);
+        Assert.Contains("Summary = \"Two\\nlines.\"", Read("Acme", "src", "Acme.Contracts", "Orders", "OrderNotes.cs"), StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task Generate_a_platform_read()
     {
-        await Run(_dir, "new", "Shop");
+        await Run(_dir, "new", "Acme", "--no-build");
 
-        var (code, _, _) = await Run(Path.Combine(_dir, "Shop"), "generate", "operation", "tenants.list", "ListTenants", "--access", "admin", "--summary", "Every tenant.", "--platform");
+        var (code, _, _) = await Run(Path.Combine(_dir, "Acme"), "generate", "operation", "tenants.list", "ListTenants", "--access", "admin", "--summary", "Every tenant.", "--platform");
 
         Assert.Equal(0, code);
-        var contract = Read("Shop", "src", "Shop.Contracts", "Tenants", "ListTenants.cs");
+        var contract = Read("Acme", "src", "Acme.Contracts", "Tenants", "ListTenants.cs");
         Assert.Contains("""[Operation("tenants.list", "admin", Summary = "Every tenant.", Platform = true)]""", contract, StringComparison.Ordinal);
         Assert.Contains("public sealed record ListTenants() : IOperation<Unit>;", contract, StringComparison.Ordinal);
     }
@@ -309,12 +307,12 @@ public sealed class CliTests : IDisposable
     [InlineData("--caller-scoped", "CallerScoped = true")]
     public async Task Generate_in_no_scope_or_the_callers(string flag, string declared)
     {
-        await Run(_dir, "new", "Shop");
+        await Run(_dir, "new", "Acme", "--no-build");
 
-        var (code, _, error) = await Run(Path.Combine(_dir, "Shop"), "generate", "operation", "status.read", "ReadStatus", "--access", "anyone", "--summary", "The status.", flag);
+        var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), "generate", "operation", "status.read", "ReadStatus", "--access", "anyone", "--summary", "The status.", flag);
 
         Assert.True(code == 0, error);
-        Assert.Contains($"Summary = \"The status.\", {declared})]", Read("Shop", "src", "Shop.Contracts", "Status", "ReadStatus.cs"), StringComparison.Ordinal);
+        Assert.Contains($"Summary = \"The status.\", {declared})]", Read("Acme", "src", "Acme.Contracts", "Status", "ReadStatus.cs"), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -328,25 +326,25 @@ public sealed class CliTests : IDisposable
     [InlineData("--summary", "s", "--platform", "--errors", "Notes Closed")]
     public async Task Generate_asks_for_what_the_build_would_refuse(params string[] options)
     {
-        await Run(_dir, "new", "Shop");
+        await Run(_dir, "new", "Acme", "--no-build");
 
-        var (code, _, error) = await Run(Path.Combine(_dir, "Shop"), ["generate", "operation", "notes.create", "CreateNote", "--access", "member", .. options]);
+        var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), ["generate", "operation", "notes.create", "CreateNote", "--access", "member", .. options]);
 
         Assert.Equal(1, code);
         Assert.NotEmpty(error);
-        Assert.False(Directory.Exists(Path.Combine(_dir, "Shop", "src", "Shop.Contracts", "Notes")));
+        Assert.False(Directory.Exists(Path.Combine(_dir, "Acme", "src", "Acme.Contracts", "Notes")));
     }
 
     [Fact]
     public async Task Generate_never_overwrites()
     {
-        await Run(_dir, "new", "Shop");
+        await Run(_dir, "new", "Acme", "--no-build");
         string[] generate = ["generate", "operation", "notes.list", "ListNotes", "--access", "member", "--summary", "s", "--platform"];
-        await Run(Path.Combine(_dir, "Shop"), generate);
-        var handler = Path.Combine(_dir, "Shop", "src", "Shop.Application", "Notes", "ListNotesHandler.cs");
+        await Run(Path.Combine(_dir, "Acme"), generate);
+        var handler = Path.Combine(_dir, "Acme", "src", "Acme.Application", "Notes", "ListNotesHandler.cs");
         await File.WriteAllTextAsync(handler, "// written", TestContext.Current.CancellationToken);
 
-        var (code, _, error) = await Run(Path.Combine(_dir, "Shop"), generate);
+        var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), generate);
 
         Assert.Equal(1, code);
         Assert.Contains("already exists", error, StringComparison.Ordinal);
@@ -374,23 +372,24 @@ public sealed class CliTests : IDisposable
     {
         var (_, output, _) = await Run(_dir, "catalog", AppContext.BaseDirectory, "--json");
 
+        // Under "operations": the Sample declares product events, so its catalog is the operations and the events.
         Assert.Contains("""
-              {
-                "name": "notes.list",
-                "access": "member",
-                "effects": "read",
-                "idempotency": "safe",
-                "platform": false,
-                "scope": "input",
-                "internal": false,
-                "streams": false,
-                "handled": true,
-                "summary": "The tenant's notes, oldest first.",
-                "type": "Sample.Contracts.ListNotes",
-                "result": "list<Sample.Contracts.NoteView?>",
-                "replayable": true,
-                "errors": [],
-                "refusals": [],
+                {
+                  "name": "notes.list",
+                  "access": "member",
+                  "effects": "read",
+                  "idempotency": "safe",
+                  "platform": false,
+                  "scope": "input",
+                  "internal": false,
+                  "streams": false,
+                  "handled": true,
+                  "summary": "The tenant's notes, oldest first.",
+                  "type": "Sample.Contracts.ListNotes",
+                  "result": "list<Sample.Contracts.NoteView?>",
+                  "replayable": true,
+                  "errors": [],
+                  "refusals": [],
             """.ReplaceLineEndings("\n"), output, StringComparison.Ordinal);
     }
 
@@ -399,11 +398,12 @@ public sealed class CliTests : IDisposable
     {
         var (_, output, _) = await Run(_dir, "catalog", AppContext.BaseDirectory, "--json");
 
-        var create = CatalogFile.Parse(output, "the catalog").Single(o => o.Name == "notes.create");
+        var create = CatalogFile.Parse(output, "the catalog").Operations.Single(o => o.Name == "notes.create");
         Assert.Equal(["note.banned", "note.empty"], create.Errors);
         Assert.Equal("Sample.Contracts.NoteView", create.Result.ToString());
         Assert.Equal([new("id", TypeRef.Parse("Guid")), new("tenant", TypeRef.Parse("string")), new MemberShape("text", TypeRef.Parse("string"))],
             ((RecordShape)create.Types["Sample.Contracts.CreateNote"]).Members);
+        Assert.Equal(["title"], ((RecordShape)create.Types["Sample.Contracts.NoteView"]).Retired);
     }
 
     /// <summary>A project whose build is the Sample beside these tests, for what reads a project's build with --no-build.</summary>
@@ -424,14 +424,16 @@ public sealed class CliTests : IDisposable
     /// <summary>The published catalog as it was before the build moved on: notes.edit not yet served, notes.create taking a priority since dropped.</summary>
     private static void Behind(string published)
     {
-        var views = CatalogFile.Parse(File.ReadAllText(published), published);
+        var catalog = CatalogFile.Parse(File.ReadAllText(published), published);
+        var views = catalog.Operations;
         var create = views.Single(o => o.Name == "notes.create");
         var input = (RecordShape)create.Types[create.Type];
         var dropped = create with
         {
             Types = new Dictionary<string, TypeShape>(create.Types) { [create.Type] = new RecordShape([.. input.Members, new("priority", TypeRef.Parse("int"), new WireValue("0"))]) },
         };
-        File.WriteAllText(published, CatalogFile.Serialize([.. views.Where(o => o.Name != "notes.edit").Select(o => o.Name == "notes.create" ? dropped : o)]));
+        File.WriteAllText(published, CatalogFile.Serialize(new([.. views.Where(o => o.Name != "notes.edit").Select(o => o.Name == "notes.create" ? dropped : o)],
+            catalog.Events)));
     }
 
     [Fact]
@@ -454,7 +456,7 @@ public sealed class CliTests : IDisposable
         Assert.Equal([
             "Host/catalog.json doesn't record 2 changes the build makes, 1 of them breaking.",
             "Breaking: each strands a client built on Host/catalog.json, a job queued before this deploys, or an answer the platform kept.",
-            "  notes.create: input.priority is gone: a caller built on catalog.json carries it, and a member the platform doesn't know is refused; a job queued under catalog.json carries it, and a member the platform doesn't know is refused. Fix: keep it, unused if need be, until nothing written or read with it is left.",
+            "  notes.create: input.priority is gone: a caller built on catalog.json carries it, and a member the platform doesn't know is refused; a job queued under catalog.json carries it, and a member the platform doesn't know is refused. Fix: keep it, unused if need be, until nothing written or read with it is left; then remove it with its name retired, [Retired(\"priority\")] on Sample.Contracts.CreateNote.",
             "Not breaking:",
             "  notes.edit: added.",
             "Fix: keep what each breaking change strands, as its Fix says. To strand it on purpose, and for the rest, dotnet levee catalog Host/Host.csproj --write records the build's catalog, committed with the change, where its diff is reviewed.",
@@ -581,12 +583,12 @@ public sealed class CliTests : IDisposable
         var (_, alone, _) = await Run(_dir, "catalog", stray.Directory, "--json");
 
         Assert.Equal(0, code);
-        Assert.Contains(CatalogFile.Parse(served, "the build"), o => o.Name == "notes.create");
-        Assert.DoesNotContain(CatalogFile.Parse(served, "the build"), o => o.Name == "stray.ping");
+        Assert.Contains(CatalogFile.Parse(served, "the build").Operations, o => o.Name == "notes.create");
+        Assert.DoesNotContain(CatalogFile.Parse(served, "the build").Operations, o => o.Name == "stray.ping");
         // A directory is every assembly in it: what its composition serves, when one is there, else what they declare.
-        Assert.Contains(CatalogFile.Parse(beside, "the directory"), o => o.Name == "notes.create");
-        Assert.DoesNotContain(CatalogFile.Parse(beside, "the directory"), o => o.Name == "stray.ping");
-        Assert.Contains(CatalogFile.Parse(alone, "the directory"), o => o.Name == "stray.ping");
+        Assert.Contains(CatalogFile.Parse(beside, "the directory").Operations, o => o.Name == "notes.create");
+        Assert.DoesNotContain(CatalogFile.Parse(beside, "the directory").Operations, o => o.Name == "stray.ping");
+        Assert.Contains(CatalogFile.Parse(alone, "the directory").Operations, o => o.Name == "stray.ping");
     }
 
     [Fact]
@@ -611,8 +613,8 @@ public sealed class CliTests : IDisposable
         var host = build.Compile("Host", "App.Host", [.. framework, MetadataReference.CreateFromFile(composition), MetadataReference.CreateFromFile(remote)],
             Generated.Usings, "namespace App; public static class Calls { public static System.Type Served => typeof(Levee.Generated.LeveeComposition); public static System.Type Remote => typeof(Remote.Ping); }");
 
-        Assert.Equal(["notes.ping"], CatalogCommand.Read(host).Select(o => o.Name));
-        Assert.Equal(["notes.ping"], CatalogCommand.Read(build.Directory).Select(o => o.Name));
+        Assert.Equal(["notes.ping"], CatalogCommand.Read(host).Operations.Select(o => o.Name));
+        Assert.Equal(["notes.ping"], CatalogCommand.Read(build.Directory).Operations.Select(o => o.Name));
     }
 
     [Fact]
@@ -625,7 +627,7 @@ public sealed class CliTests : IDisposable
         var host = build.Compile("Host", "App.Host", [.. framework, MetadataReference.CreateFromFile(remote)], Generated.Usings,
             "namespace App; public static class Calls { public static System.Type Remote => typeof(Remote.Ping); }");
 
-        Assert.Empty(CatalogCommand.Read(host));
+        Assert.Empty(CatalogCommand.Read(host).Operations);
     }
 
     [Fact]
@@ -663,7 +665,7 @@ public sealed class CliTests : IDisposable
             }
             """);
 
-        Assert.Contains(CatalogCommand.Read(output, [packages]), o => o.Name == "notes.create");
+        Assert.Contains(CatalogCommand.Read(output, [packages]).Operations, o => o.Name == "notes.create");
     }
 
     [Fact]
@@ -673,7 +675,7 @@ public sealed class CliTests : IDisposable
         var packages = Path.Combine(_dir, "packages");
         var output = ContractsRestoredTo(packages);
 
-        Assert.Contains(CatalogCommand.Read(output, [packages]), o => o.Name == "notes.create");
+        Assert.Contains(CatalogCommand.Read(output, [packages]).Operations, o => o.Name == "notes.create");
     }
 
     /// <summary>The Sample's Application built alone, its Contracts restored as a package to <paramref name="packages"/>: the deps.json naming it there.</summary>
@@ -713,7 +715,7 @@ public sealed class CliTests : IDisposable
         var (code, json, error) = await Run(_dir, "catalog", project, "--no-build", "--json");
 
         Assert.True(code == 0, error);
-        Assert.Contains(CatalogFile.Parse(json, "the build"), o => o.Name == "notes.create");
+        Assert.Contains(CatalogFile.Parse(json, "the build").Operations, o => o.Name == "notes.create");
     }
 
     [Fact]
@@ -769,25 +771,43 @@ public sealed class CliTests : IDisposable
         var schema = (await Run(_dir, "db", "schema")).Output;
         var withJobs = (await Run(_dir, "db", "schema", "--jobs")).Output;
         var isolate = (await Run(_dir, "db", "isolate", "notes", "tenant_id", "--type", "uuid")).Output;
-        var grants = (await Run(_dir, "db", "grants", "app", "--jobs")).Output;
+        var grants = (await Run(_dir, "db", "grants", "app", "--jobs-role", "jobs")).Output;
 
         Assert.Contains("create table public.levee_audit", schema, StringComparison.Ordinal);
-        Assert.DoesNotContain("oxbow_job", schema, StringComparison.Ordinal);
-        Assert.Contains("oxbow_job", withJobs, StringComparison.Ordinal);
+        // Oxbow's tables only with --jobs (the schema names Oxbow's job table for processes' keys only where it's there).
+        Assert.DoesNotMatch(@"(?i)create\s+table\s+(if\s+not\s+exists\s+)?(public\.)?oxbow_", schema);
+        Assert.Matches(@"(?i)create\s+table\s+(if\s+not\s+exists\s+)?(public\.)?oxbow_job\b", withJobs);
+        Assert.Contains("insert into public.levee_process_job_table (job_table) values ('\"public\".\"oxbow_job\"'::regclass)", withJobs, StringComparison.Ordinal);
+        Assert.Contains("create trigger levee_oxbow_enqueue before insert on public.oxbow_job", withJobs, StringComparison.Ordinal);
+        Assert.Contains("create trigger levee_oxbow_enqueue", (await Run(_dir, "db", "jobs-guard")).Output, StringComparison.Ordinal);
         Assert.Contains("\"tenant_id\" = nullif(public.levee_scope(), '')::uuid", isolate, StringComparison.Ordinal);
         Assert.Contains("create table elsewhere.levee_audit", (await Run(_dir, "db", "schema", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
         Assert.Contains("grant usage on schema elsewhere to app", (await Run(_dir, "db", "grants", "app", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
         Assert.Contains("then 'grant select on %s to app'", grants, StringComparison.Ordinal);
         Assert.DoesNotContain("commit;", grants, StringComparison.Ordinal);
         Assert.Contains("grant execute on function public.levee_audit_write", grants, StringComparison.Ordinal);
-        Assert.Contains("revoke insert, update, delete on public.oxbow_migration from app;", grants, StringComparison.Ordinal);
-        // Oxbow's tables stay in public whatever the app's schema is.
-        Assert.Contains("on public.oxbow_migration from app;", (await Run(_dir, "db", "grants", "app", "--jobs", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
+        // The app's role enqueues; the jobs role works the queue.
+        Assert.Contains("create policy levee_oxbow_enqueue on public.oxbow_job for insert to app", grants, StringComparison.Ordinal);
+        Assert.Contains("revoke insert, update, delete on public.oxbow_migration from jobs;", grants, StringComparison.Ordinal);
+        Assert.Contains("create policy levee_oxbow_worker on public.oxbow_job to jobs using (true)", grants, StringComparison.Ordinal);
+        Assert.DoesNotContain("on public.oxbow_job_step to app", grants, StringComparison.Ordinal);
+        Assert.Contains("grant insert (args, kind, max_attempts, metadata, priority, queue, scheduled_at, state, tags, unique_key, unique_states, batch_id, sequence_key, sequence_continue_on, partition_key) on public.oxbow_job to app;", grants, StringComparison.Ordinal);
+        Assert.DoesNotContain("levee_oxbow_live_job(bytea, bytea) to", grants, StringComparison.Ordinal);
+        // Oxbow's tables stay in public whatever the app's schema is; the policy reads Levee's functions where they are.
+        var elsewhere = (await Run(_dir, "db", "grants", "app", "--jobs-role", "jobs", "--schema", "elsewhere")).Output;
+        Assert.Contains("on public.oxbow_migration from jobs;", elsewhere, StringComparison.Ordinal);
+        Assert.Contains("elsewhere.levee_platform()", elsewhere, StringComparison.Ordinal);
         Assert.Contains("create policy levee_shared_read on \"public\".\"plans\" for select using (true);", (await Run(_dir, "db", "share", "plans")).Output, StringComparison.Ordinal);
+        // The drains' own role: the audit, every scope's, through a policy of its own, and nothing of the app's.
+        var drain = (await Run(_dir, "db", "drain", "levee_drain")).Output;
+        Assert.Contains("create policy levee_drain_levee_drain on public.levee_audit for select to levee_drain using (true)", drain, StringComparison.Ordinal);
+        Assert.Contains("grant select, insert, update on public.levee_event_cursor to levee_drain", drain, StringComparison.Ordinal);
+        // Reset to exactly that, as the runtime role's grants are.
+        Assert.Contains("revoke all on %s from levee_drain", drain, StringComparison.Ordinal);
         // EF's names, case kept.
-        var pascal = (await Run(_dir, "db", "isolate", "WorkOrders", "ShopId", "--type", "uuid")).Output;
-        Assert.Contains("create policy levee_scope on \"public\".\"WorkOrders\"", pascal, StringComparison.Ordinal);
-        Assert.Contains("\"ShopId\" = nullif(public.levee_scope(), '')::uuid", pascal, StringComparison.Ordinal);
+        var pascal = (await Run(_dir, "db", "isolate", "Tickets", "TeamId", "--type", "uuid")).Output;
+        Assert.Contains("create policy levee_scope on \"public\".\"Tickets\"", pascal, StringComparison.Ordinal);
+        Assert.Contains("\"TeamId\" = nullif(public.levee_scope(), '')::uuid", pascal, StringComparison.Ordinal);
         // A table in a schema of its own, its policy calling Levee's functions where they are.
         var billing = (await Run(_dir, "db", "isolate", "billing.invoices", "tenant_id", "--schema", "levee")).Output;
         Assert.Contains("on \"billing\".\"invoices\"", billing, StringComparison.Ordinal);
@@ -796,12 +816,23 @@ public sealed class CliTests : IDisposable
     }
 
     [Theory]
+    [InlineData("--jobs", "Jobs are worked by a role of their own: --jobs-role <jobs_role>")]
+    [InlineData("--jobs-role=app", "app can't be both")]
+    public async Task Db_grants_refuse_jobs_without_a_role_of_their_own(string jobs, string refusal)
+    {
+        var (code, _, error) = await Run(_dir, ["db", "grants", "app", .. jobs.Split('=')]);
+
+        Assert.NotEqual(0, code);
+        Assert.Contains(refusal, error, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("db", "isolate", "notes; drop table x", "tenant")]
     [InlineData("db", "isolate", "a.b.c", "tenant")]
     [InlineData("db", "share", "billing.\"plans\"")]
-    [InlineData("db", "isolate", "WorkOrders", "Shop Id")]
-    [InlineData("db", "isolate", "WorkOrders\n", "ShopId")]
-    [InlineData("db", "isolate", "WorkOrders", "ShopId", "--schema", "Levee")]
+    [InlineData("db", "isolate", "Tickets", "Team Id")]
+    [InlineData("db", "isolate", "Tickets\n", "TeamId")]
+    [InlineData("db", "isolate", "Tickets", "TeamId", "--schema", "Levee")]
     [InlineData("db", "grants", "App")]
     [InlineData("db", "nope")]
     [InlineData("nope")]

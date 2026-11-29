@@ -9,6 +9,10 @@ namespace Levee;
 /// Host's generated composition. A repository (<see cref="IRepository{TAggregate}"/>) is a port without the attribute.
 /// </summary>
 [AttributeUsage(AttributeTargets.Interface, Inherited = false)]
+[Brief("Something from outside the application (data, a vendor, a store)",
+    Shape = "A port: an interface in Application marked [Port], named for the need, implemented in an Adapter project. Several, chosen by a setting: [Port(SelectedBy = \"Providers:Name\")], and [Adapter(\"name\")] on each.",
+    Index = "`[Port]` on an interface in Application, `[Adapter(\"name\")]` on each implementation",
+    Doc = "docs/shape.md#Ports and adapters")]
 public sealed class PortAttribute : Attribute
 {
     /// <summary>
@@ -54,9 +58,25 @@ public sealed class AdapterAttribute(string? name = null) : Attribute
 }
 
 /// <summary>
+/// An adapter's own setup beyond its ports (a provider's typed client, its options, a vendor's SDK): an internal static
+/// method of an Adapter project taking the services and the configuration, which the project's generated registration
+/// calls wherever the app composes (a Host, a Composition, a Tool, a test), so nothing calls it by hand (LEVEE118).
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, Inherited = false)]
+[Brief("An adapter's own setup (a provider's typed client, its options, a vendor's SDK)",
+    Shape = "An internal static method in its Adapter project marked [AdapterSetup], taking (IServiceCollection services, IConfiguration configuration): every composition root's AddLeveeOperations calls it, so no Host or Composition registers the adapter's needs by hand.",
+    Index = "an internal static `[AdapterSetup]` method in the Adapter project",
+    Doc = "LEVEE118")]
+public sealed class AdapterSetupAttribute : Attribute;
+
+/// <summary>
 /// The named adapters of a set (<see cref="PortAttribute.Many"/>), each made only when it's asked for: what a router over
 /// them takes (a launcher per workbench, by configuration), instead of locating services.
 /// </summary>
+[Brief("One of several adapters, chosen at run time by name (a launcher per workbench)",
+    Shape = "[Port(Many = true)] with each adapter named ([Adapter(\"ecs\")]), taken as IAdapters<TPort> and asked for one by name: never a service locator.",
+    Index = "`[Port(Many = true)]`, taken as `IAdapters<TPort>`",
+    Doc = "docs/shape.md#Ports and adapters")]
 public interface IAdapters<TPort>
     where TPort : class
 {

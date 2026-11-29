@@ -1,0 +1,452 @@
+# Startup checks
+
+<!-- generated from each StartupCheck in Levee's packages by tests/Levee.Docs.Tests: LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it. -->
+
+What Levee refuses as an app starts, before its first operation, each with what's wrong, then `Fix:` and the shape to
+write. "…" is what the check names from the app it found. What Postgres holds is checked against the database the
+context's own connection reaches; a database start didn't reach (a connection chosen per call, a server restarted
+since) is checked by its first operation, which fails with the same message.
+
+## Aggregates
+
+### Child complex
+
+```text wrap
+….…, on …, a child row of …, is a complex type kept in JSON or one that may be absent, where a child's values are its own row's columns, each audited as it changes. Fix: a required complex type mapped to columns (ComplexProperty(x => x.…), no ToJson); a list of them is child rows of … (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired(), Members a read-only view of a private List<Member> _members, Member an entity of its own with one key (Guid Id, from context.NewId()) on a table of its own, and what's unique among a team's members a unique index on that table (HasIndex(m => new { m.TeamId, m.Email }).IsUnique()); in its migration, the team's scope on the child too (EnableScopeIsolation("team_members", "tenant_id") and HoldChildToRoot("team_members", "team_id", "teams", "id", "tenant_id"))).
+```
+
+### Child inheritance
+
+```text wrap
+…, a child row of …, is in an inheritance hierarchy, whose rows span tables or types one shape doesn't hold. Fix: a child is a class of its own on one table; a variation of it is a value on its row (a kind, a complex type).
+```
+
+### Child key type
+
+```text wrap
+…, a child row of …, is keyed by …, where a child is keyed as every save reads and compares it alike. Fix: key … by a Guid (from context.NewId()), a number or text, or a typed id over one (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))).
+```
+
+### Child many to many
+
+```text wrap
+….… links …, a child row of …, to … many-to-many, through a join table no version covers. Fix: a child refers to another aggregate by its id, HasOne<…>().WithMany().HasForeignKey(x => x.…Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save insert the one it refers to first.
+```
+
+### Child navigates away
+
+```text wrap
+….… navigates from …, a child row of …, to …: a child navigates to nothing but its root, so a row below a child (a grandchild) or beside it isn't part of what …'s version covers. Fix: a value of the child is a complex type on its row; a row of its own is a child of … (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired(), Members a read-only view of a private List<Member> _members, Member an entity of its own with one key (Guid Id, from context.NewId()) on a table of its own, and what's unique among a team's members a unique index on that table (HasIndex(m => new { m.TeamId, m.Email }).IsUnique()); in its migration, the team's scope on the child too (EnableScopeIsolation("team_members", "tenant_id") and HoldChildToRoot("team_members", "team_id", "teams", "id", "tenant_id"))); another aggregate is referred to by its id, HasOne<…>().WithMany().HasForeignKey(x => x.…Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save insert the one it refers to first.
+```
+
+### Child no version
+
+```text wrap
+…, a child row of …, has no version, Postgres's xmin, which says under its root's lock whether it's the row this operation read. Fix: leave it to configurationBuilder.AddLeveeConventions(), which maps it as every root's is (declare uint Version { get; private set; } on it to read it), and rename no column to xmin.
+```
+
+### Child parent key
+
+```text wrap
+…, a child row of …, is held by a key to … that's optional, isn't deleted with it, or isn't its primary key (……), so a child could outlive its root or be taken out of … and left behind. Fix: a required key to the root's id, deleted with it (EF's default for a required key): HasMany(x => x.…).WithOne().HasForeignKey(c => c.…Id).IsRequired(), so a child taken out of the collection is deleted.
+```
+
+### Child table
+
+```text wrap
+…, a child row of …, is mapped to no table, split across several, read from somewhere else (a view, SQL, a function), or shares a table with another type, where a child is one row of a table of its own. Fix: map it to one table of its own (ToTable("…")); a value of it is a complex type on that row.
+```
+
+### Composite child key
+
+```text wrap
+…, a child row of …, is keyed by more than one column, where a child's key is its identity within the aggregate, held by one column. Fix: key it by one id (Guid Id, from context.NewId()); what's unique within the root is a unique index (HasIndex(x => new { x.…Id, x.Name }).IsUnique()).
+```
+
+### Composite root key
+
+```text wrap
+… holds child rows (…) but is keyed by more than one column, where a child is held to its root by one id. Fix: key … by one id, a typed id in Kernel (public readonly record struct …Id(Guid Value), from context.NewId()); the rest of its key is values on its row.
+```
+
+### Key to child
+
+```text wrap
+… holds a key to …, a child row of …: a part has no identity outside its aggregate, and a row keyed below it (a grandchild) isn't one a version covers. Fix: refer to the aggregate by its root's id, HasOne<…>().WithMany().HasForeignKey(x => x.…Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save insert the one it refers to first; what's below a child is a value on its row, or a child of ….
+```
+
+### Many to many
+
+```text wrap
+….… links … to … many-to-many, through a join table whose rows no version covers. Fix: the link is a child row of …, an entity of its own holding the other's id (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired(), Members a read-only view of a private List<Member> _members, Member an entity of its own with one key (Guid Id, from context.NewId()) on a table of its own, and what's unique among a team's members a unique index on that table (HasIndex(m => new { m.TeamId, m.Email }).IsUnique()); in its migration, the team's scope on the child too (EnableScopeIsolation("team_members", "tenant_id") and HoldChildToRoot("team_members", "team_id", "teams", "id", "tenant_id")); the link's key to the other aggregate HasOne<…>().WithMany().HasForeignKey(x => x.…Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save insert the one it refers to first).
+```
+
+### Marked key
+
+```text wrap
+…'s key … is marked secret or personal, but the audit names every row it writes by its key, in the clear, append-only. Fix: a key is an identity, not personal data: key … by an id of its own (Guid Id, from context.NewId()) and keep the personal value in a column of its own, marked there.
+```
+
+### Navigates to child
+
+```text wrap
+….… navigates to …, a child row of …: a part is reached only through its root, whose version covers it. Fix: refer to the aggregate by its root's id, HasOne<…>().WithMany().HasForeignKey(x => x.…Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save insert the one it refers to first; a part others must reach on its own is an aggregate of its own.
+```
+
+### Navigates to one
+
+```text wrap
+….… navigates to one …, an entity, from an aggregate root: a child row is one of a collection, and an entity … refers to is no part of it. Fix: hold parts as child rows (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired(), Members a read-only view of a private List<Member> _members, Member an entity of its own with one key (Guid Id, from context.NewId()) on a table of its own, and what's unique among a team's members a unique index on that table (HasIndex(m => new { m.TeamId, m.Email }).IsUnique()); in its migration, the team's scope on the child too (EnableScopeIsolation("team_members", "tenant_id") and HoldChildToRoot("team_members", "team_id", "teams", "id", "tenant_id"))), a single value as a complex type on the root's row (ComplexProperty); an aggregate of its own is referred to by its id, HasOne<…>().WithMany().HasForeignKey(x => x.…Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save insert the one it refers to first.
+```
+
+### Navigates to root
+
+```text wrap
+….… navigates to …, another aggregate's root, from an aggregate root: a change there isn't a change of …, so its version doesn't cover it. Fix: refer to it by its id: a key with no navigation, HasOne<…>().WithMany().HasForeignKey(x => x.…Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save insert the one it refers to first.
+```
+
+### No column to touch
+
+```text wrap
+… holds child rows (…), so a change to one is written as a write of …'s row, but it has no column it may set to itself: its key is the store's (an identity) and nothing else is its own. Fix: give … a column of its own besides its key (its scope's key, a name), or key it by an id the app makes (context.NewId()).
+```
+
+### No version
+
+```text wrap
+… is an aggregate root without a version, so two operations changing it at once would both commit and one change would be lost. Fix: in the context, override ConfigureConventions(ModelConfigurationBuilder configurationBuilder) and call configurationBuilder.AddLeveeConventions(), which maps every root's version to xmin (declare uint Version { get; private set; } on the root to read it); a token of the app's own, or a version mapped to another column, isn't one.
+```
+
+### Not loaded
+
+```text wrap
+… isn't loaded with …, so a root could be changed over some of its children as if they were all of them. Fix: leave it auto-included, as configurationBuilder.AddLeveeConventions() maps it (no AutoInclude(false)); an aggregate always loads whole.
+```
+
+### Owned
+
+```text wrap
+… navigates to …, an owned type: an entity with a key of its own that EF keeps on the owner's row or a table of its own by its own rules, which one shape can't hold. Fix: a part with rows of its own is a child row, an ordinary entity: HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired(), Members a read-only view of a private List<Member> _members, Member an entity of its own with one key (Guid Id, from context.NewId()) on a table of its own, and what's unique among a team's members a unique index on that table (HasIndex(m => new { m.TeamId, m.Email }).IsUnique()); in its migration, the team's scope on the child too (EnableScopeIsolation("team_members", "tenant_id") and HoldChildToRoot("team_members", "team_id", "teams", "id", "tenant_id")); a value with no constraint of its own is a complex type on the row (ComplexProperty, or ComplexCollection(...).ToJson() for a list).
+```
+
+### Reaching
+
+```text wrap
+… refers to … by a key whose delete … …: deleting it would write this aggregate, which no version covers. Fix: OnDelete(DeleteBehavior.Restrict) on that key, HasOne<…>().WithMany().HasForeignKey(...).OnDelete(DeleteBehavior.Restrict), with no navigation; what follows from the delete is an operation on this aggregate of its own.
+```
+
+### Root inheritance
+
+```text wrap
+… is an aggregate root in an inheritance hierarchy, whose rows span tables or types one version doesn't cover. Fix: a root is a class of its own, mapped to one table; a variation of it is a value of the root (a kind, a complex type), or an aggregate of its own.
+```
+
+### Root key type
+
+```text wrap
+… holds child rows (…) but is keyed by …, where a root holding children is keyed as every save orders and reads it alike. Fix: key … by a Guid (from context.NewId()), a number or text, or a typed id over one (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))).
+```
+
+### Root key unaudited
+
+```text wrap
+… holds child rows (…) but is keyed by a … column, where the audit names a root holding children by a uuid or integer key: its children's changes would be kept under no aggregate. Fix: key … by a Guid (from context.NewId()) or an integer, stored as one, or a typed id over one (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))); a natural key is a unique index beside it.
+```
+
+### Root table
+
+```text wrap
+… is an aggregate root mapped to no table, split across several, or read from somewhere else than its table (a view, SQL, a function), where its version is one row's. Fix: map the root to one table of its own, read and written there; what it holds is a value on its row or a child row in a table of the child's own.
+```
+
+### Shared child
+
+```text wrap
+… is held by both ….… and ….…, so no one root's version covers it. Fix: a child row belongs to one root type; what both hold is a child type of each (… for one, a type of its own for the other), or an aggregate of its own, referred to by its id.
+```
+
+### Stray
+
+```text wrap
+… is deleted with … (a cascade key) but isn't one of its child rows: … doesn't hold it in a collection, so a change to it is no change of the root and no version covers it. Fix: if it's part of the aggregate, hold it from the root (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired(), Members a read-only view of a private List<Member> _members, Member an entity of its own with one key (Guid Id, from context.NewId()) on a table of its own, and what's unique among a team's members a unique index on that table (HasIndex(m => new { m.TeamId, m.Email }).IsUnique()); in its migration, the team's scope on the child too (EnableScopeIsolation("team_members", "tenant_id") and HoldChildToRoot("team_members", "team_id", "teams", "id", "tenant_id"))); if it's an aggregate of its own, make it an IAggregateRoot and refer to the other by its id, HasOne<…>().WithMany().HasForeignKey(x => x.…Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save insert the one it refers to first.
+```
+
+### Two collections
+
+```text wrap
+… holds … rows in two collections, … and …, so which a row is in, and what removing it from one does, is two keys' to say. Fix: one collection per child type; what tells them apart is a value on … (a role, a kind), and the root shows each as a filter of the one collection.
+```
+
+### Version moved
+
+```text wrap
+…'s version, …, is mapped to the column "…", not xmin, Postgres's own row version, so no write moves it and two operations changing it at once would both commit. Fix: leave the version on xmin, where configurationBuilder.AddLeveeConventions() maps it: skip … in a naming pass, or map it ….HasColumnName("xmin").
+```
+
+## Clients, catalog & MCP
+
+### Default changed
+
+```text wrap
+….… defaults to …, which the wire writes as … and reads back as something else. Fix: a default the wire writes as itself, or none (LEVEE104).
+```
+
+### Default null
+
+```text wrap
+….… defaults to null, which the member doesn't take, so what a caller that leaves it out is read as can't be written back. Fix: make it nullable, or default to a value (LEVEE104).
+```
+
+### Default unwritable
+
+```text wrap
+….… defaults to a value the wire can't write and read back (…). Fix: a default the wire writes as itself, or none (LEVEE104).
+```
+
+### Dictionary key
+
+```text wrap
+… is keyed by …. Fix: key it by a string, number, Guid, date or enum (LEVEE104).
+```
+
+### External unheld
+
+```text wrap
+… acts outside the platform (Effects.External) and declares Idempotency.…, but what it did there no rollback undoes, and a request is retried, a job and a process run at least once. Fix: declare Idempotency.Idempotent: through Levee.Http each act at a vendor is harmless to repeat by construction: an action that only reads, one idempotent by what it is, or one held by the vendor's idempotency key taken from this operation's input (LEVEE105).
+```
+
+### Json attribute
+
+```text wrap
+… carries […]. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
+```
+
+### Many dimensional array
+
+```text wrap
+… is a many-dimensional array. Fix: an array of arrays (LEVEE104).
+```
+
+### Not a choice
+
+```text wrap
+… isn't a choice of shapes the wire reads: no members, no base, each subtype deriving from it with a discriminator. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
+```
+
+### Not in language
+
+```text wrap
+… isn't in the contract language. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
+```
+
+### Not own record
+
+```text wrap
+… is …'s, not the contract's own. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
+```
+
+### Not positional
+
+```text wrap
+… has a member or constructor besides its parameters, or a JSON attribute on one. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
+```
+
+### Read answers secret
+
+```text wrap
+… only reads, but its …'s … is a [Secret], which is shown once: a read answers it every time. Fix: personal data is [property: Personal], kept out of the audit and outcomes but answered; a secret is answered only by the write that makes it, in a result no read answers (LEVEE116).
+```
+
+### Record base
+
+```text wrap
+… derives from …: a record's only base is the choice of shapes that names it. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
+```
+
+### Value object enum
+
+```text wrap
+… is a value object written as the enum …, whose names the catalog doesn't show through it. Fix: make the member's type … itself, or write the value object as a string, [ValueObject(typeof(string))] (LEVEE104).
+```
+
+## Jobs
+
+### App beyond enqueue
+
+```text wrap
+The app's role … isn't held to enqueuing on Oxbow's queue: …. Its operations' SQL would read or change every tenant's queued jobs. Fix: as the owner, run what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.
+```
+
+### Guard missing
+
+```text wrap
+Oxbow's queue isn't held to who enqueues: …. Fix: as the owner, run what dotnet levee db jobs-guard prints (an install from before 0.0.1-alpha.5), then what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.
+```
+
+### Jobs role reach
+
+```text wrap
+The jobs role … reaches the app's tables (…), where Oxbow's worker needs only its own: a job's operation runs through the pipeline as the app's role. Fix: revoke them from … (revoke all on <table> from …); it holds Oxbow's grants alone.
+```
+
+### No jobs role
+
+```text wrap
+Oxbow's data source connects as …, which isn't the jobs role: …. Fix: connect it as a login that is no superuser, doesn't bypass row-level security and owns nothing, granted as the jobs role by dotnet levee db grants <app_role> --jobs-role ….
+```
+
+### Worker is app
+
+```text wrap
+Oxbow works the queue as …, the app's role, which only enqueues: its worker can't claim or finish a job. Fix: give AddLeveeOxbow a data source of the jobs role's own (AddLeveeOxbow(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Jobs")!), ...)), a login of its own granted by dotnet levee db grants <app_role> --jobs-role <jobs_role>.
+```
+
+### Works without jobs role
+
+```text wrap
+This process works Oxbow's queue or periodic jobs (…) but was given no jobs role's data source: the app's role only enqueues. Fix: AddLeveeOxbow(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Jobs")!), o => ...) where the process works queues; AddLeveeOxbow(jobs: null) only where it works none.
+```
+
+## Postgres
+
+### Another context
+
+```text wrap
+… is a DbContext besides …, Levee's unit of work: it reaches the database outside every operation's transaction. Fix: map its entities in …; a Tool's owner work builds its own context; a separate bounded context the app doesn't model (identity) is marked [SeparateContext(library)] and registered with AddLeveeSeparateContext<T>, and nothing else.
+```
+
+### Child not shared
+
+```text wrap
+…, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: share it as … is (ShareAcrossScopes("…")).
+```
+
+### Child policies
+
+```text wrap
+…, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one.
+```
+
+### Child unkeyed
+
+```text wrap
+…, where …'s … are kept, has no validated key to …, over columns that can't be null, of …'s id and its scope (…), so a … of another scope could sit under a …, and a … would load without it. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one.
+```
+
+### Internal service provider
+
+```text wrap
+… is configured with UseInternalServiceProvider, a provider of EF's services the app built: Levee's guard and aggregate interceptors can't be added to it, and what it holds runs unchecked. Fix: remove UseInternalServiceProvider and let EF build its own; an interceptor goes in the context's options (AddInterceptors), where Levee checks it.
+```
+
+### No guard
+
+```text wrap
+… doesn't carry Levee's guard, so it would run commands outside every operation. Fix: take DbContextOptions<…> in its constructor and configure it in AddDbContext, not OnConfiguring.
+```
+
+### Oxbow unregistered
+
+```text wrap
+Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches a queue no one holds: …. Fix: register it where the app composes, services.AddLeveeOxbow(jobs) (Levee.Oxbow, on the jobs role's data source), or drop Oxbow's tables if the app runs no jobs; never isolate or share them.
+```
+
+### Registered twice
+
+```text wrap
+… is registered more than once, so it resolves as more than one context and only one is checked. Fix: register it once, with …<…>, and nothing else.
+```
+
+### Retries on failure
+
+```text wrap
+… retries on failure (EnableRetryOnFailure), which can't run a transaction the caller began. Fix: remove it; a transient failure answers Unavailable, which a client may repeat and a job retries.
+```
+
+### Role unbound
+
+```text wrap
+Row-level security doesn't bind the role the app connects as: …, so every tenant's operations could see every row. Fix: connect as a role that is no superuser, doesn't bypass row-level security and owns nothing, granted only LeveeSchema.Grants(role); the owner (or a superuser) runs migrations and grants, never the app.
+```
+
+### Save interceptor after
+
+```text wrap
+… carries …, a save interceptor registered after Levee's, so what it changes as a save begins is written after the unit of work took what the save writes, and no aggregate's version is held to it. Fix: configure it in AddDbContext's options, before AddLeveePostgres<…>() adds Levee's, so the unit of work sees what it changes; work that follows a save is a job the operation enqueues.
+```
+
+### Separate as app role
+
+```text wrap
+… connects as …, the app's own role, so nothing in the database keeps the two apart. Fix: connect it as a role of its own, granted only its library's schema; the app's role is granted only the tables Levee's policies hold.
+```
+
+### Separate maps app entity
+
+```text wrap
+… is …'s store ([SeparateContext]), but maps …, the app's own (its assembly is built with Levee): that would be the app's data outside every operation. Fix: map it in …; a separate context holds a library's entities alone, and names that library, not the app.
+```
+
+### Separate maps foreign
+
+```text wrap
+… is …'s store ([SeparateContext]), but maps …, which isn't …'s: that would be the app's own data outside every operation. Fix: map it in …; a separate context holds its library's entities alone.
+```
+
+### Transaction interceptor
+
+```text wrap
+… carries …, an interceptor of EF's transactions: Levee's unit of work commits each operation's transaction on the connection itself, so it would never see a commit. Fix: remove it; what follows a commit is a job the operation enqueues, which commits with it.
+```
+
+### Unprotected
+
+```text wrap
+Row-level security doesn't hold what the app's role can read and write, so every tenant's operations would see all of it: …. Fix: in the migration that creates a table, EnableScopeIsolation(table, column) for one scope's rows, or ShareAcrossScopes(table) for rows every scope reads and only platform operations write; create a view with (security_invoker = true); read a materialized view's data through a table instead.
+```
+
+### Unreachable
+
+```text wrap
+…'s database couldn't be checked as the Host started (…), so what its role reaches is unknown, and the Host doesn't start. Fix: start the Host once its database is reachable and migrated, as the owner migrates it first (dotnet levee db schema, then the app's migrations and grants); a test migrates before it starts the Host (LeveePostgres.StartAsync).
+```
+
+## Product events
+
+### Filter ignored
+
+```text wrap
+The drain … takes On<…>(), but … is [ProductEvent(Ignore = true)], so it's never an event. Fix: take it out of the drain's filter, or drop Ignore from …'s [ProductEvent].
+```
+
+### Filter names no event
+
+```text wrap
+The drain … takes On<…>(), which is neither an operation in the catalog nor a [ProductEvent] record, so it's never an event. Fix: name an operation's type or a declared event's ([ProductEvent] public sealed record …(...) in Contracts).
+```
+
+### Interval under a second
+
+```text wrap
+The drain … runs every …, and Oxbow schedules at most once a second. Fix: set o.Interval to a second or more.
+```
+
+### Name taken
+
+```text wrap
+A drain named … is registered already: each drain's cursor is its name's. Fix: name each drain apart.
+```
+
+### No connection
+
+```text wrap
+The drain … has no connection string, so it can't read the audit. Fix: set o.ConnectionString to the drain role's, a role of its own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).
+```
+
+## Vendor calls
+
+### Key header unkeyed
+
+```text wrap
+….… acts … and names a key header, …: a key is what an Acts.ByKey action is held by. Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.
+```

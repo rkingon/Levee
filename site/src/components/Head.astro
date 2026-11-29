@@ -1,10 +1,22 @@
 ---
 import { Font } from 'astro:assets';
 import Head from '@astrojs/starlight/components/Head.astro';
-import { origin } from '../lib/source.mjs';
+import { base, origin } from '../lib/source.mjs';
+import { stayed } from '../lib/moved.mjs';
+
+// A fragment this page no longer has, from a link a release published, goes on to where it moved.
+const fragments = stayed(Astro.url.pathname.slice(base.length).replace(/\/$/, ''));
 ---
 
 <Head />
 <link rel="alternate" type="text/markdown" title="Levee documentation as markdown" href={origin + 'llms-full.txt'} />
 <Font cssVariable="--display" preload />
 <Font cssVariable="--sl-font" preload />
+{fragments && (
+	<script is:inline define:vars={{ fragments }}>
+		addEventListener('DOMContentLoaded', () => {
+			const id = decodeURIComponent(location.hash.slice(1));
+			if (id && !document.getElementById(id) && fragments[id]) location.replace(fragments[id]);
+		});
+	</script>
+)}

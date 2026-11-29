@@ -20,7 +20,7 @@ public sealed class McpTests
         var dispatcher = services.GetRequiredService<Dispatcher>();
         var tools = OperationTool.For(services.GetRequiredService<OperationCatalog>(),
             mcp ?? new LeveeMcpOptions { Principal = _ => ValueTask.FromResult<Principal?>(Ada) });
-        return ((name, input, ct) => dispatcher.SendFromClientAsync(name, input, caller ?? Ada, ct), tools);
+        return ((name, input, ct) => dispatcher.SendFromClientAsync(Entry.Http, name, input, caller ?? Ada, ct), tools);
     }
 
     [Fact]
@@ -54,6 +54,22 @@ public sealed class McpTests
         Assert.True(refused.IsError);
         Assert.Contains("\"code\":\"probe.refused\"", Assert.IsType<TextContentBlock>(Assert.Single(refused.Content)).Text, StringComparison.Ordinal);
         Assert.Contains("\"code\":\"unauthenticated\"", Assert.IsType<TextContentBlock>(Assert.Single(anonymous.Content)).Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_principal_the_host_made_without_a_subject_is_answered_internal_and_not_to_retry()
+    {
+        var (_, tools) = Build(new LeveeMcpOptions { Principal = _ => ValueTask.FromResult<Principal?>(new Member(" ", "acme")) });
+        var echo = tools.Single(t => t.ProtocolTool.Name == "probe_echo");
+        await using var server = McpServer.Create(new StreamServerTransport(Stream.Null, Stream.Null), new McpServerOptions());
+        var request = new RequestContext<CallToolRequestParams>(server, new JsonRpcRequest { Method = "tools/call" }, new CallToolRequestParams { Name = "probe_echo" });
+
+        var answered = await echo.InvokeAsync(request, CancellationToken.None);
+        var problem = JsonDocument.Parse(Assert.IsType<TextContentBlock>(Assert.Single(answered.Content)).Text).RootElement;
+
+        Assert.True(answered.IsError);
+        Assert.Equal(LeveeErrors.Internal, problem.GetProperty("code").GetString());
+        Assert.False(problem.GetProperty("transient").GetBoolean());
     }
 
     [Fact]

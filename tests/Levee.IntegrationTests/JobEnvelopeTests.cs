@@ -16,7 +16,8 @@ namespace Levee.IntegrationTests;
 
 /// <summary>
 /// Levee's job envelope is a stored format: jobs alpha.3 queued are still in the table when alpha.4 starts, and an alpha.3
-/// worker may still be running as alpha.4 enqueues. The trace it gained changes neither what a job reads as nor its key.
+/// worker may still be running as alpha.4 enqueues. The trace it gained, and the enqueuer's credential alpha.5 adds, change
+/// neither what a job reads as nor its key: the same work enqueued twice is one job, however each caller was established.
 /// Its shape is read and written here alone, with no database to start: what the queue does with it is
 /// <see cref="JobEnvelopeTests"/>.
 /// </summary>
@@ -37,10 +38,10 @@ public sealed class JobEnvelopeShapeTests
 
     private static object Envelope(string name) => name switch
     {
-        nameof(OperationJob) => new OperationJob("notes.create", Input, "ada@acme", false, "acme", Trace),
-        nameof(SealedOperationJob) => new SealedOperationJob("notes.create", Input, "ada@acme", false, "acme", Trace),
-        nameof(ProcessJob) => new ProcessJob("Sample.Onboard, Sample", Input, "ada@acme", false, "acme", Unscoped: false, Trace),
-        _ => new SealedProcessJob("Sample.Onboard, Sample", Input, "ada@acme", false, "acme", Unscoped: false, Trace),
+        nameof(OperationJob) => new OperationJob("notes.create", Input, "ada@acme", false, "acme", Trace, CredentialKind.Session),
+        nameof(SealedOperationJob) => new SealedOperationJob("notes.create", Input, "ada@acme", false, "acme", Trace, CredentialKind.Session),
+        nameof(ProcessJob) => new ProcessJob("Sample.Onboard, Sample", Input, "ada@acme", false, "acme", Unscoped: false, Trace, CredentialKind.Session),
+        _ => new SealedProcessJob("Sample.Onboard, Sample", Input, "ada@acme", false, "acme", Unscoped: false, Trace, CredentialKind.Session),
     };
 
     /// <summary>As Oxbow stores args: its own serializer options, which an app's composition doesn't change.</summary>
@@ -48,12 +49,12 @@ public sealed class JobEnvelopeShapeTests
 
     [Theory]
     [MemberData(nameof(Envelopes))]
-    public void Every_member_but_the_trace_is_the_unique_key(string name, Type alpha3)
+    public void Every_member_but_the_trace_and_the_credential_is_the_unique_key(string name, Type alpha3)
     {
         _ = alpha3;
         var members = Envelope(name).GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
 
-        Assert.Equal(["TraceParent"], members.Where(p => !p.IsDefined(typeof(UniqueKeyAttribute))).Select(p => p.Name));
+        Assert.Equal(["TraceParent", "Credential"], members.Where(p => !p.IsDefined(typeof(UniqueKeyAttribute))).Select(p => p.Name));
     }
 
     [Theory]
@@ -63,17 +64,20 @@ public sealed class JobEnvelopeShapeTests
         var envelope = Envelope(name);
         var written = JsonSerializer.SerializeToNode(envelope, envelope.GetType(), Args)!.AsObject();
 
-        // An alpha.3 worker reads alpha.4's payload, the trace skipped, and writes back exactly what it read.
+        // An alpha.3 worker reads this payload, the trace and the credential skipped, and writes back exactly what it read.
         var asAlpha3 = JsonSerializer.Deserialize(written.ToJsonString(), alpha3, Args)!;
         var withoutTrace = written.DeepClone().AsObject();
         Assert.True(withoutTrace.Remove("traceParent"));
+        Assert.True(withoutTrace.Remove("credential"));
         Assert.True(JsonNode.DeepEquals(withoutTrace, JsonSerializer.SerializeToNode(asAlpha3, alpha3, Args)));
 
         // An alpha.4 worker reads a job alpha.3 queued: everything as it was, and no trace.
         var queuedBefore = JsonSerializer.Deserialize(withoutTrace.ToJsonString(), envelope.GetType(), Args)!;
         Assert.Null(envelope.GetType().GetProperty("TraceParent")!.GetValue(queuedBefore));
+        Assert.Null(envelope.GetType().GetProperty("Credential")!.GetValue(queuedBefore));
         var rewritten = JsonSerializer.SerializeToNode(queuedBefore, envelope.GetType(), Args)!.AsObject();
         rewritten.Remove("traceParent");
+        rewritten.Remove("credential");
         Assert.True(JsonNode.DeepEquals(withoutTrace, rewritten));
     }
 
@@ -139,9 +143,79 @@ public sealed class JobEnvelopeTests(PostgresFixture postgres) : IClassFixture<P
         await host.StopAsync(Ct);
     }
 
+    [Fact]
+    public async Task A_job_queued_before_the_upgrade_blocks_its_twin_under_the_apps_own_naming()
+    {
+        // PascalCase on both sides of the upgrade, as an app that set Oxbow's serializer has it.
+        var pascal = new JsonSerializerOptions();
+        var tenant = $"t{Guid.NewGuid():N}";
+        var member = new Member($"ada@{tenant}", tenant);
+        using var host = Build(work: false, args: pascal);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var once = new CreateNote(Guid.CreateVersion7(), tenant, "once");
+        var input = ContractWire.Snapshot(dispatcher.Catalog.Find(typeof(CreateNote))!, once).Value.Wire;
+        using (var before = Alpha3Client(pascal))
+        {
+            var queued = await before.Services.GetRequiredService<IOxbowClient>().InsertAsync(new Alpha3OperationJob("notes.create", input, member.Subject, false),
+                new InsertOptions { ScheduledAt = DateTimeOffset.UtcNow.AddHours(1), Unique = new UniqueOptions { ByArgs = true, ByState = LiveStates } }, Ct);
+            Assert.False(queued.UniqueSkippedAsDuplicate);
+        }
+
+        var twin = await dispatcher.SendAsync(new EnqueueNoteOnce(once.Id, tenant, once.Text), member, Ct);
+
+        Assert.True(twin.Value, "The envelope's key moved with the upgrade, so both would run.");
+    }
+
+    [Fact]
+    public async Task A_job_stamped_before_keys_were_partitioned_blocks_its_twin()
+    {
+        var tenant = $"t{Guid.NewGuid():N}";
+        var member = new Member($"ada@{tenant}", tenant);
+        using var host = Build(work: false);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var once = new CreateNote(Guid.CreateVersion7(), tenant, "once");
+        var input = ContractWire.Snapshot(dispatcher.Catalog.Find(typeof(CreateNote))!, once).Value.Wire;
+        // As an install of Levee's first jobs role revision left it: stamped, its key Oxbow's own.
+        long id;
+        using (var earlier = Alpha3Client())
+        {
+            id = (await earlier.Services.GetRequiredService<IOxbowClient>().InsertAsync(new OperationJob("notes.create", input, member.Subject, false),
+                new InsertOptions { ScheduledAt = DateTimeOffset.UtcNow.AddHours(1), Unique = new UniqueOptions { ByArgs = true, ByState = LiveStates } }, Ct)).Job.Id;
+        }
+        await postgres.ExecuteAsync($$$"""update oxbow_job set metadata = metadata || '{"levee:by": {"subject": "{{{member.Subject}}}", "system": false, "scope": null, "unscoped": false}}' where id = {{{id}}}""");
+
+        var twin = await dispatcher.SendAsync(new EnqueueNoteOnce(once.Id, tenant, once.Text), member, Ct);
+
+        Assert.True(twin.Value, "A job stamped before keys were partitioned didn't block its twin.");
+    }
+
+    [Fact]
+    public async Task A_job_queued_before_the_upgrade_blocks_no_other_callers_enqueue()
+    {
+        var tenant = $"t{Guid.NewGuid():N}";
+        var member = new Member($"ada@{tenant}", tenant);
+        using var host = Build(work: false);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var once = new CreateNote(Guid.CreateVersion7(), tenant, "once");
+        var input = ContractWire.Snapshot(dispatcher.Catalog.Find(typeof(CreateNote))!, once).Value.Wire;
+        // Queued before the upgrade by someone else: its envelope names eve, keyed as ada's would be.
+        long theirs;
+        using (var before = Alpha3Client())
+        {
+            theirs = (await before.Services.GetRequiredService<IOxbowClient>().InsertAsync(new OperationJob("notes.create", input, member.Subject, false),
+                new InsertOptions { ScheduledAt = DateTimeOffset.UtcNow.AddHours(1), Unique = new UniqueOptions { ByArgs = true, ByState = LiveStates } }, Ct)).Job.Id;
+        }
+        await postgres.ExecuteAsync($"update oxbow_job set args = jsonb_set(args, '{{subject}}', '\"eve@{tenant}\"') where id = {theirs}");
+
+        var mine = await dispatcher.SendAsync(new EnqueueNoteOnce(once.Id, tenant, once.Text), member, Ct);
+
+        Assert.False(mine.Value, "Another caller's job was answered as this one's duplicate.");
+        Assert.Equal(2, await postgres.CountAsync("select count(*) from oxbow_job where args->'input'->>'id' = $1", once.Id.ToString()));
+    }
+
     private static readonly IReadOnlyList<JobState> LiveStates = [JobState.Available, JobState.Pending, JobState.Running, JobState.Scheduled, JobState.Retryable];
 
-    private IHost Build(bool work)
+    private IHost Build(bool work, JsonSerializerOptions? args = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "list";
@@ -149,8 +223,12 @@ public sealed class JobEnvelopeTests(PostgresFixture postgres) : IClassFixture<P
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
-        builder.Services.AddLeveeOxbow(o =>
+        builder.Services.AddLeveeOxbow(postgres.JobsSource, o =>
             {
+                if (args is not null)
+                {
+                    o.JsonSerializerOptions = args;
+                }
                 if (work)
                 {
                     o.Queues["default"] = new QueueOptions { MaxWorkers = 2 };
@@ -162,11 +240,17 @@ public sealed class JobEnvelopeTests(PostgresFixture postgres) : IClassFixture<P
     }
 
     /// <summary>An insert-only Oxbow client outside any operation, for writing a job as an alpha.3 process wrote it.</summary>
-    private IHost Alpha3Client()
+    private IHost Alpha3Client(JsonSerializerOptions? args = null)
     {
         var builder = Host.CreateApplicationBuilder();
-        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
-        builder.Services.AddOxbow();
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.Jobs));
+        builder.Services.AddOxbow(o =>
+        {
+            if (args is not null)
+            {
+                o.JsonSerializerOptions = args;
+            }
+        });
         return builder.Build();
     }
 }

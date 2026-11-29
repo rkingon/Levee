@@ -1,0 +1,238 @@
+# Value objects
+
+## Levee decides
+
+A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format) is a
+type in Kernel, never a string a handler checks. Its converter is its check and it declares the one JSON scalar it's
+written as, so every schema shows what a caller sends, and input that isn't one is refused on the wire, naming the member,
+before any handler runs.
+
+## You write
+
+The value in Kernel: a type the app owns, made by its own parse, with a converter on the type that reads it through that
+parse and refuses what doesn't. `[ValueObject]` says what the converter writes, and what the value takes (`Format`): a
+promise every client reads, so the parse accepts only what the format names. A struct also has `default`, which no parse
+made; Levee refuses to write one as anything its schema doesn't allow (below), so the converter needn't guard it.
+
+<!-- snippet: value-object -->
+```csharp
+[JsonConverter(typeof(EmailAddressJson))]
+[ValueObject(typeof(string), Format = "email")]
+public readonly partial record struct EmailAddress
+{
+    private EmailAddress(string value) => Value = value;
+
+    public string Value { get; }
+
+    // Only what "email" names: a dot-atom local part, at most 64 long, at a domain of labels, 254 in all.
+    public static bool TryParse(string? text, out EmailAddress address)
+    {
+        var valid = text is { Length: <= 254 } && Mailbox().Match(text) is { Success: true } match && match.Length == text.Length
+            && text.IndexOf('@') <= 64;
+        address = valid ? new EmailAddress(text!.ToLowerInvariant()) : default;
+        return valid;
+    }
+
+    public override string ToString() => Value;
+
+    [GeneratedRegex(@"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")]
+    private static partial Regex Mailbox();
+}
+
+internal sealed class EmailAddressJson : JsonConverter<EmailAddress>
+{
+    public override EmailAddress Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        EmailAddress.TryParse(reader.GetString(), out var address) ? address : throw new JsonException("Not an email address.");
+
+    public override void Write(Utf8JsonWriter writer, EmailAddress value, JsonSerializerOptions options) => writer.WriteStringValue(value.Value);
+}
+```
+<!-- end-snippet -->
+
+A code or identifier with a fixed format declares it, `Pattern = ...`, from the same constant its converter matches
+against, so the pattern every schema shows is the one the converter holds a value to. A schema's pattern is read against
+the whole string, as JavaScript reads `$`; .NET's `$` also matches before a final newline, so the parse holds the match to
+the whole value:
+
+<!-- snippet: value-object-pattern -->
+```csharp
+[JsonConverter(typeof(SerialNumberJson))]
+[ValueObject(typeof(string), Pattern = Format)]
+public readonly partial record struct SerialNumber
+{
+    // One pattern: what every schema shows and what the converter holds a value to.
+    public const string Format = "^[A-Z]{3}-[0-9]{6}$";
+
+    private SerialNumber(string value) => Value = value;
+
+    public string Value { get; }
+
+    public static bool TryParse(string? text, out SerialNumber serial)
+    {
+        // The whole string, as a schema's pattern reads it: .NET's $ also matches before a final newline.
+        var valid = text is not null && Matches().Match(text) is { Success: true } match && match.Length == text.Length;
+        serial = valid ? new SerialNumber(text!) : default;
+        return valid;
+    }
+
+    public override string ToString() => Value;
+
+    [GeneratedRegex(Format)]
+    private static partial Regex Matches();
+}
+
+internal sealed class SerialNumberJson : JsonConverter<SerialNumber>
+{
+    public override SerialNumber Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        SerialNumber.TryParse(reader.GetString(), out var serial)
+            ? serial
+            : throw new JsonException("A serial number is three capitals, a dash and six digits: ABC-123456.");
+
+    public override void Write(Utf8JsonWriter writer, SerialNumber value, JsonSerializerOptions options) => writer.WriteStringValue(value.Value);
+}
+```
+<!-- end-snippet -->
+
+The contract carries the type, in its input and its result:
+
+<!-- snippet: value-object-contract -->
+```csharp
+[Operation("devices.find", "member", Summary = "The device with a serial number.", Errors = ["devices.unknown"])]
+public sealed record FindDevice(string Tenant, [property: Description("As printed on the device.")] SerialNumber Serial)
+    : IOperation<DeviceView>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+public sealed record DeviceView(SerialNumber Serial, EmailAddress Owner);
+```
+<!-- end-snippet -->
+
+And the handler takes it as it is, with nothing left to check:
+
+<!-- snippet: value-object-handler -->
+```csharp
+internal sealed class FindDeviceHandler(IDevices devices) : IOperationHandler<FindDevice, DeviceView>
+{
+    // The serial is one already: the converter refused anything else before the pipeline began.
+    public async Task<Result<DeviceView>> HandleAsync(FindDevice operation, OperationContext context, CancellationToken ct) =>
+        await devices.FindAsync(operation.Serial, ct) is { } device
+            ? device
+            : Error.NotFound("devices.unknown", $"No device has serial number {operation.Serial}.");
+}
+```
+<!-- end-snippet -->
+
+## Where it lives
+
+In Kernel, the one role Contracts, Domain and Application all reference ([roles](reference/roles.md)): Contracts can't see
+Domain, so a value that both a contract and an aggregate carry is declared below both. Kernel references nothing but the
+BCL, `Microsoft.Extensions.*.Abstractions` and Levee (LEVEE008), so a value's rules are its own and nothing else's. A
+value only the domain uses, which no contract carries (an aggregate's typed id that never crosses the wire, as
+[Aggregates](aggregates.md#you-write)' `TeamId`), can stay in Domain; it moves to Kernel the day a contract carries it.
+
+What isn't one value isn't a value object. A value with members of its own (an address, an amount and its currency) is
+two types: the contract's, a plain positional record declared beside its operations in Contracts, which the serializer
+writes with no converter; and the domain's, in Domain or Kernel, with its rules. The handler maps one to the other.
+LEVEE104 refuses a contract's record from any other assembly, Kernel's included, because a contract's records are judged
+and published where its operations are: a record shared with the domain would change the wire whenever the domain
+changed it, with nothing to compare. A set of names is an enum, which the catalog lists by name and never carries behind
+a value object.
+
+The converter is the wire, and only the wire. How the database stores the value is the context's choice, made apart from
+it: a value conversion to one column, as [Aggregates](aggregates.md#you-write) maps `TeamId`, or columns of its own.
+
+## On the wire
+
+What the converter writes is the value: a caller never sees the type, only the scalar `[ValueObject]` names. That's one
+JSON scalar a schema names: a string, a number, a bool, a `Guid`, a date or time, a `Uri`. A `Guid`, date, time or `Uri`
+takes its format from its type (`uuid`, `date`, `date-time`); `Format` adds one a string doesn't have (`email`).
+
+`catalog.json` lists each value object once, among the operation's types, as what it's written as:
+
+```json
+"Examples.Kernel.EmailAddress": { "kind": "value", "wire": "string", "format": "email", "pattern": null },
+"Examples.Kernel.SerialNumber": { "kind": "value", "wire": "string", "format": null, "pattern": "^[A-Z]{3}-[0-9]{6}$" }
+```
+
+Every JSON schema (`GET /ops`, each MCP tool's input) shows the member as that scalar, with its format, its pattern and
+the member's `[Description]`, so a client or an agent sends a matching value without reading the converter:
+
+```json
+"serial": { "type": "string", "pattern": "^[A-Z]{3}-[0-9]{6}$", "description": "As printed on the device." }
+```
+
+On the way in, JSON of another kind (a number where a string is written) is refused before the converter sees it, so a
+converter that would take anything can't make its schema a lie. A `JsonException` the converter throws is
+`input.invalid`, a validation failure whose fields name the member it broke on (`$.serial`); over HTTP, a 400
+`application/problem+json`.
+
+A scalar wrapped in a value object that declares no format or pattern, or unwrapped back, changes nothing a caller
+sends, so it isn't breaking. A format or pattern added, changed or removed is breaking, and `diff` says so
+([What strands whom](clients.md#members-values-and-cases)): a caller, a queued job or a kept answer may hold a value the
+new one refuses, and a client may hold one to what the old one promised. So a string made a `SerialNumber` with its
+pattern is a breaking change to every operation that carries it.
+
+## What holds it
+
+- **The build:** [LEVEE104](rules.md#levee104-operations-are-declared-whole) refuses a contract's type written by a
+  converter of its own without `[ValueObject]` (no schema can read a converter, so it would be shown as anything at all),
+  a `[ValueObject]` with no converter on the type, one written as something that isn't one JSON scalar (`JsonElement`, a
+  record, `Version`), an enum behind a value object, and a converter on a member instead of the type, where it would
+  outrank the type's and its check.
+
+<!-- snippet: value-object-wrong -->
+```csharp
+[Operation("parts.find", "member", Summary = "A part by its code.", Unscoped = true)]
+public sealed record FindPart(PartCode Code) : IOperation<string>;
+
+// Written by its own converter, but nothing says as what: every schema shows the member as anything at all.
+[JsonConverter(typeof(PartCodeJson))]
+public readonly record struct PartCode(string Value);
+```
+<!-- end-snippet -->
+
+- **Startup:** the catalog, as the Host starts, refuses a value object (`[ValueObject]` with a converter on its type)
+  written as an enum or as anything but one JSON scalar ([startup checks](reference/startup-checks.md)). That the two
+  attributes come together is the build's alone: a type with `[ValueObject]` and no converter passes the start and is
+  written as an object.
+- **The wire, reading:** Levee's one contract wire hands a converter only the JSON its `[ValueObject]` says it writes, so
+  `null` or a member left out where the member takes none is refused before the converter sees it.
+- **The wire, writing:** a struct's `default`, never made by its parse, written as anything its `[ValueObject]` doesn't
+  say (the `null` a string's default holds, or an exception from a converter that never expected one), is refused:
+  [Unset value object](reference/run-time-checks.md#unset-value-object), `internal`, since an unset value is a bug of
+  whatever made it. A result rolls back with it; an input sent typed runs nothing. A default its converter writes as its
+  scalar (a count of 0) is written as it is.
+- **What nothing holds:** that the converter matches the pattern or format it declares. One constant for both, as above,
+  and a test of the converter keep them together:
+
+<!-- snippet: value-object-test -->
+```csharp
+[Theory]
+[InlineData("abc-123456")]
+[InlineData("ABC123456")]
+[InlineData("ABC-12345")]
+[InlineData(" ABC-123456")]
+[InlineData(@"ABC-123456\n")]
+public void A_serial_number_that_doesnt_match_its_pattern_is_refused_on_the_wire(string serial)
+{
+    var sent = $$"""{ "tenant": "acme", "serial": "{{serial}}" }""";
+
+    var refused = Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<FindDevice>(sent, LeveeJson.Options));
+
+    Assert.Equal("$.serial", refused.Path);
+}
+```
+<!-- end-snippet -->
+
+## Your choice
+
+The values and their rules: what an email address is to the app, how a code is normalized, what its pattern is. A pure
+package that writes value objects (a source generator, a units library) may be allowed in Kernel by name
+(`<LeveeAllowedReferences>`, [The shape of an app](shape.md#roles)); a library's attribute deriving
+`JsonConverterAttribute` is a converter, held as the app's own. That a value object is one scalar, declared, in Kernel,
+with its converter on its type, is Levee's.
+
+## Not here
+
+None yet.

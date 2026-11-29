@@ -17,7 +17,7 @@ Levee doesn't hold every pattern. It holds enough that the correct patterns foll
   that don't repeat a write, stale-edit conflicts, contract changes that strand clients) gets one conventional shape, so
   an agent in any repo writes it the same way.
 
-[decisions.md](decisions.md) records each request against these: built, held, or open, with why.
+[The decisions](decisions/) record each request against these: built, held, declined or open, with why.
 
 ## The keystone
 
@@ -36,8 +36,8 @@ Own that, and several rules come for free:
 
 Every app needs jobs eventually, so **Oxbow is enlisted in Levee's unit of work**. A job commits or rolls back with the
 data it belongs to, which also gives you an outbox: post-commit side effects become jobs, with no window to lose them.
-Jobs run as operations, so they get the same authorization, scoping and audit as requests. Oxbow stays its own package,
-usable without Levee.
+A job a handler enqueues with `IJobs` is an operation, so it gets the same authorization, scoping and audit as a
+request. Oxbow stays its own package, usable without Levee.
 
 ## DDD structure, enforced
 
@@ -56,5 +56,5 @@ codebase writes it right from the build output alone. `dotnet levee explain` has
 - Breaking changes fanning out across every app that uses it.
 - The framework becoming the project instead of the apps.
 
-The mitigation is small releases, each recorded in [decisions.md](decisions.md), and public API
+The mitigation is small releases, each recorded in [the decisions](decisions/), and public API
 tracked so every change to it is a deliberate diff.

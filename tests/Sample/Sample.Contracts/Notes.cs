@@ -2,6 +2,8 @@ using Levee;
 
 namespace Sample.Contracts;
 
+/// <summary>A note's title went when a note became its text alone; an answer kept with it may still be read, so its name stays retired.</summary>
+[Retired("title")]
 public sealed record NoteView(Guid Id, string Text, DateTimeOffset CreatedAt, uint Version);
 
 /// <summary>The caller picks the id, so a repeat (a retried request, a job run twice) conflicts instead of writing a second note.</summary>
@@ -25,6 +27,7 @@ public sealed record CreateNoteLater(string Tenant, string Text) : IOperation<Un
 }
 
 /// <summary>Held to the version its caller saw: an edit made on a note someone else has changed since is refused, not lost.</summary>
+[ProductEvent("Note Edited")]
 [Operation("notes.edit", "member", Summary = "Rewrites a note.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent,
     Errors = ["note.empty", "note.banned", "note.missing"])]
 public sealed record EditNote(Guid Id, string Tenant, string Text, uint Version) : IOperation<NoteView>, IScopedOperation, IVersionedOperation<Guid>
@@ -34,6 +37,20 @@ public sealed record EditNote(Guid Id, string Tenant, string Text, uint Version)
     uint IVersionedOperation.ExpectedVersion => Version;
 
     Guid IVersionedOperation<Guid>.RootId => Id;
+}
+
+/// <summary>What a note's writer wrote, as product analytics counts it: its text is the writer's own words, so it's personal.</summary>
+[ProductEvent("Note Written")]
+public sealed record NoteWritten(Guid Note, [property: Personal] string Text, int Words);
+
+public sealed record NoteChangeView(DateTimeOffset At, string Subject, string Operation);
+
+/// <summary>A history read, polled as a screen stays open: no product event of its own.</summary>
+[ProductEvent(Ignore = true)]
+[Operation("notes.history", "member", Summary = "Who changed a note, and when, oldest first.")]
+public sealed record NoteHistory(Guid Id, string Tenant) : IOperation<IReadOnlyList<NoteChangeView>>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
 }
 
 public sealed record TranslationView(Guid Note, string Language, string Text);

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <LeveeRole>Contracts</LeveeRole>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Levee/Levee.csproj" />
+    <ProjectReference Include="../Examples.Kernel/Examples.Kernel.csproj" />
+  </ItemGroup>
+</Project>

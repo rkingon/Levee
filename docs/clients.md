@@ -1,0 +1,327 @@
+# Clients, catalog & MCP
+
+## Levee decides
+
+The platform's own clients and agents reach it through surfaces generated from its catalog (`/ops`, `Levee.Client`,
+`Levee.Mcp`), with no logic of their own, so a client is typed by the same contract the platform reads. That contract is
+published beside the Host as `catalog.json`, and a change that would strand a client, a queued job or an answer the
+platform kept fails `dotnet levee diff` until the change records it. A public API, with routes, versions and names outside
+customers rely on, is the app's own, a `Projection`.
+
+## You write
+
+A client, in a project of the Client role, typed by the Contracts project's own catalog:
+
+<!-- snippet: client-setup -->
+```csharp
+// Typed by the Contracts project's own catalog; the authentication is the app's, a handler on the HttpClient.
+public static IServiceCollection AddNotesClient(this IServiceCollection services, Uri platform)
+{
+    services.AddLeveeClient(Examples.Contracts.LeveeCatalog.Catalog, http => http.BaseAddress = platform)
+        .AddHttpMessageHandler<NotesAuth>();
+    return services.AddTransient<NotesAuth>();
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: client-send -->
+```csharp
+// The platform's own answer or its Error; a write retried under one idempotency key, so it's written once.
+public Task<Result<NoteView>> WriteAsync(string tenant, string text, CancellationToken ct) =>
+    notes.SendAsync(new CreateNote(Guid.NewGuid(), tenant, text), ct);
+```
+<!-- end-snippet -->
+
+The published catalog, written by the CLI and reviewed as a diff:
+
+```sh
+dotnet levee catalog --write      # publishes the Host's catalog: src/Acme.Notes.Host/catalog.json
+dotnet levee diff                 # the build's catalog against it: fails on every change it doesn't record
+dotnet levee check                # Levee's rules, and every published catalog against its build
+```
+
+A member removed from a contract's record leaves its name retired there:
+
+<!-- snippet: retired-name -->
+```csharp
+// Was PlayerView(Guid Id, string Name, int Score = 0)
+[Retired("score")]
+public sealed record PlayerView(Guid Id, string Name);
+```
+<!-- end-snippet -->
+
+Agents, through the app's MCP server:
+
+<!-- snippet: mcp-server -->
+```csharp
+// Over stdio the server is a process the operator's agent launches, so the session has one caller, named where it's
+// launched (Agent:Name); a server over HTTP resolves each request's own user instead (request.User).
+public static IServiceCollection AddAgentTools(this IServiceCollection services, IConfiguration configuration)
+{
+    services.AddMcpServer()
+        .WithStdioServerTransport()
+        .WithAgentTools(configuration);
+    return services;
+}
+
+public static IMcpServerBuilder WithAgentTools(this IMcpServerBuilder mcp, IConfiguration configuration)
+{
+    var agent = new Agent(configuration["Agent:Name"] ?? throw new InvalidOperationException("Agent:Name is who this session's calls run as."));
+    return mcp.WithLeveeOperations(o =>
+    {
+        o.Principal = _ => ValueTask.FromResult<Principal?>(agent);
+        o.Include = operation => operation.Effects == Effects.Read;
+    });
+}
+```
+<!-- end-snippet -->
+
+## A typed client
+
+`MapLeveeOperations` (`/ops`) is the platform's own surface; `Levee.Client` is how its own clients reach it.
+`SendAsync` writes the input on the contract's wire and refuses what the platform would refuse before sending it. It
+retries a transient failure (`Retries`, 2; from `RetryDelay`, 200 ms, doubling, or the wait the platform names) within
+`RetryWindow` (30 seconds) of the first send. By default (`IdempotencyKeys`) a write carries an idempotency key kept
+across its retries, so what it commits in its own transaction is written once; with keys off, a write is sent once,
+never retried. A key is held by a caller who signs in, so a client of anonymous callers sets `IdempotencyKeys = false`:
+an anonymous caller's key is `idempotency.invalid_key`. It reads an answer tolerantly, skipping a member it doesn't know, so a member the platform adds strands no
+client. Anything that isn't the platform's own answer (a connection refused, a body cut off, a proxy's sign-in page) is
+`platform.unreachable`, Unavailable; the caller's cancellation is thrown. `SubscribeAsync` opens a subscription's stream
+([Subscriptions](subscriptions.md)).
+
+A public API, with routes and versions outside customers rely on, is designed in a `Projection` project: it maps its own
+routes onto operations through the `Dispatcher` and answers failures through `LeveeProblems`, as `MapLeveeOperations`
+does ([roles](reference/roles.md)).
+
+## The published catalog
+
+`catalog.json`, beside the Host, is what clients and queued jobs were built against, written one way (ordered,
+indented, a string's own line breaks kept) so a change reads as a diff in review. `dotnet levee diff` fails on every
+change the build makes that the file doesn't record, and names each one that strands someone, with its fix; recording it
+with `catalog --write`, in the same change, is the deliberate act, and no flag passes one otherwise. `check` holds every
+project that publishes a catalog to it (in `--json`, each change an entry of rule `catalog`).
+
+`catalog` and `diff` take a project (`dotnet levee diff src/Acme.Worker/Acme.Worker.csproj`), by default the app's one
+Host, and build it unless told `--no-build`. `catalog --json` prints exactly what `--write` writes; `diff --json` lists
+each change with its operation, whether it's breaking, and its message.
+
+`dotnet levee new` writes the scaffold's catalog, so `check` is green on a new app and fails on its first change until
+it's written. No client or job was built on that one, so a catalog exactly as any release's `new` wrote it is a
+placeholder: replacing it strands no one. The first catalog the app writes is the first published.
+
+### What's in it
+
+What a target serves is what its composition root says: the generator writes on the Composition project, or on a Host
+that composes itself, the operations it serves, so a Contracts project the Host only calls (another platform's SDK) isn't
+in its catalog. Their contracts are read from the build (`LeveeContractAttribute`, written from the source, where a
+reference's nullability still is), found among the assemblies the target references, as restore resolved them; a
+reference that isn't where restore says is an error naming it, never a catalog quietly missing it. With nothing in reach
+that composes (a Contracts project's own build), the catalog is the operations its assemblies declare.
+
+One entry per operation served, internal ones included (a job runs them by name): its name, access, effects,
+idempotency, scope, summary, input and result, whether a write retried under its key is answered what was kept
+(`replayable`: not when its result may carry a `[Secret]`), the codes it declares, the refusals every operation may answer
+with, and every type they reach. Its product events are on the same file: an operation's event name on its entry where
+it isn't the operation's, and the events the app declares beside the operations, which makes the file an object rather
+than a list ([Product events](events.md#in-the-catalog) has both shapes). A Contracts project also carries the catalog
+itself for clients, `<AssemblyName>.LeveeCatalog.Catalog`, every operation but the internal ones, read offline by a
+client, a CLI or an MCP server.
+
+A type is named as the wire sees it:
+
+- a scalar: `string`, `int`, `bool`, `Guid`, `DateOnly`, `DateTimeOffset`, `Unit`, ..., and `bytes` for a `byte[]`
+  (a base64 string on the wire);
+- `list<T>` for an array, a list or a set, and `map<K, V>` for a dictionary;
+- a type of the app's by its full name (`Acme.Notes.Contracts.NoteView`; a nested one under its holder as it's closed,
+  `Acme.Outer<int>.Row`; `global::Name` in the global namespace), described once in the entry's `types`: a record's
+  members (each with its wire name, its type and its `default`, the JSON it's read as when left out; a member with no
+  `default` is required) and its `retired` names, an enum's values, a choice's cases by their `$type`, or a value object's
+  scalar, format and pattern;
+- `?` where the wire takes null: a member and the result by their annotation; a list's items and a map's values of a
+  reference type always ([open](decisions/nullability-inside-result-collections.md)); a generic record's member typed by
+  its parameter unless the parameter is constrained `class` or `notnull` and the member isn't `T?`; a value type when it's
+  `Nullable`.
+
+A default is a value the wire writes and reads back as itself, so LEVEE104 and the start check refuse one it can't (a
+struct's `= default`, `null!` where the member takes none, an enum value no member names, a number that isn't finite,
+text with half a surrogate pair). An enum is its members' names and nothing else: the wire writes each camel cased and
+reads one back whatever its case, never a number or names joined by commas, so `[Flags]`, a System.Text.Json attribute
+on an enum or its members, two members of one value, two names that differ only in case, and an enum behind a value
+object are refused. Every value a caller sends or reads is one the catalog lists.
+
+### What strands whom
+
+`diff` judges an operation's name, access, scope and effects by what a caller and a job call it by, and its input and
+result by who writes them on one side of the deploy and reads them on the other:
+
+| Where | Written by | Read by | How it's read |
+|---|---|---|---|
+| An input | a caller built on the published catalog, which may leave out a member with a default | the platform you're deploying | strictly: a member it doesn't know is refused |
+| An input | a job queued under the published catalog or any release before, so without a member added since (only an operation a job may run: answered once, not `Idempotency.None`) | the platform you're deploying | strictly |
+| A result | the platform you're deploying, every member | a client built on the published catalog | tolerantly: a member it doesn't know is skipped |
+| A result | the published platform: an answer a key kept, for a retry under the key (only a `replayable` write's) | the platform you're deploying | tolerantly |
+| A result | the published platform: an answer a process's step recorded (only an operation a process may send) | the platform you're deploying | tolerantly |
+
+A change is breaking when any reader can't read what its writer wrote. Every reader holds a member without a default as
+required, holds a member to its nullability, refuses a value it can't name (an enum's, a choice's case), and reads names
+whatever their case. A kept answer is judged as written by any release before, since a key's answer or a step's outlives
+a release. Who reads across the deploy follows from the operation: an internal one has no client outside the build, only
+its jobs and what it kept; one a job can't run (`Idempotency.None`) has no job and no step; a read keeps nothing under a
+key; a result that may carry a `[Secret]` is never kept under a caller's key, though a sealed process keeps it as
+ciphertext (in its step's record, and under the key its step's write was sent with) and reads it back, so a step's
+reader remains; a subscription is never queued and its items never kept.
+
+Every difference fails `diff`, breaking or not: a change left out of `catalog.json` would hide the next one (an optional
+member added unrecorded, then removed).
+
+#### Operations
+
+| Change | Breaking | Why |
+|---|---|---|
+| Removed | yes | A client calls it by name, and a job queued for it runs it by name. |
+| Renamed (its input's type under a new name) | yes | The same: what's stranded is the old name. |
+| Added | no | |
+| Now internal | yes | No client can call it. |
+| No longer internal | no | |
+| Now streams, or no longer does | yes | A client sends the one and opens the other. |
+| Access changed | yes | The access policy decides by it: a caller it allowed may be refused, and so may a job one queued, authorized again as it runs. |
+| Scope changed | yes | Whose rows a call sees, and where a queued job runs, move with it. |
+| A repeat less safe: from reads to a write, a write gaining `External`, or idempotency moving down (safe, idempotent, conflicts, none) | yes | A client retried it, and a job repeats it, by the promise it made. |
+| A repeat as safe, or safer | no | |
+| A declared error code removed | yes | A client that branches on it never takes that branch again. |
+| An error code declared | no | A client reads a code it doesn't know by its kind. |
+| A refusal (`[Refuses]`) removed | yes | As an error code, for every operation. |
+| A refusal added | no | |
+| Its result may carry a `[Secret]` now (`replayable` lost) | yes | What it answered is no longer kept: a write retried under its key is refused `idempotency.replayed`, where it was answered. |
+| Its result carries no `[Secret]` now | no | A retry under its key is answered what was kept. |
+| A write that's a read now | yes | A read's key is ignored: a retry under its key runs it again rather than answering what it did. |
+| Its summary changed | no | |
+
+#### Members, values and cases
+
+For a write answered once that clients call and a key and a step keep; a type both input and result carry is judged
+from each, so a new value in an enum both carry is breaking, from its result.
+
+| Change | In an input | In a result | Why |
+|---|---|---|---|
+| A member added, without a default | breaking | breaking | A caller and a job are without it; an answer kept before it is read back without it. |
+| A member added, with a default | no | no | A reader without it reads its default; a client skips an answer's member it doesn't know. |
+| A member removed, that had no default | breaking | breaking | A caller and a job carry it, refused once it's unknown; a client requires it, and it isn't answered. |
+| A member removed, that had a default | breaking | breaking, unless its name is retired | A caller and a job carry it; a client and a kept answer hold it as its type, so its name taken again by another shape strands them. |
+| A name retired | no | no | |
+| A name no longer retired | breaking | breaking | Anything written before it was retired may still hold it, and another member may take its name now. |
+| A member gains a default | no | no | No writer left it out while it had none. |
+| A member loses its default | breaking | breaking | A caller that left it out is refused; so are a job and an answer kept from before the member was added. |
+| Its default changed | breaking | breaking | A caller that leaves it out is read as something else; so are a job and a kept answer. |
+| Takes null now | no | breaking | A client refuses the null it may be answered. |
+| No longer takes null | breaking | breaking | A caller or a job may hold null there, and so may an answer kept before. |
+| Its type changed | breaking | breaking | A writer writes the old one; a widening (`int` to `long`) counts too. |
+| Renamed only in case, a member or an enum value | no | no | Names are read whatever their case. |
+| An enum value added | no | breaking | A client can't read a value it has no name for. |
+| An enum value removed | breaking | breaking | A caller or a job may hold it, and so may an answer kept before. |
+| A choice's case added | no | breaking | As an enum's value. |
+| A choice's case removed | breaking | breaking | As an enum's value. |
+| A value object for the scalar it writes, or back | no | no | Its type's name isn't on the wire. |
+| A value object's format or pattern changed | breaking | breaking | Its converter holds it to them, which the diff can't see. |
+| A record renamed or moved | no | no | Its name isn't on the wire; the file's text changed, so it still fails until recorded. |
+
+With fewer readers, fewer changes strand anyone: an internal operation's result is read only from what it kept, so a
+value added to it, or null taken now, strands no one; an internal operation that keeps nothing has no reader of its
+result across the deploy at all; a subscription's item is read only by its client.
+
+To add a value to an answer, every client first takes a contract that has it; then the server answers with it, and the
+change is recorded. A value removed from an answer, or a member that no longer takes null, waits for what was kept with
+it to be gone: an idempotency key's lifetime, a process's run. A client older than alpha.4 reads answers strictly, so
+it's upgraded, with the contracts unchanged, before the server adds a member to an answer.
+
+### A retired name
+
+A member removed from a record leaves its name behind: a job queued with it, an answer a key or a step kept, and a client
+built before it went each hold it as the type it had. Taken again by another shape, each step looks safe against the one
+before, but what was written before both is read as the new one: a keyed retry answers `internal`, and a resumed process
+is stuck. So the name stays retired on its record, as protobuf reserves a field (`[Retired("score")]`, above). `diff`
+refuses a member removed without its name retired, with the retirement as its fix, and a name no longer retired.
+
+<!-- snippet: levee104-wrong -->
+```csharp
+[Operation("players.get", "member", Summary = "A player.", Unscoped = true)]
+public sealed record GetPlayer(Guid Id) : IOperation<PlayerView>;
+
+// Was PlayerView(Guid Id, string Name, int Score = 0): score retired, then taken again by another shape.
+[Retired("score")]
+public sealed record PlayerView(Guid Id, string Name, string Score);
+```
+<!-- end-snippet -->
+
+LEVEE104, and the start check, refuse a member written under a retired name, by its wire name and whatever its case.
+`catalog.json` lists each record's retired names because the build writes them from the record, so the file holds no
+tombstone of its own. Retirement covers every record a contract carries: an input, a result, a subscription's item, a
+record nested in any of them, and a choice's case (retired on the case's record; LEVEE104 refuses `[Retired]` on the
+choice itself). An input's member removed is breaking either way; retiring it keeps the name from coming back, not the
+platform from refusing it.
+
+A record only a process keeps (its input, a step's result) is held by LEVEE115 as it's declared, but the catalog doesn't
+publish it, so a retirement dropped there is a change nothing compares
+([open](decisions/retired-names-in-what-a-process-keeps.md)). Keep its retirements as an operation's are kept.
+
+### What it can't see
+
+The wire's shape, not what's done with it: a record's constructor or a value object's converter that refuses more than
+it did, a handler that behaves differently, an `[OperationMetadata]` attribute, and Levee's own error codes (which come
+with Levee's version). Nor a process's input: a queued process is found by its input's type, not an operation's name.
+
+## MCP
+
+`Levee.Mcp` projects the catalog as MCP tools, for the platform's own agents. Like `/ops`, it's an internal surface.
+
+- **One tool per operation a client may call**: not internal, answering once. Its name is the operation's with each dot
+  an underscore (`notes.create` is `notes_create`); two operations that would share a name, or one over 64 characters,
+  fail at startup.
+- **From the contract**: the description is the operation's summary, the input schema its input's (`[Secret]` members
+  write-only), and the hints say whether it only reads, is safe to repeat, may overwrite or remove (anything that
+  writes), and reaches outside the platform.
+- **Through the dispatcher's client path**, as the principal `Principal` resolves: authorized, scoped, audited, never an
+  internal operation. A failure answers as a tool error holding the problem body HTTP sends.
+
+### Options
+
+- **`Include`** narrows the tools (by an operation's effects, or its `[OperationMetadata]`: `d.Get<T>()`).
+- **`BoundInputs` and `Bind`**: inputs the server supplies rather than the model (a turn's id), taken out of every schema;
+  anything the model sends for them, in any casing, is dropped, and `Bind` supplies each, or the call fails.
+- **`Render`**: a result as content other than its JSON, such as an image the model should see.
+- **`Send` and `Catalog`**: a server with no dispatcher of its own, beside the client (stdio), sending each call to the
+  app's `/ops`, with the Contracts project's `LeveeCatalog` as its catalog.
+
+## What holds it
+
+- **The build:** a contract is in the contract language, its defaults and enums written as the wire reads them, and no
+  member under a name its record retired ([LEVEE104](rules.md#levee104-operations-are-declared-whole)); what a job keeps
+  is too ([LEVEE115](rules.md#levee115-what-a-job-keeps-is-in-the-contract-language)); a Client project references only
+  Kernel, Contracts and other Client projects, a Projection only Kernel, Contracts and other Projections
+  ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)).
+- **The catalog:** `dotnet levee diff` and `check` fail on every change `catalog.json` doesn't record, and name each that
+  strands a client, a job or a kept answer, with its fix.
+- **Startup:** the catalog refuses, before the first operation, a contract outside the language, a read whose answer
+  carries a `[Secret]`, and an External operation that doesn't declare its repeat harmless
+  ([startup checks](reference/startup-checks.md#clients-catalog--mcp)); `Levee.Mcp` refuses two tools of one name. The
+  same contract-language checks hold a process's step result at run time, before the step acts, since a process's
+  types aren't in the catalog.
+
+`src/Shared/ContractLanguage.cs` holds the language's refusals (a choice's case, an enum, a retired name) once, compiled
+into the analyzer, the start check and the CLI, so a build can't publish a catalog its own parse refuses: they're
+LEVEE104's message, not startup checks of their own.
+
+## Your choice
+
+Which operations a client and an agent see (`Internal`, MCP's `Include`), the client's retries and window
+(`LeveeClientOptions`), the authentication on each surface, and when to strand a client: recording a breaking change is
+the app's decision, made in review. A public API's routes, versions and names are a `Projection`'s, the app's own.
+
+## Not here
+
+- [A hand-built HTTP envelope for the app's own clients](decisions/own-clients-use-map-levee-operations.md):
+  `MapLeveeOperations` and `Levee.Client`.
+- [MCP tool names chosen per tool, for names outside clients call](decisions/public-mcp-tool-names-are-a-projection.md): a
+  `Projection` of the app's own.
+- [A shared refusal declared once](decisions/shared-refusal-declared-once.md): declared on each operation that returns
+  it, the code shared as a constant.

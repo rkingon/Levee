@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
@@ -13,37 +12,52 @@ namespace Levee.Cli;
 /// <c>dotnet levee catalog</c>: the operations a Host serves, read from its build's metadata. Nothing of the app runs: the
 /// attributes the generator reads, and those it writes, from every roled assembly the Host references.
 /// </summary>
+[Brief("Seeing what the platform serves (every operation, its input, result and errors)",
+    Shape = "Builds the Host and lists every operation it serves; `--json` prints it as it's published.",
+    Doc = "docs/clients.md#What's in it")]
 internal static partial class CatalogCommand
 {
-    public static async Task RunAsync(Args args, string workingDirectory, TextWriter output)
+    public const string Command = "catalog";
+
+    public static async Task RunAsync(Args args, string workingDirectory, TextWriter output, CancellationToken ct)
     {
-        var (target, project) = await TargetAsync(args, workingDirectory);
-        var operations = Read(target);
+        var (target, project) = await TargetAsync(args, workingDirectory, ct);
+        var catalog = Read(target);
         if (args.Flag("write"))
         {
             var path = CatalogFile.Beside(project ?? throw new CliException(
                 "--write puts catalog.json beside the project it's the catalog of. Fix: name the project (its .csproj), or run it inside the app for its one Host."));
-            CatalogFile.Write(path, operations);
+            CatalogFile.Write(path, catalog);
             await output.WriteLineAsync($"  write  {path}");
             return;
         }
         if (args.Flag("json"))
         {
-            await output.WriteAsync(CatalogFile.Serialize(operations));
+            await output.WriteAsync(CatalogFile.Serialize(catalog));
             return;
         }
-        if (operations.Count == 0)
+        if (catalog.Operations.Count == 0)
         {
             await output.WriteLineAsync($"No operations in {target.Target}.");
-            return;
         }
-        string[] header = ["NAME", "ACCESS", "EFFECTS", "IDEMPOTENCY", "SCOPE", "HANDLED", "SUMMARY"];
-        var rows = operations.Select(o => new[]
+        else
         {
-            o.Name, o.Access, CatalogNames.Of(o.Effects), CatalogNames.Of(o.Idempotency),
-            CatalogNames.Of(o.Scope) + (o.Internal ? ", internal" : "") + (o.Streams ? ", streams" : ""),
-            o.Handled ? "yes" : "NO", o.Summary,
-        }).ToList();
+            await TableAsync(output, ["NAME", "ACCESS", "EFFECTS", "IDEMPOTENCY", "SCOPE", "HANDLED", "EVENT", "SUMMARY"], [.. catalog.Operations.Select(o => new[]
+            {
+                o.Name, o.Access, CatalogNames.Of(o.Effects), CatalogNames.Of(o.Idempotency),
+                CatalogNames.Of(o.Scope) + (o.Internal ? ", internal" : "") + (o.Streams ? ", streams" : ""),
+                o.Handled ? "yes" : "NO", o.Event is null ? "" : o.Event.Name ?? "none", o.Summary,
+            })]);
+        }
+        if (catalog.Events.Count > 0)
+        {
+            await output.WriteLineAsync();
+            await TableAsync(output, ["EVENT", "TYPE"], [.. catalog.Events.Select(e => new[] { e.Name, e.Type })]);
+        }
+    }
+
+    private static async Task TableAsync(TextWriter output, string[] header, List<string[]> rows)
+    {
         var widths = header.Select((h, i) => rows.Select(r => r[i].Length).Append(h.Length).Max()).ToArray();
         foreach (var row in rows.Prepend(header))
         {
@@ -56,7 +70,7 @@ internal static partial class CatalogCommand
     /// default the app's one Host, a .csproj, or a directory holding one project, each read as its build's assembly; else an
     /// assembly, or a build's directory.
     /// </summary>
-    private static async Task<(Build Target, string? Project)> TargetAsync(Args args, string workingDirectory)
+    private static async Task<(Build Target, string? Project)> TargetAsync(Args args, string workingDirectory, CancellationToken ct)
     {
         var target = args.Count > 0 ? Path.GetFullPath(args.Positional(0, "the host"), workingDirectory) : null;
         var project = target switch
@@ -68,7 +82,7 @@ internal static partial class CatalogCommand
                 throw new CliException($"{target} holds several projects. Fix: name the one to read: dotnet levee catalog {first}"),
             _ => null,
         };
-        var read = project is not null ? await BuildAsync(project, args.Flag("no-build"))
+        var read = project is not null ? await BuildAsync(project, args.Flag("no-build"), ct)
             : Directory.Exists(target) || File.Exists(target) ? new Build(target!, null)
             : throw new CliException($"{target} isn't a project, an assembly or a directory.");
         return (read, project);
@@ -84,24 +98,93 @@ internal static partial class CatalogCommand
     /// <param name="Errors">The codes its handler declares it fails with; Levee's own come on top of every operation's.</param>
     /// <param name="Refusals">What the access policy and admissions may refuse it with, before it runs: every operation's alike.</param>
     /// <param name="Types">Every named type its input and result reach, by name.</param>
+    /// <param name="Event">What its product events are called where it isn't its name, or that it's none; null, and not written, when it's its name.</param>
     internal sealed record OperationView(string Name, string Access, [property: JsonConverter(typeof(CatalogNames.EffectsJson))] Effects Effects,
         Idempotency Idempotency, bool Platform, OperationScope Scope, bool Internal, bool Streams,
         bool Handled, string Summary, string Type, TypeRef Result, bool Replayable, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals,
-        IReadOnlyDictionary<string, TypeShape> Types);
+        [property: JsonPropertyOrder(1)] IReadOnlyDictionary<string, TypeShape> Types,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OperationEvent? Event = null)
+    {
+        /// <summary>The name its product events go by downstream, or null when it's none.</summary>
+        [JsonIgnore]
+        public string? EventName => Event is null ? Name : Event.Name;
+    }
 
-    internal static IReadOnlyList<OperationView> Read(Build build) => Read(build.Target, build.Packages);
+    /// <summary>A product event the app declares (a <c>[ProductEvent]</c> record), tracked from a handler.</summary>
+    /// <param name="Name">What it's called downstream: its attribute's name, or its type's.</param>
+    /// <param name="Type">Its record: a type in <paramref name="Types"/>.</param>
+    /// <param name="Types">Every named type it reaches, by name.</param>
+    internal sealed record EventView(string Name, string Type, IReadOnlyDictionary<string, TypeShape> Types);
+
+    /// <summary>What a target publishes: the operations it serves, and the product events their contracts declare.</summary>
+    [JsonConverter(typeof(CatalogJson))]
+    internal sealed record CatalogView(IReadOnlyList<OperationView> Operations, IReadOnlyList<EventView> Events)
+    {
+        public CatalogView(IReadOnlyList<OperationView> operations)
+            : this(operations, [])
+        {
+        }
+    }
+
+    /// <summary>A catalog with events, as it's written; one without is the list of its operations alone.</summary>
+    private sealed record WithEvents(IReadOnlyList<OperationView> Operations, IReadOnlyList<EventView> Events);
+
+    private sealed class CatalogJson : JsonConverter<CatalogView>
+    {
+        public override CatalogView Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.TokenType switch
+        {
+            JsonTokenType.StartArray => new(JsonSerializer.Deserialize<IReadOnlyList<OperationView>>(ref reader, options)!),
+            JsonTokenType.StartObject when JsonSerializer.Deserialize<WithEvents>(ref reader, options) is { } read => new(read.Operations, read.Events),
+            _ => throw new JsonException("A catalog is the list of its operations, or an object of its operations and its events."),
+        };
+
+        public override void Write(Utf8JsonWriter writer, CatalogView value, JsonSerializerOptions options)
+        {
+            if (value.Events.Count == 0)
+            {
+                JsonSerializer.Serialize(writer, value.Operations, options);
+            }
+            else
+            {
+                JsonSerializer.Serialize(writer, new WithEvents(value.Operations, value.Events), options);
+            }
+        }
+    }
+
+    internal static CatalogView Read(Build build) => Read(build.Target, build.Packages);
 
     /// <summary>
     /// The operations <paramref name="target"/> serves: those its composition root (a Composition project, or a Host that
     /// composes itself) says its catalog holds, found among the roled assemblies it references, transitively, which resolve
     /// their contracts. Where nothing in reach composes (a Contracts project's build), the operations those assemblies declare.
+    /// Its product events are those declared beside the operations it serves; with no composition, every one in reach.
     /// An assembly (a project's build) is that assembly's references; a directory is every assembly in it, each with its own.
     /// A reference is found beside the target, else where a deps.json there says restore put it (a library's output holds
     /// its project references but not its packages, and a package may be the app's own Contracts).
     /// </summary>
     /// <param name="packages">The folders restore put packages in, the first that holds one winning, as the project's restore
     /// resolved them; when they aren't known (an assembly or a directory named alone), NuGet's global folder.</param>
-    internal static IReadOnlyList<OperationView> Read(string target, IReadOnlyList<string>? packages = null)
+    internal static CatalogView Read(string target, IReadOnlyList<string>? packages = null)
+    {
+        var graph = Graph(target, packages);
+        using var context = new MetadataLoadContext(new PathAssemblyResolver([.. Frameworks(), .. graph]));
+        try
+        {
+            return Read(context, [.. graph.Where(Roled)]);
+        }
+        catch (FileNotFoundException e)
+        {
+            var missing = Quoted().Match(e.Message) is { Success: true } m ? new AssemblyName(m.Groups[1].Value).Name : e.FileName ?? "an assembly";
+            throw new CliException($"Can't read the operations in {target}: they reference {missing}, which isn't beside them or where a deps.json there says restore put it. "
+                + "Fix: point at the project or its directory (dotnet levee catalog src/App.Composition), which is built and read with everything it references.");
+        }
+    }
+
+    /// <summary>
+    /// The target's assemblies and every one they reference, transitively, beside them or restored: what a
+    /// <see cref="MetadataLoadContext"/> reading them resolves from, with the shared frameworks.
+    /// </summary>
+    internal static IReadOnlyList<string> Graph(string target, IReadOnlyList<string>? packages)
     {
         var assembly = File.Exists(target);
         var directory = assembly ? Path.GetDirectoryName(Path.GetFullPath(target))! : target;
@@ -115,18 +198,7 @@ internal static partial class CatalogCommand
         {
             restored.TryAdd(asset.Name, asset);
         }
-        var graph = Referenced(roots, directory, restored, folders);
-        using var context = new MetadataLoadContext(new PathAssemblyResolver([.. Frameworks(), .. graph]));
-        try
-        {
-            return Read(context, [.. graph.Where(Roled)]);
-        }
-        catch (FileNotFoundException e)
-        {
-            var missing = Quoted().Match(e.Message) is { Success: true } m ? new AssemblyName(m.Groups[1].Value).Name : e.FileName ?? "an assembly";
-            throw new CliException($"Can't read the operations in {target}: they reference {missing}, which isn't beside them or where a deps.json there says restore put it. "
-                + "Fix: point at the project or its directory (dotnet levee catalog src/App.Composition), which is built and read with everything it references.");
-        }
+        return Referenced(roots, directory, restored, folders);
     }
 
     /// <summary>
@@ -187,7 +259,7 @@ internal static partial class CatalogCommand
     [GeneratedRegex("'([^']+)'")]
     private static partial Regex Quoted();
 
-    private static List<OperationView> Read(MetadataLoadContext context, string[] roledAssemblies)
+    private static CatalogView Read(MetadataLoadContext context, string[] roledAssemblies)
     {
         var roled = roledAssemblies.Select(context.LoadFromAssemblyPath).ToList();
         var generated = roled.SelectMany(a => a.GetCustomAttributesData()).ToList();
@@ -214,12 +286,74 @@ internal static partial class CatalogCommand
             ? serves.SelectMany(d => (IReadOnlyCollection<CustomAttributeTypedArgument>)d.ConstructorArguments[0].Value!).Select(a => (Type)a.Value!)
                 .DistinctBy(t => t.FullName, StringComparer.Ordinal)
             : roled.SelectMany(Types);
-        return [.. operations
+        List<(Type Type, CustomAttributeData Attribute)> served = [.. operations
             .Select(t => (Type: t, Attribute: t.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.OperationAttribute")))
             .Where(x => x.Attribute is not null)
-            .Select(x => View(x.Type, x.Attribute!, handled.Contains(x.Type.FullName!), refusals,
-                Contract(x.Type, contracts.GetValueOrDefault(x.Type.FullName!))))
+            .Select(x => (x.Type, x.Attribute!))];
+        List<OperationView> views = [.. served
+            .Select(x => View(x.Type, x.Attribute, handled.Contains(x.Type.FullName!), refusals, Contract(x.Type, contracts.GetValueOrDefault(x.Type.FullName!))))
             .OrderBy(o => o.Name, StringComparer.Ordinal)];
+
+        // The events of the contracts it serves: a Contracts project it only calls (another platform's SDK) isn't its own.
+        var owners = serves.Count > 0 ? served.Select(x => x.Type.Assembly.FullName).ToHashSet(StringComparer.Ordinal) : null;
+        var events = generated
+            .Where(d => d.AttributeType.FullName == "Levee.LeveeEventAttribute")
+            .Select(d => (Type: (Type)d.ConstructorArguments[0].Value!, Written: (string)d.ConstructorArguments[1].Value!))
+            .Where(e => owners is null || owners.Contains(e.Type.Assembly.FullName))
+            .GroupBy(e => e.Type.FullName!, StringComparer.Ordinal)
+            .Select(g => g.Count() == 1
+                ? Event(g.Single().Type, g.Single().Written)
+                : throw new CliException($"{g.Key} has {g.Count()} event shapes in its build, where the generator writes one: one is written by hand (LEVEE020)."))
+            // By name, then type: the catalog, and a refusal naming two events, read the same whatever order the files are found in.
+            .OrderBy(e => e.Name, StringComparer.Ordinal)
+            .ThenBy(e => e.Type, StringComparer.Ordinal)
+            .ToList();
+        if (events.GroupBy(e => e.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } named)
+        {
+            throw new CliException($"{string.Join(" and ", named.Select(e => e.Type))} are each the product event {named.Key}, so downstream can't tell them apart. "
+                + "Fix: give each its own name, [ProductEvent(\"...\")].");
+        }
+        return new(views, events);
+    }
+
+    /// <summary>A declared event as the generator wrote its shape, named as the dispatcher names it: its attribute's name, or its type's.</summary>
+    private static EventView Event(Type type, string written)
+    {
+        var declared = type.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.ProductEventAttribute")
+            ?? throw new CliException($"{type.FullName} has an event shape in its build but no [ProductEvent]: it's written by hand (LEVEE020).");
+        EventContractView? contract;
+        try
+        {
+            contract = JsonSerializer.Deserialize<EventContractView>(written, LeveeJson.Options);
+        }
+        catch (JsonException e)
+        {
+            throw new CliException($"{type.FullName}'s event shape in its build isn't one this version of Levee ({Cli.Version}) reads ({e.Message}). Fix: build it with the version the tool is.");
+        }
+        if (contract is null)
+        {
+            throw new CliException($"{type.FullName}'s event shape in its build is null. Fix: build it with this version of Levee ({Cli.Version}), which writes it.");
+        }
+        return new EventView(declared.ConstructorArguments is [{ Value: string name }] ? name : type.Name, contract.Type,
+            contract.Types.OrderBy(t => t.Key, StringComparer.Ordinal).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// What an operation's events are called, as the dispatcher reads its <c>[ProductEvent]</c>: written only where it isn't the
+    /// operation's own name, so a catalog with no event renamed or left out reads as it did before events.
+    /// </summary>
+    private static OperationEvent? EventOf(Type type, string name)
+    {
+        var declared = type.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.ProductEventAttribute");
+        if (declared is null)
+        {
+            return null;
+        }
+        if (declared.NamedArguments.Any(a => a.MemberName == "Ignore" && a.TypedValue.Value is true))
+        {
+            return OperationEvent.None;
+        }
+        return declared.ConstructorArguments is [{ Value: string renamed }] && renamed != name ? new(renamed) : null;
     }
 
     /// <summary>What the generator wrote of the operation's contract, which metadata alone can't say (a reference's nullability).</summary>
@@ -253,8 +387,9 @@ internal static partial class CatalogCommand
         var errors = named.TryGetValue("Errors", out var declared) && declared is IReadOnlyCollection<CustomAttributeTypedArgument> codes
             ? codes.Select(c => (string)c.Value!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList()
             : [];
+        var name = (string)attribute.ConstructorArguments[0].Value!;
         return new OperationView(
-            (string)attribute.ConstructorArguments[0].Value!,
+            name,
             (string)attribute.ConstructorArguments[1].Value!,
             effects,
             idempotency,
@@ -272,7 +407,8 @@ internal static partial class CatalogCommand
             contract.Replayable,
             errors,
             refusals,
-            contract.Types.OrderBy(t => t.Key, StringComparer.Ordinal).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal));
+            contract.Types.OrderBy(t => t.Key, StringComparer.Ordinal).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal),
+            EventOf(type, name));
     }
 
     private static List<Restore> Restored(string depsJson, IReadOnlyList<string> folders)
@@ -336,7 +472,7 @@ internal static partial class CatalogCommand
     /// One version of every shared framework beside the tool's runtime, an app's ASP.NET Core not being in its output: the
     /// runtime's own version where there is one, else the latest. Two versions of one framework load its core twice.
     /// </summary>
-    private static IEnumerable<string> Frameworks()
+    internal static IEnumerable<string> Frameworks()
     {
         var runtime = RuntimeEnvironment.GetRuntimeDirectory().TrimEnd(Path.DirectorySeparatorChar);
         var shared = Path.GetDirectoryName(Path.GetDirectoryName(runtime));
@@ -409,27 +545,18 @@ internal static partial class CatalogCommand
     }
 
     /// <summary>Builds the project (unless told not to): its assembly, and the package folders its restore resolved.</summary>
-    internal static async Task<Build> BuildAsync(string project, bool noBuild)
+    internal static async Task<Build> BuildAsync(string project, bool noBuild, CancellationToken ct)
     {
-        var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
         // -getProperty alone only evaluates; with a target it reports the properties after running it, as JSON for two.
-        foreach (var argument in noBuild ? ["msbuild", project] : new[] { "build", project, "-t:Build" })
-        {
-            start.ArgumentList.Add(argument);
-        }
-        start.ArgumentList.Add("-getProperty:TargetPath");
-        start.ArgumentList.Add("-getProperty:ProjectAssetsFile");
-        start.ArgumentList.Add("-nologo");
-        using var process = Process.Start(start) ?? throw new CliException("Couldn't start dotnet.");
-        // Both at once: a build filling one pipe while the other is read to its end would wait on us forever.
-        var output = process.StandardOutput.ReadToEndAsync();
-        var errors = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        var (stdout, stderr) = (await output, await errors);
-        var (path, assets) = process.ExitCode == 0 ? Properties(stdout) : (null, null);
+        string[] args = noBuild
+            ? ["msbuild", project, .. Child.NoNodeReuse]
+            : ["build", project, "-t:Build", .. Child.NoBuildServers];
+        var ran = await Child.RunAsync(Child.Dotnet([.. args, "-getProperty:TargetPath", "-getProperty:ProjectAssetsFile", "-nologo"]),
+            noBuild ? Child.Evaluate : Child.Build, ct);
+        var (path, assets) = ran.Code == 0 ? Properties(ran.Output) : (null, null);
         if (path is null || !File.Exists(path))
         {
-            throw new CliException($"Building {Path.GetFileName(project)} failed:{Environment.NewLine}{stdout}{stderr}".TrimEnd());
+            throw new CliException($"Building {Path.GetFileName(project)} failed:{Environment.NewLine}{ran.Said}".TrimEnd());
         }
         return new Build(path, PackageFolders(assets));
     }

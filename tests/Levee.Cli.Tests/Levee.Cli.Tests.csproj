@@ -3,8 +3,12 @@
     <ProjectReference Include="../../src/Levee.Cli/Levee.Cli.csproj" />
     <!-- Built beside the tests, so the catalog has an app to read. -->
     <ProjectReference Include="../Sample/Sample.Application/Sample.Application.csproj" />
+    <!-- Beside the tests, so an Adapter project's sources (a scaffolded adapter's) compile here as its build would. -->
+    <ProjectReference Include="../../src/Levee.Http/Levee.Http.csproj" />
     <!-- The generator itself, run over the scaffold new writes, so its published catalog is proved to be what its build serves. -->
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <!-- The cases docs/aggregates.md tabulates, as the integration tests assert them, so the page is checked against the same data. -->
+    <Compile Include="../Levee.IntegrationTests/AggregateCases.cs" Link="AggregateCases.cs" />
     <None Include="../../src/Levee.Analyzers/bin/$(Configuration)/netstandard2.0/Levee.Analyzers.dll" Link="generator/Levee.Analyzers.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 </Project>

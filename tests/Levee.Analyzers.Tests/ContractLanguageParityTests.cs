@@ -56,6 +56,7 @@ public sealed class ContractLanguageParityTests
     [InlineData("public sealed record Line(int Sku, [property: System.Text.Json.Serialization.JsonPropertyName(\"qty\")] int Quantity);", "Line A", false, false)]
     [InlineData("[System.Text.Json.Serialization.JsonDerivedType(typeof(Card), \"card\")] public abstract record Pay; public sealed record Card(string Last4) : Pay;", "Pay A", false, false)]
     [InlineData("public enum Size { Small, Large }", "Size A = Size.Large, Size? B = null, int C = 2, string? D = null", false, false)]
+    [InlineData("[Levee.Retired(\"score\")] public sealed record Player(string Name, string Grade = \"\");", "Player A", false, false)]
     // Outside it, in both.
     [InlineData("public enum Size { Small = 1, Large = 1 }", "Size A", true, false)]
     [InlineData("", "int B, System.Guid A = default", true, false)]
@@ -67,6 +68,11 @@ public sealed class ContractLanguageParityTests
     [InlineData("public sealed record Line([property: System.Text.Json.Serialization.JsonPropertyName(\"sku\")] int Code, int Sku);", "Line A", true, false)]
     [InlineData("public sealed record Line([property: System.Text.Json.Serialization.JsonPropertyName(\"Sku\")] int Code, int Sku);", "Line A", true, false)]
     [InlineData("", "string A = null!", true, false)]
+    [InlineData("[Levee.Retired(\"score\")] public sealed record Player(string Score);", "Player A", true, false)]
+    [InlineData("[Levee.Retired(null!)] public sealed record Player(string Name);", "Player A", true, false)]
+    [InlineData("[Levee.Retired(\"\")] public sealed record Player(string Name);", "Player A", true, false)]
+    [InlineData("[Levee.Retired(\"score\")] public sealed record Player([property: System.Text.Json.Serialization.JsonPropertyName(\"Score\")] int Points);", "Player A", true, false)]
+    [InlineData("[Levee.Retired(\"cash\")][System.Text.Json.Serialization.JsonDerivedType(typeof(Card), \"card\")] public abstract record Pay; public sealed record Card(string Last4) : Pay;", "Pay A", true, false)]
     [InlineData("public sealed record Box<T>(T Item = default!) where T : class;", "Box<string> A", true, false)]
     [InlineData("", "string A = \"\\ud800\"", true, false)]
     [InlineData("", "System.Collections.Generic.Dictionary<Levee.Unit, int> A", true, false)]
@@ -174,8 +180,8 @@ public sealed class ReferencedOperationTests
             using Levee;
             {{amount}}
             [Operation("prices.set", "member", Platform = true)] public sealed record SetPrice(Amount Price) : IOperation<int>;
-            """, "Shop.Contracts", GeneratorTests.Levee);
-        var composition = await Probe.CompileAsync(new Probe.Settings("Composition"), "internal static class Wiring;", "Shop.Composition",
+            """, "Acme.Contracts", GeneratorTests.Levee);
+        var composition = await Probe.CompileAsync(new Probe.Settings("Composition"), "internal static class Wiring;", "Acme.Composition",
             GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, contracts.Reference());
 
         // Judged where it's declared, from its source; where it's composed, metadata hides its private members, so it's

@@ -27,8 +27,10 @@ jobs:
       - run: dotnet test tests/Levee.Tests -c Release --no-build
       - run: dotnet test tests/Levee.Analyzers.Tests -c Release --no-build
       - run: dotnet test tests/Levee.Cli.Tests -c Release --no-build
+      - run: dotnet test tests/Levee.Docs.Tests -c Release --no-build
       - run: dotnet test tests/Sample/Sample.Tests -c Release --no-build
       - run: dotnet test tests/Levee.IntegrationTests -c Release --no-build
+      - run: dotnet test docs/Examples/Examples.Tests -c Release --no-build
       - run: dotnet pack Levee.slnx -c Release --no-build -p:Version=$VERSION -o artifacts
       - name: NuGet login (OIDC)
         id: login

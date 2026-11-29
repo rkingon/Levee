@@ -111,16 +111,11 @@ public sealed class ProviderRequest
 
     private KeyValuePair<string, string>? Keyed(ProviderAction action, string provider) => (action.KeyHeader, _key) switch
     {
-        ({ } header, _) when _headers.Any(h => string.Equals(h.Key, header, StringComparison.OrdinalIgnoreCase)) => throw new InvalidOperationException(
-            $"{provider} {action.Name} sends its key in {header}, and was sent with that header set by WithHeader: a key has one value, the one it's held to. "
-            + "Fix: send the key WithIdempotencyKey(...) alone."),
+        ({ } header, _) when _headers.Any(h => string.Equals(h.Key, header, StringComparison.OrdinalIgnoreCase)) =>
+            throw new InvalidOperationException(ProviderChecks.KeyHeaderSetByHand.Format(provider, action.Name, header)),
         ({ } header, { } key) => new(header, key),
         (null, null) => null,
-        ({ }, null) => throw new InvalidOperationException(
-            $"{provider} {action.Name} is held to its key, and was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. "
-            + "Fix: send it WithIdempotencyKey(...), the key taken from what the operation was asked (an order's id), the same on every run."),
-        (null, { }) => throw new InvalidOperationException(
-            $"{provider} {action.Name} acts {action.Acts}, and was sent with an idempotency key, which it has no header for. "
-            + "Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key."),
+        ({ }, null) => throw new InvalidOperationException(ProviderChecks.KeyMissing.Format(provider, action.Name)),
+        (null, { }) => throw new InvalidOperationException(ProviderChecks.KeyUnexpected.Format(provider, action.Name, action.Acts)),
     };
 }

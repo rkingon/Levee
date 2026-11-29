@@ -12,6 +12,14 @@ namespace Levee;
 /// Implemented in Application, its I/O through ports; started with <see cref="IJobs.StartAsync{TInput}"/>.
 /// </summary>
 /// <typeparam name="TInput">What it's started with, stored with the job: renaming it strands runs still queued.</typeparam>
+[Brief("Work that runs for minutes, or resumes where it stopped (an agent's turn, a backfill)",
+    Shape = "A process: an IProcess<TInput> in Application, started with IJobs.StartAsync, each step a ProcessContext.StepAsync recorded once it succeeds, so a rerun resumes. Each step sends an operation, which commits on its own under a key Levee makes of the process, the step and what the write is, so a rerun of the step gets what it committed back instead of running its handler again, whatever order it sends in (the same write twice in one run is refused); a vendor's send is an Effects.External operation the step sends, keyed from the process's input, since its handler runs again if the run ends before it commits.",
+    Index = "an `IProcess<TInput>`, started with `IJobs.StartAsync`",
+    Doc = "docs/jobs.md#Long-running work")]
+[Brief("A nightly run over thousands of rows",
+    Shape = "An Oxbow periodic job (AddPeriodicJob, in Composition) whose worker sends an internal, platform operation as a SystemPrincipal; that operation starts an IProcess<TInput> per tenant, so each retries and resumes on its own. Never a hosted loop, which runs on every node.",
+    Index = "Oxbow's `AddPeriodicJob`, sending an operation that starts an `IProcess<TInput>` per tenant",
+    Doc = "docs/jobs.md#Scheduled work")]
 public interface IProcess<in TInput>
     where TInput : notnull
 {
@@ -24,12 +32,13 @@ public sealed class ProcessContext
     private readonly Dispatcher _dispatcher;
     private readonly Func<string, Func<CancellationToken, Task<string>>, CancellationToken, Task<string>> _step;
     private readonly bool _sealed;
+    private readonly ProcessRun? _run;
 
     // dispatcher: what it sends through, as its principal, which holds it to its scope and its attempt; step: runs a step whose
     // result is recorded under its name, or answers the one recorded (the job's own); sealedResults: whether what it records
-    // is sealed at rest, as a sealed process's input is.
+    // is sealed at rest, as a sealed process's input is; run: what keys the writes its steps send, null where nothing does.
     internal ProcessContext(Principal principal, string? scope, int attempt, Dispatcher dispatcher,
-        Func<string, Func<CancellationToken, Task<string>>, CancellationToken, Task<string>> step, bool sealedResults)
+        Func<string, Func<CancellationToken, Task<string>>, CancellationToken, Task<string>> step, bool sealedResults, ProcessRun? run = null)
     {
         Principal = principal;
         Scope = scope;
@@ -37,6 +46,7 @@ public sealed class ProcessContext
         _dispatcher = dispatcher;
         _step = step;
         _sealed = sealedResults;
+        _run = run;
     }
 
     /// <summary>The caller that started it, restored.</summary>
@@ -49,20 +59,25 @@ public sealed class ProcessContext
     public int Attempt { get; }
 
     /// <summary>
-    /// Sends <paramref name="operation"/> through the pipeline as the process's caller, in its scope: one step, committed on its
-    /// own. A process runs at least once, so it sends only what may run again: an operation declaring
-    /// <see cref="Idempotency.None"/> is a bug, answered <c>internal</c> before its handler runs.
+    /// Sends <paramref name="operation"/> through the pipeline as the process's caller, in its scope, committed on its own. A
+    /// write sent in a step runs once: it's keyed by the process, the step and what it is (its input, where it runs, the
+    /// caller's key when one is passed), so a rerun of the step is answered what it committed; the same write sent twice in
+    /// one run of a step is a bug, refused before its handler runs. One sent outside a step gets no step key: it runs again on every run. A
+    /// process runs at least once, so it sends only what may run again: an operation declaring <see cref="Idempotency.None"/>
+    /// is a bug, answered <c>internal</c> before its handler runs.
     /// </summary>
     public Task<Result<TResult>> SendAsync<TResult>(IOperation<TResult> operation, CancellationToken ct) => _dispatcher.SendAsync(operation, Principal, ct);
 
     /// <summary>
     /// One step of the process, recorded under <paramref name="name"/> once it succeeds: a later run (after a failed attempt,
     /// a snooze, a rescue) gets the recorded result back instead of running it again, so a process written from the top
-    /// resumes where it was. A failure records nothing, so the next run tries it again. At least once: a run that dies after
-    /// the step acted but before its result was recorded runs it again, so a vendor call takes an idempotency key.
+    /// resumes where it was. A failure records nothing, so the next run tries it again. A run that dies after the step acted
+    /// but before its result was recorded runs it again: each operation it sent is answered what it committed, its handler
+    /// not run twice, but a port's call made in the step itself is made again, and a vendor's keyed action is sent only from an
+    /// <see cref="Effects.External"/> operation's handler, so a vendor's send is an operation the step sends.
     /// </summary>
-    /// <param name="name">What the step does, unique in the process: its result's identity, so renaming it runs it again.</param>
-    /// <param name="run">The step: an operation sent (<see cref="SendAsync{TResult}"/>), or a port's call.</param>
+    /// <param name="name">What the step does, unique in the process: its result's identity, and its sends' keys', so renaming it runs it again.</param>
+    /// <param name="run">The step: an operation sent (<see cref="SendAsync{TResult}"/>), or a port's call that only reads.</param>
     /// <param name="ct">Passed to <paramref name="run"/>.</param>
     public async Task<Result<T>> StepAsync<T>(string name, Func<CancellationToken, Task<Result<T>>> run, CancellationToken ct)
         where T : notnull
@@ -76,12 +91,14 @@ public sealed class ProcessContext
         }
         if (!_sealed && LeveeJson.FindSecret(typeof(T), LeveeJson.Options) is { } declared)
         {
-            throw new InvalidOperationException(Unsealed(name, declared));
+            throw new InvalidOperationException(ProcessChecks.StepSecret.Format(name, declared));
         }
         try
         {
             var recorded = await _step(name, async token =>
             {
+                // Set in this lambda's own context: whatever it runs, and only that, sends as this step.
+                ProcessStep.Current = _run is null ? null : new ProcessStep(_run, name);
                 var result = await run(token).ConfigureAwait(false);
                 if (!result.IsSuccess)
                 {
@@ -111,15 +128,98 @@ public sealed class ProcessContext
     private static T Read<T>(string step, byte[] wire)
         where T : notnull =>
         JsonSerializer.Deserialize<T>(wire, LeveeJson.Answers)
-            ?? throw new InvalidOperationException($"Step {step} answered null, which a step never does: its result is what every later run reads.");
-
-    private static string Unsealed(string step, string secret) =>
-        $"Step {step}'s result {secret} is a secret, and a step's result is stored. Return a reference to it, "
-        + "or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.";
+            ?? throw new InvalidOperationException(ProcessChecks.StepNull.Format(step));
 
     /// <summary>Ends this run and runs the process again after <paramref name="delay"/>, from the top.</summary>
     [DoesNotReturn]
     public void Snooze(TimeSpan delay) => throw new ProcessSnoozed(delay, Principal.Subject);
+}
+
+/// <summary>
+/// One run of a process, by the principal it sends as: what holds each write to the attempt, and what names the process in the
+/// keys its steps' writes are sent with.
+/// </summary>
+/// <param name="jobs">The table its job is in: job ids are each table's own, so the table is the process's identity too.</param>
+/// <param name="job">Its job: the same on every run, so a rerun derives the keys its first run did, and no other process's.</param>
+/// <param name="enlist">Runs first in each write's transaction (the attempt's lock), and throws <see cref="AttemptSuperseded"/> once it's no longer the one running.</param>
+/// <param name="seal">How a kept result is sealed at rest, as the process's step results are; null where they aren't.</param>
+internal sealed class ProcessRun(string jobs, long job, Func<IServiceProvider, CancellationToken, Task> enlist, ResultSeal? seal)
+{
+    // A unit separator: no caller's key holds a control character, so none can name, or release, a process's.
+    internal const char Separator = '\u001F';
+
+    public Func<IServiceProvider, CancellationToken, Task> Enlist { get; } = enlist;
+
+    public ResultSeal? Seal { get; } = seal;
+
+    /// <summary>What begins every key this process's writes are kept under, and nothing else's: what the sweep releases by.</summary>
+    public string KeyPrefix { get; } = $"process{Separator}{jobs}{Separator}{job.ToString(System.Globalization.CultureInfo.InvariantCulture)}{Separator}";
+}
+
+/// <summary>Seals a kept result and opens it again: the protector the process's step results are sealed with.</summary>
+internal sealed record ResultSeal(Func<string, string> Seal, Func<string, string> Open);
+
+/// <summary>
+/// The step a process's run is in, flowing with what it runs: each write the run's principal sends in it, by its context or a
+/// helper handed the principal, is keyed by what it is, and sent once in the run.
+/// </summary>
+internal sealed class ProcessStep(ProcessRun run, string name)
+{
+    private static readonly AsyncLocal<ProcessStep?> Ambient = new();
+
+    private readonly HashSet<(string Scope, string Operation, string Key)> _sent = [];
+
+    public static ProcessStep? Current
+    {
+        get => Ambient.Value;
+        set => Ambient.Value = value;
+    }
+
+    public ProcessRun Run { get; } = run;
+
+    public string Name { get; } = name;
+
+    /// <summary>
+    /// The key a write is kept under: the process, then a hash of the step, the caller's own key when it sent one, and the
+    /// input with where it runs (<paramref name="input"/>, its scope's kind; the scope itself, the operation and the subject
+    /// are the key's row's own). What it is names it, not when it's sent, so a rerun matches each write to its first
+    /// whatever order it sends them in, or whichever it skips; another input, or another scope, is another write.
+    /// </summary>
+    public StepKey KeyOf(string operation, WorkScope scope, string? callerKey, byte[] input)
+    {
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        foreach (var part in (byte[][])[System.Text.Encoding.UTF8.GetBytes(Name), System.Text.Encoding.UTF8.GetBytes(callerKey ?? ""), input])
+        {
+            // Each part's length first, so no two splits of the same bytes hash alike.
+            hash.AppendData(BitConverter.GetBytes(part.Length));
+            hash.AppendData(part);
+        }
+        return new StepKey(this, operation, scope.Key ?? "", $"{Run.KeyPrefix}{Convert.ToHexStringLower(hash.GetHashAndReset())}", input);
+    }
+
+    /// <summary>
+    /// Takes <paramref name="key"/> for this run of the step: false when it's taken already, by a send still running or one
+    /// that succeeded, which a second send would only be answered as.
+    /// </summary>
+    public bool Take(StepKey key)
+    {
+        lock (_sent)
+        {
+            return _sent.Add((key.Scope, key.Operation, key.Key));
+        }
+    }
+
+    /// <summary>
+    /// Gives a key back once its send answered a failure: sent again, it claims the same key, so it's answered what committed
+    /// under it, if anything did, or runs.
+    /// </summary>
+    public void Release(StepKey key)
+    {
+        lock (_sent)
+        {
+            _sent.Remove((key.Scope, key.Operation, key.Key));
+        }
+    }
 }
 
 /// <summary>A step that failed: through the job's step unrecorded, then answered as the failure it was.</summary>

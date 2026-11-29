@@ -7,6 +7,14 @@ namespace Levee;
 /// (<see cref="Idempotency.None"/>) is refused, and so is one carrying a <see cref="SecretAttribute"/> input, at any depth,
 /// unless jobs seal their inputs (<c>AddLeveeJobs(sealSecrets: true)</c>).
 /// </summary>
+[Brief("Work after a commit (an email, a vendor call, an integration event)",
+    Shape = "A job: IJobs.EnqueueAsync an operation from the handler, in its transaction, so it's queued only if the operation commits, and run at least once. Never a table or a loop of the app's own.",
+    Index = "`IJobs.EnqueueAsync(operation, ...)` from the handler",
+    Doc = "docs/jobs.md#Committed together")]
+[Brief("A rule across several rows that concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer",
+    Shape = "One job per item, enqueued by the run's operation, its result checked (var enqueued = await jobs.EnqueueAsync(new IssueBill(tenant, id), new JobOptions(Unique: true), ct); if (!enqueued.IsSuccess) return enqueued.Error;), each its own transaction changing one aggregate, held to its version: Oxbow spreads them across workers and retries each on its own. Unique skips only a job equal to one still to run, so the job's handler checks what's persisted (the bill already issued) before it acts. Not a worker claiming a batch with `for update skip locked`.",
+    Index = "one job per item through `IJobs.EnqueueAsync(..., new JobOptions(Unique: true))`, its handler checking what's persisted, not a row lock",
+    Doc = "docs/aggregates.md#A rule across rows, without a row lock")]
 public interface IJobs
 {
     /// <returns>The caller's refusal, if the access policy wouldn't let them run it now.</returns>

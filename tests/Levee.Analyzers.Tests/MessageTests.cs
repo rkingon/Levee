@@ -11,8 +11,11 @@ public sealed class MessageTests
         .GetFields(BindingFlags.Public | BindingFlags.Static)
         .Select(f => f.GetValue(null)).OfType<DiagnosticDescriptor>()];
 
+    private static readonly string Docs = typeof(OperationGenerator).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        .Single(a => a.Key == "LeveeDocs").Value!;
+
     // Whose fix depends on what was found, supplied at the call site.
-    private static readonly string[] FixFromCallSite = ["LEVEE008", "LEVEE011", "LEVEE104", "LEVEE108", "LEVEE115"];
+    private static readonly string[] FixFromCallSite = ["LEVEE008", "LEVEE011", "LEVEE104", "LEVEE108", "LEVEE115", "LEVEE119"];
 
     public static TheoryData<string> Ids() => [.. Rules.Select(r => r.Id).Distinct()];
 
@@ -24,8 +27,8 @@ public sealed class MessageTests
         foreach (var rule in Rules.Where(r => r.Id == id))
         {
             var message = rule.MessageFormat.ToString(CultureInfo.InvariantCulture);
-            // The site builds one page per section of docs/rules.md, slugged by the lowercased id.
-            Assert.Equal($"https://rkingon.github.io/Levee/rules/{id.ToLowerInvariant()}/", rule.HelpLinkUri);
+            // The site builds one page per section of docs/rules.md, slugged by the lowercased id, in the build's version's docs.
+            Assert.Equal($"{Docs}rules/{id.ToLowerInvariant()}/", rule.HelpLinkUri);
             Assert.EndsWith($"(dotnet levee explain {id})", message, StringComparison.Ordinal);
             Assert.True(FixFromCallSite.Contains(id) || message.Contains("Fix: ", StringComparison.Ordinal), message);
         }
@@ -57,7 +60,8 @@ public sealed class MessageTests
         var messages = Rules.Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture)).ToList();
 
         Assert.Contains(messages, m => m.Contains("in a Projection project", StringComparison.Ordinal)
-            && m.Contains("Func<HttpContext, ValueTask<Principal>> caller", StringComparison.Ordinal) && m.Contains("LinkPrincipal", StringComparison.Ordinal));
+            && m.Contains("MapSharedNote(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller)", StringComparison.Ordinal)
+            && m.Contains("a LinkPrincipal for that one note", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("which a Tool may not use", StringComparison.Ordinal)
             && m.Contains("call the Composition's registration alone (AddX), never its mapping (MapX)", StringComparison.Ordinal));
     }
@@ -101,9 +105,13 @@ public sealed class MessageTests
         var made = Fix("LEVEE023", "which isn't what the action was handed");
         var missing = Fix("LEVEE023", "isn't written in the send with one");
 
-        Assert.Contains("of the action's own parameters", made, StringComparison.Ordinal);
-        Assert.Contains("WithIdempotencyKey($\"order-{{orderId}}\")", made, StringComparison.Ordinal);
-        Assert.Contains("vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey($\"order-{{orderId}}\"), ct)", missing, StringComparison.Ordinal);
+        // A key of the thing's id alone makes every send about it one act: the second is answered as the first.
+        Assert.StartsWith("Fix: take the key as a parameter of the action, a send id naming the one send it's for (WithIdempotencyKey(sendId))", made, StringComparison.Ordinal);
+        Assert.Contains("(WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends", made, StringComparison.Ordinal);
+        Assert.Contains("the entity's id alone only for an action meant once per entity, ever", made, StringComparison.Ordinal);
+        Assert.Contains("the action's other parameters", made, StringComparison.Ordinal);
+        Assert.Contains("vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey(sendId), ct)", missing, StringComparison.Ordinal);
+        Assert.DoesNotContain("orderId", made + missing, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -112,7 +120,7 @@ public sealed class MessageTests
         var fix = Fix("LEVEE023", "which it {2}");
 
         Assert.StartsWith("Fix: take a key's parameters by value and never write them or their members in the action", fix, StringComparison.Ordinal);
-        Assert.Contains("WithIdempotencyKey($\"order-{{orderId}}\")", fix, StringComparison.Ordinal);
+        Assert.Contains("WithIdempotencyKey(sendId)", fix, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -121,8 +129,8 @@ public sealed class MessageTests
         var fix = Fix("LEVEE023", "which may read another each run");
 
         Assert.StartsWith("Fix: take the stable key as a parameter", fix, StringComparison.Ordinal);
-        Assert.Contains("public sealed record Order(string Id)", fix, StringComparison.Ordinal);
-        Assert.Contains("WithIdempotencyKey($\"order-{{order.Id}}\")", fix, StringComparison.Ordinal);
+        Assert.Contains("public sealed record Charge(string SendId)", fix, StringComparison.Ordinal);
+        Assert.Contains("WithIdempotencyKey(charge.SendId)", fix, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -132,6 +140,24 @@ public sealed class MessageTests
 
         Assert.Contains("text, a Guid, a bool, a char or an unsigned integer, with no format in a hole", fix, StringComparison.Ordinal);
         Assert.Contains("take anything else as a string the caller made", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_improvised_event_is_told_to_declare_the_record_and_track_that()
+    {
+        var fix = Fix("LEVEE119", "context.Track is handed");
+
+        Assert.StartsWith("Fix: declare it in Contracts, [ProductEvent] public sealed record FirstInvoiceSent(Guid InvoiceId, int Cents)", fix, StringComparison.Ordinal);
+        Assert.Contains("context.Track(new FirstInvoiceSent(invoice.Id, invoice.Cents))", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_events_name_compared_by_hand_is_told_to_ask_by_type()
+    {
+        var fix = Fix("LEVEE119", "is compared to");
+
+        Assert.StartsWith("Fix: ask by type, e.Is<IssueInvoice>()", fix, StringComparison.Ordinal);
+        Assert.Contains("o.Filter.On<IssueInvoice>()", fix, StringComparison.Ordinal);
     }
 
     private static string Fix(string id, string? saying = null)

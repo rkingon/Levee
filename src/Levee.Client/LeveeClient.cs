@@ -47,6 +47,10 @@ public sealed class LeveeClientOptions
 /// problem that disagrees with its status) is <see cref="ErrorKind.Unavailable"/> <see cref="LeveeErrors.Unreachable"/>; the
 /// caller's cancellation is thrown, never answered.
 /// </summary>
+[Brief("Another service, a CLI or a web calling the platform",
+    Shape = "Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog, then SendAsync(operation) for a typed Result, a write retried under one idempotency key. Never an HttpClient of its own aimed at /ops.",
+    Index = "`AddLeveeClient(...)`, then `LeveeClient.SendAsync(operation)`",
+    Doc = "docs/clients.md#You write")]
 public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, LeveeClientOptions? options = null)
 {
     private readonly LeveeClientOptions _options = options ?? new();

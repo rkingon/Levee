@@ -22,7 +22,7 @@ public sealed class Alpha2FourthReviewTests(PostgresFixture postgres) : IClassFi
         builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(pool));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
-        builder.Services.AddLeveeOxbow(o =>
+        builder.Services.AddLeveeOxbow(postgres.JobsSource, o =>
         {
             if (restored is not null)
             {
@@ -175,7 +175,9 @@ public sealed class Alpha2FourthReviewTests(PostgresFixture postgres) : IClassFi
             Assert.True(start.IsSuccess, start.Error?.Message);
             using var timer = CancellationTokenSource.CreateLinkedTokenSource(Ct);
             timer.CancelAfter(TimeSpan.FromSeconds(15));
-            await using var job = pool.CreateCommand("select state::text from oxbow_job where kind = 'levee_process' and args->>'scope' = 'review-tenant'");
+            // The queue is the jobs role's to read: the app's sees only what its own transaction enqueued.
+            await using var queue = NpgsqlDataSource.Create(postgres.Jobs);
+            await using var job = queue.CreateCommand("select state::text from oxbow_job where kind = 'levee_process' and args->>'scope' = 'review-tenant'");
             while (!Equals(await job.ExecuteScalarAsync(timer.Token), "completed"))
             {
                 await Task.Delay(50, timer.Token);
@@ -193,8 +195,9 @@ public sealed class Alpha2FourthReviewTests(PostgresFixture postgres) : IClassFi
     public async Task An_unscoped_write_commits_its_audit_with_an_ordinary_function_owner()
     {
         await postgres.ExecuteAsync("create role review_audit_owner; grant usage on schema public to review_audit_owner;" +
-            "alter table public.levee_audit owner to review_audit_owner;" +
-            "alter function public.levee_audit_write(uuid,text,text,text,jsonb) owner to review_audit_owner;");
+            "alter table public.levee_audit owner to review_audit_owner; alter table public.levee_audit_aggregate owner to review_audit_owner; alter table public.levee_audit_part owner to review_audit_owner;" +
+            "alter function public.levee_audit_write(uuid,text,text,text,jsonb) owner to review_audit_owner;" +
+            "alter function public.levee_audit_write(uuid,text,text,text,jsonb,jsonb) owner to review_audit_owner;");
         try
         {
             await using var pool = NpgsqlDataSource.Create(postgres.App);
@@ -208,8 +211,9 @@ public sealed class Alpha2FourthReviewTests(PostgresFixture postgres) : IClassFi
         }
         finally
         {
-            await postgres.ExecuteAsync("alter table public.levee_audit owner to current_user; " +
-                "alter function public.levee_audit_write(uuid,text,text,text,jsonb) owner to current_user;");
+            await postgres.ExecuteAsync("alter table public.levee_audit owner to current_user; alter table public.levee_audit_aggregate owner to current_user; alter table public.levee_audit_part owner to current_user; " +
+                "alter function public.levee_audit_write(uuid,text,text,text,jsonb) owner to current_user;" +
+                "alter function public.levee_audit_write(uuid,text,text,text,jsonb,jsonb) owner to current_user;");
         }
     }
 
@@ -256,7 +260,9 @@ public sealed class Alpha2FourthReviewTests(PostgresFixture postgres) : IClassFi
                 await Task.Delay(25, ct);
             }
             Assert.True((await dispatcher.SendAsync(new StartHandedProcess(second, second), identity, ct)).IsSuccess);
-            await using var job = pool.CreateCommand("select state::text from oxbow_job where kind = 'levee_process' and args->>'scope' = $1");
+            // The queue is the jobs role's to read: the app's sees only what its own transaction enqueued.
+            await using var queue = NpgsqlDataSource.Create(postgres.Jobs);
+            await using var job = queue.CreateCommand("select state::text from oxbow_job where kind = 'levee_process' and args->>'scope' = $1");
             var tenant = job.Parameters.AddWithValue(second);
             foreach (var scope in new[] { second, first })
             {
