@@ -18,6 +18,7 @@ Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-publ
   Levee's rules still hold there: a forged scope setting or a wall-clock read in a migration still fails the build.
 
 ### Documentation
+- `docs/jobs.md`'s process example declares its input beside the process, in Application, where LEVEE115 wants it.
 
 ## 0.0.1-alpha.4 (2026-11-28)
 
