@@ -22,10 +22,15 @@ which adapter serves a port, your public API, and your domain. [Why Levee](docs/
 ## Install
 
 ```sh
-dotnet tool exec levee.cli@<version> new Acme.Billing   # a project per role, one operation end to end, building clean
+dnx levee.cli --prerelease new Acme.Billing   # a project per role, one operation end to end, restored and built
 cd Acme.Billing
-dotnet levee brief                                     # what an agent reads before designing anything
+dotnet levee brief                            # what an agent reads before designing anything
 ```
+
+Or, if `dnx` isn't on your PATH: `dotnet tool exec levee.cli --prerelease new Acme.Billing`. `dnx` is
+`dotnet tool exec` for short (.NET 10 SDK). Pinned to a release:
+`dotnet tool exec levee.cli@<version> new Acme.Billing`. Either way the app's tool manifest pins the version that ran.
+[The quickstart](docs/quickstart.md) has the flags.
 
 ## An operation
 

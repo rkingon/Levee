@@ -328,8 +328,8 @@ internal sealed class Charge : IProcess<ChargeDue>
 ```
 <!-- end-snippet -->
 
-- **Startup:** Oxbow's tables installed with no `AddLeveeOxbow` stop the Host before the first operation
-  ([Startup checks](reference/startup-checks.md#jobs)).
+- **Before the first operation:** Oxbow's tables installed with no `AddLeveeOxbow` are refused as the database is checked
+  ([Run-time checks](reference/run-time-checks.md#postgres)).
 - **At run time,** each a bug, thrown with its fix ([Run-time checks](reference/run-time-checks.md#jobs)): enqueuing or starting a process anywhere but a running handler (a
   check, a task left running after the handler returned); enqueuing an operation that declares `Idempotency.None` or
   streams; a `[Secret]` in a stored input or step result while jobs don't seal; a process's input or a step's result that

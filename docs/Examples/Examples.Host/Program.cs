@@ -6,13 +6,17 @@ using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 using Oxbow;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(builder.Configuration.GetConnectionString("Postgres")));
+// begin-snippet: postgres-registration
+builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Postgres")!)); // the runtime role, never the owner
+builder.Services.AddDbContext<AppDbContext>((services, options) => options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>()));
+// end-snippet
 
 // begin-snippet: telemetry-exporter
 var telemetry = builder.Services.AddOpenTelemetry()

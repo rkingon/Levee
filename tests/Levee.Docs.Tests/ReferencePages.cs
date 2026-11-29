@@ -241,8 +241,8 @@ internal static partial class ReferencePages
         """, Checks());
 
     public static string RunTimeChecks() => CheckPage("Run-time checks", "RunTimeCheck", """
-        What Levee refuses as an app runs, where no check at start could see it (a call's argument, what an operation did), each
-        with what's wrong, then `Fix:` and the shape to write. "…" is what the check names from the app it found.
+        What Levee refuses as an app runs, where no check at start could see it (the database as a process's first operation
+        finds it, a call's argument, what an operation did), each with what's wrong, then `Fix:` and the shape to write. "…" is what the check names from the app it found.
         """, RunTimeCheckList());
 
     private static string CheckPage(string title, string type, string intro, IReadOnlyList<Check> checks)

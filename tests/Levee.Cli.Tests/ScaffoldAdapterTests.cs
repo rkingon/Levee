@@ -59,13 +59,22 @@ public sealed class ScaffoldAdapterTests : IDisposable
         return (code, output.ToString() + error);
     }
 
-    // Each build or test run within its own time, so a hang fails with what was said, not a stuck job.
-    private Task<(int Code, string Output)> Dotnet(params string[] args) => Processes.DotnetAsync(_dir, args, TimeSpan.FromMinutes(10), TestContext.Current.CancellationToken);
+    internal const int Timeout = 30 * 60_000;
 
-    private Task<(int Code, string Output)> Build() => Dotnet("build", "App.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers");
+    // Four red runs then the green one, each a build and a test run. The first build compiles what the rest reuse.
+    internal static Steps Plan() => new(Timeout,
+        ("build", TimeSpan.FromMinutes(5)), ("test", TimeSpan.FromMinutes(1.5)), ("build", TimeSpan.FromMinutes(2.5)), ("test", TimeSpan.FromMinutes(1.5)),
+        ("build", TimeSpan.FromMinutes(2.5)), ("test", TimeSpan.FromMinutes(1.5)), ("build", TimeSpan.FromMinutes(2.5)), ("test", TimeSpan.FromMinutes(1.5)));
+
+    private readonly Steps _steps = Plan();
+
+    // Each build or test run within its own time, so a hang fails with what was said, not a stuck job.
+    private Task<(int Code, string Output)> Dotnet(string step, params string[] args) => Processes.DotnetAsync(_dir, args, _steps.Next(step), TestContext.Current.CancellationToken);
+
+    private Task<(int Code, string Output)> Build() => Dotnet("build", "build", "App.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers");
 
     private Task<(int Code, string Output)> RunTests() =>
-        Dotnet(Path.Combine(_dir, "tests", "App.Tests", "bin", Configuration, "net10.0", "App.Tests.dll"), "-class", "App.Tests.AcmePricesTests");
+        Dotnet("test", Path.Combine(_dir, "tests", "App.Tests", "bin", Configuration, "net10.0", "App.Tests.dll"), "-class", "App.Tests.AcmePricesTests");
 
     /// <summary>The scaffold's shape, with Levee's projects for its packages: a port, an Adapter project, a Host that composes, a Test project.</summary>
     private void App()
@@ -178,7 +187,7 @@ public sealed class ScaffoldAdapterTests : IDisposable
         return red.Output;
     }
 
-    [Fact(Timeout = 25 * 60_000)]
+    [Fact(Timeout = Timeout)]
     public async Task The_scaffold_builds_and_its_behaviour_test_is_red_until_the_mapping_is_written()
     {
         App();
