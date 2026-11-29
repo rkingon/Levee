@@ -1,0 +1,310 @@
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace Levee.Cli.Tests;
+
+/// <summary>
+/// What <c>dotnet levee generate web</c> and <c>new --web</c> write and refuse, and <c>dotnet levee dev</c>'s choices, without
+/// building; ScaffoldWebTests builds what they write and runs its tests.
+/// </summary>
+public sealed class GenerateWebTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("levee-web-").FullName;
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    private async Task<(int Code, string Output, string Error)> Run(string directory, params string[] args)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var code = await global::Levee.Cli.Cli.RunAsync(args, output, error, directory, ct: TestContext.Current.CancellationToken);
+        return (code, output.ToString(), error.ToString());
+    }
+
+    private string App => Path.Combine(_dir, "Acme.Billing");
+
+    private string Read(params string[] path) => File.ReadAllText(Path.Combine([App, .. path]));
+
+    private static int Count(string text, string part) => (text.Length - text.Replace(part, "", StringComparison.Ordinal).Length) / part.Length;
+
+    [Fact]
+    public async Task New_with_two_webs_writes_each_through_the_generator_and_one_shared_project()
+    {
+        var (code, output, error) = await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--web", "Admin", "--no-build");
+
+        Assert.Equal((0, ""), (code, error));
+        var solution = Read("Acme.Billing.slnx");
+        foreach (var project in new[] { "Acme.Billing.Web", "Acme.Billing.Site", "Acme.Billing.Admin" })
+        {
+            Assert.Equal(1, Count(solution, $"\"src/{project}/{project}.csproj\""));
+        }
+        Assert.Equal(1, Count(Read("Directory.Packages.props"), "<PackageVersion Include=\"Levee.Web\" "));
+        Assert.Equal(1, Count(Read("Directory.Packages.props"), "<PackageVersion Include=\"Levee.Client\" "));
+        var tests = Read("tests", "Acme.Billing.Tests", "Acme.Billing.Tests.csproj");
+        Assert.Contains("<ProjectReference Include=\"../../src/Acme.Billing.Site/Acme.Billing.Site.csproj\" />", tests, StringComparison.Ordinal);
+        Assert.Contains("<ProjectReference Include=\"../../src/Acme.Billing.Admin/Acme.Billing.Admin.csproj\" />", tests, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(App, "tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs")));
+        Assert.True(File.Exists(Path.Combine(App, "tests", "Acme.Billing.Tests", "Admin", "AdminPagesTests.cs")));
+        Assert.Contains("http://localhost:5101", Read("src", "Acme.Billing.Site", "Properties", "launchSettings.json"), StringComparison.Ordinal);
+        Assert.Contains("http://localhost:5102", Read("src", "Acme.Billing.Admin", "Properties", "launchSettings.json"), StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Web", "ui", "src", "elements", "acme-time.ts")));
+        Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "ui", "src", "elements", "acme-count.ts")));
+        Assert.Contains("<acme-time><time", Read("src", "Acme.Billing.Admin", "Components", "PingAnswer.razor"), StringComparison.Ordinal);
+        Assert.Contains("<PageWide />", Read("src", "Acme.Billing.Site", "Components", "App.razor"), StringComparison.Ordinal);
+        Assert.Contains(".AddHttpMessageHandler<ForwardCredentials>()", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("public sealed class ForwardCredentials", Read("src", "Acme.Billing.Web", "ForwardCredentials.cs"), StringComparison.Ordinal);
+        Assert.Contains("node_modules/", Read(".gitignore"), StringComparison.Ordinal);
+        Assert.Contains("dotnet levee dev ", output, StringComparison.Ordinal);
+        Assert.Contains("`dotnet levee dev`", Read("AGENTS.md"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_public_web_forwards_no_credentials_and_sends_its_writes_once()
+    {
+        Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--no-build")).Code);
+
+        var (code, output, error) = await Run(App, "generate", "web", "Site", "--public");
+
+        Assert.Equal((0, ""), (code, error));
+        Assert.Contains("create  src/Acme.Billing.Web/Brand.cs", output, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "ForwardCredentials.cs")));
+        var program = Read("src", "Acme.Billing.Site", "Program.cs");
+        Assert.Contains("options => options.IdempotencyKeys = false", program, StringComparison.Ordinal);
+        Assert.DoesNotContain("ForwardCredentials", program, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_name_thats_taken_the_shared_projects_or_not_a_name_is_refused_writing_nothing()
+    {
+        Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--no-build")).Code);
+        var before = Read("Acme.Billing.slnx");
+
+        var taken = await Run(App, "generate", "web", "Site");
+        var shared = await Run(App, "generate", "web", "Web");
+        var lower = await Run(App, "generate", "web", "admin");
+
+        Assert.Equal(1, taken.Code);
+        Assert.Contains("src/Acme.Billing.Site is already there; nothing was written. Fix: name another web", taken.Error, StringComparison.Ordinal);
+        Assert.Contains("is the app's shared Web project", shared.Error, StringComparison.Ordinal);
+        Assert.Contains(" Fix: ", shared.Error, StringComparison.Ordinal);
+        Assert.Contains("'admin' isn't a web's name. Fix: ", lower.Error, StringComparison.Ordinal);
+        Assert.Equal(before, Read("Acme.Billing.slnx"));
+        Assert.False(Directory.Exists(Path.Combine(App, "src", "Acme.Billing.admin")));
+    }
+
+    [Fact]
+    public async Task Outside_an_app_it_says_where_to_run_it()
+    {
+        var (code, _, error) = await Run(_dir, "generate", "web", "Site");
+
+        Assert.Equal(1, code);
+        Assert.Contains("isn't inside a Levee app", error, StringComparison.Ordinal);
+        Assert.Contains("Fix: run it in the app's directory, or write the app with its web: dotnet levee new <Name> --web Site.", error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("site", "'site' isn't a web's name. Fix: ")]
+    [InlineData("Web", "'Web' isn't a web's name. Fix: ")]
+    public async Task New_refuses_a_web_that_isnt_a_name_before_writing_anything(string web, string said)
+    {
+        var (code, _, error) = await Run(_dir, "new", "Acme.Billing", "--web", web, "--no-build");
+
+        Assert.Equal(1, code);
+        Assert.Contains(said, error, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(App));
+    }
+
+    [Fact]
+    public async Task New_refuses_a_web_named_twice()
+    {
+        var (code, _, error) = await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--web", "Site", "--no-build");
+
+        Assert.Equal(1, code);
+        Assert.Contains("--web Site is named twice. Fix: ", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_subscription_in_contracts_gets_a_live_page_following_it_by_its_route()
+    {
+        Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--no-build")).Code);
+        await File.WriteAllTextAsync(Path.Combine(App, "src", "Acme.Billing.Contracts", "Notes.cs"), """
+            using Levee;
+
+            namespace Acme.Billing.Contracts.Notes;
+
+            public sealed record NoteView(Guid Id, string Text);
+
+            [Operation("notes.watch", "member", Summary = "A tenant's notes as they change.")]
+            public sealed record WatchNotes(string Tenant) : ISubscription<NoteView>, IScopedOperation
+            {
+                string IScopedOperation.ScopeKey => Tenant;
+            }
+            """, TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, (await Run(App, "generate", "web", "Site")).Code);
+
+        var program = Read("src", "Acme.Billing.Site", "Program.cs");
+        Assert.Contains("using Acme.Billing.Contracts.Notes;", program, StringComparison.Ordinal);
+        Assert.Contains("app.MapGet(\"/live/{tenant}/stream\", (string tenant, LeveeClient client, Fragments fragments) =>", program, StringComparison.Ordinal);
+        Assert.Contains("client.Live(new WatchNotes(tenant), ", program, StringComparison.Ordinal);
+        var page = Read("src", "Acme.Billing.Site", "Components", "Pages", "Live.razor");
+        Assert.StartsWith("@page \"/live/{tenant}\"", page, StringComparison.Ordinal);
+        Assert.Contains("sse-connect=\"@($\"/live/{Uri.EscapeDataString(Tenant)}/stream\")\"", page, StringComparison.Ordinal);
+        Assert.Contains("The_live_page_opens_one_stream_for_htmx", Read("tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_a_subscription_there_is_no_live_page()
+    {
+        Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--no-build")).Code);
+
+        Assert.False(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "Components", "Pages", "Live.razor")));
+        Assert.DoesNotContain("live", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void A_webs_packages_are_the_ones_LeveeWebs_sample_is_built_and_tested_with()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(dir!.FullName, "Levee.slnx")))
+        {
+            dir = dir.Parent;
+        }
+        using var sample = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir.FullName, "tests", "Levee.Web.Sample", "ui", "package.json")));
+        var pinned = sample.RootElement.GetProperty("dependencies").EnumerateObject().Select(p => (p.Name, p.Value.GetString()!, false))
+            .Concat(sample.RootElement.GetProperty("devDependencies").EnumerateObject().Select(p => (p.Name, p.Value.GetString()!, true)))
+            .Order();
+
+        Assert.Equal(pinned, GenerateWeb.UiPackages.Order());
+    }
+
+    [Theory]
+    [InlineData("Acme.Billing", "acme")]
+    [InlineData("Ledger", "ledger")]
+    [InlineData("Ac2me.Billing", "ac2me")]
+    public void The_elements_prefix_is_the_apps_first_name(string app, string prefix) => Assert.Equal(prefix, GenerateWeb.Prefix(app));
+}
+
+/// <summary><c>dotnet levee dev</c>'s choices, and its runner over processes that are cheap to start.</summary>
+public sealed class DevTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("levee-dev-").FullName;
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    private static readonly Dev.Runnable Host = new("Host", "/app/src/Acme.Host/Acme.Host.csproj", Web: false);
+    private static readonly Dev.Runnable Site = new("Site", "/app/src/Acme.Site/Acme.Site.csproj", Web: true);
+
+    [Fact]
+    public async Task It_finds_the_apps_hosts_and_webs_but_not_the_shared_web_library()
+    {
+        using var output = new StringWriter();
+        Assert.Equal(0, await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--web", "Site", "--no-build"], output, output, _dir, ct: TestContext.Current.CancellationToken));
+
+        var found = Dev.Find(Path.Combine(_dir, "Acme.Billing"));
+
+        Assert.Equal(new[] { ("Host", false), ("Site", true) }, found.Select(r => (r.Name, r.Web)));
+    }
+
+    [Fact]
+    public void Names_choose_by_the_short_or_the_whole_name_and_none_chooses_all()
+    {
+        Assert.Equal(new[] { Host, Site }, Dev.Choose([Host, Site], []));
+        Assert.Equal(new[] { Site }, Dev.Choose([Host, Site], ["site"]));
+        Assert.Equal(new[] { Site, Host }, Dev.Choose([Host, Site], ["Acme.Site", "Host", "Site"]));
+    }
+
+    [Fact]
+    public void A_name_thats_none_of_them_or_an_app_with_nothing_to_run_is_refused_with_its_fix()
+    {
+        var unknown = Assert.Throws<CliException>(() => Dev.Choose([Host, Site], ["Admin"]));
+        var nothing = Assert.Throws<CliException>(() => Dev.Choose([], []));
+
+        Assert.Equal("Admin isn't one of the app's Hosts or webs (Host, Site). Fix: name one of them, or none to run them all.", unknown.Message);
+        Assert.Contains("The app has no Host or web to run", nothing.Message, StringComparison.Ordinal);
+        Assert.Contains(" Fix: ", nothing.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Outside_an_app_it_says_where_to_run_it()
+    {
+        using var error = new StringWriter();
+
+        Assert.Equal(1, await global::Levee.Cli.Cli.RunAsync(["dev"], TextWriter.Null, error, _dir, ct: TestContext.Current.CancellationToken));
+        Assert.Contains("No solution at or above", error.ToString(), StringComparison.Ordinal);
+        Assert.Contains(" Fix: ", error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(null, "node isn't on the PATH")]
+    [InlineData("v18.20.0\n", "Node.js v18.20.0 is older than Vite runs on")]
+    [InlineData("v22.11.0", "Node.js v22.11.0 is older than Vite runs on")]
+    public void Node_missing_or_too_old_is_refused_with_its_fix(string? version, string said)
+    {
+        var problem = Dev.NodeProblem(version);
+
+        Assert.Contains(said, problem, StringComparison.Ordinal);
+        Assert.Contains("Fix: install Node.js 22 LTS", problem, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("v20.19.0")]
+    [InlineData("v22.12.0")]
+    [InlineData("v24.1.0")]
+    public void Node_vite_runs_on_is_taken(string version) => Assert.Null(Dev.NodeProblem(version));
+
+    [Fact(Timeout = 60_000)]
+    public async Task Each_line_is_prefixed_with_its_process_and_stopping_kills_every_process_with_what_it_started()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "sh is Unix's.");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var output = new StringWriter();
+        var pids = Path.Combine(_dir, "pids");
+        ProcessStartInfo Started(string name) => new("sh", ["-c", $"sleep 30 & echo $! >> {pids}; echo {name} started; wait"]);
+
+        var running = Dev.RunAllAsync([("Host", Started("host")), ("Site", Started("site"))], output, stop.Token);
+        while (Count(output, "started") < 2)
+        {
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+        await stop.CancelAsync();
+
+        Assert.Equal(0, await running);
+        var said = Said(output);
+        Assert.Contains("Host | host started", said, StringComparison.Ordinal);
+        Assert.Contains("Site | site started", said, StringComparison.Ordinal);
+        foreach (var pid in File.ReadAllLines(pids).Select(int.Parse))
+        {
+            Assert.Throws<ArgumentException>(() => Process.GetProcessById(pid));
+        }
+    }
+
+    [Fact(Timeout = 60_000)]
+    public async Task A_process_that_ends_on_its_own_is_said_and_the_rest_go_on()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "sh is Unix's.");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var output = new StringWriter();
+
+        var running = Dev.RunAllAsync([("Host", new ProcessStartInfo("sh", ["-c", "exit 3"])), ("Site", new ProcessStartInfo("sh", ["-c", "echo up; sleep 30"]))],
+            output, stop.Token);
+        while (Count(output, "Host | exited (3)") < 1 || Count(output, "Site | up") < 1)
+        {
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+        Assert.False(running.IsCompleted);
+        await stop.CancelAsync();
+
+        Assert.Equal(0, await running);
+    }
+
+    private static string Said(StringWriter output)
+    {
+        lock (output)
+        {
+            return output.ToString();
+        }
+    }
+
+    private static int Count(StringWriter output, string part) => Said(output).Split(part).Length - 1;
+}

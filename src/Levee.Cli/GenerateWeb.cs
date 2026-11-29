@@ -1,0 +1,893 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace Levee.Cli;
+
+/// <summary>
+/// <c>dotnet levee generate web</c>: a web of the app, a process serving pages that reaches the platform only through its
+/// typed client, with its Vite project, an element, a page sending one operation, a form answering a 422, a live page when
+/// the app has a subscription, and a test rendering them; and, with the first, the app's shared Web project (the theme, the
+/// page-wide elements, the elements every web shows). <c>new --web</c> writes each of its webs through this.
+/// </summary>
+internal static partial class GenerateWeb
+{
+    public const string Command = "generate web";
+
+    /// <summary>The app's shared Web project's own name, beside its webs (src/Acme.Billing.Web).</summary>
+    private const string Shared = "Web";
+
+    /// <summary>The Host's URL when it says none: Kestrel's default.</summary>
+    private const string DefaultPlatform = "http://localhost:5000";
+
+    /// <summary>The first web's port, the next one's after it.</summary>
+    private const int FirstPort = 5101;
+
+    /// <summary>A web's Vite project's packages, as Levee.Web's sample pins them; Levee's own come from its package, never npm.</summary>
+    internal static readonly IReadOnlyList<(string Name, string Version, bool Dev)> UiPackages =
+    [
+        ("htmx-ext-sse", "2.2.4", false),
+        ("htmx.org", "2.0.11", false),
+        ("idiomorph", "0.8.0", false),
+        ("@tailwindcss/vite", "4.3.5", true),
+        ("tailwindcss", "4.3.5", true),
+        ("typescript", "5.9.3", true),
+        ("vite", "8.3.5", true),
+    ];
+
+    public static Task<int> RunAsync(Args args, string workingDirectory, TextWriter output)
+    {
+        var name = args.Positional(1, "the web's name, as Site or Admin");
+        var app = WebApp.Find(workingDirectory, name);
+        var written = Write(app, name, args.Flag("public"), output);
+        var tests = app.Tests is null ? "" : $"\n  dotnet test --filter {app.Name}.Tests.{name}   # its pages, rendered against a platform stubbed on the wire";
+        output.WriteLine($"""
+
+            {name} is written: src/{app.Name}.{name}{(written.Shared ? $", and src/{app.Name}.{Shared}, what the app's webs share (the theme, the handler forwarding credentials, the page-wide elements, shared elements)" : "")}. Next:
+              dotnet build                       # copies Levee's runtime and Vite plugin into the web's ui/.levee
+              dotnet levee dev                   # every Host and web at once under dotnet watch, each web's Vite with it{tests}
+            Its Vite project installs on its first run (Node.js 20.19 or 22.12 and later): commit ui/package-lock.json, which dotnet publish installs from.
+            """);
+        return Task.FromResult(0);
+    }
+
+    internal sealed record Written(bool Shared);
+
+    /// <summary>Plans the web and writes it, every file at once: one already there refuses it all before anything is written.</summary>
+    internal static Written Write(WebApp app, string name, bool isPublic, TextWriter output)
+    {
+        var plan = new GenerateAdapter.Plan(app.Root);
+        var shared = Plan(plan, app, name, isPublic);
+        if (plan.Kept.Count > 0)
+        {
+            throw new CliException($"{plan.Display(plan.Kept[0])} is already there; nothing was written. Fix: name another web, or move what's there aside.");
+        }
+        plan.Write();
+        foreach (var change in plan.Changes)
+        {
+            output.WriteLine($"  {(change.Before is null ? "create" : "update")}  {plan.Display(change.Path)}");
+        }
+        return new(shared);
+    }
+
+    /// <summary>Every file the web writes and every edit it makes; whether it writes the shared project too.</summary>
+    internal static bool Plan(GenerateAdapter.Plan plan, WebApp app, string name, bool isPublic)
+    {
+        var shared = Path.Combine(app.Root, "src", $"{app.Name}.{Shared}", $"{app.Name}.{Shared}.csproj");
+        var writesShared = !File.Exists(shared);
+        var prefix = Prefix(app.Name);
+        var sharedTime = writesShared || File.Exists(Path.Combine(Path.GetDirectoryName(shared)!, "ui", "src", "elements", $"{prefix}-time.ts"));
+        var central = GenerateAdapter.Central(app.Solution, app.Root);
+        var version = central is null ? GenerateAdapter.LeveeVersion(File.ReadAllText(app.Contracts)) : null;
+        var web = new Web(app, name, prefix, isPublic, sharedTime, version, Subscription.Find(app), Port(app));
+
+        foreach (var (path, content) in writesShared ? SharedFiles(app, prefix, version) : [])
+        {
+            plan.Create(Path.Combine(app.Root, path), content);
+        }
+        // A shared project from before it held the handler gets it with the first web that forwards credentials.
+        var forward = Path.Combine(Path.GetDirectoryName(shared)!, "ForwardCredentials.cs");
+        if (!writesShared && !isPublic && !File.Exists(forward))
+        {
+            plan.Create(forward, ForwardCredentials(app));
+        }
+        foreach (var (path, content) in web.Content())
+        {
+            plan.Create(Path.Combine(app.Root, path), content);
+        }
+        plan.Edit(app.Solution, text => AddToSolution(text, [.. writesShared ? [$"src/{app.Name}.{Shared}/{app.Name}.{Shared}.csproj"] : Array.Empty<string>(),
+            $"src/{app.Name}.{name}/{app.Name}.{name}.csproj"]));
+        if (central is not null)
+        {
+            plan.Edit(central, text => GenerateAdapter.AddPackageVersion(GenerateAdapter.AddPackageVersion(text, "Levee.Web"), "Levee.Client"));
+        }
+        if (app.Tests is not null)
+        {
+            plan.Edit(app.Tests, text => GenerateAdapter.AddItem(text, "ProjectReference",
+                $"""<ProjectReference Include="{Relative(Path.GetDirectoryName(app.Tests)!, Path.Combine(app.Root, "src", $"{app.Name}.{name}", $"{app.Name}.{name}.csproj"))}" />"""));
+            var tests = Path.GetDirectoryName(app.Tests)!;
+            // Shared by every web's tests, and the app's own once written: never refused, never rewritten.
+            if (Path.Combine(tests, "Webs", "StubPlatform.cs") is var stub && !File.Exists(stub))
+            {
+                plan.Create(stub, Web.Stub(Files.RootNamespace(app.Tests)));
+            }
+            plan.Create(Path.Combine(tests, name, $"{name}PagesTests.cs"), web.Tests(Files.RootNamespace(app.Tests)));
+        }
+        var ignore = Path.Combine(app.Root, ".gitignore");
+        if (File.Exists(ignore))
+        {
+            plan.Edit(ignore, text => Ignored(text, "node_modules/", "wwwroot/dist/"));
+        }
+        return writesShared;
+    }
+
+    /// <summary>The app's element prefix: its first name, lowercased (Acme.Billing's elements are acme-*).</summary>
+    internal static string Prefix(string app)
+    {
+        var first = new string([.. app.Split('.')[0].ToLowerInvariant().Where(char.IsAsciiLetterOrDigit)]);
+        return first.Length > 0 && char.IsAsciiLetterLower(first[0]) ? first : "x";
+    }
+
+    /// <summary>A port no web of the app's launch settings has yet.</summary>
+    private static int Port(WebApp app)
+    {
+        var taken = Directory.EnumerateDirectories(Path.Combine(app.Root, "src"))
+            .Select(d => Path.Combine(d, "Properties", "launchSettings.json"))
+            .Where(File.Exists)
+            .SelectMany(f => LocalPort().Matches(File.ReadAllText(f)).Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)))
+            .ToHashSet();
+        var port = FirstPort;
+        while (taken.Contains(port))
+        {
+            port++;
+        }
+        return port;
+    }
+
+    /// <summary>The Host's URL as its launch settings say it, or Kestrel's default.</summary>
+    private static string Platform(WebApp app)
+    {
+        foreach (var host in Files.ProjectsOf(app.Root, "Host"))
+        {
+            var settings = Path.Combine(Path.GetDirectoryName(host)!, "Properties", "launchSettings.json");
+            if (File.Exists(settings) && LocalUrl().Match(File.ReadAllText(settings)) is { Success: true } url)
+            {
+                return url.Value;
+            }
+        }
+        return DefaultPlatform;
+    }
+
+    private static string AddToSolution(string text, IReadOnlyList<string> projects)
+    {
+        foreach (var project in projects.Where(p => !text.Contains($"\"{p}\"", StringComparison.Ordinal)))
+        {
+            var lines = SourceProject().Matches(text);
+            if (lines.Count == 0)
+            {
+                var end = text.LastIndexOf("</Solution>", StringComparison.Ordinal);
+                text = end < 0 ? text : text.Insert(end, $"  <Project Path=\"{project}\" />\n");
+                continue;
+            }
+            var last = lines[^1];
+            text = text.Insert(last.Index + last.Length, $"{last.Groups["indent"].Value}<Project Path=\"{project}\" />\n");
+        }
+        return text;
+    }
+
+    private static string Ignored(string text, params string[] patterns)
+    {
+        var lines = text.Split('\n').Select(l => l.Trim()).ToHashSet(StringComparer.Ordinal);
+        var missing = patterns.Where(p => !lines.Contains(p)).ToList();
+        if (missing.Count == 0)
+        {
+            return text;
+        }
+        var separator = text.Length == 0 || text.EndsWith('\n') ? "" : "\n";
+        return $"{text}{separator}{string.Join("", missing.Select(p => p + "\n"))}";
+    }
+
+    private static string Relative(string from, string to) => Path.GetRelativePath(from, to).Replace(Path.DirectorySeparatorChar, '/');
+
+    private static string Package(string name, string? version) =>
+        version is null ? $"""    <PackageReference Include="{name}" />""" : $"""    <PackageReference Include="{name}" Version="{version}" />""";
+
+    /// <summary>The app's shared Web project: a Razor library every web references, never a process of its own.</summary>
+    private static Dictionary<string, string> SharedFiles(WebApp app, string prefix, string? version)
+    {
+        var dir = $"src/{app.Name}.{Shared}";
+        var ns = $"{app.Name}.{Shared}";
+        return new()
+        {
+            [$"{dir}/{app.Name}.{Shared}.csproj"] = $"""
+                <Project Sdk="Microsoft.NET.Sdk.Razor">
+                  <PropertyGroup>
+                    <LeveeRole>Web</LeveeRole>
+                  </PropertyGroup>
+                  <ItemGroup>
+                {Package("Levee.Web", version)}
+                  </ItemGroup>
+                </Project>
+
+                """,
+            [$"{dir}/ForwardCredentials.cs"] = ForwardCredentials(app),
+            [$"{dir}/Brand.cs"] = $$"""
+                using Levee.Web;
+
+                namespace {{ns}};
+
+                /// <summary>
+                /// The brand every web of the app is styled by: each role's value, which <c>&lt;ThemeVariables&gt;</c> emits as CSS variables,
+                /// so one stylesheet serves every web. Markup names a role (bg-primary), never a color.
+                /// </summary>
+                public static class Brand
+                {
+                    public static LeveeTheme Theme { get; } = new()
+                    {
+                        Background = new ThemeColor("#ffffff", "#0b0b0f"),
+                        Foreground = new ThemeColor("#111827", "#f3f4f6"),
+                        Muted = new ThemeColor("#f3f4f6", "#1f2937"),
+                        MutedForeground = new ThemeColor("#6b7280", "#9ca3af"),
+                        Card = new ThemeColor("#ffffff", "#111827"),
+                        CardForeground = new ThemeColor("#111827", "#f3f4f6"),
+                        Primary = "#4f46e5",
+                        PrimaryForeground = "#ffffff",
+                        Secondary = new ThemeColor("#e5e7eb", "#374151"),
+                        SecondaryForeground = new ThemeColor("#111827", "#f3f4f6"),
+                        Accent = new ThemeColor("#eef2ff", "#312e81"),
+                        AccentForeground = new ThemeColor("#3730a3", "#e0e7ff"),
+                        Destructive = "#b91c1c",
+                        DestructiveForeground = "#ffffff",
+                        Border = new ThemeColor("#e5e7eb", "#374151"),
+                        Input = new ThemeColor("#d1d5db", "#4b5563"),
+                        Ring = "#6366f1",
+                        RadiusControl = "0.5rem",
+                        RadiusCard = "0.75rem",
+                        FontSans = "ui-sans-serif, system-ui, sans-serif",
+                    };
+                }
+
+                """,
+            [$"{dir}/Components/_Imports.razor"] = """
+                @using Microsoft.AspNetCore.Components.Web
+
+                """,
+            [$"{dir}/Components/PageWide.razor"] = """
+                @* What every page shows, after its content in each web's layout: a toast the server sends, a failure htmx met, focus after a swap. *@
+                <levee-toasts class="block">
+                    <ol data-toasts aria-live="polite" class="fixed bottom-4 right-4 flex flex-col gap-2"></ol>
+                    <template><li data-toast role="status" class="flex items-center gap-2 rounded-card bg-card p-4 text-card-foreground shadow-card"><span data-slot="message"></span><button type="button" data-dismiss class="text-muted-foreground">Dismiss</button></li></template>
+                </levee-toasts>
+                <levee-failure class="block">
+                    <div data-failure hidden role="alert" class="fixed bottom-4 left-4 flex flex-col gap-2 rounded-card bg-destructive p-4 text-destructive-foreground">
+                        <p data-slot="message">Something went wrong. Try again.</p>
+                        <small data-slot="trace"></small>
+                        <button type="button" data-dismiss>Dismiss</button>
+                    </div>
+                </levee-failure>
+                <levee-focus></levee-focus>
+
+                """,
+            [$"{dir}/ui/src/elements/{prefix}-time.ts"] = $$"""
+                import { LeveeElement } from 'levee';
+
+                /**
+                 * A time the server rendered in UTC, shown in the reader's own zone and language:
+                 * <{{prefix}}-time><time datetime="2026-11-29T09:00:00Z">2026-11-29 09:00:00Z</time></{{prefix}}-time>.
+                 */
+                export default class {{Class(prefix + "-time")}} extends LeveeElement {
+                  protected connected(): void {
+                    const time = this.querySelector('time');
+                    if (time === null) return;
+                    const at = new Date(time.dateTime);
+                    if (!Number.isNaN(at.getTime())) time.textContent = at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+                  }
+                }
+
+                declare global {
+                  interface HTMLElementTagNameMap {
+                    '{{prefix}}-time': {{Class(prefix + "-time")}};
+                  }
+                }
+
+                """,
+        };
+    }
+
+    private static string ForwardCredentials(WebApp app) => $$"""
+        using Microsoft.AspNetCore.Http;
+
+        namespace {{app.Name}}.{{Shared}};
+
+        /// <summary>
+        /// The page's caller on each platform call, for every web that signs in: the credentials the browser sent go with it, so
+        /// the platform makes the principal and no web decides who anyone is. With a sign-in of the webs' own (a cookie), forward
+        /// its token instead (await http.GetTokenAsync("access_token")).
+        /// </summary>
+        public sealed class ForwardCredentials(IHttpContextAccessor accessor) : DelegatingHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                ArgumentNullException.ThrowIfNull(request);
+                if (accessor.HttpContext?.Request.Headers.Authorization.ToString() is { Length: > 0 } authorization)
+                {
+                    request.Headers.TryAddWithoutValidation("Authorization", authorization);
+                }
+                return base.SendAsync(request, cancellationToken);
+            }
+        }
+
+        """;
+
+    private static string Class(string tag) => string.Concat(tag.Split('-').Select(p => char.ToUpperInvariant(p[0]) + p[1..]));
+
+    /// <summary>One web's files, its test's and the platform stub its tests share.</summary>
+    private sealed record Web(WebApp App, string Name, string Prefix, bool Public, bool SharedTime, string? Version, Subscription? Live, int Port)
+    {
+        private string Project => $"{App.Name}.{Name}";
+
+        private string Dir => $"src/{Project}";
+
+        private string Contracts => Files.RootNamespace(App.Contracts);
+
+        private string Time(string at)
+        {
+            var time = $"""<time datetime="@({at}.ToString("O", CultureInfo.InvariantCulture))">@({at}.ToString("u", CultureInfo.InvariantCulture))</time>""";
+            return SharedTime ? $"<{Prefix}-time>{time}</{Prefix}-time>" : time;
+        }
+
+        public Dictionary<string, string> Content()
+        {
+            var shared = $"{App.Name}.{Shared}";
+            var files = new Dictionary<string, string>
+            {
+                [$"{Dir}/{Project}.csproj"] = $"""
+                    <Project Sdk="Microsoft.NET.Sdk.Web">
+                      <PropertyGroup>
+                        <LeveeRole>Web</LeveeRole>
+                      </PropertyGroup>
+                      <ItemGroup>
+                        <ProjectReference Include="{Relative(Path.Combine(App.Root, Dir), App.Contracts)}" />
+                        <ProjectReference Include="../{shared}/{shared}.csproj" />
+                    {Package("Levee.Client", Version)}
+                    {Package("Levee.Web", Version)}
+                      </ItemGroup>
+                    </Project>
+
+                    """,
+                [$"{Dir}/Program.cs"] = Program(),
+                [$"{Dir}/Entry.cs"] = $$"""
+                    namespace {{Project}};
+
+                    /// <summary>The web, for a test's <c>WebApplicationFactory&lt;Entry&gt;</c>: every web app's top-level <c>Program</c> is public and unnamespaced, so a second's would be ambiguous.</summary>
+                    public sealed class Entry;
+
+                    """,
+                [$"{Dir}/appsettings.json"] = $$"""
+                    {
+                      "Platform": "{{Platform(App)}}",
+                      "Logging": {
+                        "LogLevel": {
+                          "Default": "Information",
+                          "Microsoft.AspNetCore": "Warning"
+                        }
+                      }
+                    }
+
+                    """,
+                [$"{Dir}/Properties/launchSettings.json"] = $$"""
+                    {
+                      "profiles": {
+                        "{{Project}}": {
+                          "commandName": "Project",
+                          "launchBrowser": false,
+                          "applicationUrl": "http://localhost:{{Port.ToString(CultureInfo.InvariantCulture)}}",
+                          "environmentVariables": {
+                            "ASPNETCORE_ENVIRONMENT": "Development"
+                          }
+                        }
+                      }
+                    }
+
+                    """,
+                [$"{Dir}/Components/_Imports.razor"] = $"""
+                    @using System.Globalization
+                    @using Levee.Web
+                    @using Microsoft.AspNetCore.Components.Routing
+                    @using Microsoft.AspNetCore.Components.Web
+                    @using {Contracts}.Health
+                    @using {Project}
+                    @using {Project}.Components
+                    @using {shared}
+                    @using {shared}.Components
+
+                    """,
+                [$"{Dir}/Components/App.razor"] = $"""
+                    <!DOCTYPE html>
+                    <html lang="en">
+                    <head>
+                        <meta charset="utf-8" />
+                        <meta name="viewport" content="width=device-width, initial-scale=1" />
+                        <title>{App.Name}: {Name}</title>
+                        <ThemeVariables Theme="Brand.Theme" />
+                        <ViteAssets />
+                    </head>
+                    <body class="bg-background font-sans text-foreground">
+                        <Routes />
+                        <PageWide />
+                    </body>
+                    </html>
+
+                    """,
+                [$"{Dir}/Components/Routes.razor"] = """
+                    <Router AppAssembly="typeof(Entry).Assembly">
+                        <Found Context="route"><RouteView RouteData="route" /></Found>
+                    </Router>
+
+                    """,
+                [$"{Dir}/Components/Pages/Home.razor"] = $"""
+                    @page "/"
+                    <main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
+                        <h1 class="text-2xl font-semibold">{App.Name}: {Name}</h1>
+                        <section id="ping" hx-get="/ping" hx-trigger="load" class="rounded-card bg-card p-4 text-card-foreground">
+                            <p class="text-muted-foreground">Asking the platform...</p>
+                        </section>
+                        <HelloForm />{(Live is null ? "" : $"\n    <a href=\"{Live.SamplePath}\" class=\"text-primary\">Live</a>")}
+                    </main>
+
+                    """,
+                [$"{Dir}/Components/PingAnswer.razor"] = $$"""
+                    <p>The platform answered at {{Time("Pong.At")}}.</p>
+
+                    @code {
+                        [Parameter, EditorRequired] public Pong Pong { get; set; } = null!;
+                    }
+
+                    """,
+                [$"{Dir}/Components/HelloForm.razor"] = $$"""
+                    <form id="hello" hx-post="/hello" hx-target="this" hx-swap="outerHTML" class="flex flex-col gap-2 rounded-card bg-card p-4 text-card-foreground">
+                        <label for="name" class="text-sm font-medium">Your name</label>
+                        <{{Prefix}}-count class="flex flex-col gap-1">
+                            <input id="name" name="name" value="@Name" maxlength="80" aria-invalid="@(Error is null ? "false" : "true")" aria-describedby="name-error"
+                                   class="rounded-control border border-input bg-background p-2" />
+                            <output class="text-xs text-muted-foreground"></output>
+                        </{{Prefix}}-count>
+                        @if (Error is not null)
+                        {
+                            <p id="name-error" class="text-sm text-destructive">@Error</p>
+                        }
+                        @if (Answered is not null)
+                        {
+                            <p data-focus tabindex="-1">Hello, @Name.</p>
+                            <PingAnswer Pong="Answered" />
+                        }
+                        <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Say hello</button>
+                    </form>
+
+                    @code {
+                        [Parameter] public string? Name { get; set; }
+
+                        [Parameter] public string? Error { get; set; }
+
+                        [Parameter] public Pong? Answered { get; set; }
+                    }
+
+                    """,
+                [$"{Dir}/ui/package.json"] = $$"""
+                    {
+                      "name": "{{Project.ToLowerInvariant().Replace('.', '-')}}",
+                      "private": true,
+                      "type": "module",
+                      "dependencies": {
+                    {{string.Join(",\n", UiPackages.Where(p => !p.Dev).Select(p => $"    \"{p.Name}\": \"{p.Version}\""))}}
+                      },
+                      "devDependencies": {
+                    {{string.Join(",\n", UiPackages.Where(p => p.Dev).Select(p => $"    \"{p.Name}\": \"{p.Version}\""))}}
+                      }
+                    }
+
+                    """,
+                [$"{Dir}/ui/tsconfig.json"] = $$"""
+                    {
+                      "extends": "./.levee/tsconfig.base.json",
+                      "include": ["src", "../../{{shared}}/ui/src"]
+                    }
+
+                    """,
+                [$"{Dir}/ui/vite.config.ts"] = """
+                    import tailwindcss from '@tailwindcss/vite';
+                    import { defineConfig } from 'vite';
+                    import levee from './.levee/vite.js';
+
+                    export default defineConfig({ plugins: [levee(), tailwindcss()] });
+
+                    """,
+                [$"{Dir}/ui/src/main.ts"] = """
+                    import 'levee';
+
+                    """,
+                [$"{Dir}/ui/src/main.css"] = """
+                    @import "../.levee/theme.css";
+
+                    """,
+                [$"{Dir}/ui/src/elements/{Prefix}-count.ts"] = $$"""
+                    import { LeveeElement } from 'levee';
+
+                    /** How much its field holds, and may: <{{Prefix}}-count><input maxlength="80" /><output></output></{{Prefix}}-count>. */
+                    export default class {{Class(Prefix + "-count")}} extends LeveeElement {
+                      protected connected(): void {
+                        const field = this.querySelector('input, textarea');
+                        const output = this.querySelector('output');
+                        if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || output === null) return;
+                        const show = (): void => {
+                          output.textContent = field.maxLength > 0 ? `${field.value.length}/${field.maxLength}` : `${field.value.length}`;
+                        };
+                        show();
+                        this.on(field, 'input', show);
+                      }
+                    }
+
+                    declare global {
+                      interface HTMLElementTagNameMap {
+                        '{{Prefix}}-count': {{Class(Prefix + "-count")}};
+                      }
+                    }
+
+                    """,
+            };
+            if (Live is not null)
+            {
+                files[$"{Dir}/Components/Pages/Live.razor"] = $$"""
+                    @page "{{Live.Page}}"
+                    <main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
+                        <h1 class="text-2xl font-semibold">{{Live.Name}}</h1>
+                        <div hx-ext="sse" sse-connect="@($"{{Live.Stream}}")">
+                            <ol id="live" sse-swap="item" hx-swap="beforeend" class="flex flex-col gap-2"></ol>
+                        </div>
+                    </main>
+
+                    @code {
+                    {{string.Join("\n\n", Live.Parameters.Select(p => $"    [Parameter] public {p.Type} {p.Property} {{ get; set; }}{(p.Type == "string" ? " = \"\";" : "")}"))}}
+                    }
+
+                    """;
+                files[$"{Dir}/Components/LiveItem.razor"] = """
+                    <li class="rounded-card bg-card p-4 text-card-foreground">@Item</li>
+
+                    @code {
+                        [Parameter, EditorRequired] public object Item { get; set; } = null!;
+                    }
+
+                    """;
+            }
+            return files;
+        }
+
+        private string Program()
+        {
+            string[] usings =
+            [
+                "Levee.Client",
+                "Levee.Web",
+                "Microsoft.AspNetCore.Mvc",
+                Contracts,
+                $"{Contracts}.Health",
+                .. Live is not null && Live.Namespace != $"{Contracts}.Health" && Live.Namespace != Contracts ? [Live.Namespace] : Array.Empty<string>(),
+                .. Public ? Array.Empty<string>() : [$"{App.Name}.{Shared}"],
+                $"{Project}.Components",
+            ];
+            var client = Public
+                ? """
+                    // The platform, reached only through its typed client. A public site sends as no one, so its writes carry no key and
+                    // are sent once.
+                    builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform, options => options.IdempotencyKeys = false);
+                    """
+                : """
+                    // The platform, reached only through its typed client, each call as the page's caller: the credentials the browser sent go with it.
+                    builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();
+                    builder.Services.AddTransient<ForwardCredentials>();
+                    """;
+            var live = Live is null ? "" : $$"""
+
+                // One stream per page: each item {{Live.Name}} sends, rendered as it comes, for htmx's SSE extension to add to the list.
+                app.MapGet("{{Live.Page}}/stream", ({{string.Join(", ", Live.Parameters.Select(p => $"{p.Type} {p.Argument}"))}}{{(Live.Parameters.Count > 0 ? ", " : "")}}LeveeClient client, Fragments fragments) =>
+                    client.Live(new {{Live.Name}}({{string.Join(", ", Live.Parameters.Select(p => p.Argument))}}), async (item, _) => LiveEvent.Html("item", await fragments.RenderAsync<LiveItem>(new { Item = item }))));
+                """;
+            return $$"""
+                {{string.Concat(usings.Distinct().Select(u => $"using {u};\n"))}}
+                var builder = WebApplication.CreateBuilder(args);
+                builder.Services.AddLeveeWeb();
+                var platform = new Uri(builder.Configuration["Platform"]
+                    ?? throw new InvalidOperationException("Platform is required: the URL of the Host that serves the app's catalog at /ops."));
+                {{client}}
+
+                var app = builder.Build();
+
+                // A fragment for htmx: what the platform answered, or its failure as the page shows one.
+                app.MapGet("/ping", async (LeveeClient client, CancellationToken ct) =>
+                    LeveeResults.Answer(await client.SendAsync(new Ping(), ct), pong => LeveeResults.Fragment<PingAnswer>(new { Pong = pong })));
+
+                // A form refused is answered 422, the form again with what's wrong, swapped where it is.
+                app.MapPost("/hello", async ([FromForm] string? name, LeveeClient client, CancellationToken ct) =>
+                {
+                    if (string.IsNullOrWhiteSpace(name))
+                    {
+                        return LeveeResults.Invalid<HelloForm>(new { Name = name, Error = "Write your name first." });
+                    }
+                    return LeveeResults.Answer(await client.SendAsync(new Ping(), ct),
+                        pong => LeveeResults.Fragment<HelloForm>(new { Name = name, Answered = pong }),
+                        refused => LeveeResults.Invalid<HelloForm>(new { Name = name, Error = refused.Message }));
+                });{{live}}
+
+                app.MapLeveeWeb<App>();
+
+                app.Run();
+
+                """;
+        }
+
+        public static string Stub(string tests) => $$"""
+            using System.Net;
+            using System.Text;
+
+            namespace {{tests}}.Webs;
+
+            /// <summary>The platform on the wire, as a web's typed client reaches it: each operation answered as a test says, each call kept.</summary>
+            public sealed class StubPlatform : HttpMessageHandler
+            {
+                private readonly Dictionary<string, string> _answers = new(StringComparer.Ordinal);
+
+                public List<string> Sent { get; } = [];
+
+                /// <summary>What <paramref name="operation"/> answers from now on, as the platform writes it.</summary>
+                public void Answer(string operation, string json) => _answers[operation] = json;
+
+                protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+                {
+                    var operation = request.RequestUri!.AbsolutePath.Replace("/ops/", "", StringComparison.Ordinal);
+                    Sent.Add(operation);
+                    return Task.FromResult(_answers.TryGetValue(operation, out var json)
+                        ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") }
+                        : new HttpResponseMessage(HttpStatusCode.NotFound));
+                }
+            }
+
+            """;
+
+        public string Tests(string tests) => $$""""
+            using System.Net;
+            using Levee.Client;
+            using Microsoft.AspNetCore.Hosting;
+            using Microsoft.AspNetCore.Mvc.Testing;
+            using Microsoft.AspNetCore.TestHost;
+            using Microsoft.Extensions.DependencyInjection;
+            using {{tests}}.Webs;
+
+            namespace {{tests}}.{{Name}};
+
+            /// <summary>
+            /// The {{Name}}'s pages as a browser gets them, through the web's own composition, against a platform stubbed on the wire;
+            /// in Development, where a page links Vite's dev server and a test server starts none.
+            /// </summary>
+            public sealed class {{Name}}PagesTests : IAsyncDisposable
+            {
+                private const string Pong = """{"at":"2026-11-29T09:00:00+00:00"}""";
+
+                private readonly StubPlatform _platform = new();
+                private readonly WebApplicationFactory<{{Project}}.Entry> _web;
+
+                public {{Name}}PagesTests() => _web = new WebApplicationFactory<{{Project}}.Entry>().WithWebHostBuilder(web =>
+                {
+                    web.UseEnvironment("Development");
+                    web.ConfigureTestServices(services => services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => _platform));
+                });
+
+                public ValueTask DisposeAsync() => _web.DisposeAsync();
+
+                private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+                [Fact]
+                public async Task The_home_page_links_vite_and_the_theme_and_asks_the_platform_once_its_loaded()
+                {
+                    var page = await _web.CreateClient().GetStringAsync("/", Ct);
+
+                    Assert.Contains("<script type=\"module\" src=\"/_vite/src/main.ts\"></script>", page, StringComparison.Ordinal);
+                    Assert.Contains("--theme-color-primary:", page, StringComparison.Ordinal);
+                    Assert.Contains("hx-get=\"/ping\"", page, StringComparison.Ordinal);
+                    Assert.Contains("<levee-toasts", page, StringComparison.Ordinal);
+                    Assert.Empty(_platform.Sent);
+                }
+
+                [Fact]
+                public async Task Ping_goes_through_the_typed_client_and_its_answer_is_a_fragment()
+                {
+                    _platform.Answer("health.ping", Pong);
+                    using var request = new HttpRequestMessage(HttpMethod.Get, "/ping");
+                    request.Headers.Add("HX-Request", "true");
+
+                    using var response = await _web.CreateClient().SendAsync(request, Ct);
+                    var fragment = await response.Content.ReadAsStringAsync(Ct);
+
+                    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                    Assert.Contains("datetime=\"2026-11-29T09:00:00.0000000", fragment, StringComparison.Ordinal);
+                    Assert.DoesNotContain("<html", fragment, StringComparison.Ordinal);
+                    Assert.Equal("health.ping", Assert.Single(_platform.Sent));
+                }
+
+                [Fact]
+                public async Task A_form_without_a_name_is_answered_422_as_the_form_again_and_one_with_a_name_is_sent()
+                {
+                    _platform.Answer("health.ping", Pong);
+                    var client = _web.CreateClient();
+                    var token = Token(await client.GetStringAsync("/", Ct));
+
+                    using var refused = await client.SendAsync(Hello("", token), Ct);
+                    var form = await refused.Content.ReadAsStringAsync(Ct);
+                    using var sent = await client.SendAsync(Hello("Ada", token), Ct);
+
+                    Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+                    Assert.StartsWith("<form id=\"hello\"", form.Trim(), StringComparison.Ordinal);
+                    Assert.Contains("aria-invalid=\"true\"", form, StringComparison.Ordinal);
+                    Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
+                    Assert.Contains("Hello, Ada.", await sent.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+                    Assert.Equal("health.ping", Assert.Single(_platform.Sent));
+                }{{LiveTest()}}
+
+                /// <summary>The page's antiforgery token, which htmx sends as a header on every request that isn't a GET.</summary>
+                private static string Token(string page)
+                {
+                    const string Meta = "name=\"levee-antiforgery\" content=\"";
+                    var start = page.IndexOf(Meta, StringComparison.Ordinal) + Meta.Length;
+                    return page[start..page.IndexOf('"', start)];
+                }
+
+                private static HttpRequestMessage Hello(string name, string token)
+                {
+                    var request = new HttpRequestMessage(HttpMethod.Post, "/hello") { Content = new FormUrlEncodedContent([new("name", name)]) };
+                    request.Headers.Add("HX-Request", "true");
+                    request.Headers.Add("RequestVerificationToken", token);
+                    return request;
+                }
+            }
+
+            """";
+
+        private string LiveTest() => Live is null ? "" : $$"""
+
+
+                [Fact]
+                public async Task The_live_page_opens_one_stream_for_htmx()
+                {
+                    var page = await _web.CreateClient().GetStringAsync("{{Live.SamplePath}}", Ct);
+
+                    Assert.Contains("sse-connect=\"{{Live.SamplePath}}/stream\"", page, StringComparison.Ordinal);
+                }
+            """;
+    }
+
+    [GeneratedRegex("""^(?<indent>[ \t]*)<Project\s+Path="src/[^"]*"[^\n]*/>[ \t]*\n""", RegexOptions.Multiline)]
+    private static partial Regex SourceProject();
+
+    [GeneratedRegex("""https?://localhost:(\d+)""")]
+    private static partial Regex LocalPort();
+
+    [GeneratedRegex("""https?://localhost:\d+""")]
+    private static partial Regex LocalUrl();
+}
+
+/// <summary>The app a web is written into: its solution, its Contracts project, and its tests', from the directory it's run in.</summary>
+internal sealed partial record WebApp(string Root, string Name, string Solution, string Contracts, string? Tests)
+{
+    public static WebApp Find(string workingDirectory, string web)
+    {
+        if (!WebName().IsMatch(web))
+        {
+            throw new CliException($"'{web}' isn't a web's name. Fix: one PascalCase word for what it serves: Site, Admin, Portal.");
+        }
+        string? root = null;
+        for (var dir = new DirectoryInfo(workingDirectory); dir is not null && root is null; dir = dir.Parent)
+        {
+            if (dir.EnumerateFiles("*.slnx").Any() || dir.EnumerateFiles("*.sln").Any())
+            {
+                root = dir.FullName;
+            }
+        }
+        var solutions = root is null ? [] : Directory.GetFiles(root, "*.slnx");
+        var contracts = root is null ? [] : Files.ProjectsOf(root, "Contracts");
+        if (root is null || solutions.Length == 0 || contracts.Count == 0)
+        {
+            throw new CliException($"{workingDirectory} isn't inside a Levee app: no .slnx with a Contracts project (<LeveeRole>Contracts</LeveeRole>) at or above it. "
+                + $"Fix: run it in the app's directory, or write the app with its web: dotnet levee new <Name> --web {web}.");
+        }
+        if (solutions.Length > 1)
+        {
+            throw new CliException($"{root} has {solutions.Length} solutions ({string.Join(", ", solutions.Select(Path.GetFileName))}), so which the web joins isn't clear. Fix: keep the app's one .slnx there.");
+        }
+        var name = Path.GetFileNameWithoutExtension(solutions[0]);
+        if (web == "Web")
+        {
+            throw new CliException($"src/{name}.Web is the app's shared Web project, which its webs reference. Fix: name the web for what it serves: Site, Admin, Portal.");
+        }
+        var project = Path.Combine(root, "src", $"{name}.{web}");
+        if (Directory.Exists(project) || Files.ProjectsOf(root, "Web").Any(p => Path.GetFileNameWithoutExtension(p) == $"{name}.{web}"))
+        {
+            throw new CliException($"src/{name}.{web} is already there; nothing was written. Fix: name another web (dotnet levee generate web Admin), or move src/{name}.{web} aside first.");
+        }
+        var contract = contracts.FirstOrDefault(c => Path.GetFileNameWithoutExtension(c) == $"{name}.Contracts") ?? (contracts.Count == 1 ? contracts[0] : null)
+            ?? throw new CliException($"The app has {contracts.Count} Contracts projects and none is {name}.Contracts, so which catalog the web's client is typed by isn't clear. Fix: run it in an app whose catalog is {name}.Contracts.");
+        var tests = Files.ProjectsOf(root, "Test");
+        return new(root, name, solutions[0], contract,
+            tests.FirstOrDefault(t => Path.GetFileNameWithoutExtension(t) == $"{name}.Tests") ?? (tests.Count == 1 ? tests[0] : null));
+    }
+
+    [GeneratedRegex("^[A-Z][A-Za-z0-9]*$")]
+    private static partial Regex WebName();
+}
+
+/// <summary>A subscription a live page can follow: a positional record in Contracts, each of its members a route's value.</summary>
+internal sealed partial record Subscription(string Name, string Namespace, IReadOnlyList<Subscription.Member> Parameters)
+{
+    internal sealed record Member(string Type, string Property)
+    {
+        public string Argument => char.ToLowerInvariant(Property[0]) + Property[1..];
+
+        public string Constraint => Type switch
+        {
+            "Guid" => ":guid",
+            "int" => ":int",
+            "long" => ":long",
+            _ => "",
+        };
+
+        public string Sample => Type switch
+        {
+            "Guid" => "00000000-0000-0000-0000-000000000001",
+            "int" or "long" => "1",
+            _ => "acme",
+        };
+    }
+
+    private static readonly HashSet<string> Routable = new(StringComparer.Ordinal) { "string", "Guid", "int", "long" };
+
+    public string Page => "/live" + string.Concat(Parameters.Select(p => $"/{{{p.Argument}{p.Constraint}}}"));
+
+    public string Stream => "/live" + string.Concat(Parameters.Select(p => p.Type == "string" ? $"/{{Uri.EscapeDataString({p.Property})}}" : $"/{{{p.Property}}}")) + "/stream";
+
+    /// <summary>The live page's path for a test, a value for each member.</summary>
+    public string SamplePath => "/live" + string.Concat(Parameters.Select(p => "/" + p.Sample));
+
+    /// <summary>The first subscription in the app's Contracts whose members a page's route can carry, or none.</summary>
+    public static Subscription? Find(WebApp app)
+    {
+        var dir = Path.GetDirectoryName(app.Contracts)!;
+        foreach (var file in Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            var path = Path.GetRelativePath(dir, file).Replace('\\', '/');
+            if (path.StartsWith("bin/", StringComparison.Ordinal) || path.StartsWith("obj/", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            var text = File.ReadAllText(file);
+            if (FileNamespace().Match(text) is not { Success: true } ns)
+            {
+                continue;
+            }
+            foreach (Match record in Positional().Matches(text))
+            {
+                var members = record.Groups["members"].Value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                    .Select(m => m.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                    .ToList();
+                if (members.All(m => m.Length == 2 && Routable.Contains(m[0])))
+                {
+                    return new(record.Groups["name"].Value, ns.Groups[1].Value, [.. members.Select(m => new Member(m[0], m[1]))]);
+                }
+            }
+        }
+        return null;
+    }
+
+    [GeneratedRegex(@"^namespace\s+([\w.]+)\s*;", RegexOptions.Multiline)]
+    private static partial Regex FileNamespace();
+
+    [GeneratedRegex(@"public\s+(?:sealed\s+)?record\s+(?<name>\w+)\s*\((?<members>[^)]*)\)\s*:[^{;]*\bISubscription<")]
+    private static partial Regex Positional();
+}

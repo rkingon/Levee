@@ -381,11 +381,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebTagWithoutElement = Rule(
         "LEVEE027", "Every element's tag has its file, and every element file its tag",
-        "<{0}> is an element's tag (its prefix, {1}-, is this web's elements'), but there's no ui/src/elements/{0}.ts, so nothing ever defines it. Fix: add ui/src/elements/{0}.ts, export default class {2} extends LeveeElement {{ protected connected(signal: AbortSignal): void {{ ... }} }}, or correct the tag");
+        "<{0}> is an element's tag (its prefix, {1}-, is this web's elements'), but there's no ui/src/elements/{0}.ts, in this web or a shared Web project it references, so nothing ever defines it. Fix: add ui/src/elements/{0}.ts (in the app's shared Web project when more than one web shows it), export default class {2} extends LeveeElement {{ protected connected(signal: AbortSignal): void {{ ... }} }}, or correct the tag");
 
     public static readonly DiagnosticDescriptor WebElementUnused = Rule(
         "LEVEE027", "Every element's tag has its file, and every element file its tag",
-        "ui/src/elements/{0}.ts is an element no markup in this web shows, so it never loads. Fix: put <{0}> around the markup it enhances, or delete the file");
+        "ui/src/elements/{0}.ts is an element no markup shows (this project's, or a shared Web project's webs beside it), so it never loads. Fix: put <{0}> around the markup it enhances, or delete the file");
 
     public static readonly DiagnosticDescriptor WebSideEffect = Rule(
         "LEVEE028", "A web's module only declares",

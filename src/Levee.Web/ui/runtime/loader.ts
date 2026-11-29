@@ -1,3 +1,5 @@
+/// <reference path="./virtual.d.ts" />
+import shared from 'virtual:levee/shared-elements';
 import { LeveeElement } from './element.ts';
 
 type Load = () => Promise<CustomElementConstructor>;
@@ -12,11 +14,12 @@ const tagOf = (path: string): string => path.replace(/^.*\/|\.ts$/g, '');
  */
 export function startLoader(): void {
   const loaders = new Map<string, Load>();
-  // Levee's own layout elements, then the web's: a web's file can't take a tag of Levee's.
+  // Levee's own layout elements, then the web's, then its shared projects': a tag is the first one's.
   for (const [path, load] of Object.entries(import.meta.glob<CustomElementConstructor>('./elements/*.ts', { import: 'default' }))) loaders.set(tagOf(path), load);
   for (const [path, load] of Object.entries(import.meta.glob<CustomElementConstructor>('/src/elements/*.ts', { import: 'default' }))) {
     if (!loaders.has(tagOf(path))) loaders.set(tagOf(path), load);
   }
+  for (const [tag, load] of Object.entries(shared)) if (!loaders.has(tag)) loaders.set(tag, load);
   const prefixes = new Set([...loaders.keys()].map((tag) => tag.split('-')[0]));
   const requested = new Set<string>();
 

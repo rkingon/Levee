@@ -90,6 +90,24 @@ public sealed partial class SampleWebTests(BuiltSample built) : IClassFixture<Bu
     }
 
     [Fact]
+    public async Task The_live_list_swaps_its_fragment_inside_the_element_that_fetches_it_so_the_next_signal_fetches_again()
+    {
+        var (factory, _) = Web();
+        await using var _ = factory;
+        var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/notes");
+        request.Headers.Add("HX-Request", "true");
+
+        var page = await client.GetStringAsync("/", Ct);
+        using var response = await client.SendAsync(request, Ct);
+        var fragment = await response.Content.ReadAsStringAsync(Ct);
+
+        // An outer morph would replace the fetching element with the fragment, which has no hx-get, and the list would stop.
+        Assert.Contains("""<div hx-get="/notes" hx-trigger="load, sse:notes" hx-swap="morph:innerHTML" hx-ext="morph">""", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("hx-get", fragment, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_fragment_is_the_component_alone_and_its_platform_call_says_the_page_and_element_it_came_from()
     {
         var (factory, platform) = Web();
