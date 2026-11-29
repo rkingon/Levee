@@ -74,7 +74,7 @@ internal static class JobsRoleChecks
     {
         if (await GuardAsync(connection, transaction, options, ct) is { } missing)
         {
-            return [GuardMissing.Format(missing)];
+            return [JobsRoleChecks.GuardMissing.Format(missing)];
         }
         var role = await ScalarAsync<string>(connection, transaction, "select current_user::text", ct);
         // What enqueuing needs, by Oxbow's insert: the row, read back (RETURNING) as policy lets it, and its unique duplicate
@@ -106,7 +106,7 @@ internal static class JobsRoleChecks
                   and exists (select 1 from unnest(p.polroles) r where r = (select oid from pg_roles where rolname = current_user)))
             ) held
             """, ct, ("tables", tables.ToArray()));
-        return beyond is null ? [] : [AppBeyondEnqueue.Format(role, beyond)];
+        return beyond is null ? [] : [JobsRoleChecks.AppBeyondEnqueue.Format(role, beyond)];
     }
 
     /// <summary>The jobs role, on Oxbow's own data source: the worker's grants, and nothing of the app's.</summary>
@@ -115,7 +115,7 @@ internal static class JobsRoleChecks
         await using var connection = await jobs.OpenConnectionAsync(ct);
         if (await GuardAsync(connection, null, options, ct) is { } missing)
         {
-            return [GuardMissing.Format(missing)];
+            return [JobsRoleChecks.GuardMissing.Format(missing)];
         }
         await using var command = new NpgsqlCommand($"""
             select current_user::text,
@@ -144,16 +144,16 @@ internal static class JobsRoleChecks
         var role = reader.GetString(0);
         if (reader.GetBoolean(1))
         {
-            return [WorkerIsApp.Format(role)];
+            return [JobsRoleChecks.WorkerIsApp.Format(role)];
         }
         var refusals = new List<string>();
         if (reader.GetString(2) is { Length: > 0 } unfit)
         {
-            refusals.Add(NoJobsRole.Format(role, unfit));
+            refusals.Add(JobsRoleChecks.NoJobsRole.Format(role, unfit));
         }
         if (!reader.IsDBNull(3))
         {
-            refusals.Add(JobsRoleReach.Format(role, reader.GetString(3)));
+            refusals.Add(JobsRoleChecks.JobsRoleReach.Format(role, reader.GetString(3)));
         }
         return refusals;
     }
@@ -173,14 +173,24 @@ internal static class JobsRoleChecks
     }
 }
 
-/// <summary>Refuses, before Oxbow starts, a jobs data source that isn't the jobs role: Oxbow's own service starts after this one.</summary>
+/// <summary>
+/// Refuses, before Oxbow starts, a jobs data source that isn't the jobs role, or an app's role holding more than enqueuing:
+/// Oxbow's own service starts after this one.
+/// </summary>
 internal sealed class JobsRoleCheck(IServiceProvider services, Microsoft.Extensions.Options.IOptions<OxbowOptions> options, OwnedRelations tables)
     : IHostedService
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         var jobs = services.GetRequiredKeyedService<NpgsqlDataSource>(LeveeOxbow.JobsDataSource);
-        var refusals = await JobsRoleChecks.JobsAsync(jobs, options.Value, tables.Names, cancellationToken);
+        var refusals = (await JobsRoleChecks.JobsAsync(jobs, options.Value, tables.Names, cancellationToken)).ToList();
+        // The app's role is checked here too when the app registers its data source as the scaffold does; else, and again
+        // per target, before its first operation (OwnedRelations.Verify).
+        if (refusals.Count == 0 && services.GetService<NpgsqlDataSource>() is { } app)
+        {
+            await using var connection = await app.OpenConnectionAsync(cancellationToken);
+            refusals.AddRange(await JobsRoleChecks.AppAsync(connection, null, options.Value, tables.Names, cancellationToken));
+        }
         if (refusals.Count > 0)
         {
             throw new InvalidOperationException(string.Join(" ", refusals));
@@ -234,14 +244,14 @@ internal sealed class LeveeEnqueue(IAmbientTransaction ambient) : IJobInsertMidd
             .Where(e => e[0].StartsWith(insert + ":", StringComparison.Ordinal))
             .ToDictionary(e => int.Parse(e[0][(insert.Length + 1)..], CultureInfo.InvariantCulture), e => long.Parse(e[1], CultureInfo.InvariantCulture));
         var results = new List<InsertResult>(context.Jobs.Count);
-        var next_ = 0;
+        var returned = 0;
         for (var i = 0; i < context.Jobs.Count; i++)
         {
             results.Add(skipped.TryGetValue(i, out var live) ? new InsertResult(Unseen(context.Jobs[i], live), UniqueSkippedAsDuplicate: true)
-                : next_ < inserted.Count ? inserted[next_++]
+                : returned < inserted.Count ? inserted[returned++]
                 : throw new InvalidOperationException("Oxbow returned fewer jobs than it inserted, and not as duplicates."));
         }
-        return next_ == inserted.Count ? results : throw new InvalidOperationException("Oxbow returned jobs it wasn't asked to insert.");
+        return returned == inserted.Count ? results : throw new InvalidOperationException("Oxbow returned jobs it wasn't asked to insert.");
     }
 
     /// <summary>The live job a duplicate met, known by its id alone: the rest is what was asked, since the role can't read it.</summary>

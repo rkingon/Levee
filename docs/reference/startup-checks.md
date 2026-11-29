@@ -261,6 +261,38 @@ write. "…" is what the check names from the app it found.
 … is a value object written as the enum …, whose names the catalog doesn't show through it. Fix: make the member's type … itself, or write the value object as a string, [ValueObject(typeof(string))] (LEVEE104).
 ```
 
+## Jobs
+
+### App beyond enqueue
+
+```text wrap
+The app's role … isn't held to enqueuing on Oxbow's queue: …. Its operations' SQL would read or change every tenant's queued jobs. Fix: as the owner, run what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.
+```
+
+### Guard missing
+
+```text wrap
+Oxbow's queue isn't held to who enqueues: …. Fix: as the owner, run what dotnet levee db jobs-guard prints (an install from before 0.0.1-alpha.5), then what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.
+```
+
+### Jobs role reach
+
+```text wrap
+The jobs role … reaches the app's tables (…), where Oxbow's worker needs only its own: a job's operation runs through the pipeline as the app's role. Fix: revoke them from … (revoke all on <table> from …); it holds Oxbow's grants alone.
+```
+
+### No jobs role
+
+```text wrap
+Oxbow's data source connects as …, which isn't the jobs role: …. Fix: connect it as a login that is no superuser, doesn't bypass row-level security and owns nothing, granted as the jobs role by dotnet levee db grants <app_role> --jobs-role ….
+```
+
+### Worker is app
+
+```text wrap
+Oxbow works the queue as …, the app's role, which only enqueues: its worker can't claim or finish a job. Fix: give AddLeveeOxbow a data source of the jobs role's own (AddLeveeOxbow(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Jobs")!), ...)), a login of its own granted by dotnet levee db grants <app_role> --jobs-role <jobs_role>.
+```
+
 ## Postgres
 
 ### Another context

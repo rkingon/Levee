@@ -72,7 +72,7 @@ public sealed class JobsRoleTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     [Fact]
-    public async Task What_its_own_transaction_enqueued_is_all_it_sees_and_a_job_still_runs_end_to_end()
+    public async Task A_job_enqueued_as_the_apps_role_runs_end_to_end_on_the_jobs_roles_worker()
     {
         using var host = Build(work: true);
         await host.StartAsync(Ct);
@@ -81,13 +81,14 @@ public sealed class JobsRoleTests(PostgresFixture postgres) : IClassFixture<Post
         var result = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new CreateNoteLater(acme, "milk"), ada, Ct);
 
         Assert.True(result.IsSuccess);
+        const string Completed = "select count(*) from oxbow_job where state = 'completed' and args->>'subject' = $1";
         var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (await postgres.CountAsync("select count(*) from notes where tenant = $1", acme) == 0 && DateTime.UtcNow < deadline)
+        while (await postgres.CountAsync(Completed, ada.Subject) == 0 && DateTime.UtcNow < deadline)
         {
             await Task.Delay(100, Ct);
         }
+        Assert.Equal(1, await postgres.CountAsync(Completed, ada.Subject));
         Assert.Equal(1, await postgres.CountAsync("select count(*) from notes where tenant = $1 and text = 'milk'", acme));
-        Assert.Equal(1, await postgres.CountAsync("select count(*) from oxbow_job where state = 'completed' and args->>'subject' = $1", ada.Subject));
         await host.StopAsync(Ct);
     }
 
@@ -283,6 +284,24 @@ public sealed class JobsRoleTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     private sealed class BeyondDb(DbContextOptions<BeyondDb> options) : DbContext(options);
+
+    [Fact]
+    public async Task The_apps_role_beyond_enqueuing_is_refused_at_start_when_the_app_registers_its_data_source()
+    {
+        await postgres.ExecuteAsync("grant select on oxbow_job_step to app;");
+        try
+        {
+            using var host = Build(work: true);
+
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+            Assert.StartsWith("The app's role app isn't held to enqueuing on Oxbow's queue: SELECT on oxbow_job_step", refused.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("revoke select on oxbow_job_step from app;");
+        }
+    }
 
     [Fact]
     public async Task Oxbows_tables_without_the_guard_are_refused_at_start_with_running_it_as_the_fix()

@@ -40,7 +40,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 - [The app's own facts about an operation (which agent may call it, a feature it belongs to)](#the-apps-own-facts-about-an-operation-which-agent-may-call-it-a-feature-it-belongs-to) → an attribute of the app's own, marked `[OperationMetadata]`
 - [Who changed a record, and when](#who-changed-a-record-and-when) → `IAggregateHistory.OfAsync(id, ct)` in a handler
 - [Who may do what](#who-may-do-what) → the app's one `IAccessPolicy`, in Composition
-- [Work after a commit (an email, a vendor call, an integration event)](#work-after-a-commit-an-email-a-vendor-call-an-integration-event) → `IJobs.EnqueueAsync(operation, ...)` from the handler; `AddLeveeOxbow(o => ...).AddLeveeJobs()` where the app composes
+- [Work after a commit (an email, a vendor call, an integration event)](#work-after-a-commit-an-email-a-vendor-call-an-integration-event) → `IJobs.EnqueueAsync(operation, ...)` from the handler; `AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()` where the app composes
 - [Work that runs for minutes, or resumes where it stopped (an agent's turn, a backfill)](#work-that-runs-for-minutes-or-resumes-where-it-stopped-an-agents-turn-a-backfill) → an `IProcess<TInput>`, started with `IJobs.StartAsync`
 
 ## Every need
@@ -179,7 +179,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 ### Work after a commit (an email, a vendor call, an integration event)
 
 - `IJobs`: A job: IJobs.EnqueueAsync an operation from the handler, in its transaction, so it's queued only if the operation commits, and run at least once. Never a table or a loop of the app's own. ([Jobs & processes: Committed together](../jobs.md#committed-together))
-- `LeveeOxbowServiceCollectionExtensions`: AddLeveeOxbow(o => o.Queues["default"] = ...).AddLeveeJobs() where the app composes: a process runs jobs only from the queues it works, and one that works none only enqueues, so every queue the app's jobs name is worked by some process. ([Jobs & processes: Which process works which queue](../jobs.md#which-process-works-which-queue))
+- `LeveeOxbowServiceCollectionExtensions`: AddLeveeOxbow(jobs, o => o.Queues["default"] = ...).AddLeveeJobs() where the app composes, jobs the jobs role's data source (ConnectionStrings:Jobs), never the app's: a process runs jobs only from the queues it works, and one that works none only enqueues, so every queue the app's jobs name is worked by some process. ([Jobs & processes: Which process works which queue](../jobs.md#which-process-works-which-queue))
 
 ### Work that runs for minutes, or resumes where it stopped (an agent's turn, a backfill)
 

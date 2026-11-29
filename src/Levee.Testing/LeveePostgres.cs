@@ -108,9 +108,9 @@ public sealed class LeveePostgres : IAsyncDisposable
             }
             await ExecuteAsync(owner, options.Sql ?? "", ct).ConfigureAwait(false);
             // Named before Oxbow's grants would fail on a table they can't find.
-            if (options.Jobs && await OxbowInstalledAsync(owner, ct).ConfigureAwait(false) is { } missing)
+            if (options.Jobs && await OxbowInstalledAsync(owner, ct).ConfigureAwait(false) is var (tables, guard) && !(tables && guard))
             {
-                throw new InvalidOperationException(missing.Format());
+                throw new InvalidOperationException(tables ? TestingChecks.JobsWithoutGuard.Format() : TestingChecks.JobsWithoutTables.Format());
             }
             var grants = EntityFrameworkCore.LeveeSchema.Grants(role, options.Schema, options.Jobs ? OxbowSql.Grants(role, Quote(options.JobsRole), options.Schema) : null);
             await ExecuteAsync(owner, $"{grants}\n{options.Grants}", ct).ConfigureAwait(false);
@@ -142,8 +142,8 @@ public sealed class LeveePostgres : IAsyncDisposable
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
-    /// <summary>Null when Oxbow's tables are there and held to who enqueues; else what's missing.</summary>
-    private static async Task<RunTimeCheck?> OxbowInstalledAsync(string owner, CancellationToken ct)
+    /// <summary>Whether Oxbow's tables are there, and held to who enqueues.</summary>
+    private static async Task<(bool Tables, bool Guard)> OxbowInstalledAsync(string owner, CancellationToken ct)
     {
         await using var connection = new NpgsqlConnection(owner);
         await connection.OpenAsync(ct).ConfigureAwait(false);
@@ -151,7 +151,7 @@ public sealed class LeveePostgres : IAsyncDisposable
             "select to_regclass('public.oxbow_job') is not null, to_regprocedure('public.levee_oxbow_live_job(bytea)') is not null", connection);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         await reader.ReadAsync(ct).ConfigureAwait(false);
-        return !reader.GetBoolean(0) ? TestingChecks.JobsWithoutTables : !reader.GetBoolean(1) ? TestingChecks.JobsWithoutGuard : null;
+        return (reader.GetBoolean(0), reader.GetBoolean(1));
     }
 
     private static string Quote(string identifier) =>

@@ -31,6 +31,14 @@ A … keys … in …, so whose history to read can't be told. Fix: key each roo
 … is keyed by a … stored as …, not a uuid or an integer, so its changes aren't named in the audit and its history isn't kept. Fix: key it by a typed id in Kernel over a Guid (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))), minted by context.NewId(), and read it by that.
 ```
 
+## Jobs
+
+### Forged enqueuer
+
+```text wrap
+Job … runs as …, but was enqueued by …, so it isn't run. Fix: enqueue through IJobs, which stores who enqueues as the transaction's unit of work runs; a job's row is never written by hand.
+```
+
 ## Operations & the pipeline
 
 ### Check sends effects
@@ -98,7 +106,7 @@ The app's DbContext ran a command outside an operation's unit of work (…), so 
 ### Oxbow unregistered
 
 ```text wrap
-Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches a queue no one holds: …. Fix: register it in the Host, services.AddLeveeOxbow() (Levee.Oxbow), or drop Oxbow's tables if the app runs no jobs; never isolate or share them.
+Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches a queue no one holds: …. Fix: register it in the Host, services.AddLeveeOxbow(jobs) (Levee.Oxbow, on the jobs role's data source), or drop Oxbow's tables if the app runs no jobs; never isolate or share them.
 ```
 
 ### Role unbound
@@ -129,10 +137,16 @@ Row-level security doesn't hold what the app's role can read and write, so every
 
 ## Testing
 
+### Jobs without guard
+
+```text wrap
+Jobs is set, but Oxbow's tables aren't held to who enqueues after Migrate. Fix: in the migration that installs them, after OxbowSchema.GetMigrations, what dotnet levee db jobs-guard prints.
+```
+
 ### Jobs without tables
 
 ```text wrap
-Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchema on, or install them in the app's migrations (OxbowSchema.GetMigrations).
+Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchema on, or install them in the app's migrations (OxbowSchema.GetMigrations, then what dotnet levee db jobs-guard prints).
 ```
 
 ## Vendor calls

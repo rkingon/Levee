@@ -199,7 +199,7 @@ public sealed class BriefTests
         {
             ("A vendor call that acts once per send the app decides on", "`[ProviderAction(\"name\", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`"),
             ("A vendor call that's billed per request", "`[ProviderAction(..., Billed = true)]`"),
-            ("Work after a commit", "`AddLeveeOxbow(o => ...).AddLeveeJobs()`"),
+            ("Work after a commit", "`AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()`"),
             ("Agents calling the platform's operations as tools", "`.WithLeveeOperations()`"),
             ("A record that outlives the operation's rollback", "an internal operation sent as the system by Composition"),
         })
