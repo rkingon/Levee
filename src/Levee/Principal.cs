@@ -33,6 +33,9 @@ public sealed record JobPrincipal(string Subject, bool System, string? Scope = n
 /// A principal bound to one scope by its credentials (an API key issued to a tenant): an operation declared
 /// <see cref="OperationAttribute.CallerScoped"/> runs in it, so the input needn't, and can't, name another.
 /// </summary>
+[Brief("A caller bound to one tenant by its credentials (an API key issued to it)",
+    Shape = "A principal that is an IScopedPrincipal, made where the app authenticates, and operations declared CallerScoped = true: they run in its scope, so the input can't name another.",
+    Doc = "LEVEE106")]
 public interface IScopedPrincipal
 {
     string ScopeKey { get; }

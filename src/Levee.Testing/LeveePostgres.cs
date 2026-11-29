@@ -37,6 +37,9 @@ public sealed record LeveePostgresOptions
 /// Postgres for pipeline tests as production has it. The dispatcher's guarantees (row-level security, the guard on the
 /// context, the audit) live in the database, so a test of the pipeline runs against one, not a fake.
 /// </summary>
+[Brief("A test of the pipeline as production runs it",
+    Shape = "Levee.Testing in a Test project: LeveePostgres.StartAsync migrates as the owner and hands the app its own role, held to row-level security. An aggregate is tested in memory, a handler with fakes of its ports.",
+    Doc = "README.md#Postgres")]
 public sealed class LeveePostgres : IAsyncDisposable
 {
     private readonly PostgreSqlContainer _container;

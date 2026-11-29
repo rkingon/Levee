@@ -56,6 +56,8 @@ export function index(entries) {
 	const segments = [
 		header('Levee'),
 		`Every page below as one markdown file: [llms-full.txt](${origin}llms-full.txt). Without the reference pages: [llms-small.txt](${origin}llms-small.txt).`,
+		// The brief is the pinned tool's, so it's pointed at here rather than copied from whatever main says.
+		'Inside an app, `dotnet levee brief` prints what to read before designing anything: each need an app meets, the shape the app\'s own version of Levee has for it and its page, then every rule\'s fix.',
 	];
 	for (const { label, pages } of groups(entries)) {
 		const lines = pages.map(({ title, url, description }) => `- [${title}](${url})` + (description ? `: ${description}` : ''));

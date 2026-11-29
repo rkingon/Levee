@@ -38,6 +38,9 @@ public sealed class LeveeMcpOptions
     public OperationCatalog? Catalog { get; set; }
 }
 
+[Brief("Agents calling the platform's operations as tools",
+    Shape = "WithLeveeOperations on the app's MCP server: a tool per operation a client may call, through the dispatcher, as the principal it resolves.",
+    Doc = "README.md#MCP")]
 public static class LeveeMcpBuilderExtensions
 {
     /// <summary>

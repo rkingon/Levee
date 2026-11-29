@@ -126,6 +126,9 @@ public sealed record AccessRequest(Principal Principal, OperationDescriptor Oper
 /// The app's authorization, asked once per operation before its unit of work opens. Required: without one, resolving the
 /// dispatcher fails, at the first operation. Handlers never check permissions.
 /// </summary>
+[Brief("Who may do what",
+    Shape = "The app's one IAccessPolicy, in Composition (or the Host), asked once per operation before its unit of work opens: it decides by the operation's access and its scope (request.Scope.Key), and declares what it refuses with [Refuses]. Handlers never authorize.",
+    Doc = "LEVEE113")]
 public interface IAccessPolicy
 {
     /// <returns>Null to allow; the refusal otherwise.</returns>
@@ -136,6 +139,9 @@ public interface IAccessPolicy
 /// An app's check that needs the operation's own transaction (a membership row, a lease), run after the unit of work opens
 /// and before the handler. Registered as scoped; every one is asked, in registration order.
 /// </summary>
+[Brief("A check that needs the database (a membership row, a lease)",
+    Shape = "An IAdmission in Composition, run in the operation's transaction before its handler, declaring what it refuses with [Refuses]. It decides, and sends, enqueues or calls nothing.",
+    Doc = "LEVEE117")]
 public interface IAdmission
 {
     /// <returns>Null to admit; the refusal otherwise.</returns>
@@ -152,6 +158,9 @@ public sealed record OperationOutcome(OperationDescriptor Operation, string Inpu
 /// Told how every dispatched operation ended, after its unit of work committed or rolled back, in a DI scope of its own: so
 /// what it keeps of a refusal isn't rolled back with it. To keep something, it dispatches an operation of its own.
 /// </summary>
+[Brief("A record of how every operation ended, a refusal included",
+    Shape = "An IOperationOutcome, told after each operation's unit of work commits or rolls back, with the input as the audit keeps it: what it keeps, it keeps by dispatching an operation of its own.",
+    Doc = "README.md#An operation")]
 public interface IOperationOutcome
 {
     Task RecordAsync(OperationOutcome outcome, CancellationToken ct);
@@ -163,6 +172,9 @@ public interface IOperationOutcome
 /// calls instead of saving. A flush that fails fails the operation, however it's caught: every later flush, and the commit,
 /// throws the same failure, so nothing the operation wrote commits.
 /// </summary>
+[Brief("A later query in the same operation must see its own pending writes",
+    Shape = "Taken by the adapter, and flushed: pending writes go out inside the open transaction, which the dispatcher still commits. Never SaveChanges.",
+    Doc = "LEVEE004")]
 public interface IFlush
 {
     Task FlushAsync(CancellationToken ct);
@@ -172,6 +184,9 @@ public interface IFlush
 /// Who a job runs as: given the <see cref="JobPrincipal"/> stored with it (whoever enqueued it), the app's own principal,
 /// looked up as it is now. Without one, jobs run as the <see cref="JobPrincipal"/> itself.
 /// </summary>
+[Brief("A job that runs as its enqueuer is now (their roles today, not at enqueue)",
+    Shape = "An IJobPrincipals in Composition, turning the JobPrincipal stored with each job back into the app's own principal; one restored as someone else cancels the job.",
+    Doc = "docs/jobs.md#An operation as a job")]
 public interface IJobPrincipals
 {
     ValueTask<Principal> RestoreAsync(JobPrincipal job, CancellationToken ct);

@@ -13,6 +13,9 @@ namespace Levee;
 /// In-process callers (the host, jobs) reach internal operations; clients reach them only through the <c>FromClient</c>
 /// methods, which refuse them.
 /// </summary>
+[Brief("A record that outlives the operation's rollback (a paid vendor call)",
+    Shape = "An internal operation of its own, sent through the Dispatcher by a Composition class, as a principal it makes there, that implements an interface the handler takes: it commits whether or not the operation that called it does.",
+    Doc = "LEVEE021")]
 public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCatalog catalog, IAccessPolicy access, LeveeOptions options,
     TimeProvider time, ILogger<Dispatcher> log)
 {

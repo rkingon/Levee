@@ -6,6 +6,9 @@ internal static class Cli
 {
     public const string Usage = """
         Usage:
+          dotnet levee brief
+              What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its
+              doc, then every rule's fix. This version's, from the tool itself.
           dotnet levee new <Name> [--output DIR] [--package-source SOURCE]
               An app with a project per role, wired to Levee, building clean.
           dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)
@@ -47,6 +50,9 @@ internal static class Cli
             var a = Args.Parse(args.Skip(1));
             switch (args[0])
             {
+                case "brief":
+                    Brief.Run(output);
+                    return 0;
                 case "new":
                     NewApp.Write(a, workingDirectory, output);
                     return 0;

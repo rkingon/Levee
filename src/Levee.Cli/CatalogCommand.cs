@@ -336,7 +336,7 @@ internal static partial class CatalogCommand
     /// One version of every shared framework beside the tool's runtime, an app's ASP.NET Core not being in its output: the
     /// runtime's own version where there is one, else the latest. Two versions of one framework load its core twice.
     /// </summary>
-    private static IEnumerable<string> Frameworks()
+    internal static IEnumerable<string> Frameworks()
     {
         var runtime = RuntimeEnvironment.GetRuntimeDirectory().TrimEnd(Path.DirectorySeparatorChar);
         var shared = Path.GetDirectoryName(Path.GetDirectoryName(runtime));

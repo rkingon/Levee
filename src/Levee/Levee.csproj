@@ -16,6 +16,8 @@
     <InternalsVisibleTo Include="Levee.Http" />
     <!-- The unit of work is Levee's to implement, not an app's: Postgres's, and the tests' fake. -->
     <InternalsVisibleTo Include="Levee.EntityFrameworkCore" />
+    <!-- Every package's shapes carry the brief's attribute, which is Levee's alone. -->
+    <InternalsVisibleTo Include="Levee.Testing" />
     <InternalsVisibleTo Include="Levee.Tests" />
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
   </ItemGroup>

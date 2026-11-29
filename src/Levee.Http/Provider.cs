@@ -10,6 +10,9 @@ namespace Levee.Http;
 /// records into the app's own types, so none of the vendor's leaves the adapter.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
+[Brief("A vendor's API over HTTP",
+    Shape = "A typed provider client in its adapter: a class marked [Provider(\"name\")] taking ProviderClient<itself>, each action a method marked [ProviderAction] by what it does at the vendor (Acts.Reads, Acts.Idempotently or Acts.ByKey), its records mapped into the app's own types. Never an HttpClient of its own.",
+    Doc = "docs/providers.md#The typed client")]
 public sealed class ProviderAttribute(string name) : Attribute
 {
     public string Name { get; } = name;
@@ -25,6 +28,9 @@ public sealed class ProviderAttribute(string name) : Attribute
 /// sends is the action it sends as: no call restates it.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
+[Brief("A vendor call that's billed per request",
+    Shape = "[ProviderAction(..., Billed = true)]: sent again within the call only after an attempt that failed before it reached the wire; one the vendor may have answered comes back transient, for its caller to decide.",
+    Doc = "docs/providers.md#A send the vendor bills for")]
 public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute
 {
     public string Name { get; } = name;

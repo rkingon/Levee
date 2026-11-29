@@ -9,6 +9,9 @@ namespace Levee;
 /// Host's generated composition. A repository (<see cref="IRepository{TAggregate}"/>) is a port without the attribute.
 /// </summary>
 [AttributeUsage(AttributeTargets.Interface, Inherited = false)]
+[Brief("Something from outside the application (data, a vendor, a store)",
+    Shape = "A port: an interface in Application marked [Port], named for the need, implemented in an Adapter project. Several, chosen by a setting: [Port(SelectedBy = \"Providers:Name\")], and [Adapter(\"name\")] on each.",
+    Doc = "README.md#Ports and adapters")]
 public sealed class PortAttribute : Attribute
 {
     /// <summary>
@@ -57,6 +60,9 @@ public sealed class AdapterAttribute(string? name = null) : Attribute
 /// The named adapters of a set (<see cref="PortAttribute.Many"/>), each made only when it's asked for: what a router over
 /// them takes (a launcher per workbench, by configuration), instead of locating services.
 /// </summary>
+[Brief("One of several adapters, chosen at run time by name (a launcher per workbench)",
+    Shape = "[Port(Many = true)] with each adapter named ([Adapter(\"ecs\")]), taken as IAdapters<TPort> and asked for one by name: never a service locator.",
+    Doc = "README.md#Ports and adapters")]
 public interface IAdapters<TPort>
     where TPort : class
 {

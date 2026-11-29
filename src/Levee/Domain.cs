@@ -1,6 +1,9 @@
 namespace Levee;
 
 /// <summary>An aggregate's root: the only thing a repository loads or saves, and changed only through its own methods (LEVEE007).</summary>
+[Brief("State with rules of its own (an order, an account)",
+    Shape = "An aggregate: its root an IAggregateRoot in Domain, changed only through its own methods, every part a complex type on it, loaded and saved through an IRepository<TAggregate> port its adapter implements.",
+    Doc = "LEVEE007")]
 public interface IAggregateRoot;
 
 /// <summary>A repository exists only for an aggregate root. It's a port: declared in Application, implemented by an adapter.</summary>
@@ -11,6 +14,9 @@ public interface IRepository<TAggregate>
 /// Who changed an aggregate, and when, read from the audit: every committed write records the roots its saves wrote. Read
 /// in the operation's own transaction and scope, so a tenant reads only its own history.
 /// </summary>
+[Brief("Who changed a record, and when",
+    Shape = "OfAsync(the root's id), in a handler: read from the audit every write already records, held to the operation's scope. No history table of the app's own.",
+    Doc = "docs/postgres.md#Per operation")]
 public interface IAggregateHistory
 {
     /// <summary>
