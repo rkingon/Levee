@@ -300,7 +300,8 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
 - The reference is generated from code, each page held to it by `tests/Levee.Docs.Tests`: what the build says for each
   rule (from the descriptors), the needs (the brief), the CLI (its command table, which `help` prints and the tool dispatches from), the roles (the
   analyzer's role graph), the error codes (`LeveeErrors`, each now declaring its kind; whether it's transient is `Error.Transient`'s answer), the startup checks (each
-  declared once and raised from where it's declared: the aggregate refusals first) and the options types. The README's
+  declared once and raised from where it's declared: the aggregate refusals first), the run-time checks (each
+  `RunTimeCheck`, a refusal no check at start could make, declared the same way) and the options types. The README's
   package table is each package's description; its version is the package's, named as it's packed.
 - Every link, the brief's docs included, is checked against the pages and headings the site serves.
 - The decisions are a file each in `docs/decisions/` (status, release, where they came from, and why), from which the

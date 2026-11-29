@@ -35,6 +35,7 @@
         "reference/roles",
         "reference/errors",
         "reference/startup-checks",
+        "reference/run-time-checks",
         "reference/options",
         "reference/product-events",
         "benchmarks"
