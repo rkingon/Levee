@@ -161,7 +161,7 @@ public sealed class BriefTests
         Assert.Contains("record the change with `dotnet levee catalog --write`, in the same change", brief, StringComparison.Ordinal);
         // A brace the descriptor escapes for formatting is one brace, as the build prints it: this is C# to paste.
         Assert.Contains("\n- Fix: write the request, its key on it, as the request SendAsync is passed: vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey(sendId), ct)\n", brief, StringComparison.Ordinal);
-        Assert.Contains("\n- Fix: take the key as a parameter of the action, a send id naming the one send it's for (WithIdempotencyKey(sendId)), made by the operation that decides to send and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own;", brief, StringComparison.Ordinal);
+        Assert.Contains("\n- Fix: take the key as a parameter of the action, a send id naming the one send it's for (WithIdempotencyKey(sendId)), not the id of what it's about, made by the operation that decides to send and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own;", brief, StringComparison.Ordinal);
         Assert.DoesNotContain("{{", brief, StringComparison.Ordinal);
         Assert.Contains("A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed.", brief, StringComparison.Ordinal);
         // What the build found is the finding's, never a placeholder in the brief.
@@ -196,7 +196,7 @@ public sealed class BriefTests
         Assert.Equal(labels.Count, labels.Distinct(StringComparer.Ordinal).Count());
         foreach (var (need, writes) in new[]
         {
-            ("A vendor call that acts once per thing it's for", "`[ProviderAction(\"name\", Acts.ByKey)]`"),
+            ("A vendor call that acts once per send the app decides on", "`[ProviderAction(\"name\", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`"),
             ("A vendor call that's billed per request", "`[ProviderAction(..., Billed = true)]`"),
             ("Work after a commit", "`AddLeveeOxbow(o => ...).AddLeveeJobs()`"),
             ("Agents calling the platform's operations as tools", "`.WithLeveeOperations()`"),
@@ -246,6 +246,34 @@ public sealed class BriefTests
         Assert.Contains("jobs.EnqueueAsync(new ChargeSubscription(subscription.Id, period.Amount, SendId: context.NewId().ToString()), null, ct)", section, StringComparison.Ordinal);
         Assert.Contains(".WithIdempotencyKey(sendId)", section, StringComparison.Ordinal);
         Assert.DoesNotContain("reopen", section, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void A_keyed_vendor_sends_index_line_names_the_send_id_not_the_thing_its_about()
+    {
+        // The third alpha.5 Astra trial read the index alone and keyed by the entity: "once per thing it's for" reads as
+        // one key per entity, and nothing on the line said where the send id comes from.
+        var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[ProviderAction]" && s.Text.Contains("Acts.ByKey", StringComparison.Ordinal));
+
+        Assert.DoesNotContain("once per thing", shape.Need, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("once per send", shape.Need, StringComparison.Ordinal);
+        Assert.Contains("`WithIdempotencyKey(sendId)`", shape.Index, StringComparison.Ordinal);
+        Assert.Contains("send id the operation puts in the job's input as it enqueues (`context.NewId()`)", shape.Index, StringComparison.Ordinal);
+        Assert.Contains("not the entity's id", shape.Index, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_provider_page_states_what_a_key_names_where_it_first_shows_a_keyed_action()
+    {
+        // The same trial read the page through head -142, and the section starts past it.
+        var lines = File.ReadAllLines(Path.Combine(Repo, "docs", "providers.md"));
+        var first = Array.FindIndex(lines, l => l.Contains("Acts.ByKey", StringComparison.Ordinal));
+        var rule = string.Join(" ", lines[first..(first + 5)]);
+
+        Assert.InRange(first, 0, 120);
+        Assert.Contains("key names one send the app decides on, not the entity it's about", rule, StringComparison.Ordinal);
+        Assert.Contains("(`context.NewId()`)", rule, StringComparison.Ordinal);
+        Assert.Contains("[what a key names](#what-a-key-names)", rule, StringComparison.Ordinal);
     }
 
     [Fact]

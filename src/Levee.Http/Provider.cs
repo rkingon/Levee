@@ -33,9 +33,9 @@ public sealed class ProviderAttribute(string name) : Attribute
     Shape = "[ProviderAction(..., Billed = true)]: sent again within the call only after an attempt that failed before it reached the wire; one the vendor may have answered comes back transient, for its caller to decide.",
     Index = "`[ProviderAction(..., Billed = true)]`",
     Doc = "docs/providers.md#A send the vendor bills for")]
-[Brief("A vendor call that acts once per thing it's for (a charge, a message)",
-    Shape = "[ProviderAction(\"name\", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId). The key names each distinct send the app means, so the operation that decides to send makes the id (context.NewId()) and copies it into the input of the job that sends, whose every run keys on it; the id of what the send is about is the key only when it's sent once per thing ever.",
-    Index = "`[ProviderAction(\"name\", Acts.ByKey)]`, `WithIdempotencyKey(sendId)`",
+[Brief("A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)",
+    Shape = "[ProviderAction(\"name\", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId). The key names each distinct send the app means, so the operation that decides to send makes the id (context.NewId()) and copies it into the input of the job that sends, whose every run keys on it; the id of what the send is about is the key only when it's sent once ever for it.",
+    Index = "`[ProviderAction(\"name\", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`: the send id the operation puts in the job's input as it enqueues (`context.NewId()`), not the entity's id",
     Doc = "docs/providers.md#What a key names")]
 public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute
 {

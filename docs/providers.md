@@ -111,7 +111,10 @@ The name is what its calls are logged and traced under. `Naming` is the vendor's
 (`SnakeCaseLower`, say), where a record's `[JsonPropertyName]` doesn't say; camelCase when it's unset.
 
 Each of the vendor's actions is a method marked `[ProviderAction("name", Acts.Reads)]`, `Acts.Idempotently` or
-`Acts.ByKey` that sends through `ProviderClient<T>.SendAsync`. The method is the action: the
+`Acts.ByKey` that sends through `ProviderClient<T>.SendAsync`. An `Acts.ByKey` action's key names one send the app
+decides on, not the entity it's about: a send id the operation that decides to send makes (`context.NewId()`) and puts
+in the input of the job that sends, so each billing period's charge or each event's message gets a key of its own, and
+every retry of one send repeats it ([what a key names](#what-a-key-names)). The method is the action: the
 compiler names it to `SendAsync` (`[CallerMemberName]`), so the declaration reaches the send without the call restating
 it. A send from anywhere else, or one that names its action by hand, fails the build (LEVEE023), and fails at run time if
 it gets past it.
@@ -130,9 +133,10 @@ no fourth to hold to one send:
 - **`Acts.ByKey`**: changes the vendor's state, held by the vendor to the idempotency key it carries, so every send of
   it is one act there (a charge, a message). The action takes the key as an argument and sends what
   `.WithIdempotencyKey(key)` returns, in the IETF's `Idempotency-Key` header, or the one it names
-  (`KeyHeader = "X-Request-Key"`). The key names the one send it's for, taken from what the operation was asked (a
-  send id its input carries), so every run sends the same one ([what a key names](#what-a-key-names)); one made where
-  it's sent (`Guid.NewGuid()`, a random number) is a new act each run.
+  (`KeyHeader = "X-Request-Key"`). The key names one send the app decides on, not the entity it's about, taken from
+  what the operation was asked (a send id its input carries), so every run sends the same one and the next send its own
+  ([what a key names](#what-a-key-names)); one made where it's sent (`Guid.NewGuid()`, a random number) is a new act
+  each run.
 
 ```csharp
 [ProviderAction("charge", Acts.ByKey)]
@@ -222,7 +226,8 @@ declare each action by what it does at the vendor:
 - a lookup, a quote, anything that changes nothing there: `Acts.Reads`;
 - an upsert by your own id, a delete by id, anything that lands the same state however often it's sent:
   `Acts.Idempotently`, sent from an External operation;
-- anything the vendor holds to an idempotency key: `Acts.ByKey`, with the key taken from the operation's input;
+- anything the vendor holds to an idempotency key: `Acts.ByKey`, keyed by a send id the operation's input carries, one
+  per send the app decides on, not per entity;
 - an old `SafeToRepeat = false` has no automatic replacement: find the vendor's idempotency key for it and declare it
   `Acts.ByKey`, or, if it has none, it can't be called through `Levee.Http` yet.
 

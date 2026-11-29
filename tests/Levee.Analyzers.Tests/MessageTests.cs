@@ -107,7 +107,7 @@ public sealed class MessageTests
 
         // A key of the thing's id alone makes every send about it one act: the second is answered as the first.
         Assert.StartsWith("Fix: take the key as a parameter of the action, a send id naming the one send it's for (WithIdempotencyKey(sendId))", made, StringComparison.Ordinal);
-        Assert.Contains("made by the operation that decides to send and kept in the input of the job that sends", made, StringComparison.Ordinal);
+        Assert.Contains("(WithIdempotencyKey(sendId)), not the id of what it's about, made by the operation that decides to send and kept in the input of the job that sends", made, StringComparison.Ordinal);
         Assert.Contains("the action's other parameters", made, StringComparison.Ordinal);
         Assert.Contains("vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey(sendId), ct)", missing, StringComparison.Ordinal);
         Assert.DoesNotContain("orderId", made + missing, StringComparison.Ordinal);
