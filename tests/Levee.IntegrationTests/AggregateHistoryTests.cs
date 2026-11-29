@@ -473,7 +473,7 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
     public async Task An_ordinary_owners_writer_is_held_to_the_transactions_scope()
     {
         const string objects = "table public.levee_audit, table public.levee_audit_aggregate, function public.levee_audit_write(uuid,text,text,text,jsonb), "
-            + "function public.levee_audit_write(uuid,text,text,text,jsonb,jsonb)";
+            + "function public.levee_audit_write(uuid,text,text,text,jsonb,jsonb), function public.levee_audit_write(uuid,text,text,text,jsonb,jsonb,jsonb)";
         await postgres.ExecuteAsync("create role audit_definer nosuperuser nobypassrls; grant usage on schema public to audit_definer;");
         await postgres.ExecuteAsync(string.Join(" ", objects.Split(", ").Select(o => $"alter {o} owner to audit_definer;")));
         try
@@ -528,6 +528,7 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
             create role history_upgrade_app login password 'audit';
             create schema {schema};
             {LeveeSchema.Create(schema)}
+            drop function {schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb, jsonb);
             drop function {schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb);
             drop table {schema}.levee_audit_aggregate;
             create or replace function {schema}.levee_audit_write(p_id uuid, p_scope text, p_subject text, p_operation text, p_input jsonb)

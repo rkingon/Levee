@@ -407,6 +407,8 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
 internal sealed partial class ObservedDelivery(DrainRegistration registration, Drains drains, ObservedEvents observed, ILogger<ObservedDelivery> log)
     : BackgroundService
 {
+    internal string Drain => registration.Name;
+
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
         // The drain's cursor is placed as it first starts, so EventsFrom.Now means from this process's start, not its job's first run.

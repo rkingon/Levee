@@ -270,7 +270,7 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
             if (Result is not null)
             {
                 writer.WritePropertyName("result");
-                writer.WriteRawValue(Result);
+                writer.WriteRawValue(Storable(Result));
             }
             writer.WriteString("subject_kind", EventFacts.Name(SubjectKind));
             writer.WriteString("entry", EventFacts.Name(Entry));
@@ -286,7 +286,7 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
                     writer.WriteString("event", each.Name);
                     writer.WriteString("type", EventFacts.TypeName(each.Type));
                     writer.WritePropertyName("properties");
-                    writer.WriteRawValue(each.Properties);
+                    writer.WriteRawValue(Storable(each.Properties));
                     writer.WriteEndObject();
                 }
                 writer.WriteEndArray();
@@ -294,6 +294,26 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
             writer.WriteEndObject();
         }
         return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    /// <summary>
+    /// JSON as jsonb takes it: a NUL in a string, which the wire may carry and jsonb refuses, is U+FFFD, so a result that holds
+    /// one is still recorded rather than failing the write it records.
+    /// </summary>
+    private static string Storable(string json)
+    {
+        if (!json.Contains("\\u0000", StringComparison.OrdinalIgnoreCase))
+        {
+            return json;
+        }
+        static System.Text.Json.Nodes.JsonNode? Clean(System.Text.Json.Nodes.JsonNode? node) => node switch
+        {
+            System.Text.Json.Nodes.JsonObject o => new System.Text.Json.Nodes.JsonObject(o.Select(m => KeyValuePair.Create(m.Key.Replace('\0', '\uFFFD'), Clean(m.Value)))),
+            System.Text.Json.Nodes.JsonArray a => new System.Text.Json.Nodes.JsonArray([.. a.Select(Clean)]),
+            System.Text.Json.Nodes.JsonValue v when v.TryGetValue<string>(out var text) => System.Text.Json.Nodes.JsonValue.Create(text.Replace('\0', '\uFFFD')),
+            _ => node?.DeepClone(),
+        };
+        return Clean(System.Text.Json.Nodes.JsonNode.Parse(json))?.ToJsonString() ?? "null";
     }
 }
 

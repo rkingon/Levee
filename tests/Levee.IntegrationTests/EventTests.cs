@@ -1,0 +1,407 @@
+using System.Text.Json;
+using Levee.EntityFrameworkCore;
+using Levee.Generated;
+using Levee.Oxbow;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Npgsql;
+using Sample.Adapters;
+using Sample.Contracts;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>A drain that keeps what it's sent, and does what a test tells it to first: fail, wait, or reject.</summary>
+internal sealed class RecordingDrain : IEventDrain
+{
+    private readonly Lock _lock = new();
+    private readonly List<EventBatch> _batches = [];
+
+    public Func<EventBatch, CancellationToken, Task>? Before { get; set; }
+
+    public IReadOnlyList<EventBatch> Batches
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return [.. _batches];
+            }
+        }
+    }
+
+    public IReadOnlyList<ProductEvent> Events => [.. Batches.SelectMany(b => b.Events)];
+
+    public async Task DeliverAsync(EventBatch batch, CancellationToken ct)
+    {
+        if (Before is { } before)
+        {
+            await before(batch, ct);
+        }
+        lock (_lock)
+        {
+            _batches.Add(batch);
+        }
+    }
+}
+
+public sealed class EventTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private IHost Build(params (string Name, EventsFrom From, IEventDrain Drain, Action<LeveeEventOptions>? More)[] drains)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "list";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        var oxbow = builder.Services.AddLeveeOxbow().AddLeveeJobs();
+        foreach (var (name, from, drain, more) in drains)
+        {
+            oxbow.AddLeveeEvents(name, from, _ => drain, o =>
+            {
+                o.ConnectionString = postgres.Drain;
+                more?.Invoke(o);
+            });
+        }
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        return builder.Build();
+    }
+
+    private static (string Tenant, Member Member) NewTenant()
+    {
+        var tenant = $"t{Guid.CreateVersion7():N}";
+        return (tenant, new Member($"ada@{tenant}", tenant));
+    }
+
+    private static Task<int?> RunAsync(IHost host, string drain) => host.Services.GetRequiredService<DrainEventsWorker>().RunAsync(drain, Ct);
+
+    private static Task ObserveAsync(IHost host, string drain, CancellationToken? ct = null) =>
+        host.Services.GetServices<IHostedService>().OfType<ObservedDelivery>().Single(d => d.Drain == drain)
+            .PassAsync(host.Services.GetRequiredService<ObservedEvents>().Of(drain), ct ?? Ct);
+
+    private static string Name() => $"d{Guid.CreateVersion7():N}";
+
+    [Fact]
+    public async Task A_committed_write_is_its_audit_record_stamped_redacted_and_with_the_events_its_handler_tracked()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+        await RunAsync(host, name);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+
+        var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "hello there"), ada, Ct)).Value;
+        await RunAsync(host, name);
+
+        var mine = drain.Events.Where(e => e.Scope == tenant).ToList();
+        var created = Assert.Single(mine, e => e.Kind == "operation");
+        Assert.Equal(("committed", "notes.create", "notes.create", "ok"), (created.Source, created.Event, created.Operation, created.Outcome));
+        Assert.Equal((ada.Subject, "user", "app"), (created.Subject, created.SubjectKind, created.Entry));
+        Assert.True(created.Is<CreateNote>());
+        Assert.Equal("hello there", created.Input!.Value.GetProperty("text").GetString());
+        Assert.Equal(note.Version, created.Result!.Value.GetProperty("version").GetUInt32());
+        var aggregate = Assert.Single(created.Aggregates);
+        Assert.Equal(("notes", note.Id.ToString(), null, (long?)note.Version), (aggregate.Table, aggregate.Id, aggregate.VersionFrom, aggregate.VersionTo));
+        var written = Assert.Single(mine, e => e.Kind == "custom");
+        Assert.Equal(("Note Written", $"{created.EventId}:1"), (written.Event, written.EventId));
+        Assert.True(written.Is<NoteWritten>());
+        // Personal on the declared event, as on an input: the audit never holds it, so no drain can.
+        Assert.Equal("[personal]", written.Properties!.Value.GetProperty("text").GetString());
+        Assert.Equal(2, written.Properties!.Value.GetProperty("words").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_transaction_that_took_a_lower_id_and_commits_after_a_later_one_is_delivered_not_skipped()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+        await RunAsync(host, name);
+        var (tenant, ada) = NewTenant();
+        var longId = Guid.CreateVersion7();
+        // Holds an audit record, uncommitted, written by a transaction older than the write that commits after it.
+        await using var owner = new NpgsqlConnection(postgres.Owner);
+        await owner.OpenAsync(Ct);
+        await using var slow = await owner.BeginTransactionAsync(Ct);
+        await using (var write = new NpgsqlCommand($"""
+            select set_config('levee.scope', '{tenant}', true);
+            select levee_audit_write('{longId}', '{tenant}', 'slow@{tenant}', 'probe.slow', '{"{}"}'::jsonb);
+            """, owner, slow))
+        {
+            await write.ExecuteNonQueryAsync(Ct);
+        }
+
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "later"), ada, Ct);
+        await RunAsync(host, name);
+
+        // The later write committed, but the older transaction is still running: reading past it would skip it for good.
+        Assert.DoesNotContain(drain.Events, e => e.Scope == tenant);
+        Assert.True(Telemetry.Lag(name, NullLogger()).Held);
+
+        await slow.CommitAsync(Ct);
+        await RunAsync(host, name);
+
+        var mine = drain.Events.Where(e => e.Scope == tenant && e.Kind == "operation").Select(e => e.Operation).ToList();
+        Assert.Equal(["probe.slow", "notes.create"], mine);
+        Assert.False(Telemetry.Lag(name, NullLogger()).Held);
+    }
+
+    [Fact]
+    public async Task Delivery_isnt_commit_order_and_an_aggregates_versions_put_its_writes_in_order()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+        await RunAsync(host, name);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "first"), ada, Ct)).Value;
+        EditLateGate.Reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        EditLateGate.Go = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // The late edit takes its transaction's id first, then waits while another edit commits, and commits after it.
+        var late = dispatcher.SendAsync(new EditLate(note.Id, tenant, "third"), ada, Ct);
+        await EditLateGate.Reached.Task.WaitAsync(Ct);
+        var edited = (await dispatcher.SendAsync(new EditNote(note.Id, tenant, "second", note.Version), ada, Ct)).Value;
+        EditLateGate.Go.SetResult();
+        Assert.True((await late).IsSuccess);
+        await RunAsync(host, name);
+
+        var touching = drain.Events.Where(e => e.Kind == "operation" && e.Aggregates.Any(a => a.Id == note.Id.ToString())).ToList();
+        // Delivered in the order the transactions took their ids: the late edit, which committed last, comes before the edit.
+        Assert.Equal(["notes.create", "probe.edit_late", "notes.edit"], touching.Select(e => e.Operation));
+        // Each write's version_from is the version_to of the one it followed: a reader orders the aggregate's writes by that chain.
+        var versions = touching.ToDictionary(e => e.Operation!, e => e.Aggregates.Single(a => a.Id == note.Id.ToString()));
+        Assert.Equal((null, (long?)note.Version), (versions["notes.create"].VersionFrom, versions["notes.create"].VersionTo));
+        Assert.Equal(((long?)note.Version, (long?)edited.Version), (versions["notes.edit"].VersionFrom, versions["notes.edit"].VersionTo));
+        Assert.Equal((long?)edited.Version, versions["probe.edit_late"].VersionFrom);
+        var chain = new List<string>();
+        for (long? at = null; touching.FirstOrDefault(e => versions[e.Operation!].VersionFrom == at && !chain.Contains(e.Operation!)) is { } next;
+            at = versions[next.Operation!].VersionTo)
+        {
+            chain.Add(next.Operation!);
+        }
+        Assert.Equal(["notes.create", "notes.edit", "probe.edit_late"], chain);
+    }
+
+    [Fact]
+    public async Task One_drain_failing_or_blocked_holds_back_nothing_of_anothers_committed_or_observed()
+    {
+        var (steady, stuck) = (new RecordingDrain(), new RecordingDrain());
+        var (steadyName, stuckName) = (Name(), Name());
+        using var host = Build((steadyName, EventsFrom.Now, steady, null), (stuckName, EventsFrom.Now, stuck, o => o.ObservedCapacity = 2));
+        await RunAsync(host, steadyName);
+        await RunAsync(host, stuckName);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+
+        await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "one"), ada, Ct);
+        for (var i = 0; i < 5; i++)
+        {
+            await dispatcher.SendAsync(new ListNotes(tenant), ada, Ct);
+        }
+        // Its buffer is its own: full at two, it drops three of its own, and the other's holds all five.
+        var observed = host.Services.GetRequiredService<ObservedEvents>();
+        Assert.Equal(3, observed.Of(stuckName).TakeDropped());
+        Assert.Equal(0, observed.Of(steadyName).TakeDropped());
+
+        stuck.Before = (_, ct) => Task.Delay(Timeout.Infinite, ct);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var blockedCommitted = host.Services.GetRequiredService<DrainEventsWorker>().RunAsync(stuckName, stop.Token);
+        var blockedObserved = ObserveAsync(host, stuckName, stop.Token);
+        await RunAsync(host, steadyName);
+        await ObserveAsync(host, steadyName);
+
+        Assert.Contains(steady.Events, e => e.Scope == tenant && e.Source == "committed" && e.Operation == "notes.create");
+        Assert.Equal(5, steady.Events.Count(e => e.Scope == tenant && e.Source == "observed" && e.Operation == "notes.list"));
+        Assert.Empty(stuck.Events);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => blockedCommitted);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => blockedObserved);
+
+        // Failing rather than waiting, it's the same: its own run throws for Oxbow to retry, and the other is delivered.
+        stuck.Before = (_, _) => throw new InvalidOperationException("the receiver is down");
+        await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "two"), ada, Ct);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => RunAsync(host, stuckName));
+        await RunAsync(host, steadyName);
+        Assert.Equal(2, steady.Events.Count(e => e.Scope == tenant && e.Operation == "notes.create" && e.Kind == "operation"));
+    }
+
+    [Fact]
+    public async Task A_filter_selects_by_type_before_anything_is_buffered_and_what_it_leaves_out_still_moves_the_cursor()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, o => o.Filter.Committed().On<EditNote>()));
+        await RunAsync(host, name);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+
+        var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "one"), ada, Ct)).Value;
+        await dispatcher.SendAsync(new EditNote(note.Id, tenant, "two", note.Version), ada, Ct);
+        await dispatcher.SendAsync(new ListNotes(tenant), ada, Ct);
+        await RunAsync(host, name);
+
+        // Committed only: no buffer of observed events is kept for it at all.
+        Assert.DoesNotContain(host.Services.GetRequiredService<ObservedEvents>().Drains, d => d.Drain == name);
+        var mine = Assert.Single(drain.Events, e => e.Scope == tenant);
+        Assert.Equal("Note Edited", mine.Event);
+        Assert.True(mine.Is<EditNote>());
+        var last = await postgres.TextAsync("select txid::text || '/' || id from levee_audit order by txid desc, id desc limit 1");
+        Assert.Equal(last, await postgres.TextAsync("select txid::text || '/' || id from levee_event_cursor where drain = $1", name));
+    }
+
+    [Fact]
+    public void A_filter_naming_what_is_never_an_event_is_refused_as_the_drains_are_made()
+    {
+        using var ignored = Build((Name(), EventsFrom.Now, new RecordingDrain(), o => o.Filter.On<NoteHistory>()));
+        var refused = Assert.Throws<InvalidOperationException>(() => ignored.Services.GetRequiredService<Drains>()["x"]);
+        Assert.Contains("[ProductEvent(Ignore = true)]", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix:", refused.Message, StringComparison.Ordinal);
+
+        using var unknown = Build((Name(), EventsFrom.Now, new RecordingDrain(), o => o.Filter.On<NoteView>()));
+        var neither = Assert.Throws<InvalidOperationException>(() => unknown.Services.GetRequiredService<Drains>()["x"]);
+        Assert.Contains("neither an operation in the catalog nor a [ProductEvent] record", neither.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_drain_from_now_is_sent_no_history_and_one_from_the_beginning_is_sent_all_of_it()
+    {
+        var (now, all) = (new RecordingDrain(), new RecordingDrain());
+        var (nowName, allName) = (Name(), Name());
+        var (tenant, ada) = NewTenant();
+        using (var before = Build())
+        {
+            await before.Services.GetRequiredService<Dispatcher>().SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "history"), ada, Ct);
+        }
+        using var host = Build((nowName, EventsFrom.Now, now, null), (allName, EventsFrom.Beginning, all, o => o.BatchSize = 5000));
+        foreach (var started in host.Services.GetServices<IHostedService>().OfType<ObservedDelivery>())
+        {
+            await started.StartAsync(Ct);
+        }
+        await host.Services.GetRequiredService<Dispatcher>().SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "news"), ada, Ct);
+        await RunAsync(host, nowName);
+        await RunAsync(host, allName);
+
+        string[] Texts(RecordingDrain drain) =>
+            [.. drain.Events.Where(e => e.Scope == tenant && e.Kind == "operation").Select(e => e.Input!.Value.GetProperty("text").GetString()!)];
+        Assert.Equal(["news"], Texts(now));
+        Assert.Equal(["history", "news"], Texts(all));
+    }
+
+    [Fact]
+    public async Task What_a_drain_rejects_for_good_is_recorded_counted_and_skipped_and_a_failure_that_isnt_never_skips()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+        await RunAsync(host, name);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var poison = Guid.CreateVersion7();
+        await dispatcher.SendAsync(new CreateNote(poison, tenant, "poison"), ada, Ct);
+        await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "fine"), ada, Ct);
+
+        // A failure the drain doesn't call permanent is retried, however often: nothing moves, nothing is skipped.
+        drain.Before = (_, _) => throw new TimeoutException("the receiver is slow");
+        await Assert.ThrowsAsync<TimeoutException>(() => RunAsync(host, name));
+        await Assert.ThrowsAsync<TimeoutException>(() => RunAsync(host, name));
+        Assert.Empty(drain.Events);
+
+        drain.Before = (batch, _) =>
+        {
+            var bad = batch.Events.Where(e => e.Aggregates.Any(a => a.Id == poison.ToString())).Select(e => e.EventId).ToList();
+            return bad.Count > 0 ? throw new ProductEventsRejectedException(bad, "the receiver refuses this payload") : Task.CompletedTask;
+        };
+        await RunAsync(host, name);
+        await RunAsync(host, name);
+
+        var texts = drain.Events.Where(e => e.Scope == tenant && e.Kind == "operation").Select(e => e.Input!.Value.GetProperty("text").GetString()).ToList();
+        Assert.Equal(["fine"], texts);
+        Assert.Equal(1, await postgres.CountAsync(
+            "select count(*) from levee_event_rejected where drain = $1 and reason = 'the receiver refuses this payload' and event->'input'->>'text' = 'poison'", name));
+    }
+
+    [Fact]
+    public async Task Two_runs_of_one_drain_never_deliver_at_once()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+        await RunAsync(host, name);
+        var (tenant, ada) = NewTenant();
+        await host.Services.GetRequiredService<Dispatcher>().SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "once"), ada, Ct);
+        var delivering = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        drain.Before = async (_, ct) =>
+        {
+            delivering.TrySetResult();
+            await release.Task.WaitAsync(ct);
+        };
+
+        // As a second host's run of the same drain would: one holds it, and the other finds it held and does nothing.
+        using var other = Build((name, EventsFrom.Now, drain, null));
+        var first = RunAsync(host, name);
+        await delivering.Task.WaitAsync(Ct);
+        Assert.Null(await RunAsync(other, name));
+        release.SetResult();
+        await first;
+
+        Assert.Single(drain.Events, e => e.Scope == tenant && e.Kind == "operation");
+    }
+
+    [Fact]
+    public async Task A_read_a_refusal_and_a_failed_write_are_observed_and_a_rolled_back_write_sends_nothing()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+        await RunAsync(host, name);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (other, _) = NewTenant();
+        var id = Guid.CreateVersion7();
+
+        await dispatcher.SendAsync(new CreateNote(id, tenant, "kept"), ada, Ct);
+        await dispatcher.SendAsync(new ListNotes(tenant), ada, Ct);
+        await dispatcher.SendAsync(new ListNotes(other), ada, Ct);
+        await dispatcher.SendAsync(new NoteHistory(id, tenant), ada, Ct);
+        // Tracked, then refused by the store as it flushes: rolled back, so what it tracked is never sent.
+        var again = await dispatcher.SendAsync(new CreateNote(id, tenant, "again"), ada, Ct);
+        Assert.False(again.IsSuccess);
+        await RunAsync(host, name);
+        await ObserveAsync(host, name);
+
+        var read = Assert.Single(drain.Events, e => e.Operation == "notes.list" && e.Scope == tenant);
+        Assert.Equal(("observed", "ok"), (read.Source, read.Outcome));
+        Assert.Equal("kept", read.Result!.Value[0].GetProperty("text").GetString());
+        var refused = Assert.Single(drain.Events, e => e.Operation == "notes.list" && e.Scope == other);
+        Assert.Equal(("refused", "forbidden", "access.tenant"), (refused.Outcome, refused.ErrorKind, refused.ErrorCode));
+        // A history read is declared no event.
+        Assert.DoesNotContain(drain.Events, e => e.Operation == "notes.history");
+        var failed = Assert.Single(drain.Events, e => e.Operation == "notes.create" && e.Source == "observed" && e.Scope == tenant);
+        Assert.Equal("refused", failed.Outcome);
+        Assert.Single(drain.Events, e => e.Kind == "custom" && e.Scope == tenant);
+        Assert.Single(drain.Events, e => e.Kind == "operation" && e.Source == "committed" && e.Scope == tenant);
+    }
+
+    [Fact]
+    public async Task A_record_written_by_an_earlier_releases_writer_is_drained_too()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+        await RunAsync(host, name);
+        var (tenant, _) = NewTenant();
+        await postgres.ExecuteAsync($"""
+            begin;
+            select set_config('levee.scope', '{tenant}', true);
+            select levee_audit_write('{Guid.CreateVersion7()}', '{tenant}', 'old@{tenant}', 'probe.old', '{"{\"a\":1}"}'::jsonb);
+            commit;
+            """);
+        await RunAsync(host, name);
+
+        var old = Assert.Single(drain.Events, e => e.Scope == tenant);
+        Assert.Equal(("probe.old", null, null), (old.Operation, old.SubjectKind, old.Entry));
+        Assert.Equal(1, old.Input!.Value.GetProperty("a").GetInt32());
+    }
+
+    private static Microsoft.Extensions.Logging.Abstractions.NullLogger NullLogger() => Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+}

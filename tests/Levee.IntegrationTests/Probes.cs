@@ -509,3 +509,35 @@ internal sealed class PlatformSignalHandler(IChangeSignals signals) : IOperation
         return Unit.Value;
     }
 }
+
+/// <summary>
+/// Takes its transaction's id with a write first, then waits to be let go before it edits a note: so it holds a lower id than
+/// an edit that commits while it waits, and commits after it.
+/// </summary>
+[Operation("probe.edit_late", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
+public sealed record EditLate(Guid Id, string Tenant, string Text) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal static class EditLateGate
+{
+    public static TaskCompletionSource Reached { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public static TaskCompletionSource Go { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
+
+internal sealed class EditLateHandler(INotes notes, IFlush flush) : IOperationHandler<EditLate, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(EditLate operation, OperationContext context, CancellationToken ct)
+    {
+        notes.Add(Note.Create(context.NewId(), operation.Tenant, Sample.Domain.NoteText.From("first").Value, context.Now));
+        await flush.FlushAsync(ct);
+        EditLateGate.Reached.SetResult();
+        await EditLateGate.Go.Task.WaitAsync(ct);
+        var note = await notes.FindAsync(operation.Id, ct);
+        note!.Edit(Sample.Domain.NoteText.From(operation.Text).Value);
+        await flush.FlushAsync(ct);
+        return Unit.Value;
+    }
+}

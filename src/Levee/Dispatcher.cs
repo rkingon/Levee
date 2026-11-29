@@ -856,6 +856,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // with. A keyed write's first answer and every replay are that one wire, however the handler's result enumerates or
             // its converters write.
             var typed = result.Value;
+            string? unmarked = null;
             if (wire is null && claimed is null)
             {
                 ContractWire.Check(descriptor, result.Value);
@@ -869,13 +870,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     unit.Keep(claimed, claimed.Replayable ? written.GetRawText() : null);
                 }
                 typed = copy;
+                // Written once: what nothing in its shape marks is kept as the wire wrote it, not written again for the audit.
+                unmarked = LeveeJson.FindMarked(descriptor.ResultType, LeveeJson.Options) is null ? written.GetRawText() : null;
                 result = Result<object?>.Success(wire is not null ? written : copy);
             }
             if (descriptor.Audited)
             {
                 unit.Audit(new AuditEntry(context.Now, scope.Key, principal.Subject, descriptor.Name, input ?? Redact(operation))
                 {
-                    Result = RedactResult(descriptor, typed),
+                    Result = unmarked ?? RedactResult(descriptor, typed),
                     SubjectKind = principal.Kind,
                     Entry = observed.Entry,
                     Credential = principal.Credential,

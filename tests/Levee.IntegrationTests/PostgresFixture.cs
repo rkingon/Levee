@@ -20,6 +20,9 @@ public sealed class PostgresFixture : IAsyncLifetime
 
     public string App { get; private set; } = "";
 
+    /// <summary>The product-event drains' own role: the audit, every scope's, and its cursors, and nothing else.</summary>
+    public string Drain { get; private set; } = "";
+
     public async ValueTask InitializeAsync()
     {
         await _postgres.StartAsync();
@@ -35,8 +38,11 @@ public sealed class PostgresFixture : IAsyncLifetime
             sql.AppendLine(migration.Sql);
         }
         sql.AppendLine(Grants);
+        sql.AppendLine("create role drain login password 'drain' nosuperuser nobypassrls nocreaterole nocreatedb;");
+        sql.AppendLine(LeveeSchema.DrainGrants("drain"));
         await ExecuteAsync(sql.ToString());
         App = new NpgsqlConnectionStringBuilder(Owner) { Username = "app", Password = "app" }.ConnectionString;
+        Drain = new NpgsqlConnectionStringBuilder(Owner) { Username = "drain", Password = "drain" }.ConnectionString;
     }
 
     /// <summary>What `dotnet levee db grants app --jobs` prints: the shipped grants, held as the real role, Levee's first.</summary>
