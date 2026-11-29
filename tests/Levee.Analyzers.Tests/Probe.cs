@@ -53,8 +53,10 @@ internal static class Probe
     /// <param name="Config">Analyzer config keys, as an .editorconfig or .globalconfig sets them.</param>
     /// <param name="Exe">An executable, not a library.</param>
     /// <param name="WarningsAsErrors">TreatWarningsAsErrors, as the solution builds: a compiler warning (a null dereference) is an error.</param>
+    /// <param name="AdditionalFiles">The project's additional files by path (its .razor markup, a web's element files), as the build gives the analyzers.</param>
     public sealed record Settings(string Role, IReadOnlyDictionary<string, string>? Properties = null, IReadOnlyList<string>? NoWarn = null,
-        bool Documented = false, IReadOnlyDictionary<string, string>? Config = null, bool Exe = false, string? Path = null, bool WarningsAsErrors = false);
+        bool Documented = false, IReadOnlyDictionary<string, string>? Config = null, bool Exe = false, string? Path = null, bool WarningsAsErrors = false,
+        IReadOnlyDictionary<string, string>? AdditionalFiles = null);
 
     public static async Task<Output> CompileAsync(Settings settings, string source, string assembly = "Probe", params MetadataReference[] references)
     {
@@ -75,7 +77,7 @@ internal static class Probe
         CSharpGeneratorDriver.Create([new OperationGenerator().AsSourceGenerator()], optionsProvider: options, parseOptions: parse)
             .RunGeneratorsAndUpdateCompilation(compilation, out var generated, out var generatorErrors);
         var analyzers = Analyzers;
-        var analyzed = await generated.WithAnalyzers([.. analyzers], new AnalyzerOptions([], options)).GetAllDiagnosticsAsync();
+        var analyzed = await generated.WithAnalyzers([.. analyzers], new AnalyzerOptions([.. (settings.AdditionalFiles ?? new Dictionary<string, string>()).Select(f => (AdditionalText)new Additional(f.Key, f.Value))], options)).GetAllDiagnosticsAsync();
         return new Output(generated, [.. generatorErrors.Concat(analyzed).Where(d => d.Severity == DiagnosticSeverity.Error)]);
     }
 
@@ -83,6 +85,14 @@ internal static class Probe
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         return references.Where(r => r is not PortableExecutableReference { FilePath: { } path } || seen.Add(Path.GetFileName(path)));
+    }
+
+    private sealed class Additional(string path, string text) : AdditionalText
+    {
+        public override string Path { get; } = path;
+
+        public override Microsoft.CodeAnalysis.Text.SourceText GetText(CancellationToken cancellationToken = default) =>
+            Microsoft.CodeAnalysis.Text.SourceText.From(text);
     }
 
     private sealed class BuildOptions(IReadOnlyDictionary<string, string> properties, IReadOnlyDictionary<string, string> config) : AnalyzerConfigOptionsProvider

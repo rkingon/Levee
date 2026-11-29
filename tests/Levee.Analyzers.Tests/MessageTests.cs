@@ -182,6 +182,32 @@ public sealed class MessageTests
         Assert.Contains("o.Filter.On<IssueInvoice>()", fix, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_webs_rules_name_the_conventional_shape()
+    {
+        Assert.Contains("export default class XName extends LeveeElement", Fix("LEVEE025", "makes this web interactive"), StringComparison.Ordinal);
+        Assert.Contains("LeveeResults.Fragment<T>()", Fix("LEVEE025", "makes this web interactive"), StringComparison.Ordinal);
+        Assert.Contains("app.MapLeveeWeb<App>()", Fix("LEVEE025", "Razor Pages or MVC view"), StringComparison.Ordinal);
+        Assert.Contains("ui/src/main.css, under @layer components", Fix("LEVEE026", "is scoped CSS"), StringComparison.Ordinal);
+        Assert.Contains("@import \"./money.css\";", Fix("LEVEE026", "a stylesheet, from a script"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: add ui/src/elements/{0}.ts, export default class {2} extends LeveeElement", Fix("LEVEE027", "nothing ever defines it"), StringComparison.Ordinal);
+        Assert.Contains("connected(signal)", Fix("LEVEE028"), StringComparison.Ordinal);
+        Assert.Contains("this.on({1}, 'type', listener)", Fix("LEVEE033"), StringComparison.Ordinal);
+        Assert.Contains("levee({{ scriptBudget: n }})", Fix("LEVEE034"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Every_rule_Vites_plugin_raises_is_tagged_for_it_and_none_the_compiler_raises_is()
+    {
+        var vite = Rules.Where(r => r.CustomTags.Contains("LeveeVite")).Select(r => r.Id).Distinct().Order(StringComparer.Ordinal);
+
+        Assert.Equal(["LEVEE026", "LEVEE028", "LEVEE029", "LEVEE030", "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034"], vite);
+        var analyzed = typeof(OperationGenerator).Assembly.GetTypes()
+            .Where(t => !t.IsAbstract && typeof(Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer).IsAssignableFrom(t))
+            .SelectMany(t => ((Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer)Activator.CreateInstance(t)!).SupportedDiagnostics);
+        Assert.DoesNotContain(analyzed, d => d.CustomTags.Contains("LeveeVite"));
+    }
+
     private static string Fix(string id, string? saying = null)
     {
         var message = Rules.Where(r => r.Id == id).Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture))
