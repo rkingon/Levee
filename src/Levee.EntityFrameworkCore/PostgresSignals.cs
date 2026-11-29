@@ -29,22 +29,20 @@ internal sealed partial class PostgresSignals<TContext>(TContext db, SignalHub<T
     {
         Check(kind, key);
         var context = current.Context
-            ?? throw new InvalidOperationException($"{kind} was raised outside an operation: a signal is sent with the operation's transaction.");
+            ?? throw new InvalidOperationException(SignalChecks.OutsideOperation.Format(kind));
         if (context.Scope.ReadOnly)
         {
-            throw new InvalidOperationException($"{kind} was raised by {context.Descriptor.Name}, which declares only reads: raising a signal is an effect.");
+            throw new InvalidOperationException(SignalChecks.FromRead.Format(kind, context.Descriptor.Name));
         }
         if (scope is not null && !context.Scope.Platform)
         {
-            throw new InvalidOperationException($"{context.Descriptor.Name} raised {kind} into another scope: only a platform operation names one.");
+            throw new InvalidOperationException(SignalChecks.IntoAnotherScope.Format(context.Descriptor.Name, kind));
         }
         // A signal with no scope is an unscoped operation's, heard by unscoped watchers (anyone's). A platform operation
         // changes some scope's rows, so it says whose, or its change would reach everyone but that scope.
         if (scope is null && context.Scope.Platform)
         {
-            throw new InvalidOperationException(
-                $"{context.Descriptor.Name} is a platform operation raising {kind} with no scope, which would reach every unscoped watcher and none of the "
-                + "scope whose rows changed. Fix: name it: RaiseAsync(kind, key, scope, ct), once for each scope it changed.");
+            throw new InvalidOperationException(SignalChecks.PlatformWithoutScope.Format(context.Descriptor.Name, kind));
         }
         // The scope is the transaction's own setting, so a signal can't claim a scope its operation wasn't authorized in.
         // Typed: a null key or scope is a parameter Postgres can't infer a type for inside json_build_object's variadic any.
@@ -58,7 +56,7 @@ internal sealed partial class PostgresSignals<TContext>(TContext db, SignalHub<T
         Check(kind, key: null);
         // The scope is the one the dispatcher authorized the subscription in, never one the caller hands over.
         var context = subscription.Context
-            ?? throw new InvalidOperationException($"{kind} is watched from a subscription's handler, which the dispatcher scopes: there's none streaming here.");
+            ?? throw new InvalidOperationException(SignalChecks.WatchOutsideSubscription.Format(kind));
         return hub.WatchAsync(kind, context.Scope, ct);
     }
 
@@ -66,12 +64,12 @@ internal sealed partial class PostgresSignals<TContext>(TContext db, SignalHub<T
     {
         if (!Kind().IsMatch(kind))
         {
-            throw new ArgumentException($"'{kind}' isn't a signal kind: lowercase segments joined by dots, as notes.changed.", nameof(kind));
+            throw new ArgumentException(SignalChecks.Kind.Format(kind), nameof(kind));
         }
         // NOTIFY's payload is under 8000 bytes; a key names a row, it doesn't carry one.
         if (key?.Length > 200)
         {
-            throw new ArgumentException($"A signal's key is at most 200 characters: it names what changed, not what it is.", nameof(key));
+            throw new ArgumentException(SignalChecks.KeyTooLong.Format(), nameof(key));
         }
     }
 

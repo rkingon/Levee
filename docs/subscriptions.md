@@ -154,7 +154,7 @@ public Task ChangedAsync(string payload, CancellationToken ct) =>
 ```
 <!-- end-snippet -->
 
-- **At run time,** each a bug, thrown: a signal raised outside an operation, by one that declares only reads, into
+- **At run time,** each a bug, thrown with its fix ([Run-time checks](reference/run-time-checks.md#subscriptions)): a signal raised outside an operation, by one that declares only reads, into
   another scope by an operation that isn't a platform one, or by a platform operation with no scope; a watch outside a
   subscription's handler; a kind that isn't dotted lowercase segments, or a key over 200 characters. A subscription sent
   as if it answered once, or an operation subscribed to, is `operation.streams` or `operation.answers_once`.

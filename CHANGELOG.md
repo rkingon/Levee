@@ -267,7 +267,10 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   job (a vendor's key taken from the input), work across workers (one job per item, on the aggregates guide), processes
   and their steps, scheduled work, and which process works which queue. Subscriptions: opening and rechecking, following
   changes, the wire, and how a stream fails mid-way. Oxbow's tables installed with no `AddLeveeOxbow` is a startup check
-  (Jobs), its fix to register Oxbow where the app composes rather than in the Host alone.
+  (Jobs), its fix to register Oxbow where the app composes rather than in the Host alone. Their run-time refusals
+  (enqueuing or starting a process outside the running handler, an operation a job can't repeat, a secret in what a job
+  stores, a step's null or secret result, a process sending what may not run again, a signal raised or watched where it
+  can't be) are run-time checks, each with its fix.
 
 ## 0.0.1-alpha.4.2 (2026-11-28)
 

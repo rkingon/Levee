@@ -50,9 +50,7 @@ internal sealed record Sender(string Name, Effects Effects, bool MayRunAgain, Se
         }
         return MayRunAgain && !sent.MayRunAgain
             ? By == Kind.Process
-                ? $"{Name} sent {sent.Name}, which declares that repeating it isn't safe ({sent.Idempotency}): a process runs at least once, from "
-                    + $"the top after a failure or a snooze, so it would send {sent.Name} again, and what it did committed on its own. Fix: declare "
-                    + $"{sent.Name} Idempotent (a repeat leaves the same state) or Conflicts (a repeat is refused), as a job's operation is."
+                ? ProcessChecks.SendsUnrepeatable.Format(Name, sent.Name, sent.Idempotency)
                 : $"{Name} may be run again and {sent.Name}, which it sends, may not ({sent.Idempotency}): a repeat of {Name} would send "
                     + $"{sent.Name} again, and what it did committed on its own. Fix: declare {Name} no safer to repeat than {sent.Name}, or make "
                     + $"{sent.Name} as safe to repeat as {Name}."
