@@ -1,0 +1,60 @@
+using Examples.Adapters;
+using Examples.Host;
+using Levee;
+using Levee.Testing;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Examples.Tests;
+
+// begin-snippet: pipeline-fixture
+public sealed class PipelineFixture : IAsyncLifetime
+{
+    public const string Name = "Pipeline";
+
+    private readonly WebApplicationFactory<Entry> _app = new();
+    private LeveePostgres? _postgres;
+
+    public WebApplicationFactory<Entry> Host { get; private set; } = null!;
+
+    /// <summary>The owner's connection: what the database holds, past row-level security.</summary>
+    public string Owner => _postgres!.Owner;
+
+    public async ValueTask InitializeAsync()
+    {
+        _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
+        {
+            // This app's first migration adds Levee's schema (migrationBuilder.AddLeveeSchema()).
+            LeveeSchema = false,
+            Migrate = async (owner, ct) =>
+            {
+                await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
+                await db.Database.MigrateAsync(ct);
+            },
+            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.
+            Jobs = true,
+        }, TestContext.Current.CancellationToken);
+        Host = _app.WithWebHostBuilder(host => host
+            .UseSetting("ConnectionStrings:Postgres", _postgres.App)
+            .UseSetting("ConnectionStrings:Jobs", _postgres.Jobs));
+        // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
+        // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
+        Host.Services.GetRequiredService<LeveeOptions>().RefuseUndeclaredErrors = true;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        // Host with it: a factory disposes the ones it made.
+        await _app.DisposeAsync();
+        if (_postgres is not null)
+        {
+            await _postgres.DisposeAsync();
+        }
+    }
+}
+
+[CollectionDefinition(PipelineFixture.Name)]
+public sealed class Pipeline : ICollectionFixture<PipelineFixture>;
+// end-snippet

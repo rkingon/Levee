@@ -101,7 +101,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ### A test of the pipeline as production runs it
 
-- `LeveePostgres`: Levee.Testing in a Test project: LeveePostgres.StartAsync migrates as the owner and hands the app its own role, held to row-level security. An aggregate is tested in memory, a handler with fakes of its ports. ([Postgres & RLS](../postgres.md))
+- `LeveePostgres`: The scaffold's PipelineFixture: the Host's own composition (WebApplicationFactory&lt;Entry>) on LeveePostgres.StartAsync, migrated as the owner and connected as the app's role, held to row-level security. Each test sends operations through the Dispatcher as a principal in a tenant of its own; an adapter is tested over a fake of its vendor's wire. ([Testing](../testing.md))
 
 ### A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)
 

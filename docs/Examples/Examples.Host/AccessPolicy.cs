@@ -4,7 +4,8 @@ using Levee;
 namespace Examples.Host;
 
 // begin-snippet: principals
-internal sealed record Member(string Subject, string Tenant) : Principal(Subject);
+// Public, as a principal the Host's tests send as is.
+public sealed record Member(string Subject, string Tenant) : Principal(Subject);
 
 internal sealed record Operator(string Subject) : Principal(Subject);
 
