@@ -72,6 +72,40 @@ public sealed class ProductEventTests
             output.Errors.Where(e => e.Id == "LEVEE119").Select(e => Message(e)[..Message(e).IndexOf(',', StringComparison.Ordinal)]));
     }
 
+    [Fact]
+    public async Task A_types_findings_come_in_source_order_however_its_members_are_analyzed()
+    {
+        // Its members' bodies are analyzed concurrently: compiled often, at once, the order they finish in varies.
+        const string code = """
+            namespace App.Tests;
+            internal static class Billing
+            {
+                public static void Sent<T>(OperationContext context, T sent) where T : class => context.Track(sent);
+                public static Action<object> Later(OperationContext context) => context.Track;
+                public static void Anonymous(OperationContext context) => context.Track(new { Cents = 1 });
+            }
+            """;
+        var orders = new System.Collections.Concurrent.ConcurrentBag<string>();
+        await Parallel.ForEachAsync(Enumerable.Range(0, 200), new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, async (_, _) =>
+        {
+            var output = await Compile("Test", code);
+            orders.Add(string.Join(" | ", output.Errors.Where(e => e.Id == "LEVEE119").Select(e => Message(e)[..Message(e).IndexOf(',', StringComparison.Ordinal)])));
+        });
+
+        Assert.Equal(["context.Track is handed T | context.Track is handed object | context.Track is handed an anonymous type"], orders.Distinct());
+    }
+
+    [Fact]
+    public async Task Track_in_top_level_statements_is_held_too()
+    {
+        var output = await Probe.CompileAsync(new Probe.Settings("Test", Exe: true),
+            "using Levee;\nOperationContext context = null!;\ncontext.Track(new { Cents = 1 });\n", "App.Tests",
+            [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration]);
+
+        Assert.Equal("context.Track is handed an anonymous type", Assert.Single(output.Errors, e => e.Id == "LEVEE119") is var found
+            ? Message(found)[..Message(found).IndexOf(',', StringComparison.Ordinal)] : null);
+    }
+
     [Theory]
     [InlineData("[ProductEvent] public sealed record FirstInvoiceSent(Guid InvoiceId, int Cents, string? Note = null);", null)]
     [InlineData("[ProductEvent(\"First Invoice Sent\")] public sealed record FirstInvoiceSent(Guid InvoiceId, List<int> Lines, Size Size);", null)]
