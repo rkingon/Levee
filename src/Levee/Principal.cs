@@ -45,7 +45,7 @@ public enum SubjectKind
 }
 
 /// <summary>
-/// A caller with no credentials, for what anyone may do (a customer's status page, a sign-in). The access policy decides
+/// A caller with no credentials, for what anyone may do (a customer's shared link, a sign-in). The access policy decides
 /// what that is, within what's in no one's scope (<c>Unscoped</c>); an operation that runs in its caller's own scope, or
 /// across every scope, answers it <see cref="ErrorKind.Unauthenticated"/>, since what it lacks is credentials, not permission.
 /// </summary>

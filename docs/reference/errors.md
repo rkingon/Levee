@@ -1,0 +1,37 @@
+# Error codes
+
+<!-- generated from LeveeErrors, src/Levee/Result.cs by tests/Levee.Docs.Tests: LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it. -->
+
+The codes Levee fails with itself. Any operation may answer with these, besides the codes it declares; a client
+branches on the code. Over HTTP each is `application/problem+json` at its kind's status ([Failures](../failures.md)).
+A transient failure may succeed if the same call is made later: jobs and `LeveeClient` try it again.
+
+| Code | Kind | HTTP | Transient | What it means |
+|---|---|---|---|---|
+| `caller.unconfirmed` | Unavailable | 503 | yes | A stream's caller couldn't be confirmed as it was rechecked (an identity lookup that failed or timed out): open it again. |
+| `conflict` | Conflict | 409 | no | The store refused a duplicate: what a repeated `Conflicts` write gets. |
+| `effects.undeclared` | Forbidden | 403 | no | A write through a read-only unit of work: the contract or the handler is wrong. |
+| `idempotency.invalid_key` | Validation | 400 | no | An idempotency key that isn't one: empty, longer than 255 characters, or holding a control character. |
+| `idempotency.mismatch` | Conflict | 409 | no | The idempotency key was sent before with other input: a key names one request. |
+| `idempotency.replayed` | Conflict | 409 | no | The request with this idempotency key was done already, and its result isn't kept: it carries a secret, shown once. |
+| `input.invalid` | Validation | 400 | no | The input couldn't be read as the operation's (malformed, a member missing or mistyped) or its own validation refused it; the error's fields say where. |
+| `internal` | Internal | 500 | unless it repeats | The operation threw: a bug, logged under the error's trace. |
+| `not_implemented` | Unavailable | 503 | yes | A generated handler that hasn't been written yet. |
+| `operation.answers_once` | Validation | 400 | no | The operation answers once, subscribed to as if it streamed: send it. |
+| `operation.cancelled` | Unavailable | 503 | yes | The caller cancelled before the operation ended: it was rolled back. What `IOperationOutcome` is told. |
+| `operation.streams` | Validation | 400 | no | The operation is a subscription, sent as if it answered once: subscribe to it. |
+| `operation.unknown` | NotFound | 404 | no | No operation of that name is in the catalog, or none a client may call. |
+| `platform.unreachable` | Unavailable | 503 | yes | A client couldn't reach the platform, or what answered wasn't it (a proxy's error page): try again. |
+| `provider.rate_limited` | Unavailable | 503 | yes | A vendor's rate limit refused the call (429): try again after the error's `RetryAfter`, when it said. |
+| `provider.unavailable` | Unavailable | 503 | yes | A vendor couldn't be reached, never had the request whole (408), failed (5xx), or didn't answer in time: try again, after the error's `RetryAfter` when the vendor said. Every action of a vendor's is safe to send again, by nature or by its key. |
+| `provider.unexpected_response` | Conflict | 409 | no | A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help. |
+| `scope.caller` | Forbidden | 403 | no | A caller-scoped operation's caller carries no scope. |
+| `scope.missing` | Validation | 400 | no | An input-scoped operation's scope key is missing or blank. |
+| `scope.undeclared` | Forbidden | 403 | no | The operation declares no scope, or more than one: its contract is wrong (LEVEE106). |
+| `scope.violation` | Forbidden | 403 | no | A write outside the unit of work's scope. |
+| `store.constraint` | Conflict | 409 | no | The store refused the change by one of its rules (a check, a foreign key, a trigger): repeating it can't help. |
+| `store.contention` | Unavailable | 503 | yes | Concurrent transactions collided (a serialization failure, a deadlock): try again. |
+| `store.invalid_value` | Validation | 400 | no | The store refused a value as its column's type: invalid text for the type (a scope key that isn't the policy's uuid), out of range, too long, a malformed date. The rest of SQL's data exceptions are the query's own bug. |
+| `store.stale` | Conflict | 409 | no | An update or delete found no row to change: another write changed it first (a concurrency token), or it isn't the operation's scope's (row-level security hides it). Nothing was written; repeating it as it is can't help. |
+| `store.unavailable` | Unavailable | 503 | yes | The store couldn't be reached, or timed out: try again. |
+| `unauthenticated` | Unauthenticated | 401 | no | The call has no caller the platform can confirm: no credentials, or ones it doesn't accept. |

@@ -180,8 +180,8 @@ public sealed class ReferencedOperationTests
             using Levee;
             {{amount}}
             [Operation("prices.set", "member", Platform = true)] public sealed record SetPrice(Amount Price) : IOperation<int>;
-            """, "Shop.Contracts", GeneratorTests.Levee);
-        var composition = await Probe.CompileAsync(new Probe.Settings("Composition"), "internal static class Wiring;", "Shop.Composition",
+            """, "Acme.Contracts", GeneratorTests.Levee);
+        var composition = await Probe.CompileAsync(new Probe.Settings("Composition"), "internal static class Wiring;", "Acme.Composition",
             GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, contracts.Reference());
 
         // Judged where it's declared, from its source; where it's composed, metadata hides its private members, so it's

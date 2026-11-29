@@ -1,0 +1,107 @@
+# Options
+
+<!-- generated from each public *Options type in src/ by tests/Levee.Docs.Tests: LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it. -->
+
+What an app sets on Levee's options types, by package: each setting, its type, its default and what it does.
+
+## Levee
+
+### JobOptions
+
+When and where a job runs. `Unique` skips the insert while an equal job is still to run: the same operation and input, enqueued by the same caller in the same scope, since who it runs as is part of what's stored.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `RunAt` | `DateTimeOffset?` | `null` |  |
+| `Queue` | `string?` | `null` |  |
+| `MaxAttempts` | `int?` | `null` |  |
+| `Unique` | `bool` | `false` |  |
+
+### LeveeOptions
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `RefuseUndeclaredErrors` | `bool` |  | A handler failing with a code its operation doesn't declare is a bug, answered `internal`, rather than only logged. For tests, where every path an assertion takes is checked against the contract; production keeps the code. |
+| `SubscriptionKeepAlive` | `TimeSpan` | `TimeSpan.FromSeconds(15)` | How often a projection streaming a subscription writes something, so an idle proxy doesn't close it. |
+| `SubscriptionRecheck` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How often a projection checks again that a subscription's caller may still read it (a revoked key, a lost membership), ending the stream when not: a subscription is authorized as it opens, and may outlive that. |
+| `OutcomeTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(5)` | How long the `IOperationOutcome` recorders, together, have to record how an operation ended: built, recording and disposed. The caller waits for them, after the commit too, so past it they're cancelled, logged, and left running, unawaited. |
+| `IdempotencyKeyLifetime` | `TimeSpan` | `TimeSpan.FromHours(24)` | How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. |
+| `AppVersion` | `string?` | `EventFacts.EntryVersion()` | The release writing the audit and product events: the entry assembly's informational version by default, so a fact says which build made it, during a rolling deploy too. |
+
+## Levee.Oxbow
+
+### LeveeEventOptions
+
+How one drain reads the audit and its share of what's observed.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `ConnectionString` | `string?` |  | The drain role's connection string: a role of its own, granted `LeveeSchema.DrainGrants(role)`, which reads every scope's audit and nothing else. Never the app's runtime role, which reads one scope at a time. |
+| `Schema` | `string` | `"public"` | The schema Levee's objects are in. |
+| `BatchSize` | `int` | `500` | How many audit records one read takes. |
+| `Interval` | `TimeSpan` | `TimeSpan.FromSeconds(5)` | How often the drain's job runs: at least a second, as Oxbow's periodic schedule allows. |
+| `RunFor` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How long one run of the job delivers before it ends and leaves the rest to the next, inside Oxbow's job timeout. |
+| `Queue` | `string?` |  | The queue the drain's job is enqueued on: one some process works. |
+| `ObservedFlush` | `TimeSpan` | `TimeSpan.FromSeconds(1)` | How long observed events gather in each process before they're sent, unless a batch fills first: with `Interval` and `BatchSize`, the latency what's downstream of the drain sees. |
+| `ObservedCapacity` | `int` | `10_000` | How many observed events wait for this drain in each process before the newest are dropped and counted. |
+
+## Levee.Client
+
+### LeveeClientOptions
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Prefix` | `string` | `"/ops"` | Where the platform maps its operations: `MapLeveeOperations`'s prefix. |
+| `Retries` | `int` | `2` | How many times a transient failure (`Transient`) is tried again before it's answered. A write is retried under the idempotency key it was first sent with, so a retry after a lost response gets the first result. What one did outside the platform (`External`) is harmless to repeat, as it declares (`Idempotent`, LEVEE105). |
+| `RetryDelay` | `TimeSpan` | `TimeSpan.FromMilliseconds(200)` | The wait before the first retry, doubled each time, unless the failure says when to come back. |
+| `RetryWindow` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How long after its first send a call is still sent again. A write's key is the platform's for its `LeveeOptions.IdempotencyKeyLifetime` (24 hours, from just before its commit), so a window well inside that is what makes a retry find the first result rather than write again. |
+| `IdempotencyKeys` | `bool` | `true` | Whether each write carries an idempotency key. Off for a client that sends as no one (what anyone may do), whose caller the platform can't tell apart from anyone else's, so it holds no key: its writes are sent once, never retried. |
+
+## Levee.Http
+
+### ProviderOptions
+
+A provider's timeouts and retries: how a deployment tunes its calls. What the vendor's contract says is its typed client's.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `TotalTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | A call's whole time, every attempt and the waits between them included, to its answer's last byte. |
+| `AttemptTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(10)` | One attempt's time, to its answer's last byte. |
+| `Retries` | `int` | `3` | How many times an action is sent again within its call after a transient failure that names no wait: every action, since each is harmless to repeat by what it does (`Acts`), a keyed one with its one key; a billed one (`Billed`) only after an attempt that failed before the wire. |
+| `RetryDelay` | `TimeSpan` | `TimeSpan.FromSeconds(2)` | The wait before the first retry, doubled for each one after it, with jitter. |
+
+## Levee.Mcp
+
+### LeveeMcpOptions
+
+How the catalog is projected as MCP tools.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Principal` | `Func<RequestContext<CallToolRequestParams>, ValueTask<Principal?>>?` |  | Who a call runs as, in-process (the request's user, a turn's agent), or null for no one. Required unless `Send` is set. |
+| `Include` | `Func<OperationDescriptor, bool>?` |  | Narrows the tools further, by an operation's metadata, say. |
+| `BoundInputs` | `IReadOnlyCollection<string>` | `[]` | Inputs the server supplies rather than the model (a turn's id), by their name on the wire: taken out of every tool's schema, and filled from `Bind` on each call, over anything the model sent. |
+| `Bind` | `Func<RequestContext<CallToolRequestParams>, OperationDescriptor, ValueTask<IReadOnlyDictionary<string, JsonElement>>>?` |  | The values of `BoundInputs` for a call: asynchronous, so it can look them up itself rather than rely on `Principal` having run first. |
+| `Render` | `Func<OperationDescriptor, JsonElement, IList<ContentBlock>?>?` |  | A result as content other than its JSON (an image the model should see), or null for the JSON. |
+| `Send` | `Func<RequestContext<CallToolRequestParams>, string, JsonElement, CancellationToken, Task<Result<JsonElement>>>?` |  | How a call is sent when this process has no dispatcher: to the app over the wire (its `/ops`), for an MCP server that runs beside the client. The default sends in-process through the `Dispatcher`'s client path. |
+| `Catalog` | `OperationCatalog?` |  | The catalog to project, when the process has none of its own (a remote server: a Contracts project's `LeveeCatalog`). |
+
+## Levee.Testing
+
+### LeveePostgresOptions
+
+What `StartAsync` sets up, beyond Levee's own schema and grants.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Image` | `string` | `"postgres:17-alpine"` | The image, as production runs it. |
+| `Role` | `string` | `"app"` | The role the app connects as: no superuser, no bypassing row-level security, owning nothing. |
+| `Database` | `string` | `"postgres"` | The database, by the name the app's own owner SQL uses for it (`grant connect on database app`). |
+| `LeveeSchema` | `bool` | `true` | Whether Levee's schema is run before `Migrate`, as `dotnet levee db schema` prints it. Off when the app's own migrations add it (`migrationBuilder.AddLeveeSchema()`), as they do in production. |
+| `Jobs` | `bool` |  | For an app that registers `AddLeveeOxbow`: Oxbow's grants after Levee's, as `dotnet levee db grants --jobs` prints them, and its tables unless `JobsSchema` is off. |
+| `JobsSchema` | `bool` | `true` | With `Jobs`, whether Oxbow's tables are run before `Migrate`, as `dotnet levee db schema --jobs` prints them. Off when the app's own migrations or Tool install them, whichever installs Levee's. |
+| `Schema` | `string` | `"public"` | The schema Levee's objects are in, as production has them (`LeveeSchema.Create(schema)`): its grants follow. |
+| `Migrate` | `Func<string, CancellationToken, Task>?` |  | The app's schema, run as the owner after Levee's: its migrations (`Database.MigrateAsync`), given the owner's connection string. |
+| `Sql` | `string?` |  | SQL the owner runs after `Migrate`: each table's isolation policy, seed rows. |
+| `Grants` | `string?` |  | SQL the owner runs after Levee's grants: another package's (Oxbow's), or the app's own narrowing. |
+| `DrainRole` | `string?` |  | For an app that drains product events (`AddLeveeEvents`): a role of its own for the drains, granted `LeveeSchema.DrainGrants`, whose connection string is `Drain`. |

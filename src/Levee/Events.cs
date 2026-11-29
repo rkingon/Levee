@@ -6,7 +6,7 @@ namespace Levee;
 
 /// <summary>
 /// One fact about the platform, as a drain receives it: an operation that committed, one that didn't, a stream opened or
-/// closed, an HTTP request, or an event the app declared. <see cref="Source"/> says how sure it is: <c>committed</c> facts
+/// closed, or an event the app declared. <see cref="Source"/> says how sure it is: <c>committed</c> facts
 /// are read from the audit, written in the write's own transaction, so none is lost or invented; <c>observed</c> ones are
 /// buffered in the process and a crash can lose its tail (counted, as an <c>events.dropped</c> event). Redacted before it
 /// leaves the process, as the audit is: a <see cref="SecretAttribute"/> value is <c>"[secret]"</c>, a
@@ -33,6 +33,7 @@ public sealed record ProductEvent
     /// </summary>
     public required string Event { get; init; }
 
+    /// <summary>When: the time of a committed write's transaction, or an observed call's start.</summary>
     public required DateTimeOffset At { get; init; }
 
     /// <summary>The operation that ran (its catalog name), or that a declared event was tracked in.</summary>
@@ -213,14 +214,12 @@ public sealed class DrainFilter
             {
                 if (EventFacts.EventOf(operation) is null)
                 {
-                    yield return $"The drain {drain} takes On<{type.Name}>(), but {operation.Name} is [ProductEvent(Ignore = true)], so it's never an event. "
-                        + $"Fix: take it out of the drain's filter, or drop Ignore from {type.Name}'s [ProductEvent].";
+                    yield return EventChecks.FilterIgnored.Format(drain, type.Name, operation.Name);
                 }
             }
             else if (!EventFacts.Declared(type))
             {
-                yield return $"The drain {drain} takes On<{type.Name}>(), which is neither an operation in the catalog nor a [ProductEvent] record, so it's never an event. "
-                    + $"Fix: name an operation's type or a declared event's ([ProductEvent] public sealed record {type.Name}(...) in Contracts).";
+                yield return EventChecks.FilterNamesNoEvent.Format(drain, type.Name);
             }
         }
     }
@@ -231,6 +230,11 @@ public sealed class DrainFilter
 /// it) and left it (null when it removed it). Events aren't delivered in the order they committed: one aggregate's are put in
 /// order by these, each write's <see cref="VersionFrom"/> the <see cref="VersionTo"/> of the one before it.
 /// </summary>
+/// <param name="Schema">The schema of the root's table.</param>
+/// <param name="Table">The root's table.</param>
+/// <param name="Id">The root's key, as stored.</param>
+/// <param name="VersionFrom">Its version as the write found it; null when the write added it.</param>
+/// <param name="VersionTo">Its version as the write left it; null when the write removed it.</param>
 public sealed record ProductEventAggregate(string Schema, string Table, string Id, long? VersionFrom, long? VersionTo);
 
 /// <summary>
@@ -253,6 +257,9 @@ public sealed class ProductEventsRejectedException : Exception
 }
 
 /// <summary>An operation's request: its route template (<c>/ops/{name}</c>, never the path a caller sent), method and status.</summary>
+/// <param name="Route">The route template that answered.</param>
+/// <param name="Method">The request's method.</param>
+/// <param name="Status">The status it was answered with.</param>
 public sealed record ProductEventHttp(string Route, string Method, int Status);
 
 /// <summary>The route template and method an operation was sent by over HTTP: what its audit record and its event keep of the request.</summary>
@@ -612,4 +619,32 @@ internal static class ObservedFacts
             TraceId = traceId,
             AppVersion = appVersion,
         };
+}
+
+/// <summary>What a drain's registration is refused with as the app starts, each with its fix.</summary>
+internal static class EventChecks
+{
+    private const string Area = "Product events";
+
+    public static readonly StartupCheck FilterIgnored = new(Area,
+        "The drain {0} takes On<{1}>(), but {2} is [ProductEvent(Ignore = true)], so it's never an event. "
+        + "Fix: take it out of the drain's filter, or drop Ignore from {1}'s [ProductEvent].");
+
+    public static readonly StartupCheck FilterNamesNoEvent = new(Area,
+        "The drain {0} takes On<{1}>(), which is neither an operation in the catalog nor a [ProductEvent] record, so it's never an event. "
+        + "Fix: name an operation's type or a declared event's ([ProductEvent] public sealed record {1}(...) in Contracts).");
+
+    public static readonly StartupCheck NoConnection = new(Area,
+        "The drain {0} has no connection string, so it can't read the audit. Fix: set o.ConnectionString to the drain role's, a role of its "
+        + "own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).");
+
+    public static readonly StartupCheck IntervalUnderASecond = new(Area,
+        "The drain {0} runs every {1}, and Oxbow schedules at most once a second. Fix: set o.Interval to a second or more.");
+
+    public static readonly StartupCheck NameTaken = new(Area,
+        "A drain named {0} is registered already: each drain's cursor is its name's. Fix: name each drain apart.");
+
+    public static readonly StartupCheck NotRegisteredHere = new(Area,
+        "No drain named {0} is registered here: a job for it was enqueued by a process that registers it. Fix: register every drain in the "
+        + "composition every process shares (AddLeveeEvents).");
 }

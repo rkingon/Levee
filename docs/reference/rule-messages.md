@@ -1,0 +1,390 @@
+# What the build says
+
+<!-- generated from src/Levee.Analyzers/Descriptors.cs by tests/Levee.Docs.Tests: LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it. -->
+
+Each rule's messages, as the build prints them; "…" is what the build names from the code it found. Each rule's page
+opens with its own.
+
+## LEVEE001: Every Levee project declares its role
+
+```text wrap
+This project uses Levee but … Fix: set <LeveeRole> in the project file to the layer it is, one of: …
+```
+
+## LEVEE002: A role references only what it may
+
+```text wrap
+A … project may not reference … (…); it may reference only …. Fix: move the shared type inward (Kernel for ids and values, Contracts for what clients see); if the application needs something from outside, declare a port in Application and let an Adapter implement it
+```
+
+```text wrap
+A … project may not reference Levee.Http, the provider client: a vendor is reached by an adapter, behind a port, never by the core or a client. Fix: remove the reference; declare a port in Application named for what the application needs from the vendor, and implement it in an Adapter project over a typed provider client (in an Infrastructure project when several adapters share the vendor)
+```
+
+```text wrap
+… is …'s, a … project, which a Tool may not use: a Tool drives the application in-process, as the database's owner when it must, so it neither serves the app's public API nor calls the app over the wire. Fix: call the Composition's registration alone (AddX), never its mapping (MapX) or a Projection's; a process that serves routes is a Host, and one that calls the app over the wire is a Client. A Composition that maps a Projection is still the Tool's to reference: what the Tool names is what's held
+```
+
+## LEVEE003: Time comes from TimeProvider
+
+```text wrap
+… reads the wall clock. Fix: in an operation's handler, use OperationContext.Now (the operation's one time) and OperationContext.NewId() for a new id, never a clock of its own; a subscription's handler reads time through the operations it sends. In an adapter or a process, take a TimeProvider (or NodaTime's IClock) through the constructor. Only Composition, a Host or a Tool uses TimeProvider.System
+```
+
+```text wrap
+… is a handler holding a …, a clock of its own: whatever it wraps, in production it's the wall clock, not the operation's one time (a port that answers a time without being handed one is the wall clock too, whatever it wraps). Fix: take nothing for time and no port that tells it; in an operation's handler, use OperationContext.Now (and OperationContext.NewId() for a new id); a subscription's handler reads time through the operations it sends. A TimeProvider (or NodaTime's IClock) through the constructor is for an adapter or a process, never a handler
+```
+
+```text wrap
+… holds a … in Application, where only a process keeps a clock: every handler that takes … reads the wall clock through it, not its operation's one time. Fix: hand it the time instead, context.Now from the handler as an argument (a static helper: Deadlines.Due(context.Now)); a process takes its TimeProvider itself, and an adapter's clock is the adapter's
+```
+
+## LEVEE004: Only the dispatcher saves and commits
+
+```text wrap
+… saves or controls a transaction, but the dispatcher commits each operation once. Fix: change tracked state and return; take IFlush if a later query in the same operation must see pending writes; return an error, and the dispatcher rolls back
+```
+
+```text wrap
+This SQL sets what row-level security trusts (levee.scope, levee.platform), or writes the audit or an idempotency key, all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped or Platform) and let the dispatcher set it; read it with current_setting; every write is audited, and a retried one keyed, by the dispatcher
+```
+
+## LEVEE005: No service location outside hosts
+
+```text wrap
+… locates services. Fix: take the dependency through the constructor; to choose an adapter by setting, declare [Port(SelectedBy = "...")]; to choose one at run time by name, take IAdapters<TPort>
+```
+
+## LEVEE006: Levee rules are suppressed only with a reason
+
+```text wrap
+Suppressing …: …. Fix: change the code to follow the rule. While an app migrates onto Levee (<LeveeAllowSuppressions>true</LeveeAllowSuppressions>), a suppression beside the code, with a reason (#pragma warning disable LEVEEnnn // why, or [SuppressMessage(..., Justification = "why")]), lets it build while the code still breaks the rule, but dotnet levee check stays red until it's gone; where Levee can't express what the code needs, report that as a gap in Levee
+```
+
+## LEVEE007: Aggregates change only through their own methods
+
+```text wrap
+… can be changed from outside aggregate root …. Fix: make its setter private (or init), expose a collection as IReadOnlyList<T> over a private List<T>, and change state through a method on … that enforces its invariants
+```
+
+## LEVEE008: Inner roles reference only the BCL and abstractions
+
+```text wrap
+A … project may not reference …: …
+```
+
+## LEVEE009: Everything that uses Levee is built with its analyzers
+
+```text wrap
+… references Levee but was built without its generator and analyzers, so none of its rules ran there. Fix: reference Levee from … without ExcludeAssets or PrivateAssets naming analyzers
+```
+
+## LEVEE010: Ports are declared in Application
+
+```text wrap
+Port … is declared in a … project. Fix: move it to Application; a port is what the application needs, named for the need, and adapters implement it
+```
+
+## LEVEE011: Adapters implement ports, in Adapter projects
+
+```text wrap
+… …
+```
+
+## LEVEE012: The core does I/O only through ports
+
+```text wrap
+… does I/O in a … project. Fix: declare a port in Application named for what the application needs (not for the vendor or the transport), take it through the handler's constructor, and implement it in an Adapter project
+```
+
+```text wrap
+… is Levee's port to the database or the queue, taken in a … project, which decides from what it's handed. Fix: take … in the Application handler, and hand the aggregate what it read (a value, a list) or decide there
+```
+
+```text wrap
+ProcessContext sends a process's operations through the dispatcher, taken in a … project, which decides from what it's handed. Fix: send from the process's own RunAsync(input, context, ct) in Application, and hand the aggregate what it read (a value, a list)
+```
+
+## LEVEE013: The Host reaches the application only through the dispatcher
+
+```text wrap
+… is …'s, and a Host names nothing of Application's or Domain's and drives nothing of theirs or an adapter's. Fix: send an operation through the Dispatcher; move wiring that needs … into Composition, and owner work (migrations) into a Tool
+```
+
+## LEVEE014: Composition exposes only registration
+
+```text wrap
+… is public in a Composition project. Fix: make it internal, and expose an extension method that registers or maps it (on IServiceCollection, an endpoint builder), taking and returning only framework, Kernel and Contracts types
+```
+
+## LEVEE015: Composition wires the application, never drives it
+
+```text wrap
+… calls into the application from Composition. Fix: construct, bind and register it here, and drive it by sending an operation through the Dispatcher; an adapter's own setup (its options, an HttpClient) is one IServiceCollection extension in its Adapter project, which Composition calls
+```
+
+## LEVEE016: Application is reached only through operations
+
+```text wrap
+… implements or derives from … from …, so whatever holds a … calls the application around the dispatcher. Fix: keep the logic in a handler, and implement … in Composition by sending operations through the Dispatcher, as a principal it makes there
+```
+
+## LEVEE017: A Tool is a process
+
+```text wrap
+This Tool project builds a library, but a Tool is a process, run as the database's owner, that nothing references. Fix: set <OutputType>Exe</OutputType>; code a Host or Composition needs belongs in another role
+```
+
+## LEVEE018: Data is reached only through the operation's unit of work
+
+```text wrap
+… opens a connection of its own, outside the operation's transaction: it isn't read-only when declared, isn't rolled back, isn't audited, and can set its own scope. Fix: use the DbContext the unit of work holds, and its SqlQuery or ExecuteSql for SQL; a write that must outlive the operation is an internal operation sent as the system by code of Composition's or the Host's own, which makes the principal there and never hands it on (LEVEE021); to hear what changed (LISTEN), raise and watch IChangeSignals; work as the database's owner is a Tool's
+```
+
+```text wrap
+… takes the operation's connection past the context the unit of work holds: SQL on it skips the aggregate rules and the versions the context holds its writes to. Fix: use the DbContext the unit of work holds, and its SqlQuery or ExecuteSql for SQL; a job is enqueued through IJobs or IOxbowClient, which join the operation's transaction themselves
+```
+
+```text wrap
+… reaches …, a separate bounded context's store ([SeparateContext]), from the app's own code: its data is outside every operation, unscoped and unaudited. Fix: leave … to the library it serves, and name it only as a registration's type argument in Composition or the Host (AddDbContext<…>, UseDbContext<…>), never as a parameter, field, property or local, nor resolved from the container; what the app needs of that context is an operation of its own, or a port the context's adapter serves through the unit of work
+```
+
+```text wrap
+LeveeOwner.Run steps around the guard that keeps the app's context inside operations, for work as the database's owner. Fix: move migrations and bootstrap into a Tool project; everything else sends an operation through the Dispatcher
+```
+
+## LEVEE019: Aggregate roots live in Domain
+
+```text wrap
+… is an aggregate root in a … project, where nothing guards its state. Fix: move it to a Domain project, where LEVEE007 holds it to changing only through its own methods
+```
+
+## LEVEE020: The catalog is the generator's
+
+```text wrap
+… builds part of the catalog or the composition by hand, where no rule checks what it claims (Platform, Internal, Effects, which adapter serves a port) and the dispatcher trusts it. Fix: declare the operation with [Operation(...)] and let the generated AddLeveeOperations (or AddLeveeTestOperations) register it
+```
+
+```text wrap
+… reaches types of …, which a Levee before 0.0.1-alpha.4 built: it doesn't publish whether the members its reference assembly hides hold a [Secret], so whether a key keeps …'s answer can't be said, and the catalog would guess. Fix: rebuild … with Levee 0.0.1-alpha.4 (update its Levee package reference and build it again; for a package, take its release built on alpha.4)
+```
+
+```text wrap
+…: a surface of the app's own that sends operations by name, beside Levee's, holds none of what Levee's does (the strict wire, the catalog's refusals, problem responses, rechecks). Fix: MapLeveeOperations (HTTP) and WithLeveeOperations (MCP) are the by-name surface; an API of the app's own design is a Projection project, its routes typed, each sending its operation through the Dispatcher
+```
+
+```text wrap
+… reflects into …, one of Levee's own types: what Levee keeps internal is its own, and what it makes public is called, not looked up. Fix: call the public API; to send by name, MapLeveeOperations (HTTP) and WithLeveeOperations (MCP) are the surface, and in-process code sends the operation it holds through Dispatcher.SendAsync
+```
+
+## LEVEE021: Who an operation runs as is decided where the app composes
+
+```text wrap
+… is a process that holds the Dispatcher, so what it sends runs as whoever it names, in any scope, not as the caller that started it, in theirs. Fix: send each step through the ProcessContext RunAsync is given (context.SendAsync), which runs it as the process's starter, in their scope
+```
+
+```text wrap
+… makes a principal in a … project, deciding there who an operation runs as and so what it may reach. Fix: act as the caller, the one the context you're given names: a handler's OperationContext.Principal, a subscription's SubscriptionContext.Principal, a process's ProcessContext.SendAsync. Acting as the system is the Host's or Composition's own code (a hosted service, a scheduled trigger, a Composition class implementing a shared interface), which makes the principal and sends through the Dispatcher there, never handing it to Application or an adapter
+```
+
+```text wrap
+… in a Projection project, deciding there who its route's caller is, apart from where the app authenticates its callers. Fix: the Map extension takes the caller as a delegate the Host or Composition supplies, as MapLeveeOperations does: MapSharedNote(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller), each route sending dispatcher.SendAsync(op, await caller(http), ct). The delegate, in Composition, reads what the request carries (a bearer token, the route's own link token) and makes the principal scoped to what it opens: a LinkPrincipal for that one note, never an AnonymousPrincipal and a token in the input
+```
+
+```text wrap
+… holds a … in a … project, so what it sends runs as that principal, in any scope, not as its caller in theirs; whatever holds it (a process, a handler) escapes the caller too. Fix: act as the caller, the one the context you're given names: a handler's OperationContext.Principal, a subscription's SubscriptionContext.Principal, a process's ProcessContext.SendAsync; a helper that sends takes the principal as a method's argument, never holds it. Acting as the system is the Host's or Composition's own code (a hosted service, a scheduled trigger, a Composition class implementing a shared interface), which makes the principal and sends through the Dispatcher there
+```
+
+## LEVEE022: Change signals go only through IChangeSignals
+
+```text wrap
+This SQL names levee_signals, the channel IChangeSignals raises change signals on, whose watchers trust the scope its payload names: a pg_notify, NOTIFY or LISTEN of the app's own reaches, or hears, any tenant's. Fix: raise the signal with IChangeSignals.RaiseAsync in the operation, which sends it with the operation's transaction, in its scope; watch with IChangeSignals.WatchAsync in a subscription's handler
+```
+
+## LEVEE023: A vendor is called only through its typed provider client
+
+```text wrap
+… in a … project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare the vendor's API as a typed provider client, a class marked [Provider("name")] that takes ProviderClient<itself>, each of the vendor's actions a method marked [ProviderAction("name", Acts.Reads)], Acts.Idempotently or Acts.ByKey that sends through it; register it in the adapter's registration with services.AddLeveeProvider<TClient>(http => http.BaseAddress = ...), its authentication a DelegatingHandler added to what that returns; and have the adapter take the typed client
+```
+
+```text wrap
+… sends through ProviderClient<…> outside one of …'s actions, so nothing declares what it does at the vendor. Fix: send only from a method of … marked [ProviderAction("name", Acts.Reads)], Acts.Idempotently or Acts.ByKey, calling SendAsync directly so the compiler names the action (never pass it by hand), and have the adapter call that method
+```
+
+```text wrap
+… declares more than one action …: a send finds its action by the name of the method it's in, and its calls are logged by the action's name. Fix: give each [ProviderAction] a method and a name of its own; an overload that's the same action calls the one marked
+```
+
+```text wrap
+… takes … as a vendor's body, and … isn't a record class of the vendor's written as an object: a vendor's body is one of its records, written as an object whose members the provider's strict wire holds the vendor to (required, and null only where declared), and this holds it to nothing of its own. Fix: declare the body as a record class of the vendor's, its members as the vendor names them (internal sealed record AcmeQuote(string Part, string? Note)), and send or read that; a body with nothing to read is Unit
+```
+
+```text wrap
+… is held to its key, and the request it sends isn't written in the send with one: a request kept in a local, handed in or made elsewhere could carry none, and every send of it (Levee's retry, a job's, a process's next run, a run after a crash) would be a new act at the vendor. Fix: build the request in the send, its key on it, made of the action's own parameters: vendor.SendAsync(ProviderRequest.Post("charges", charge).WithIdempotencyKey(sendId), ct); if it changes nothing at the vendor, declare it [ProviderAction("name", Acts.Reads)]
+```
+
+```text wrap
+… puts an idempotency key on a request it doesn't send there: a keyed request is written in the send, so nothing between can drop it or send another (a ProviderRequest is never changed in place). Fix: write the request, its key on it, as the request SendAsync is passed: vendor.SendAsync(ProviderRequest.Post("charges", charge).WithIdempotencyKey(sendId), ct)
+```
+
+```text wrap
+… isn't held to a key, and sends an idempotency key, which it has no header for. Fix: if the vendor holds the action to the key, declare it [ProviderAction("name", Acts.ByKey)]; otherwise send no key
+```
+
+```text wrap
+… sends an idempotency key made of …, which isn't what the action was handed: anything but its parameters (a local, a call, a field of its own class, a static, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: take the key as a parameter of the action, a send id naming the one send it's for (WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever; the key may also be made of the action's other parameters, their members, constants, and + or interpolation of those, and the caller passes in what the operation was asked
+```
+
+```text wrap
+… sends an idempotency key made of its parameter …, which it …: a parameter the action writes (an assignment, ++, a deconstruction, passing it or a member of it by ref or out, a ref to it), or takes by ref, out or in, may no longer be what the operation was asked, another each run, and every send a new act at the vendor. Fix: take a key's parameters by value and never write them or their members in the action; put anything computed in a parameter's place in the caller, and keep the key made of the parameters as handed (WithIdempotencyKey(sendId))
+```
+
+```text wrap
+… sends an idempotency key made of …, which may read another each run: a member that can be set, a getter (computed, or over storage the build can't see), one an override can replace, an array's element, or one read through what another reference to the same object can change, every send a new act at the vendor. Fix: take the stable key as a parameter (string sendId), or read it through members that keep what they were made with: a record's positional members (public sealed record Charge(string SendId)), get-only or init auto-properties, readonly fields (WithIdempotencyKey(charge.SendId))
+```
+
+```text wrap
+… sends an idempotency key made of …, which the culture writes: a signed number, a decimal, a float, a date, an enum (a value no member names is written as a signed number), or any hole with a format is written one way on one worker and another on the next (Swedish writes -5 with U+2212, French writes 12,5), and every send a new act at the vendor. Fix: make the key of text, a Guid, a bool, a char or an unsigned integer, with no format in a hole; take anything else as a string the caller made (string amount)
+```
+
+## LEVEE101: Every operation has a handler
+
+```text wrap
+Operation … (…) has no handler. Fix: add an internal sealed IOperationHandler<…, TResult> (ISubscriptionHandler for a subscription) in Application; dotnet levee generate operation scaffolds one
+```
+
+## LEVEE102: Every operation has one handler
+
+```text wrap
+Operation … (…) has … handlers. Fix: keep one; if they do different things, they are different operations
+```
+
+## LEVEE103: Operation names are unique
+
+```text wrap
+Operation name '…' is declared by …. Fix: rename one; a name is the wire contract, so keep the one clients already call
+```
+
+## LEVEE104: Operations are declared whole
+
+```text wrap
+…: …
+```
+
+## LEVEE105: Operations with effects declare their idempotency
+
+```text wrap
+… declares effects … but not its idempotency, and a request is retried and a job runs at least once. Fix: an edit held to the version its caller saw (IVersionedOperation) is Idempotent, since a repeat is stale; a create whose caller picks the id is Conflicts, since a repeat is refused (the conventional create); any other write whose repeat is harmless (set a status, upsert by key) is Idempotent. None is only for a write that must never run twice and is never a job, nor sent from a process: IJobs and a process refuse it
+```
+
+```text wrap
+… acts outside the platform (Effects.External) and declares … for its idempotency, but what it does there no rollback undoes, and a request is retried, a job and a process run at least once. Fix: declare Idempotency = Idempotency.Idempotent: through Levee.Http every act at a vendor is harmless to repeat by construction (an action that only reads, one idempotent by what it is, or one held to the vendor's idempotency key taken from this operation's input); an effect reached some other way is made so by the same means before it's declared
+```
+
+## LEVEE106: Every operation declares its scope
+
+```text wrap
+… …. Fix: declare exactly one: IScopedOperation when its input names the tenant (or household, account) whose rows it touches; CallerScoped = true when the caller's credentials carry it (an API key issued to a tenant); Unscoped = true when it touches no tenant's rows (a health check, a public lookup), so anyone may call it and see nothing of a tenant's; Platform = true only for an operator's operation across every tenant's rows
+```
+
+## LEVEE107: Every port is bound
+
+```text wrap
+Port … has no adapter among what this root references. Fix: reference the Adapter project that implements it, or write an [Adapter]; a port that may be off in some deployments gets a named null-object adapter ("none") chosen by its SelectedBy setting
+```
+
+## LEVEE108: Every port is bound one way
+
+```text wrap
+Port …: …
+```
+
+## LEVEE109: Named adapters adapt a port
+
+```text wrap
+… is marked [Adapter] but implements no port. Fix: implement the [Port] interface (or IRepository<T>) it serves, or remove [Adapter]
+```
+
+## LEVEE110: Handlers fail only with the errors their operation declares
+
+```text wrap
+The handler for … fails with '…', which … doesn't declare. Fix: add it to …'s [Operation(..., Errors = ["…"])] so every client knows to expect it, or fail with a code it declares
+```
+
+## LEVEE111: Access policies and admissions refuse only with the codes they declare
+
+```text wrap
+… refuses with '…', which it doesn't declare. Fix: add it to [Refuses(...)] on …, so the catalog lists it for every client
+```
+
+## LEVEE112: Every process input has one process
+
+```text wrap
+Process input … is run by … processes (…), and a queued job names only its input, so which one runs is the container's registration order. Fix: keep one IProcess<…>; if they do different things, give each an input type of its own
+```
+
+## LEVEE113: An access policy decides by scope
+
+```text wrap
+… authorizes without reading request.Scope.Key, but an input-scoped operation runs in whatever scope its input names, so a caller it grants in one tenant is granted every tenant's rows; asking only whether the scope is the platform's (Scope.Platform) doesn't tell one tenant from another. Fix: grant a tenant's operation only where request.Scope.Key is what the caller may reach (request.Principal is Member m && request.Scope.Key == m.Tenant), and, as a separate case, grant platform scope (request.Scope.Platform) only to the platform's operators
+```
+
+## LEVEE114: A versioned operation writes
+
+```text wrap
+… is held to the version its caller saw (IVersionedOperation) but declares no write, so there's no change the version could be held to. Fix: an IVersionedOperation names the version of the one aggregate it changes: declare Effects = Effects.Write, and have its handler load the root, change it through its own method, and save
+```
+
+```text wrap
+… is held to the version its caller saw (IVersionedOperation) but doesn't name the root it edits, so a stale edit can't be refused before its handler acts on it. Fix: implement IVersionedOperation<TId> over the root's id, as it implements ExpectedVersion: TId IVersionedOperation<TId>.RootId => Id; where TId is the type the root is keyed by (a typed id in Kernel when two roots share a key type)
+```
+
+## LEVEE115: What a job keeps is in the contract language
+
+```text wrap
+…: …
+```
+
+## LEVEE116: A read answers no secret
+
+```text wrap
+… only reads, but its …'s … is a [Secret], which is shown once: a read answers it every time it's sent, and a keyed write answering the same type is never replayed (idempotency.replayed). Fix: personal data (a name, a phone number, a complaint) is [property: Personal], kept out of the audit and outcomes but answered; a secret (an issued API key, a one-time token) is answered only by the write that makes it, in a result no read answers
+```
+
+## LEVEE117: A check decides, it doesn't act
+
+```text wrap
+… is …, and it holds … (…): an access policy or an admission decides whether a call runs, and what it would send, enqueue or call at a vendor runs for a call that may be refused, retried as a read, or never run. Fix: decide from the request and what its ports read; send, enqueue and call vendors from the handler of the operation that does it, which declares those effects
+```
+
+```text wrap
+… is …, and it holds … (…), which resolves services by type as it runs: what it reaches the build can't follow, so it may be the dispatcher, the job queue or a vendor, for a call that may be refused, retried as a read, or never run. Fix: take what the check reads as its constructor's parameters (the app's DbContext, a port), each a type the build can follow
+```
+
+```text wrap
+… is …, and what it holds as … reaches, through a port's adapter its own project doesn't see, what acts or resolves services (…): an access policy or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, and holds nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it
+```
+
+## LEVEE118: An adapter's setup is its registration's to call
+
+```text wrap
+… is marked [AdapterSetup], but …. Fix: declare it in the Adapter project whose adapter needs it, as internal static void AddAcme(IServiceCollection services, IConfiguration configuration) (returning the IServiceCollection, if you like): the project's generated registration calls it wherever the app composes, so nothing else does
+```
+
+```text wrap
+… is marked [AdapterSetup], so its project's registration calls it wherever the app composes, and this call would set it up a second time. Fix: remove the call, and compose with AddLeveeOperations, which calls it once; a setup that needs another's registrations takes them from what that one registers
+```
+
+## LEVEE119: A product event is declared, never improvised
+
+```text wrap
+context.Track is handed …, …: an event is a type, so the catalog names it, dotnet levee diff holds its shape across a deploy and the audit redacts it, where a name and a bag of properties compile with a typo. Fix: declare it in Contracts, [ProductEvent] public sealed record FirstInvoiceSent(Guid InvoiceId, int Cents), its members in the contract language, and track that: context.Track(new FirstInvoiceSent(invoice.Id, invoice.Cents)); an operation's own call is already its event, renamed or left out with [ProductEvent] on the operation
+```
+
+```text wrap
+…: …
+```
+
+```text wrap
+ProductEvent.… is compared to "…", a name written by hand: a typo compiles, and renaming the operation or its [ProductEvent] passes the comparison by without a word. Fix: ask by type, e.Is<IssueInvoice>() (an operation, or a [ProductEvent] record), or select it on the drain, o.Filter.On<IssueInvoice>()
+```

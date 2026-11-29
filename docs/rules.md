@@ -99,25 +99,33 @@ and `TimeString` are the wall clock, like `DateTime.Now`.
 One operation is one transaction, committed once, after the handler and the audit. A `SaveChanges` or a transaction
 of your own commits half an operation, or commits what the audit never saw.
 
+Wrong:
+
+<!-- snippet: levee004-wrong -->
 ```csharp
-// Wrong
-db.Notes.Add(note);
-await db.SaveChangesAsync(ct);
+public async Task AddAsync(Note note, CancellationToken ct)
+{
+    db.Notes.Add(note);
+    await db.SaveChangesAsync(ct);
+}
+```
+<!-- end-snippet -->
 
-// Right: change state; the dispatcher commits, or rolls back on an error
-db.Notes.Add(note);
-return view;
+Right: change state and return; the dispatcher commits, or rolls back on an error. Where a later query in the same
+operation must see the insert, flush it, which sends it inside the open transaction without committing:
 
-// Right: a later query in the same operation must see the insert
+<!-- snippet: levee004-right -->
+```csharp
 internal sealed class EfNotes(AppDbContext db, IFlush flush) : INotes
 {
     public async Task AddAsync(Note note, CancellationToken ct)
     {
         db.Notes.Add(note);
-        await flush.FlushAsync(ct); // sent inside the open transaction, not committed
+        await flush.FlushAsync(ct);
     }
 }
 ```
+<!-- end-snippet -->
 
 Raw SQL is held to the same rule: a constant or interpolated statement that begins, commits, rolls back or shapes a
 transaction (`ExecuteSqlRaw("commit; begin")`, a command's `CommandText`) is refused, and so is `TransactionScope` and a
@@ -561,7 +569,7 @@ Reflection is refused where the analyzer can name the Levee type statically: a l
 `GetTypeInfo()`, or a local, or a field initialized in the same file, holding one; and an `[UnsafeAccessor]` whose target
 is one (its first parameter's type, or the type a constructor accessor returns; `[UnsafeAccessorType("Levee...")]` too).
 It's static analysis: a type reached through a parameter, a field set elsewhere, a name built at run time or an assembly's
-`GetTypes()` isn't seen. Those are deliberate, and the [trust model](decisions.md#trust-model) answers them, not the
+`GetTypes()` isn't seen. Those are deliberate, and the [trust model](security.md#what-holds-it) answers them, not the
 build.
 
 ## LEVEE021: Who an operation runs as is decided where the app composes

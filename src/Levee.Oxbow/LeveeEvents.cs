@@ -82,19 +82,17 @@ public static class LeveeEventsOxbowBuilderExtensions
         configure(options);
         if (string.IsNullOrWhiteSpace(options.ConnectionString))
         {
-            throw new ArgumentException($"The drain {drain} has no connection string, so it can't read the audit. Fix: set o.ConnectionString to the drain "
-                + "role's, a role of its own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).", nameof(configure));
+            throw new ArgumentException(EventChecks.NoConnection.Format(drain), nameof(configure));
         }
         if (options.Interval < TimeSpan.FromSeconds(1))
         {
-            throw new ArgumentException($"The drain {drain} runs every {options.Interval}, and Oxbow schedules at most once a second. Fix: set o.Interval to a second or more.",
-                nameof(configure));
+            throw new ArgumentException(EventChecks.IntervalUnderASecond.Format(drain, options.Interval), nameof(configure));
         }
         var registration = new DrainRegistration(drain, from, create, options);
         var services = oxbow.Services;
         if (services.Any(s => s.ServiceType == typeof(DrainRegistration) && s.ImplementationInstance is DrainRegistration { Name: var name } && name == drain))
         {
-            throw new ArgumentException($"A drain named {drain} is registered already: each drain's cursor is its name's. Fix: name each drain apart.", nameof(drain));
+            throw new ArgumentException(EventChecks.NameTaken.Format(drain), nameof(drain));
         }
         if (!services.Any(s => s.ServiceType == typeof(DrainEventsWorker)))
         {
@@ -131,8 +129,7 @@ internal sealed class Drains(IServiceProvider services, OperationCatalog catalog
 
     public Drain this[string name] => _drains.Value.TryGetValue(name, out var drain)
         ? drain
-        : throw new InvalidOperationException($"No drain named {name} is registered here: a job for it was enqueued by a process that registers it. "
-            + "Fix: register every drain in the composition every process shares (AddLeveeEvents).");
+        : throw new InvalidOperationException(EventChecks.NotRegisteredHere.Format(name));
 
     public OperationCatalog Catalog => catalog;
 

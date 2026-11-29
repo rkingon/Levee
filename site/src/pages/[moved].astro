@@ -1,0 +1,26 @@
+---
+// A page that moved: its fragments go to their new pages and headings, anything else to the page that took its place.
+import { gone } from '../lib/moved.mjs';
+import { site } from '../lib/source.mjs';
+
+export function getStaticPaths() {
+	return gone().map((page) => ({ params: { moved: page.slug }, props: page }));
+}
+
+const { to, fragments } = Astro.props;
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Moved</title>
+		<link rel="canonical" href={site + to} />
+		<script is:inline define:vars={{ to, fragments }}>
+			const id = decodeURIComponent(location.hash.slice(1));
+			location.replace(fragments[id] ?? to + (id ? `#${id}` : ''));
+		</script>
+		<noscript><meta http-equiv="refresh" content={`0; url=${to}`} /></noscript>
+	</head>
+	<body><a href={to}>This page moved.</a></body>
+</html>

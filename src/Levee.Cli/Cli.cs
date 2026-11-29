@@ -4,39 +4,99 @@ namespace Levee.Cli;
 
 internal static class Cli
 {
-    public const string Usage = """
-        Usage:
-          dotnet levee brief
-              What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its
-              doc, then every rule's fix. This version's, from the tool itself.
-          dotnet levee new <Name> [--output DIR] [--package-source SOURCE]
-              An app with a project per role, wired to Levee, building clean.
-          dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)
-                                          [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...]
-              The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects.
-          dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads [--billed] [--write]
-                                        [--project ADAPTERS] [--tests TESTS] [--no-build]
-              A vendor's adapter of a port, read from its build: the typed client, the adapter, its setup and selection,
-              and a test over a fake of the vendor's wire. Previews the diff until --write; never overwrites.
-          dotnet levee catalog [PROJECT | ASSEMBLY | DIRECTORY] [--no-build] [--json | --write]
-              Every operation a Host (by default, the app's one Host) can see, read from its build. --json prints the
-              catalog as it's published; --write publishes it, to catalog.json beside the project.
-          dotnet levee diff [PROJECT] [--no-build] [--json]
-              The project's build (by default, the app's one Host) against the catalog.json beside it: fails on every change
-              it doesn't record, naming each that strands a client or a queued job, with its fix.
-          dotnet levee check [DIRECTORY] [--json]
-              Every LEVEE rule the app breaks, project by project: compiles everything once without the analyzers, then
-              analyzes each project alone, so one project's errors never hide another's.
-          dotnet levee explain [LEVEEnnn]
-              A rule's why, the shape it refuses and the shape to write instead; every rule, without an id.
-          dotnet levee db schema [--jobs] [--schema S]    The owner's DDL: Levee's functions and audit (and Oxbow's tables).
-          dotnet levee db isolate <table> <column> [--type TYPE] [--schema S]   A table's row-level security policy.
-          dotnet levee db share <table> [--schema S]      A table every scope reads and only platform operations write.
-          dotnet levee db child <table> <key> <root> <root-key> <column> [--schema S]   A child table held to its root's scope.
-          dotnet levee db grants <role> [--jobs] [--schema S]   What the app's runtime role needs.
-          dotnet levee db drain <role> [--schema S]       What the product-event drains' own role needs: the audit, every scope's, and their cursors.
-          dotnet levee version
-        """;
+    /// <summary>
+    /// Every command: what <c>help</c> prints, what the CLI reference lists, and what runs. Its synopsis (a long one over
+    /// several lines), what it does, and how it runs, handed the arguments after its first word.
+    /// </summary>
+    internal sealed record Command(string[] Synopsis, string Summary, Func<Args, string, TextWriter, Task<int>> Run)
+    {
+        /// <summary>The words that name it: <c>generate operation</c>, <c>db schema</c>.</summary>
+        public IReadOnlyList<string> Name { get; } = [.. Synopsis[0].Split(' ').Skip(2).TakeWhile(w => w.Length > 0 && char.IsLower(w[0]))];
+    }
+
+    private static Func<Args, string, TextWriter, Task<int>> Done(Action<Args, string, TextWriter> run) => (a, dir, output) =>
+    {
+        run(a, dir, output);
+        return Task.FromResult(0);
+    };
+
+    private static readonly Func<Args, string, TextWriter, Task<int>> DbRun = Done((a, _, output) => Db.Run(a, output));
+
+    public static IReadOnlyList<Command> Commands { get; } =
+    [
+        new(["dotnet levee brief"],
+            "What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule's fix. This version's, from the tool itself.",
+            Done((_, _, output) => Brief.Run(output))),
+        new(["dotnet levee new <Name> [--output DIR] [--package-source SOURCE]"],
+            "An app with a project per role, wired to Levee, building clean.",
+            Done((a, dir, output) => NewApp.Write(a, dir, output))),
+        new(["dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)",
+             "                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...]"],
+            "The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects.",
+            Done((a, dir, output) => GenerateOperation.Write(a, dir, output))),
+        new(["dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads [--billed] [--write]",
+             "                              [--project ADAPTERS] [--tests TESTS] [--no-build]"],
+            "A vendor's adapter of a port, read from its build: the typed client, the adapter, its setup and selection, and a test over a fake of the vendor's wire. Previews the diff until --write; never overwrites.",
+            async (a, dir, output) =>
+            {
+                await GenerateAdapter.WriteAsync(a, dir, output);
+                return 0;
+            }),
+        new(["dotnet levee catalog [PROJECT | ASSEMBLY | DIRECTORY] [--no-build] [--json | --write]"],
+            "Every operation a Host (by default, the app's one Host) can see, read from its build. --json prints the catalog as it's published; --write publishes it, to catalog.json beside the project.",
+            async (a, dir, output) =>
+            {
+                await CatalogCommand.RunAsync(a, dir, output);
+                return 0;
+            }),
+        new(["dotnet levee diff [PROJECT] [--no-build] [--json]"],
+            "The project's build (by default, the app's one Host) against the catalog.json beside it: fails on every change it doesn't record, naming each that strands a client or a queued job, with its fix.",
+            Diff.RunAsync),
+        new(["dotnet levee check [DIRECTORY] [--json]"],
+            "Every LEVEE rule the app breaks, project by project: compiles everything once without the analyzers, then analyzes each project alone, so one project's errors never hide another's.",
+            Check.RunAsync),
+        new(["dotnet levee explain [LEVEEnnn]"],
+            "A rule's why, the shape it refuses and the shape to write instead; every rule, without an id.",
+            Done((a, _, output) => Explain.Run(a, output))),
+        new(["dotnet levee db schema [--jobs] [--schema S]"], "The owner's DDL: Levee's functions and audit (and Oxbow's tables).", DbRun),
+        new(["dotnet levee db isolate <table> <column> [--type TYPE] [--schema S]"], "A table's row-level security policy.", DbRun),
+        new(["dotnet levee db share <table> [--schema S]"], "A table every scope reads and only platform operations write.", DbRun),
+        new(["dotnet levee db child <table> <key> <root> <root-key> <column> [--schema S]"], "A child table held to its root's scope.", DbRun),
+        new(["dotnet levee db grants <role> [--jobs] [--schema S]"], "What the app's runtime role needs.", DbRun),
+        new(["dotnet levee db drain <role> [--schema S]"], "What the product-event drains' own role needs: the audit, every scope's, and their cursors.", DbRun),
+        new(["dotnet levee version"], "The tool's version.", Done((_, _, output) => output.WriteLine(Version))),
+    ];
+
+    /// <summary>The command <paramref name="args"/> name, by its words: the one table help prints and the CLI reference lists.</summary>
+    public static Command Find(string[] args)
+    {
+        var named = Commands.Where(c => c.Name[0] == args[0]).ToList();
+        return named.FirstOrDefault(c => c.Name.Count == 1 || (args.Length > 1 && args[1] == c.Name[1]))
+            ?? throw new CliException(named.Count == 0
+                ? $"There's no command {args[0]}."
+                : $"dotnet levee {args[0]} is one of: {string.Join(", ", named.Select(c => string.Join(' ', c.Name)))}.");
+    }
+
+    public static string Usage { get; } = "Usage:\n" + string.Concat(Commands.Select(c =>
+        string.Concat(c.Synopsis.Select(line => $"  {line}\n")) + string.Concat(Wrap(c.Summary, 110).Select(line => $"      {line}\n"))));
+
+    private static IEnumerable<string> Wrap(string text, int width)
+    {
+        var line = "";
+        foreach (var word in text.Split(' '))
+        {
+            if (line.Length > 0 && line.Length + 1 + word.Length > width)
+            {
+                yield return line;
+                line = word;
+            }
+            else
+            {
+                line = line.Length == 0 ? word : $"{line} {word}";
+            }
+        }
+        yield return line;
+    }
 
     public static string Version { get; } =
         typeof(Cli).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
@@ -53,42 +113,7 @@ internal static class Cli
         }
         try
         {
-            var a = Args.Parse(args.Skip(1));
-            switch (args[0])
-            {
-                case Brief.Command:
-                    Brief.Run(output);
-                    return 0;
-                case NewApp.Command:
-                    NewApp.Write(a, workingDirectory, output);
-                    return 0;
-                case GenerateOperation.Command when a.Positional(0, "what to generate") == "operation":
-                    GenerateOperation.Write(a, workingDirectory, output);
-                    return 0;
-                case GenerateOperation.Command when a.Positional(0, "what to generate") == "adapter":
-                    await GenerateAdapter.WriteAsync(a, workingDirectory, output);
-                    return 0;
-                case GenerateOperation.Command:
-                    throw new CliException($"Levee generates operations and adapters: dotnet levee generate operation|adapter ...");
-                case CatalogCommand.Command:
-                    await CatalogCommand.RunAsync(a, workingDirectory, output);
-                    return 0;
-                case Diff.Command:
-                    return await Diff.RunAsync(a, workingDirectory, output);
-                case Check.Command:
-                    return await Check.RunAsync(a, workingDirectory, output);
-                case Explain.Command:
-                    Explain.Run(a, output);
-                    return 0;
-                case Db.Command:
-                    Db.Run(a, output);
-                    return 0;
-                case "version":
-                    await output.WriteLineAsync(Version);
-                    return 0;
-                default:
-                    throw new CliException($"There's no command {args[0]}.");
-            }
+            return await Find(args).Run(Args.Parse(args.Skip(1)), workingDirectory, output);
         }
         catch (CliException e)
         {

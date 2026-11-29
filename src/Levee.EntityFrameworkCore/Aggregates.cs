@@ -126,10 +126,6 @@ internal sealed class AggregateLanguage
         (key.GetTypeMapping().Converter?.ProviderClrType ?? key.ClrType) is var stored
         && (stored == typeof(Guid) || stored == typeof(int) || stored == typeof(long) || stored == typeof(string));
 
-    private static string KeyFix(string type) =>
-        $"Fix: key {type} by a Guid (from context.NewId()), a number or text, or a typed id over one (public readonly record struct {type}Id(Guid Value), "
-        + $"its key mapped with HasConversion(id => id.Value, value => new {type}Id(value))).";
-
     private string? Find(IModel model)
     {
         foreach (var root in model.GetEntityTypes().Where(Aggregates.IsRoot).OrderBy(e => e.Name, StringComparer.Ordinal))
@@ -148,19 +144,15 @@ internal sealed class AggregateLanguage
         var name = root.ClrType.Name;
         if (root.BaseType is not null || root.GetDerivedTypes().Any())
         {
-            return $"{name} is an aggregate root in an inheritance hierarchy, whose rows span tables or types one version doesn't cover. "
-                + "Fix: a root is a class of its own, mapped to one table; a variation of it is a value of the root (a kind, a complex type), "
-                + "or an aggregate of its own.";
+            return AggregateChecks.RootInheritance.Format(name);
         }
         if (root.GetTableName() is null || root.GetMappingFragments().Any() || Reads(root))
         {
-            return $"{name} is an aggregate root mapped to no table, split across several, or read from somewhere else than its table (a view, SQL, "
-                + "a function), where its version is one row's. Fix: map the root to one table of its own, read and written there; what it holds is "
-                + "a value on its row or a child row in a table of the child's own.";
+            return AggregateChecks.RootTable.Format(name);
         }
         if (Marked(root.FindPrimaryKey()?.Properties) is { } marked)
         {
-            return MarkedKey(name, marked);
+            return AggregateChecks.MarkedKey.Format(name, marked.Name);
         }
         var table = Aggregates.TableOf(root);
         if (root.GetProperties().Any(p => Aggregates.IsVersion(p, p.GetColumnName(table))))
@@ -173,14 +165,9 @@ internal sealed class AggregateLanguage
                 && !string.Equals(p.GetColumnName(table), "xmin", StringComparison.Ordinal)) is { } moved)
         {
             var property = moved.IsShadowProperty() ? $"Property<uint>(\"{moved.Name}\")" : $"Property(x => x.{moved.Name})";
-            return $"{name}'s version, {moved.Name}, is mapped to the column \"{moved.GetColumnName(table)}\", not xmin, Postgres's own row version, "
-                + "so no write moves it and two operations changing it at once would both commit. Fix: leave the version on xmin, where "
-                + $"configurationBuilder.AddLeveeConventions() maps it: skip {moved.Name} in a naming pass, or map it {property}.HasColumnName(\"xmin\").";
+            return AggregateChecks.VersionMoved.Format(name, moved.Name, moved.GetColumnName(table), property);
         }
-        return $"{name} is an aggregate root without a version, so two operations changing it at once would both commit and one change "
-                + "would be lost. Fix: in the context, override ConfigureConventions(ModelConfigurationBuilder configurationBuilder) and call "
-                + "configurationBuilder.AddLeveeConventions(), which maps every root's version to xmin (declare uint Version { get; private set; } "
-                + "on the root to read it); a token of the app's own, or a version mapped to another column, isn't one.";
+        return AggregateChecks.NoVersion.Format(name);
     }
 
     /// <summary>A type read from a view, SQL or a function beside, or instead of, its table: what it's read as isn't the row it writes.</summary>
@@ -189,21 +176,6 @@ internal sealed class AggregateLanguage
     /// <summary>A key marked secret or personal: the audit names an aggregate and a child row by their keys, which no mark can redact there.</summary>
     private static IProperty? Marked(IReadOnlyList<IProperty>? key) =>
         key?.FirstOrDefault(k => LeveeJson.Redaction(k.PropertyInfo, k.DeclaringType.ClrType) is not null);
-
-    private static string MarkedKey(string type, IProperty key) =>
-        $"{type}'s key {key.Name} is marked secret or personal, but the audit names every row it writes by its key, in the clear, append-only. Fix: a "
-        + $"key is an identity, not personal data: key {type} by an id of its own (Guid Id, from context.NewId()) and keep the personal value in a "
-        + "column of its own, marked there.";
-
-    private const string ChildShape =
-        "HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired(), Members a read-only view of a private List<Member> _members, "
-        + "Member an entity of its own with one key (Guid Id, from context.NewId()) on a table of its own, and what's unique among a team's members "
-        + "a unique index on that table (HasIndex(m => new { m.TeamId, m.Email }).IsUnique()); in its migration, the team's scope on the child too "
-        + "(EnableScopeIsolation(\"team_members\", \"tenant_id\") and HoldChildToRoot(\"team_members\", \"team_id\", \"teams\", \"id\", \"tenant_id\"))";
-
-    private static string ById(string target) =>
-        $"HasOne<{target}>().WithMany().HasForeignKey(x => x.{target}Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save "
-        + "insert the one it refers to first";
 
     /// <summary>
     /// What a root navigates to: only collections of child rows of its own, one collection per child type. Every navigation it
@@ -214,9 +186,7 @@ internal sealed class AggregateLanguage
         var name = root.ClrType.Name;
         if (root.GetSkipNavigations().FirstOrDefault() is { } skip)
         {
-            return $"{name}.{skip.Name} links {name} to {skip.TargetEntityType.ClrType.Name} many-to-many, through a join table whose rows no version covers. "
-                + $"Fix: the link is a child row of {name}, an entity of its own holding the other's id ({ChildShape}; the link's key to the other "
-                + $"aggregate {ById(skip.TargetEntityType.ClrType.Name)}).";
+            return AggregateChecks.ManyToMany.Format(name, skip.Name, skip.TargetEntityType.ClrType.Name);
         }
         foreach (var navigation in root.GetNavigations().OrderBy(n => n.Name, StringComparer.Ordinal))
         {
@@ -224,41 +194,31 @@ internal sealed class AggregateLanguage
             var to = target.ClrType.Name;
             if (target.IsOwned())
             {
-                return Owned($"{name}.{navigation.Name}", to);
+                return AggregateChecks.Owned.Format($"{name}.{navigation.Name}", to);
             }
             if (Aggregates.IsRoot(target))
             {
-                return $"{name}.{navigation.Name} navigates to {to}, another aggregate's root, from an aggregate root: a change there isn't a change of "
-                    + $"{name}, so its version doesn't cover it. Fix: refer to it by its id: a key with no navigation, {ById(to)}.";
+                return AggregateChecks.NavigatesToRoot.Format(name, navigation.Name, to);
             }
             if (!navigation.IsCollection)
             {
-                return $"{name}.{navigation.Name} navigates to one {to}, an entity, from an aggregate root: a child row is one of a collection, and an "
-                    + $"entity {name} refers to is no part of it. Fix: hold parts as child rows ({ChildShape}), a single value as a complex type on "
-                    + $"the root's row (ComplexProperty); an aggregate of its own is referred to by its id, {ById(to)}.";
+                return AggregateChecks.NavigatesToOne.Format(name, navigation.Name, to);
             }
             if (root.GetNavigations().FirstOrDefault(n => n != navigation && n.TargetEntityType == target) is { } twice)
             {
-                return $"{name} holds {to} rows in two collections, {navigation.Name} and {twice.Name}, so which a row is in, and what removing it from "
-                    + $"one does, is two keys' to say. Fix: one collection per child type; what tells them apart is a value on {to} (a role, a kind), "
-                    + $"and the root shows each as a filter of the one collection.";
+                return AggregateChecks.TwoCollections.Format(name, to, navigation.Name, twice.Name);
             }
             if (_parts.TryGetValue(target, out var other))
             {
-                return $"{to} is held by both {other.Root.ClrType.Name}.{other.Navigation.Name} and {name}.{navigation.Name}, so no one root's version "
-                    + $"covers it. Fix: a child row belongs to one root type; what both hold is a child type of each ({to} for one, a type of its own "
-                    + $"for the other), or an aggregate of its own, referred to by its id.";
+                return AggregateChecks.SharedChild.Format(to, other.Root.ClrType.Name, other.Navigation.Name, name, navigation.Name);
             }
             if (root.FindPrimaryKey()?.Properties is not [var key])
             {
-                return $"{name} holds child rows ({navigation.Name}) but is keyed by more than one column, where a child is held to its root by one "
-                    + $"id. Fix: key {name} by one id, a typed id in Kernel (public readonly record struct {name}Id(Guid Value), from context.NewId()); "
-                    + "the rest of its key is values on its row.";
+                return AggregateChecks.CompositeRootKey.Format(name, navigation.Name);
             }
             if (!Keyed(key))
             {
-                return $"{name} holds child rows ({navigation.Name}) but is keyed by {key.ClrType.Name}, where a root holding children is keyed as every "
-                    + "save orders and reads it alike. " + KeyFix(name);
+                return AggregateChecks.RootKeyType.Format(name, navigation.Name, key.ClrType.Name);
             }
             var table = Aggregates.TableOf(root);
             if (!_touches.ContainsKey(root))
@@ -272,9 +232,7 @@ internal sealed class AggregateLanguage
                     ?? (key.ValueGenerated == ValueGenerated.Never ? key.GetColumnName(table) : null);
                 if (touch is null)
                 {
-                    return $"{name} holds child rows ({navigation.Name}), so a change to one is written as a write of {name}'s row, but it has no column "
-                        + $"it may set to itself: its key is the store's (an identity) and nothing else is its own. Fix: give {name} a column of its own "
-                        + "besides its key (its scope's key, a name), or key it by an id the app makes (context.NewId()).";
+                    return AggregateChecks.NoColumnToTouch.Format(name, navigation.Name);
                 }
                 _touches[root] = touch;
             }
@@ -283,11 +241,6 @@ internal sealed class AggregateLanguage
         return null;
     }
 
-    private static string Owned(string navigation, string target) =>
-        $"{navigation} navigates to {target}, an owned type: an entity with a key of its own that EF keeps on the owner's row or a table of its own "
-        + $"by its own rules, which one shape can't hold. Fix: a part with rows of its own is a child row, an ordinary entity: {ChildShape}; a value "
-        + "with no constraint of its own is a complex type on the row (ComplexProperty, or ComplexCollection(...).ToJson() for a list).";
-
     /// <summary>
     /// A key <paramref name="dependent"/> holds whose delete writes it (EF's default for a required one is a cascade), whatever it
     /// refers to: deleting that (another aggregate, or a row a cascade reaches from one) would change this aggregate too,
@@ -295,10 +248,7 @@ internal sealed class AggregateLanguage
     /// </summary>
     private static string? Reaching(IEntityType dependent, IForeignKey? parent = null) =>
         dependent.GetForeignKeys().FirstOrDefault(k => k != parent && k.DeleteBehavior is DeleteBehavior.Cascade or DeleteBehavior.SetNull) is { } reaching
-            ? $"{dependent.ClrType.Name} refers to {reaching.PrincipalEntityType.ClrType.Name} by a key whose delete {(reaching.DeleteBehavior == DeleteBehavior.Cascade ? "deletes" : "changes")} "
-                + $"{dependent.ClrType.Name}: deleting it would write this aggregate, which no version covers. Fix: OnDelete(DeleteBehavior.Restrict) on that key, "
-                + $"HasOne<{reaching.PrincipalEntityType.ClrType.Name}>().WithMany().HasForeignKey(...).OnDelete(DeleteBehavior.Restrict), with no navigation; "
-                + "what follows from the delete is an operation on this aggregate of its own."
+            ? AggregateChecks.Reaching.Format(dependent.ClrType.Name, reaching.PrincipalEntityType.ClrType.Name, reaching.DeleteBehavior == DeleteBehavior.Cascade ? "deletes" : "changes")
             : null;
 
     /// <summary>A child row in the one shape: a table of its own, one key, its root's alone, navigating nowhere but up.</summary>
@@ -308,88 +258,63 @@ internal sealed class AggregateLanguage
         var (name, held) = (type.ClrType.Name, $"{root.ClrType.Name}.{navigation.Name}");
         if (type.BaseType is not null || type.GetDerivedTypes().Any())
         {
-            return $"{name}, a child row of {held}, is in an inheritance hierarchy, whose rows span tables or types one shape doesn't hold. Fix: a child "
-                + $"is a class of its own on one table; a variation of it is a value on its row (a kind, a complex type).";
+            return AggregateChecks.ChildInheritance.Format(name, held);
         }
         if (type.GetNavigations().FirstOrDefault(n => n.TargetEntityType.IsOwned()) is { } owned)
         {
-            return Owned($"{name}.{owned.Name}", owned.TargetEntityType.ClrType.Name);
+            return AggregateChecks.Owned.Format($"{name}.{owned.Name}", owned.TargetEntityType.ClrType.Name);
         }
         static IEnumerable<IComplexProperty> Nested(ITypeBase owner) => owner.GetComplexProperties().SelectMany(c => Nested(c.ComplexType).Prepend(c));
         if (Nested(type).FirstOrDefault(c => c.IsCollection || c.IsNullable || c.ComplexType.GetContainerColumnName() is not null) is { } complex)
         {
-            return $"{complex.DeclaringType.ClrType.Name}.{complex.Name}, on {name}, a child row of {held}, is a complex type kept in JSON or one that may be absent, where a child's "
-                + $"values are its own row's columns, each audited as it changes. Fix: a required complex type mapped to columns "
-                + $"(ComplexProperty(x => x.{complex.Name}), no ToJson); a list of them is child rows of {root.ClrType.Name} ({ChildShape}).";
+            return AggregateChecks.ChildComplex.Format(complex.DeclaringType.ClrType.Name, complex.Name, name, held, root.ClrType.Name);
         }
         if (type.GetTableName() is not { } table || type.GetMappingFragments().Any() || Reads(type)
             || model.GetEntityTypes().Any(e => e != type && e.GetTableName() == table && e.GetSchema() == type.GetSchema()))
         {
-            return $"{name}, a child row of {held}, is mapped to no table, split across several, read from somewhere else (a view, SQL, a function), "
-                + "or shares a table with another type, where a child is "
-                + $"one row of a table of its own. Fix: map it to one table of its own (ToTable(\"{Snake(navigation.Name)}\")); a value of it is a "
-                + "complex type on that row.";
+            return AggregateChecks.ChildTable.Format(name, held, Snake(navigation.Name));
         }
         if (type.GetSkipNavigations().FirstOrDefault() is { } skip)
         {
-            return $"{name}.{skip.Name} links {name}, a child row of {held}, to {skip.TargetEntityType.ClrType.Name} many-to-many, through a join table "
-                + $"no version covers. Fix: a child refers to another aggregate by its id, {ById(skip.TargetEntityType.ClrType.Name)}.";
+            return AggregateChecks.ChildManyToMany.Format(name, skip.Name, held, skip.TargetEntityType.ClrType.Name);
         }
         if (type.GetNavigations().FirstOrDefault(n => n != navigation.Inverse) is { } away)
         {
             var to = away.TargetEntityType.ClrType.Name;
-            return $"{name}.{away.Name} navigates from {name}, a child row of {held}, to {to}: a child navigates to nothing but its root, so a row "
-                    + $"below a child (a grandchild) or beside it isn't part of what {root.ClrType.Name}'s version covers. Fix: a value of the child is a "
-                    + $"complex type on its row; a row of its own is a child of {root.ClrType.Name} ({ChildShape}); another aggregate is referred to "
-                    + $"by its id, {ById(to)}.";
+            return AggregateChecks.ChildNavigatesAway.Format(name, away.Name, held, to, root.ClrType.Name);
         }
         if (model.GetEntityTypes().SelectMany(e => e.GetNavigations().Cast<INavigationBase>().Concat(e.GetSkipNavigations()))
                 .FirstOrDefault(n => n.TargetEntityType == type && n != navigation) is { } toward)
         {
-            return $"{toward.DeclaringEntityType.ClrType.Name}.{toward.Name} navigates to {name}, a child row of {held}: a part is reached only through "
-                + $"its root, whose version covers it. Fix: refer to the aggregate by its root's id, {ById(root.ClrType.Name)}; a part others "
-                + $"must reach on its own is an aggregate of its own.";
+            return AggregateChecks.NavigatesToChild.Format(toward.DeclaringEntityType.ClrType.Name, toward.Name, name, held, root.ClrType.Name);
         }
         if (model.GetEntityTypes().SelectMany(e => e.GetForeignKeys()).FirstOrDefault(k => k.PrincipalEntityType == type) is { } holding)
         {
-            return $"{holding.DeclaringEntityType.ClrType.Name} holds a key to {name}, a child row of {held}: a part has no identity outside its "
-                + $"aggregate, and a row keyed below it (a grandchild) isn't one a version covers. Fix: refer to the aggregate by its root's id, "
-                + $"{ById(root.ClrType.Name)}; what's below a child is a value on its row, or a child of {root.ClrType.Name}.";
+            return AggregateChecks.KeyToChild.Format(holding.DeclaringEntityType.ClrType.Name, name, held, root.ClrType.Name);
         }
         if (type.FindPrimaryKey()?.Properties is not [_])
         {
-            return $"{name}, a child row of {held}, is keyed by more than one column, where a child's key is its identity within the aggregate, held by "
-                + $"one column. Fix: key it by one id (Guid Id, from context.NewId()); what's unique within the root is a unique index "
-                + $"(HasIndex(x => new {{ x.{root.ClrType.Name}Id, x.Name }}).IsUnique()).";
+            return AggregateChecks.CompositeChildKey.Format(name, held, root.ClrType.Name);
         }
         if (!type.GetProperties().Any(p => Aggregates.IsVersion(p, p.GetColumnName(Aggregates.TableOf(type)))))
         {
-            return $"{name}, a child row of {held}, has no version, Postgres's xmin, which says under its root's lock whether it's the row this "
-                + "operation read. Fix: leave it to configurationBuilder.AddLeveeConventions(), which maps it as every root's is (declare "
-                + "uint Version { get; private set; } on it to read it), and rename no column to xmin.";
+            return AggregateChecks.ChildNoVersion.Format(name, held);
         }
         if (Marked([part.Key]) is { } marked)
         {
-            return MarkedKey(name, marked);
+            return AggregateChecks.MarkedKey.Format(name, marked.Name);
         }
         if (!Keyed(part.Key))
         {
-            return $"{name}, a child row of {held}, is keyed by {part.Key.ClrType.Name}, where a child is keyed as every save reads and compares it "
-                + "alike. " + KeyFix(name);
+            return AggregateChecks.ChildKeyType.Format(name, held, part.Key.ClrType.Name);
         }
         if (!parent.IsRequired || parent.DeleteBehavior != DeleteBehavior.Cascade || !parent.PrincipalKey.IsPrimaryKey())
         {
-            return $"{name}, a child row of {held}, is held by a key to {root.ClrType.Name} that's optional, isn't deleted with it, or isn't its primary "
-                + $"key ({parent.DeleteBehavior}{(parent.IsRequired ? "" : ", optional")}), so a child could outlive its root or be taken out of "
-                + $"{navigation.Name} and left behind. Fix: a required key to the root's id, deleted with it (EF's default for a required key): "
-                + $"HasMany(x => x.{navigation.Name}).WithOne().HasForeignKey(c => c.{root.ClrType.Name}Id).IsRequired(), so a child taken out "
-                + "of the collection is deleted.";
+            return AggregateChecks.ChildParentKey.Format(name, held, root.ClrType.Name, parent.DeleteBehavior, parent.IsRequired ? "" : ", optional", navigation.Name);
         }
         if (!navigation.IsEagerLoaded)
         {
-            return $"{held} isn't loaded with {root.ClrType.Name}, so a root could be changed over some of its children as if they were all of them. "
-                + $"Fix: leave it auto-included, as configurationBuilder.AddLeveeConventions() maps it (no AutoInclude(false)); an aggregate always "
-                + "loads whole.";
+            return AggregateChecks.NotLoaded.Format(held, root.ClrType.Name);
         }
         return Reaching(type, parent);
     }
@@ -401,10 +326,7 @@ internal sealed class AggregateLanguage
     private string? Stray(IModel model) =>
         model.GetEntityTypes().Where(e => !Aggregates.IsRoot(e) && !_parts.ContainsKey(e)).OrderBy(e => e.Name, StringComparer.Ordinal)
             .SelectMany(e => e.GetForeignKeys().Where(k => Aggregates.IsRoot(k.PrincipalEntityType) && k.DeleteBehavior == DeleteBehavior.Cascade))
-            .Select(k => $"{k.DeclaringEntityType.ClrType.Name} is deleted with {k.PrincipalEntityType.ClrType.Name} (a cascade key) but isn't one of "
-                + $"its child rows: {k.PrincipalEntityType.ClrType.Name} doesn't hold it in a collection, so a change to it is no change of the root "
-                + $"and no version covers it. Fix: if it's part of the aggregate, hold it from the root ({ChildShape}); if it's an aggregate of its own, "
-                + $"make it an IAggregateRoot and refer to the other by its id, {ById(k.PrincipalEntityType.ClrType.Name)}.")
+            .Select(k => AggregateChecks.Stray.Format(k.DeclaringEntityType.ClrType.Name, k.PrincipalEntityType.ClrType.Name))
             .FirstOrDefault();
 
     private static string Snake(string name) =>
