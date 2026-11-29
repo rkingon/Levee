@@ -211,19 +211,36 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.CoreIo, context.Node.GetLocation(), io, role));
         }
-        else if (role != Role.Application && LeveePort(symbol) is { } port)
+        else if (role != Role.Application && (LeveePort(symbol) ?? LeveePort(Receiver(context))) is { } port)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.CoreIoPort, context.Node.GetLocation(), port, role));
         }
     }
 
     /// <summary>
+    /// The type a member is called on (<c>x.Go()</c>, <c>x?.Go()</c>), as it's bound: an extension of anyone's on a port, or a
+    /// method a port's subtype inherits from elsewhere, is called through the port.
+    /// </summary>
+    private static ITypeSymbol? Receiver(SyntaxNodeAnalysisContext context)
+    {
+        var receiver = context.Node.Parent switch
+        {
+            MemberAccessExpressionSyntax access when access.Name == context.Node => access.Expression,
+            MemberBindingExpressionSyntax binding when binding.Name == context.Node => binding.FirstAncestorOrSelf<ConditionalAccessExpressionSyntax>()?.Expression,
+            _ => null,
+        };
+        return receiver is null ? null : context.SemanticModel.GetTypeInfo(receiver, context.CancellationToken).Type;
+    }
+
+    /// <summary>
     /// The port of Levee's a name reaches: the port itself, a type of anyone's that is one (an interface extending it), or a
     /// member called through one.
     /// </summary>
-    private static string? LeveePort(ISymbol symbol)
+    private static string? LeveePort(ISymbol? symbol)
     {
-        static bool Is(INamedTypeSymbol type) => LeveeIoPorts.Contains(type.OriginalDefinition.ToDisplayString());
+        // Levee's own, by its assembly: a type of the app's that happens to share a name is none.
+        static bool Is(INamedTypeSymbol type) =>
+            type.OriginalDefinition.ContainingAssembly?.Name == "Levee" && LeveeIoPorts.Contains(type.OriginalDefinition.ToDisplayString());
         var type = symbol as INamedTypeSymbol ?? (symbol is IMethodSymbol or IPropertySymbol or IEventSymbol ? symbol.ContainingType : null);
         return type is null ? null
             : Is(type) ? type.Name

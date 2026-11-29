@@ -108,8 +108,7 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
     [Fact]
     public async Task The_runtime_roles_read_of_one_aggregate_is_served_by_its_index()
     {
-        var (tenant, _) = NewTenant();
-        var note = Guid.CreateVersion7();
+        var (tenant, ada) = NewTenant();
         await postgres.ExecuteAsync($"""
             insert into levee_audit (id, at, scope, subject, operation, input)
               select gen_random_uuid(), now(), '{tenant}', 'ada', 'notes.edit', '{"{}"}' from generate_series(1, 20000);
@@ -117,20 +116,54 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
               select id, scope, 'public', 'notes', gen_random_uuid()::text from levee_audit where scope = '{tenant}';
             analyze levee_audit; analyze levee_audit_aggregate;
             """);
+        var sent = new SentCommands();
+        using var host = Build<SampleDbContext>(interceptor: _ => sent);
+        Assert.True((await host.Services.GetRequiredService<Dispatcher>().SendAsync(new NoteHistory(Guid.CreateVersion7(), tenant), ada, Ct)).IsSuccess);
+        var read = sent.Commands.Single(c => c.Text.Contains("levee_audit_aggregate", StringComparison.Ordinal));
         await using var connection = new NpgsqlConnection(postgres.App);
         await connection.OpenAsync(Ct);
         await using var tx = await connection.BeginTransactionAsync(Ct);
-        await using var scoped = new NpgsqlCommand($"select set_config('levee.scope', '{tenant}', true)", connection, tx);
-        await scoped.ExecuteNonQueryAsync(Ct);
-        await using var explain = new NpgsqlCommand($"""
-            explain (format json) select a.at from levee_audit_aggregate g join levee_audit a on a.id = g.audit_id
-            where g.root_id = '{note}' and g.root_schema = 'public' and g.root_table = 'notes'
-            """, connection, tx);
+        await using (var scoped = new NpgsqlCommand($"select set_config('levee.scope', '{tenant}', true)", connection, tx))
+        {
+            await scoped.ExecuteNonQueryAsync(Ct);
+        }
+        await using var explain = new NpgsqlCommand("explain (format json) " + read.Text, connection, tx);
+        foreach (var (name, value) in read.Parameters)
+        {
+            explain.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        }
 
         var plan = (string)(await explain.ExecuteScalarAsync(Ct))!;
 
-        Assert.Contains("levee_audit_aggregate_root", plan, StringComparison.Ordinal);
-        Assert.DoesNotContain("\"Seq Scan\"", plan, StringComparison.Ordinal);
+        Assert.Contains("\"Index Name\": \"levee_audit_aggregate_root\"", plan, StringComparison.Ordinal);
+        Assert.Matches("\"Index Cond\": \"\\(\\(?root_id = ", plan);
+    }
+
+    [Fact]
+    public async Task The_runtime_role_reads_and_adds_to_its_own_scopes_aggregates_alone()
+    {
+        var (tenant, _) = NewTenant();
+        var (elsewhere, _) = NewTenant();
+        foreach (var scope in new[] { tenant, elsewhere })
+        {
+            var id = Guid.CreateVersion7();
+            await postgres.ExecuteAsync($"""
+                insert into levee_audit (id, at, scope, subject, operation, input) values ('{id}', now(), '{scope}', 'ada', 'notes.edit', '{"{}"}');
+                insert into levee_audit_aggregate (audit_id, scope, root_schema, root_table, root_id) values ('{id}', '{scope}', 'public', 'notes', '1');
+                """);
+        }
+        await using var connection = new NpgsqlConnection(postgres.App);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        await using var read = new NpgsqlCommand($"""
+            select set_config('levee.scope', '{tenant}', true);
+            select string_agg(scope, ',') from levee_audit_aggregate where scope in ('{tenant}', '{elsewhere}');
+            """, connection, tx);
+
+        Assert.Equal(tenant, (string?)await read.ExecuteScalarAsync(Ct));
+        await using var add = new NpgsqlCommand("insert into levee_audit_aggregate (audit_id, scope, root_schema, root_table, root_id) "
+            + $"values (gen_random_uuid(), '{tenant}', 'public', 'notes', '2')", connection, tx);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => add.ExecuteNonQueryAsync(Ct))).SqlState);
     }
 
     [Fact]
@@ -206,7 +239,7 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
     [Fact]
     public async Task A_typed_id_reads_the_history_of_its_root_created_changed_and_removed()
     {
-        await TableAsync("shelves", "id uuid primary key, tenant text not null, label text not null");
+        await TableAsync("shelves", "id uuid primary key, tenant text not null, label text not null, note text");
         using var host = Build<ShelvesDb>();
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var (tenant, ada) = NewTenant();
@@ -223,6 +256,52 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
         Assert.Equal(["probe.shelf_put", "probe.shelf_label", "probe.shelf_remove"], history.Value);
         // As stored: the typed id's own value, under its root's table.
         Assert.Equal(1, await NamingAsync("shelves", shelf, "probe.shelf_label"));
+    }
+
+    [Fact]
+    public async Task A_typed_id_over_an_integer_its_mapping_spells_INTEGER_keeps_history()
+    {
+        await TableAsync("counters", "id integer generated by default as identity primary key, tenant text not null, label text not null");
+        using var host = Build<CountersDb>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+
+        var counter = (await dispatcher.SendAsync(new PutCounter(tenant, "a"), ada, Ct)).Value;
+        Assert.True((await dispatcher.SendAsync(new LabelCounter(tenant, counter, "b"), ada, Ct)).IsSuccess);
+        var history = await dispatcher.SendAsync(new CounterHistory(tenant, counter), ada, Ct);
+
+        Assert.True(history.IsSuccess, history.Error?.Message);
+        Assert.Equal(["probe.counter_put", "probe.counter_label"], history.Value);
+    }
+
+    [Fact]
+    public async Task A_change_EF_sends_no_UPDATE_for_names_no_aggregate()
+    {
+        await TableAsync("shelves", "id uuid primary key, tenant text not null, label text not null, note text");
+        using var host = Build<ShelvesDb>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var shelf = Guid.CreateVersion7();
+        Assert.True((await dispatcher.SendAsync(new PutShelf(tenant, shelf, "a"), ada, Ct)).IsSuccess);
+
+        Assert.True((await dispatcher.SendAsync(new NoteShelf(tenant, shelf, "unsent"), ada, Ct)).IsSuccess);
+
+        Assert.Equal(0, await NamingAsync("shelves", shelf, "probe.shelf_note"));
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_audit where scope = $1 and operation = 'probe.shelf_note'", tenant));
+    }
+
+    [Fact]
+    public async Task A_flush_a_save_callback_runs_fails_the_operation()
+    {
+        using var host = Build<CallbackNotesDb>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (note, companion) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+
+        var written = await dispatcher.SendAsync(new NoteWithCallbacks(tenant, note, companion, Phantom: null, FlushOnceWritten: true), ada, Ct);
+
+        Assert.Equal(ErrorKind.Internal, written.Error?.Kind);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from notes where id = any($1)", new[] { note, companion }));
     }
 
     [Fact]
@@ -539,6 +618,11 @@ internal sealed class CallbackNotesDb : DbContext
                 Removing = null;
                 Remove(removing);
             }
+            if (Flushing is { } flushing)
+            {
+                Flushing = null;
+                flushing.FlushAsync(default).GetAwaiter().GetResult();
+            }
         };
     }
 
@@ -547,6 +631,8 @@ internal sealed class CallbackNotesDb : DbContext
     public Note? Phantom { get; set; }
 
     public Note? Removing { get; set; }
+
+    public IFlush? Flushing { get; set; }
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
 
@@ -565,7 +651,7 @@ internal sealed class CallbackNotesDb : DbContext
 }
 
 [Operation("probe.note_with_callbacks", "member", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
-public sealed record NoteWithCallbacks(string Tenant, Guid Note, Guid Companion, Guid? Phantom, bool RemoveOnceWritten = false) : IOperation<Unit>, IScopedOperation
+public sealed record NoteWithCallbacks(string Tenant, Guid Note, Guid Companion, Guid? Phantom, bool RemoveOnceWritten = false, bool FlushOnceWritten = false) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
@@ -573,18 +659,19 @@ public sealed record NoteWithCallbacks(string Tenant, Guid Note, Guid Companion,
 public interface ICallbackNotes : IRepository<Note>
 {
     /// <summary>Adds <paramref name="note"/>, and has the context's callbacks track the others as it's saved.</summary>
-    void Add(Note note, Note companion, Note? phantom, bool removeOnceWritten);
+    void Add(Note note, Note companion, Note? phantom, bool removeOnceWritten, bool flushOnceWritten);
 }
 
 [Adapter]
-internal sealed class EfCallbackNotes(CallbackNotesDb db) : ICallbackNotes
+internal sealed class EfCallbackNotes(CallbackNotesDb db, IFlush flush) : ICallbackNotes
 {
-    public void Add(Note note, Note companion, Note? phantom, bool removeOnceWritten)
+    public void Add(Note note, Note companion, Note? phantom, bool removeOnceWritten, bool flushOnceWritten)
     {
         db.Add(note);
         db.Companion = companion;
         db.Phantom = phantom;
         db.Removing = removeOnceWritten ? note : null;
+        db.Flushing = flushOnceWritten ? flush : null;
     }
 }
 
@@ -594,7 +681,8 @@ internal sealed class NoteWithCallbacksHandler(ICallbackNotes notes) : IOperatio
     {
         var text = NoteText.From("callback").Value;
         notes.Add(Note.Create(operation.Note, operation.Tenant, text, context.Now), Note.Create(operation.Companion, operation.Tenant, text, context.Now),
-            operation.Phantom is { } phantom ? Note.Create(phantom, operation.Tenant, text, context.Now) : null, operation.RemoveOnceWritten);
+            operation.Phantom is { } phantom ? Note.Create(phantom, operation.Tenant, text, context.Now) : null, operation.RemoveOnceWritten,
+            operation.FlushOnceWritten);
         return Task.FromResult<Result<Unit>>(Unit.Value);
     }
 }
@@ -677,7 +765,11 @@ public sealed class Shelf(ShelfId id, string tenant, string label) : IAggregateR
 
     public string Label { get; private set; } = label;
 
+    public string? Note { get; private set; }
+
     public void Relabel(string label) => Label = label;
+
+    public void Annotate(string note) => Note = note;
 }
 
 internal sealed class ShelvesDb(DbContextOptions<ShelvesDb> options) : DbContext(options)
@@ -693,6 +785,8 @@ internal sealed class ShelvesDb(DbContextOptions<ShelvesDb> options) : DbContext
             e.Property(s => s.Id).HasColumnName("id").HasConversion(id => id.Value, value => new ShelfId(value));
             e.Property(s => s.Tenant).HasColumnName("tenant");
             e.Property(s => s.Label).HasColumnName("label");
+            // Written as the shelf is put, and never after: a change to it marks the shelf changed with nothing to send.
+            e.Property(s => s.Note).HasColumnName("note").Metadata.SetAfterSaveBehavior(Microsoft.EntityFrameworkCore.Metadata.PropertySaveBehavior.Ignore);
         });
     }
 }
@@ -707,6 +801,21 @@ public sealed record PutShelf(string Tenant, Guid Shelf, string Label) : IOperat
 public sealed record LabelShelf(string Tenant, Guid Shelf, string Label) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
+}
+
+[Operation("probe.shelf_note", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record NoteShelf(string Tenant, Guid Shelf, string Note) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class NoteShelfHandler(IShelves shelves) : IOperationHandler<NoteShelf, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(NoteShelf operation, OperationContext context, CancellationToken ct)
+    {
+        (await shelves.FindAsync(new ShelfId(operation.Shelf), ct)).Annotate(operation.Note);
+        return Unit.Value;
+    }
 }
 
 [Operation("probe.shelf_remove", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
@@ -771,4 +880,107 @@ internal sealed class ShelfHistoryHandler(IAggregateHistory history) : IOperatio
 {
     public async Task<Result<IReadOnlyList<string>>> HandleAsync(ShelfHistory operation, OperationContext context, CancellationToken ct) =>
         (await history.OfAsync(new ShelfId(operation.Shelf), ct)).Select(c => c.Operation).ToList();
+}
+
+/// <summary>The commands a context sent, as text and parameters.</summary>
+internal sealed class SentCommands : DbCommandInterceptor
+{
+    public System.Collections.Concurrent.ConcurrentQueue<(string Text, IReadOnlyList<(string Name, object? Value)> Parameters)> Commands { get; } = new();
+
+    public override ValueTask<InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(System.Data.Common.DbCommand command,
+        CommandEventData eventData, InterceptionResult<System.Data.Common.DbDataReader> result, CancellationToken cancellationToken = default)
+    {
+        Commands.Enqueue((command.CommandText, [.. command.Parameters.Cast<System.Data.Common.DbParameter>().Select(p => (p.ParameterName, (object?)p.Value))]));
+        return ValueTask.FromResult(result);
+    }
+}
+
+public readonly record struct CounterId(int Value);
+
+public sealed class Counter(string tenant, string label) : IAggregateRoot
+{
+    public CounterId Id { get; private set; }
+
+    public string Tenant { get; private set; } = tenant;
+
+    public string Label { get; private set; } = label;
+
+    public void Relabel(string label) => Label = label;
+}
+
+/// <summary>Counters keyed by a typed id over a store-generated integer, its column spelled as a hand-written mapping might.</summary>
+internal sealed class CountersDb(DbContextOptions<CountersDb> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Counter>(e =>
+        {
+            e.ToTable("counters");
+            e.Property(c => c.Id).HasColumnName("id").HasColumnType("INTEGER").HasConversion(id => id.Value, value => new CounterId(value)).ValueGeneratedOnAdd();
+            e.Property(c => c.Tenant).HasColumnName("tenant");
+            e.Property(c => c.Label).HasColumnName("label");
+        });
+    }
+}
+
+public interface ICounters : IRepository<Counter>
+{
+    void Add(Counter counter);
+
+    Task<Counter> FindAsync(CounterId id, CancellationToken ct);
+}
+
+[Adapter]
+internal sealed class EfCounters(CountersDb db) : ICounters
+{
+    public void Add(Counter counter) => db.Add(counter);
+
+    public async Task<Counter> FindAsync(CounterId id, CancellationToken ct) => await db.Set<Counter>().SingleAsync(c => c.Id == id, ct);
+}
+
+[Operation("probe.counter_put", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
+public sealed record PutCounter(string Tenant, string Label) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+[Operation("probe.counter_label", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record LabelCounter(string Tenant, int Counter, string Label) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+[Operation("probe.counter_history", "member")]
+public sealed record CounterHistory(string Tenant, int Counter) : IOperation<IReadOnlyList<string>>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class PutCounterHandler(ICounters counters, IFlush flush) : IOperationHandler<PutCounter, int>
+{
+    public async Task<Result<int>> HandleAsync(PutCounter operation, OperationContext context, CancellationToken ct)
+    {
+        var counter = new Counter(operation.Tenant, operation.Label);
+        counters.Add(counter);
+        await flush.FlushAsync(ct);
+        return counter.Id.Value;
+    }
+}
+
+internal sealed class LabelCounterHandler(ICounters counters) : IOperationHandler<LabelCounter, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(LabelCounter operation, OperationContext context, CancellationToken ct)
+    {
+        (await counters.FindAsync(new CounterId(operation.Counter), ct)).Relabel(operation.Label);
+        return Unit.Value;
+    }
+}
+
+internal sealed class CounterHistoryHandler(IAggregateHistory history) : IOperationHandler<CounterHistory, IReadOnlyList<string>>
+{
+    public async Task<Result<IReadOnlyList<string>>> HandleAsync(CounterHistory operation, OperationContext context, CancellationToken ct) =>
+        (await history.OfAsync(new CounterId(operation.Counter), ct)).Select(c => c.Operation).ToList();
 }

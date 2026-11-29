@@ -292,10 +292,10 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         /// What the save running now writes, as EF began writing it; null outside a save. While it's set, the tracker's roots
         /// move only as EF accepts what it wrote.
         /// </summary>
-        public List<Seen>? Writing { get; set; }
+        public Dictionary<object, Seen>? Writing { get; set; }
 
-        /// <summary>Every aggregate this unit's saves wrote, once each, in the order first written: what its audit names.</summary>
-        public List<AuditedAggregate> Written { get; } = [];
+        /// <summary>Every aggregate this unit's saves wrote, once each: what its audit names.</summary>
+        public HashSet<AuditedAggregate> Written { get; } = [];
     }
 
     /// <summary>An aggregate, by its root's type and key, compared as EF compares keys.</summary>
@@ -308,10 +308,16 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
             Type == other.Type && Type.FindPrimaryKey()!.Properties.Select((p, i) => p.GetKeyValueComparer().Equals(Key[i], other.Key[i])).All(e => e);
     }
 
-    /// <summary>A root as a save began writing it: which, and what the save does to it.</summary>
-    private sealed record Seen(EntityEntry Entry, Identity Identity, EntityState State)
+    /// <summary>
+    /// A root as a save began writing it: which, what the save does to it, and from which version. A change EF sends as an
+    /// UPDATE comes back with the row's new version; one it sends nothing for (a property it doesn't write after an insert)
+    /// doesn't, so it's no write.
+    /// </summary>
+    private sealed record Seen(EntityEntry Entry, Identity Identity, EntityState State, uint Version)
     {
-        public static Seen Of(EntityEntry root) => new(root, Identity.Of(root), root.State);
+        public static Seen Of(EntityEntry root) => new(root, Identity.Of(root), root.State, (uint)Token(root).OriginalValue!);
+
+        public bool Wrote => State is EntityState.Added or EntityState.Deleted || !Equals(Token(Entry).CurrentValue, Version);
     }
 
     public static bool IsRoot(IReadOnlyEntityType type) => typeof(IAggregateRoot).IsAssignableFrom(type.ClrType) && !type.IsOwned();
@@ -337,7 +343,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         };
         unit.StateChanged = (_, e) =>
         {
-            if (unit.Writing is { } writing && IsRoot(e.Entry.Metadata) && !writing.Any(w => ReferenceEquals(w.Entry.Entity, e.Entry.Entity)
+            if (unit.Writing is { } writing && IsRoot(e.Entry.Metadata) && !(writing.TryGetValue(e.Entry.Entity, out var w)
                     && (w.State, e.OldState, e.NewState) is (EntityState.Added, EntityState.Added, EntityState.Unchanged)
                         or (EntityState.Modified, EntityState.Modified, EntityState.Unchanged)
                         or (EntityState.Deleted, EntityState.Deleted, EntityState.Detached)))
@@ -494,7 +500,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     }
 
     /// <summary>Every aggregate the unit of work's saves have written so far.</summary>
-    public static IReadOnlyList<AuditedAggregate> Written(DbContext db) => UnitOf(db).Written;
+    public static IReadOnlyCollection<AuditedAggregate> Written(DbContext db) => UnitOf(db).Written;
 
     private static Unit UnitOf(DbContext db) =>
         Units.TryGetValue(db, out var unit) ? unit : throw new InvalidOperationException("Changes are saved only inside an operation's unit of work.");
@@ -509,6 +515,12 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         unit.Failure?.Throw();
         try
         {
+            if (unit.Writing is not null)
+            {
+                throw new InvalidOperationException(
+                    "A flush ran inside the unit of work's own save (a save callback's), so what the outer save wrote can't be told. Fix: flush in the "
+                    + "handler; what follows a save is a job the operation enqueues.");
+            }
             unit.Ticket = true;
             List<Seen> written;
             try
@@ -516,7 +528,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
                 await db.SaveChangesAsync(ct);
                 // A save a callback made inside this one, refused and caught there, fails this one too; so does a root a callback moved.
                 unit.Failure?.Throw();
-                written = unit.Writing ?? [];
+                written = [.. (unit.Writing ?? []).Values.Where(w => w.Wrote)];
             }
             finally
             {
@@ -530,7 +542,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
                 {
                     unit.Expected = (uint)Token(root.Entry).CurrentValue!;
                 }
-                if (AuditedAggregate.Of(root.Entry) is { } audited && !unit.Written.Contains(audited))
+                if (AuditedAggregate.Of(root.Entry) is { } audited)
                 {
                     unit.Written.Add(audited);
                 }
@@ -570,17 +582,20 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         }
         try
         {
+            // Changes detected once and the roots taken once: what's held is what's written, and the guard is armed before EF
+            // detects again.
             db!.ChangeTracker.DetectChanges();
+            if (unit.Named is not null && unit.Held)
+            {
+                SawTaken(db, unit);
+            }
+            var changed = db.ChangeTracker.Entries().Where(e => IsRoot(e.Metadata) && e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+                .ToList();
             if (unit.Named is not null)
             {
-                if (unit.Held)
-                {
-                    SawTaken(db, unit);
-                }
-                HoldWrites(db, unit);
+                HoldWrites(unit, changed);
             }
-            unit.Writing = [.. db.ChangeTracker.Entries()
-                .Where(e => IsRoot(e.Metadata) && e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted).Select(Seen.Of)];
+            unit.Writing = changed.Select(Seen.Of).ToDictionary(w => w.Entry.Entity, ReferenceEqualityComparer.Instance);
         }
         catch (Exception e)
         {
@@ -627,10 +642,8 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     /// change to them is the root's), held to its version in the write's own <c>WHERE</c>, so a stale edit is refused as stale
     /// before anything else the write would trip over. It creates no root, and changes no other.
     /// </summary>
-    private static void HoldWrites(DbContext db, Unit unit)
+    private static void HoldWrites(Unit unit, List<EntityEntry> changed)
     {
-        db.ChangeTracker.DetectChanges();
-        var changed = db.ChangeTracker.Entries().Where(e => IsRoot(e.Metadata) && e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted).ToList();
         if (changed.FirstOrDefault(e => e.State == EntityState.Added) is { } added)
         {
             throw Creates(added);
@@ -671,13 +684,17 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
 /// </summary>
 internal readonly record struct AuditedAggregate(string Relation, string Id)
 {
-    private static readonly HashSet<string> KeyColumns = new(StringComparer.Ordinal) { "uuid", "smallint", "integer", "bigint", "int2", "int4", "int8" };
+    // Postgres's names for them, however a mapping spells them (INTEGER, int, serial).
+    private static readonly HashSet<string> KeyColumns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "uuid", "smallint", "int2", "smallserial", "serial2", "integer", "int", "int4", "serial", "serial4", "bigint", "int8", "bigserial", "serial8",
+    };
 
     public static AuditedAggregate? Of(EntityEntry root) =>
         Keyed(root.Metadata) is { } key ? Of(root.Metadata, key, root.Property(key.Name).CurrentValue) : null;
 
     /// <summary>The root's one key column, when it's a uuid or an integer: the roots whose history is kept.</summary>
-    public static IProperty? Keyed(IEntityType root) => root.FindPrimaryKey()?.Properties is [var key] && KeyColumns.Contains(StoreType(key)) ? key : null;
+    public static IProperty? Keyed(IEntityType root) => root.FindPrimaryKey()?.Properties is [var key] && KeyColumns.Contains(StoreType(key).Trim()) ? key : null;
 
     public static string StoreType(IProperty key) => key.GetRelationalTypeMapping().StoreType;
 

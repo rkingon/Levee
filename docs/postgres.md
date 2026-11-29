@@ -124,7 +124,7 @@ app has checked isn't seen until it restarts.
    the context's own (`SaveChanges`, which LEVEE004 refuses), a callback's inside the unit of work's own save included, is
    refused inside an operation and fails it the same way. What a save writes is fixed as EF begins writing it, after the
    context's `SavingChanges` callbacks: a callback that tracks a root, or moves one's state, from then until the save
-   ends fails the operation too, since what the save wrote could no longer be told.
+   ends fails the operation too, since what the save wrote could no longer be told; so does a flush inside the save.
 5. The audit record, for a write, through `levee_audit_write`, after the last save: it names every aggregate the
    operation's saves wrote (inserted, changed or deleted, a flush's included), by the relation its table resolves to in
    the operation's session and its key as stored, a row each in `levee_audit_aggregate`. A root keyed otherwise than by
@@ -159,7 +159,12 @@ mints, a sequence), never a person's data such as a phone number. Each change is
 refusal, a stale edit or a rollback leaves none. A read is one index lookup for the runtime role too: row-level security
 applies the scope first, and the lookup is text equality, which it lets through. History is complete from when the
 installation is upgraded and every process writing to it runs alpha.5: records from before name no aggregate, and an
-earlier Levee keeps writing records that name none.
+earlier Levee keeps writing records that name none. It's kept by the stored schema and table, so a migration that renames
+a root's table strands its history under the old name (move its rows in `levee_audit_aggregate` as the owner, in the
+same migration), and a table made under a name used before inherits that one's. History is what the unit of work's
+saves wrote through EF, as ABP's entity history and Hibernate Envers record their ORM's: a save callback or interceptor
+that stops EF's account and the database's agreeing (suppressing the save, accepting its changes itself, clearing the
+change tracker) is outside it ([trust model](decisions.md#trust-model)).
 
 Postgres's refusals come back classified: a write in a read-only transaction is `effects.undeclared`, a row inserted or
 moved outside the scope is `scope.violation`, an update or delete EF tracked that finds no row to change (another write

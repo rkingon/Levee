@@ -205,15 +205,31 @@ public sealed class PortTests
     [Theory]
     [InlineData("public sealed class Probe(IStore store) { public object Store => store; }")]
     [InlineData("public static class Probe { public static System.Threading.Tasks.Task Go() => Stores.Flush().FlushAsync(default); }")]
+    [InlineData("public static class Probe { public static void Go() => Stores.Flush().Touch(); }")]
+    [InlineData("public static class Probe { public static void Go() => Stores.Get().Other(); }")]
+    [InlineData("public static class Probe { public static void Go() => Stores.Get()?.Other(); }")]
     public async Task A_port_of_Levees_reached_through_another_assembly_is_one_too(string source)
     {
-        var kernel = await Compile("Kernel", "namespace App.Kernel; public interface IStore : IFlush; public static class Stores { public static IFlush Flush() => null!; }",
-            "App.Kernel");
+        var kernel = await Compile("Kernel", """
+            namespace App.Kernel;
+            public interface IOther { void Other(); }
+            public interface IStore : IFlush, IOther;
+            public static class Stores { public static IFlush Flush() => null!; public static IStore Get() => null!; }
+            public static class Touching { public static void Touch(this IFlush flush) { } }
+            """, "App.Kernel");
 
         var domain = await Compile("Domain", "using App.Kernel; " + source, "App.Domain", kernel.Reference());
 
         Assert.Contains(domain.Errors.Select(e => e.GetMessage(System.Globalization.CultureInfo.InvariantCulture)),
             m => m.Contains("IFlush is Levee's port to the database or the queue, taken in a Domain project", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_type_of_the_apps_that_shares_a_ports_name_is_none()
+    {
+        var output = await Compile("Domain", "namespace Levee { public sealed record Dispatcher(string Name); } public sealed record Probe(Levee.Dispatcher Desk);", "App");
+
+        Assert.DoesNotContain("LEVEE012", output.Ids);
     }
 
     [Fact]
