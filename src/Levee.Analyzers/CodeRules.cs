@@ -55,6 +55,8 @@ public sealed class CodeRules : DiagnosticAnalyzer
             start.RegisterSyntaxNodeAction(OnGeneratedAttributeWritten, SyntaxKind.Attribute);
             start.RegisterSymbolAction(OnProcess, SymbolKind.NamedType);
             start.RegisterSymbolAction(c => OnHandlerClock(c, role), SymbolKind.NamedType);
+            // A Client's or a Web's principal goes nowhere: it holds no dispatcher, and the platform makes the caller from the
+            // credentials it forwards.
             if (role is Role.Kernel or Role.Contracts or Role.Domain or Role.Application or Role.Adapter or Role.Projection)
             {
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnPrincipalMade(c, role)), OperationKind.ObjectCreation, OperationKind.With);

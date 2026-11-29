@@ -66,6 +66,28 @@ public sealed class MessageTests
             && m.Contains("call the Composition's registration alone (AddX), never its mapping (MapX)", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("LEVEE012", "does I/O of its own in a Web project")]
+    [InlineData("LEVEE002", "which reaches the database or the queue")]
+    public void A_webs_own_IO_is_told_to_send_through_its_client(string id, string saying)
+    {
+        var fix = Fix(id, saying);
+
+        Assert.StartsWith("Fix: ", fix, StringComparison.Ordinal);
+        Assert.Contains("through the LeveeClient", fix, StringComparison.Ordinal);
+        Assert.Contains("services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform)", fix, StringComparison.Ordinal);
+        Assert.Contains("a DelegatingHandler added to what that returns", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_web_is_named_where_it_reaches_the_platform_and_takes_the_clock()
+    {
+        Assert.Contains("a Client or a Web reaches the application only by sending its operations through the LeveeClient", Fix("LEVEE002", "it may reference only"),
+            StringComparison.Ordinal);
+        Assert.Contains("a Client or a Web sends the operation whose handler takes that port", Fix("LEVEE002", "Levee.Http, the provider client"), StringComparison.Ordinal);
+        Assert.Contains("Only Composition, a Host, a Tool or a Web uses TimeProvider.System", Fix("LEVEE003", "uses TimeProvider.System"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void An_effect_outside_the_platform_is_held_to_Idempotent_by_how_Levee_Http_acts()
     {

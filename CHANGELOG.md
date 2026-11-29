@@ -25,6 +25,19 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   characters at most, with no `%`, `#` or `?` outside a parameter; a trigger of 128 at most, letters, digits and `-_.:[]`;
   1024 characters in all), dropped otherwise, never the call's failure.
 
+### Generator and analyzers
+- A `Web` role (`<LeveeRole>Web</LeveeRole>`): a process serving pages, or the plumbing an app's webs share. It
+  references Kernel, Contracts, Client and Web, and only a test or another web references it (LEVEE002). It reaches the
+  platform only through `Levee.Client`: `Levee.Http` (LEVEE002), and EF Core, Npgsql, `Microsoft.Data.*`,
+  `System.Data.SqlClient`, Dapper, Oxbow, `Levee.EntityFrameworkCore` or `Levee.Oxbow` (LEVEE002), fail its build. It
+  does no I/O of its own (LEVEE012): what sends HTTP is held by its type however it's come by, but the `HttpClient` the
+  `LeveeClient`'s registration configures and a `DelegatingHandler` added to it; sockets, files, databases and processes
+  are refused by name, as in the core; its console and environment are its own. It composes its own process, so it may
+  take `TimeProvider.System` (LEVEE003) and locate services (LEVEE005); it drives no application (LEVEE013) and makes no
+  principal the platform would run as, so LEVEE021 doesn't hold it, as it doesn't a Client. No existing role changes.
+- LEVEE012's title is now "The core and a web do no I/O of their own". LEVEE002's messages and LEVEE003's name what a
+  Client or a Web does instead.
+
 ## 0.0.1-alpha.5 (unreleased)
 
 **Upgrading:** an installation from any earlier release runs `LeveeSchema.Upgrade` as the owner

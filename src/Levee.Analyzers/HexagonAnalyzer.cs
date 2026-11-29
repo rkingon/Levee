@@ -15,8 +15,8 @@ namespace Levee.Analyzers;
 /// port. LEVEE013: a Host names nothing of Application's or Domain's: it reaches them through the dispatcher. LEVEE014–015:
 /// Composition exposes only registration and never calls into the application. LEVEE016: Application and Domain implement
 /// nothing of Kernel's, Contracts' or a package's, which would hand them to whoever holds that interface. Kernel, Contracts,
-/// Domain and Application do no I/O (LEVEE012). LEVEE002, a Tool's half: it names nothing of a Projection's or a Client's,
-/// which it may carry through the Composition it registers from.
+/// Domain and Application do no I/O (LEVEE012), and a Web none of its own but HTTP's, which ProviderAnalyzer holds. LEVEE002,
+/// a Tool's half: it names nothing of a Projection's or a Client's, which it may carry through the Composition it registers from.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class HexagonAnalyzer : DiagnosticAnalyzer
@@ -43,6 +43,11 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
     private static readonly ImmutableHashSet<string> LeveeIoPorts = ImmutableHashSet.Create(
         "Levee.Dispatcher", "Levee.IJobs", "Levee.IFlush", "Levee.IChangeSignals", "Levee.IAggregateHistory", "Levee.ProcessContext");
 
+    // What a Web's names aren't held to here: HTTP is ProviderAnalyzer's, and a process's console is its own.
+    private static readonly ImmutableHashSet<string> WebLeaves = ImmutableHashSet.Create(
+        "System.Net.Http", "System.Net.Http.Json", "System.Net.WebClient", "System.Net.WebRequest", "System.Net.HttpWebRequest", "System.Net.FtpWebRequest",
+        "System.Console");
+
     // Values a contract may carry, though their namespace is the network's.
     private static readonly ImmutableHashSet<string> IoValues = ImmutableHashSet.Create("System.Net.Http.HttpMethod", "System.Net.Http.HttpVersionPolicy");
 
@@ -52,8 +57,8 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         "System.Xml.XmlWriter", "System.Xml.XmlDocument", "System.Xml.XmlTextReader");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.PortPlacement, Descriptors.AdapterPlacement, Descriptors.CoreIo, Descriptors.CoreIoPort, Descriptors.CoreIoProcess, Descriptors.HostReach, Descriptors.CompositionSurface,
-            Descriptors.CompositionDrives, Descriptors.ApplicationExposed, Descriptors.ToolUses);
+        ImmutableArray.Create(Descriptors.PortPlacement, Descriptors.AdapterPlacement, Descriptors.CoreIo, Descriptors.CoreIoPort, Descriptors.CoreIoProcess, Descriptors.WebIo,
+            Descriptors.HostReach, Descriptors.CompositionSurface, Descriptors.CompositionDrives, Descriptors.ApplicationExposed, Descriptors.ToolUses);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -77,7 +82,8 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
                     OnType(c, role, RoleOf);
                 }
             }, SymbolKind.NamedType);
-            if (Roles.IsInner(role) || Roles.Drives(role))
+            var io = Roles.IsInner(role) || role == Role.Web;
+            if (io || Roles.Drives(role))
             {
                 start.RegisterSyntaxNodeAction(c =>
                 {
@@ -87,7 +93,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
                     }
                 }, SyntaxKind.IdentifierName, SyntaxKind.GenericName);
             }
-            if (Roles.IsInner(role))
+            if (io)
             {
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnPathIo(c, role)), OperationKind.Invocation, OperationKind.ObjectCreation);
                 // Native code does whatever it likes.
@@ -97,7 +103,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
                     if (method.GetDllImportData() is not null
                         || method.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Runtime.InteropServices.LibraryImportAttribute"))
                     {
-                        c.ReportDiagnostic(Diagnostic.Create(Descriptors.CoreIo, method.Locations.FirstOrDefault(), $"{method.Name} (native code)", role));
+                        c.ReportDiagnostic(IoIn(role, method.Locations.FirstOrDefault(), $"{method.Name} (native code)"));
                     }
                 }, SymbolKind.Method);
             }
@@ -207,11 +213,12 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         {
             return;
         }
-        if (Io(symbol) is { } io)
+        if (Io(symbol, role) is { } io)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.CoreIo, context.Node.GetLocation(), io, role));
+            context.ReportDiagnostic(IoIn(role, context.Node.GetLocation(), io));
         }
-        else if (role != Role.Application && (LeveePort(symbol) ?? LeveePort(Receiver(context))) is { } port)
+        // A web can't run the dispatcher or the queue: their unit of work is Levee.EntityFrameworkCore's, which it may not reference.
+        else if (role is not (Role.Application or Role.Web) && (LeveePort(symbol) ?? LeveePort(Receiver(context))) is { } port)
         {
             context.ReportDiagnostic(port == "ProcessContext"
                 ? Diagnostic.Create(Descriptors.CoreIoProcess, context.Node.GetLocation(), role)
@@ -420,9 +427,17 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    /// <summary>The I/O a name reaches: a type that does it, or one of Environment's process-level members.</summary>
-    private static string? Io(ISymbol symbol)
+    private static Diagnostic IoIn(Role role, Location? location, string io) =>
+        role == Role.Web ? Diagnostic.Create(Descriptors.WebIo, location, io) : Diagnostic.Create(Descriptors.CoreIo, location, io, role);
+
+    /// <summary>
+    /// The I/O a name reaches: a type that does it, or one of Environment's process-level members. A web is a process, so its
+    /// console and environment are its own; what sends HTTP is ProviderAnalyzer's, which holds a sender however it's come by and
+    /// leaves a web the request a DelegatingHandler is handed.
+    /// </summary>
+    private static string? Io(ISymbol symbol, Role role)
     {
+        var web = role == Role.Web;
         if (symbol is INamedTypeSymbol type)
         {
             // Naming an exception (to classify a port's failure) or an enum (to read a value) does no I/O.
@@ -430,24 +445,28 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
             {
                 return null;
             }
-            return IsIoType(type) ? type.Name : null;
+            return IsIoType(type, web) ? type.Name : null;
         }
         if (symbol.ContainingType?.ToDisplayString() == "System.Environment")
         {
-            return EnvironmentIo.Contains(symbol.Name) ? $"Environment.{symbol.Name}" : null;
+            return !web && EnvironmentIo.Contains(symbol.Name) ? $"Environment.{symbol.Name}" : null;
         }
         // A member named without its type (using static System.IO.File; ReadAllText(...)) is its type's I/O.
         return symbol is IMethodSymbol or IPropertySymbol or IFieldSymbol && symbol.ContainingType is { } owner
-            && owner.TypeKind != TypeKind.Enum && !IsException(owner) && IsIoType(owner)
+            && owner.TypeKind != TypeKind.Enum && !IsException(owner) && IsIoType(owner, web)
             ? $"{owner.Name}.{symbol.Name}"
             : null;
     }
 
-    private static bool IsIoType(INamedTypeSymbol type)
+    private static bool IsIoType(INamedTypeSymbol type, bool web)
     {
         var definition = type.OriginalDefinition;
         var name = definition.ToDisplayString();
         var ns = definition.ContainingNamespace?.ToDisplayString() ?? "";
+        if (web && (WebLeaves.Contains(ns) || WebLeaves.Contains(name)))
+        {
+            return false;
+        }
         return !IoValues.Contains(name) && (IoNamespaces.Contains(ns) || IoTypes.Contains(name));
     }
 
@@ -468,7 +487,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
                 && arguments.FirstOrDefault()?.Parameter?.Type.SpecialType == SpecialType.System_String);
         if (io)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.CoreIo, context.Operation.Syntax.GetLocation(), $"{owner!.Name}.{member}", role));
+            context.ReportDiagnostic(IoIn(role, context.Operation.Syntax.GetLocation(), $"{owner!.Name}.{member}"));
         }
     }
 }

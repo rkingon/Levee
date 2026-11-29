@@ -26,20 +26,26 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor RoleReference = Rule(
         "LEVEE002", "A role references only what it may",
-        "A {0} project may not reference {1} ({2}); it may reference only {3}. Fix: move the shared type inward (Kernel for ids and values, Contracts for what clients see); if the application needs something from outside, declare a port in Application and let an Adapter implement it",
+        "A {0} project may not reference {1} ({2}); it may reference only {3}. Fix: move the shared type inward (Kernel for ids and values, Contracts for what clients see); if the application needs something from outside, declare a port in Application and let an Adapter implement it; a Client or a Web reaches the application only by sending its operations through the LeveeClient",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor ProviderReference = Rule(
         "LEVEE002", "A role references only what it may",
-        "A {0} project may not reference Levee.Http, the provider client: a vendor is reached by an adapter, behind a port, never by the core or a client. Fix: remove the reference; declare a port in Application named for what the application needs from the vendor, and implement it in an Adapter project over a typed provider client (in an Infrastructure project when several adapters share the vendor)",
+        "A {0} project may not reference Levee.Http, the provider client: a vendor is reached by an adapter, behind a port, never by the core, a client or a web. Fix: remove the reference; declare a port in Application named for what the application needs from the vendor, and implement it in an Adapter project over a typed provider client (in an Infrastructure project when several adapters share the vendor); a Client or a Web sends the operation whose handler takes that port",
         WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor WebData = Rule(
+        "LEVEE002", "A role references only what it may",
+        "A Web project may not reference {0}, which reaches the database or the queue: a web does no I/O of its own, and reaches the platform only through Levee.Client. Fix: remove the reference; send the operation that reads or writes the data through the LeveeClient (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform), the browser's credentials forwarded by a DelegatingHandler added to what that returns), and let its handler reach the data through the unit of work, or the queue through IJobs",
+        WellKnownDiagnosticTags.CompilationEnd);
+
     public static readonly DiagnosticDescriptor ToolUses = Rule(
         "LEVEE002", "A role references only what it may",
         "{0} is {1}'s, a {2} project, which a Tool may not use: a Tool drives the application in-process, as the database's owner when it must, so it neither serves the app's public API nor calls the app over the wire. Fix: call the Composition's registration alone (AddX), never its mapping (MapX) or a Projection's; a process that serves routes is a Host, and one that calls the app over the wire is a Client. A Composition that maps a Projection is still the Tool's to reference: what the Tool names is what's held");
 
     public static readonly DiagnosticDescriptor WallClock = Rule(
         "LEVEE003", "Time comes from TimeProvider",
-        "{0} reads the wall clock. Fix: in an operation's handler, use OperationContext.Now (the operation's one time) and OperationContext.NewId() for a new id, never a clock of its own; a subscription's handler reads time through the operations it sends. In an adapter or a process, take a TimeProvider (or NodaTime's IClock) through the constructor. Only Composition, a Host or a Tool uses TimeProvider.System");
+        "{0} reads the wall clock. Fix: in an operation's handler, use OperationContext.Now (the operation's one time) and OperationContext.NewId() for a new id, never a clock of its own; a subscription's handler reads time through the operations it sends. In an adapter or a process, take a TimeProvider (or NodaTime's IClock) through the constructor. Only Composition, a Host, a Tool or a Web uses TimeProvider.System");
 
     public static readonly DiagnosticDescriptor HandlerClock = Rule(
         "LEVEE003", "Time comes from TimeProvider",
@@ -97,17 +103,22 @@ internal static class Descriptors
         "{0} {1}");
 
     public static readonly DiagnosticDescriptor CoreIo = Rule(
-        "LEVEE012", "The core does I/O only through ports",
+        "LEVEE012", "The core and a web do no I/O of their own",
         "{0} does I/O in a {1} project. Fix: declare a port in Application named for what the application needs (not for the vendor or the transport), take it through the handler's constructor, and implement it in an Adapter project");
+
+    /// <summary>A web composes its process, so it isn't the core, but what it shows comes from the platform alone.</summary>
+    public static readonly DiagnosticDescriptor WebIo = Rule(
+        "LEVEE012", "The core and a web do no I/O of their own",
+        "{0} does I/O of its own in a Web project, which reaches the platform only through Levee.Client. Fix: send the operation that does it through the LeveeClient the web registers (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform), the browser's credentials forwarded by a DelegatingHandler added to what that returns), and let its handler do the I/O through a port an Adapter implements; a file the web serves as it is, the framework reads (MapStaticAssets)");
 
     /// <summary>Levee's own ports do I/O (a job's insert, a flush, a signal, the audit), so they're the application's alone.</summary>
     public static readonly DiagnosticDescriptor CoreIoPort = Rule(
-        "LEVEE012", "The core does I/O only through ports",
+        "LEVEE012", "The core and a web do no I/O of their own",
         "{0} is Levee's port to the database or the queue, taken in a {1} project, which decides from what it's handed. Fix: take {0} in the Application handler, and hand the aggregate what it read (a value, a list) or decide there");
 
     /// <summary>A process's context isn't a service: Oxbow makes one per attempt and hands it to the process's run.</summary>
     public static readonly DiagnosticDescriptor CoreIoProcess = Rule(
-        "LEVEE012", "The core does I/O only through ports",
+        "LEVEE012", "The core and a web do no I/O of their own",
         "ProcessContext sends a process's operations through the dispatcher, taken in a {0} project, which decides from what it's handed. Fix: send from the process's own RunAsync(input, context, ct) in Application, and hand the aggregate what it read (a value, a list)");
 
     public static readonly DiagnosticDescriptor HostReach = Rule(
