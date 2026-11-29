@@ -11,10 +11,17 @@ on:
       - '.github/workflows/site.yml'
   pull_request:
     paths: *paths
+  # A release's docs go up once its packages have: the tag's tree is built from the tag, by main's workflow, since the
+  # Pages environment deploys only from main.
+  workflow_run:
+    workflows: [Publish]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
   contents: read
+  # Which tags are releases is read from Publish's runs.
+  actions: read
 
 # A pull request's build deploys nothing, so it needn't queue behind a deploy.
 concurrency:
@@ -23,11 +30,12 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The llms files name the latest release tag, which a shallow clone doesn't have.
+          # Every release's docs are built from its tag, which a shallow clone doesn't have.
           fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -36,8 +44,15 @@ jobs:
           cache-dependency-path: site/package-lock.json
       - run: npm ci
         working-directory: site
+      # This commit's docs, checked; what's published is the releases', each built from its tag.
       - run: npm run build
         working-directory: site
+      - run: npm test
+        working-directory: site
+      - run: npm run build:versions
+        working-directory: site
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - if: github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:

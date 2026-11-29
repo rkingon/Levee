@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build && node scripts/check-llms.mjs",
+    "build:versions": "node scripts/versions.mjs",
+    "test": "node --test scripts/releases.test.mjs",
     "preview": "astro preview",
     "astro": "astro"
   },

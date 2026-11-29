@@ -1,20 +1,27 @@
 import { execFileSync } from 'node:child_process';
-import { base, description, mapProse, origin, root } from './source.mjs';
+import { base, description, mapProse, origin, root, versions } from './source.mjs';
 import { sidebar } from './sidebar.mjs';
 
-// CI checks out with full history, so the latest release tag is reachable; a shallow or tagless clone has none.
-export const version = (() => {
+const describe = (...args) => {
 	try {
-		const tag = execFileSync('git', ['describe', '--tags', '--abbrev=0', '--match', 'v*'], {
+		const tag = execFileSync('git', ['describe', '--tags', '--match', 'v*', ...args], {
 			cwd: root,
 			encoding: 'utf8',
 			stdio: ['ignore', 'pipe', 'ignore'],
 		});
 		return tag.trim().replace(/^v/, '');
 	} catch {
-		return 'unreleased';
+		return undefined;
 	}
-})();
+};
+
+// The deploy names the tag it builds (scripts/versions.mjs), since a commit two tags share describes as either.
+const given = process.env.LEVEE_DOCS_TAG;
+// A build at a tag is that release's docs; any other commit can be ahead of every release.
+export const tagged = given !== undefined || describe('--exact-match') !== undefined;
+// CI checks out with full history, so the latest release tag is reachable; a shallow or tagless clone has none.
+export const version = given?.slice(1).split('+')[0] ?? describe('--abbrev=0') ?? 'unreleased';
+export const tag = given ?? (tagged ? `v${version}` : undefined);
 
 const byOrder = (a, b) =>
 	(a.data.sidebar?.order ?? Infinity) - (b.data.sidebar?.order ?? Infinity) || a.id.localeCompare(b.id);
@@ -45,11 +52,15 @@ export function groups(entries) {
 	}));
 }
 
+const releases = `Each release's are at \`${versions}<version>/\`, built from its tag.`;
+
 const header = (title) =>
 	[
 		`# ${title}`,
 		`> ${description}`,
-		`Version: ${version}. These docs build from \`main\`, which can be ahead of the latest release.`,
+		tagged
+			? `Version: ${version}. These docs are ${version}'s, built from its tag. ${releases}`
+			: `Version: unreleased. These docs build from a commit no release is at, so they can be ahead of the latest. ${releases}`,
 	].join('\n\n');
 
 export function index(entries) {

@@ -100,10 +100,10 @@ public sealed class BriefTests
         ]);
 
         Assert.Equal(4, problems.Count);
-        Assert.Contains(problems, p => p.Contains("https://rkingon.github.io/Levee/jobs/#nightly-work: docs/jobs.md has no heading there", StringComparison.Ordinal));
-        Assert.Contains(problems, p => p.Contains("https://rkingon.github.io/Levee/cron/ is no page the site serves", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains($"{Brief.Site}jobs/#nightly-work: docs/jobs.md has no heading there", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains($"{Brief.Site}cron/ is no page the site serves", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.Contains("LEVEE999 is no rule", StringComparison.Ordinal));
-        Assert.Contains(problems, p => p.Contains("https://rkingon.github.io/Levee/rules/#levee001-every-levee-project-declares-its-role is no page the site serves", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains($"{Brief.Site}rules/#levee001-every-levee-project-declares-its-role is no page the site serves", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -132,16 +132,16 @@ public sealed class BriefTests
         foreach (var (need, shape, doc) in new[]
         {
             ("### An edit two people may make at once", "- `IVersionedOperation<TId>`: ", "`dotnet levee explain LEVEE114`"),
-            ("### Work after a commit", "- `IJobs`: A job: IJobs.EnqueueAsync", "https://rkingon.github.io/Levee/jobs/#committed-together"),
-            ("### A nightly run over thousands of rows", "- `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob", "https://rkingon.github.io/Levee/jobs/#scheduled-work"),
+            ("### Work after a commit", "- `IJobs`: A job: IJobs.EnqueueAsync", $"{Brief.Site}jobs/#committed-together"),
+            ("### A nightly run over thousands of rows", "- `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob", $"{Brief.Site}jobs/#scheduled-work"),
             ("### A record that outlives the operation's rollback", "- `Dispatcher`: An internal operation", "`dotnet levee explain LEVEE021`"),
-            ("### A live screen", "- `ISubscription<TItem>`: ", "https://rkingon.github.io/Levee/subscriptions/"),
-            ("### A vendor's API over HTTP", "- `[Provider]`: ", "https://rkingon.github.io/Levee/providers/#the-typed-client"),
-            ("### A vendor's API over HTTP", "- `dotnet levee generate adapter`: ", "https://rkingon.github.io/Levee/providers/#scaffolding-an-adapter"),
-            ("### Who changed a record, and when", "- `IAggregateHistory`: ", "https://rkingon.github.io/Levee/postgres/#per-operation"),
+            ("### A live screen", "- `ISubscription<TItem>`: ", $"{Brief.Site}subscriptions/"),
+            ("### A vendor's API over HTTP", "- `[Provider]`: ", $"{Brief.Site}providers/#the-typed-client"),
+            ("### A vendor's API over HTTP", "- `dotnet levee generate adapter`: ", $"{Brief.Site}providers/#scaffolding-an-adapter"),
+            ("### Who changed a record, and when", "- `IAggregateHistory`: ", $"{Brief.Site}postgres/#per-operation"),
             // A workflow's shape is briefed on its command: the old scaffold's AGENTS.md said it, and nothing else did.
-            ("### A change to an operation clients or queued jobs were built against", "- `dotnet levee diff`: Keep the old shape beside the new", "https://rkingon.github.io/Levee/catalog/#what-strands-whom"),
-            ("### Seeing what the platform serves", "- `dotnet levee catalog`: ", "https://rkingon.github.io/Levee/catalog/#whats-in-it"),
+            ("### A change to an operation clients or queued jobs were built against", "- `dotnet levee diff`: Keep the old shape beside the new", $"{Brief.Site}catalog/#what-strands-whom"),
+            ("### Seeing what the platform serves", "- `dotnet levee catalog`: ", $"{Brief.Site}catalog/#whats-in-it"),
         })
         {
             var at = brief.IndexOf(need, StringComparison.Ordinal);
@@ -176,16 +176,16 @@ public sealed class BriefTests
     }
 
     [Theory]
-    [InlineData("README.md#An operation", "https://rkingon.github.io/Levee/overview/#an-operation")]
-    [InlineData("docs/jobs.md#Long-running work", "https://rkingon.github.io/Levee/jobs/#long-running-work")]
-    [InlineData("docs/providers.md#Coming from SafeToRepeat or Repeats", "https://rkingon.github.io/Levee/providers/#coming-from-safetorepeat-or-repeats")]
-    [InlineData("docs/catalog.md#What it can't see", "https://rkingon.github.io/Levee/catalog/#what-it-cant-see")]
-    [InlineData("docs/subscriptions.md", "https://rkingon.github.io/Levee/subscriptions/")]
-    [InlineData("docs/README.md", "https://rkingon.github.io/Levee/docs/")]
+    [InlineData("README.md#An operation", "overview/#an-operation")]
+    [InlineData("docs/jobs.md#Long-running work", "jobs/#long-running-work")]
+    [InlineData("docs/providers.md#Coming from SafeToRepeat or Repeats", "providers/#coming-from-safetorepeat-or-repeats")]
+    [InlineData("docs/catalog.md#What it can't see", "catalog/#what-it-cant-see")]
+    [InlineData("docs/subscriptions.md", "subscriptions/")]
+    [InlineData("docs/README.md", "docs/")]
     [InlineData("LEVEE021", "`dotnet levee explain LEVEE021`")]
     public void A_doc_is_read_where_the_site_puts_it(string doc, string where)
     {
-        Assert.Equal(where, Brief.Where(doc));
+        Assert.Equal(where.StartsWith('`') ? where : Brief.Site + where, Brief.Where(doc));
     }
 
     [Fact]
@@ -320,7 +320,7 @@ public sealed class BriefTests
         }
     }
 
-    private static string Repo { get; } = FindRepo();
+    internal static string Repo { get; } = FindRepo();
 
     /// <summary>What the site serves at each page's route, as its pages() names them (held by a test of its own).</summary>
     private static Dictionary<string, string> Routes { get; } = new(

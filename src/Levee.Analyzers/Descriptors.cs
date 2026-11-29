@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.CodeAnalysis;
 
 namespace Levee.Analyzers;
@@ -10,9 +11,13 @@ internal static class Descriptors
 {
     private const string Category = "Levee";
 
+    // The build's own version's docs, so a help link opens the rule as the build that raised it has it.
+    private static readonly string Docs = typeof(Descriptors).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        .Single(a => a.Key == "LeveeDocs").Value;
+
     private static DiagnosticDescriptor Rule(string id, string title, string message, params string[] tags) =>
         new(id, title, $"{message} (dotnet levee explain {id})", Category, DiagnosticSeverity.Error, isEnabledByDefault: true,
-            helpLinkUri: $"https://rkingon.github.io/Levee/rules/{id.ToLowerInvariant()}/", customTags: tags);
+            helpLinkUri: $"{Docs}rules/{id.ToLowerInvariant()}/", customTags: tags);
 
     public static readonly DiagnosticDescriptor NoRole = Rule(
         "LEVEE001", "Every Levee project declares its role",

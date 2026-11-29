@@ -40,6 +40,8 @@ public sealed class Alpha3AuditTests
     [Theory]
     [InlineData("public sealed record Receipt(int Number);", false)]
     [InlineData("public sealed record Receipt(int Number) { public string? Confirmation { get; init; } }", true)]
+    [InlineData("[Retired(\"number\")] public sealed record Receipt(int Number);", true)]
+    [InlineData("[Retired(\"total\")] public sealed record Receipt(int Number);", false)]
     public async Task What_a_step_answers_is_in_the_contract_language(string result, bool refused)
     {
         var output = await Probe.CompileAsync("Application", $$"""

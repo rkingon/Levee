@@ -22,6 +22,10 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   returns, so it names every aggregate the operation saved, a flush's included.
 - A caller's cancellation is heard up to COMMIT: the last save, the audit and the key's result roll back with it. Before,
   the commit's last save ran on past it.
+- `[Retired("score")]`: a member's wire name its record no longer carries, kept from coming back as another shape, as
+  protobuf reserves a field. A member removed leaves its name retired on its record, since a job queued, an answer a key or
+  a step kept, and a client built before it went hold it as the type it had. The start check refuses a member under a
+  retired name, as LEVEE104 does.
 
 ### Levee.EntityFrameworkCore
 - **Breaking:** what a save writes is fixed as EF begins writing it, after the context's `SavingChanges` callbacks: the
@@ -51,10 +55,14 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   through one (an extension on one, a method a port's subtype inherits from elsewhere): they reach the database or the
   queue, so they're the application's to take. Levee's own, by its assembly: a type of the app's that shares a name isn't
   one. A name read for its text (`nameof`) isn't I/O, for this rule's I/O types too.
-- LEVEE013 lets a Host that composes itself call an adapter's own registration (`services.AddAcmePrices(configuration)`),
-  called to register as LEVEE015 has Composition call it. Before, an app without a Composition project, every `new`
-  scaffold among them, had nowhere to register a provider's typed client. Anything else of an adapter's a Host calls is
-  still refused.
+- LEVEE104 refuses a member written under a name its record retired (`[Retired]`), whatever its case, by its wire name (a
+  `[JsonPropertyName]` too), in an input, a result, a stream's item, a nested record and a choice's case, and a blank
+  name; LEVEE115 holds a process's input and a step's result to the same, as declared (the catalog doesn't publish what a
+  process keeps, so a retirement dropped there isn't seen). `[Retired]` on a choice is refused: its cases own the members.
+  The catalog the generator writes lists each record's retired names. A fix that prints `[Retired(...)]` writes the name
+  as a C# literal.
+- Each rule's help link is its page in the docs of the version that raised it
+  (`https://rkingon.github.io/Levee/v/<version>/rules/levee004/`), not the site's root.
 
 ### Levee.Cli
 - `dotnet levee brief`: what an agent reads before it designs anything. Each need an app meets (an edit two people make,
@@ -66,8 +74,17 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   own version's. A test holds every public interface and attribute in a `PublicAPI.Shipped.txt` or
   `PublicAPI.Unshipped.txt` to a brief or a reason it has none, and every doc a brief names to a page and heading that
   exist (or a rule `explain` has).
+- **Breaking:** `dotnet levee diff` (and `check`) refuses a member removed without its name retired, in an input or a
+  result, with `[Retired("name")]` on its record as the fix: a result's member removed with a default was a change that
+  stranded no one, and its name could come back as another type, which an answer kept before both no longer reads. A
+  name no longer retired is breaking wherever the record is read across the deploy, a client or a caller built before
+  the retirement included. `catalog.json` lists a record's retired names
+  (`"retired": [...]`), written from the record, so a catalog with none retired reads as it did.
 - `dotnet levee new`'s `AGENTS.md` points at `dotnet levee brief` instead of listing shapes itself, so an app's guidance
   moves with the tool it pins. Written inline, it had stopped at alpha.2's shapes.
+- The brief's pages and `llms-full.txt`, and the scaffold's `AGENTS.md`, link the tool's own version's docs at
+  `https://rkingon.github.io/Levee/v/<version>/`. A pre-release pack (`<version>.dev.<stamp>`) links the release it's
+  packed for, which is there once that's tagged; a local build (`0.0.1-dev`) links the root.
 - `dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads`: a vendor's adapter of a
   port, as one command. It builds the Application project and reads the port's signatures from its build, then writes
   the vendor's typed client (an action per port method), the adapter (`[Adapter("acme_prices")]`), its registration (a
@@ -84,6 +101,14 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 
 ### Documentation
 - `llms.txt` names `dotnet levee brief`, the brief of an app's own version, rather than copying it.
+- Docs per version: the site keeps every release's pages at `/v/<version>/`, each built from its own tag with that tag's
+  own site, back to alpha.2 (alpha.1 had no site), and its `llms*.txt` from alpha.3.1, the first release that had them.
+  A release is a tag whose Publish run succeeded, so a tag whose packages failed or are still publishing has no tree and
+  never takes the root. The root is the latest release's, by SemVer, rather than main's, so links already out there read
+  what's on NuGet; a docs fix on main reaches the root with the next release. A release's tree is deployed once Publish
+  has pushed its packages. Each tree's links to the site, its archived pages' included, stay in that tree, and its llms
+  files name its version and say they were built from its tag. Each package's README on nuget.org links its own
+  version's pages.
 
 ## 0.0.1-alpha.4.2 (2026-11-28)
 

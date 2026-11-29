@@ -12,6 +12,9 @@ Levee.AggregateChange.Subject.get -> string!
 Levee.AggregateChange.Subject.init -> void
 Levee.IAggregateHistory
 Levee.IAggregateHistory.OfAsync<TId>(TId id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.AggregateChange!>!>!
+Levee.RetiredAttribute
+Levee.RetiredAttribute.Name.get -> string!
+Levee.RetiredAttribute.RetiredAttribute(string! name) -> void
 override Levee.AggregateChange.Equals(object? obj) -> bool
 override Levee.AggregateChange.GetHashCode() -> int
 override Levee.AggregateChange.ToString() -> string!

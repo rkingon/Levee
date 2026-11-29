@@ -16,7 +16,12 @@ internal static partial class Brief
 {
     public const string Command = "brief";
 
-    public const string Site = "https://rkingon.github.io/Levee/";
+    /// <summary>
+    /// The site's tree for the tool's own version, as the build named it (<c>LeveeDocs</c> in Directory.Build.props), so a
+    /// page a brief names is the page as the pinned version has it.
+    /// </summary>
+    public static string Site { get; } = typeof(Brief).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        .Single(a => a.Key == "LeveeDocs").Value!;
 
     public static void Run(TextWriter output) => output.Write(Render(Shapes(Types()), Rules()));
 

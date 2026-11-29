@@ -159,8 +159,8 @@ internal static partial class NewApp
                 **Before designing anything, run `dotnet levee brief`.** It prints each need an app meets (an edit two people
                 make, work after a commit, a nightly run, a live screen, ...) with the shape Levee has for it and its doc,
                 then every rule's fix. It's read from the pinned tool, so it's the brief of the Levee this app is on: a need
-                it doesn't list has no shape in Levee, so name it as a gap rather than build one. Levee's docs, as one
-                markdown file: https://rkingon.github.io/Levee/llms-full.txt.
+                it doesn't list has no shape in Levee, so name it as a gap rather than build one. Levee {{version}}'s docs, as
+                one markdown file: {{Brief.Site}}llms-full.txt.
 
                 - **This app's own:** the access policy is `src/{{name}}.Host/AccessPolicy.cs`; the published catalog is
                   `src/{{name}}.Host/catalog.json`, which `dotnet levee diff` (and `check`) holds the build to.

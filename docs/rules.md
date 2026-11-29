@@ -822,7 +822,9 @@ sees Application; a test may declare its own), as a public, top-level, non-gener
   (`[ValueObject(typeof(Tier))]`: the member's type is the enum); its members each have a value of their own (an alias,
   `Big = Large`, is written by one name, so what a caller means by the other is lost) and a name of their own, told apart
   whatever its case (`Pro` and `PRO` are both `pro`); a record's members are each written under a name of their own the
-  same way; a choice's cases each have a discriminator of their own (two under `"x"` leave a reader no way to tell which it
+  same way, and never under one the record retired (`[Retired("score")]`, which a member removed leaves behind: what was
+  written with the old member, a job queued or an answer kept, would be read as the new; a choice has no members to retire);
+  a choice's cases each have a discriminator of their own (two under `"x"` leave a reader no way to tell which it
   was sent; `"1"` and `1` are two), and each is a record, never a value object, an enum or another choice (the wire writes
   a case as an object carrying its `$type`, which a scalar has nowhere to put); and a member's default is a value the wire writes and reads back as itself, since `catalog.json` records it as what
   a caller that leaves the member out is read as: not a struct's zero (`Guid Id = default`, whose JSON only its converter
@@ -836,6 +838,8 @@ public enum Tier { Pro, PRO }                                // refused: both ar
 [Flags] public enum Tags { None = 0, Red = 1, Blue = 2 }     // refused: Red | Blue has no name; a set is List<Tag>
 public enum Size { Small, [JsonStringEnumMemberName("xl")] Large } // refused: a member is written by its own name, large
 public sealed record Note(string Text = null!);              // refused: null where the member takes none
+[Retired("score")] public sealed record Player(string Score); // refused: score is retired, so a kept int is read as this string
+[Retired("score")] public sealed record Player(string Grade);  // in the language: a new shape under a name of its own
 public sealed record Order(int Copies = 1, Plan Plan = Plan.Free, Guid? Batch = null, string Note = ""); // in the language
 ```
 - **Value objects say what they write**: a type of the app's that a converter of its own writes, in the input or the
