@@ -316,6 +316,7 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
     public static TheoryData<string, bool> SetBased() => new()
     {
         { "update-members", false }, { "delete-members", false }, { "update-through-projection", false }, { "update-teams", true },
+        { "update-team-through-projection", true },
     };
 
     [Theory]
@@ -338,8 +339,7 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         else
         {
             Assert.Equal(ErrorKind.Internal, sent.Error!.Kind);
-            Assert.Contains(act == "update-through-projection" ? "writes set-based through a projection" : "writes Member rows of Team's aggregate set-based",
-                Logged, StringComparison.Ordinal);
+            Assert.Contains("writes Member rows of Team's aggregate set-based", Logged, StringComparison.Ordinal);
             Assert.Equal(1, await postgres.CountAsync("select count(*) from team_members where team_id = $1 and not lead", team));
         }
     }
@@ -436,6 +436,31 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, await InsertAsync(postgres.Owner, scoped: false));
         var read = await dispatcher.SendAsync(new GetTeam(team, tenant), ada, Ct);
         Assert.Single(read.Value.Members);
+    }
+
+    /// <summary>
+    /// A member read on its own before another operation changed it, then its team loaded whole: EF keeps the instance it
+    /// read, so what this operation holds of the member is older than the team it loaded. The store's row, read under the
+    /// team's lock, says so: stale, and nothing written.
+    /// </summary>
+    [Fact]
+    public async Task A_member_read_before_another_operation_changed_it_is_stale_as_its_team_saves()
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (team, members) = await TeamAsync(dispatcher, tenant, ada, 1);
+
+        var removing = dispatcher.SendAsync(new TeamProbe(tenant, team, "read-then-remove", members[0], null), ada, Ct);
+        await Interleave.Read(members[0]).Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        var promoted = await dispatcher.SendAsync(new TeamProbe(tenant, team, "promote", members[0], null), ada, Ct);
+        Interleave.Committed(members[0]).SetResult();
+        var removed = await removing;
+
+        Assert.True(promoted.IsSuccess, Logged);
+        Assert.Equal(LeveeErrors.Stale, removed.Error?.Code);
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from team_members where id = $1 and lead", members[0]));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_audit_part where part_id = $1 and change = 'removed'", members[0].ToString()));
     }
 
     [Fact]
@@ -645,6 +670,19 @@ internal sealed class NullableCrewsDb(DbContextOptions<NullableCrewsDb> options)
 
 /// <summary>Its hands keyed to a crew's scope by a key never validated.</summary>
 internal sealed class UnvalidatedCrewsDb(DbContextOptions<UnvalidatedCrewsDb> options) : CrewsDb(options, "unvalidated_crews", "unvalidated_hands");
+
+/// <summary>Two operations taking turns over one member: one has read it, the other has committed.</summary>
+internal static class Interleave
+{
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid, string), TaskCompletionSource> Gates = new();
+
+    private static TaskCompletionSource Gate(Guid member, string what) =>
+        Gates.GetOrAdd((member, what), _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+
+    public static TaskCompletionSource Read(Guid member) => Gate(member, "read");
+
+    public static TaskCompletionSource Committed(Guid member) => Gate(member, "committed");
+}
 
 /// <summary>An interceptor of the app's own, before Levee's: it suppresses a save of an armed team.</summary>
 internal sealed class SuppressesWhenArmed : SaveChangesInterceptor
@@ -859,6 +897,14 @@ internal sealed class EfTeamProbe(SampleDbContext db) : ITeamProbe
                 found.Promote(member!.Value);
                 break;
             }
+            case "read-then-remove":
+            {
+                await db.Set<Sample.Domain.Member>().SingleAsync(m => m.Id == member, ct);
+                Interleave.Read(member!.Value).SetResult();
+                await Interleave.Committed(member.Value).Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                (await FindAsync(team, ct)).Remove(member.Value);
+                break;
+            }
             case "remove-partial":
                 // Removed without its members loaded: the store's cascade would take rows the save never saw.
                 db.Remove(await db.Set<Team>().IgnoreAutoIncludes().SingleAsync(t => t.Id == team, ct));
@@ -869,6 +915,11 @@ internal sealed class EfTeamProbe(SampleDbContext db) : ITeamProbe
             case "update-through-projection":
                 await db.Set<Team>().Where(t => t.Id == team).SelectMany(t => t.Members, (t, m) => new { t, m })
                     .ExecuteUpdateAsync(s => s.SetProperty(x => x.m.Lead, true), ct);
+                break;
+            case "update-team-through-projection":
+                // A team's own column, set from what's counted of its members: the setter names the team alone.
+                await db.Set<Team>().Where(t => t.Id == team).Select(t => new { Team = t, Staffed = t.Members.Count })
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.Team.Name, x => x.Staffed > 0 ? "staffed" : "empty"), ct);
                 break;
             case "loaded-whole":
             {

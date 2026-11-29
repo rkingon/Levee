@@ -45,18 +45,19 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   (`context.NewId()`), where EF's convention would take a new child with its id set for one already written. JSON complex
   types stay, for a value with no constraint of its own; the guidance leads with child rows.
 - Any change to a child row is a write of its root's row, once per aggregate per save (each flush a save of its own):
-  before EF writes, the unit of work writes each root EF won't (unchanged, or changed only in a property EF doesn't write
-  after an insert: `update ... set name = name where id = @id and xmin = @read`, a column of its own, never an identity
-  key; its new `xmin` carried back so EF neither writes it again nor finds it moved) and locks each root EF writes itself
-  (`select ... for update`, the same `where`), in one order (table, then key as stored, text ordinally), so a stale
-  aggregate writes none of its rows, `store.stale`, and two saves over the same aggregates never deadlock. Across an
+  before EF writes, the unit of work locks each root holding children at the version it read (`select ... where id = @id
+  and xmin = @read for update`), in one order (table, then key as stored, text ordinally), so a stale aggregate writes none
+  of its rows, `store.stale`, and two saves over the same aggregates never deadlock. After EF writes, the store says
+  whether EF's update wrote the root's row (its `ctid` moved since the lock); if not, the unit of work writes it (`update
+  ... set name = name where id = @id and ctid = @locked`, a column of its own, never an identity key) and carries its new
+  `xmin` back. Nothing is predicted from EF's metadata. A root holding no children keeps the path it had before. Across an
   operation's flushes, two operations taking the same aggregates in opposite orders can deadlock: Postgres refuses one,
   `store.contention`, to be tried again. `xmin` is the transaction's, so two flushes in one operation leave one version.
   A versioned operation is held to its root through a child's change as through the root's own. A save another
   interceptor suppressed fails the operation.
 - A root written or deleted is checked as loaded whole against the store, under its lock, in one query per child type:
-  its children's keys in the table are the ones tracked under it, each tracked as a query read it or as the operation
-  wrote it. A filtered or partial include (`Include(t => t.Members.Where(...))`, `Take`), a subset loaded by hand, or a
+  its children in the table are the ones tracked under it, each tracked as a query read it or as the operation wrote it,
+  and each still holding what the operation read, or it's `store.stale`. A filtered or partial include (`Include(t => t.Members.Where(...))`, `Take`), a subset loaded by hand, or a
   child read apart and attached, updated, given a state by hand, or attached again after `ChangeTracker.Clear` is refused
   as it saves, with its fix; so is a root deleted without its children, whose rows the store's cascade would take unseen. A
   child changed or added apart from its root (the root not tracked), or moved to another root (its key changed, or the
@@ -68,8 +69,9 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   (`OwnsMany`, `OwnsOne`, on a root or a child), two collections of one child type, a child held by two roots, a child's
   own cascade or set-null key, a navigation from a child to anything but its root, an optional or restricted key to the
   root, a composite child key, auto-include turned off, a single entity part, a child or root read from a view, SQL or a
-  function, a JSON or optional complex type on a child, a root with children keyed by more than one column or with no
-  column of its own to write, and an entity, owned or not, deleted with a root (a cascade key) that the root doesn't hold. A save interceptor registered after Levee's is refused at start: what it changed as a
+  function, a JSON or optional complex type on a child (at any depth), a root with children keyed by more than one column,
+  by anything but a Guid, a number, text or a typed id over one (its children too), or with no column of its own to write
+  (a complex value's column counts), and an entity, owned or not, deleted with a root (a cascade key) that the root doesn't hold. A save interceptor registered after Levee's is refused at start: what it changed as a
   save began was written past the version.
 - A child table carries its root's scope, held to it by a key over the root's id and scope
   (`LeveeSchema.ChildOf("team_members", "team_id", "teams", "id", "tenant")`, `migrationBuilder.HoldChildToRoot(...)`,
@@ -78,9 +80,9 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   a child table without that key, or held by other policies than its root's, is refused with its fix.
 - A child's change is its root's in the audit and in `IAggregateHistory`: the record names the root's aggregate, and
   `levee_audit_part` (added by `LeveeSchema.Upgrade`, filled by `levee_audit_write`) keeps each child row the write
-  saved, by its table and key: added, changed or removed, and each column that write set (a complex type's member by its
-  path, `Standing.Rank`), from what to what, as stored and as the save wrote it (what the store makes, an identity, read as
-  EF finishes); a `[Secret]` or `[Personal]` property by its marker.
+  saved, by its table and key: added, changed or removed, and each column that write changed (a complex type's member by
+  its path, `Standing.Rank`), from what to what: the row as the store held it under the root's lock, and as it reads back
+  after EF wrote; a `[Secret]` or `[Personal]` property, or one inside a complex value so marked, by its marker.
 - **Breaking:** what a save writes is fixed as EF begins writing it, after the context's `SavingChanges` callbacks: the
   roots then added, changed or deleted, each held by EF's row count. A versioned operation is held at that one point, a
   callback's change before it included. From then until the save ends, a callback that tracks a root or moves one's state

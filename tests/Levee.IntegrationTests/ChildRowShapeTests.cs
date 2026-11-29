@@ -39,6 +39,10 @@ public sealed class ChildRowShapeTests
         { nameof(JsonItemsDb), "Item.Size, on Item, a child row of Basket.Items, is a complex type kept in JSON or one that may be absent" },
         { nameof(OptionalItemsDb), "Item.Extra, on Item, a child row of Basket.Items, is a complex type kept in JSON or one that may be absent" },
         { nameof(CompositeRootDb), "Basket holds child rows (Items) but is keyed by more than one column" },
+        { nameof(NestedOptionalItemsDb), "Box.Inner, on Item, a child row of Basket.Items, is a complex type kept in JSON or one that may be absent" },
+        { nameof(ComplexOnlyRootDb), null },
+        { nameof(TimedPagesDb), "Page`1, a child row of Book`1.Pages, is keyed by DateTimeOffset" },
+        { nameof(ArrayRootDb), null },
         { nameof(IdentityOnlyRootDb), "Scorecard holds child rows (Marks), so a change to one is written as a write of Scorecard's row, but it has no column it may set to itself" },
     };
 
@@ -412,6 +416,15 @@ public sealed class Item
     public Size Size { get; private set; } = new(1, 1);
 
     public Size? Extra { get; private set; }
+
+    public Box Box { get; private set; } = new();
+}
+
+public sealed class Box
+{
+    public Size Outer { get; private set; } = new(1, 1);
+
+    public Size? Inner { get; private set; }
 }
 
 public sealed record Size(int Width, int Height);
@@ -428,8 +441,11 @@ public class ColumnsItemsDb(DbContextOptions options) : DbContext(options)
             e.Ignore(i => i.BasketTenant);
             e.Ignore(i => i.Extra);
             Sized(e);
+            Boxed(e);
         });
     }
+
+    protected virtual void Boxed(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<Item> item) => item.Ignore(i => i.Box);
 
     protected virtual void Sized(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<Item> item) => item.ComplexProperty(i => i.Size);
 }
@@ -459,7 +475,79 @@ public sealed class CompositeRootDb(DbContextOptions options) : DbContext(option
         modelBuilder.Entity<Item>(e =>
         {
             e.Ignore(i => i.Extra);
+            e.Ignore(i => i.Box);
             e.ComplexProperty(i => i.Size);
+        });
+    }
+}
+
+/// <summary>A required box whose inner size may be absent: optional, one level down.</summary>
+public sealed class NestedOptionalItemsDb(DbContextOptions options) : ColumnsItemsDb(options)
+{
+    protected override void Boxed(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<Item> item) =>
+        item.ComplexProperty(i => i.Box, b =>
+        {
+            b.ComplexProperty(x => x.Outer);
+            b.ComplexProperty(x => x.Inner);
+        });
+}
+
+public sealed class Plot : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public Size Spec { get; private set; } = new(1, 1);
+
+    public List<Plant> Plants { get; private set; } = [];
+}
+
+public sealed class Plant
+{
+    public Guid Id { get; private set; }
+
+    public Guid PlotId { get; private set; }
+}
+
+/// <summary>A root whose key is the store's and whose one value of its own is a complex value's column: the column it's written by.</summary>
+public sealed class ComplexOnlyRootDb(DbContextOptions options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<Plot>(e =>
+    {
+        e.Property(p => p.Id).ValueGeneratedOnAdd();
+        e.ComplexProperty(p => p.Spec);
+        e.HasMany(p => p.Plants).WithOne().HasForeignKey(p => p.PlotId).IsRequired();
+    });
+}
+
+/// <summary>A root keyed by an array, holding no children: none of the child-row rules applies.</summary>
+public sealed class Grid : IAggregateRoot
+{
+    public int[] Id { get; private set; } = [];
+
+    public string Tenant { get; private set; } = "";
+
+    public string Name { get; private set; } = "";
+
+    public static Grid At(int[] id, string tenant) => new() { Id = id, Tenant = tenant, Name = "grid" };
+
+    public void Rename(string name) => Name = name;
+}
+
+public class ArrayRootDb(DbContextOptions options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Grid>(e =>
+        {
+            e.ToTable("grids");
+            e.Property(g => g.Id).HasColumnName("id");
+            e.Property(g => g.Tenant).HasColumnName("tenant");
+            e.Property(g => g.Name).HasColumnName("name");
         });
     }
 }
@@ -525,6 +613,8 @@ public sealed class IntPagesDb(DbContextOptions options) : PagesDb<int>(options)
 public sealed class LongPagesDb(DbContextOptions options) : PagesDb<long>(options);
 
 public sealed class TextPagesDb(DbContextOptions options) : PagesDb<string>(options);
+
+public sealed class TimedPagesDb(DbContextOptions options) : PagesDb<DateTimeOffset>(options);
 
 public sealed class TypedPagesDb(DbContextOptions options) : PagesDb<PageId>(options)
 {

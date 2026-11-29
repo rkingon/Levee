@@ -38,17 +38,23 @@ modelBuilder.Entity<Member>(e =>
 
 `AddLeveeConventions()` auto-includes the collection, so a team always loads with its members, and leaves a child's Guid
 id the app's (`context.NewId()`). Any change to a member (added, changed, removed) is a write of its team's row, one
-real update per save (each flush is a save of its own): before EF writes, the unit of work writes the root itself when EF
-wouldn't (`update teams set name = name where id = @id and xmin = @read`: a column of the root's own, never an identity
-key), or locks it when EF writes it (`for update`, the same `where`), so a concurrent change to a different member is
-`store.stale`, and a stale save writes none of its rows. `xmin` is the writing transaction's id, so two saves in one
+real update per save (each flush is a save of its own). Before EF writes, the unit of work locks the team at the version it
+read (`select ... where id = @id and xmin = @read for update`), so a concurrent change to a different member is
+`store.stale` and a stale save writes none of its rows. After EF writes, the store says whether EF's own update wrote the
+team's row (its physical version, `ctid`, moved since the lock); if not, the unit of work writes it
+(`update teams set name = name where id = @id and ctid = @locked`: a column of the root's own, never an identity key).
+Nothing about it is predicted from EF's metadata. `xmin` is the writing transaction's id, so two saves in one
 operation leave the same version; a later transaction's write is what reads as a new one. Roots are taken in one order
 within a save (table, then key as stored, text ordinally), so two saves never deadlock over them; across an operation's
 flushes the roots an earlier one took stay taken, so two operations flushing the same aggregates in opposite orders can
 deadlock, and Postgres's refusal of one is `store.contention`, which a client or job tries again. A root written or
-deleted is checked against the table, under its lock, as loaded whole: its children's keys there are the ones tracked
-under it, and each was tracked as a query read it (or as this operation wrote it), never attached, updated or given a
-state by hand, so what the audit says each was is the store's. Start refuses every other shape (a grandchild, a link
+deleted is checked against the table, under its lock, as loaded whole: its children there are the ones tracked under it,
+each tracked as a query read it (or as this operation wrote it), never attached, updated or given a state by hand; and
+each still holds what this operation read, or it's `store.stale` (a child read on its own before another operation
+changed it, then kept by EF as its team loaded). What the audit says each child was is that row, and what it is the row
+read back after EF wrote, so a generated key, a key EF passed on from its root, or a store default is what was stored.
+A root holding no children keeps the path every root had before: none of this runs for it. A root holding children, and
+its children, are keyed by a Guid, an `int`, a `long`, text, or a typed id over one; start refuses another key with its fix. Start refuses every other shape (a grandchild, a link
 table, a child split, shared or read from a view, owned types, a JSON or optional complex type on a child, a child of two
 roots, a child's own cascade key, a navigation from a child to anything but its root, a root with children keyed by more
 than one column), each with its fix.
