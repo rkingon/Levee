@@ -110,6 +110,11 @@ public sealed class LeveePostgres : IAsyncDisposable
             {
                 throw new InvalidOperationException(TestingChecks.JobsWithoutTables.Format());
             }
+            // Oxbow's job table named for processes' keys, whoever made the tables (Levee here, or the app's migrations).
+            if (options.Jobs)
+            {
+                await ExecuteAsync(owner, EntityFrameworkCore.LeveeSchema.DefaultJobTable(options.Schema), ct).ConfigureAwait(false);
+            }
             var grants = EntityFrameworkCore.LeveeSchema.Grants(role, options.Schema, options.Jobs ? OxbowSql.Grants(role) : null);
             await ExecuteAsync(owner, $"{grants}\n{options.Grants}", ct).ConfigureAwait(false);
             string? drain = null;

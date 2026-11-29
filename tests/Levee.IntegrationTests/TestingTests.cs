@@ -211,6 +211,11 @@ public sealed class TestingTests
         }, Ct);
 
         await AssertTheAppRunsJobsInLeveesScope(postgres);
+        // Oxbow's job table named for processes' keys, whoever made it.
+        await using var owner = new Npgsql.NpgsqlConnection(postgres.Owner);
+        await owner.OpenAsync(Ct);
+        await using var named = new Npgsql.NpgsqlCommand("select count(*) from levee_process_job_table where job_table = 'public.oxbow_job'::regclass", owner);
+        Assert.Equal(1L, await named.ExecuteScalarAsync(Ct));
     }
 
     [Fact]

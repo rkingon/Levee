@@ -19,6 +19,7 @@ internal static partial class Db
                 if (args.Flag("jobs"))
                 {
                     output.WriteLine(OxbowSql.Sql);
+                    output.WriteLine(LeveeSchema.ProcessJobTable(schema: schema));
                 }
                 return;
             case "isolate":

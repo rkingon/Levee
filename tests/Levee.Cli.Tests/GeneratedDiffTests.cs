@@ -333,8 +333,9 @@ public sealed class GeneratedDiffTests
     public void An_input_member_that_loses_its_default_strands_a_job_queued_before_it_was_added()
     {
         var first = Expire("string Key");
-        var second = Expire("string Key, int Days = 2");
-        var third = Expire("string Key, int Days");
+        // Added nullable, as a write a process may send takes one: a step's key leaves a null out, as it was without it.
+        var second = Expire("string Key, int? Days = null");
+        var third = Expire("string Key, int? Days");
 
         Assert.DoesNotContain(Changes(first, second), c => c.Breaking);
         var lost = Assert.Single(Changes(second, third));

@@ -164,8 +164,9 @@ required, holds a member to its nullability, refuses a value it can't name (an e
 whatever their case. A kept answer is judged as written by any release before, since a key's answer or a step's outlives
 a release. Who reads across the deploy follows from the operation: an internal one has no client outside the build, only
 its jobs and what it kept; one a job can't run (`Idempotency.None`) has no job and no step; a read keeps nothing under a
-key; a result that may carry a `[Secret]` is never kept under a key, though a sealed process's step keeps it as
-ciphertext and reads it back, so a step's reader remains; a subscription is never queued and its items never kept.
+key; a result that may carry a `[Secret]` is never kept under a caller's key, though a sealed process keeps it as
+ciphertext (in its step's record, and under the key its step's write was sent with) and reads it back, so a step's
+reader remains; a subscription is never queued and its items never kept.
 
 Every difference fails `diff`, breaking or not: a change left out of `catalog.json` would hide the next one (an optional
 member added unrecorded, then removed).

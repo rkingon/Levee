@@ -773,8 +773,10 @@ public sealed class CliTests : IDisposable
         var grants = (await Run(_dir, "db", "grants", "app", "--jobs")).Output;
 
         Assert.Contains("create table public.levee_audit", schema, StringComparison.Ordinal);
-        Assert.DoesNotContain("oxbow_job", schema, StringComparison.Ordinal);
-        Assert.Contains("oxbow_job", withJobs, StringComparison.Ordinal);
+        // Oxbow's tables only with --jobs (the schema names Oxbow's job table for processes' keys only where it's there).
+        Assert.DoesNotMatch(@"(?i)create\s+table\s+(if\s+not\s+exists\s+)?(public\.)?oxbow_", schema);
+        Assert.Matches(@"(?i)create\s+table\s+(if\s+not\s+exists\s+)?(public\.)?oxbow_job\b", withJobs);
+        Assert.Contains("insert into public.levee_process_job_table (job_table) values ('\"public\".\"oxbow_job\"'::regclass)", withJobs, StringComparison.Ordinal);
         Assert.Contains("\"tenant_id\" = nullif(public.levee_scope(), '')::uuid", isolate, StringComparison.Ordinal);
         Assert.Contains("create table elsewhere.levee_audit", (await Run(_dir, "db", "schema", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
         Assert.Contains("grant usage on schema elsewhere to app", (await Run(_dir, "db", "grants", "app", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
