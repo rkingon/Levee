@@ -2,7 +2,7 @@ namespace Levee;
 
 /// <summary>An aggregate's root: the only thing a repository loads or saves, and changed only through its own methods (LEVEE007).</summary>
 [Brief("State with rules of its own (an order, an account)",
-    Shape = "An aggregate: its root an IAggregateRoot in Domain, changed only through its own methods, every part a complex type on it, loaded and saved through an IRepository<TAggregate> port its adapter implements.",
+    Shape = "An aggregate: its root an IAggregateRoot in Domain, changed only through its own methods, loaded whole and saved through an IRepository<TAggregate> port its adapter implements; a part that needs a table (a unique index, a key of its own) is a child row of its own table, held in one collection of the root (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()), its scope the root's; a value with no constraint of its own is a complex type on the root's row.",
     Index = "an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port",
     Doc = "LEVEE007")]
 public interface IAggregateRoot;
