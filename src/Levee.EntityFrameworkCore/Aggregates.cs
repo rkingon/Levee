@@ -171,30 +171,56 @@ internal static class VersionedRoots
                 + "version is one root's. Fix: implement IVersionedOperation<TId> once, for the root it changes; what follows in another aggregate is "
                 + "an operation of its own, enqueued as a job in this one.");
         }
-        var roots = model.GetEntityTypes().Where(e => Aggregates.IsRoot(e) && e.BaseType is null).OrderBy(e => e.Name, StringComparer.Ordinal).ToList();
-        var keyed = Aggregates.KeyedBy(model, id);
-        if (keyed is [var root])
+        return KeyedRoot.Of(model, id) switch
         {
-            return (root, null);
-        }
-        if (keyed.Count > 1)
-        {
-            return (null, $"{name} names the root it edits by a {id.Name}, which keys {string.Join(" and ", keyed.Select(k => k.ClrType.Name))} in {context}, "
+            KeyedRoot.One one => (one.Root, null),
+            KeyedRoot.Several several => (null, $"{name} names the root it edits by a {id.Name}, which keys {string.Join(" and ", several.Roots.Select(k => k.ClrType.Name))} in {context}, "
                 + "so which one it edits can't be told. Fix: key each root by an id of its own type, a typed id in Kernel "
-                + $"(public readonly record struct {keyed[0].ClrType.Name}Id(Guid Value), its key mapped with HasConversion(id => id.Value, "
-                + $"value => new {keyed[0].ClrType.Name}Id(value))), and name it: IVersionedOperation<{keyed[0].ClrType.Name}Id>.");
-        }
-        if (roots.FirstOrDefault(r => r.FindPrimaryKey()?.Properties is { Count: > 1 } key && key.Any(p => p.ClrType == id)) is { } composite)
-        {
-            return (null, $"{name} names the root it edits by a {id.Name}, but {composite.ClrType.Name}'s key is composite "
+                + $"(public readonly record struct {several.Roots[0].ClrType.Name}Id(Guid Value), its key mapped with HasConversion(id => id.Value, "
+                + $"value => new {several.Roots[0].ClrType.Name}Id(value))), and name it: IVersionedOperation<{several.Roots[0].ClrType.Name}Id>."),
+            KeyedRoot.Composite { Root: var composite } => (null, $"{name} names the root it edits by a {id.Name}, but {composite.ClrType.Name}'s key is composite "
                 + $"({string.Join(", ", composite.FindPrimaryKey()!.Properties.Select(p => p.Name))}), which one id can't name. Fix: key "
                 + $"{composite.ClrType.Name} by one id, a typed id in Kernel (public readonly record struct {composite.ClrType.Name}Id(Guid Value), its key "
                 + $"mapped with HasConversion(id => id.Value, value => new {composite.ClrType.Name}Id(value))), the rest of its key kept as values on its row, "
-                + $"and name it: IVersionedOperation<{composite.ClrType.Name}Id>.");
-        }
-        return (null, $"{name} names the root it edits by a {id.Name}, but no aggregate root in {context} is keyed by one, so there's no root to hold "
-            + "to the version its caller saw. Fix: TId is the type of the root's key, a typed id in Kernel when it has one "
-            + "(public readonly record struct WorkOrderId(Guid Value), its key mapped with HasConversion(id => id.Value, value => new WorkOrderId(value))).");
+                + $"and name it: IVersionedOperation<{composite.ClrType.Name}Id>."),
+            _ => (null, $"{name} names the root it edits by a {id.Name}, but no aggregate root in {context} is keyed by one, so there's no root to hold "
+                + "to the version its caller saw. Fix: TId is the type of the root's key, a typed id in Kernel when it has one "
+                + "(public readonly record struct WorkOrderId(Guid Value), its key mapped with HasConversion(id => id.Value, value => new WorkOrderId(value)))."),
+        };
+    }
+}
+
+/// <summary>
+/// The root an id of one type names: the one root keyed by that type alone. What a versioned operation and an aggregate's
+/// history both find their root by, each wording its own refusal.
+/// </summary>
+internal abstract record KeyedRoot
+{
+    private KeyedRoot()
+    {
+    }
+
+    public sealed record One(IEntityType Root) : KeyedRoot;
+
+    public sealed record Several(IReadOnlyList<IEntityType> Roots) : KeyedRoot;
+
+    /// <summary>The id's type is one part of a root's composite key: no one id names that root.</summary>
+    public sealed record Composite(IEntityType Root) : KeyedRoot;
+
+    public sealed record None : KeyedRoot;
+
+    public static KeyedRoot Of(IModel model, Type id)
+    {
+        var roots = model.GetEntityTypes().Where(e => Aggregates.IsRoot(e) && e.BaseType is null).OrderBy(e => e.Name, StringComparer.Ordinal).ToList();
+        var keyed = roots.Where(r => r.FindPrimaryKey()?.Properties is [var key] && key.ClrType == id).ToList();
+        return keyed switch
+        {
+            [var one] => new One(one),
+            [_, _, ..] => new Several(keyed),
+            _ => roots.FirstOrDefault(r => r.FindPrimaryKey()?.Properties is { Count: > 1 } key && key.Any(p => p.ClrType == id)) is { } composite
+                ? new Composite(composite)
+                : new None(),
+        };
     }
 }
 
@@ -203,8 +229,9 @@ internal static class VersionedRoots
 /// the whole aggregate is that row. An operation that names the root it edits and the version its caller saw
 /// (<see cref="IVersionedOperation{TId}"/>) is refused as stale when that root is loaded at any other, before its handler
 /// acts on it, and its writes are held to that version in their own <c>WHERE</c>: it changes that one aggregate, which it
-/// doesn't create, and no other. Whose version each save actually moved is checked after it, so a change a callback made
-/// is counted too, and a root a callback began tracking is refused. Every save of a unit of work goes through
+/// doesn't create, and no other. What each save wrote is the store's to say, for every unit: a root whose version it
+/// moved, or one whose delete it accepted, a callback's inside the save included. A versioned operation is held to that,
+/// and the audit names it. Every save of a unit of work goes through
 /// <see cref="SaveAsync"/>, each with one ticket for EF's save, and the first that fails fails the unit: nothing it wrote,
 /// nor anything after it, commits; a load refused as stale fails it the same way.
 /// </summary>
@@ -260,9 +287,6 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         /// </summary>
         public bool Ticket { get; set; }
 
-        /// <summary>While <see cref="SaveAsync"/>'s save runs: a root's entry accepted then is one the save wrote.</summary>
-        public bool Saving { get; set; }
-
         /// <summary>Every aggregate this unit's saves wrote, once each, in the order first written: what its audit names.</summary>
         public List<AuditedAggregate> Written { get; } = [];
     }
@@ -277,8 +301,14 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
             Type == other.Type && Type.FindPrimaryKey()!.Properties.Select((p, i) => p.GetKeyValueComparer().Equals(Key[i], other.Key[i])).All(e => e);
     }
 
-    /// <summary>A root as a save found it: what it was, at which version.</summary>
-    private sealed record Seen(EntityEntry Entry, Identity Identity, uint Version, EntityState State);
+    /// <summary>
+    /// A root as a save found it: what it was, at which version. Only the store moves a version, so one that moved is a row
+    /// the save wrote; one Added has none yet.
+    /// </summary>
+    private sealed record Seen(EntityEntry Entry, Identity Identity, uint Version, EntityState State)
+    {
+        public static Seen Of(EntityEntry root) => new(root, Identity.Of(root), (uint)Token(root).OriginalValue!, root.State);
+    }
 
     public static bool IsRoot(IReadOnlyEntityType type) => typeof(IAggregateRoot).IsAssignableFrom(type.ClrType) && !type.IsOwned();
 
@@ -296,13 +326,6 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         unit.Tracked = (_, e) => Took(unit, e.Entry);
         unit.StateChanged = (_, e) =>
         {
-            // Accepted by the save that wrote it: a root a callback began tracking inside the save is counted too.
-            if (unit.Saving && IsRoot(e.Entry.Metadata) && e.OldState is EntityState.Added or EntityState.Modified or EntityState.Deleted
-                && e.NewState is EntityState.Unchanged or EntityState.Detached && AuditedAggregate.Of(e.Entry) is var written
-                && !unit.Written.Contains(written))
-            {
-                unit.Written.Add(written);
-            }
             if (!unit.Taken.ContainsKey(e.Entry.Entity))
             {
                 return;
@@ -455,11 +478,6 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     /// <summary>Every aggregate the unit of work's saves have written so far.</summary>
     public static IReadOnlyList<AuditedAggregate> Written(DbContext db) => UnitOf(db).Written;
 
-    /// <summary>The roots keyed by <paramref name="id"/> alone: the one an id of that type names, when there's exactly one.</summary>
-    public static IReadOnlyList<IEntityType> KeyedBy(IModel model, Type id) =>
-        [.. model.GetEntityTypes().Where(e => IsRoot(e) && e.BaseType is null && e.FindPrimaryKey()?.Properties is [var key] && key.ClrType == id)
-            .OrderBy(e => e.Name, StringComparer.Ordinal)];
-
     private static Unit UnitOf(DbContext db) =>
         Units.TryGetValue(db, out var unit) ? unit : throw new InvalidOperationException("Changes are saved only inside an operation's unit of work.");
 
@@ -471,11 +489,26 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     {
         var unit = UnitOf(db);
         unit.Failure?.Throw();
-        EntityEntry? arrived = null;
-        void Arrived(object? sender, EntityTrackedEventArgs e) => arrived ??= IsRoot(e.Entry.Metadata) ? e.Entry : null;
+        // A root a callback begins tracking inside the save, as it was then: Added at no version, or read at one.
+        var arrived = new List<Seen>();
+        // By the entity: each event hands out an entry of its own.
+        var deleted = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        void Arrived(object? sender, EntityTrackedEventArgs e)
+        {
+            if (IsRoot(e.Entry.Metadata))
+            {
+                arrived.Add(Seen.Of(e.Entry));
+            }
+        }
+        void Deleted(object? sender, EntityStateChangedEventArgs e)
+        {
+            if (IsRoot(e.Entry.Metadata) && e.OldState == EntityState.Deleted && e.NewState == EntityState.Detached)
+            {
+                deleted.Add(e.Entry.Entity);
+            }
+        }
         try
         {
-            List<Seen>? before = null;
             if (unit.Named is not null)
             {
                 if (unit.Held)
@@ -483,11 +516,11 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
                     SawTaken(db, unit);
                 }
                 HoldWrites(db, unit);
-                before = Roots(db);
-                db.ChangeTracker.Tracked += Arrived;
             }
+            var before = Roots(db);
+            db.ChangeTracker.Tracked += Arrived;
+            db.ChangeTracker.StateChanged += Deleted;
             unit.Ticket = true;
-            unit.Saving = true;
             try
             {
                 await db.SaveChangesAsync(ct);
@@ -495,14 +528,22 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
             finally
             {
                 unit.Ticket = false;
-                unit.Saving = false;
                 db.ChangeTracker.Tracked -= Arrived;
+                db.ChangeTracker.StateChanged -= Deleted;
             }
             // A save a callback made inside this one, refused and caught there, fails this one too.
             unit.Failure?.Throw();
-            if (before is not null)
+            var written = before.Concat(arrived).Where(s => deleted.Contains(s.Entry.Entity) || !Equals(Token(s.Entry).CurrentValue, s.Version)).ToList();
+            if (unit.Named is not null)
             {
-                Hold(unit, before, arrived);
+                Hold(unit, written);
+            }
+            foreach (var root in written)
+            {
+                if (AuditedAggregate.Of(root.Entry) is { } named && !unit.Written.Contains(named))
+                {
+                    unit.Written.Add(named);
+                }
             }
         }
         catch (Exception e)
@@ -572,42 +613,34 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         }
     }
 
-    private static List<Seen> Roots(DbContext db) =>
-        [.. db.ChangeTracker.Entries().Where(e => IsRoot(e.Metadata)).Select(e => new Seen(e, Identity.Of(e), (uint)Token(e).OriginalValue!, e.State))];
+    private static List<Seen> Roots(DbContext db) => [.. db.ChangeTracker.Entries().Where(e => IsRoot(e.Metadata)).Select(Seen.Of)];
 
     /// <summary>
-    /// After the save: the aggregates it wrote, told by the store (a root inserted or deleted, or whose version moved), so a
-    /// change a callback made is counted as the handler's would be. A root the save itself began tracking can't be told
-    /// apart from a read, so it's refused. The named root's new version is the one this unit holds it to from here.
+    /// After the save, over what it wrote: the named root alone, which it didn't create, at the version its caller saw. A
+    /// change a callback made is held as the handler's would be. The named root's new version is the one this unit holds it
+    /// to from here.
     /// </summary>
-    private static void Hold(Unit unit, List<Seen> before, EntityEntry? arrived)
+    private static void Hold(Unit unit, List<Seen> written)
     {
-        if (arrived is not null)
+        foreach (var root in written)
         {
-            throw new InvalidOperationException(
-                $"The operation names the version its caller saw, but its save began tracking a {arrived.Metadata.ClrType.Name} (a callback's), so whose "
-                + "aggregate it wrote can't be told. Fix: an IVersionedOperation changes the one root it names, in its handler.");
-        }
-        foreach (var written in before.Where(b => b.State is EntityState.Added or EntityState.Deleted || b.Entry.State == EntityState.Detached
-                     || !Equals(Token(b.Entry).CurrentValue, b.Version)))
-        {
-            if (written.State == EntityState.Added)
+            if (root.State == EntityState.Added)
             {
-                throw Creates(written.Entry);
+                throw Creates(root.Entry);
             }
-            if (!unit.Named!.Same(written.Identity))
+            if (!unit.Named!.Same(root.Identity))
             {
-                throw Another(written.Entry);
+                throw Another(root.Entry);
             }
             // A root a callback changed wasn't held in the write's WHERE: it's compared as it was read.
-            if (written.Version != unit.Expected)
+            if (root.Version != unit.Expected)
             {
                 throw new DbUpdateConcurrencyException(
-                    $"{written.Entry.Metadata.ClrType.Name} was at version {written.Version} when it was read, not {unit.Expected}, the one its caller saw: it changed since.");
+                    $"{root.Entry.Metadata.ClrType.Name} was at version {root.Version} when it was read, not {unit.Expected}, the one its caller saw: it changed since.");
             }
-            if (written.Entry.State != EntityState.Detached)
+            if (root.Entry.State != EntityState.Detached)
             {
-                unit.Expected = (uint)Token(written.Entry).CurrentValue!;
+                unit.Expected = (uint)Token(root.Entry).CurrentValue!;
             }
         }
     }
@@ -631,34 +664,45 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
 }
 
 /// <summary>
-/// An aggregate as the audit names it: its root's table, which a rename of the class doesn't move, and its key as stored, so
-/// a typed id and the value it converts to are one aggregate. Written and read back through <see cref="Of(IEntityType, IReadOnlyList{object})"/> alone.
+/// An aggregate as the audit names it: its root's table, schema-qualified as Levee resolves an unqualified one (public), which
+/// a rename of the class doesn't move; and its key, one uuid or integer column, as stored. Those keys compare in the
+/// database as their text does here, and are never a person's data. A root keyed otherwise is audited unnamed, and its
+/// history isn't kept.
 /// </summary>
-internal readonly record struct AuditedAggregate(string Root, string Id)
+internal readonly record struct AuditedAggregate(string Schema, string Table, string Id)
 {
-    public static AuditedAggregate Of(EntityEntry root) =>
-        Of(root.Metadata, [.. root.Metadata.FindPrimaryKey()!.Properties.Select(p => root.Property(p.Name).CurrentValue)]);
+    public static AuditedAggregate? Of(EntityEntry root) =>
+        Keyed(root.Metadata) is { } key ? Of(root.Metadata, key, root.Property(key.Name).CurrentValue) : null;
 
-    public static AuditedAggregate Of(IEntityType root, IReadOnlyList<object?> key)
+    /// <summary>The root's one key column, when it's a uuid or an integer as stored: the roots whose history is kept.</summary>
+    public static IProperty? Keyed(IEntityType root)
     {
-        var properties = root.FindPrimaryKey()!.Properties;
-        var stored = properties.Select((p, i) => Stored(p, key[i])).ToList();
-        return new(Aggregates.TableOf(root.GetRootType()).DisplayName(),
-            stored is [var one] ? one : new System.Text.Json.Nodes.JsonArray([.. stored.Select(s => System.Text.Json.Nodes.JsonValue.Create(s))]).ToJsonString());
+        if (root.FindPrimaryKey()?.Properties is not [var key])
+        {
+            return null;
+        }
+        var stored = key.GetTypeMapping().Converter?.ProviderClrType ?? key.ClrType;
+        stored = Nullable.GetUnderlyingType(stored) ?? stored;
+        return stored == typeof(Guid) || stored == typeof(short) || stored == typeof(int) || stored == typeof(long) ? key : null;
+    }
+
+    public static AuditedAggregate Of(IEntityType root, IProperty key, object? value)
+    {
+        var table = root.GetRootType();
+        var stored = value is not null && key.GetTypeMapping().Converter is { } converter ? converter.ConvertToProvider(value) : value;
+        return new(table.GetSchema() ?? "public", table.GetTableName()!, stored switch
+        {
+            Guid guid => guid.ToString("D"),
+            IFormattable integer => integer.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
+            _ => throw new InvalidOperationException($"{root.ClrType.Name}'s key {key.Name} is {stored?.GetType().Name ?? "null"} as stored, not a uuid or an integer."),
+        });
     }
 
     public static string Json(IEnumerable<AuditedAggregate> aggregates) =>
-        new System.Text.Json.Nodes.JsonArray([.. aggregates.Select(a => new System.Text.Json.Nodes.JsonObject { ["root"] = a.Root, ["id"] = a.Id })]).ToJsonString();
-
-    private static string Stored(IProperty key, object? value) =>
-        (value is not null && key.GetTypeMapping().Converter is { } converter ? converter.ConvertToProvider(value) : value) switch
+        new System.Text.Json.Nodes.JsonArray([.. aggregates.Select(a => new System.Text.Json.Nodes.JsonObject
         {
-            null => "",
-            Guid guid => guid.ToString("D"),
-            string text => text,
-            DateTime time => time.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
-            DateTimeOffset time => time.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
-            IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
-            var other => other.ToString() ?? "",
-        };
+            ["schema"] = a.Schema,
+            ["table"] = a.Table,
+            ["id"] = a.Id,
+        })]).ToJsonString();
 }

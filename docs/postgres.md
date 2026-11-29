@@ -40,8 +40,9 @@ A root's version is `xmin`, a system column `*` doesn't return, so a raw read of
 `The required column 'xmin' was not present in the results of a 'FromSql' operation`, or, for a root with a JSON
 column (EF reads it from a query over the raw one), Postgres answers `column ... xmin does not exist`.
 
-An installation from before alpha.3 is brought up to date by `migrationBuilder.UpgradeLeveeSchema()`
-(`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. Not `dotnet levee db schema`, which prints a fresh installation.
+An installation from an earlier release is brought up to date by `migrationBuilder.UpgradeLeveeSchema()`
+(`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more: alpha.3 added idempotency keys, alpha.5
+the aggregates each audit record names. Not `dotnet levee db schema`, which prints a fresh installation.
 `LeveeSchema.Create(schema)` and `Grants(role, schema)` put Levee's objects in a schema other than `public` (Oxbow's tables
 stay in `public`), each qualified by it, so they hold whatever a role's `search_path` is. For `Isolation`, `Shared` and
 their migration helpers, `schema` names where Levee's functions are, not the table: pass the table qualified
@@ -123,8 +124,11 @@ app has checked isn't seen until it restarts.
    the context's own (`SaveChanges`, which LEVEE004 refuses), a callback's inside the unit of work's own save included, is
    refused inside an operation and fails it the same way.
 5. The audit record, for a write, through `levee_audit_write`, after the last save: it names every aggregate the
-   operation's saves wrote (inserted, changed or deleted, a flush's included), by its root's table and its key as stored.
-   A set-based `ExecuteUpdate` or `ExecuteDelete` runs past the unit of work, so it isn't named.
+   operation's saves wrote, by its root's schema and table and its key as stored. What a save wrote is the store's to
+   say: a root whose version it moved (inserted or changed) or whose delete it accepted, a flush's and a callback's
+   included. A root keyed otherwise than by one uuid or integer column is audited unnamed, and a set-based
+   `ExecuteUpdate` or `ExecuteDelete` runs past the unit of work, so it isn't named. The caller's cancellation stops
+   everything up to COMMIT.
 6. `commit`, never cancelled by the caller once sent; or a rollback, on any failure. The commit is the connection's own,
    not EF's around it, so whether it committed is the store's answer alone, never what an EF callback after it did; a
    context carrying an interceptor of EF's transactions (`IDbTransactionInterceptor`), in its options or in EF's own
@@ -147,8 +151,10 @@ internal sealed class OrderHistoryHandler(IAggregateHistory history) : IOperatio
 ```
 
 The id's type names the root, as an `IVersionedOperation<TId>`'s does: one that keys no root, or more than one (two roots
-keyed by `Guid`), is refused with the fix, a typed id in Kernel. Each change is a committed write: a refusal, a stale
-edit or a rollback leaves none.
+keyed by `Guid`), is refused with the fix, a typed id in Kernel. History is kept for a root keyed by one uuid or integer
+column, whose stored value compares exactly and is never a person's data; reading a root keyed by text or a composite
+key is refused the same way. Each change is a committed write, oldest first: a refusal, a stale edit or a rollback
+leaves none, and records from before an installation's alpha.5 upgrade name no aggregate.
 
 Postgres's refusals come back classified: a write in a read-only transaction is `effects.undeclared`, a row inserted or
 moved outside the scope is `scope.violation`, an update or delete EF tracked that finds no row to change (another write

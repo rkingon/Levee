@@ -39,6 +39,10 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         "GetEnvironmentVariable", "GetEnvironmentVariables", "SetEnvironmentVariable", "Exit", "FailFast", "CurrentDirectory", "GetCommandLineArgs",
         "ExpandEnvironmentVariables", "GetFolderPath", "MachineName", "UserName", "UserDomainName");
 
+    // Levee's ports to the database and the queue: Application's to take, never Kernel's, Contracts' or Domain's.
+    private static readonly ImmutableHashSet<string> LeveeIoPorts = ImmutableHashSet.Create(
+        "Levee.Dispatcher", "Levee.IJobs", "Levee.IFlush", "Levee.IChangeSignals", "Levee.IAggregateHistory");
+
     // Values a contract may carry, though their namespace is the network's.
     private static readonly ImmutableHashSet<string> IoValues = ImmutableHashSet.Create("System.Net.Http.HttpMethod", "System.Net.Http.HttpVersionPolicy");
 
@@ -48,7 +52,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         "System.Xml.XmlWriter", "System.Xml.XmlDocument", "System.Xml.XmlTextReader");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.PortPlacement, Descriptors.AdapterPlacement, Descriptors.CoreIo, Descriptors.HostReach, Descriptors.CompositionSurface,
+        ImmutableArray.Create(Descriptors.PortPlacement, Descriptors.AdapterPlacement, Descriptors.CoreIo, Descriptors.CoreIoPort, Descriptors.HostReach, Descriptors.CompositionSurface,
             Descriptors.CompositionDrives, Descriptors.ApplicationExposed, Descriptors.ToolUses);
 
     public override void Initialize(AnalysisContext context)
@@ -200,6 +204,10 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         if (Io(symbol) is { } io)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.CoreIo, context.Node.GetLocation(), io, role));
+        }
+        else if (role != Role.Application && symbol is INamedTypeSymbol port && LeveeIoPorts.Contains(port.OriginalDefinition.ToDisplayString()))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.CoreIoPort, context.Node.GetLocation(), port.Name, role));
         }
     }
 

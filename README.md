@@ -207,7 +207,7 @@ app.MapLeveeOperations(http => MyAuth.PrincipalAsync(http)); // a lookup if need
   when the app's options set a `ReferenceHandler`: mark the member where the contract declares it. Denial logs name the
   operation and the reason, not the caller.
   `[Secret]` is property-only: on a positional record it's `[property: Secret]`, and a bare one doesn't compile.
-  Each record names the aggregates its write saved, so `IAggregateHistory` answers who changed one, and when
+  Each record names the aggregates its write saved (a root keyed by one uuid or integer), so `IAggregateHistory` answers who changed one, and when
   (`history.OfAsync(order.Id, ct)`), without a table of the app's own ([docs/postgres.md](docs/postgres.md)).
 - A job is an operation: `jobs.EnqueueAsync(new CreateNote(...))` is authorized as the caller, commits or rolls back
   with the caller's transaction, and runs through the dispatcher as a `JobPrincipal` for the caller (the audit names

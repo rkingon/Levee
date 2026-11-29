@@ -203,6 +203,26 @@ public sealed class PortTests
     }
 
     [Theory]
+    [InlineData("Domain", "IAggregateHistory", true)]
+    [InlineData("Domain", "IJobs", true)]
+    [InlineData("Domain", "IFlush", true)]
+    [InlineData("Kernel", "IChangeSignals", true)]
+    [InlineData("Contracts", "IAggregateHistory", true)]
+    [InlineData("Application", "IAggregateHistory", false)]
+    [InlineData("Application", "IJobs", false)]
+    public async Task Levees_own_ports_are_the_applications_to_take(string role, string port, bool refused)
+    {
+        var output = await Compile(role, $"public sealed class Probe({port} port) {{ public object Port => port; }}", "App");
+
+        Assert.Equal(refused, output.Ids.Contains("LEVEE012"));
+        if (refused)
+        {
+            Assert.Contains(output.Errors.Select(e => e.GetMessage(System.Globalization.CultureInfo.InvariantCulture)), m => m.Contains($"{port} is Levee's port to the database or the queue, taken in a {role} project", StringComparison.Ordinal)
+                && m.Contains($"Fix: take {port} in the Application handler", StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
     [InlineData("App.Contracts", "Contracts", false)]
     [InlineData("App.Application", "Application", true)]
     [InlineData("App.Domain", "Domain", true)]

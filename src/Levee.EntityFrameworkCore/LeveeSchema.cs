@@ -89,10 +89,14 @@ public static class LeveeSchema
             create or replace function {schema}.levee_audit_write(p_id uuid, p_scope text, p_subject text, p_operation text, p_input jsonb)
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$ select {schema}.levee_audit_write(p_id, p_scope, p_subject, p_operation, p_input, '[]'::jsonb) $$;
+            -- Postgres grants a new function to PUBLIC: these run as the owner, so only the runtime role may call them.
+            revoke all on function {schema}.levee_audit_write(uuid, text, text, text, jsonb) from public;
+            revoke all on function {schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb) from public;
             do $levee$
             begin
               if to_regprocedure('{schema}.levee_runtime()') is not null then
-                execute format('grant execute on function {schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb) to %I', {schema}.levee_runtime());
+                execute format('grant execute on function {schema}.levee_audit_write(uuid, text, text, text, jsonb), '
+                  || '{schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb) to %I', {schema}.levee_runtime());
               end if;
             end $levee$;
             """;
@@ -430,7 +434,7 @@ public static class LeveeMigrationBuilderExtensions
         return migrationBuilder;
     }
 
-    /// <summary>For an installation from before alpha.3: <see cref="LeveeSchema.Upgrade"/>.</summary>
+    /// <summary>For an installation from an earlier release: <see cref="LeveeSchema.Upgrade"/>.</summary>
     public static MigrationBuilder UpgradeLeveeSchema(this MigrationBuilder migrationBuilder, string schema = "public")
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);

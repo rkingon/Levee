@@ -15,7 +15,8 @@ public interface IAggregateHistory
 {
     /// <summary>
     /// The changes of the root keyed by <paramref name="id"/>, oldest first. <typeparamref name="TId"/> is the type of the root's
-    /// key, which keys no other root, as an <see cref="IVersionedOperation{TId}"/>'s is.
+    /// key, which keys no other root, as an <see cref="IVersionedOperation{TId}"/>'s is: one uuid or integer column as stored,
+    /// a typed id over one included, the roots whose history is kept.
     /// </summary>
     Task<IReadOnlyList<AggregateChange>> OfAsync<TId>(TId id, CancellationToken ct)
         where TId : notnull;

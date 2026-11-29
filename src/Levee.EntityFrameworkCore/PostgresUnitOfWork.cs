@@ -738,7 +738,7 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
                 $"select {Schema}.levee_idempotency_complete({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
                 key.Subject, key.Operation, key.Key, new NpgsqlParameter<string?>("result", NpgsqlTypes.NpgsqlDbType.Text) { TypedValue = result }, key.Lifetime), ct);
         }
-        var answer = await CommitOnServerAsync(ct);
+        var answer = await CommitOnServerAsync();
         _committed = answer.Outcome == TransactionOutcome.Committed;
         witness.TransactionEnded(answer.Outcome);
         if (answer.Failure is { } failure)
@@ -753,7 +753,7 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
     /// transaction it's refused (25P02) and COMMIT never runs. It's the connection's own batch, not EF's transaction, since EF
     /// runs its interceptors and diagnostics after the server answered, inside the same call.
     /// </summary>
-    private async Task<(TransactionOutcome Outcome, Exception? Failure)> CommitOnServerAsync(CancellationToken ct)
+    private async Task<(TransactionOutcome Outcome, Exception? Failure)> CommitOnServerAsync()
     {
         var transaction = (NpgsqlTransaction)tx.GetDbTransaction();
         await using var commit = new NpgsqlBatch(transaction.Connection, transaction)
@@ -762,7 +762,7 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
         };
         try
         {
-            await commit.ExecuteNonQueryAsync(ct);
+            await commit.ExecuteNonQueryAsync(CancellationToken.None);
             return (TransactionOutcome.Committed, null);
         }
         catch (PostgresException aborted) when (aborted.SqlState == PostgresErrorCodes.InFailedSqlTransaction)

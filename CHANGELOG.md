@@ -2,25 +2,39 @@
 
 ## 0.0.1-alpha.5 (unreleased)
 
-**Upgrading:** run `LeveeSchema.Upgrade` as the owner (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants
-again: it adds the aggregates each audit record names and the `levee_audit_write` that writes them. Until then, a write
-that saves no aggregate is audited as before, and one that saves an aggregate fails naming the function it lacks.
+**Upgrading:** an installation from alpha.4 or before runs `LeveeSchema.Upgrade` as the owner
+(`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again: it adds the aggregates each audit record names and
+the `levee_audit_write` that writes them. Until then, a write that saves no aggregate is audited as before, and one that
+saves an aggregate is answered `internal`, rolled back, its log naming the function it lacks. Records from before the
+upgrade name no aggregate, so a history starts at it. A Domain, Kernel or Contracts type that takes one of Levee's ports
+now fails LEVEE012: take it in the Application handler.
 
 ### Levee
 - `IAggregateHistory`: who changed an aggregate, and when. `history.OfAsync(order.Id, ct)` answers each committed write
-  of the root keyed by that id, oldest first, as `AggregateChange(At, Subject, Operation)`, read in the operation's own
-  transaction, so a tenant reads only its own history. The id's type names the root, as an `IVersionedOperation<TId>`'s
-  does: one that keys no root, or several, is refused with its fix (a typed id in Kernel).
+  of the root keyed by that id, oldest first (by time, then record), as `AggregateChange(At, Subject, Operation)`, read
+  in the operation's own transaction, so a tenant reads only its own history. The id's type names the root, as an
+  `IVersionedOperation<TId>`'s does. History is kept for a root keyed by one uuid or integer column, a typed id over one
+  included; reading one keyed otherwise (text, a composite key), or by a type that keys no root or several, is refused
+  with its fix.
 - An operation's audit record is written as its unit of work commits, after its last save, rather than after its handler
   returns, so it names every aggregate the operation saved, a flush's included.
+- A caller's cancellation stops an operation up to its COMMIT: the last save, the audit and the key's result, which then
+  roll back. Before, the commit's last save ran on past it.
 
 ### Levee.EntityFrameworkCore
-- `levee_audit` names the aggregates each record's write saved (`aggregates`, by the root's table and its key as
-  stored, so a typed id and the value it converts to are one aggregate): a root inserted, changed or deleted by the unit
-  of work's saves, one a callback began tracking inside a save included. A set-based `ExecuteUpdate` or `ExecuteDelete`
-  runs past the unit of work, so it isn't named.
+- `levee_audit` names the aggregates each record's write saved (`aggregates`: the root's schema and table, an unqualified
+  one as `public`, and its key as stored, so a typed id and the value it converts to are one aggregate). What a save wrote
+  is the store's to say: a root whose version it moved (an insert or update) or whose delete it accepted, one a callback
+  tracked inside the save included, and a root a callback added and let go never. A versioned operation is held to the
+  same evidence. A root keyed otherwise than by one uuid or integer is audited unnamed, and a set-based `ExecuteUpdate`
+  or `ExecuteDelete` runs past the unit of work, so it isn't named.
 - `levee_audit_write` takes the aggregates as a sixth argument; the five-argument form, which an app from before alpha.5
-  calls, still writes a record naming none. `Grants` grants both.
+  calls, still writes a record naming none. Neither is executable by `PUBLIC` any more (Postgres grants a new function to
+  it, and the five-argument one was, since alpha.1): `Upgrade` revokes it, and `Grants` grants both to the runtime role.
+
+### Generator and analyzers
+- LEVEE012 refuses Levee's own ports (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the `Dispatcher`) in
+  Kernel, Contracts and Domain: they reach the database or the queue, so they're the application's to take.
 
 ## 0.0.1-alpha.4 (2026-11-28)
 

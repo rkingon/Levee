@@ -252,7 +252,9 @@ internal interface IUnitOfWork : IAsyncDisposable
     void Keep(IdempotencyKey key, string? result);
 
     /// <summary>
-    /// Returns once the store answered that it committed. A refusal the store answers (a deferred constraint) rolled it
+    /// Returns once the store answered that it committed. <paramref name="ct"/> stops what comes before COMMIT (the last save,
+    /// the audit, the key's result), which then rolls back; once COMMIT is sent it isn't cancelled, since a cancelled wait
+    /// would leave the caller not knowing whether it happened. A refusal the store answers (a deferred constraint) rolled it
     /// back; a transaction the store had already aborted is <see cref="TransactionAbortedException"/>; one whose answer never
     /// came is <see cref="CommitUnconfirmedException"/>. Each way, its witness was told first.
     /// </summary>
