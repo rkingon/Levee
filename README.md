@@ -398,6 +398,7 @@ build output alone is enough to write it right. [docs/rules.md](docs/rules.md) i
 | LEVEE116 | A read's result (a subscription's item) holds no `[Secret]`, which is shown once, by the write that makes it: personal data is `[Personal]`. |
 | LEVEE118 | An adapter's setup (`[AdapterSetup]`) is an internal static method of its Adapter project taking `(IServiceCollection, IConfiguration)`: its project's generated registration calls it wherever the app composes, and nothing else can. |
 | LEVEE117 | An access policy or an admission holds nothing that acts (the dispatcher, `IJobs`, Oxbow's client, a vendor's provider client) nor resolves services as it runs, directly or through the app's classes and ports it holds: a check decides, the handler acts. |
+| LEVEE119 | A product event is declared: `context.Track` takes a `[ProductEvent]` public sealed record in Contracts, in the contract language and named (never empty, never twice); a drain asks an event by type (`e.Is<T>()`, `o.Filter.On<T>()`), never by comparing `ProductEvent.Operation` or `.Event` to a name. |
 
 ## Decisions
 

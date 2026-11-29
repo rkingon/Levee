@@ -236,7 +236,7 @@ public sealed class CliTests : IDisposable
         Assert.Contains("await LeveePostgres.StartAsync(", fixture, StringComparison.Ordinal);
         Assert.DoesNotContain("PostgreSqlBuilder", fixture, StringComparison.Ordinal);
         // Published from the start (ScaffoldCatalogTests proves it's what the build serves).
-        Assert.Equal("health.ping", Assert.Single(CatalogFile.Parse(Read("Acme.Billing", "src", "Acme.Billing.Host", "catalog.json"), "catalog.json")).Name);
+        Assert.Equal("health.ping", Assert.Single(CatalogFile.Parse(Read("Acme.Billing", "src", "Acme.Billing.Host", "catalog.json"), "catalog.json").Operations).Name);
     }
 
     [Fact]
@@ -391,7 +391,7 @@ public sealed class CliTests : IDisposable
     {
         var (_, output, _) = await Run(_dir, "catalog", AppContext.BaseDirectory, "--json");
 
-        var create = CatalogFile.Parse(output, "the catalog").Single(o => o.Name == "notes.create");
+        var create = CatalogFile.Parse(output, "the catalog").Operations.Single(o => o.Name == "notes.create");
         Assert.Equal(["note.banned", "note.empty"], create.Errors);
         Assert.Equal("Sample.Contracts.NoteView", create.Result.ToString());
         Assert.Equal([new("id", TypeRef.Parse("Guid")), new("tenant", TypeRef.Parse("string")), new MemberShape("text", TypeRef.Parse("string"))],
@@ -417,14 +417,14 @@ public sealed class CliTests : IDisposable
     /// <summary>The published catalog as it was before the build moved on: notes.edit not yet served, notes.create taking a priority since dropped.</summary>
     private static void Behind(string published)
     {
-        var views = CatalogFile.Parse(File.ReadAllText(published), published);
+        var views = CatalogFile.Parse(File.ReadAllText(published), published).Operations;
         var create = views.Single(o => o.Name == "notes.create");
         var input = (RecordShape)create.Types[create.Type];
         var dropped = create with
         {
             Types = new Dictionary<string, TypeShape>(create.Types) { [create.Type] = new RecordShape([.. input.Members, new("priority", TypeRef.Parse("int"), new WireValue("0"))]) },
         };
-        File.WriteAllText(published, CatalogFile.Serialize([.. views.Where(o => o.Name != "notes.edit").Select(o => o.Name == "notes.create" ? dropped : o)]));
+        File.WriteAllText(published, CatalogFile.Serialize(new([.. views.Where(o => o.Name != "notes.edit").Select(o => o.Name == "notes.create" ? dropped : o)])));
     }
 
     [Fact]
@@ -574,12 +574,12 @@ public sealed class CliTests : IDisposable
         var (_, alone, _) = await Run(_dir, "catalog", stray.Directory, "--json");
 
         Assert.Equal(0, code);
-        Assert.Contains(CatalogFile.Parse(served, "the build"), o => o.Name == "notes.create");
-        Assert.DoesNotContain(CatalogFile.Parse(served, "the build"), o => o.Name == "stray.ping");
+        Assert.Contains(CatalogFile.Parse(served, "the build").Operations, o => o.Name == "notes.create");
+        Assert.DoesNotContain(CatalogFile.Parse(served, "the build").Operations, o => o.Name == "stray.ping");
         // A directory is every assembly in it: what its composition serves, when one is there, else what they declare.
-        Assert.Contains(CatalogFile.Parse(beside, "the directory"), o => o.Name == "notes.create");
-        Assert.DoesNotContain(CatalogFile.Parse(beside, "the directory"), o => o.Name == "stray.ping");
-        Assert.Contains(CatalogFile.Parse(alone, "the directory"), o => o.Name == "stray.ping");
+        Assert.Contains(CatalogFile.Parse(beside, "the directory").Operations, o => o.Name == "notes.create");
+        Assert.DoesNotContain(CatalogFile.Parse(beside, "the directory").Operations, o => o.Name == "stray.ping");
+        Assert.Contains(CatalogFile.Parse(alone, "the directory").Operations, o => o.Name == "stray.ping");
     }
 
     [Fact]
@@ -604,8 +604,8 @@ public sealed class CliTests : IDisposable
         var host = build.Compile("Host", "App.Host", [.. framework, MetadataReference.CreateFromFile(composition), MetadataReference.CreateFromFile(remote)],
             Generated.Usings, "namespace App; public static class Calls { public static System.Type Served => typeof(Levee.Generated.LeveeComposition); public static System.Type Remote => typeof(Remote.Ping); }");
 
-        Assert.Equal(["notes.ping"], CatalogCommand.Read(host).Select(o => o.Name));
-        Assert.Equal(["notes.ping"], CatalogCommand.Read(build.Directory).Select(o => o.Name));
+        Assert.Equal(["notes.ping"], CatalogCommand.Read(host).Operations.Select(o => o.Name));
+        Assert.Equal(["notes.ping"], CatalogCommand.Read(build.Directory).Operations.Select(o => o.Name));
     }
 
     [Fact]
@@ -618,7 +618,7 @@ public sealed class CliTests : IDisposable
         var host = build.Compile("Host", "App.Host", [.. framework, MetadataReference.CreateFromFile(remote)], Generated.Usings,
             "namespace App; public static class Calls { public static System.Type Remote => typeof(Remote.Ping); }");
 
-        Assert.Empty(CatalogCommand.Read(host));
+        Assert.Empty(CatalogCommand.Read(host).Operations);
     }
 
     [Fact]
@@ -656,7 +656,7 @@ public sealed class CliTests : IDisposable
             }
             """);
 
-        Assert.Contains(CatalogCommand.Read(output, [packages]), o => o.Name == "notes.create");
+        Assert.Contains(CatalogCommand.Read(output, [packages]).Operations, o => o.Name == "notes.create");
     }
 
     [Fact]
@@ -666,7 +666,7 @@ public sealed class CliTests : IDisposable
         var packages = Path.Combine(_dir, "packages");
         var output = ContractsRestoredTo(packages);
 
-        Assert.Contains(CatalogCommand.Read(output, [packages]), o => o.Name == "notes.create");
+        Assert.Contains(CatalogCommand.Read(output, [packages]).Operations, o => o.Name == "notes.create");
     }
 
     /// <summary>The Sample's Application built alone, its Contracts restored as a package to <paramref name="packages"/>: the deps.json naming it there.</summary>
@@ -706,7 +706,7 @@ public sealed class CliTests : IDisposable
         var (code, json, error) = await Run(_dir, "catalog", project, "--no-build", "--json");
 
         Assert.True(code == 0, error);
-        Assert.Contains(CatalogFile.Parse(json, "the build"), o => o.Name == "notes.create");
+        Assert.Contains(CatalogFile.Parse(json, "the build").Operations, o => o.Name == "notes.create");
     }
 
     [Fact]

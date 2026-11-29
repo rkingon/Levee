@@ -38,6 +38,9 @@ public sealed class CatalogDiffTests
 
     private static Dictionary<string, TypeShape> With(string type, TypeShape shape) => new(Shapes, StringComparer.Ordinal) { [type] = shape };
 
+    /// <summary>Two catalogs of operations alone, as an app with no product events publishes.</summary>
+    private static IReadOnlyList<CatalogChange> Between(View[] published, View[] built) => CatalogDiff.Between(new(published), new(built));
+
     private static RecordShape Place(Func<List<MemberShape>, IEnumerable<MemberShape>> change) => new([.. change([.. ((RecordShape)Shapes["App.Place"]).Members])]);
 
     private static RecordShape Placed(Func<List<MemberShape>, IEnumerable<MemberShape>> change) => new([.. change([.. ((RecordShape)Shapes["App.Placed"]).Members])]);
@@ -145,8 +148,8 @@ public sealed class CatalogDiffTests
     [MemberData(nameof(Cases))]
     public void A_change_strands_a_reader_of_what_a_writer_wrote_or_doesnt_each_way(string change, bool forward, bool backward, string message)
     {
-        var found = Assert.Single(CatalogDiff.Between([Op()], [Built[change](Op())]));
-        var reversed = Assert.Single(CatalogDiff.Between([Built[change](Op())], [Op()]));
+        var found = Assert.Single(Between([Op()], [Built[change](Op())]));
+        var reversed = Assert.Single(Between([Built[change](Op())], [Op()]));
 
         Assert.Equal(("orders.place", forward, "orders.place", backward), (found.Operation, found.Breaking, reversed.Operation, reversed.Breaking));
         Assert.StartsWith(message, found.Message, StringComparison.Ordinal);
@@ -162,13 +165,13 @@ public sealed class CatalogDiffTests
     public void A_removal_with_its_name_retired_strands_only_whom_the_removal_itself_does()
     {
         Assert.Equal(new CatalogChange("orders.place", false, "result.total is gone, its name retired."),
-            Assert.Single(CatalogDiff.Between([Op()], [Built["a result member with a default, gone and its name retired"](Op())])));
-        var input = Assert.Single(CatalogDiff.Between([Op()], [Built["an input member, gone and its name retired"](Op())]));
+            Assert.Single(Between([Op()], [Built["a result member with a default, gone and its name retired"](Op())])));
+        var input = Assert.Single(Between([Op()], [Built["an input member, gone and its name retired"](Op())]));
         Assert.True(input.Breaking);
         Assert.StartsWith("input.note is gone, its name retired: a caller built on catalog.json carries it, and a member the platform doesn't know is refused", input.Message, StringComparison.Ordinal);
         Assert.EndsWith("Fix: keep it, unused if need be, until nothing written or read with it is left.", input.Message, StringComparison.Ordinal);
 
-        var back = CatalogDiff.Between([Built["a result member with a default, gone and its name retired"](Op())], [Op()]);
+        var back = Between([Built["a result member with a default, gone and its name retired"](Op())], [Op()]);
         Assert.Equal([("result.total is new, with a default.", false), ("result no longer retires total, so another member may take it", true)], back.Select(c => (c.Message.Split(':')[0], c.Breaking)));
     }
 
@@ -178,8 +181,8 @@ public sealed class CatalogDiffTests
     {
         var inside = Op() with { Internal = true, Idempotency = Idempotency.None, Replayable = false };
 
-        Assert.False(Assert.Single(CatalogDiff.Between([Built["a result record, retiring a name it never had"](inside)], [inside])).Breaking);
-        Assert.False(Assert.Single(CatalogDiff.Between([inside], [Built["a result member with a default, gone"](inside)])).Breaking);
+        Assert.False(Assert.Single(Between([Built["a result record, retiring a name it never had"](inside)], [inside])).Breaking);
+        Assert.False(Assert.Single(Between([inside], [Built["a result member with a default, gone"](inside)])).Breaking);
     }
 
     [Theory]
@@ -189,8 +192,8 @@ public sealed class CatalogDiffTests
     [InlineData("a record that holds itself, unchanged")]
     public void What_the_wire_reads_the_same_is_no_change(string change)
     {
-        Assert.Empty(CatalogDiff.Between([Op()], [Built[change](Op())]));
-        Assert.Empty(CatalogDiff.Between([Built[change](Op())], [Op()]));
+        Assert.Empty(Between([Op()], [Built[change](Op())]));
+        Assert.Empty(Between([Built[change](Op())], [Op()]));
     }
 
     /// <summary>A stream's item isn't kept, and nothing is queued to open one: its client is the one reader across the deploy.</summary>
@@ -204,7 +207,7 @@ public sealed class CatalogDiffTests
     {
         var watch = Op() with { Streams = true, Effects = Effects.Read, Idempotency = Idempotency.Safe };
 
-        Assert.Equal(breaking, Assert.Single(CatalogDiff.Between([watch], [Built[change](watch)])).Breaking);
+        Assert.Equal(breaking, Assert.Single(Between([watch], [Built[change](watch)])).Breaking);
     }
 
     /// <summary>
@@ -221,7 +224,7 @@ public sealed class CatalogDiffTests
     {
         var inside = Op() with { Internal = true, Replayable = replayable, Idempotency = idempotency };
 
-        var change = Assert.Single(CatalogDiff.Between([inside], [Built["a result member, new without a default"](inside)]));
+        var change = Assert.Single(Between([inside], [Built["a result member, new without a default"](inside)]));
 
         Assert.Equal(breaking, change.Breaking);
         Assert.Contains(message, change.Message, StringComparison.Ordinal);
@@ -232,7 +235,7 @@ public sealed class CatalogDiffTests
     {
         var read = Op() with { Internal = true, Effects = Effects.Read, Idempotency = Idempotency.Safe };
 
-        var change = Assert.Single(CatalogDiff.Between([read], [Built["a result member, new without a default"](read)]));
+        var change = Assert.Single(Between([read], [Built["a result member, new without a default"](read)]));
 
         Assert.StartsWith("result.eta is new and required: an answer a process's step recorded before is without it, and it's required. Fix: ",
             change.Message, StringComparison.Ordinal);
@@ -251,17 +254,17 @@ public sealed class CatalogDiffTests
     {
         var inside = Op() with { Internal = true };
 
-        Assert.Equal(breaking, Assert.Single(CatalogDiff.Between([inside], [Built[change](inside)])).Breaking);
+        Assert.Equal(breaking, Assert.Single(Between([inside], [Built[change](inside)])).Breaking);
     }
 
     [Fact]
     public void An_operation_removed_or_renamed_strands_whoever_calls_it_by_name_and_one_added_strands_no_one()
     {
-        var changes = CatalogDiff.Between([Op(), Op("orders.cancel", type: "App.Cancel")], [Op(), Op("orders.cancel_one", type: "App.Cancel"), Op("orders.track", type: "App.Track")]);
+        var changes = Between([Op(), Op("orders.cancel", type: "App.Cancel")], [Op(), Op("orders.cancel_one", type: "App.Cancel"), Op("orders.track", type: "App.Track")]);
 
         Assert.Equal([("orders.cancel", true), ("orders.track", false)], changes.Select(c => (c.Operation!, c.Breaking)));
         Assert.StartsWith("renamed orders.cancel_one.", changes[0].Message, StringComparison.Ordinal);
-        Assert.StartsWith("removed.", Assert.Single(CatalogDiff.Between([Op(), Op("orders.track", type: "App.Track")], [Op()])).Message, StringComparison.Ordinal);
+        Assert.StartsWith("removed.", Assert.Single(Between([Op(), Op("orders.track", type: "App.Track")], [Op()])).Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -269,7 +272,7 @@ public sealed class CatalogDiffTests
     {
         var shared = Op() with { Types = With("App.Placed", Placed(m => [.. m, M("line", "App.Line")])) };
 
-        var changes = CatalogDiff.Between([shared], [shared with { Types = new Dictionary<string, TypeShape>(shared.Types) { ["App.Line"] = R(M("sku", "int"), M("qty", "int")) } }]);
+        var changes = Between([shared], [shared with { Types = new Dictionary<string, TypeShape>(shared.Types) { ["App.Line"] = R(M("sku", "int"), M("qty", "int")) } }]);
 
         Assert.Equal([("input.lines[].qty is new and required", true), ("result.line.qty is new and required", true)],
             changes.Select(c => (c.Message.Split(':')[0], c.Breaking)));
@@ -280,7 +283,7 @@ public sealed class CatalogDiffTests
     {
         var shared = Op() with { Types = With("App.Placed", Placed(m => [.. m, M("tier", "App.Tier")])) };
 
-        var changes = CatalogDiff.Between([shared], [shared with { Types = new Dictionary<string, TypeShape>(shared.Types) { ["App.Tier"] = new EnumShape(["free", "pro", "team"]) } }]);
+        var changes = Between([shared], [shared with { Types = new Dictionary<string, TypeShape>(shared.Types) { ["App.Tier"] = new EnumShape(["free", "pro", "team"]) } }]);
 
         Assert.Equal([("input.tier has team now.", false), ("result.tier has team now", true)], changes.Select(c => (c.Message.Split(':')[0], c.Breaking)));
     }
@@ -288,7 +291,7 @@ public sealed class CatalogDiffTests
     [Fact]
     public void An_operation_no_longer_internal_strands_no_one()
     {
-        var change = Assert.Single(CatalogDiff.Between([Op() with { Internal = true }], [Op()]));
+        var change = Assert.Single(Between([Op() with { Internal = true }], [Op()]));
 
         Assert.False(change.Breaking);
     }
@@ -296,8 +299,8 @@ public sealed class CatalogDiffTests
     [Fact]
     public void A_refusal_is_every_operations_so_its_change_is_told_once()
     {
-        var removed = Assert.Single(CatalogDiff.Between([Op(), Op("orders.track")], [Op() with { Refusals = [] }, Op("orders.track") with { Refusals = [] }]));
-        var added = Assert.Single(CatalogDiff.Between([Op()], [Op() with { Refusals = ["access.denied", "access.suspended"] }]));
+        var removed = Assert.Single(Between([Op(), Op("orders.track")], [Op() with { Refusals = [] }, Op("orders.track") with { Refusals = [] }]));
+        var added = Assert.Single(Between([Op()], [Op() with { Refusals = ["access.denied", "access.suspended"] }]));
 
         Assert.Equal((null, true), (removed.Operation, removed.Breaking));
         Assert.StartsWith("access.denied is no longer a refusal", removed.Message, StringComparison.Ordinal);
@@ -307,7 +310,7 @@ public sealed class CatalogDiffTests
     [Fact]
     public void A_read_that_now_writes_is_one_a_client_retries_without_a_key()
     {
-        var change = Assert.Single(CatalogDiff.Between([Op() with { Effects = Effects.Read, Idempotency = Idempotency.Safe }], [Op() with { Effects = Effects.Write, Idempotency = Idempotency.Safe }]));
+        var change = Assert.Single(Between([Op() with { Effects = Effects.Read, Idempotency = Idempotency.Safe }], [Op() with { Effects = Effects.Write, Idempotency = Idempotency.Safe }]));
 
         Assert.True(change.Breaking);
     }
@@ -315,16 +318,16 @@ public sealed class CatalogDiffTests
     [Fact]
     public void The_published_catalog_is_exactly_what_the_build_writes_or_its_out_of_date()
     {
-        var published = CatalogFile.Serialize([Op()]);
+        var published = CatalogFile.Serialize(new([Op()]));
         var renamed = Op() with
         {
             Type = "App.PlaceOrder",
             Types = new Dictionary<string, TypeShape>(Shapes.Where(s => s.Key != "App.Place").Append(new("App.PlaceOrder", Shapes["App.Place"])).OrderBy(s => s.Key, StringComparer.Ordinal), StringComparer.Ordinal),
         };
 
-        Assert.Empty(CatalogDiff.Of(published, "catalog.json", [Op()]));
-        Assert.Empty(CatalogDiff.Of(published.ReplaceLineEndings("\r\n"), "catalog.json", [Op()]));
-        var stale = Assert.Single(CatalogDiff.Of(published, "catalog.json", [renamed]));
+        Assert.Empty(CatalogDiff.Of(published, "catalog.json", new([Op()])));
+        Assert.Empty(CatalogDiff.Of(published.ReplaceLineEndings("\r\n"), "catalog.json", new([Op()])));
+        var stale = Assert.Single(CatalogDiff.Of(published, "catalog.json", new([renamed])));
         Assert.Equal((null, false), (stale.Operation, stale.Breaking));
         Assert.StartsWith("catalog.json isn't what the build writes", stale.Message, StringComparison.Ordinal);
     }
@@ -335,17 +338,17 @@ public sealed class CatalogDiffTests
         var scaffold = NewApp.Templates("Acme.Billing", global::Levee.Cli.Cli.Version, packageSource: null)["src/Acme.Billing.Host/catalog.json"];
         var placeholder = CatalogFile.Parse(scaffold, "catalog.json");
         // Its placeholder refusal and its ping gone, which against a published catalog is breaking twice over.
-        Assert.Contains(CatalogDiff.Between(placeholder, [Op()]), c => c.Breaking);
+        Assert.Contains(CatalogDiff.Between(placeholder, new([Op()])), c => c.Breaking);
 
         Assert.Empty(CatalogDiff.Of(scaffold, "catalog.json", placeholder));
-        var first = Assert.Single(CatalogDiff.Of(scaffold, "catalog.json", [Op()]));
+        var first = Assert.Single(CatalogDiff.Of(scaffold, "catalog.json", new([Op()])));
         Assert.Equal((null, false), (first.Operation, first.Breaking));
         Assert.StartsWith("catalog.json is the one dotnet levee new wrote", first.Message, StringComparison.Ordinal);
 
         // Written, it's published, and so is one only like the scaffold's: what strands a client is breaking again.
-        var written = CatalogFile.Serialize([Op()]);
-        Assert.Contains(CatalogDiff.Of(written, "catalog.json", [Op() with { Refusals = [] }]), c => c.Breaking);
-        Assert.Contains(CatalogDiff.Of(CatalogFile.Serialize(placeholder.Select(o => o with { Summary = "Pings." }).ToList()), "catalog.json", [Op()]), c => c.Breaking);
+        var written = CatalogFile.Serialize(new([Op()]));
+        Assert.Contains(CatalogDiff.Of(written, "catalog.json", new([Op() with { Refusals = [] }])), c => c.Breaking);
+        Assert.Contains(CatalogDiff.Of(CatalogFile.Serialize(new([.. placeholder.Operations.Select(o => o with { Summary = "Pings." })])), "catalog.json", new([Op()])), c => c.Breaking);
     }
 }
 

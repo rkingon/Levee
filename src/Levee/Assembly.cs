@@ -66,6 +66,21 @@ public sealed class LeveeContractAttribute(Type operation, string contract) : At
 }
 
 /// <summary>
+/// Generated: one per product event the assembly declares (a <see cref="ProductEventAttribute"/> record that isn't an
+/// operation), its shape as the audit writes it, for <c>dotnet levee catalog</c> to publish and <c>diff</c> to hold as it
+/// holds an operation's result: the platform writes it, and what reads it downstream was built on the published catalog.
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+public sealed class LeveeEventAttribute(Type @event, string contract) : Attribute
+{
+    public Type Event { get; } = @event;
+
+    /// <summary>The event as the catalog's JSON: its type, and every type it reaches.</summary>
+    public string Contract { get; } = contract;
+}
+
+/// <summary>
 /// Generated on a composition root (the Composition project, or a Host that composes itself): the operations its catalog
 /// holds, which a host built on it serves. What <c>dotnet levee catalog</c> publishes, where a reference alone would also
 /// count a Contracts project the host only calls.

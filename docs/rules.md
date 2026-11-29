@@ -1266,3 +1266,50 @@ internal static class AcmeSetup
 [AdapterSetup]
 public static IServiceCollection AddAcme(this IServiceCollection services, IConfiguration configuration) => services;
 ```
+
+## LEVEE119: A product event is declared, never improvised
+
+Every operation is a product event already: its call, committed with the audit or observed, under its catalog name.
+`[ProductEvent("Invoice Issued")]` on the operation renames it, `[ProductEvent(Ignore = true)]` leaves it out (a
+poll, a history read). A fact the operation doesn't say (a first invoice sent, a trial converted) is an event of the
+app's own, and it's a type: a `[ProductEvent]` record in Contracts, tracked from the handler with `context.Track`. Its
+type is what the catalog names and `dotnet levee diff` holds across a deploy (a report downstream is keyed by its name
+and reads its members), what the audit redacts by (`[Secret]`, `[Personal]`), and what a drain selects by. A name and a
+bag of properties would compile with a typo, change shape unseen, and leak what nothing marks.
+
+So the build holds four things:
+
+- **`context.Track` takes a declared event, by its static type**: a `[ProductEvent]` record that isn't an operation. An
+  anonymous type, `object`, a dictionary, a record without the mark, a type parameter, or an operation (whose own call
+  is its event) is refused where it's tracked.
+- **A declared event is a public sealed record in Contracts**, top-level and not generic, its members its parameters, in
+  the contract language as an operation's are (LEVEE104's: no `object`, no raw JSON, no member besides its parameters).
+  A test declares its own in its project. Its name, `[ProductEvent("Trial Converted")]` or its type's, is never empty and
+  never another event's in its project; `Ignore = true` means nothing on it, since it's sent only when a handler tracks it.
+- **On an operation**, a name is never empty, and never given with `Ignore = true`.
+- **A drain asks an event what it is by type**: `e.Is<IssueInvoice>()`, or `o.Filter.On<IssueInvoice>()` on the
+  drain, never `ProductEvent.Operation` or `ProductEvent.Event` compared to a name written by hand (`==`, `Equals`, a
+  pattern, a switch). A typo compiles, and renaming the operation or its event passes the comparison by. A test may
+  compare them: asserting the names its events go by is what it's for.
+
+```csharp
+// Wrong: a name and a bag of properties (LEVEE119)
+context.Track(new { Name = "First Invoice Sent", invoice.Id, invoice.Cents });
+
+// Wrong: a drain selecting by a name written by hand (LEVEE119)
+var issued = batch.Events.Where(e => e.Event == "Invoice Issued");
+
+// Right: declared in Contracts, tracked by its type
+[ProductEvent]
+public sealed record FirstInvoiceSent(Guid InvoiceId, int Cents);
+
+context.Track(new FirstInvoiceSent(invoice.Id, invoice.Cents));
+
+// Right: asked for by type, or selected on the drain with o.Filter.On<IssueInvoice>()
+var issued = batch.Events.Where(e => e.Is<IssueInvoice>());
+```
+
+The catalog lists each operation's event where it isn't its catalog name (`"event": "Invoice Issued"`, or `"event":
+null` when it's left out) and every declared event under `events`, its name, type and shape, and `diff` holds them as
+it holds an operation's result: a renamed, removed or newly left-out event, or a change of shape a reader can't read, is
+breaking ([catalog.md](catalog.md#events)).
