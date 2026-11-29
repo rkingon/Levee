@@ -29,6 +29,15 @@ internal sealed class ContractShape
         return json.Append("}}").ToString();
     }
 
+    /// <summary>A product event as JSON: its record's type, and the shape of every named type it reaches.</summary>
+    public static string OfEvent(INamedTypeSymbol record)
+    {
+        var shape = new ContractShape();
+        var type = shape.Core(record, register: true);
+        return new StringBuilder().Append("{\"type\":").Append(Json(type)).Append(",\"types\":{")
+            .Append(string.Join(",", shape._types.Select(t => $"{Json(t.Key)}:{t.Value}"))).Append("}}").ToString();
+    }
+
     /// <summary>
     /// A type as the catalog names it, <c>?</c> where the wire takes null: a value type that's <c>Nullable</c>, and a reference
     /// unless the wire holds it to its annotation, which it does only for a member or the result itself (<paramref name="held"/>),

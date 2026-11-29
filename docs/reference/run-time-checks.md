@@ -119,6 +119,32 @@ Row-level security doesn't hold what the app's role can read and write, so every
 "…" isn't a … name Levee can write: letters, digits and underscores, or schema.table for a table. Fix: pass the name as the model maps it, unquoted, its case kept (EnableScopeIsolation("Invoices", "TenantId") for EF's defaults, EnableScopeIsolation("billing.invoices", "tenant_id") for snake_case).
 ```
 
+## Product events
+
+### No cursor
+
+```text wrap
+The drain … has no cursor row in levee_event_cursor, though its run placed one: something removed it. Fix: leave the drains' cursors to their runs; to rewind one, update its row as the owner, never delete it.
+```
+
+### Not registered here
+
+```text wrap
+No drain named … is registered here: a job for it was enqueued by a process that registers it. Fix: register every drain in the composition every process shares (AddLeveeEvents).
+```
+
+### Tracked no event
+
+```text wrap
+… tracked a …, which isn't a product event, so nothing names it or redacts it. Fix: declare it a [ProductEvent] record in Contracts, its members in the contract language: [ProductEvent] public sealed record …(...).
+```
+
+### Unplaceable
+
+```text wrap
+The drain … filters by type, and … is neither an operation in the catalog nor an event the app declares (renamed or removed), so its filter can't place it: recorded in levee_event_rejected and counted, never left out unseen. Fix: keep the operation's name, or the event's [ProductEvent("...")] name, while its records may still be drained; to deliver it, send it again from levee_event_rejected.
+```
+
 ## Subscriptions
 
 ### Platform without scope

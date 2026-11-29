@@ -45,7 +45,7 @@ public sealed class CatalogFileTests
     [Fact]
     public void It_is_written_one_way_indented_with_its_own_line_endings_and_reads_back()
     {
-        var text = CatalogFile.Serialize([Ping()]);
+        var text = CatalogFile.Serialize(new([Ping()]));
 
         Assert.StartsWith("[\n  {\n    \"name\": \"health.ping\",\n", text, StringComparison.Ordinal);
         Assert.EndsWith("]\n", text, StringComparison.Ordinal);
@@ -68,7 +68,7 @@ public sealed class CatalogFileTests
     [InlineData("\"name\": \"at\",", "\"name\": \"at\", \"type\": \"string\" }, { \"name\": \"AT\",", "health.ping: its type App.Pong names at and AT twice")]
     public void One_edited_by_hand_into_something_else_is_refused(string from, string to, string why)
     {
-        var text = CatalogFile.Serialize([Ping()]).Replace(from, to, StringComparison.Ordinal);
+        var text = CatalogFile.Serialize(new([Ping()])).Replace(from, to, StringComparison.Ordinal);
 
         var refused = Assert.Throws<CliException>(() => CatalogFile.Parse(text, "catalog.json"));
 
@@ -84,7 +84,7 @@ public sealed class CatalogFileTests
         var separators = $"a{(char)0x2028}b{(char)0x2029}c";
         var escaped = separators.Replace(((char)0x2028).ToString(), "\\" + "u2028", StringComparison.Ordinal)
             .Replace(((char)0x2029).ToString(), "\\" + "u2029", StringComparison.Ordinal);
-        var put = Generated.Catalog($$"""
+        var put = Generated.Published($$"""
             using Levee;
             namespace App;
             [Operation("notes.put", "member", Platform = true)] public sealed record Put(string Mark = "{{escaped}}") : IOperation<int>;
@@ -94,7 +94,7 @@ public sealed class CatalogFileTests
         var read = CatalogFile.Parse(text, "catalog.json");
 
         Assert.Equal(text, CatalogFile.Serialize(read));
-        Assert.Equal(separators, System.Text.Json.JsonDocument.Parse(((RecordShape)read.Single().Types["App.Put"]).Members.Single().Default!.Json).RootElement.GetString());
+        Assert.Equal(separators, System.Text.Json.JsonDocument.Parse(((RecordShape)read.Operations.Single().Types["App.Put"]).Members.Single().Default!.Json).RootElement.GetString());
         // What's written is what diff compares: the build against its own catalog, as committed and as a CRLF checkout has it.
         Assert.Empty(CatalogDiff.Of(text, "catalog.json", put));
         Assert.Empty(CatalogDiff.Of(text.Replace("\n", "\r\n", StringComparison.Ordinal), "catalog.json", put));
@@ -113,7 +113,7 @@ public sealed class CatalogFileTests
     [Fact]
     public void One_naming_an_operation_twice_is_refused()
     {
-        var refused = Assert.Throws<CliException>(() => CatalogFile.Parse(CatalogFile.Serialize([Ping(), Ping()]), "catalog.json"));
+        var refused = Assert.Throws<CliException>(() => CatalogFile.Parse(CatalogFile.Serialize(new([Ping(), Ping()])), "catalog.json"));
 
         Assert.Contains("health.ping is in it twice", refused.Message, StringComparison.Ordinal);
     }
@@ -131,9 +131,9 @@ public sealed class CatalogFileTests
                 ["App.Square"] = new RecordShape([]),
             },
         };
-        var text = CatalogFile.Serialize([choice]);
+        var text = CatalogFile.Serialize(new([choice]));
 
-        var refused = Assert.Throws<CliException>(() => CatalogDiff.Of(text, "catalog.json", [choice]));
+        var refused = Assert.Throws<CliException>(() => CatalogDiff.Of(text, "catalog.json", new([choice])));
 
         Assert.Contains("health.ping: its type App.Shape names x twice", refused.Message, StringComparison.Ordinal);
     }
@@ -151,7 +151,7 @@ public sealed class CatalogFileTests
             },
         };
 
-        var refused = Assert.Throws<CliException>(() => CatalogDiff.Of(CatalogFile.Serialize([choice]), "catalog.json", [choice]));
+        var refused = Assert.Throws<CliException>(() => CatalogDiff.Of(CatalogFile.Serialize(new([choice])), "catalog.json", new([choice])));
 
         Assert.Contains("health.ping: its type App.Shape names App.Circle twice", refused.Message, StringComparison.Ordinal);
     }
@@ -174,7 +174,7 @@ public sealed class CatalogFileTests
             },
         };
 
-        var refused = Assert.Throws<CliException>(() => CatalogDiff.Of(CatalogFile.Serialize([choice]), "catalog.json", [choice]));
+        var refused = Assert.Throws<CliException>(() => CatalogDiff.Of(CatalogFile.Serialize(new([choice])), "catalog.json", new([choice])));
 
         Assert.Contains(why, refused.Message, StringComparison.Ordinal);
     }
@@ -192,9 +192,9 @@ public sealed class CatalogFileTests
         {
             Types = new Dictionary<string, TypeShape>(StringComparer.Ordinal) { ["App.Ping"] = new RecordShape([]), ["App.Pong"] = new ValueShape(new("string", false), null, null) },
         };
-        var text = CatalogFile.Serialize([value]).Replace("\"wire\": \"string\"", $"\"wire\": \"{wire}\"", StringComparison.Ordinal);
+        var text = CatalogFile.Serialize(new([value])).Replace("\"wire\": \"string\"", $"\"wire\": \"{wire}\"", StringComparison.Ordinal);
 
-        var refused = Assert.Throws<CliException>(() => CatalogDiff.Of(text, "catalog.json", [value]));
+        var refused = Assert.Throws<CliException>(() => CatalogDiff.Of(text, "catalog.json", new([value])));
 
         Assert.Contains("A value object's wire is one scalar", refused.Message, StringComparison.Ordinal);
     }
@@ -209,9 +209,9 @@ public sealed class CatalogFileTests
             {
                 Types = new Dictionary<string, TypeShape>(StringComparer.Ordinal) { ["App.Ping"] = new RecordShape([]), ["App.Pong"] = new ValueShape(new(name, false), null, null) },
             };
-            var text = CatalogFile.Serialize([value]);
+            var text = CatalogFile.Serialize(new([value]));
 
-            var read = Record.Exception(() => CatalogDiff.Of(text, "catalog.json", [value])) is null;
+            var read = Record.Exception(() => CatalogDiff.Of(text, "catalog.json", new([value]))) is null;
 
             Assert.True(ContractLanguage.ValueWires.Contains(metadata) == read, $"{name}: read {read}");
         }

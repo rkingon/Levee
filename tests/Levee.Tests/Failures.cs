@@ -327,7 +327,7 @@ public sealed class AuditFixTests
     public async Task A_reader_that_stops_stops_the_handler()
     {
         var dispatcher = DispatcherTests.Services(new Store(), new Outcomes()).GetRequiredService<Dispatcher>();
-        var opened = await dispatcher.SubscribeFromClientAsync("probe.watched", default, Admin, CancellationToken.None);
+        var opened = await dispatcher.SubscribeFromClientAsync(Entry.Http, "probe.watched", default, Admin, CancellationToken.None);
         using var reading = new CancellationTokenSource();
 
         await foreach (var _ in opened.Value.WithCancellation(reading.Token))
@@ -615,7 +615,7 @@ public sealed class FifthAuditFixTests
     {
         var dispatcher = DispatcherTests.Services(new Store(), new Outcomes(), more: s => s.AddSingleton<IAccessPolicy, ThrowingAccess>()).GetRequiredService<Dispatcher>();
 
-        var opened = await dispatcher.SubscribeFromClientAsync("probe.ticks", Json("""{"count":1}"""), Admin, CancellationToken.None);
+        var opened = await dispatcher.SubscribeFromClientAsync(Entry.Http, "probe.ticks", Json("""{"count":1}"""), Admin, CancellationToken.None);
         var rechecked = await dispatcher.AuthorizeFromClientAsync("probe.ticks", Json("""{"count":1}"""), Admin, CancellationToken.None);
 
         Assert.Equal(ErrorKind.Internal, opened.Error!.Kind);
@@ -627,7 +627,7 @@ public sealed class FifthAuditFixTests
     {
         var dispatcher = DispatcherTests.Services(new Store(), new Outcomes()).GetRequiredService<Dispatcher>();
 
-        var result = await dispatcher.SendFromClientAsync("probe.strict", Json("""{"text":""}"""), Admin, CancellationToken.None);
+        var result = await dispatcher.SendFromClientAsync(Entry.Http, "probe.strict", Json("""{"text":""}"""), Admin, CancellationToken.None);
 
         Assert.Equal(LeveeErrors.InvalidInput, result.Error!.Code);
     }
@@ -747,7 +747,7 @@ public sealed class SixthAuditFixTests
     {
         var dispatcher = DispatcherTests.Services(new Store(), new Outcomes()).GetRequiredService<Dispatcher>();
 
-        var result = await dispatcher.SendFromClientAsync("probe.validated", Json("""{"email":"nope"}"""), Admin, CancellationToken.None);
+        var result = await dispatcher.SendFromClientAsync(Entry.Http, "probe.validated", Json("""{"email":"nope"}"""), Admin, CancellationToken.None);
 
         Assert.Equal(LeveeErrors.InvalidInput, result.Error!.Code);
     }
@@ -758,7 +758,7 @@ public sealed class SixthAuditFixTests
         var store = new Store();
         var dispatcher = DispatcherTests.Services(store, new Outcomes()).GetRequiredService<Dispatcher>();
 
-        var result = await dispatcher.SendFromClientAsync("probe.unserializable", Json("{}"), Admin, CancellationToken.None);
+        var result = await dispatcher.SendFromClientAsync(Entry.Http, "probe.unserializable", Json("{}"), Admin, CancellationToken.None);
 
         Assert.Equal(ErrorKind.Internal, result.Error!.Kind);
         Assert.Equal(0, store.Commits);
@@ -819,7 +819,7 @@ public sealed class SeventhAuditFixTests
     {
         var dispatcher = DispatcherTests.Services(new Store(), new Outcomes()).GetRequiredService<Dispatcher>();
 
-        var result = await dispatcher.SendFromClientAsync("probe.leaky", System.Text.Json.JsonDocument.Parse("""{"value":""}""").RootElement.Clone(), Admin, CancellationToken.None);
+        var result = await dispatcher.SendFromClientAsync(Entry.Http, "probe.leaky", System.Text.Json.JsonDocument.Parse("""{"value":""}""").RootElement.Clone(), Admin, CancellationToken.None);
 
         Assert.Equal(LeveeErrors.InvalidInput, result.Error!.Code);
         Assert.DoesNotContain("hunter2", result.Error.Message, StringComparison.Ordinal);
@@ -883,7 +883,7 @@ public sealed class NinthAuditFixTests
         using var caller = new CancellationTokenSource();
         var dispatcher = DispatcherTests.Services(new Store(), outcomes, more: s => s.AddSingleton<IAccessPolicy>(new CancelledAccess(caller))).GetRequiredService<Dispatcher>();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => dispatcher.SubscribeFromClientAsync("probe.ticks",
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => dispatcher.SubscribeFromClientAsync(Entry.Http, "probe.ticks",
             System.Text.Json.JsonDocument.Parse("""{"count":1}""").RootElement.Clone(), Admin, caller.Token));
 
         Assert.Equal(LeveeErrors.Cancelled, Assert.Single(outcomes.Seen).Error?.Code);

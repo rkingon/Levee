@@ -15,7 +15,7 @@ public sealed class MessageTests
         .Single(a => a.Key == "LeveeDocs").Value!;
 
     // Whose fix depends on what was found, supplied at the call site.
-    private static readonly string[] FixFromCallSite = ["LEVEE008", "LEVEE011", "LEVEE104", "LEVEE108", "LEVEE115"];
+    private static readonly string[] FixFromCallSite = ["LEVEE008", "LEVEE011", "LEVEE104", "LEVEE108", "LEVEE115", "LEVEE119"];
 
     public static TheoryData<string> Ids() => [.. Rules.Select(r => r.Id).Distinct()];
 
@@ -140,6 +140,24 @@ public sealed class MessageTests
 
         Assert.Contains("text, a Guid, a bool, a char or an unsigned integer, with no format in a hole", fix, StringComparison.Ordinal);
         Assert.Contains("take anything else as a string the caller made", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_improvised_event_is_told_to_declare_the_record_and_track_that()
+    {
+        var fix = Fix("LEVEE119", "context.Track is handed");
+
+        Assert.StartsWith("Fix: declare it in Contracts, [ProductEvent] public sealed record FirstInvoiceSent(Guid InvoiceId, int Cents)", fix, StringComparison.Ordinal);
+        Assert.Contains("context.Track(new FirstInvoiceSent(invoice.Id, invoice.Cents))", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_events_name_compared_by_hand_is_told_to_ask_by_type()
+    {
+        var fix = Fix("LEVEE119", "is compared to");
+
+        Assert.StartsWith("Fix: ask by type, e.Is<IssueInvoice>()", fix, StringComparison.Ordinal);
+        Assert.Contains("o.Filter.On<IssueInvoice>()", fix, StringComparison.Ordinal);
     }
 
     private static string Fix(string id, string? saying = null)
