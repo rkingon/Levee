@@ -139,7 +139,8 @@ write, a drain added later couldn't backfill, and a job is gone once delivered, 
 
 The observed side stays in the process (a read can't enqueue, and a refused write rolls back): a bounded buffer per drain,
 sent every `ObservedFlush` or as a batch fills. What doesn't fit is dropped, counted per drain on `levee.events.dropped`,
-and told to that drain as an `events.dropped` event carrying the count. As the process stops, what's buffered is sent once.
+and told to that drain as an `events.dropped` event carrying the count. As the process stops, what's buffered is sent,
+batch by batch, for up to five seconds.
 
 ### Several drains
 
@@ -161,7 +162,10 @@ A drain's filter narrows, before anything is buffered for it, so what it doesn't
 of the audit still moves its cursor.
 
 - `On<T>()`: an operation's events (its call, a stream's opening and close) or a declared event's, by type, never a name,
-  so a typo can't compile and a renamed event follows its type. Several widen the selection to each.
+  so a typo can't compile. An operation is found by its catalog name and a declared event by its declared name, the one the
+  catalog holds steady, so its record may move namespace or be renamed. A record a type-filtered drain can't place (an
+  operation no longer in the catalog, an event the app no longer declares) is recorded in `levee_event_rejected` and
+  counted, never left out unseen. Several widen the selection to each.
 - `Committed()` or `Observed()`: by source. A committed-only drain has no buffer at all.
 - `Outcomes(ProductEventOutcome.Ok, ...)`.
 - `Where(e => ...)`: the app's own condition (a subject kind, a scope). Ask `e.Is<CreateInvoice>()`, never `e.Operation ==
@@ -174,8 +178,10 @@ is redacted before it's built, so no drain sees what the audit doesn't keep.
 ### Where a drain starts
 
 Its starting point is said at registration: `EventsFrom.Beginning` reads the whole audit, oldest first (a warehouse's
-backfill); `EventsFrom.Now` starts below the oldest transaction running as the drain first starts, so only what commits from
-then is sent: a receiver that acts on what it's sent must never be sent history. Its cursor decides after that; a changed
+backfill); `EventsFrom.Now` keeps the snapshot taken as the drain first starts (`levee_event_cursor.since`) and skips every
+record whose transaction had committed in it, so only what commits from then is sent, a transaction still running then
+included: a receiver that acts on what it's sent must never be sent history. A drain that can't reach the database as it
+starts places its cursor on its first run instead. Its cursor decides after that; a changed
 starting point doesn't rewind it. Rewinding is the owner's update of `levee_event_cursor`, and a replay is at least once, as
 every delivery is.
 
@@ -184,7 +190,9 @@ every delivery is.
 Delivery is at least once. A receiver dedupes on `event_id`, or keys what it writes by the batch: `EventBatch.Id` is the
 drain's name, the source and the batch's first event, stable across retries, so a drain that writes an object per batch
 (an object store) overwrites it after a crash rather than adding another. A retried batch may hold more than the one that
-failed (what committed past it since), never less at its start: the overwrite is a superset.
+failed, never less: the batch in flight is kept on the cursor (`pending_txid`, `pending_id`) before it's delivered, and a
+retry delivers that range again, exactly, whatever the batch size is now; the observed side holds a failed batch and sends
+it again first, adding what arrived since.
 
 ### Order
 
@@ -201,7 +209,7 @@ A drain that throws is retried: Oxbow's backoff for the committed side, a growin
 one, until the batch is taken. A transient failure never skips anything. A drain that will never take some events (a
 payload its receiver refuses whatever it's sent) says so: `throw new ProductEventsRejectedException(eventIds, reason)`. Those
 are recorded in `levee_event_rejected` (the drain, the event as it was built, the reason), counted on
-`levee.events.rejected`, and skipped; the rest of the batch goes on. Anything else, however often it fails, holds the
+`levee.events.rejected`, and skipped; the rest of the batch goes on, and a range delivered again doesn't send them again. Anything else, however often it fails, holds the
 cursor where it is, and Oxbow's job shows it failing.
 
 ### Lag
@@ -210,7 +218,8 @@ The audit is read only below the oldest transaction still running anywhere in th
 one that took a lower id may still commit; so one long transaction, or a session idle in one, holds back every drain. Each
 drain's lag is two gauges, by `levee.drain`: `levee.events.lag`, the age in seconds of its next undelivered committed event
 (0 when it's caught up), and `levee.events.held`, 1 while that event is held back by a running transaction rather than
-waiting for the next run. Alert on `held` staying 1, and find the transaction in `pg_stat_activity`
+waiting for the next run. Both are sampled before each delivery, so a drain whose receiver keeps failing shows the backlog
+it's failing on. Alert on `held` staying 1, and find the transaction in `pg_stat_activity`
 (`state = 'idle in transaction'`, oldest `xact_start`); Postgres's `idle_in_transaction_session_timeout` bounds the worst
 case.
 
