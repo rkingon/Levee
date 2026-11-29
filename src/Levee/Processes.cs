@@ -13,7 +13,7 @@ namespace Levee;
 /// </summary>
 /// <typeparam name="TInput">What it's started with, stored with the job: renaming it strands runs still queued.</typeparam>
 [Brief("Work that runs for minutes, or resumes where it stopped (an agent's turn, a backfill)",
-    Shape = "A process: an IProcess<TInput> in Application, started with IJobs.StartAsync, each step a ProcessContext.StepAsync recorded once it succeeds, so a rerun resumes. Each step sends an operation, which commits on its own.",
+    Shape = "A process: an IProcess<TInput> in Application, started with IJobs.StartAsync, each step a ProcessContext.StepAsync recorded once it succeeds, so a rerun resumes. Each step sends an operation, which commits on its own; a step may still run twice, so a vendor call in one takes an idempotency key.",
     Doc = "docs/jobs.md#Long-running work")]
 [Brief("A nightly run over thousands of rows",
     Shape = "An Oxbow periodic job (AddPeriodicJob, in Composition) whose worker sends an internal, platform operation as a SystemPrincipal; that operation starts an IProcess<TInput> per tenant, so each retries and resumes on its own. Never a hosted loop, which runs on every node.",

@@ -13,6 +13,8 @@ namespace Levee.Cli;
 /// </summary>
 internal static partial class Check
 {
+    public const string Command = "check";
+
     /// <param name="Suppressed">The reason it was silenced, when it was: debt a migration may carry, never a green check.</param>
     public sealed record Finding(string Rule, string Project, string? File, int? Line, string Message, string? Suppressed = null);
 

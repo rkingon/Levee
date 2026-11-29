@@ -9,6 +9,8 @@ namespace Levee.Cli;
 /// </summary>
 internal static partial class NewApp
 {
+    public const string Command = "new";
+
     public static void Write(Args args, string workingDirectory, TextWriter output)
     {
         var name = args.Positional(0, "the app's name");

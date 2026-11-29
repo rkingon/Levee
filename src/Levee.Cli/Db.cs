@@ -7,6 +7,8 @@ namespace Levee.Cli;
 /// <summary><c>dotnet levee db</c>: the SQL the schema's owner runs. Printed, never applied: migrations are the app's.</summary>
 internal static partial class Db
 {
+    public const string Command = "db";
+
     public static void Run(Args args, TextWriter output)
     {
         var schema = Identifier(args.Option("schema") ?? "public", "schema");

@@ -10,6 +10,8 @@ namespace Levee.Cli;
 /// </summary>
 internal static partial class GenerateOperation
 {
+    public const string Command = "generate";
+
     public static void Write(Args args, string workingDirectory, TextWriter output)
     {
         var name = args.Positional(1, "the operation's name (notes.create)");

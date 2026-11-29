@@ -14,6 +14,8 @@ namespace Levee.Cli;
 /// </summary>
 internal static partial class Brief
 {
+    public const string Command = "brief";
+
     public const string Site = "https://rkingon.github.io/Levee/";
 
     public static void Run(TextWriter output) => output.Write(Render(Shapes(Types()), Rules()));
@@ -43,7 +45,15 @@ internal static partial class Brief
             .Select(t => new PublicType(Name(t), Display(t), t.IsInterface, IsAttribute(t), Briefs(t)))];
     }
 
-    public static IReadOnlyList<Shape> Shapes(IEnumerable<PublicType> types) => [.. types.SelectMany(t => t.Briefs)];
+    /// <summary>The packages' shapes, then the tool's own: a need whose shape is a workflow, briefed on its command.</summary>
+    public static IReadOnlyList<Shape> Shapes(IEnumerable<PublicType> types) => [.. types.SelectMany(t => t.Briefs), .. Commands()];
+
+    private static IEnumerable<Shape> Commands() =>
+        typeof(Brief).Assembly.GetTypes().SelectMany(type => type.GetCustomAttributes<BriefAttribute>().Select(b => new Shape(
+            b.Need,
+            $"dotnet levee {type.GetField("Command")?.GetRawConstantValue() ?? throw new InvalidOperationException($"{type.Name} is briefed but names no Command.")}",
+            b.Shape,
+            b.Doc)));
 
     public static IReadOnlyList<Rule> Rules() =>
     [

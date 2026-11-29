@@ -13,8 +13,13 @@ namespace Levee.Cli;
 /// <c>dotnet levee catalog</c>: the operations a Host serves, read from its build's metadata. Nothing of the app runs: the
 /// attributes the generator reads, and those it writes, from every roled assembly the Host references.
 /// </summary>
+[Brief("Seeing what the platform serves (every operation, its input, result and errors)",
+    Shape = "Builds the Host and lists every operation it serves; `--json` prints it as it's published.",
+    Doc = "docs/catalog.md#What's in it")]
 internal static partial class CatalogCommand
 {
+    public const string Command = "catalog";
+
     public static async Task RunAsync(Args args, string workingDirectory, TextWriter output)
     {
         var (target, project) = await TargetAsync(args, workingDirectory);

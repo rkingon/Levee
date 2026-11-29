@@ -118,6 +118,9 @@ public sealed class BriefTests
             ("### A live screen", "- `ISubscription<TItem>`: ", "https://rkingon.github.io/Levee/subscriptions/"),
             ("### A vendor's API over HTTP", "- `[Provider]`: ", "https://rkingon.github.io/Levee/providers/#the-typed-client"),
             ("### Who changed a record, and when", "- `IAggregateHistory`: ", "https://rkingon.github.io/Levee/postgres/#per-operation"),
+            // A workflow's shape is briefed on its command: the old scaffold's AGENTS.md said it, and nothing else did.
+            ("### A change to an operation clients or queued jobs were built against", "- `dotnet levee diff`: Keep the old shape beside the new", "https://rkingon.github.io/Levee/catalog/#what-strands-whom"),
+            ("### Seeing what the platform serves", "- `dotnet levee catalog`: ", "https://rkingon.github.io/Levee/catalog/#whats-in-it"),
         })
         {
             var at = brief.IndexOf(need, StringComparison.Ordinal);
@@ -134,6 +137,7 @@ public sealed class BriefTests
             Assert.Contains($"\n### {rule}: ", brief, StringComparison.Ordinal);
         }
         Assert.Contains("- Fix: change tracked state and return; take IFlush", brief, StringComparison.Ordinal);
+        Assert.Contains("record the change with `dotnet levee catalog --write`, in the same change", brief, StringComparison.Ordinal);
         // What the build found is the finding's, never a placeholder in the brief.
         Assert.DoesNotContain("{0}", brief, StringComparison.Ordinal);
         Assert.Contains("a method on … that enforces its invariants", brief, StringComparison.Ordinal);

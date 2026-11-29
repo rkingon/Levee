@@ -57,7 +57,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   work after a commit, a nightly run over thousands of rows, a record that outlives a rollback, a live screen, and the
   rest) with the shape Levee has for it and its doc, then every rule's fix. Read from the code, never written beside it:
   each shape from an internal `[Brief(need, Shape = ..., Doc = ...)]` on the type an app writes against, in the
-  packages' own assemblies the tool ships, and each fix from the rule's descriptor, so the pinned tool's brief is its
+  packages' own assemblies the tool ships (a need whose shape is a workflow, such as changing a published operation, on
+  the command that runs it), and each fix from the rule's descriptor, so the pinned tool's brief is its
   own version's. A test holds every public interface and attribute in a `PublicAPI.Shipped.txt` or
   `PublicAPI.Unshipped.txt` to a brief or a reason it has none, and every doc a brief names to a page and heading that
   exist (or a rule `explain` has).
