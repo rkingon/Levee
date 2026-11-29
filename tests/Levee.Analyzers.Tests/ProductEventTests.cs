@@ -1,0 +1,243 @@
+using System.Globalization;
+using Microsoft.CodeAnalysis;
+
+namespace Levee.Analyzers.Tests;
+
+/// <summary>
+/// A product event is a record the app declares: tracked by its type, published in the catalog, asked for by its type
+/// downstream, never a name and a bag of properties or a name compared by hand (LEVEE119).
+/// </summary>
+public sealed class ProductEventTests
+{
+    private static Task<Probe.Output> Compile(string role, string code, params MetadataReference[] more) =>
+        Probe.CompileAsync(role, "using System;\nusing System.Collections.Generic;\nusing Levee;\n" + code, "App." + role,
+            [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, .. more]);
+
+    private static string Message(Diagnostic diagnostic) => diagnostic.GetMessage(CultureInfo.InvariantCulture);
+
+    private const string Contracts = """
+        namespace App;
+        [ProductEvent] public sealed record FirstInvoiceSent(Guid InvoiceId, int Cents);
+        [ProductEvent("Trial Converted")] public sealed record TrialConverted(string Plan);
+        public sealed record Unmarked(int Cents);
+        [Operation("billing.ping", "member", Unscoped = true)] public sealed record Ping : IOperation<int>;
+        """;
+
+    [Theory]
+    [InlineData("new FirstInvoiceSent(Guid.NewGuid(), 100)", null)]
+    [InlineData("new TrialConverted(\"pro\")", null)]
+    [InlineData("new { Cents = 100 }", "context.Track is handed an anonymous type, which nothing declares")]
+    [InlineData("(object)new FirstInvoiceSent(Guid.NewGuid(), 100)", "context.Track is handed object, which says nothing of what it holds")]
+    [InlineData("new Dictionary<string, object> { [\"cents\"] = 100 }", "context.Track is handed System.Collections.Generic.Dictionary<string, object>, which isn't a [ProductEvent] record")]
+    [InlineData("new Unmarked(100)", "context.Track is handed App.Unmarked, which isn't a [ProductEvent] record")]
+    [InlineData("new Ping()", "context.Track is handed App.Ping, an operation, whose own call is its event")]
+    [InlineData("\"First Invoice Sent\"", "context.Track is handed string, which isn't a [ProductEvent] record")]
+    public async Task Track_takes_a_declared_event_by_its_type(string tracked, string? refused)
+    {
+        var contracts = await Compile("Contracts", Contracts);
+        Assert.Empty(contracts.Errors);
+
+        var output = await Compile("Application", $$"""
+            namespace App.Application;
+            internal static class Billing
+            {
+                public static void Sent(OperationContext context) => context.Track({{tracked}});
+            }
+            """, contracts.Reference());
+
+        var found = output.Errors.Where(e => e.Id == "LEVEE119").ToList();
+        if (refused is null)
+        {
+            Assert.Empty(found);
+            return;
+        }
+        Assert.StartsWith(refused, Message(Assert.Single(found)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Track_through_a_type_parameter_or_a_method_group_is_held_to_the_same()
+    {
+        var output = await Compile("Test", """
+            namespace App.Tests;
+            [ProductEvent] public sealed record FirstInvoiceSent(Guid InvoiceId);
+            internal static class Billing
+            {
+                public static void Sent<T>(OperationContext context, T sent) where T : class => context.Track(sent);
+                public static Action<object> Later(OperationContext context) => context.Track;
+                public static Action<FirstInvoiceSent> Declared(OperationContext context) => context.Track;
+            }
+            """);
+
+        Assert.Equal(["context.Track is handed T", "context.Track is handed object"],
+            output.Errors.Where(e => e.Id == "LEVEE119").Select(e => Message(e)[..Message(e).IndexOf(',', StringComparison.Ordinal)]));
+    }
+
+    [Theory]
+    [InlineData("[ProductEvent] public sealed record FirstInvoiceSent(Guid InvoiceId, int Cents, string? Note = null);", null)]
+    [InlineData("[ProductEvent(\"First Invoice Sent\")] public sealed record FirstInvoiceSent(Guid InvoiceId, List<int> Lines, Size Size);", null)]
+    [InlineData("[ProductEvent] public record FirstInvoiceSent(Guid InvoiceId);", "a product event is a public sealed record of its members")]
+    [InlineData("[ProductEvent] public sealed class FirstInvoiceSent { public Guid InvoiceId { get; init; } }", "a product event is a public sealed record of its members")]
+    [InlineData("[ProductEvent] internal sealed record FirstInvoiceSent(Guid InvoiceId);", "a product event is a public sealed record of its members")]
+    [InlineData("[ProductEvent] public sealed record FirstInvoiceSent<T>(T InvoiceId);", "a product event is a public sealed record of its members")]
+    [InlineData("public static class Outer { [ProductEvent] public sealed record FirstInvoiceSent(Guid InvoiceId); }", "a product event is a public sealed record of its members")]
+    [InlineData("[ProductEvent(Ignore = true)] public sealed record FirstInvoiceSent(Guid InvoiceId);", "Ignore = true leaves out an operation's own event, and this isn't an operation")]
+    [InlineData("[ProductEvent(\"\")] public sealed record FirstInvoiceSent(Guid InvoiceId);", "its [ProductEvent] name is empty")]
+    [InlineData("[ProductEvent(\"  \")] public sealed record FirstInvoiceSent(Guid InvoiceId);", "its [ProductEvent] name is empty")]
+    [InlineData("[ProductEvent] public sealed record FirstInvoiceSent(object Payload);", "its Payload is untyped")]
+    [InlineData("[ProductEvent] public sealed record FirstInvoiceSent(Dictionary<string, object> Properties);", "its Properties is untyped")]
+    [InlineData("[ProductEvent] public sealed record FirstInvoiceSent(Guid InvoiceId) { public int Cents { get; init; } }", "its App.FirstInvoiceSent declares a member or constructor besides its parameters")]
+    [InlineData("[ProductEvent] public sealed record FirstInvoiceSent(Dictionary<Size, int> BySize, int[,] Grid);", "its Grid is a many-dimensional array")]
+    [InlineData("[ProductEvent] public sealed record FirstInvoiceSent(Guid InvoiceId);\n[ProductEvent(\"FirstInvoiceSent\")] public sealed record Sent(Guid InvoiceId);", "its event is named 'FirstInvoiceSent', as App.FirstInvoiceSent's is")]
+    public async Task A_declared_event_is_a_public_sealed_record_in_the_contract_language(string declaration, string? refused)
+    {
+        var output = await Compile("Contracts", "namespace App;\npublic enum Size { Small, Large }\n" + declaration);
+
+        var found = output.Errors.Where(e => e.Id == "LEVEE119").ToList();
+        if (refused is null)
+        {
+            Assert.Empty(output.Errors);
+            return;
+        }
+        var message = Message(Assert.Single(found));
+        Assert.Contains(refused, message, StringComparison.Ordinal);
+        Assert.Contains("Fix: ", message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Contracts", false)]
+    [InlineData("Test", false)]
+    [InlineData("TestSupport", false)]
+    [InlineData("Application", true)]
+    [InlineData("Domain", true)]
+    [InlineData("Adapter", true)]
+    public async Task A_declared_event_is_the_contracts_or_a_tests_own(string role, bool refused)
+    {
+        var output = await Compile(role, "namespace App.Events;\n[ProductEvent] public sealed record FirstInvoiceSent(Guid InvoiceId);");
+
+        Assert.Equal(refused, output.Errors.Any(e => e.Id == "LEVEE119" && Message(e).Contains($"a product event is declared in a {role} project", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("[ProductEvent(\"Work Order Created\")]", null)]
+    [InlineData("[ProductEvent(Ignore = true)]", null)]
+    [InlineData("[ProductEvent]", null)]
+    [InlineData("[ProductEvent(\"\")]", "its [ProductEvent] name is empty")]
+    [InlineData("[ProductEvent(\"Work Order Created\", Ignore = true)]", "its [ProductEvent] names its event 'Work Order Created' and leaves it out")]
+    public async Task On_an_operation_it_names_the_operations_event_or_leaves_it_out(string attribute, string? refused)
+    {
+        var output = await Compile("Contracts", $$"""
+            namespace App;
+            {{attribute}}
+            [Operation("orders.create", "member", Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+            public sealed record CreateWorkOrder(Guid Id) : IOperation<int>;
+            """);
+
+        if (refused is null)
+        {
+            Assert.Empty(output.Errors);
+            // An operation's event is in its descriptor, not an event of its own.
+            Assert.DoesNotContain("LeveeEvent(", output.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
+            return;
+        }
+        Assert.Contains(refused, Message(Assert.Single(output.Errors, e => e.Id == "LEVEE119")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_declared_event_is_published_on_its_assembly_with_its_shape()
+    {
+        var output = await Compile("Contracts", """
+            namespace App;
+            public enum Plan { Free, Pro }
+            public sealed record Line(int Cents);
+            [ProductEvent("Trial Converted")] public sealed record TrialConverted(Plan Plan, List<Line> Lines, string? Coupon = null);
+            """);
+
+        Assert.Empty(output.Errors);
+        Assert.Contains("[assembly: global::Levee.LeveeEvent(typeof(global::App.TrialConverted), \"{\\\"type\\\":\\\"App.TrialConverted\\\",\\\"types\\\":{"
+            + "\\\"App.Line\\\":{\\\"kind\\\":\\\"record\\\",\\\"members\\\":[{\\\"name\\\":\\\"cents\\\",\\\"type\\\":\\\"int\\\"}]},"
+            + "\\\"App.Plan\\\":{\\\"kind\\\":\\\"enum\\\",\\\"values\\\":[\\\"free\\\",\\\"pro\\\"]},"
+            + "\\\"App.TrialConverted\\\":{\\\"kind\\\":\\\"record\\\",\\\"members\\\":[{\\\"name\\\":\\\"plan\\\",\\\"type\\\":\\\"App.Plan\\\"},"
+            + "{\\\"name\\\":\\\"lines\\\",\\\"type\\\":\\\"list<App.Line?>\\\"},{\\\"name\\\":\\\"coupon\\\",\\\"type\\\":\\\"string?\\\",\\\"default\\\":null}]}}}\")]",
+            output.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
+    }
+
+    private const string Drain = """
+        namespace App.Adapters;
+        internal static class Drain
+        {
+            public static object Takes(ProductEvent e, string other) => {0};
+        }
+        """;
+
+    [Theory]
+    [InlineData("e.Event == \"Work Order Created\"", "Event")]
+    [InlineData("e.Operation != \"orders.create\"", "Operation")]
+    [InlineData("\"orders.create\" == e.Operation", "Operation")]
+    [InlineData("e?.Operation == \"orders.create\"", "Operation")]
+    [InlineData("string.Equals(e.Event, \"Work Order Created\")", "Event")]
+    [InlineData("string.Equals(e.Event, \"Work Order Created\", StringComparison.OrdinalIgnoreCase)", "Event")]
+    [InlineData("StringComparer.Ordinal.Equals(e.Event, \"Work Order Created\")", "Event")]
+    [InlineData("e.Event.Equals(\"Work Order Created\")", "Event")]
+    [InlineData("\"Work Order Created\".Equals(e.Event)", "Event")]
+    [InlineData("e.Operation?.Equals(\"orders.create\") == true", "Operation")]
+    [InlineData("e is { Event: \"Work Order Created\" }", "Event")]
+    [InlineData("e.Operation is \"orders.create\" or \"orders.edit\"", "Operation")]
+    [InlineData("e.Operation is not \"orders.create\"", "Operation")]
+    [InlineData("e.Event switch { \"Work Order Created\" => 1, _ => 0 }", "Event")]
+    [InlineData("e switch { { Operation: \"orders.create\" } => 1, _ => 0 }", "Operation")]
+    public async Task A_drain_asks_an_event_by_its_type_never_its_name(string expression, string property)
+    {
+        var output = await Compile("Adapter", Drain.Replace("{0}", expression, StringComparison.Ordinal));
+
+        // Each name written is a name to fix: `is "a" or "b"` is two.
+        var refused = output.Errors.Where(e => e.Id == "LEVEE119").ToList();
+        Assert.NotEmpty(refused);
+        Assert.All(refused, r => Assert.StartsWith($"ProductEvent.{property} is compared to \"", Message(r), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_switch_statement_on_an_events_name_is_refused_at_each_case()
+    {
+        var output = await Compile("Adapter", """
+            namespace App.Adapters;
+            internal static class Drain
+            {
+                public static int Takes(ProductEvent e)
+                {
+                    switch (e.Event)
+                    {
+                        case "Work Order Created": return 1;
+                        case "Work Order Closed": return 2;
+                        default: return 0;
+                    }
+                }
+            }
+            """);
+
+        Assert.Equal(2, output.Errors.Count(e => e.Id == "LEVEE119"));
+    }
+
+    [Theory]
+    [InlineData("e.Is<Uri>()")]
+    [InlineData("e.Kind == \"custom\"")]
+    [InlineData("e.Source == \"committed\"")]
+    [InlineData("e.Operation == null")]
+    [InlineData("e.Event == other")]
+    [InlineData("e.Event.Length == 3")]
+    [InlineData("e.Operation is null")]
+    [InlineData("e is { Kind: \"operation\" }")]
+    public async Task Asking_by_type_or_reading_another_member_is_no_comparison_by_name(string expression)
+    {
+        var output = await Compile("Adapter", Drain.Replace("{0}", expression, StringComparison.Ordinal));
+
+        Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE119");
+    }
+
+    [Fact]
+    public async Task A_test_asserts_the_names_its_events_go_by()
+    {
+        var output = await Compile("Test", Drain.Replace("{0}", "e.Event == \"Work Order Created\"", StringComparison.Ordinal));
+
+        Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE119");
+    }
+}

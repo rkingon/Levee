@@ -186,6 +186,15 @@ internal static class Known
 
     public const string MetadataAttribute = "Levee.OperationMetadataAttribute";
 
+    public const string ProductEventAttribute = "Levee.ProductEventAttribute";
+
+    /// <summary>
+    /// An operation as the dispatcher counts one, for what a <c>[ProductEvent]</c> on it means: it implements <c>IOperation</c>,
+    /// or says it's one (<c>[Operation]</c>), however else it's malformed (LEVEE104).
+    /// </summary>
+    public static bool IsOperation(INamedTypeSymbol type) =>
+        type.AllInterfaces.Any(i => i.ToDisplayString() == Operation) || type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == OperationAttribute);
+
     /// <summary>Levee's own generic interface <paramref name="name"/> of <paramref name="arity"/>, constructed or not.</summary>
     public static bool Is(INamedTypeSymbol type, string name, int arity) =>
         type.Name == name && type.Arity == arity && type.ContainingNamespace is { Name: "Levee", ContainingNamespace.IsGlobalNamespace: true };

@@ -24,6 +24,10 @@ Levee.AdapterSetupAttribute
 Levee.AdapterSetupAttribute.AdapterSetupAttribute() -> void
 Levee.IEventDrain
 Levee.JsonLinesEventDrain
+Levee.LeveeEventAttribute
+Levee.LeveeEventAttribute.Contract.get -> string!
+Levee.LeveeEventAttribute.Event.get -> System.Type!
+Levee.LeveeEventAttribute.LeveeEventAttribute(System.Type! event, string! contract) -> void
 Levee.LeveeOptions.AppVersion.get -> string?
 Levee.LeveeOptions.AppVersion.set -> void
 Levee.OperationContext.Track<TEvent>(TEvent! productEvent) -> void

@@ -122,6 +122,8 @@ there's no flag that passes one otherwise.
 | Its result carries no `[Secret]` now | no | A retry under its key is answered what was kept. |
 | A write that's a read now (and answers once still) | yes | A read's key is ignored, so what was kept under a key is never read again: a retry under its key runs it again rather than answering what it did. |
 | Its summary changed | no | |
+| Its product event renamed, or left out now (`[ProductEvent(Ignore = true)]`) | yes | A report downstream is keyed by the event's name ([below](#events)). |
+| A product event now, where it was left out | no | |
 
 ### Members, values and cases
 
@@ -203,9 +205,47 @@ An input's member removed is breaking either way, since a caller and a job carry
 Retiring it doesn't make the platform skip it, which would lose a value sent with it unseen; it keeps the name from coming
 back once nothing is left that carries it.
 
+## Events
+
+Every operation is a product event under its catalog name, and a `[ProductEvent]` record in Contracts is an event of the
+app's own, tracked from a handler (LEVEE119). Downstream, a report is keyed by an event's name and reads its members, so the
+catalog publishes both, and `diff` holds them as it holds an operation's result: the platform writes them, and what reads
+them was built on the published catalog.
+
+An operation's entry carries `event` only where its event isn't its name: the name `[ProductEvent("Invoice Issued")]`
+gives it, or `null` for one left out (`[ProductEvent(Ignore = true)]`). The events the app declares are listed under
+`events`, each with its name (its attribute's, or its type's), its record and every type it reaches, described as an
+operation's are; the generator writes each one's shape into its assembly (`LeveeEventAttribute`). A Host publishes the
+events declared beside the operations it serves, not those of a Contracts project it only calls. A catalog with no event
+renamed, left out or declared is the list of its operations, as every release before wrote it; one with events is an
+object of the two:
+
+```json
+{
+  "operations": [ ... ],
+  "events": [
+    {
+      "name": "Trial Converted",
+      "type": "Acme.Billing.Contracts.TrialConverted",
+      "types": { ... }
+    }
+  ]
+}
+```
+
+| Change | Breaking | Why |
+|---|---|---|
+| An operation's event renamed | yes | A report keyed by the old name stops counting it, and counts the new one as another event. |
+| An operation's event left out now | yes | A report keyed by it stops counting it, and a receiver acting on it is never sent it again. |
+| An operation's event no longer left out | no | |
+| A declared event renamed (its record under a new name) | yes | As an operation's. |
+| A declared event removed | yes | As one left out. |
+| A declared event added | no | |
+| A declared event's members | as a result's | Written by the platform you're deploying and read by a reader built on the published catalog, tolerantly; and kept in the audit by the published platform, delivered after the deploy (a drain behind, or one reading from the beginning) to what reads it now. So what strands a result strands an event: a member added without a default, one removed (one with a default unless its name is retired), a value added to an enum, null taken now. |
+
 ## What it can't see
 
 The wire's shape, not what's done with it. A record's constructor or a value object's converter that refuses more than it
-did, a handler that behaves differently, an `[OperationMetadata]` attribute, and Levee's own error codes (which come with
+did, a handler that behaves differently, an `[OperationMetadata]` attribute (`[ProductEvent]` aside, [above](#events)), and Levee's own error codes (which come with
 Levee's version) aren't in the catalog. Neither is a process's input: a queued process is found by its input's type, not
 an operation's name.

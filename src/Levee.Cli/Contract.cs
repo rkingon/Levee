@@ -321,9 +321,49 @@ internal static class CatalogNames
 /// <summary>What the generator writes into the build for each operation (<c>LeveeContractAttribute</c>).</summary>
 internal sealed record ContractView(string Input, TypeRef Result, bool Replayable, IReadOnlyDictionary<string, TypeShape> Types);
 
+/// <summary>What the generator writes into the build for each product event the app declares (<c>LeveeEventAttribute</c>).</summary>
+internal sealed record EventContractView(string Type, IReadOnlyDictionary<string, TypeShape> Types);
+
+/// <summary>
+/// What an operation's product events are called where it isn't its catalog name (<c>[ProductEvent]</c> on it): another
+/// name, or none at all (<see cref="Name"/> null, <c>Ignore = true</c>), written <c>null</c>. Downstream reports are keyed by it.
+/// </summary>
+[JsonConverter(typeof(OperationEventJson))]
+internal sealed record OperationEvent(string? Name)
+{
+    /// <summary>No event at all: the operation is <c>[ProductEvent(Ignore = true)]</c>.</summary>
+    public static OperationEvent None { get; } = new((string?)null);
+
+    private sealed class OperationEventJson : JsonConverter<OperationEvent>
+    {
+        public override bool HandleNull => true;
+
+        public override OperationEvent Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.TokenType switch
+        {
+            JsonTokenType.Null => None,
+            JsonTokenType.String when reader.GetString() is { } name && !string.IsNullOrWhiteSpace(name) => new(name),
+            _ => throw new JsonException("An operation's event is the name it goes by, never empty, or null when it's no event."),
+        };
+
+        public override void Write(Utf8JsonWriter writer, OperationEvent value, JsonSerializerOptions options)
+        {
+            if (value.Name is null)
+            {
+                writer.WriteNullValue();
+            }
+            else
+            {
+                writer.WriteStringValue(value.Name);
+            }
+        }
+    }
+}
+
 /// <summary>
 /// The published catalog, <c>catalog.json</c> beside the project it's the catalog of: what <c>dotnet levee catalog --json</c>
-/// prints, committed, so a change to it is reviewed as a diff. Written the one way, so the same catalog is the same text.
+/// prints, committed, so a change to it is reviewed as a diff. Written the one way, so the same catalog is the same text:
+/// the list of its operations, or, once the app declares product events, an object of its operations and its events, so a
+/// catalog with none reads as it always has.
 /// </summary>
 internal static class CatalogFile
 {
@@ -342,97 +382,111 @@ internal static class CatalogFile
 
     public static string Beside(string project) => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(project))!, Name);
 
-    public static string Serialize(IReadOnlyList<CatalogCommand.OperationView> operations) => JsonSerializer.Serialize(operations, Options) + "\n";
+    public static string Serialize(CatalogCommand.CatalogView catalog) => JsonSerializer.Serialize(catalog, Options) + "\n";
 
-    public static void Write(string path, IReadOnlyList<CatalogCommand.OperationView> operations) =>
-        File.WriteAllText(path, Serialize(operations), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    public static void Write(string path, CatalogCommand.CatalogView catalog) =>
+        File.WriteAllText(path, Serialize(catalog), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
     /// <summary>A catalog read back, every type it names described: one that isn't is no catalog this command wrote.</summary>
-    public static IReadOnlyList<CatalogCommand.OperationView> Parse(string text, string source)
+    public static CatalogCommand.CatalogView Parse(string text, string source)
     {
-        IReadOnlyList<CatalogCommand.OperationView>? operations;
+        CatalogCommand.CatalogView? catalog;
         try
         {
-            operations = JsonSerializer.Deserialize<IReadOnlyList<CatalogCommand.OperationView>>(text, Options);
+            catalog = JsonSerializer.Deserialize<CatalogCommand.CatalogView>(text, Options);
         }
         catch (JsonException e)
         {
             throw Unwritten(source, e.Path is { } at && !e.Message.Contains(at, StringComparison.Ordinal) ? $"{e.Message} at {at}" : e.Message);
         }
-        if (operations is null)
+        if (catalog is null)
         {
             throw Unwritten(source, "it's null");
         }
         // The wire holds a member's nullability, not a list's items or a map's values: those are checked here.
-        if (Null(operations) is { } hole)
+        if (Null(catalog) is { } hole)
         {
             throw Unwritten(source, hole);
         }
-        if (operations.GroupBy(o => o.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } twice)
+        if (catalog.Operations.GroupBy(o => o.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } twice)
         {
             throw Unwritten(source, $"{twice.Key} is in it twice");
         }
-        if (Twice(operations) is { } named)
+        if (catalog.Events.GroupBy(e => e.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } eventTwice)
+        {
+            throw Unwritten(source, $"the event {eventTwice.Key} is in it twice");
+        }
+        var contracts = Contracts(catalog).ToList();
+        if (contracts.Select(Twice).FirstOrDefault(t => t is not null) is { } named)
         {
             throw Unwritten(source, named);
         }
-        foreach (var operation in operations)
+        foreach (var contract in contracts)
         {
-            if (Undescribed(operation) is { } missing)
+            if (Undescribed(contract) is { } missing)
             {
-                throw Unwritten(source, $"{operation.Name} names {missing}, which its types don't describe");
+                throw Unwritten(source, $"{contract.Label} names {missing}, which its types don't describe");
             }
-            foreach (var @case in operation.Types.Values.OfType<ChoiceShape>().SelectMany(c => c.Cases))
+            foreach (var @case in contract.Types.Values.OfType<ChoiceShape>().SelectMany(c => c.Cases))
             {
-                var problem = operation.Types.TryGetValue(@case.Type.Name, out var shape)
+                var problem = contract.Types.TryGetValue(@case.Type.Name, out var shape)
                     ? ContractLanguage.CaseProblem(@case.Type.Name, Kind(shape))
                     : $"names {@case.Type.Name} as a case, which its types don't describe";
                 if (problem is not null)
                 {
-                    throw Unwritten(source, $"{operation.Name}'s choice {problem}");
+                    throw Unwritten(source, $"{contract.Label}'s choice {problem}");
                 }
             }
         }
-        return operations;
+        // A product event is a record of its members (LEVEE119), which the audit writes as an object.
+        if (catalog.Events.FirstOrDefault(e => e.Types[e.Type] is not RecordShape) is { } unrecorded)
+        {
+            throw Unwritten(source, $"the event {unrecorded.Name}'s type {unrecorded.Type} isn't a record");
+        }
+        return catalog;
     }
+
+    /// <summary>One place the catalog describes types: an operation, from its input and its result; an event, from its record.</summary>
+    private sealed record Contract(string Label, IReadOnlyDictionary<string, TypeShape> Types, IReadOnlyList<TypeRef> Roots);
+
+    private static IEnumerable<Contract> Contracts(CatalogCommand.CatalogView catalog) =>
+        catalog.Operations.Select(o => new Contract(o.Name, o.Types, [new NamedRef(o.Type, false), o.Result]))
+            .Concat(catalog.Events.Select(e => new Contract($"the event {e.Name}", e.Types, [new NamedRef(e.Type, false)])));
 
     /// <summary>
     /// Where a type names two of its parts as the wire reads one, which the contract language refuses, so no build writes it,
     /// or null: a record's members or an enum's values whatever their case, a choice's cases by their discriminator or by
     /// the type each is.
     /// </summary>
-    private static string? Twice(IReadOnlyList<CatalogCommand.OperationView> operations)
+    private static string? Twice(Contract contract)
     {
         static string? Repeated<T>(IEnumerable<T> parts, IEqualityComparer<T> same) =>
             parts.GroupBy(p => p, same).FirstOrDefault(g => g.Count() > 1) is { } twice
                 ? string.Join(" and ", twice.Select(p => p!.ToString()).Distinct(StringComparer.Ordinal))
                 : null;
-        foreach (var operation in operations)
+        foreach (var (name, shape) in contract.Types)
         {
-            foreach (var (name, shape) in operation.Types)
+            var repeated = shape switch
             {
-                var repeated = shape switch
+                RecordShape record => Repeated(record.Members.Select(m => m.Name), StringComparer.OrdinalIgnoreCase),
+                EnumShape values => Repeated(values.Values, StringComparer.OrdinalIgnoreCase),
+                ChoiceShape choice => Repeated(choice.Cases.Select(c => c.Discriminator), EqualityComparer<Discriminator>.Default)
+                    ?? Repeated(choice.Cases.Select(c => c.Type.ToString()), StringComparer.Ordinal),
+                _ => null,
+            };
+            if (repeated is not null)
+            {
+                return $"{contract.Label}: its type {name} names {repeated} twice";
+            }
+            if (shape is RecordShape { Retired: { } retired } kept)
+            {
+                if (Repeated(retired, StringComparer.OrdinalIgnoreCase) is { } twice)
                 {
-                    RecordShape record => Repeated(record.Members.Select(m => m.Name), StringComparer.OrdinalIgnoreCase),
-                    EnumShape values => Repeated(values.Values, StringComparer.OrdinalIgnoreCase),
-                    ChoiceShape choice => Repeated(choice.Cases.Select(c => c.Discriminator), EqualityComparer<Discriminator>.Default)
-                        ?? Repeated(choice.Cases.Select(c => c.Type.ToString()), StringComparer.Ordinal),
-                    _ => null,
-                };
-                if (repeated is not null)
-                {
-                    return $"{operation.Name}: its type {name} names {repeated} twice";
+                    return $"{contract.Label}: its type {name} retires {twice} twice";
                 }
-                if (shape is RecordShape { Retired: { } retired } kept)
+                if (kept.Members.FirstOrDefault(m => kept.Retires(m.Name)) is { } reused)
                 {
-                    if (Repeated(retired, StringComparer.OrdinalIgnoreCase) is { } twice)
-                    {
-                        return $"{operation.Name}: its type {name} retires {twice} twice";
-                    }
-                    if (kept.Members.FirstOrDefault(m => kept.Retires(m.Name)) is { } reused)
-                    {
-                        return $"{operation.Name}: its type {name} has a member under {reused.Name}, a name it retired";
-                    }
+                    return $"{contract.Label}: its type {name} has a member under {reused.Name}, a name it retired";
                 }
             }
         }
@@ -440,40 +494,49 @@ internal static class CatalogFile
     }
 
     /// <summary>Where the catalog holds null in a list or a map, which nothing it writes does, or null.</summary>
-    private static string? Null(IReadOnlyList<CatalogCommand.OperationView?> operations)
+    private static string? Null(CatalogCommand.CatalogView catalog)
     {
+        IReadOnlyList<CatalogCommand.OperationView?> operations = catalog.Operations;
+        IReadOnlyList<CatalogCommand.EventView?> events = catalog.Events;
         if (operations.Any(o => o is null))
         {
             return "an operation is null";
         }
-        foreach (var operation in operations.OfType<CatalogCommand.OperationView>())
+        if (events.Any(e => e is null))
+        {
+            return "an event is null";
+        }
+        foreach (var operation in catalog.Operations)
         {
             var hole = operation.Errors.Any(e => e is null) ? "its errors hold null"
                 : operation.Refusals.Any(r => r is null) ? "its refusals hold null"
-                : operation.Types.FirstOrDefault(t => t.Value is null) is { Key: { } empty } ? $"its type {empty} is null"
-                : operation.Types.FirstOrDefault(t => t.Value switch
-                    {
-                        RecordShape record => record.Members.Any(m => m is null) || record.Retired?.Any(r => r is null) == true,
-                        EnumShape values => values.Values.Any(v => v is null),
-                        ChoiceShape choice => choice.Cases.Any(c => c is null),
-                        _ => false,
-                    }) is { Key: { } holding } ? $"its type {holding} holds null"
-                : null;
+                : Null(operation.Types);
             if (hole is not null)
             {
                 return $"{operation.Name}: {hole}";
             }
         }
-        return null;
+        return catalog.Events.Select(e => Null(e.Types) is { } hole ? $"the event {e.Name}: {hole}" : null).FirstOrDefault(h => h is not null);
     }
+
+    private static string? Null(IReadOnlyDictionary<string, TypeShape> types) =>
+        types.FirstOrDefault(t => t.Value is null) is { Key: { } empty } ? $"its type {empty} is null"
+        : types.FirstOrDefault(t => t.Value switch
+            {
+                RecordShape record => record.Members.Any(m => m is null) || record.Retired?.Any(r => r is null) == true,
+                EnumShape values => values.Values.Any(v => v is null),
+                ChoiceShape choice => choice.Cases.Any(c => c is null),
+                _ => false,
+            }) is { Key: { } holding } ? $"its type {holding} holds null"
+        : null;
 
     private static CliException Unwritten(string source, string why) =>
         new($"{source} isn't a catalog dotnet levee catalog writes ({why}). Fix: write it again, dotnet levee catalog --write, and review the change.");
 
-    /// <summary>The first named type the operation reaches that its types don't describe, or null.</summary>
-    private static string? Undescribed(CatalogCommand.OperationView operation)
+    /// <summary>The first named type the contract reaches that its types don't describe, or null.</summary>
+    private static string? Undescribed(Contract contract)
     {
-        var pending = new Stack<TypeRef>([new NamedRef(operation.Type, false), operation.Result]);
+        var pending = new Stack<TypeRef>(contract.Roots);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         while (pending.TryPop(out var type))
         {
@@ -487,7 +550,7 @@ internal static class CatalogFile
                     pending.Push(map.Value);
                     break;
                 case NamedRef named when seen.Add(named.Name):
-                    if (!operation.Types.TryGetValue(named.Name, out var shape))
+                    if (!contract.Types.TryGetValue(named.Name, out var shape))
                     {
                         return named.Name;
                     }
