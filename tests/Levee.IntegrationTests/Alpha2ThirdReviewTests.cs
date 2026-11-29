@@ -21,7 +21,11 @@ public sealed class Alpha2ThirdReviewTests(PostgresFixture postgres) : IClassFix
             " grant usage on schema audit_legacy to app; grant select on audit_legacy.lookup to app;" +
             LeveeSchema.Grants("app"));
         await using var app = NpgsqlDataSource.Create(postgres.App);
-        await using var grants = app.CreateCommand("select has_table_privilege('audit_legacy.lookup', 'select')");
+        // Found by its catalog row: the schema's usage is revoked too, so its name no longer resolves for the role.
+        await using var grants = app.CreateCommand("""
+            select has_table_privilege(c.oid, 'select') or has_schema_privilege(n.oid, 'usage')
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'audit_legacy' and c.relname = 'lookup'
+            """);
         Assert.Equal(false, await grants.ExecuteScalarAsync(Ct));
     }
 

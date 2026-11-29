@@ -29,7 +29,21 @@ public sealed class ProductEventAnalyzer : DiagnosticAnalyzer
             {
                 return;
             }
-            start.RegisterOperationAction(c => Known.Unless(c, () => OnTrack(c, operationContext)), OperationKind.Invocation, OperationKind.MethodReference);
+            // A type's findings are reported as the type ends, in source order: its members' bodies are analyzed concurrently, and
+            // reported as each finished, two in one type came out in either order from one build to the next.
+            start.RegisterSymbolStartAction(type =>
+            {
+                var found = new System.Collections.Concurrent.ConcurrentQueue<Diagnostic>();
+                type.RegisterOperationAction(c => Known.Unless(c, () => OnTrack(c, operationContext, found.Enqueue)), OperationKind.Invocation,
+                    OperationKind.MethodReference);
+                type.RegisterSymbolEndAction(end =>
+                {
+                    foreach (var diagnostic in found.OrderBy(d => d.Location.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(d => d.Location.SourceSpan.Start))
+                    {
+                        end.ReportDiagnostic(diagnostic);
+                    }
+                });
+            }, SymbolKind.NamedType);
             // A test asserts the names an app's events go by: that's what it's for.
             if (!Roles.IsTest(role))
             {
@@ -39,7 +53,7 @@ public sealed class ProductEventAnalyzer : DiagnosticAnalyzer
         });
     }
 
-    private static void OnTrack(OperationAnalysisContext context, INamedTypeSymbol operationContext)
+    private static void OnTrack(OperationAnalysisContext context, INamedTypeSymbol operationContext, Action<Diagnostic> report)
     {
         var method = context.Operation switch
         {
@@ -64,7 +78,7 @@ public sealed class ProductEventAnalyzer : DiagnosticAnalyzer
         };
         if (improvised is { } found)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.EventImprovised, context.Operation.Syntax.GetLocation(), found.What, found.Why));
+            report(Diagnostic.Create(Descriptors.EventImprovised, context.Operation.Syntax.GetLocation(), found.What, found.Why));
         }
     }
 

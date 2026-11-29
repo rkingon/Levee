@@ -71,7 +71,7 @@ public sealed class Alpha2ReleaseReviewTests(PostgresFixture postgres) : IClassF
         await using var reset = owner.CreateCommand(LeveeSchema.Grants("review_retry_app", "review_product"));
         var error = await Assert.ThrowsAsync<PostgresException>(() => reset.ExecuteNonQueryAsync(Ct));
         Assert.Contains("review_supplier_data.prices", error.MessageText, StringComparison.Ordinal);
-        Assert.Contains("default privileges of review_supplier", error.MessageText, StringComparison.Ordinal);
+        Assert.Contains("default privileges on new relations belonging to role review_supplier", error.MessageText, StringComparison.Ordinal);
         await using var repair = supplier.CreateCommand("""
             revoke select(id) on review_supplier_data.prices from review_retry_app;
             alter default privileges in schema review_supplier_data revoke select on tables from review_retry_app;
