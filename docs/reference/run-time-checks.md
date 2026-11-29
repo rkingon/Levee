@@ -127,6 +127,14 @@ Row-level security doesn't hold what the app's role can read and write, so every
 … is a platform operation raising … with no scope, which would reach every unscoped watcher and none of the scope whose rows changed. Fix: name it: RaiseAsync(kind, key, scope, ct), once for each scope it changed.
 ```
 
+## Testing
+
+### Jobs without tables
+
+```text wrap
+Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchema on, or install them in the app's migrations (OxbowSchema.GetMigrations).
+```
+
 ## Vendor calls
 
 ### Acts outside external
