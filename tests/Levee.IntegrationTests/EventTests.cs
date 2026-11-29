@@ -57,7 +57,7 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
-        var oxbow = builder.Services.AddLeveeOxbow().AddLeveeJobs();
+        var oxbow = builder.Services.AddLeveeOxbow(postgres.JobsSource).AddLeveeJobs();
         foreach (var (name, from, drain, more) in drains)
         {
             oxbow.AddLeveeEvents(name, from, _ => drain, o =>

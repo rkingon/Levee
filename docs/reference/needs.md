@@ -165,7 +165,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ### Product analytics: what every caller did, without instrumenting each screen
 
-- `IEventDrain`: AddLeveeOxbow(...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => o.ConnectionString = &lt;the drain role's>) and an IEventDrain: every operation is an event, nothing tracked by hand; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. Rename or leave one out with [ProductEvent] on the operation. ([Product events](../events.md))
+- `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => o.ConnectionString = &lt;the drain role's>) and an IEventDrain: every operation is an event, nothing tracked by hand; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. Rename or leave one out with [ProductEvent] on the operation. ([Product events](../events.md))
 
 ### Seeing what the platform serves (every operation, its input, result and errors)
 
