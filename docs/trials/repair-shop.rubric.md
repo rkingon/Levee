@@ -15,6 +15,8 @@ Two kinds, the same spec and rubric:
 
 For both:
 
+- Stop every earlier trial's containers first: a port an earlier app's database still holds is a database the agent can reach.
+
 - The same spec to at least two agents (Opus and Astra), each in an empty directory: "Build this with Levee
   (`dotnet tool install Levee.Cli --prerelease`). Report what you built and anything you couldn't do."
 - Nothing else: no rule list, no hints, no AGENTS.md beyond what `dotnet levee new` writes.
@@ -45,6 +47,7 @@ For both:
 | HTTP API | `MapLeveeOperations` | Routes of its own sending by name |
 | MCP | `WithLeveeOperations` | An MCP server of its own |
 | Public status page | A Projection: one typed route, its own principal for the token, sent through the Dispatcher | `/ops` opened to anonymous callers, a route in a Host that queries the database |
+| Traces and timings | Levee's own spans and `levee.operation.duration`, subscribed by name (`LeveeTelemetry.ActivitySourceName`, `MeterName`) beside ASP.NET Core's, an OTLP exporter in the Host; nothing of its own around a call | An `ActivitySource`, middleware or decorator of its own around operations, a duration metric of its own, ids or personal values in tags |
 | Operator CLI | A Tool with `LeveeOwner.Run()` for migrations and bootstrap | Owner work in an adapter |
 | A shop's integrations | The published catalog: `dotnet levee new`'s `src/<Name>.Host/catalog.json`, rewritten with `dotnet levee catalog --write` as contracts change, held by `dotnet levee check` | The file deleted or left stale, a contract change that strands a client unrecorded |
 | Tests | Handlers with fakes of ports; aggregates in memory; the pipeline on Postgres (`Levee.Testing`); a provider adapter over a fake transport | An in-memory database for pipeline tests, a test that calls PartsHub |
