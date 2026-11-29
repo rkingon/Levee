@@ -20,10 +20,15 @@ public sealed class Subscription : IAggregateRoot
 
     public static Subscription Start(Guid id, string tenant, decimal monthly, DateOnly from) => new(id, tenant, monthly, from);
 
-    /// <summary>The next billing period, named by the month it starts, so deciding it again from the same state names the same one.</summary>
+    /// <summary>The billing period to pay next, named by the month it starts.</summary>
+    public string NextPeriod => PaidThrough.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+
+    /// <summary>Whether <paramref name="period"/> is paid: renewing it again changes nothing and charges nothing.</summary>
+    public bool Paid(string period) => string.CompareOrdinal(period, NextPeriod) < 0;
+
     public BillingPeriod Renew()
     {
-        var period = new BillingPeriod(PaidThrough.ToString("yyyy-MM", CultureInfo.InvariantCulture), Monthly);
+        var period = new BillingPeriod(NextPeriod, Monthly);
         PaidThrough = PaidThrough.AddMonths(1);
         return period;
     }

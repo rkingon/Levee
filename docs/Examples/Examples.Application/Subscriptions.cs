@@ -23,10 +23,19 @@ internal sealed class RenewSubscriptionHandler(ISubscriptions subscriptions, IJo
         {
             return Error.NotFound("subscriptions.unknown", "No such subscription.");
         }
-        var period = subscription.Renew();
         // begin-snippet: key-enqueue
-        // The operation that decides to charge copies what the charge is into the job's input: its send id names the
-        // subscription and the period it's for, so the operation run again makes the same one.
+        // The period is the command's, and one already paid is renewed again as nothing: the same intent arriving twice (a
+        // second job, an operator's rerun) charges once. The send id names the subscription and that period, so the
+        // charge is one act at the vendor however often its job is sent.
+        if (subscription.Paid(operation.Period))
+        {
+            return Unit.Value;
+        }
+        if (operation.Period != subscription.NextPeriod)
+        {
+            return Error.Validation("subscriptions.period_ahead", $"The next period to pay is {subscription.NextPeriod}.");
+        }
+        var period = subscription.Renew();
         var queued = await jobs.EnqueueAsync(new ChargeSubscription(subscription.Id, period.Amount, SendId: $"{subscription.Id}:{period.Id}"), null, ct);
         // end-snippet
         return queued.Map(_ => Unit.Value);

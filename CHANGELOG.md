@@ -264,7 +264,7 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   reads a CRLF checkout as LF.
 - [Vendor calls](docs/providers.md) and [Clients, catalog & MCP](docs/clients.md) follow the guide template, their code
   compiled (`docs/Examples`, with a Client project; a key made at send time is LEVEE023's wrong shape, a retired name
-  taken again LEVEE104's). Vendor calls drops its pre-alpha.4 migration (`SafeToRepeat`, `Repeats`; alpha.4's notes
+  taken again LEVEE104's; `Examples.Tests` renews a subscription twice for one period and gets one charge key, and calls the guide's MCP server's `tools/call` against Postgres). Vendor calls drops its pre-alpha.4 migration (`SafeToRepeat`, `Repeats`; alpha.4's notes
   below keep it) and links each open question it named to its decision. The catalog's start refusals (a contract outside
   the language, a default the wire can't write back, a read answering a `[Secret]`, an External operation not declared
   `Idempotent`, a value object written as an enum) and a typed client's key header on an unkeyed action are declared on

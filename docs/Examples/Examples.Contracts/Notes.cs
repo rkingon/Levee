@@ -18,7 +18,7 @@ public sealed record CreateNote(Guid Id, string Tenant, string Text) : IOperatio
 public sealed record ListTenants : IOperation<IReadOnlyList<TenantView>>;
 // end-snippet
 
-[Operation("players.get", "member", Summary = "A player.", Unscoped = true)]
+[Operation("players.get", "anyone", Summary = "A player.", Unscoped = true)]
 public sealed record GetPlayer(Guid Id) : IOperation<PlayerView>;
 
 // begin-snippet: retired-name

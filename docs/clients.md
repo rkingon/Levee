@@ -54,17 +54,24 @@ Agents, through the app's MCP server:
 
 <!-- snippet: mcp-server -->
 ```csharp
-// A tool per operation a client may call, sent through the dispatcher as the principal the request resolves to.
-public static IServiceCollection AddAgentTools(this IServiceCollection services)
+// Over stdio the server is a process the operator's agent launches, so the session has one caller, named where it's
+// launched (Agent:Name); a server over HTTP resolves each request's own user instead (request.User).
+public static IServiceCollection AddAgentTools(this IServiceCollection services, IConfiguration configuration)
 {
     services.AddMcpServer()
         .WithStdioServerTransport()
-        .WithLeveeOperations(o =>
-        {
-            o.Principal = request => ValueTask.FromResult<Principal?>(request.User?.Identity?.Name is { } name ? new Agent(name) : null);
-            o.Include = operation => operation.Effects == Effects.Read;
-        });
+        .WithAgentTools(configuration);
     return services;
+}
+
+public static IMcpServerBuilder WithAgentTools(this IMcpServerBuilder mcp, IConfiguration configuration)
+{
+    var agent = new Agent(configuration["Agent:Name"] ?? throw new InvalidOperationException("Agent:Name is who this session's calls run as."));
+    return mcp.WithLeveeOperations(o =>
+    {
+        o.Principal = _ => ValueTask.FromResult<Principal?>(agent);
+        o.Include = operation => operation.Effects == Effects.Read;
+    });
 }
 ```
 <!-- end-snippet -->
@@ -74,8 +81,9 @@ public static IServiceCollection AddAgentTools(this IServiceCollection services)
 `MapLeveeOperations` (`/ops`) is the platform's own surface; `Levee.Client` is how its own clients reach it.
 `SendAsync` writes the input on the contract's wire and refuses what the platform would refuse before sending it. It
 retries a transient failure (`Retries`, 2; from `RetryDelay`, 200 ms, doubling, or the wait the platform names) within
-`RetryWindow` (30 seconds) of the first send, and every write carries an idempotency key kept across its retries, so it's
-written once. It reads an answer tolerantly, skipping a member it doesn't know, so a member the platform adds strands no
+`RetryWindow` (30 seconds) of the first send. By default (`IdempotencyKeys`) a write carries an idempotency key kept
+across its retries, so what it commits in its own transaction is written once; with keys off, a write is sent once,
+never retried. It reads an answer tolerantly, skipping a member it doesn't know, so a member the platform adds strands no
 client. Anything that isn't the platform's own answer (a connection refused, a body cut off, a proxy's sign-in page) is
 `platform.unreachable`, Unavailable; the caller's cancellation is thrown. `SubscribeAsync` opens a subscription's stream
 ([Subscriptions](subscriptions.md)).
@@ -156,7 +164,8 @@ required, holds a member to its nullability, refuses a value it can't name (an e
 whatever their case. A kept answer is judged as written by any release before, since a key's answer or a step's outlives
 a release. Who reads across the deploy follows from the operation: an internal one has no client outside the build, only
 its jobs and what it kept; one a job can't run (`Idempotency.None`) has no job and no step; a read keeps nothing under a
-key; a result that may carry a `[Secret]` is never kept; a subscription is never queued and its items never kept.
+key; a result that may carry a `[Secret]` is never kept under a key, though a sealed process's step keeps it as
+ciphertext and reads it back, so a step's reader remains; a subscription is never queued and its items never kept.
 
 Every difference fails `diff`, breaking or not: a change left out of `catalog.json` would hide the next one (an optional
 member added unrecorded, then removed).
@@ -284,13 +293,15 @@ with Levee's version). Nor a process's input: a queued process is found by its i
 - **The build:** a contract is in the contract language, its defaults and enums written as the wire reads them, and no
   member under a name its record retired ([LEVEE104](rules.md#levee104-operations-are-declared-whole)); what a job keeps
   is too ([LEVEE115](rules.md#levee115-what-a-job-keeps-is-in-the-contract-language)); a Client project references only
-  Contracts and Kernel, a Projection nothing past Contracts
+  Kernel, Contracts and other Client projects, a Projection only Kernel, Contracts and other Projections
   ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)).
 - **The catalog:** `dotnet levee diff` and `check` fail on every change `catalog.json` doesn't record, and name each that
   strands a client, a job or a kept answer, with its fix.
 - **Startup:** the catalog refuses, before the first operation, a contract outside the language, a read whose answer
   carries a `[Secret]`, and an External operation that doesn't declare its repeat harmless
-  ([startup checks](reference/startup-checks.md#clients-catalog--mcp)); `Levee.Mcp` refuses two tools of one name.
+  ([startup checks](reference/startup-checks.md#clients-catalog--mcp)); `Levee.Mcp` refuses two tools of one name. The
+  same contract-language checks hold a process's step result at run time, before the step acts, since a process's
+  types aren't in the catalog.
 
 `src/Shared/ContractLanguage.cs` holds the language's refusals (a choice's case, an enum, a retired name) once, compiled
 into the analyzer, the start check and the CLI, so a build can't publish a catalog its own parse refuses: they're

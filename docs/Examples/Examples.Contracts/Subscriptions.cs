@@ -2,9 +2,9 @@ using Levee;
 
 namespace Examples.Contracts;
 
-[Operation("subscriptions.renew", "member", Summary = "Starts a subscription's next billing period and charges for it.", Effects = Effects.Write,
-    Idempotency = Idempotency.Conflicts, Errors = ["subscriptions.unknown"])]
-public sealed record RenewSubscription(Guid Subscription, string Tenant) : IOperation<Unit>, IScopedOperation
+[Operation("subscriptions.renew", "member", Summary = "Pays a subscription's billing period, named by its month (2026-11), and charges for it once.",
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["subscriptions.unknown", "subscriptions.period_ahead"])]
+public sealed record RenewSubscription(Guid Subscription, string Tenant, string Period) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }

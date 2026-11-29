@@ -2,8 +2,9 @@ namespace Levee;
 
 /// <summary>
 /// What the catalog refuses as it's made, before the first operation: LEVEE104, LEVEE105 and LEVEE116 again, from the wire's
-/// own metadata, for whatever the build didn't see. The contract language's own refusals (a choice's case, an enum, a retired
-/// name) stay in <see cref="ContractLanguage"/>, which the analyzer compiles too.
+/// own metadata, for whatever the build didn't see. The same language checks hold a process's step result at
+/// run time, since a process's types aren't in the catalog. The contract language's own refusals (a choice's case, an enum,
+/// a retired name) stay in <see cref="ContractLanguage"/>, which the analyzer compiles too.
 /// </summary>
 internal static class ContractChecks
 {

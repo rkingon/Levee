@@ -88,7 +88,8 @@ where a record's `[JsonPropertyName]` doesn't say; camelCase when unset.
 
 The method is the action: `SendAsync` takes the action's name from its caller (`[CallerMemberName]`), so the declaration
 reaches the send without the call restating it. A send from anywhere but an action, or one naming its action by hand,
-fails the build (LEVEE023) and, past it, the send.
+fails the build (LEVEE023). Past the build, a send from a method that isn't one of the client's actions is thrown; one
+naming another declared action by hand is caught only by the build.
 
 `ProviderRequest` is what an action sends: `Get`, `Post`, `Put`, `Patch` or `Delete`, a path under the base address
 (never an absolute one), `.WithQuery` (escaped), `.WithHeader`, `.WithIdempotencyKey`, and a body that's one of the
@@ -119,7 +120,8 @@ An action declares what it does at the vendor, as one of three kinds:
   the IETF's `Idempotency-Key` header or the one it names (`KeyHeader = "X-Request-Key"`).
 
 The last two change the vendor's state, so they're sent only from the handler of an operation declaring
-`Effects = Effects.Write | Effects.External`, which declares `Idempotency.Idempotent` (LEVEE105): a client, a job and a
+`Effects.External` (`Effects = Effects.Write | Effects.External`), and such an operation declares
+`Idempotency.Idempotent` (LEVEE105): a client, a job and a
 process's next run try it again after a failure ([Jobs & processes](jobs.md)). Sent from anywhere else (a read, a write
 that doesn't say it's external, an access policy or admission, outside any operation), it's thrown before anything is
 sent.
@@ -153,14 +155,24 @@ period's charge as the first's. A key of too much (a time, an attempt's count) m
 So give each intended send its own stable key: a send id made of what durably names the send (the subscription and its
 billing period, the id of the event that calls for a message), kept where every run of the send reads it, in the input of
 the job that sends, or on the aggregate when the send is recorded there. It's then the same however often the send is
-run: a job's retry, a run after a crash, and the operation that decided it run again, as a process's step is when its
-run dies after the step committed but before it was recorded ([a process's step run
-again](decisions/process-step-run-again.md)). The next send the operation decides on gets its own:
+run: a job's retry, a run after a crash. Name what the send is for in what the operation is asked, too: the same intent
+can arrive twice by other routes (a second job, an operator's rerun), and asked for a period already paid, the renewal
+below does nothing, while the next period gets a key of its own:
 
 <!-- snippet: key-enqueue -->
 ```csharp
-// The operation that decides to charge copies what the charge is into the job's input: its send id names the
-// subscription and the period it's for, so the operation run again makes the same one.
+// The period is the command's, and one already paid is renewed again as nothing: the same intent arriving twice (a
+// second job, an operator's rerun) charges once. The send id names the subscription and that period, so the
+// charge is one act at the vendor however often its job is sent.
+if (subscription.Paid(operation.Period))
+{
+    return Unit.Value;
+}
+if (operation.Period != subscription.NextPeriod)
+{
+    return Error.Validation("subscriptions.period_ahead", $"The next period to pay is {subscription.NextPeriod}.");
+}
+var period = subscription.Renew();
 var queued = await jobs.EnqueueAsync(new ChargeSubscription(subscription.Id, period.Amount, SendId: $"{subscription.Id}:{period.Id}"), null, ct);
 ```
 <!-- end-snippet -->
@@ -329,9 +341,9 @@ handler, which a test of the adapter alone runs in none of, so one is declared b
 
 ## What holds it
 
-- **The build:** only the Adapter, Infrastructure and composing roles reference `Levee.Http`
-  ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)); nothing else in them sends HTTP, a send is made only
-  from an action, its body is a vendor's record, and a keyed send's key is in the language above
+- **The build:** only the Adapter, Infrastructure and composing roles, and tests, reference `Levee.Http`
+  ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)); in an Adapter or Infrastructure project nothing else
+  sends HTTP, a send is made only from an action, its body is a vendor's record, and a keyed send's key is in the language above
   ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)); an External operation declares
   `Idempotency.Idempotent` ([LEVEE105](rules.md#levee105-operations-with-effects-declare-their-idempotency)); an adapter's
   setup is called only by its project's registration
