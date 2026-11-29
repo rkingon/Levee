@@ -384,6 +384,85 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
     }
 
     [Fact]
+    public async Task An_upgrade_rewrites_no_record_and_a_drain_from_the_beginning_reads_those_from_before_by_time_then_the_rest_by_transaction()
+    {
+        const string schema = "events_upgrade";
+        var (tenant, _) = NewTenant();
+        // An installation from before the audit kept each record's transaction.
+        await postgres.ExecuteAsync($"""
+            create schema {schema};
+            {LeveeSchema.Create(schema)}
+            alter table {schema}.levee_audit drop column txid;
+            """);
+        Task WriteAsync(string operation) => postgres.ExecuteAsync($"""
+            begin;
+            select set_config('levee.scope', '{tenant}', true);
+            select {schema}.levee_audit_write('{Guid.CreateVersion7()}', '{tenant}', 'x', '{operation}', '{"{}"}'::jsonb);
+            commit;
+            """);
+        foreach (var operation in new[] { "probe.before1", "probe.before2", "probe.before3" })
+        {
+            await WriteAsync(operation);
+        }
+        var stored = await postgres.TextAsync($"select pg_relation_filenode('{schema}.levee_audit')::text");
+
+        await postgres.ExecuteAsync(LeveeSchema.Upgrade(schema) + LeveeSchema.DrainGrants("drain", schema));
+
+        // History is immutable: the table isn't rewritten, and what was there keeps no transaction id.
+        Assert.Equal(stored, await postgres.TextAsync($"select pg_relation_filenode('{schema}.levee_audit')::text"));
+        Assert.Equal(3, await postgres.CountAsync($"select count(*) from {schema}.levee_audit where txid is null"));
+        await WriteAsync("probe.after1");
+        await WriteAsync("probe.after2");
+        Assert.Equal(2, await postgres.CountAsync($"select count(*) from {schema}.levee_audit where txid is not null"));
+
+        // The first batch's answer is lost: the retry delivers that same range, and nothing is skipped or sent twice after it.
+        var (drain, name) = (new RecordingDrain(), Name());
+        var lost = new List<EventBatch>();
+        drain.Before = (batch, _) =>
+        {
+            if (lost.Count == 0)
+            {
+                lost.Add(batch);
+                throw new TimeoutException("written, and its answer lost");
+            }
+            return Task.CompletedTask;
+        };
+        using var host = Build((name, EventsFrom.Beginning, drain, o =>
+        {
+            o.Schema = schema;
+            o.BatchSize = 2;
+        }));
+        await Assert.ThrowsAsync<TimeoutException>(() => RunAsync(host, name));
+        await RunAsync(host, name);
+
+        Assert.Equal(["probe.before1", "probe.before2", "probe.before3", "probe.after1", "probe.after2"],
+            drain.Events.Where(e => e.Scope == tenant).Select(e => e.Operation));
+        Assert.Equal(lost[0].Id, drain.Batches[0].Id);
+        Assert.Equal(lost[0].Events.Select(e => e.EventId), drain.Batches[0].Events.Select(e => e.EventId));
+    }
+
+    [Fact]
+    public async Task A_committed_write_sent_over_http_keeps_its_route_and_is_answered_ok()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+        await RunAsync(host, name);
+        var (tenant, _) = NewTenant();
+        await postgres.ExecuteAsync($"""
+            begin;
+            select set_config('levee.scope', '{tenant}', true);
+            select levee_audit_write('{Guid.CreateVersion7()}', '{tenant}', 'x', 'notes.create', '{"{}"}'::jsonb, '[]'::jsonb,
+              '{"{"}"entry":"http","http":{"{"}"route":"/ops/{"{"}name{"}"}","method":"POST"{"}"}{"}"}'::jsonb);
+            commit;
+            """);
+
+        await RunAsync(host, name);
+
+        var written = Assert.Single(drain.Events, e => e.Scope == tenant);
+        Assert.Equal(("http", new ProductEventHttp("/ops/{name}", "POST", 200)), (written.Entry, written.Http));
+    }
+
+    [Fact]
     public async Task A_record_written_by_an_earlier_releases_writer_is_drained_too()
     {
         var (drain, name) = (new RecordingDrain(), Name());

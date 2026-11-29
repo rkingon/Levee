@@ -620,6 +620,29 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task A_jobs_record_says_its_enqueuer_was_established_by_a_key_and_that_it_came_by_job()
+    {
+        using var host = Build(work: true);
+        await host.StartAsync(Ct);
+        var (acme, _) = NewTenant();
+
+        var sent = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new NoteMineLater(Guid.CreateVersion7(), "keyed"), new ApiKey($"key_2@{acme}", acme), Ct);
+
+        Assert.True(sent.IsSuccess, sent.Error?.Message);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (await postgres.CountAsync("select count(*) from levee_audit where scope = $1 and operation = 'probe.note_mine'", acme) == 0 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100, Ct);
+        }
+        // The job runs as a JobPrincipal, which carries no credential of its own: what's recorded is how its enqueuer was established.
+        Assert.Equal("api_key/job", await postgres.TextAsync(
+            "select credential || '/' || entry from levee_audit where scope = $1 and operation = 'probe.note_mine'", acme));
+        Assert.Equal("api_key/app", await postgres.TextAsync(
+            "select credential || '/' || entry from levee_audit where scope = $1 and operation = 'probe.note_mine_later'", acme));
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
     public async Task A_job_whose_caller_is_restored_elsewhere_is_cancelled_not_moved()
     {
         using var host = Build(work: true);

@@ -174,14 +174,15 @@ internal sealed record Drain(DrainRegistration Registration, IEventDrain Sink, N
 internal static class DrainSql
 {
     /// <summary>
-    /// The drain's cursor the first time. From the beginning: the audit's first record. From now: just below the oldest
+    /// The drain's cursor the first time. From the beginning: the audit's first record, those from before records carried
+    /// their transaction first. From now: just below the oldest
     /// transaction running, with the snapshot taken then, so a record that had committed (its transaction visible in it) is
     /// skipped, and one still running then is read once it commits.
     /// </summary>
     public static async Task StartAsync(NpgsqlConnection connection, string schema, string drain, EventsFrom from, CancellationToken ct)
     {
         await using var start = new NpgsqlCommand(from == EventsFrom.Beginning
-            ? $"insert into {schema}.levee_event_cursor (drain) values ($1) on conflict do nothing"
+            ? $"insert into {schema}.levee_event_cursor (drain, phase) values ($1, 'before') on conflict do nothing"
             : $"""
                 insert into {schema}.levee_event_cursor (drain, txid, id, since)
                   select $1, ((pg_snapshot_xmin(s)::text::numeric - 1)::text)::xid8, 'ffffffff-ffff-ffff-ffff-ffffffffffff', s
@@ -215,13 +216,15 @@ internal static class DrainSql
     public static async Task<Cursor?> CursorAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, string drain, CancellationToken ct)
     {
         await using var read = new NpgsqlCommand($"""
-            select txid::text, id, since::text, pending_txid::text, pending_id from {schema}.levee_event_cursor where drain = $1
+            select txid::text, id, since::text, pending_txid::text, pending_id, phase = 'before', before_at, pending_at
+            from {schema}.levee_event_cursor where drain = $1
             """, connection, transaction);
         read.Parameters.AddWithValue(drain);
         await using var reader = await read.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct)
             ? new Cursor(reader.GetString(0), reader.GetGuid(1), reader.IsDBNull(2) ? null : reader.GetString(2),
-                reader.IsDBNull(3) ? null : (reader.GetString(3), reader.GetGuid(4)))
+                reader.IsDBNull(3) ? null : (reader.GetString(3), reader.GetGuid(4)), reader.GetBoolean(5), reader.GetFieldValue<DateTimeOffset>(6),
+                reader.IsDBNull(7) ? null : (reader.GetFieldValue<DateTimeOffset>(7), reader.GetGuid(4)))
             : null;
     }
 
@@ -232,13 +235,12 @@ internal static class DrainSql
     public static async Task<List<AuditRow>> BatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, Cursor cursor, int size,
         CancellationToken ct)
     {
+        if (cursor.Before)
+        {
+            return await BeforeAsync(connection, transaction, schema, cursor, size, ct);
+        }
         await using var read = new NpgsqlCommand($"""
-            select a.id, a.txid::text, a.at, a.scope, a.subject, a.operation, a.input::text, a.result::text, a.subject_kind, a.entry, a.credential,
-              a.trace_id, a.app_version, a.events::text,
-              (select jsonb_agg(jsonb_build_object('schema', g.root_schema, 'table', g.root_table, 'id', g.root_id,
-                 'version_from', g.version_from, 'version_to', g.version_to) order by g.root_schema, g.root_table, g.root_id)
-               from {schema}.levee_audit_aggregate g where g.audit_id = a.id)::text
-            from {schema}.levee_audit a
+            {Columns(schema)}
             where (a.txid, a.id) > ($1::xid8, $2)
               and ($3::text is null or not pg_visible_in_snapshot(a.txid, $3::text::pg_snapshot))
               and ({(cursor.Pending is null ? "a.txid < pg_snapshot_xmin(pg_current_snapshot())" : "(a.txid, a.id) <= ($4::xid8, $5)")})
@@ -257,35 +259,93 @@ internal static class DrainSql
         {
             read.Parameters.AddWithValue(size);
         }
+        return await RowsAsync(read, ct);
+    }
+
+    private static string Columns(string schema) => $"""
+        select a.id, a.txid::text, a.at, a.scope, a.subject, a.operation, a.input::text, a.result::text, a.subject_kind, a.entry, a.credential,
+          a.trace_id, a.app_version, a.events::text,
+          (select jsonb_agg(jsonb_build_object('schema', g.root_schema, 'table', g.root_table, 'id', g.root_id,
+             'version_from', g.version_from, 'version_to', g.version_to) order by g.root_schema, g.root_table, g.root_id)
+           from {schema}.levee_audit_aggregate g where g.audit_id = a.id)::text,
+          a.http::text
+        from {schema}.levee_audit a
+        """;
+
+    /// <summary>
+    /// The records from before the audit kept each one's transaction, by time and id: every one committed before the upgrade
+    /// that began keeping it, so none is still to come, and none is held back. The batch in flight, exactly, when one is.
+    /// </summary>
+    private static async Task<List<AuditRow>> BeforeAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, Cursor cursor, int size,
+        CancellationToken ct)
+    {
+        await using var read = new NpgsqlCommand($"""
+            {Columns(schema)}
+            where a.txid is null and (a.at, a.id) > ($1, $2)
+              {(cursor.PendingBefore is null ? "" : "and (a.at, a.id) <= ($3, $4)")}
+            order by a.at, a.id
+            {(cursor.PendingBefore is null ? "limit $3" : "")}
+            """, connection, transaction);
+        read.Parameters.AddWithValue(cursor.BeforeAt);
+        read.Parameters.AddWithValue(cursor.Id);
+        if (cursor.PendingBefore is var (at, id))
+        {
+            read.Parameters.AddWithValue(at);
+            read.Parameters.AddWithValue(id);
+        }
+        else
+        {
+            read.Parameters.AddWithValue(size);
+        }
+        return await RowsAsync(read, ct);
+    }
+
+    private static async Task<List<AuditRow>> RowsAsync(NpgsqlCommand read, CancellationToken ct)
+    {
         var rows = new List<AuditRow>();
         await using var reader = await read.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
             string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
-            rows.Add(new AuditRow(reader.GetGuid(0), reader.GetString(1), reader.GetFieldValue<DateTimeOffset>(2), Text(3), reader.GetString(4), reader.GetString(5),
-                reader.GetString(6), Text(7), Text(8), Text(9), Text(10), Text(11), Text(12), Text(13), Text(14)));
+            rows.Add(new AuditRow(reader.GetGuid(0), Text(1), reader.GetFieldValue<DateTimeOffset>(2), Text(3), reader.GetString(4), reader.GetString(5),
+                reader.GetString(6), Text(7), Text(8), Text(9), Text(10), Text(11), Text(12), Text(13), Text(14), Text(15)));
         }
         return rows;
+    }
+
+    /// <summary>The records from before are all read: from here, the cursor reads by transaction, from the first.</summary>
+    public static async Task ToTransactionsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, string drain, CancellationToken ct)
+    {
+        await using var next = new NpgsqlCommand($"""
+            update {schema}.levee_event_cursor set phase = 'txid', txid = '0', id = '00000000-0000-0000-0000-000000000000' where drain = $1
+            """, connection, transaction);
+        next.Parameters.AddWithValue(drain);
+        await next.ExecuteNonQueryAsync(ct);
     }
 
     /// <summary>The batch about to be delivered, kept before it is: a retry after a lost answer delivers that range again, exactly.</summary>
     public static async Task PendAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, string drain, AuditRow last, CancellationToken ct)
     {
-        await using var pend = new NpgsqlCommand($"update {schema}.levee_event_cursor set pending_txid = $2::xid8, pending_id = $3 where drain = $1",
-            connection, transaction);
+        await using var pend = new NpgsqlCommand(last.Txid is null
+            ? $"update {schema}.levee_event_cursor set pending_at = $2, pending_id = $3 where drain = $1"
+            : $"update {schema}.levee_event_cursor set pending_txid = $2::xid8, pending_id = $3 where drain = $1", connection, transaction);
         pend.Parameters.AddWithValue(drain);
-        pend.Parameters.AddWithValue(last.Txid);
+        pend.Parameters.AddWithValue(last.Txid is null ? last.At : last.Txid);
         pend.Parameters.AddWithValue(last.Id);
         await pend.ExecuteNonQueryAsync(ct);
     }
 
     public static async Task AdvanceAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, string drain, AuditRow last, CancellationToken ct)
     {
-        await using var advance = new NpgsqlCommand($"""
-            update {schema}.levee_event_cursor set txid = $2::xid8, id = $3, pending_txid = null, pending_id = null where drain = $1
-            """, connection, transaction);
+        await using var advance = new NpgsqlCommand(last.Txid is null
+            ? $"""
+                update {schema}.levee_event_cursor set before_at = $2, id = $3, pending_at = null, pending_id = null where drain = $1
+                """
+            : $"""
+                update {schema}.levee_event_cursor set txid = $2::xid8, id = $3, pending_txid = null, pending_id = null where drain = $1
+                """, connection, transaction);
         advance.Parameters.AddWithValue(drain);
-        advance.Parameters.AddWithValue(last.Txid);
+        advance.Parameters.AddWithValue(last.Txid is null ? last.At : last.Txid);
         advance.Parameters.AddWithValue(last.Id);
         await advance.ExecuteNonQueryAsync(ct);
     }
@@ -332,6 +392,16 @@ internal static class DrainSql
     public static async Task<(double Seconds, bool Held)> LagAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, Cursor cursor,
         CancellationToken ct)
     {
+        if (cursor.Before)
+        {
+            await using var before = new NpgsqlCommand($"""
+                select extract(epoch from clock_timestamp() - a.at)::float8 from {schema}.levee_audit a
+                where a.txid is null and (a.at, a.id) > ($1, $2) order by a.at, a.id limit 1
+                """, connection, transaction);
+            before.Parameters.AddWithValue(cursor.BeforeAt);
+            before.Parameters.AddWithValue(cursor.Id);
+            return await before.ExecuteScalarAsync(ct) is double age ? (Math.Max(0, age), false) : (0, false);
+        }
         await using var read = new NpgsqlCommand($"""
             select extract(epoch from clock_timestamp() - a.at)::float8, a.txid >= pg_snapshot_xmin(pg_current_snapshot())
             from {schema}.levee_audit a
@@ -347,13 +417,20 @@ internal static class DrainSql
 }
 
 /// <summary>
-/// A drain's place in the audit: the last record it delivered, the snapshot it started from (a drain from now), and the last
-/// record of the batch in flight, if one is.
+/// A drain's place in the audit: the last record it delivered (by its transaction, or by its time for one from before
+/// transactions were kept), the snapshot it started from (a drain from now), and the last record of the batch in flight, if
+/// one is.
 /// </summary>
-internal sealed record Cursor(string Txid, Guid Id, string? Since, (string Txid, Guid Id)? Pending);
+/// <param name="Before">Whether it's still reading the records from before the audit kept each one's transaction, by time.</param>
+internal sealed record Cursor(string Txid, Guid Id, string? Since, (string Txid, Guid Id)? Pending, bool Before, DateTimeOffset BeforeAt,
+    (DateTimeOffset At, Guid Id)? PendingBefore)
+{
+    /// <summary>Whether a batch is in flight in the phase it's reading.</summary>
+    public bool InFlight => Before ? PendingBefore is not null : Pending is not null;
+}
 
-internal sealed record AuditRow(Guid Id, string Txid, DateTimeOffset At, string? Scope, string Subject, string Operation, string Input, string? Result,
-    string? SubjectKind, string? Entry, string? Credential, string? TraceId, string? AppVersion, string? Events, string? Aggregates)
+internal sealed record AuditRow(Guid Id, string? Txid, DateTimeOffset At, string? Scope, string Subject, string Operation, string Input, string? Result,
+    string? SubjectKind, string? Entry, string? Credential, string? TraceId, string? AppVersion, string? Events, string? Aggregates, string? Http)
 {
     /// <summary>
     /// The record's events: the operation's, unless it declares it's none, then each it tracked, in order. A record from before
@@ -382,6 +459,7 @@ internal sealed record AuditRow(Guid Id, string Txid, DateTimeOffset At, string?
             Aggregates = Aggregates is null ? [] : JsonSerializer.Deserialize<List<ProductEventAggregate>>(Aggregates, JsonLinesEventDrain.Options) ?? [],
             TraceId = TraceId,
             AppVersion = AppVersion,
+            Http = Http is null ? null : JsonSerializer.Deserialize<HttpArrival>(Http, JsonLinesEventDrain.Options)?.Answered(null),
             Declared = descriptor?.InputType,
         };
         if (descriptor is null || EventFacts.EventOf(descriptor) is not null)
@@ -449,24 +527,33 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
                         ?? throw new InvalidOperationException($"The drain {name} has no cursor row.");
                     (lag.Seconds, lag.Held) = await DrainSql.LagAsync(connection, reading, schema, cursor, ct);
                     rows = await DrainSql.BatchAsync(connection, reading, schema, cursor, drain.Options.BatchSize, ct);
-                    if (rows.Count > 0 && cursor.Pending is null)
+                    if (rows.Count > 0 && !cursor.InFlight)
                     {
                         await DrainSql.PendAsync(connection, reading, schema, name, rows[^1], ct);
+                    }
+                    else if (rows.Count == 0 && cursor.Before)
+                    {
+                        await DrainSql.ToTransactionsAsync(connection, reading, schema, name, ct);
                     }
                     await reading.CommitAsync(ct);
                 }
                 if (rows.Count == 0)
                 {
+                    if (cursor.Before)
+                    {
+                        continue;
+                    }
                     return delivered;
                 }
                 delivered += await DeliverAsync(drain, connection, rows, ct);
                 await using (var advancing = await connection.BeginTransactionAsync(ct))
                 {
                     await DrainSql.AdvanceAsync(connection, advancing, schema, name, rows[^1], ct);
-                    (lag.Seconds, lag.Held) = await DrainSql.LagAsync(connection, advancing, schema, cursor with { Txid = rows[^1].Txid, Id = rows[^1].Id }, ct);
+                    (lag.Seconds, lag.Held) = await DrainSql.LagAsync(connection, advancing, schema,
+                        rows[^1].Txid is { } txid ? cursor with { Txid = txid, Id = rows[^1].Id } : cursor with { BeforeAt = rows[^1].At, Id = rows[^1].Id }, ct);
                     await advancing.CommitAsync(ct);
                 }
-                if ((cursor.Pending is null && rows.Count < drain.Options.BatchSize) || time.GetElapsedTime(started) >= drain.Options.RunFor)
+                if ((!cursor.InFlight && !cursor.Before && rows.Count < drain.Options.BatchSize) || time.GetElapsedTime(started) >= drain.Options.RunFor)
                 {
                     return delivered;
                 }

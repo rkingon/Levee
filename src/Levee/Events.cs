@@ -22,14 +22,14 @@ public sealed record ProductEvent
     public required string Source { get; init; }
 
     /// <summary>
-    /// <c>operation</c>, <c>custom</c> (an event the app declared), <c>subscription.open</c>, <c>subscription.close</c>,
-    /// <c>http</c>, or <c>events.dropped</c>.
+    /// <c>operation</c>, <c>custom</c> (an event the app declared), <c>subscription.open</c>, <c>subscription.close</c>, or
+    /// <c>events.dropped</c>.
     /// </summary>
     public required string Kind { get; init; }
 
     /// <summary>
     /// What it's called downstream: the operation's catalog name, or the name its <see cref="ProductEventAttribute"/> gives
-    /// it; a declared event's name; an HTTP request's method and route template.
+    /// it; a declared event's name.
     /// </summary>
     public required string Event { get; init; }
 
@@ -47,7 +47,10 @@ public sealed record ProductEvent
     /// <summary><c>user</c>, <c>anonymous</c>, <c>system</c> or <c>operator</c>, as the principal declares (<see cref="Principal.Kind"/>).</summary>
     public string? SubjectKind { get; init; }
 
-    /// <summary>How the principal was established (<see cref="Principal.Credential"/>): <c>session</c>, <c>api_key</c>, <c>job</c>.</summary>
+    /// <summary>
+    /// How the principal was established (<see cref="CredentialKind"/>): <c>none</c>, <c>session</c>, <c>api_key</c>,
+    /// <c>token</c>. A job's is its enqueuer's.
+    /// </summary>
     public string? Credential { get; init; }
 
     /// <summary>
@@ -82,7 +85,10 @@ public sealed record ProductEvent
     /// <summary>How long an observed call took; null for a committed one, which the audit doesn't time.</summary>
     public double? DurationMs { get; init; }
 
-    /// <summary>An HTTP request's route template (never its path), method and status.</summary>
+    /// <summary>
+    /// For an operation sent over Levee's own HTTP endpoints: the route template (never its path), method and status it was
+    /// answered with. A request that never reached the dispatcher is no product event, only telemetry.
+    /// </summary>
     public ProductEventHttp? Http { get; init; }
 
     /// <summary>The release that wrote it (<see cref="LeveeOptions.AppVersion"/>).</summary>
@@ -246,8 +252,18 @@ public sealed class ProductEventsRejectedException : Exception
     public IReadOnlyCollection<string> EventIds { get; }
 }
 
-/// <summary>An HTTP request's route template (<c>/ops/{name}</c>, never the path a caller sent), method and status.</summary>
+/// <summary>An operation's request: its route template (<c>/ops/{name}</c>, never the path a caller sent), method and status.</summary>
 public sealed record ProductEventHttp(string Route, string Method, int Status);
+
+/// <summary>The route template and method an operation was sent by over HTTP: what its audit record and its event keep of the request.</summary>
+internal sealed record HttpArrival(string Route, string Method)
+{
+    /// <summary>The status Levee's endpoints answer it with: what a problem's kind is, or 200.</summary>
+    public ProductEventHttp Answered(Error? error) => new(Route, Method, error is null ? 200 : ProblemView.StatusOf(error.Kind));
+}
+
+/// <summary>What a stream's close is told with, as its opening was observed.</summary>
+internal sealed record StreamFacts(Entry Entry, string? TraceId, CredentialKind? Credential, HttpArrival? Http);
 
 /// <summary>
 /// One delivery to a drain. <see cref="Id"/> is stable across retries (the drain, the source, and the batch's first event),
@@ -335,6 +351,15 @@ internal static class EventFacts
         Entry.Subscription => "subscription",
         Entry.Check => "check",
         _ => "app",
+    };
+
+    public static string? Name(CredentialKind? credential) => credential switch
+    {
+        null => null,
+        CredentialKind.Session => "session",
+        CredentialKind.ApiKey => "api_key",
+        CredentialKind.Token => "token",
+        _ => "none",
     };
 
     public static string Name(SubjectKind kind) => kind switch
@@ -521,7 +546,7 @@ internal static class ObservedFacts
         {
             yield break;
         }
-        var call = Base(observed.Operation, name, observed.Principal, observed.Scope, observed.Entry, observed.TraceId, appVersion) with
+        var call = Base(observed.Operation, name, observed.Principal, observed.Credential, observed.Scope, observed.Entry, observed.TraceId, appVersion) with
         {
             EventId = ObservedEvents.NewId(),
             Kind = observed.Call == Call.Open ? "subscription.open" : "operation",
@@ -532,6 +557,7 @@ internal static class ObservedFacts
             Input = EventFacts.Json(observed.Input),
             Result = observed.Error is null ? EventFacts.Json(observed.Result) : null,
             DurationMs = elapsed.TotalMilliseconds,
+            Http = observed.Http?.Answered(observed.Error),
             Declared = observed.Operation.InputType,
         };
         yield return call;
@@ -554,10 +580,9 @@ internal static class ObservedFacts
     }
 
     /// <summary>A stream's end, however it ended: its reader done with it (<c>ok</c>), its handler failing mid-way, or cancelled.</summary>
-    public static ProductEvent? Closed(SubscriptionContext context, Entry entry, string? traceId, DateTimeOffset at, TimeSpan open, Error? error,
-        string? appVersion) =>
+    public static ProductEvent? Closed(SubscriptionContext context, StreamFacts facts, DateTimeOffset at, TimeSpan open, Error? error, string? appVersion) =>
         EventFacts.EventOf(context.Descriptor) is { } name
-            ? Base(context.Descriptor, name, context.Principal, context.Scope, entry, traceId, appVersion) with
+            ? Base(context.Descriptor, name, context.Principal, facts.Credential, context.Scope, facts.Entry, facts.TraceId, appVersion) with
             {
                 EventId = ObservedEvents.NewId(),
                 Kind = "subscription.close",
@@ -570,8 +595,8 @@ internal static class ObservedFacts
             }
             : null;
 
-    private static ProductEvent Base(OperationDescriptor operation, string name, Principal? principal, WorkScope? scope, Entry entry, string? traceId,
-        string? appVersion) => new()
+    private static ProductEvent Base(OperationDescriptor operation, string name, Principal? principal, CredentialKind? credential, WorkScope? scope, Entry entry,
+        string? traceId, string? appVersion) => new()
         {
             EventId = "",
             Source = EventFacts.Observed,
@@ -582,7 +607,7 @@ internal static class ObservedFacts
             Scope = scope?.Key,
             Subject = principal?.Subject,
             SubjectKind = principal is null ? null : EventFacts.Name(principal.Kind),
-            Credential = principal?.Credential,
+            Credential = EventFacts.Name(credential),
             Entry = EventFacts.Name(entry),
             TraceId = traceId,
             AppVersion = appVersion,

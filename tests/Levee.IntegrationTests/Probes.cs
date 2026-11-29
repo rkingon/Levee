@@ -11,6 +11,8 @@ public sealed record Member(string Subject, string Tenant) : Principal(Subject);
 /// <summary>An API key issued to one tenant: the scope is its credentials', never its input's.</summary>
 public sealed record ApiKey(string Subject, string Tenant) : Principal(Subject), IScopedPrincipal
 {
+    public override CredentialKind? Credential => CredentialKind.ApiKey;
+
     string IScopedPrincipal.ScopeKey => Tenant;
 }
 

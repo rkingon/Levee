@@ -36,15 +36,12 @@ public static class LeveeEndpointRouteBuilderExtensions
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentNullException.ThrowIfNull(principal);
         var group = endpoints.MapGroup(prefix);
-        group.AddEndpointFilter(Requests.ObserveAsync);
         // The host's own lookup failing (an identity store timing out) is answered as a problem, like every failure.
         async Task<(Principal? Caller, Error? Failure)> Identify(HttpContext http)
         {
             try
             {
-                var caller = await principal(http);
-                Requests.Identified(http, caller);
-                return caller is not null ? (caller, null) : (null, Error.Unauthenticated("Sign in first."));
+                return await principal(http) is { } caller ? (caller, null) : (null, Error.Unauthenticated("Sign in first."));
             }
             catch (Exception e) when (!http.RequestAborted.IsCancellationRequested)
             {
@@ -80,7 +77,7 @@ public static class LeveeEndpointRouteBuilderExtensions
             }
             // Sent twice is a key, as an empty one is: the dispatcher refuses either rather than guessing which was meant.
             var key = http.Request.Headers["Idempotency-Key"] is { Count: > 0 } sent ? (sent.Count == 1 ? sent[0] ?? "" : "") : null;
-            var result = await dispatcher.SendFromClientAsync(Entry.Http, name, input, caller, key, http.RequestAborted);
+            var result = await dispatcher.SendFromClientAsync(Entry.Http, name, input, caller, key, Arrival(http), http.RequestAborted);
             return result.IsSuccess ? Results.Json(result.Value, LeveeJson.Options) : Fail(result.Error, http, options);
         });
         group.MapGet("{name}/events", async (string name, string? input, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
@@ -103,7 +100,7 @@ public static class LeveeEndpointRouteBuilderExtensions
                     return Fail(Error.InvalidInput(e), http, options);
                 }
             }
-            var opened = await dispatcher.OpenFromClientAsync(Entry.Http, name, parsed, caller, http.RequestAborted);
+            var opened = await dispatcher.OpenFromClientAsync(Entry.Http, name, parsed, caller, http.RequestAborted, Arrival(http));
             if (!opened.IsSuccess)
             {
                 return Fail(opened.Error, http, options);
@@ -128,6 +125,10 @@ public static class LeveeEndpointRouteBuilderExtensions
         });
         return group;
     }
+
+    /// <summary>The route the request matched, as its template (never the path, which carries what the caller sent), and its method.</summary>
+    private static HttpArrival Arrival(HttpContext http) =>
+        new((http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "", http.Request.Method);
 
     /// <summary>As the other overload, for a host whose authentication needs no I/O.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by the principal's delegate, not by the optional prefix.")]
@@ -318,51 +319,3 @@ internal sealed class EffectsJson : System.Text.Json.Serialization.JsonConverter
             : string.Join(", ", Each.Where(e => value.HasFlag(e)).Select(e => JsonNamingPolicy.CamelCase.ConvertName(e.ToString()))));
 }
 
-/// <summary>
-/// Each request to Levee's endpoints as an observed product event, once its response is complete: its route template (never
-/// the path, which carries what a caller sent), method and status, and who sent it when they were identified.
-/// </summary>
-internal static class Requests
-{
-    private static readonly object CallerKey = new();
-
-    public static void Identified(HttpContext http, Principal? caller) => http.Items[CallerKey] = caller;
-
-    public static async ValueTask<object?> ObserveAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
-    {
-        var http = context.HttpContext;
-        if (http.RequestServices.GetService<Dispatcher>()?.Events is not { } events)
-        {
-            return await next(context);
-        }
-        var time = http.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
-        var at = time.GetUtcNow();
-        var started = time.GetTimestamp();
-        var trace = System.Diagnostics.Activity.Current?.TraceId.ToHexString();
-        http.Response.OnCompleted(() =>
-        {
-            var route = (http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "";
-            var caller = http.Items.TryGetValue(CallerKey, out var identified) ? identified as Principal : null;
-            var status = http.Response.StatusCode;
-            events.Publish(new ProductEvent
-            {
-                EventId = ObservedEvents.NewId(),
-                Source = EventFacts.Observed,
-                Kind = "http",
-                Event = $"{http.Request.Method} {route}",
-                At = at,
-                Subject = caller?.Subject,
-                SubjectKind = caller is null ? null : EventFacts.Name(caller.Kind),
-                Credential = caller?.Credential,
-                Entry = EventFacts.Name(Entry.Http),
-                Outcome = status switch { < 400 => "ok", < 500 => "refused", _ => "failed" },
-                TraceId = trace,
-                DurationMs = time.GetElapsedTime(started).TotalMilliseconds,
-                Http = new ProductEventHttp(route, http.Request.Method, status),
-                AppVersion = events.AppVersion,
-            });
-            return Task.CompletedTask;
-        });
-        return await next(context);
-    }
-}

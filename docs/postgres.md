@@ -183,14 +183,14 @@ select, to that role alone), keeps its place in `levee_event_cursor` and what it
 runtime role itself. The runtime role's allow-list is untouched: the drain's policy names only the drain's role, and the
 drains' tables are granted to it alone.
 
-Each record carries the transaction that wrote it (`txid xid8 default pg_current_xact_id()`, from the writer's own
-transaction). A drain reads past its cursor in `(txid, id)` order and only below `pg_snapshot_xmin(pg_current_snapshot())`,
+Each record written from alpha.5's upgrade carries the transaction that wrote it (`txid xid8 default
+pg_current_xact_id()`, from the writer's own transaction). A drain reads past its cursor in `(txid, id)` order and only below `pg_snapshot_xmin(pg_current_snapshot())`,
 the oldest transaction still running: one that took a lower id may still commit, and is read once it has, never skipped.
 The price is that a long-running transaction holds every drain back ([events.md](events.md#lag)).
 
 alpha.5's upgrade adds the audit's stamps (`result`, `subject_kind`, `entry`, `credential`, `trace_id`, `app_version`,
-`events`), `txid`, and the drains' tables. `txid` is added to every record already there as the upgrade's own
-transaction's, which rewrites the audit once: run it when a lock on the audit for that long is acceptable.
+`events`, `http`), `txid`, and the drains' tables. `txid` is a column's definition alone, its default set after: no record
+from before is rewritten, and those keep none ([events.md](events.md#where-a-drain-starts)).
 
 ## Per operation
 

@@ -11,8 +11,8 @@ none. History is complete from when the installation is upgraded and every proce
 alpha.5: records from before name no aggregate, and an earlier Levee keeps writing records that name none. A Domain,
 Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: take it in the Application handler.
 The same upgrade adds what product events read: the audit's `result`, `subject_kind`, `entry`, `credential`, `trace_id`,
-`app_version`, `events` and `txid` columns (the last rewrites the audit once, its records taking the upgrade's
-transaction), the aggregates' `version_from` and `version_to`, `levee_event_cursor`, `levee_event_rejected`, and the
+`app_version`, `events`, `http` and `txid` columns (`txid` by definition alone, so no record from before is rewritten and
+those keep none), the aggregates' `version_from` and `version_to`, `levee_event_cursor`, `levee_event_rejected`, and the
 seven-argument `levee_audit_write`; until it's run, alpha.5 audits through the writer the installation has. Principals
 have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists them. A drain's own role is granted
 `dotnet levee db drain <role>`.
@@ -25,8 +25,9 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   writes a file per batch, named by the batch's stable id, the reference for a drain that writes an object per batch.
 - `[ProductEvent]`: on a record in Contracts, an event of the app's own, tracked with `context.Track(...)`, committing
   with a write's audit record; on an operation, the name its events go by, or `Ignore = true` for none.
-- `Principal.Kind` (`SubjectKind`: user, anonymous, system, operator) and `Principal.Credential`, which the audit and
-  events record. An app's staff principal overrides `Kind` with `SubjectKind.Operator`.
+- `Principal.Kind` (`SubjectKind`: user, anonymous, system, operator) and `Principal.Credential` (`CredentialKind`: none,
+  session, api key, token), which the audit and events record. An app's staff principal overrides `Kind` with
+  `SubjectKind.Operator`. A job's credential is its enqueuer's, kept with the job as it's enqueued.
 - The audit records each write's result (redacted), subject kind, credential, entry point, trace, app version
   (`LeveeOptions.AppVersion`), the events it tracked, its transaction, and each aggregate's version before and after. Every
   internal send names its entry point (`http`, `mcp`, `job`; the public sends are `app`, or what sent them: `operation`,
@@ -147,8 +148,8 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   Oxbow's backoff; its observed side a buffer of its own in each process. Drains are independent of one another.
 
 ### Levee.AspNetCore
-- Each request to `MapLeveeOperations`'s endpoints is an observed product event: its route template, method, status and
-  duration, and who sent it.
+- An operation sent over `MapLeveeOperations` carries its route template and the status it was answered with on its own
+  audit record and event.
 
 ### Levee.Testing
 - `LeveePostgresOptions.DrainRole`, and `LeveePostgres.Drain`, its connection string: a drain's own role, granted.

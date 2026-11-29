@@ -175,8 +175,13 @@ public static class LeveeSchema
               add column if not exists trace_id text,
               add column if not exists app_version text,
               add column if not exists events jsonb,
-              add column if not exists txid xid8 not null default pg_current_xact_id();
+              add column if not exists http jsonb,
+              add column if not exists txid xid8;
+            -- The transaction that wrote each record from here: a column's definition alone, so no record from before is rewritten.
+            -- Those keep no txid, and a drain from the beginning reads them first, by time, every one committed before this ran.
+            alter table {schema}.{AuditTable} alter column txid set default pg_current_xact_id();
             create index if not exists {AuditTable}_txid on {schema}.{AuditTable} (txid, id);
+            create index if not exists {AuditTable}_before_txid on {schema}.{AuditTable} (at, id) where txid is null;
             -- The aggregate's version as the write found it and left it: one aggregate's writes in the order they committed.
             alter table {schema}.{AuditAggregateTable}
               add column if not exists version_from bigint,
@@ -190,6 +195,9 @@ public static class LeveeSchema
             -- A drain from now skips what its starting snapshot saw committed; a batch in flight is delivered again, exactly, after a lost answer.
             alter table {schema}.{EventCursorTable}
               add column if not exists since pg_snapshot,
+              add column if not exists phase text not null default 'txid' check (phase in ('before', 'txid')),
+              add column if not exists before_at timestamptz not null default '-infinity',
+              add column if not exists pending_at timestamptz,
               add column if not exists pending_txid xid8,
               add column if not exists pending_id uuid;
             -- What a drain rejected for good (a payload its receiver refuses whatever it's sent): skipped, kept here to read and send again by hand.
@@ -207,9 +215,9 @@ public static class LeveeSchema
               p_facts jsonb)
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$
-                insert into {schema}.{AuditTable} (id, at, scope, subject, operation, input, result, subject_kind, entry, credential, trace_id, app_version, events)
+                insert into {schema}.{AuditTable} (id, at, scope, subject, operation, input, result, subject_kind, entry, credential, trace_id, app_version, events, http)
                   values (p_id, now(), p_scope, p_subject, p_operation, p_input, p_facts->'result', p_facts->>'subject_kind', p_facts->>'entry',
-                    p_facts->>'credential', p_facts->>'trace_id', p_facts->>'app_version', p_facts->'events');
+                    p_facts->>'credential', p_facts->>'trace_id', p_facts->>'app_version', p_facts->'events', p_facts->'http');
                 insert into {schema}.{AuditAggregateTable} (audit_id, scope, root_schema, root_table, root_id, version_from, version_to)
                   select p_id, p_scope, a.root_schema, a.root_table, a.root_id, a.version_from, a.version_to
                   from jsonb_to_recordset(p_aggregates) as a(root_schema text, root_table text, root_id text, version_from bigint, version_to bigint);
@@ -572,9 +580,12 @@ public static class LeveeSchema
         return $"""
             do $levee$
             begin
-              if to_regprocedure('{schema}.levee_runtime()') is not null and {schema}.levee_runtime() = '{role}' then
+              -- Asked only once the function exists: the expression is planned whole, so a missing function would fail it either way.
+              if to_regprocedure('{schema}.levee_runtime()') is not null then
+                if {schema}.levee_runtime() = '{role}' then
                 raise exception '{role} is the app''s runtime role, which reads one scope at a time: a drain reads every scope''s audit'
                   using hint = 'Create a role of its own for the drain (create role levee_drain login ...), and grant it this.';
+                end if;
               end if;
             end $levee$;
             grant usage on schema {schema} to {role};

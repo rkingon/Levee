@@ -205,34 +205,64 @@ public sealed class EventObservationTests
     }
 
     [Fact]
-    public async Task A_request_is_observed_by_its_route_template_and_the_call_by_its_entry()
+    public async Task An_operation_sent_over_http_carries_its_route_and_status_and_a_request_that_never_dispatched_is_no_event()
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Configuration["Probe:Greeter"] = "en";
-        builder.Services.AddSingleton(new Store())
+        var store = new Store();
+        builder.Services.AddSingleton(store)
             .AddSingleton<IAccessPolicy, TestAccess>()
             .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
             .AddSingleton(new ObservedEvents([_buffer], null))
             .AddLeveeOperations(builder.Configuration);
         await using var app = builder.Build();
-        app.MapLeveeOperations(_ => Ada);
+        app.MapLeveeOperations(http => http.Request.Headers.ContainsKey("X-Anonymous") ? null : Ada);
         await app.StartAsync(Ct);
         using var http = app.GetTestClient();
-
-        using var sent = await http.PostAsync(new Uri("/ops/probe.echo", UriKind.Relative), new StringContent("""{"text":"hi"}""",
-            System.Text.Encoding.UTF8, "application/json"), Ct);
-        // The request's event is published once its response completes.
-        for (var i = 0; i < 100 && _buffer.Reader.Count < 2; i++)
+        Task<HttpResponseMessage> Post(string name, string body, bool anonymous = false)
         {
-            await Task.Delay(10, Ct);
+            var request = new HttpRequestMessage(HttpMethod.Post, new Uri($"/ops/{name}", UriKind.Relative))
+            {
+                Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+            };
+            if (anonymous)
+            {
+                request.Headers.Add("X-Anonymous", "1");
+            }
+            return http.SendAsync(request, Ct);
         }
 
+        using var echoed = await Post("probe.echo", """{"text":"hi"}""");
+        using var refused = await Post("probe.refuse", "{}");
+        using var remembered = await Post("probe.remember", """{"tenant":"acme","text":"x","pin":"1234"}""");
+        using var unknown = await Post("probe.nope", "{}");
+        using var signedOut = await Post("probe.echo", """{"text":"hi"}""", anonymous: true);
+
         var observed = Observed();
-        Assert.Equal("http", Assert.Single(observed, e => e.Kind == "operation").Entry);
-        var request = Assert.Single(observed, e => e.Kind == "http");
-        Assert.Equal(new ProductEventHttp("/ops/{name}", "POST", 200), request.Http);
-        Assert.Equal(("POST /ops/{name}", "ada", "ok"), (request.Event, request.Subject, request.Outcome));
+        Assert.All(observed, e => Assert.Equal(("operation", "http"), (e.Kind, e.Entry)));
+        Assert.Equal(new ProductEventHttp("/ops/{name}", "POST", 200), observed.Single(e => e.Operation == "probe.echo").Http);
+        Assert.Equal(new ProductEventHttp("/ops/{name}", "POST", (int)refused.StatusCode), observed.Single(e => e.Operation == "probe.refuse").Http);
+        // Two observed (the read, the refusal); the committed write is its audit record's, which keeps the route too. The
+        // unknown operation and the signed-out request never reached the dispatcher: telemetry, not product events.
+        Assert.Equal(2, observed.Count);
+        Assert.Equal(new HttpArrival("/ops/{name}", "POST"), Assert.Single(store.Audited).Http);
+    }
+
+    [Fact]
+    public async Task How_a_caller_was_established_is_one_of_levees_own_and_recorded_as_it()
+    {
+        var keyed = new Key("ada", "acme");
+        var dispatcher = Build();
+
+        await dispatcher.SendAsync(new Remember("acme", "note", "1234"), keyed, Ct);
+        await dispatcher.SendAsync(new Remember("globex", "note", "1234"), keyed, Ct);
+
+        var audited = Assert.Single(_store.Audited);
+        Assert.Equal(CredentialKind.ApiKey, audited.Credential);
+        using var facts = JsonDocument.Parse(audited.Facts());
+        Assert.Equal("api_key", facts.RootElement.GetProperty("credential").GetString());
+        Assert.Equal("api_key", Assert.Single(Observed()).Credential);
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -69,6 +70,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     internal Task<Result<JsonElement>> SendFromClientAsync(Entry entry, string name, JsonElement input, Principal principal, string? idempotencyKey, CancellationToken ct) =>
         SendFoundAsync(entry, Find(name, fromClient: true), input, principal, pinned: null, idempotencyKey, enqueuedBy: default, ct);
 
+    /// <summary>As the other, for a request to <paramref name="http"/>'s route: what its audit record and its event say it came by.</summary>
+    internal Task<Result<JsonElement>> SendFromClientAsync(Entry entry, string name, JsonElement input, Principal principal, string? idempotencyKey, HttpArrival http,
+        CancellationToken ct) =>
+        SendFoundAsync(entry, Find(name, fromClient: true), input, principal, pinned: null, idempotencyKey, enqueuedBy: default, ct, http);
+
     public async Task<Result<IAsyncEnumerable<TItem>>> SubscribeAsync<TItem>(ISubscription<TItem> subscription, Principal principal, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(subscription);
@@ -102,7 +108,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// As <see cref="SubscribeFromClientAsync"/>, remembering who it opened for and in which scope, so a projection's recheck
     /// (<see cref="RecheckAsync"/>) asks about that same stream, not about where its caller is now.
     /// </summary>
-    internal async Task<Result<OpenedSubscription>> OpenFromClientAsync(Entry entry, string name, JsonElement input, Principal principal, CancellationToken ct)
+    internal async Task<Result<OpenedSubscription>> OpenFromClientAsync(Entry entry, string name, JsonElement input, Principal principal, CancellationToken ct,
+        HttpArrival? http = null)
     {
         ArgumentNullException.ThrowIfNull(principal);
         var found = Find(name, fromClient: true);
@@ -111,7 +118,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             return found.Error;
         }
         var descriptor = found.Value;
-        using var observed = Observe(Call.Open, descriptor, principal, entry);
+        using var observed = Observe(Call.Open, descriptor, principal, entry, http: http);
         var subscription = ReadInput(descriptor, input, observed);
         if (!subscription.IsSuccess)
         {
@@ -178,11 +185,26 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// <paramref name="entry"/> is the entry point that sent it; null for the public sends, whose entry is what sent them: a
     /// handler, a check, a process's run, or else the app's own code.
     /// </summary>
-    private Observation Observe(Call call, OperationDescriptor descriptor, Principal? principal, Entry? entry, ActivityContext enqueuedBy = default)
+    private Observation Observe(Call call, OperationDescriptor descriptor, Principal? principal, Entry? entry, ActivityContext enqueuedBy = default,
+        HttpArrival? http = null)
     {
         var sender = SenderOf(principal);
-        return Observation.Start(call, descriptor, principal, sender, entry ?? EntryOf(sender), catalog, time, log, Events, enqueuedBy);
+        return Observation.Start(call, descriptor, principal, sender, entry ?? EntryOf(sender), CredentialOf(principal), http, catalog, time, log, Events,
+            enqueuedBy);
     }
+
+    // How each job's or process's run was established: its enqueuer's, kept with it, whoever the run is restored as.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, StrongBox<CredentialKind?>> Credited = [];
+
+    /// <summary>
+    /// Records <paramref name="principal"/> as established the way its enqueuer was: a job's or a process's run, whose own
+    /// principal (a <see cref="JobPrincipal"/>, or the app's restored by <see cref="IJobPrincipals"/>) doesn't decide it.
+    /// </summary>
+    internal static void Credit(Principal principal, CredentialKind? credential) => Credited.AddOrUpdate(principal, new StrongBox<CredentialKind?>(credential));
+
+    /// <summary>How <paramref name="principal"/> was established: as its run was credited, or as it says.</summary>
+    internal static CredentialKind? CredentialOf(Principal? principal) =>
+        principal is null ? null : Credited.TryGetValue(principal, out var credited) ? credited.Value : principal.Credential;
 
     private static Entry EntryOf(Sender? sender) => sender?.By switch
     {
@@ -338,7 +360,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         observed.End(denied);
         return denied is null
             ? Result<IAsyncEnumerable<object?>>.Success(Streaming(descriptor, subscription, new SubscriptionContext(principal, descriptor, scoped.Value),
-                observed.Entry, observed.TraceId))
+                observed))
             : denied;
     }
 
@@ -346,11 +368,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// A handler that throws mid-stream ends it with <see cref="OperationFailedException"/>, logged like a failed operation. However
     /// it ends, its close is observed.
     /// </summary>
-    private IAsyncEnumerable<object?> Streaming(OperationDescriptor descriptor, IOperation subscription, SubscriptionContext context, Entry entry,
-        string? traceId)
+    private IAsyncEnumerable<object?> Streaming(OperationDescriptor descriptor, IOperation subscription, SubscriptionContext context, Observation opened)
     {
         var end = new StreamEnd();
-        var items = Stream(descriptor, subscription, context, entry, traceId, end, CancellationToken.None);
+        var items = Stream(descriptor, subscription, context, new StreamFacts(opened.Entry, opened.TraceId, opened.Credential, opened.Http), end, CancellationToken.None);
         Ends.AddOrUpdate(items, end);
         return items;
     }
@@ -371,11 +392,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
     }
 
-    private async IAsyncEnumerable<object?> Stream(OperationDescriptor descriptor, IOperation subscription, SubscriptionContext context, Entry entry,
-        string? traceId, StreamEnd end, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    private async IAsyncEnumerable<object?> Stream(OperationDescriptor descriptor, IOperation subscription, SubscriptionContext context, StreamFacts facts,
+        StreamEnd end, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
         var opened = time.GetTimestamp();
-        await using var closed = new Closing(() => Close(context, entry, traceId, opened, end.Error));
+        await using var closed = new Closing(() => Close(context, facts, opened, end.Error));
         await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
         services.ServiceProvider.GetRequiredService<CurrentSubscription>().Context = context;
         // The subscription is current wherever its handler's code runs (built, each pull, disposed) and only there: between
@@ -441,7 +462,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
     }
 
-    private void Close(SubscriptionContext context, Entry entry, string? traceId, long opened, Error? ended)
+    private void Close(SubscriptionContext context, StreamFacts facts, long opened, Error? ended)
     {
         if (Events is not { } events)
         {
@@ -450,7 +471,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         try
         {
             var open = time.GetElapsedTime(opened);
-            if (ObservedFacts.Closed(context, entry, traceId, time.GetUtcNow() - open, open, ended, events.AppVersion) is { } close)
+            if (ObservedFacts.Closed(context, facts, time.GetUtcNow() - open, open, ended, events.AppVersion) is { } close)
             {
                 events.Publish(close);
             }
@@ -480,7 +501,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     }
 
     private async Task<Result<JsonElement>> SendFoundAsync(Entry entry, Result<OperationDescriptor> found, JsonElement input, Principal principal,
-        string? pinned, string? key, ActivityContext enqueuedBy, CancellationToken ct)
+        string? pinned, string? key, ActivityContext enqueuedBy, CancellationToken ct, HttpArrival? http = null)
     {
         ArgumentNullException.ThrowIfNull(principal);
         if (!found.IsSuccess)
@@ -488,7 +509,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             return found.Error;
         }
         var descriptor = found.Value;
-        using var observed = Observe(Call.Send, descriptor, principal, entry, enqueuedBy);
+        using var observed = Observe(Call.Send, descriptor, principal, entry, enqueuedBy, http);
         var operation = ReadInput(descriptor, input, observed);
         if (!operation.IsSuccess)
         {
@@ -923,7 +944,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     Result = observed.Result,
                     SubjectKind = principal.Kind,
                     Entry = observed.Entry,
-                    Credential = principal.Credential,
+                    Credential = observed.Credential,
+                    Http = observed.Http,
                     TraceId = observed.TraceId,
                     AppVersion = options.AppVersion,
                     Events = context.Tracked,

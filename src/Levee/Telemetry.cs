@@ -53,9 +53,12 @@ internal sealed class Observation : ITransactionWitness, IDisposable
     private readonly long _started;
     private bool _ended;
 
-    private Observation(Call call, OperationDescriptor operation, Principal? principal, Sender? sentFrom, Entry entry, OperationCatalog catalog, TimeProvider time,
-        ILogger log, ObservedEvents? events, AmbientOperation.Restore outside, Activity? before, Activity? activity)
+    private Observation(Call call, OperationDescriptor operation, Principal? principal, Sender? sentFrom, Entry entry, CredentialKind? credential,
+        HttpArrival? http, OperationCatalog catalog, TimeProvider time, ILogger log, ObservedEvents? events, AmbientOperation.Restore outside, Activity? before,
+        Activity? activity)
     {
+        Credential = credential;
+        Http = http;
         Call = call;
         Operation = operation;
         Principal = principal;
@@ -80,16 +83,22 @@ internal sealed class Observation : ITransactionWitness, IDisposable
     /// a handler sending another operation) never runs as that handler's, nor is any listener told it as that handler's.
     /// <paramref name="sentFrom"/> is what sent it from inside another call, read before anything of this one ran.
     /// </summary>
-    public static Observation Start(Call call, OperationDescriptor operation, Principal? principal, Sender? sentFrom, Entry entry, OperationCatalog catalog,
-        TimeProvider time, ILogger log, ObservedEvents? events, ActivityContext enqueuedBy = default)
+    public static Observation Start(Call call, OperationDescriptor operation, Principal? principal, Sender? sentFrom, Entry entry, CredentialKind? credential,
+        HttpArrival? http, OperationCatalog catalog, TimeProvider time, ILogger log, ObservedEvents? events, ActivityContext enqueuedBy = default)
     {
         var outside = AmbientOperation.Suspend();
         var before = Activity.Current;
         var activity = Telemetry.Start(call == Call.Recheck ? $"{operation.Name} recheck" : operation.Name, Telemetry.Links(enqueuedBy), before, log);
         activity?.SetTag(Telemetry.Tag.Operation, operation.Name);
         activity?.SetTag(Telemetry.Tag.Call, Telemetry.Name(call));
-        return new Observation(call, operation, principal, sentFrom, entry, catalog, time, log, events, outside, before, activity);
+        return new Observation(call, operation, principal, sentFrom, entry, credential, http, catalog, time, log, events, outside, before, activity);
     }
+
+    /// <summary>How its caller was established: as its principal says, or, for a job's or a process's run, as its enqueuer was.</summary>
+    public CredentialKind? Credential { get; }
+
+    /// <summary>The route and method it came by over HTTP, when it did.</summary>
+    public HttpArrival? Http { get; }
 
     /// <summary>The entry point that sent it.</summary>
     public Entry Entry { get; }

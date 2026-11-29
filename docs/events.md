@@ -24,7 +24,7 @@ so it may be called for both at once.
 | `source` | Where it's read | What it holds | Guarantee |
 |---|---|---|---|
 | `committed` | the audit (`levee_audit`), written in the write's own transaction | every write that committed, and the events its handler tracked | complete: none lost, none invented, replayable from any point |
-| `observed` | a buffer in the process | reads, refusals, failures, cancels, a stream's opening and close, HTTP requests | best effort: a crash loses the buffer's tail |
+| `observed` | a buffer in the process | reads, refusals, failures, cancels, a stream's opening and close | best effort: a crash loses the buffer's tail |
 
 The committed half is the analytics half: ten updates are ten records are ten events, intermediate states included, which
 a sync of the tables (reverse ETL) never sees. The observed half is telemetry-grade: what it loses is counted, never
@@ -34,19 +34,24 @@ hidden (`events.dropped`, below), but it can be lost. `source` says which a fact
 A write that committed is read from its audit record and is never observed as well; one answered from its idempotency key
 did nothing new and is neither. A write that didn't commit has no record, so it's observed.
 
+Product events are facts about operations, so an HTTP request isn't one: an operation sent over `MapLeveeOperations`
+carries its route template and the status it was answered with on its own event, beside `entry: http`, and a request that
+never reached the dispatcher (unauthenticated, an unknown operation, a body that won't bind) is telemetry, not an event.
+Pageviews are the pages' own, once Levee serves them.
+
 ## The shape
 
 | Field | |
 |---|---|
 | `event_id` | The dedupe key: a committed operation's audit id; the `n`th event its handler tracked, `{id}:{n}`; a new UUIDv7 for an observed fact. |
 | `source` | `committed` or `observed`. |
-| `kind` | `operation`, `custom` (declared by the app), `subscription.open`, `subscription.close`, `http`, `events.dropped`. |
-| `event` | What it's called downstream: the operation's catalog name or its `[ProductEvent("...")]`; a declared event's name; an HTTP request's `METHOD /route/{template}`. |
+| `kind` | `operation`, `custom` (declared by the app), `subscription.open`, `subscription.close`, `events.dropped`. |
+| `event` | What it's called downstream: the operation's catalog name or its `[ProductEvent("...")]`; a declared event's name. |
 | `at` | When: the transaction's time for a committed one, the call's start for an observed one. |
 | `operation` | The catalog name of the operation that ran, or that a declared event was tracked in. |
 | `scope`, `subject` | Where it ran, and the principal's subject: a surrogate id. |
 | `subject_kind` | `user`, `anonymous`, `system` or `operator`: `Principal.Kind`. An app's staff principal overrides it with `SubjectKind.Operator`. |
-| `credential` | How the principal was established, in the app's words (`session`, `api_key`): `Principal.Credential`; `job` for a job, `system` for the platform. |
+| `credential` | How the principal was established: `none`, `session`, `api_key` or `token` (`Principal.Credential`, a `CredentialKind`), null where the app doesn't say. A closed set, so it means the same in every app: no proof; a person's interactive session; a key issued to a client or a tenant; a token an identity provider or a link minted. A job's or a process's is its enqueuer's, kept with it as it's enqueued, whoever it runs as; neither `JobPrincipal` nor `IJobPrincipals` decides it, and `entry` says it came by `job`. |
 | `entry` | What dispatched it: `http`, `mcp`, `job`, `process`, `operation` (another's handler), `subscription` (a stream's handler), `check`, `app` (the app's own code). |
 | `outcome` | `ok`, `refused` (the platform said no: a policy, an admission, validation, a conflict, the handler's declared error), `failed` (a bug, the store unavailable), `cancelled`. |
 | `error_kind`, `error_code` | When it didn't end `ok`. |
@@ -55,8 +60,8 @@ did nothing new and is neither. A write that didn't commit has no record, so it'
 | `aggregates` | The aggregates a committed write saved: `schema`, `table`, `id`, `version_from`, `version_to`. |
 | `trace_id` | The call's trace. |
 | `duration_ms` | How long an observed call took. |
-| `http` | `route` (the template, never the path), `method`, `status`. |
-| `app_version` | The release that wrote it (`LeveeOptions.AppVersion`, the entry assembly's version by default): the writer's, for a committed one. |
+| `http` | For an operation sent over Levee's own endpoints: `route` (the template, never the path), `method`, `status`. |
+| `app_version` | The release that wrote it (`LeveeOptions.AppVersion`, the entry assembly's version by default), kept on the audit record as a fact of when it happened: it's the event's schema version, so a consumer reading an old event knows the contract it was written under after that contract has changed. |
 | `ui` | Reserved, null: the page and element a request came from, once Levee serves pages. |
 
 It maps onto Segment's spec without a Segment drain in Levee: `event_id` is `messageId`, `subject` `userId`, `scope`
@@ -178,7 +183,10 @@ is redacted before it's built, so no drain sees what the audit doesn't keep.
 ### Where a drain starts
 
 Its starting point is said at registration: `EventsFrom.Beginning` reads the whole audit, oldest first (a warehouse's
-backfill); `EventsFrom.Now` keeps the snapshot taken as the drain first starts (`levee_event_cursor.since`) and skips every
+backfill), in two phases: first the records from before the audit kept each one's transaction, which have none, by time and
+id (every one committed before the upgrade that began keeping it, so none is still to come), then the rest by transaction;
+the cursor keeps which phase it's in, and a batch in flight in either is delivered again exactly. History is immutable: the
+upgrade adds the transaction to what's written from then, and rewrites no record from before to fit a new reader. `EventsFrom.Now` keeps the snapshot taken as the drain first starts (`levee_event_cursor.since`) and skips every
 record whose transaction had committed in it, so only what commits from then is sent, a transaction still running then
 included: a receiver that acts on what it's sent must never be sent history. A drain that can't reach the database as it
 starts places its cursor on its first run instead. Its cursor decides after that; a changed

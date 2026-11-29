@@ -113,7 +113,6 @@ Levee.SubjectKind.Operator = 3 -> Levee.SubjectKind
 Levee.SubjectKind.System = 2 -> Levee.SubjectKind
 Levee.SubjectKind.User = 0 -> Levee.SubjectKind
 override Levee.AnonymousPrincipal.Kind.get -> Levee.SubjectKind
-override Levee.JobPrincipal.Credential.get -> string?
 override Levee.JobPrincipal.Kind.get -> Levee.SubjectKind
 override Levee.ProductEvent.Equals(object? obj) -> bool
 override Levee.ProductEvent.GetHashCode() -> int
@@ -124,7 +123,6 @@ override Levee.ProductEventAggregate.ToString() -> string!
 override Levee.ProductEventHttp.Equals(object? obj) -> bool
 override Levee.ProductEventHttp.GetHashCode() -> int
 override Levee.ProductEventHttp.ToString() -> string!
-override Levee.SystemPrincipal.Credential.get -> string?
 override Levee.SystemPrincipal.Kind.get -> Levee.SubjectKind
 static Levee.ProductEvent.operator !=(Levee.ProductEvent? left, Levee.ProductEvent? right) -> bool
 static Levee.ProductEvent.operator ==(Levee.ProductEvent? left, Levee.ProductEvent? right) -> bool
@@ -132,7 +130,6 @@ static Levee.ProductEventAggregate.operator !=(Levee.ProductEventAggregate? left
 static Levee.ProductEventAggregate.operator ==(Levee.ProductEventAggregate? left, Levee.ProductEventAggregate? right) -> bool
 static Levee.ProductEventHttp.operator !=(Levee.ProductEventHttp? left, Levee.ProductEventHttp? right) -> bool
 static Levee.ProductEventHttp.operator ==(Levee.ProductEventHttp? left, Levee.ProductEventHttp? right) -> bool
-virtual Levee.Principal.Credential.get -> string?
 virtual Levee.Principal.Kind.get -> Levee.SubjectKind
 Levee.DrainFilter
 Levee.DrainFilter.Committed() -> Levee.DrainFilter!
@@ -184,3 +181,11 @@ static Levee.EventBatch.operator !=(Levee.EventBatch? left, Levee.EventBatch? ri
 static Levee.EventBatch.operator ==(Levee.EventBatch? left, Levee.EventBatch? right) -> bool
 Levee.OperationOutcome.Result.get -> string?
 Levee.OperationOutcome.Result.init -> void
+Levee.CredentialKind
+Levee.CredentialKind.ApiKey = 2 -> Levee.CredentialKind
+Levee.CredentialKind.None = 0 -> Levee.CredentialKind
+Levee.CredentialKind.Session = 1 -> Levee.CredentialKind
+Levee.CredentialKind.Token = 3 -> Levee.CredentialKind
+override Levee.AnonymousPrincipal.Credential.get -> Levee.CredentialKind?
+override Levee.SystemPrincipal.Credential.get -> Levee.CredentialKind?
+virtual Levee.Principal.Credential.get -> Levee.CredentialKind?

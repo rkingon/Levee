@@ -256,7 +256,8 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
     public string? Result { get; init; }
     public SubjectKind SubjectKind { get; init; }
     public Entry Entry { get; init; }
-    public string? Credential { get; init; }
+    public CredentialKind? Credential { get; init; }
+    public HttpArrival? Http { get; init; }
     public string? TraceId { get; init; }
     public string? AppVersion { get; init; }
     public IReadOnlyList<TrackedEvent> Events { get; init; } = [];
@@ -278,7 +279,14 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
             }
             writer.WriteString("subject_kind", EventFacts.Name(SubjectKind));
             writer.WriteString("entry", EventFacts.Name(Entry));
-            writer.WriteString("credential", Credential);
+            writer.WriteString("credential", EventFacts.Name(Credential));
+            if (Http is { } http)
+            {
+                writer.WriteStartObject("http");
+                writer.WriteString("route", http.Route);
+                writer.WriteString("method", http.Method);
+                writer.WriteEndObject();
+            }
             writer.WriteString("trace_id", TraceId);
             writer.WriteString("app_version", AppVersion);
             if (Events.Count > 0)

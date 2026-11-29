@@ -13,10 +13,24 @@ public abstract record Principal(string Subject)
     public virtual SubjectKind Kind => SubjectKind.User;
 
     /// <summary>
-    /// How the host established it, in the app's own words (<c>session</c>, <c>api_key</c>), as the audit and product events
-    /// record it; null when the app doesn't say. Never the credential itself.
+    /// How the host established it, as the audit and product events record it; null when the app doesn't say. Never the
+    /// credential itself. A job's is its enqueuer's, kept with the job, whatever principal it runs as.
     /// </summary>
-    public virtual string? Credential => null;
+    public virtual CredentialKind? Credential => null;
+}
+
+/// <summary>
+/// How a caller proved who it is, as Levee records it: a closed set, so what's recorded means the same in every app and every
+/// release. Four, as they differ in what an analyst asks of them: no proof at all; a person's interactive session (a cookie
+/// the host can revoke); a key issued to a client or a tenant (long-lived, a machine's); a token minted by an identity
+/// provider or a link (a bearer's, short-lived, scoped). The platform acting on its own presents none.
+/// </summary>
+public enum CredentialKind
+{
+    None,
+    Session,
+    ApiKey,
+    Token,
 }
 
 /// <summary>Who a principal's subject is, for what's recorded of it: a person, no one, the platform, or the platform's staff.</summary>
@@ -38,6 +52,8 @@ public enum SubjectKind
 public sealed record AnonymousPrincipal() : Principal("anonymous")
 {
     public override SubjectKind Kind => SubjectKind.Anonymous;
+
+    public override CredentialKind? Credential => CredentialKind.None;
 }
 
 /// <summary>The platform acting on its own behalf: bootstrapping, periodic work. The access policy still decides what it may do.</summary>
@@ -45,7 +61,7 @@ public sealed record SystemPrincipal(string Subject) : Principal(Subject)
 {
     public override SubjectKind Kind => SubjectKind.System;
 
-    public override string? Credential => "system";
+    public override CredentialKind? Credential => CredentialKind.None;
 }
 
 /// <summary>
@@ -59,8 +75,6 @@ public sealed record SystemPrincipal(string Subject) : Principal(Subject)
 public sealed record JobPrincipal(string Subject, bool System, string? Scope = null) : Principal(Subject), IScopedPrincipal
 {
     public override SubjectKind Kind => System ? SubjectKind.System : SubjectKind.User;
-
-    public override string? Credential => "job";
 
     string IScopedPrincipal.ScopeKey => Scope ?? "";
 }
