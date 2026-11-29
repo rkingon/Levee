@@ -122,7 +122,9 @@ app has checked isn't seen until it restarts.
    the operation: every later flush, and the commit, throws the same failure, however the handler caught it. A save of
    the context's own (`SaveChanges`, which LEVEE004 refuses), a callback's inside the unit of work's own save included, is
    refused inside an operation and fails it the same way.
-5. The audit record, for a write, through `levee_audit_write`.
+5. The audit record, for a write, through `levee_audit_write`, after the last save: it names every aggregate the
+   operation's saves wrote (inserted, changed or deleted, a flush's included), by its root's table and its key as stored.
+   A set-based `ExecuteUpdate` or `ExecuteDelete` runs past the unit of work, so it isn't named.
 6. `commit`, never cancelled by the caller once sent; or a rollback, on any failure. The commit is the connection's own,
    not EF's around it, so whether it committed is the store's answer alone, never what an EF callback after it did; a
    context carrying an interceptor of EF's transactions (`IDbTransactionInterceptor`), in its options or in EF's own
@@ -132,6 +134,21 @@ app has checked isn't seen until it restarts.
    handler caught it and carried on) with ROLLBACK and no error, so a statement before COMMIT, in the same round trip, asks
    first: refused there, nothing committed, and the caller is answered `internal`, the handler's bug. A statement that may
    fail and be recovered from runs inside a savepoint.
+
+An aggregate's history is read back from those records by `IAggregateHistory`, in the operation's own transaction, so
+row-level security holds it to the operation's scope:
+
+```csharp
+internal sealed class OrderHistoryHandler(IAggregateHistory history) : IOperationHandler<OrderHistory, IReadOnlyList<OrderChangeView>>
+{
+    public async Task<Result<IReadOnlyList<OrderChangeView>>> HandleAsync(OrderHistory operation, OperationContext context, CancellationToken ct) =>
+        (await history.OfAsync(new WorkOrderId(operation.Id), ct)).Select(c => new OrderChangeView(c.At, c.Subject, c.Operation)).ToList();
+}
+```
+
+The id's type names the root, as an `IVersionedOperation<TId>`'s does: one that keys no root, or more than one (two roots
+keyed by `Guid`), is refused with the fix, a typed id in Kernel. Each change is a committed write: a refusal, a stale
+edit or a rollback leaves none.
 
 Postgres's refusals come back classified: a write in a read-only transaction is `effects.undeclared`, a row inserted or
 moved outside the scope is `scope.violation`, an update or delete EF tracked that finds no row to change (another write

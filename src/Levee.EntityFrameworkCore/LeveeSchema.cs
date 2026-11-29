@@ -47,12 +47,6 @@ public static class LeveeSchema
               input jsonb not null
             );
             create index {AuditTable}_scope_at on {schema}.{AuditTable} (scope, at);
-            -- The runtime role adds to the audit only through this, as the owner, stamped with the transaction's own time: it
-            -- holds no insert, update or delete of its own, so it can neither backdate a record nor change or remove one.
-            create function {schema}.levee_audit_write(p_id uuid, p_scope text, p_subject text, p_operation text, p_input jsonb)
-              returns void language sql security definer set search_path = {schema}, pg_temp
-              as $$ insert into {schema}.{AuditTable} (id, at, scope, subject, operation, input)
-                    values (p_id, now(), p_scope, p_subject, p_operation, p_input) $$;
             {AppendOnly($"{schema}.{AuditTable}", schema)}
             alter table {schema}.{AuditTable} enable row level security;
             alter table {schema}.{AuditTable} force row level security;
@@ -68,15 +62,40 @@ public static class LeveeSchema
     }
 
     /// <summary>
-    /// What 0.0.1-alpha.3 adds to an installation from before it (idempotency keys): part of <see cref="Create"/>, and run
-    /// alone by the owner to bring an earlier installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>).
-    /// Safe to run again, so a migration history that has both makes them once.
+    /// What later releases add to an installation from before them: idempotency keys (0.0.1-alpha.3) and the aggregates each
+    /// audit record names (0.0.1-alpha.5). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
+    /// installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
+    /// migration history that has both makes them once.
     /// </summary>
     public static string Upgrade(string schema = "public")
     {
         Identifier(schema, nameof(schema));
-        return Idempotency(schema);
+        return Idempotency(schema) + "\n" + AuditWrite(schema);
     }
+
+    /// <summary>
+    /// How the runtime role adds to the audit: only through <c>levee_audit_write</c>, as the owner, stamped with the
+    /// transaction's own time. It holds no insert, update or delete of its own, so it can neither backdate a record nor change
+    /// or remove one. A record names the aggregates its write saved, which an aggregate's history is read by; the five-argument
+    /// form is the one an app from before 0.0.1-alpha.5 calls, so it keeps auditing while its installation is upgraded.
+    /// </summary>
+    private static string AuditWrite(string schema) => $"""
+            alter table {schema}.{AuditTable} add column if not exists aggregates jsonb not null default '[]';
+            create index if not exists {AuditTable}_aggregates on {schema}.{AuditTable} using gin (aggregates jsonb_path_ops);
+            create or replace function {schema}.levee_audit_write(p_id uuid, p_scope text, p_subject text, p_operation text, p_input jsonb, p_aggregates jsonb)
+              returns void language sql security definer set search_path = {schema}, pg_temp
+              as $$ insert into {schema}.{AuditTable} (id, at, scope, subject, operation, input, aggregates)
+                    values (p_id, now(), p_scope, p_subject, p_operation, p_input, p_aggregates) $$;
+            create or replace function {schema}.levee_audit_write(p_id uuid, p_scope text, p_subject text, p_operation text, p_input jsonb)
+              returns void language sql security definer set search_path = {schema}, pg_temp
+              as $$ select {schema}.levee_audit_write(p_id, p_scope, p_subject, p_operation, p_input, '[]'::jsonb) $$;
+            do $levee$
+            begin
+              if to_regprocedure('{schema}.levee_runtime()') is not null then
+                execute format('grant execute on function {schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb) to %I', {schema}.levee_runtime());
+              end if;
+            end $levee$;
+            """;
 
     private const string IdempotencyTable = "levee_idempotency";
 
@@ -299,6 +318,10 @@ public static class LeveeSchema
               execute 'grant usage on schema {schema} to {role}';
               execute 'grant execute on function {schema}.levee_scope(), {schema}.levee_platform() to {role}';
               execute 'grant execute on function {schema}.levee_audit_write(uuid, text, text, text, jsonb) to {role}';
+              -- An installation from before alpha.5 audits no aggregates until the owner upgrades it (LeveeSchema.Upgrade).
+              if to_regprocedure('{schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb)') is not null then
+                execute 'grant execute on function {schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb) to {role}';
+              end if;
               -- An installation from before alpha.3 has no idempotency keys until the owner adds them (LeveeSchema.Upgrade).
               if to_regprocedure('{schema}.levee_idempotency_claim(text, text, text, bytea, boolean)') is not null then
                 execute 'grant execute on function {schema}.levee_idempotency_claim(text, text, text, bytea, boolean), '

@@ -79,6 +79,12 @@ internal sealed class ListNotesHandler(INotes notes) : IOperationHandler<ListNot
         (await notes.ListAsync(ct)).Select(CreateNoteHandler.View).ToList();
 }
 
+internal sealed class NoteHistoryHandler(IAggregateHistory history) : IOperationHandler<NoteHistory, IReadOnlyList<NoteChangeView>>
+{
+    public async Task<Result<IReadOnlyList<NoteChangeView>>> HandleAsync(NoteHistory operation, OperationContext context, CancellationToken ct) =>
+        (await history.OfAsync(operation.Id, ct)).Select(c => new NoteChangeView(c.At, c.Subject, c.Operation)).ToList();
+}
+
 internal sealed class TranslateNoteHandler(INotes notes, ITranslations translations) : IOperationHandler<TranslateNote, TranslationView>
 {
     public async Task<Result<TranslationView>> HandleAsync(TranslateNote operation, OperationContext context, CancellationToken ct)

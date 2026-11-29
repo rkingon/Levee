@@ -172,7 +172,7 @@ internal static class VersionedRoots
                 + "an operation of its own, enqueued as a job in this one.");
         }
         var roots = model.GetEntityTypes().Where(e => Aggregates.IsRoot(e) && e.BaseType is null).OrderBy(e => e.Name, StringComparer.Ordinal).ToList();
-        var keyed = roots.Where(r => r.FindPrimaryKey()?.Properties is [var key] && key.ClrType == id).ToList();
+        var keyed = Aggregates.KeyedBy(model, id);
         if (keyed is [var root])
         {
             return (root, null);
@@ -259,6 +259,12 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         /// finds none, as any save around the unit of work does.
         /// </summary>
         public bool Ticket { get; set; }
+
+        /// <summary>While <see cref="SaveAsync"/>'s save runs: a root's entry accepted then is one the save wrote.</summary>
+        public bool Saving { get; set; }
+
+        /// <summary>Every aggregate this unit's saves wrote, once each, in the order first written: what its audit names.</summary>
+        public List<AuditedAggregate> Written { get; } = [];
     }
 
     /// <summary>An aggregate, by its root's type and key, compared as EF compares keys.</summary>
@@ -290,6 +296,13 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         unit.Tracked = (_, e) => Took(unit, e.Entry);
         unit.StateChanged = (_, e) =>
         {
+            // Accepted by the save that wrote it: a root a callback began tracking inside the save is counted too.
+            if (unit.Saving && IsRoot(e.Entry.Metadata) && e.OldState is EntityState.Added or EntityState.Modified or EntityState.Deleted
+                && e.NewState is EntityState.Unchanged or EntityState.Detached && AuditedAggregate.Of(e.Entry) is var written
+                && !unit.Written.Contains(written))
+            {
+                unit.Written.Add(written);
+            }
             if (!unit.Taken.ContainsKey(e.Entry.Entity))
             {
                 return;
@@ -439,6 +452,14 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         return entity;
     }
 
+    /// <summary>Every aggregate the unit of work's saves have written so far.</summary>
+    public static IReadOnlyList<AuditedAggregate> Written(DbContext db) => UnitOf(db).Written;
+
+    /// <summary>The roots keyed by <paramref name="id"/> alone: the one an id of that type names, when there's exactly one.</summary>
+    public static IReadOnlyList<IEntityType> KeyedBy(IModel model, Type id) =>
+        [.. model.GetEntityTypes().Where(e => IsRoot(e) && e.BaseType is null && e.FindPrimaryKey()?.Properties is [var key] && key.ClrType == id)
+            .OrderBy(e => e.Name, StringComparer.Ordinal)];
+
     private static Unit UnitOf(DbContext db) =>
         Units.TryGetValue(db, out var unit) ? unit : throw new InvalidOperationException("Changes are saved only inside an operation's unit of work.");
 
@@ -466,6 +487,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
                 db.ChangeTracker.Tracked += Arrived;
             }
             unit.Ticket = true;
+            unit.Saving = true;
             try
             {
                 await db.SaveChangesAsync(ct);
@@ -473,6 +495,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
             finally
             {
                 unit.Ticket = false;
+                unit.Saving = false;
                 db.ChangeTracker.Tracked -= Arrived;
             }
             // A save a callback made inside this one, refused and caught there, fails this one too.
@@ -605,4 +628,37 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         var table = TableOf(root);
         return root.GetProperties().First(p => IsVersion(p, p.GetColumnName(table)));
     }
+}
+
+/// <summary>
+/// An aggregate as the audit names it: its root's table, which a rename of the class doesn't move, and its key as stored, so
+/// a typed id and the value it converts to are one aggregate. Written and read back through <see cref="Of(IEntityType, IReadOnlyList{object})"/> alone.
+/// </summary>
+internal readonly record struct AuditedAggregate(string Root, string Id)
+{
+    public static AuditedAggregate Of(EntityEntry root) =>
+        Of(root.Metadata, [.. root.Metadata.FindPrimaryKey()!.Properties.Select(p => root.Property(p.Name).CurrentValue)]);
+
+    public static AuditedAggregate Of(IEntityType root, IReadOnlyList<object?> key)
+    {
+        var properties = root.FindPrimaryKey()!.Properties;
+        var stored = properties.Select((p, i) => Stored(p, key[i])).ToList();
+        return new(Aggregates.TableOf(root.GetRootType()).DisplayName(),
+            stored is [var one] ? one : new System.Text.Json.Nodes.JsonArray([.. stored.Select(s => System.Text.Json.Nodes.JsonValue.Create(s))]).ToJsonString());
+    }
+
+    public static string Json(IEnumerable<AuditedAggregate> aggregates) =>
+        new System.Text.Json.Nodes.JsonArray([.. aggregates.Select(a => new System.Text.Json.Nodes.JsonObject { ["root"] = a.Root, ["id"] = a.Id })]).ToJsonString();
+
+    private static string Stored(IProperty key, object? value) =>
+        (value is not null && key.GetTypeMapping().Converter is { } converter ? converter.ConvertToProvider(value) : value) switch
+        {
+            null => "",
+            Guid guid => guid.ToString("D"),
+            string text => text,
+            DateTime time => time.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            DateTimeOffset time => time.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
+            var other => other.ToString() ?? "",
+        };
 }

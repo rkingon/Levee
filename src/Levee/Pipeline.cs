@@ -233,8 +233,11 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// </summary>
     void Expect();
 
-    /// <summary>Records the entry in this transaction: it commits or rolls back with the operation.</summary>
-    Task AuditAsync(AuditEntry entry, CancellationToken ct);
+    /// <summary>
+    /// Records the entry in this transaction as it commits, after its last save, with every aggregate its saves wrote: it
+    /// commits or rolls back with the operation.
+    /// </summary>
+    void Audit(AuditEntry entry);
 
     /// <summary>
     /// Claims <paramref name="key"/> in this transaction, or says what the request that claimed it committed. An equal claim

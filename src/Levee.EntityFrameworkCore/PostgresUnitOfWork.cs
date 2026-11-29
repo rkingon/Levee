@@ -28,6 +28,7 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IAmbientTransaction>(provider => provider.GetRequiredService<AmbientTransaction>());
         services.AddSingleton<SignalHub<TContext>>();
         services.AddScoped<IChangeSignals, PostgresSignals<TContext>>();
+        services.AddScoped<IAggregateHistory, PostgresAggregateHistory<TContext>>();
         services.ConfigureDbContext<TContext>(o => o.AddInterceptors(OutsideOperationGuard.Instance, Aggregates.Instance));
         // The guard is on TContext alone: a second context would reach the database around every operation.
         services.AddSingleton<IValidateOptions<OneContext>>(provider =>
@@ -701,19 +702,35 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     public void Keep(IdempotencyKey key, string? result) => _kept = (key, result);
 
-    /// <summary>Through <c>levee_audit_write</c>, the one way the runtime role may add to the audit, in this transaction, at its time.</summary>
-    public async Task AuditAsync(AuditEntry entry, CancellationToken ct)
+    private AuditEntry? _audit;
+
+    public void Audit(AuditEntry entry) => _audit = entry ?? throw new ArgumentNullException(nameof(entry));
+
+    /// <summary>
+    /// Through <c>levee_audit_write</c>, the one way the runtime role may add to the audit, in this transaction, at its time.
+    /// A write that saved no aggregate calls it as an installation from before alpha.5 has it, so one not yet upgraded still
+    /// audits it.
+    /// </summary>
+    private async Task WriteAuditAsync(AuditEntry entry, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(entry);
         var schema = Schema;
-        await db.Database.ExecuteSqlAsync(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-            $"select {schema}.levee_audit_write({{0}}, {{1}}, {{2}}, {{3}}, {{4}}::jsonb)",
-            Guid.CreateVersion7(entry.At), entry.Scope, entry.Subject, entry.Operation, entry.Input), ct);
+        var id = Guid.CreateVersion7(entry.At);
+        var written = Aggregates.Written(db);
+        await db.Database.ExecuteSqlAsync(written.Count == 0
+            ? FormattableStringFactory.Create($"select {schema}.levee_audit_write({{0}}, {{1}}, {{2}}, {{3}}, {{4}}::jsonb)",
+                id, entry.Scope, entry.Subject, entry.Operation, entry.Input)
+            : FormattableStringFactory.Create($"select {schema}.levee_audit_write({{0}}, {{1}}, {{2}}, {{3}}, {{4}}::jsonb, {{5}}::jsonb)",
+                id, entry.Scope, entry.Subject, entry.Operation, entry.Input, AuditedAggregate.Json(written)), ct);
     }
 
     public async Task CommitAsync(CancellationToken ct)
     {
         await Aggregates.SaveAsync(db, ct);
+        // After the last save, so it names every aggregate the operation wrote.
+        if (_audit is { } audit)
+        {
+            await WriteAuditAsync(audit, ct);
+        }
         // Last before COMMIT, so a key's lifetime starts as its write lands, not as its handler returned.
         if (_kept is var (key, result))
         {

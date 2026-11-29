@@ -194,7 +194,8 @@ public sealed class Alpha2FourthReviewTests(PostgresFixture postgres) : IClassFi
     {
         await postgres.ExecuteAsync("create role review_audit_owner; grant usage on schema public to review_audit_owner;" +
             "alter table public.levee_audit owner to review_audit_owner;" +
-            "alter function public.levee_audit_write(uuid,text,text,text,jsonb) owner to review_audit_owner;");
+            "alter function public.levee_audit_write(uuid,text,text,text,jsonb) owner to review_audit_owner;" +
+            "alter function public.levee_audit_write(uuid,text,text,text,jsonb,jsonb) owner to review_audit_owner;");
         try
         {
             await using var pool = NpgsqlDataSource.Create(postgres.App);
@@ -209,7 +210,8 @@ public sealed class Alpha2FourthReviewTests(PostgresFixture postgres) : IClassFi
         finally
         {
             await postgres.ExecuteAsync("alter table public.levee_audit owner to current_user; " +
-                "alter function public.levee_audit_write(uuid,text,text,text,jsonb) owner to current_user;");
+                "alter function public.levee_audit_write(uuid,text,text,text,jsonb) owner to current_user;" +
+                "alter function public.levee_audit_write(uuid,text,text,text,jsonb,jsonb) owner to current_user;");
         }
     }
 

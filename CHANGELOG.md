@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.0.1-alpha.5 (unreleased)
+
+**Upgrading:** run `LeveeSchema.Upgrade` as the owner (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants
+again: it adds the aggregates each audit record names and the `levee_audit_write` that writes them. Until then, a write
+that saves no aggregate is audited as before, and one that saves an aggregate fails naming the function it lacks.
+
+### Levee
+- `IAggregateHistory`: who changed an aggregate, and when. `history.OfAsync(order.Id, ct)` answers each committed write
+  of the root keyed by that id, oldest first, as `AggregateChange(At, Subject, Operation)`, read in the operation's own
+  transaction, so a tenant reads only its own history. The id's type names the root, as an `IVersionedOperation<TId>`'s
+  does: one that keys no root, or several, is refused with its fix (a typed id in Kernel).
+- An operation's audit record is written as its unit of work commits, after its last save, rather than after its handler
+  returns, so it names every aggregate the operation saved, a flush's included.
+
+### Levee.EntityFrameworkCore
+- `levee_audit` names the aggregates each record's write saved (`aggregates`, by the root's table and its key as
+  stored, so a typed id and the value it converts to are one aggregate): a root inserted, changed or deleted by the unit
+  of work's saves, one a callback began tracking inside a save included. A set-based `ExecuteUpdate` or `ExecuteDelete`
+  runs past the unit of work, so it isn't named.
+- `levee_audit_write` takes the aggregates as a sixth argument; the five-argument form, which an app from before alpha.5
+  calls, still writes a record naming none. `Grants` grants both.
+
 ## 0.0.1-alpha.4 (2026-11-28)
 
 **Upgrading:** rebuild every roled assembly on Levee 0.0.1-alpha.4 (Kernel, Contracts, Domain, Application, Adapters and

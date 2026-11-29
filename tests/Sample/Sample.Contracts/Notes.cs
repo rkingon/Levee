@@ -36,6 +36,14 @@ public sealed record EditNote(Guid Id, string Tenant, string Text, uint Version)
     Guid IVersionedOperation<Guid>.RootId => Id;
 }
 
+public sealed record NoteChangeView(DateTimeOffset At, string Subject, string Operation);
+
+[Operation("notes.history", "member", Summary = "Who changed a note, and when, oldest first.")]
+public sealed record NoteHistory(Guid Id, string Tenant) : IOperation<IReadOnlyList<NoteChangeView>>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
 public sealed record TranslationView(Guid Note, string Language, string Text);
 
 /// <summary>A note read in another language, by whatever translates for this deployment, if anything does.</summary>
