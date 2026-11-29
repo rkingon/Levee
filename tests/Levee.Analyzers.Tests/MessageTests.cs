@@ -105,6 +105,9 @@ public sealed class MessageTests
         var missing = Fix("LEVEE023", "isn't written in the send with one");
 
         Assert.Contains("of the action's own parameters", made, StringComparison.Ordinal);
+        // An order's id alone keys a message sent once per order, though the app means one each time the order gets there.
+        Assert.Contains("naming the one send it's for", made, StringComparison.Ordinal);
+        Assert.Contains("when the same thing can be sent again on purpose, what makes this send different, such as the version it's for", made, StringComparison.Ordinal);
         Assert.Contains("WithIdempotencyKey($\"order-{{orderId}}\")", made, StringComparison.Ordinal);
         Assert.Contains("vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey($\"order-{{orderId}}\"), ct)", missing, StringComparison.Ordinal);
     }

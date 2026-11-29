@@ -209,7 +209,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor KeyFresh = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} sends an idempotency key made of {1}, which isn't what the action was handed: anything but its parameters (a local, a call, a field of its own class, a static, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: take the stable key as a parameter of the action (what the operation was asked: an order's id) and make the key in WithIdempotencyKey(...) of the action's own parameters alone: their members, constants, and + or interpolation of those (WithIdempotencyKey($\"order-{{orderId}}\")), and have the caller pass in what the operation was asked");
+        "{0} sends an idempotency key made of {1}, which isn't what the action was handed: anything but its parameters (a local, a call, a field of its own class, a static, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: take the stable key as parameters of the action, naming the one send it's for (what the operation was asked: an order's id, and when the same thing can be sent again on purpose, what makes this send different, such as the version it's for) and make the key in WithIdempotencyKey(...) of the action's own parameters alone: their members, constants, and + or interpolation of those (WithIdempotencyKey($\"order-{{orderId}}\")), and have the caller pass in what the operation was asked");
 
     public static readonly DiagnosticDescriptor KeyRewritten = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",

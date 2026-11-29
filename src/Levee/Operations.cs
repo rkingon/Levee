@@ -168,8 +168,8 @@ public sealed class SecretAttribute : Attribute;
 /// </summary>
 /// <param name="wire">The JSON scalar the converter writes: <c>typeof(string)</c>, <c>typeof(int)</c>, <c>typeof(DateOnly)</c>. Nothing else is one JSON value.</param>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
-[Brief("A value with rules of its own (an email address, a postcode, a typed id)",
-    Shape = "A value object in Kernel with a converter of its own, declared [ValueObject(typeof(string))] so every schema shows the scalar it's written as.",
+[Brief("A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)",
+    Shape = "A value object in Kernel with a converter of its own, declared [ValueObject(typeof(string))] so every schema shows the scalar it's written as; a fixed format is declared on it, [ValueObject(typeof(string), Pattern = \"^[A-Z0-9]{8}$\")], and its converter refuses what doesn't match, so no handler checks it.",
     Doc = "LEVEE104")]
 public sealed class ValueObjectAttribute(Type wire) : Attribute
 {

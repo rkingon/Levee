@@ -132,7 +132,7 @@ no fourth to hold to one send:
   `.WithIdempotencyKey(key)` returns, in the IETF's `Idempotency-Key` header, or the one it names
   (`KeyHeader = "X-Request-Key"`). The key is taken from what the operation was asked (an order's id, an id its input
   carries), so every run sends the same one; one made where it's sent (`Guid.NewGuid()`, a random number) is a new act
-  each run.
+  each run. It names the one send it's for, which may take more than an id ([what a key names](#what-a-key-names)).
 
 ```csharp
 [ProviderAction("charge", Acts.ByKey)]
@@ -156,6 +156,24 @@ before the wire, on every attempt, the key is held to the one value it was taken
 or drops it is a bug, thrown before it's sent, since each attempt it changed would be a new act at the vendor. A vendor
 that offers no key for an action that acts can't be called through `Levee.Http` as one: what it does would happen twice,
 and the platform can't prevent it (see [decisions.md](decisions.md#open)).
+
+### What a key names
+
+A key is one act at the vendor, so it names each distinct send the app means: every send of one act carries the same
+key, and no two acts share one. A key of too little makes two sends one: a message keyed by its order alone goes out the
+first time the order reaches a state and never again, however often the order comes back to it (reopened, then finished
+again), since the vendor answers the second as the first. So when the same thing can be sent again on purpose, the key
+takes what makes this send different from the last, such as the version the operation changed (an
+`IVersionedOperation`'s `ExpectedVersion`, a `uint`) or the transition it's for, passed in as the id is:
+
+```csharp
+[ProviderAction("messages.send", Acts.ByKey)]
+public Task<Result<AcmeMessage>> MessageAsync(AcmeMessageRequest message, string orderId, uint version, CancellationToken ct) =>
+    acme.SendAsync<AcmeMessage>(ProviderRequest.Post("messages", message).WithIdempotencyKey($"order-{orderId}-v{version}"), ct);
+```
+
+A job that sends it carries the same parts in its input, so its every run sends the same key. A part that changes
+between runs of one send (a time, an attempt's count) makes each run a new act instead.
 
 ### A send the vendor bills for
 

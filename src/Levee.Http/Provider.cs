@@ -31,6 +31,9 @@ public sealed class ProviderAttribute(string name) : Attribute
 [Brief("A vendor call that's billed per request",
     Shape = "[ProviderAction(..., Billed = true)]: sent again within the call only after an attempt that failed before it reached the wire; one the vendor may have answered comes back transient, for its caller to decide.",
     Doc = "docs/providers.md#A send the vendor bills for")]
+[Brief("A vendor call that acts once per thing it's for (a charge, a message)",
+    Shape = "[ProviderAction(\"name\", Acts.ByKey)], its idempotency key made of the action's parameters, taken from what the operation was asked. The key names each distinct send the app means: when the same thing can be sent again on purpose, it includes what makes this send different, such as the version or the transition it's for (WithIdempotencyKey($\"order-{orderId}-v{version}\")), never only the thing's id.",
+    Doc = "docs/providers.md#What a key names")]
 public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute
 {
     public string Name { get; } = name;
@@ -69,8 +72,9 @@ public enum Acts
 
     /// <summary>
     /// Changes the vendor's state, held by the vendor to the idempotency key it carries
-    /// (<see cref="ProviderRequest.WithIdempotencyKey"/>), taken from what the operation was asked (an order's id), so every
-    /// send of it, from every run, carries the same key and the vendor acts once. Sent only from an operation declaring
+    /// (<see cref="ProviderRequest.WithIdempotencyKey"/>), taken from what the operation was asked, so every send of it,
+    /// from every run, carries the same key and the vendor acts once. The key names one send the app means: an order's id,
+    /// and the version it's for when the same thing can be sent again on purpose. Sent only from an operation declaring
     /// <see cref="Effects.External"/>.
     /// </summary>
     ByKey,

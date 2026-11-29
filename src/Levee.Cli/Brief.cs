@@ -96,15 +96,24 @@ internal static partial class Brief
         text.Append(CultureInfo.InvariantCulture, $"""
             # Levee {Cli.Version}: an agent's brief
 
-            Read this before designing anything. Each need an app meets is below, with the shape Levee has for it and where
-            it's documented, then every rule the build holds, with its fix. A need not listed has no shape in Levee yet:
-            name it as a gap rather than build one. This is the brief of the version the app pins, so it changes when the
-            tool does. Every page and rule, as one markdown file: {Site}llms-full.txt
+            Read this before designing anything. Every need an app meets is indexed first, with the shape Levee has for it;
+            each then has an entry with that shape in full and where it's documented, then every rule the build holds, with
+            its fix. A need not listed has no shape in Levee yet: name it as a gap rather than build one. This is the brief
+            of the version the app pins, so it changes when the tool does. Every page and rule, as one markdown file:
+            {Site}llms-full.txt
 
-            ## Needs
+            ## Index
 
             """);
-        foreach (var need in shapes.GroupBy(s => s.Need, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
+        var needs = shapes.GroupBy(s => s.Need, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
+        // One line each, so an agent reading only the brief's head (`head -100`) still sees every need.
+        text.Append('\n');
+        foreach (var need in needs)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"- {need.Key} → {string.Join(", ", need.Select(s => $"`{s.Type}`").Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))}\n");
+        }
+        text.Append("\n## Needs\n");
+        foreach (var need in needs)
         {
             text.Append(CultureInfo.InvariantCulture, $"\n### {need.Key}\n\n");
             foreach (var shape in need.OrderBy(s => s.Type, StringComparer.Ordinal))

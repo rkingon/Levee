@@ -73,6 +73,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 - Each rule's help link is its page in the docs of the version that raised it
   (`https://rkingon.github.io/Levee/v/<version>/rules/levee004/`), not the site's root.
 
+- LEVEE023's fix for a key made where it's sent says what a key names: the one send it's for, so when the same thing
+  can be sent again on purpose, what makes this send different (the version it's for), not only the thing's id.
 - LEVEE118 holds an `[AdapterSetup]` to what its registration can call and nothing else can: in an Adapter project,
   internal, static, neither generic nor async, in a type the registration can name (not generic, file-local or private
   to another), taking `(IServiceCollection, IConfiguration)` (or `IConfiguration?`), answering nothing or the
@@ -115,8 +117,20 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   and the adapter maps the answer to it. What's left is listed, each needing the vendor's documentation or the product.
   A vendor's reads alone (`--acts reads`): an action that acts is sent only from an External operation, which a test of
   the adapter alone isn't. The test is xUnit v3's.
+- `dotnet levee brief` opens with an index: one line per need, naming its shapes, before the entries. Both alpha.5
+  repair shop trial agents read the brief through `head -100` or `head -110`, so every need sorted past that (who may do
+  what, work after a commit, work that runs for minutes) went unread.
+- The brief's value object need names a code or identifier with a fixed format (a serial number, a registration), and
+  its shape declares the format, `[ValueObject(typeof(string), Pattern = ...)]`, checked by its converter rather than a
+  handler. In each alpha.5 Astra trial such an identifier was a bare string checked in a handler.
+- The brief has a need for a vendor call that acts once per thing it's for: `[ProviderAction(..., Acts.ByKey)]`, whose
+  key names each distinct send the app means, including what makes this send different (the version or the transition
+  it's for) when the same thing can be sent again on purpose.
 
 ### Documentation
+- [What a key names](docs/providers.md#what-a-key-names): a key names each distinct send the app means. Keyed by an
+  order alone, a message goes out the first time the order reaches a state and never again; one the app means to send
+  each time takes the version or transition it's for. LEVEE023's section says the same.
 - `llms.txt` names `dotnet levee brief`, the brief of an app's own version, rather than copying it.
 - Docs per version: the site keeps every release's pages at `/v/<version>/`, each built from its own tag with that tag's
   own site, back to alpha.2 (alpha.1 had no site), and its `llms*.txt` from alpha.3.1, the first release that had them.

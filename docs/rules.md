@@ -725,7 +725,10 @@ So these are refused, each where it's written:
 - a key sent by an action that isn't `Acts.ByKey`.
 
 What the caller passes the action's parameters is the caller's to take from what the operation was asked (an order's
-id); the client holds the rest before a send, and its last handler holds every attempt to the key it was taken with.
+id); the client holds the rest before a send, and its last handler holds every attempt to the key it was taken with. A
+key names each distinct send the app means: when the same thing can be sent again on purpose (a message for a state an
+order reaches a second time), its parameters include what makes this send different, such as the version or the
+transition it's for (`$"order-{orderId}-v{version}"`), or the vendor answers the second send as the first and acts once.
 
 ```csharp
 // Wrong: a key made where it's sent, a new one each run

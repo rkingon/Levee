@@ -170,6 +170,52 @@ public sealed class BriefTests
     }
 
     [Fact]
+    public async Task The_brief_indexes_every_need_with_its_shapes_before_any_entry_and_within_its_first_hundred_lines()
+    {
+        // Both alpha.5 repair shop trial agents read the brief through `head -100` and `head -110`: the needs sorted
+        // past that (who may do what, work after a commit) went unread, and each was built by hand.
+        using var output = new StringWriter();
+        await Levee.Cli.Cli.RunAsync(["brief"], output, TextWriter.Null, Path.GetTempPath());
+        var lines = output.ToString().Split('\n');
+
+        var index = Array.IndexOf(lines, "## Index");
+        var entries = Array.IndexOf(lines, "## Needs");
+        Assert.InRange(index, 0, entries);
+        Assert.InRange(entries, 0, 100);
+        Assert.DoesNotContain(lines[..entries], l => l.StartsWith("### ", StringComparison.Ordinal));
+        var indexed = lines[index..entries].Where(l => l.StartsWith("- ", StringComparison.Ordinal)).ToList();
+        var needs = Brief.Shapes(Types).GroupBy(s => s.Need, StringComparer.Ordinal).ToList();
+        Assert.Equal(needs.Count, indexed.Count);
+        foreach (var need in needs)
+        {
+            var line = Assert.Single(indexed, l => l.StartsWith($"- {need.Key} → ", StringComparison.Ordinal));
+            Assert.All(need, s => Assert.Contains($"`{s.Type}`", line, StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void An_identifier_with_a_fixed_format_is_briefed_as_a_value_object_with_its_pattern()
+    {
+        // In each alpha.5 Astra trial an identifier with a fixed format was a bare string checked in a handler: the need
+        // named an email, a postcode and a typed id, none of which reads as one.
+        var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[ValueObject]");
+
+        Assert.Contains("a code or identifier with a fixed format: a serial number, a registration", shape.Need, StringComparison.Ordinal);
+        Assert.Contains("[ValueObject(typeof(string), Pattern = ", shape.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_keyed_vendor_send_is_briefed_to_name_each_distinct_send()
+    {
+        // Both alpha.5 Astra trials keyed a message by its order alone, so the order reaching that state again sent nothing.
+        var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[ProviderAction]" && s.Text.Contains("Acts.ByKey", StringComparison.Ordinal));
+
+        Assert.Contains("names each distinct send the app means", shape.Text, StringComparison.Ordinal);
+        Assert.Contains("what makes this send different, such as the version or the transition it's for", shape.Text, StringComparison.Ordinal);
+        Assert.Equal("docs/providers.md#What a key names", shape.Doc);
+    }
+
+    [Fact]
     public void Every_rule_the_brief_names_is_one_explain_has()
     {
         Assert.Equal(Explain.Rules().Keys.Order(StringComparer.Ordinal), Brief.Rules().Select(r => r.Id));
