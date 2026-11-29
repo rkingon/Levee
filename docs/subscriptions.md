@@ -67,7 +67,7 @@ internal sealed class WatchNotesHandler(IChangeSignals signals, Dispatcher dispa
   elsewhere (a session switched to another tenant): the stream runs as the caller who opened it, in that scope. A busy
   stream doesn't put its recheck off.
 - **A reader that stops** stops the handler: its cancellation reaches the handler, and its `finally` runs.
-- **Traced:** its opening and each recheck are spans, saying what refused them ([Telemetry](telemetry.md#spans)).
+- **Traced:** its opening and each recheck are spans, saying what refused them ([Telemetry](telemetry.md#operation-spans)).
 
 ## Following changes
 

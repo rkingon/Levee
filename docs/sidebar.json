@@ -81,6 +81,12 @@
     "mcp": {
       "to": "clients"
     },
+    "telemetry": {
+      "fragments": {
+        "spans": "telemetry/#operation-spans",
+        "whats-next": "telemetry/#product-events"
+      }
+    },
     "decisions": {
       "fragments": {
         "trust-model": "security/#what-holds-it",
