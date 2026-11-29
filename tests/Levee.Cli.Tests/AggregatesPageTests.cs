@@ -155,7 +155,7 @@ public sealed class AggregatesPageTests
         { "leaves a child's `Guid` id the app's", Shapes, "A_child_is_keyed_by_one_column_of_any_type", [] },
         { "for the app's role and the owner alike", Rows, "A_member_of_another_scope_cant_sit_under_a_team_as_the_apps_role_or_the_owner", [] },
         { "a child table without that key (validated, over columns that can't be null), or held by other policies than its root's, is refused", Rows,
-            "A_child_table_not_held_to_its_roots_scope_fails_before_the_first_operation", ["UnkeyedCrewsDb", "SharedCrewsDb", "NullableCrewsDb", "UnvalidatedCrewsDb"] },
+            "A_child_table_not_held_to_its_roots_scope_fails_the_hosts_start", ["UnkeyedCrewsDb", "SharedCrewsDb", "NullableCrewsDb", "UnvalidatedCrewsDb"] },
         // What a save does
         { "A write a trigger drops", Squads, "A_root_write_a_trigger_drops_fails_the_save", [] },
         { "So a save writes each root it changes exactly once", Rows, "A_save_writes_its_teams_row_once_whether_or_not_the_team_changed_too", [] },
