@@ -1082,10 +1082,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// sent twice was refused as it was read), its arrays' as they are: what a key's repeat is compared by. Never read and
     /// written again, so a converter that writes something new each time can't make a repeat another request.
     /// </summary>
-    internal static byte[] Hash(WorkScope scope, JsonElement input)
+    // byValue: each number written by its value, whoever wrote it (a value object's own converter), as the canonical form's are.
+    internal static byte[] Hash(WorkScope scope, JsonElement input, bool byValue = false)
     {
         // From the element, not a JsonObject: members that differ only in case ("ABC", "abc") are two members on the wire.
-        static void Write(Utf8JsonWriter writer, JsonElement element)
+        void Write(Utf8JsonWriter writer, JsonElement element)
         {
             switch (element.ValueKind)
             {
@@ -1105,6 +1106,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                         Write(writer, item);
                     }
                     writer.WriteEndArray();
+                    break;
+                case JsonValueKind.Number when byValue:
+                    writer.WriteRawValue(element.TryGetDecimal(out var number)
+                        ? number == 0 ? "0" : number.ToString("G29", System.Globalization.CultureInfo.InvariantCulture)
+                        : element.GetDouble() is var real && real == 0 ? "0" : element.GetDouble().ToString("R", System.Globalization.CultureInfo.InvariantCulture));
                     break;
                 default:
                     element.WriteTo(writer);
@@ -1137,7 +1143,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// so an equal value however it was written, and a member added since with its default, is the same write.
     /// </summary>
     internal static byte[] StepHash(WorkScope scope, object input, Type type) =>
-        Hash(scope, JsonSerializer.SerializeToElement(input, type, LeveeJson.Canonical));
+        Hash(scope, JsonSerializer.SerializeToElement(input, type, LeveeJson.Canonical), byValue: true);
 
     /// <summary>The input as the audit keeps it: every [Secret] and [Personal] value replaced, at any depth.</summary>
     private static string Redact(IOperation operation) => LeveeJson.Redact(operation, operation.GetType(), LeveeJson.Options);
@@ -1241,7 +1247,7 @@ public sealed class LeveeOptions
     /// <summary>
     /// How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred
     /// constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. A
-    /// process's step's key isn't held to it: it holds until the process's job has completed.
+    /// process's step's key isn't held to it: it's kept while the process's job's row is in Oxbow's table, in any state.
     /// </summary>
     public TimeSpan IdempotencyKeyLifetime { get; set; } = TimeSpan.FromHours(24);
 

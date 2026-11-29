@@ -138,7 +138,9 @@ internal static class CatalogDiff
         {
             Change(false, $"declares {code}: a client reads a code it doesn't know by its kind.");
         }
-        new Shapes(was.Types, now.Types, Exchange.OfInput(was), Change).Compare(new NamedRef(was.Type, false), new NamedRef(now.Type, false), "input");
+        // A write a process may send is keyed, sent from a step, by its input's value: one its rerun builds otherwise is another write.
+        var keyed = !Levee.Declared.ReadOnly(was.Effects) && Levee.Declared.KeptByStep(was.Effects, was.Idempotency, was.Streams);
+        new Shapes(was.Types, now.Types, Exchange.OfInput(was), Change, keyed).Compare(new NamedRef(was.Type, false), new NamedRef(now.Type, false), "input");
         new Shapes(was.Types, now.Types, Exchange.OfResult(was), Change).Compare(was.Result, now.Result, "result");
     }
 
@@ -305,17 +307,20 @@ internal static class CatalogDiff
     /// judged against every exchange that carries that place. A type both input and result carry is walked from each.
     /// </summary>
     /// <param name="change">Records a difference: whether it's breaking, and what it is.</param>
+    /// <param name="keyed">The input of a write a process's step may send, keyed by its value, null members left out.</param>
     private sealed class Shapes(IReadOnlyDictionary<string, TypeShape> was, IReadOnlyDictionary<string, TypeShape> now, IReadOnlyList<Exchange> exchanges,
-        Action<bool, string> change)
+        Action<bool, string> change, bool keyed = false)
     {
+        private const string Rerun = "a write a process's step sent before the deploy";
         private readonly HashSet<(string Was, string Now)> _compared = [];
 
         /// <param name="what">The difference, as a clause.</param>
         /// <param name="strands">Why an exchange can't read across it, or null when it can.</param>
         /// <param name="fix">The shape that keeps what it strands.</param>
-        private void Judge(string what, Func<Exchange, string?> strands, string fix)
+        /// <param name="rerun">Why a step in flight would send the write again under another key, or null when it wouldn't.</param>
+        private void Judge(string what, Func<Exchange, string?> strands, string fix, string? rerun = null)
         {
-            var why = exchanges.Select(strands).OfType<string>().ToList();
+            var why = exchanges.Select(strands).Append(rerun).OfType<string>().ToList();
             change(why.Count > 0, why.Count == 0 ? $"{what}." : $"{what}: {string.Join("; ", why)}. Fix: {fix}");
         }
 
@@ -405,10 +410,16 @@ internal static class CatalogDiff
             }
             foreach (var added in y.Members.Where(m => !before.Contains(m.Name)))
             {
+                var rerun = keyed && !added.Required && !IsNull(added.Default)
+                    ? $"{Rerun} is sent again by its rerun with {added.Name} at {added.Default}, which its key didn't hold, so a step in flight runs it again"
+                    : null;
                 Judge(added.Required ? $"{path}.{added.Name} is new and required" : $"{path}.{added.Name} is new, with a default",
                     e => !e.WrittenBefore ? e.Tolerant ? null : $"{e.Who} {e.Carries} it, and a member the platform doesn't know is refused"
                         : added.Required ? $"{e.Who} is without it, and it's required" : null,
-                    "give it a default (a positional parameter with = ...), so what was written without it still reads.");
+                    rerun is null
+                        ? "give it a default (a positional parameter with = ...), so what was written without it still reads."
+                        : "add it nullable, defaulting to null, which a write's key leaves out as it was without it; or add it once no process in flight sends it.",
+                    rerun);
             }
             foreach (var name in x.Retired ?? [])
             {
@@ -454,6 +465,10 @@ internal static class CatalogDiff
         /// </summary>
         private void Default(WireValue? before, WireValue? after, string at)
         {
+            // A step's write that leaves the member out is built with the default, which its key holds unless it's null.
+            var rerun = keyed && before is not null && after is not null && !(IsNull(before) && IsNull(after))
+                ? $"{Rerun}, leaving {at} out, is sent again by its rerun at {after}, where its key held {before}, so a step in flight runs it again"
+                : null;
             Judge(after is null ? $"{at} no longer has a default" : before is null ? $"{at} now has a default, {after}" : $"{at} defaults to {after}, was {before}",
                 e => !e.LeavesOut || e.Writer(before, after) is not { } left
                     ? null
@@ -461,8 +476,11 @@ internal static class CatalogDiff
                         ? e.Stored ? $"{e.Who}, written without it, is read as {read}, where it meant {left}" : $"{e.Who} that leaves it out is read as {read}, where it meant {left}"
                         : e.Stored ? $"{e.Who} may be without it, written before it was added, and that's refused now"
                             : $"{e.Who} may leave it out, as its default allowed, and that's refused now",
-                before is null ? "keep it as it was." : $"keep defaulting to {before}; another default is a member of its own.");
+                before is null ? "keep it as it was." : $"keep defaulting to {before}; another default is a member of its own.",
+                rerun);
         }
+
+        private static bool IsNull(WireValue? value) => value is { Json: "null" };
 
         private void Cases(ChoiceShape x, ChoiceShape y, string path)
         {

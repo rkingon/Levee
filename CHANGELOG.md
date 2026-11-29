@@ -71,8 +71,10 @@ it's made.
   Oxbow ran the job again) is answered what it committed, and its handler doesn't run again, whatever order the rerun
   sends in and whichever sends it skips. Before, the rerun ran it again, and what it made fresh (`context.NewId()`, a
   send id) was made again: a second job, a second charge. The input is hashed as it reads: a number by its value (`1.0`
-  is `1.00`, `-0` is `0`), an instant at UTC, a member holding its default left out, so a member a later release adds
-  with a default leaves a write in flight the same write; another value is another write. The same write sent twice in
+  is `1.00`, `-0` is `0`), whoever wrote it, an instant at UTC, as a value or a dictionary's key, and a member holding
+  null left out, so a nullable member a later release adds leaves a write in flight the same write; another value, a
+  default included, is another write. `dotnet levee diff` calls a member added with a default that isn't null, or a
+  default changed, breaking for a write a process may send, since a step in flight would send it again. The same write sent twice in
   one run of a step is refused before its handler runs, with its fix; one answered a failure may be sent again, and is
   answered what committed under its key, if anything did. A step's key is kept while its job's row is in Oxbow's table,
   in any state, completed included, and removed by a periodic job, `levee_process_keys`, once the row is gone; never by
@@ -188,9 +190,10 @@ it's made.
   until it's released; `levee_idempotency_sweep_processes(jobs)` releases those whose job's row is gone from `jobs`,
   only a process's (no caller's key holds the control character theirs begin with), in the transaction's scope or, for
   the platform, every scope's. It reads the job table as the owner of Levee's functions and answers nothing, so the
-  runtime role reads none of it. It reads only a table the owner named with `LeveeSchema.ProcessJobTable(jobs)` (which
-  `dotnet levee db schema --jobs` and `LeveePostgres` with jobs run, after Oxbow's tables; an installation from before
-  runs it once), and is refused, deleting nothing, where row-level security would hide a job's row from that owner.
+  runtime role reads none of it. It reads only a table the owner named with `LeveeSchema.ProcessJobTable(jobs)`, which
+  `dotnet levee db schema --jobs` prints after Oxbow's tables; `Upgrade` names Oxbow's own `public.oxbow_job` where it's
+  there, and `LeveePostgres` with jobs does, however its tables were made. It's refused, deleting nothing, where
+  row-level security would hide a job's row from that owner.
 
 ### Levee.Oxbow
 - `AddLeveeEvents(name, from, drain, o => ...)` on Oxbow's builder: a drain whose committed side is an Oxbow periodic job,

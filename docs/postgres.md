@@ -85,7 +85,7 @@ The owner (the role that owns the schema; never the app's) runs Levee's schema, 
 role's grants. The tool prints each, for a migration or a script:
 
 ```sh
-dotnet levee db schema [--jobs] [--schema S]        # Levee's functions and audit; Oxbow's tables with --jobs
+dotnet levee db schema [--jobs] [--schema S]        # Levee's functions and audit; Oxbow's tables with --jobs, its job table named for processes' keys
 dotnet levee db isolate notes Tenant --type text    # one scope's rows: EnableScopeIsolation
 dotnet levee db share plans                         # every scope reads, only platform operations write: ShareAcrossScopes
 dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope: HoldChildToRoot
@@ -107,7 +107,8 @@ dotnet levee db grants app_role [--jobs]            # what the runtime role need
 - **Append-only.** `MakeAppendOnly(table)` refuses every update and delete on a table of the app's own, whoever asks.
 - **Upgrading.** An installation from an earlier release runs `migrationBuilder.UpgradeLeveeSchema()`
   (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. `db schema` prints a fresh
-  installation, not an upgrade.
+  installation, not an upgrade. The upgrade names Oxbow's job table (`public.oxbow_job`) for processes' keys where it's
+  there; one configured otherwise (another schema or prefix) is named by `LeveeSchema.ProcessJobTable(jobs)`.
 - **Generated code.** A scaffolded app's `.editorconfig` marks `Migrations/` generated, so a migration builds as
   `dotnet ef migrations add` writes it; Levee's rules still hold it.
 
@@ -132,10 +133,13 @@ The grants are an allow-list:
 - **The audit:** `select`, and adding a record only through `levee_audit_write`, which runs with the owner's rights and
   stamps the transaction's own time. No `insert`, `update` or `delete` of its own, so the role can't change, remove or
   backdate a record.
-- **Idempotency keys:** nothing of `levee_idempotency` itself, only `levee_idempotency_claim` and
-  `levee_idempotency_complete`, which read the transaction's own scope; the subject is the dispatcher's. A key is claimed,
-  and its result replayed, only where and for whom it was sent. `LeveeSchema.SweepExpiredKeys()` removes the expired ones,
-  on a schedule of the owner's.
+- **Idempotency keys:** nothing of `levee_idempotency` itself, only `levee_idempotency_claim`,
+  `levee_idempotency_complete` and `levee_idempotency_sweep_processes`, which read the transaction's own scope; the subject
+  is the dispatcher's. A key is claimed, and its result replayed, only where and for whom it was sent.
+  `LeveeSchema.SweepExpiredKeys()` removes the expired ones, on a schedule of the owner's. A process's step's key has no
+  lifetime: Levee's periodic job removes it once its job's row is gone, reading the job table as the owner of Levee's
+  functions, only one the owner named (`levee_process_job_table`, which the role can't write), and never where row-level
+  security would hide a job from that owner.
 
 Levee's grants run first, then the app's own (Oxbow's; a table with a policy of the app's; a view), since `Grants`
 revokes what came before. With jobs, Oxbow's grants reach its queue's tables without row-level security (every tenant's

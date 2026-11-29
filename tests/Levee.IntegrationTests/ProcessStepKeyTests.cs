@@ -956,3 +956,49 @@ internal sealed class StepRun
         }
     }
 }
+
+/// <summary>
+/// An installation from alpha.4.2 with jobs, as its own <c>dotnet levee db schema --jobs</c> and grants made it, brought up
+/// to date as the changelog says (<c>LeveeSchema.Upgrade</c>, then the grants): its job table is named for processes' keys.
+/// </summary>
+public sealed class ProcessStepKeyUpgradeFromAlpha42Tests
+{
+    [Fact]
+    public async Task The_upgrade_names_oxbows_job_table_so_its_processes_keys_are_swept()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var container = new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
+        await container.StartAsync(ct);
+        async Task AsOwner(string sql)
+        {
+            await using var connection = new NpgsqlConnection(container.GetConnectionString());
+            await connection.OpenAsync(ct);
+            await using var command = new NpgsqlCommand(sql, connection);
+            await command.ExecuteNonQueryAsync(ct);
+        }
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "alpha.4.2");
+        await AsOwner("create role app login password 'app' nosuperuser nobypassrls nocreatedb nocreaterole; revoke create on schema public from public;");
+        await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), ct));
+        await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), ct));
+
+        await AsOwner(LeveeSchema.Upgrade());
+        await AsOwner(PostgresFixture.Grants);
+
+        // A key a process whose job is gone kept, swept by the app's role through Levee's function.
+        await AsOwner("""
+            insert into levee_idempotency (scope, subject, operation, key, input_hash, result, expires_at)
+            values ('', 'ada', 'notes.create', 'process' || chr(31) || 'public.oxbow_job' || chr(31) || '999' || chr(31) || 'x', '\x00', '{}', 'infinity');
+            """);
+        await using var app = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Username = "app", Password = "app" }.ConnectionString);
+        await app.OpenAsync(ct);
+        await using (var sweep = new NpgsqlCommand(
+            "begin; select set_config('levee.platform', 'on', true); select levee_idempotency_sweep_processes('public.oxbow_job'); commit;", app))
+        {
+            await sweep.ExecuteNonQueryAsync(ct);
+        }
+        await using var owner = new NpgsqlConnection(container.GetConnectionString());
+        await owner.OpenAsync(ct);
+        await using var left = new NpgsqlCommand("select count(*) from levee_idempotency", owner);
+        Assert.Equal(0L, await left.ExecuteScalarAsync(ct));
+    }
+}

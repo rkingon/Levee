@@ -33,9 +33,11 @@ public static class LeveeJson
 
     /// <summary>
     /// A value as what it is, not as it was written: what a process's step's write is keyed by, so a rerun that builds the same
-    /// input (in another release, with a member added since) is the same write. A number by its value (1.0 is 1, -0 is 0), an
-    /// instant at UTC, and a member holding its default (null, the type's, or its constructor parameter's) left out, so
-    /// leaving it out, null and the default are one. Written only to be hashed, never read.
+    /// input (in another release, with a nullable member added since) is the same write. A number by its value (1.0 is 1, -0
+    /// is 0), an instant at UTC, as a value or a dictionary's key, and a member holding null left out, so leaving it out and
+    /// null are one. Any other default is written, as it's a value: whether a member has one is the contract's, which may
+    /// change. Written only to be hashed (<see cref="Dispatcher.StepHash"/>, which also writes each number a value object's
+    /// own converter wrote by its value), never read.
     /// </summary>
     internal static JsonSerializerOptions Canonical { get; } = CreateCanonical();
 
@@ -43,7 +45,7 @@ public static class LeveeJson
     {
         var canonical = new JsonSerializerOptions(Options)
         {
-            TypeInfoResolver = Options.TypeInfoResolver!.WithAddedModifier(LeaveOutDefaults),
+            TypeInfoResolver = Options.TypeInfoResolver!.WithAddedModifier(LeaveOutNulls),
         };
         canonical.Converters.Insert(0, new CanonicalValue<decimal>(d => d == 0 ? "0" : d.ToString("G29", CultureInfo.InvariantCulture)));
         canonical.Converters.Insert(0, new CanonicalValue<double>(d => d == 0 ? "0" : d.ToString("R", CultureInfo.InvariantCulture)));
@@ -55,7 +57,7 @@ public static class LeveeJson
         return canonical;
     }
 
-    private static void LeaveOutDefaults(JsonTypeInfo type)
+    private static void LeaveOutNulls(JsonTypeInfo type)
     {
         if (type.Kind != JsonTypeInfoKind.Object)
         {
@@ -63,11 +65,8 @@ public static class LeveeJson
         }
         foreach (var property in type.Properties)
         {
-            var declared = property.AssociatedParameter is { HasDefaultValue: true } parameter ? parameter.DefaultValue
-                : property.PropertyType.IsValueType && Nullable.GetUnderlyingType(property.PropertyType) is null ? Activator.CreateInstance(property.PropertyType)
-                : null;
             var written = property.ShouldSerialize;
-            property.ShouldSerialize = (owner, value) => (written?.Invoke(owner, value) ?? true) && !Equals(value, declared);
+            property.ShouldSerialize = (owner, value) => value is not null && (written?.Invoke(owner, value) ?? true);
         }
     }
 
@@ -78,6 +77,11 @@ public static class LeveeJson
             throw new NotSupportedException("The canonical form is written to be hashed, never read.");
 
         public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => writer.WriteStringValue(write(value));
+
+        public override T ReadAsPropertyName(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new NotSupportedException("The canonical form is written to be hashed, never read.");
+
+        public override void WriteAsPropertyName(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => writer.WritePropertyName(write(value));
     }
 
     private static JsonSerializerOptions Tolerant()

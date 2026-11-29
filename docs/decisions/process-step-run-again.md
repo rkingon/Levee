@@ -19,12 +19,16 @@ again) is answered what the write committed, and its handler doesn't run again.
   held to that key, for its lifetime, as any caller's is.
 - **What it is, not when it's sent.** A rerun matches each write to its first by what it is, so the order it sends in,
   in parallel or not, and the sends it skips (one refused the first time, a branch not taken) don't matter. The input is
-  hashed as it reads, not as it was written: a number by its value (`1.0` is `1.00`, `-0` is `0`), an instant at UTC,
-  and a member holding its default (null, its type's, or its constructor parameter's) left out, so a member a later
-  release adds with a default leaves a write in flight the same write. A rerun that sends another value, or into another
-  scope, sends another write: what a step sends is made of what's recorded (the input, earlier steps' results) for its
-  rerun to send it again. A change to an operation's input that a queued job couldn't read is breaking in
-  `dotnet levee diff`, which holds every operation a process may send, since a job may run each of those.
+  hashed as it reads, not as it was written: a number by its value (`1.0` is `1.00`, `-0` is `0`), whoever wrote it (a
+  value object's own converter too), an instant at UTC, each as a value or a dictionary's key, and a member holding null
+  left out, so a nullable member a later release adds leaves a write in flight the same write. Any other default is a
+  value like another, written as it is: whether a member has one is the contract's to change, and the same value with or
+  without a default is the same write. A rerun that sends another value, or into another scope, sends another write:
+  what a step sends is made of what's recorded (the input, earlier steps' results) for its rerun to send it again.
+- **Contract changes.** `dotnet levee diff` holds every write a process may send to this: a member added with a default
+  that isn't null, or a default changed, is breaking, its message saying a step in flight would send the write again
+  under another key; a nullable member added is compatible. A change a queued job couldn't read is breaking already, for
+  every operation a process may send, since a job may run each of those.
 - **Twice in one run.** The same write sent twice in one run of a step would only be answered as the first, so the
   second is refused before its handler runs, with its fix (make each send's input name what it's for, or send the
   repeat from a step of its own). One answered a failure may be sent again: under the same key, it's answered what
@@ -34,7 +38,8 @@ again) is answered what the write committed, and its handler doesn't run again.
   which Oxbow removes after its retention for completed, discarded and cancelled jobs. The sweep is a periodic job of
   Levee's (`levee_process_keys`, every ten minutes, on the first queue the app works, by name), never the run. It reads
   the job table as the owner of Levee's functions, and only a table the owner named (`LeveeSchema.ProcessJobTable`,
-  which `dotnet levee db schema --jobs` prints); where row-level security would hide a job from that owner, which would
+  which `dotnet levee db schema --jobs` prints, and `LeveeSchema.Upgrade` runs for Oxbow's own `public.oxbow_job` where
+  it's there, as `LeveePostgres` does with jobs); where row-level security would hide a job from that owner, which would
   read as gone, it's refused and deletes nothing. The runtime role reads none of the job table. A caller's key keeps its
   `IdempotencyKeyLifetime`.
 - **Secrets.** A sealed process keeps a step's answer sealed under the key, with Oxbow's protector under a purpose of its

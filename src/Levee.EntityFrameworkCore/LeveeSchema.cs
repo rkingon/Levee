@@ -318,6 +318,7 @@ public static class LeveeSchema
             -- The job tables whose processes' keys the sweep may release: the owner's to name (ProcessJobTable), as it installs
             -- Oxbow's tables, so the sweep reads no table the owner didn't.
             create table if not exists {schema}.levee_process_job_table (job_table regclass primary key);
+            {DefaultJobTable(schema)}
             -- A process's keys, released once its job's row is gone: Oxbow may run a job again in any state it keeps, completed
             -- included. A process's key begins 'process', a unit separator (which no caller's key holds), its job table and its
             -- job's id. Read as the owner, so the runtime role reads nothing of the job table and is told nothing; refused
@@ -357,9 +358,23 @@ public static class LeveeSchema
             """;
 
     /// <summary>
+    /// Oxbow's own job table, as <c>dotnet levee db schema --jobs</c> installs it, named where it's already there: what an
+    /// upgrade of an installation with jobs, and a test's database with jobs, register however their tables were made.
+    /// </summary>
+    internal static string DefaultJobTable(string schema) => $"""
+        do $levee$
+        begin
+          if to_regclass('public.oxbow_job') is not null and to_regclass('{schema}.levee_process_job_table') is not null then
+            insert into {schema}.levee_process_job_table (job_table) values ('public.oxbow_job'::regclass) on conflict do nothing;
+          end if;
+        end $levee$;
+        """;
+
+    /// <summary>
     /// Names Oxbow's job table <paramref name="jobs"/> as one whose processes' keys Levee's sweep releases, once each job's
-    /// row is gone: run by the owner after Oxbow's tables (<c>dotnet levee db schema --jobs</c> does). The sweep reads no
-    /// other table, and refuses one not named here, so a process's keys stay until it is.
+    /// row is gone: run by the owner after Oxbow's tables (<c>dotnet levee db schema --jobs</c> does; <see cref="Upgrade"/>
+    /// names Oxbow's own where it's already there). The sweep reads no other table, and refuses one not named here, so a
+    /// process's keys stay until it is.
     /// </summary>
     public static string ProcessJobTable(string jobs = "public.oxbow_job", string schema = "public")
     {

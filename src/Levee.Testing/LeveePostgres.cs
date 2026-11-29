@@ -99,7 +99,6 @@ public sealed class LeveePostgres : IAsyncDisposable
                 do $$ begin execute format('revoke temporary on database %I from public', current_database()); end $$;
                 {(options.LeveeSchema ? $"create schema if not exists {Quote(options.Schema)};\n{EntityFrameworkCore.LeveeSchema.Create(options.Schema)}" : "")}
                 {(options.Jobs && options.JobsSchema ? OxbowSql.Sql : "")}
-                {(options.Jobs && options.JobsSchema && options.LeveeSchema ? EntityFrameworkCore.LeveeSchema.ProcessJobTable(schema: options.Schema) : "")}
                 """, ct).ConfigureAwait(false);
             if (options.Migrate is { } migrate)
             {
@@ -110,6 +109,11 @@ public sealed class LeveePostgres : IAsyncDisposable
             if (options.Jobs && !await OxbowInstalledAsync(owner, ct).ConfigureAwait(false))
             {
                 throw new InvalidOperationException(TestingChecks.JobsWithoutTables.Format());
+            }
+            // Oxbow's job table named for processes' keys, whoever made the tables (Levee here, or the app's migrations).
+            if (options.Jobs)
+            {
+                await ExecuteAsync(owner, EntityFrameworkCore.LeveeSchema.DefaultJobTable(options.Schema), ct).ConfigureAwait(false);
             }
             var grants = EntityFrameworkCore.LeveeSchema.Grants(role, options.Schema, options.Jobs ? OxbowSql.Grants(role) : null);
             await ExecuteAsync(owner, $"{grants}\n{options.Grants}", ct).ConfigureAwait(false);
