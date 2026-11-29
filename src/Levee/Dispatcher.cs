@@ -594,7 +594,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         try
         {
             var reading = scope with { ReadOnly = true };
-            await using var unit = await factory.BeginAsync(reading, (ITransactionWitness?)observed ?? Unwitnessed.Instance, ct);
+            await using var unit = await factory.BeginAsync(reading, principal, (ITransactionWitness?)observed ?? Unwitnessed.Instance, ct);
             var context = new OperationContext(principal, descriptor, reading, Now());
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             foreach (var admission in admissions)
@@ -703,7 +703,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
         try
         {
-            await using var unit = await factory.BeginAsync(scope, observed, ct);
+            await using var unit = await factory.BeginAsync(scope, principal, observed, ct);
             // First, before anything else reads or writes: a read commits nothing a stale run could leave, and Postgres takes
             // no row lock in a read-only transaction.
             if (enlist is not null && !scope.ReadOnly)

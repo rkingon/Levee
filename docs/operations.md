@@ -105,8 +105,9 @@ stay the app's.
   ([Jobs & processes](jobs.md)).
 - A process (`IProcess<TInput>`) resumes through its steps: `context.StepAsync(name, run, ct)` records each one's
   success, so a later run gets it back instead of doing it again, and every write it sends is held to its attempt.
-- Oxbow is enlisted in the unit of work (`AddLeveeOxbow()`): the app's own job kinds, through the scoped `IOxbowClient`,
-  commit or roll back with the operation too. `.AddLeveeJobs()` adds operations as jobs on top.
+- Oxbow is enlisted in the unit of work (`AddLeveeOxbow(jobs)`): `IJobs` enqueues as the app's role in the operation's
+  transaction, and Oxbow works the queue as the jobs role, on its own data source ([the jobs role](jobs.md#the-jobs-role)).
+  `.AddLeveeJobs()` adds operations as jobs on top; Oxbow's client is no app code's (LEVEE018).
 - `Internal = true`: the platform's own operations (sign-in, bootstrap), through the same pipeline, never projected. The
   dispatcher's `FromClient` methods, which every projection uses, refuse them; in-process calls and jobs reach them.
 - A subscription (`ISubscription<TItem>`, `ISubscriptionHandler`) is declared like an operation, scoped, authorized and

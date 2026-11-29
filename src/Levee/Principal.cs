@@ -41,3 +41,18 @@ public interface IScopedPrincipal
 {
     string ScopeKey { get; }
 }
+
+/// <summary>
+/// Who the jobs a principal enqueues run as: what a job stores, and what the unit of work tells the database, so its row
+/// can name no one else.
+/// </summary>
+internal readonly record struct Enqueuer(string Subject, bool System, string? Scope)
+{
+    public static Enqueuer Of(Principal principal) => principal switch
+    {
+        JobPrincipal job => new(job.Subject, job.System, string.IsNullOrWhiteSpace(job.Scope) ? null : job.Scope),
+        SystemPrincipal platform => new(platform.Subject, true, null),
+        IScopedPrincipal scoped => new(principal.Subject, false, string.IsNullOrWhiteSpace(scoped.ScopeKey) ? null : scoped.ScopeKey),
+        _ => new(principal.Subject, false, null),
+    };
+}

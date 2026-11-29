@@ -11,6 +11,14 @@ the function it lacks. History is complete from when the installation is upgrade
 alpha.5: records from before name no aggregate, and an earlier Levee keeps writing records that name none. A Domain,
 Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: take it in the Application handler.
 
+**Breaking, for an app on jobs:** Oxbow works the queue as a role of its own, and the app's role only enqueues. To
+migrate: create a login for the jobs role (no superuser, no `bypassrls`, owning nothing); as the owner, run what
+`dotnet levee db jobs-guard` prints, then `dotnet levee db grants <app_role> --jobs-role <jobs_role>` (an app whose own
+migrations install Oxbow's tables adds the guard to them); give every process that registers Oxbow the jobs role's
+connection string (`ConnectionStrings:Jobs`) and pass it, `AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs), o => ...)`;
+replace app code that holds `IOxbowClient` with `IJobs` (LEVEE018), and an app job kind enqueued from a handler with an
+operation enqueued as a job. Jobs queued before the upgrade run as they were.
+
 ### Levee
 - An `internal` failure says whether the same call may succeed later: one Levee knows the same call meets every time (an
   aggregate loaded in part, a child attached by hand, a save another interceptor suppressed) is answered not transient, so
@@ -39,7 +47,27 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   its project is registered. A typed client an Infrastructure project shares keeps a registration of its own, which
   Composition or the Host calls.
 
+### Levee.Oxbow
+- Oxbow works the queue as the jobs role: `AddLeveeOxbow(Func<IServiceProvider, NpgsqlDataSource> jobs, configure)`
+  takes its data source, never the app's, and Oxbow claims, heartbeats and finishes jobs, records a process's steps and
+  takes a process write's attempt lock on it (the lock held, as the jobs role, until the write's transaction has ended).
+  A job's operation still runs through the pipeline as the app's role, in its scope.
+- The app's role only enqueues: Levee's insert policy on `oxbow_job` admits one of Levee's jobs naming the caller the
+  transaction's unit of work runs as (`levee.subject`, `levee.system`, and a scope that caller may run in, any for a
+  platform operation), and the role reads and updates (only `kind`, as Oxbow's unique insert does) the rows its own
+  transaction inserted, nothing of Oxbow's other tables. A unique job's live duplicate the role can't see is answered by
+  its id alone (`Enqueued.Duplicate`), through a trigger and Levee's insert middleware; a concurrent duplicate waits for
+  the first and is named by it. Oxbow is unchanged.
+- The worker cancels a job whose envelope names a subject, system flag or scope other than who its row says enqueued it
+  (a sealed envelope Postgres couldn't read): `Jobs` › "Forged enqueuer" on the run-time checks page.
+- Start refuses Oxbow on the app's role, on a role not granted as the jobs role (a superuser, one bypassing row-level
+  security or owning the queue, one no worker policy names), on a jobs role reaching an app's table, and a queue without
+  Levee's guard; the first operation refuses an app's role granted more than enqueuing. Each says the fix.
+
 ### Levee.EntityFrameworkCore
+- The unit of work sets who it runs as beside the scope: `levee.subject`, `levee.system` and `levee.caller_scope`,
+  local to the transaction, which the insert policy on Oxbow's queue holds a job to. LEVEE004 refuses SQL that sets them,
+  as it does the scope's.
 - **An aggregate's parts in tables of their own.** A part that needs a table (a unique index, a foreign key of its own, a
   query of its rows) is a child row: an ordinary entity on a table of its own, held in one collection of one root
   (`HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()`), its required key to the root deleted
@@ -116,6 +144,9 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   The audit's insert policies hold them when the schema's owner is an ordinary role.
 
 ### Levee.Testing
+- `LeveePostgresOptions.Jobs` provisions the jobs role too (`JobsRole`, `jobs` by default), granted as
+  `dotnet levee db grants <role> --jobs-role <jobs_role>` grants it; `LeveePostgres.Jobs` is its connection string, for
+  `ConnectionStrings:Jobs`. Migrations that install Oxbow's tables without Levee's guard are refused with the fix.
 - `LeveePostgresOptions.Jobs`: Oxbow's grants after Levee's, and its tables unless `JobsSchema` is off, as
   `dotnet levee db schema --jobs` and `db grants --jobs` print them, from one definition the tool shares. An app that
   registers `AddLeveeOxbow` (every `new` scaffold) had to copy Oxbow's migrations and grants into its fixture, and its
@@ -126,6 +157,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   (`grant connect on database billing to app`) runs in a test as it does in production. It was always `postgres`.
 
 ### Generator and analyzers
+- LEVEE018 refuses Oxbow's client (`IOxbowClient`, `IOxbowNpgsqlClient`) held or resolved by app code in every role but
+  a Tool: it reads, cancels and inserts any tenant's jobs as the jobs role. A job is enqueued through `IJobs`.
 - LEVEE012 refuses Levee's own ports (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the `Dispatcher`,
   `ProcessContext`) in Kernel, Contracts and Domain, whether named, extended by an interface of anyone's, or called
   through one (an extension on one, a method a port's subtype inherits from elsewhere): they reach the database or the
@@ -150,6 +183,11 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   keyword (`@class`) is called as written.
 
 ### Levee.Cli
+- `dotnet levee db grants <role> --jobs-role <jobs_role>` grants the app's role enqueuing alone and the jobs role Oxbow's
+  queue (`--jobs` without `--jobs-role` is refused); `dotnet levee db schema --jobs` installs Levee's guard after Oxbow's
+  tables, and `dotnet levee db jobs-guard` prints it alone, for an install from before.
+- `dotnet levee new` with jobs wires two data sources: `ConnectionStrings:Postgres` for the app's role and
+  `ConnectionStrings:Jobs` for the jobs role, which its pipeline test provisions.
 - `dotnet levee db child <table> <key> <root> <root-key> <column>`: the key that holds a child table to its root's scope
   (`LeveeSchema.ChildOf`).
 - `dotnet levee brief`: what an agent reads before it designs anything. Each need an app meets (an edit two people make,
@@ -240,6 +278,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   `AddLeveeOperations` takes none a test can reach, and no setting reads them.
 
 ### Documentation
+- [Jobs](docs/jobs.md#the-jobs-role): the jobs role. [Postgres & RLS](docs/postgres.md) and
+  [Security](docs/security.md#who-trusts-what) say what each role reaches; a [decision](docs/decisions/jobs-worked-by-a-role-of-their-own.md) records why.
 - [Postgres & RLS](docs/postgres.md) and [Security](docs/security.md) are guides in the template. Postgres: the owner's
   setup, the runtime role's allow-list, an operation's transaction step by step (the admissions before the key's claim,
   as the dispatcher runs them), Postgres's refusals as a table, and what runs outside an operation; an aggregate's save

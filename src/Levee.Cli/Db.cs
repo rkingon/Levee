@@ -11,7 +11,7 @@ internal static partial class Db
     public static void Run(Args args, TextWriter output)
     {
         var schema = Identifier(args.Option("schema") ?? "public", "schema");
-        switch (args.Positional(0, "schema, isolate, share, child or grants"))
+        switch (args.Positional(0, "schema, jobs-guard, isolate, share, child or grants"))
         {
             case "schema":
                 output.WriteLine("-- Levee: scope functions and the audit");
@@ -20,6 +20,9 @@ internal static partial class Db
                 {
                     output.WriteLine(OxbowSql.Sql);
                 }
+                return;
+            case "jobs-guard":
+                output.WriteLine(OxbowSql.Guard);
                 return;
             case "isolate":
                 output.WriteLine(LeveeSchema.Isolation(
@@ -41,12 +44,21 @@ internal static partial class Db
                 return;
             case "grants":
                 var role = Identifier(args.Positional(1, "the app's role"), "role");
+                var jobs = args.Option("jobs-role") is { } named ? Identifier(named, "role") : null;
+                if (args.Flag("jobs") && jobs is null)
+                {
+                    throw new CliException("Jobs are worked by a role of their own: --jobs-role <jobs_role>, a login that isn't the app's.");
+                }
+                if (jobs == role)
+                {
+                    throw new CliException($"{role} can't be both: the app's role only enqueues, and the jobs role works the queue. Fix: a login of its own for --jobs-role.");
+                }
                 // One statement, so Levee's and Oxbow's grants hold together or not at all, standalone or in a caller's transaction.
                 // Oxbow's tables are in public whatever the app's schema is.
-                output.WriteLine(LeveeSchema.Grants(role, schema, args.Flag("jobs") ? OxbowSql.Grants(role) : null));
+                output.WriteLine(LeveeSchema.Grants(role, schema, jobs is null ? null : OxbowSql.Grants(role, jobs, schema)));
                 return;
             case var other:
-                throw new CliException($"There's no db command {other}: schema, isolate, share, child or grants.");
+                throw new CliException($"There's no db command {other}: schema, jobs-guard, isolate, share, child or grants.");
         }
     }
 

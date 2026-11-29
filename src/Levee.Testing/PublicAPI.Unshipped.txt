@@ -5,3 +5,6 @@ Levee.Testing.LeveePostgresOptions.Jobs.get -> bool
 Levee.Testing.LeveePostgresOptions.Jobs.init -> void
 Levee.Testing.LeveePostgresOptions.JobsSchema.get -> bool
 Levee.Testing.LeveePostgresOptions.JobsSchema.init -> void
+Levee.Testing.LeveePostgres.Jobs.get -> string?
+Levee.Testing.LeveePostgresOptions.JobsRole.get -> string!
+Levee.Testing.LeveePostgresOptions.JobsRole.init -> void

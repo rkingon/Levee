@@ -550,6 +550,11 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             refusals.AddRange(await ChildScopesAsync(ct));
         }
+        // What a package holds the role to on its own tables, asked on the role's own connection, in this transaction.
+        foreach (var verify in owned.Select(o => o.Verify).OfType<Func<System.Data.Common.DbConnection, System.Data.Common.DbTransaction?, CancellationToken, Task<IReadOnlyList<string>>>>())
+        {
+            refusals.AddRange(await verify(db.Database.GetDbConnection(), db.Database.CurrentTransaction?.GetDbTransaction(), ct));
+        }
         if (refusals.Count > 0)
         {
             throw new InvalidOperationException(string.Join(" ", refusals));
@@ -711,8 +716,9 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         return null;
     }
 
-    public async Task<IUnitOfWork> BeginAsync(WorkScope scope, ITransactionWitness witness, CancellationToken ct)
+    public async Task<IUnitOfWork> BeginAsync(WorkScope scope, Principal principal, ITransactionWitness witness, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(principal);
         ArgumentNullException.ThrowIfNull(witness);
         Verify();
         if (db.Database.CurrentTransaction is not null)
@@ -730,12 +736,18 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             }
             var key = scope.Key ?? "";
             var platform = scope.Platform ? "on" : "off";
+            // Who it runs as, for what it enqueues: a job's row may name only this caller (Levee.Oxbow's insert policy).
+            var caller = Enqueuer.Of(principal);
+            var system = caller.System ? "on" : "off";
+            var callerScope = caller.Scope ?? "";
             // The same round trip says where the transaction resolves names: the check below holds for that target alone. The
             // server is named by its address and its start, since two clusters may share every name in it.
             var target = await db.Database.SqlQuery<string>($"""
                 select concat_ws(':', inet_server_addr(), inet_server_port(), pg_postmaster_start_time(), current_database(), current_user,
                   current_setting('search_path')) as "Value"
-                from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true)) as scoped
+                from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true),
+                  set_config('levee.subject', {caller.Subject}, true), set_config('levee.system', {system}, true),
+                  set_config('levee.caller_scope', {callerScope}, true)) as scoped
                 """).SingleAsync(ct);
             if (!Isolated.ContainsKey((db.Model, target)))
             {

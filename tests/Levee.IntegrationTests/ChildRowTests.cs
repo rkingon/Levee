@@ -41,7 +41,7 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         });
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         more?.Invoke(builder.Services);
         builder.Logging.AddProvider(_logs);
@@ -662,13 +662,13 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
                 break;
         }
         builder.Services.AddLeveeOperations(builder.Configuration);
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         using var host = builder.Build();
 
         var failure = await Record.ExceptionAsync(async () =>
         {
             await using var scope = host.Services.CreateAsyncScope();
-            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Unwitnessed.Instance, Ct);
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
         });
 
         Assert.Contains(refused, failure?.Message, StringComparison.Ordinal);

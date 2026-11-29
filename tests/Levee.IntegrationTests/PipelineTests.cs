@@ -32,7 +32,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         services.AddLeveeOperations(builder.Configuration);
         services.AddLeveePostgres<SampleDbContext>();
         services.AddDataProtection();
-        services.AddLeveeOxbow(o =>
+        services.AddLeveeOxbow(postgres.JobsSource, o =>
             {
                 if (work)
                 {
@@ -519,17 +519,17 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Contains(result.Error.Trace!, logged.Message, StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData(false, 1)]
-    [InlineData(true, 0)]
-    public async Task The_apps_own_jobs_commit_or_roll_back_with_the_operation(bool refuse, long jobs)
+    [Fact]
+    public async Task A_job_kind_of_the_apps_own_inserted_from_a_handler_is_refused_by_Postgres()
     {
         using var host = Build();
         var (acme, ada) = NewTenant();
 
-        await host.Services.GetRequiredService<Dispatcher>().SendAsync(new PingLater(acme, refuse), ada, Ct);
+        var result = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new PingLater(acme, Refuse: false), ada, Ct);
 
-        Assert.Equal(jobs, await postgres.CountAsync("select count(*) from oxbow_job where kind = 'probe_ping' and args->>'tenant' = $1", acme));
+        // The app's role enqueues Levee's envelopes alone, each naming who enqueued it: a kind the worker can't hold to its caller isn't one.
+        Assert.False(result.IsSuccess);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where kind = 'probe_ping' and args->>'tenant' = $1", acme));
     }
 
     [Fact]
@@ -544,18 +544,6 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
 
         Assert.Equal(1, read.Value);
         Assert.Contains("outside an operation", refused.Message, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task A_process_that_works_no_queue_enqueues_kinds_others_work()
-    {
-        using var host = Build();
-        var (acme, ada) = NewTenant();
-
-        var result = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new EnqueueElsewhereKind(acme), ada, Ct);
-
-        Assert.True(result.IsSuccess);
-        Assert.Equal(1, await postgres.CountAsync("select count(*) from oxbow_job where kind = 'probe_elsewhere' and args->>'tenant' = $1", acme));
     }
 
     [Fact]
@@ -769,7 +757,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
         // Oxbow's tables are in the fixture's database: without it, the isolation check rightly finds them unprotected.
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         using var host = builder.Build();
         var (tenant, ada) = NewTenant();
@@ -937,12 +925,12 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         builder.Services.AddDbContext<LedgerDb>(o => o.UseNpgsql(postgres.App));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<LedgerDb>();
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         using var host = builder.Build();
         async Task Begin()
         {
             await using var scope = host.Services.CreateAsyncScope();
-            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Unwitnessed.Instance, Ct);
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
         }
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(Begin);
@@ -1139,7 +1127,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
 
         Assert.Contains("Oxbow's tables are installed but the app doesn't register Oxbow", refused, StringComparison.Ordinal);
         Assert.Contains("oxbow_job: no forced row-level security", refused, StringComparison.Ordinal);
-        Assert.Contains("Fix: register it in the Host, services.AddLeveeOxbow() (Levee.Oxbow), or drop Oxbow's tables", refused, StringComparison.Ordinal);
+        Assert.Contains("Fix: register it in the Host, services.AddLeveeOxbow(jobs) (Levee.Oxbow, on the jobs role's data source), or drop Oxbow's tables", refused, StringComparison.Ordinal);
         Assert.DoesNotContain("EnableScopeIsolation", refused, StringComparison.Ordinal);
     }
 
@@ -1182,7 +1170,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     public void The_tables_named_as_unregistered_oxbows_are_the_ones_its_schema_installs()
     {
         var services = new ServiceCollection();
-        services.AddLeveeOxbow();
+        services.AddLeveeOxbow(postgres.JobsSource);
         using var provider = services.BuildServiceProvider();
 
         Assert.Equal(UnregisteredOxbow.Tables.Order(StringComparer.Ordinal), provider.GetRequiredService<OwnedRelations>().Names.Order(StringComparer.Ordinal));
@@ -1444,13 +1432,13 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         // The fixture's database has Oxbow's queue, granted to the app: its tables are Oxbow's once Levee.Oxbow says so.
         if (oxbow)
         {
-            builder.Services.AddLeveeOxbow(configure);
+            builder.Services.AddLeveeOxbow(postgres.JobsSource, configure);
         }
         using var host = builder.Build();
         await using var scope = host.Services.CreateAsyncScope();
         try
         {
-            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Unwitnessed.Instance, Ct);
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
             return null;
         }
         catch (InvalidOperationException e)
@@ -1514,13 +1502,13 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         builder.Services.AddDbContext<PlansDb>(o => o.UseNpgsql(postgres.App));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<PlansDb>();
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         using var host = builder.Build();
         async Task<Error?> Refused(Func<PlansDb, IFlush, Task> work)
         {
             await using var scope = host.Services.CreateAsyncScope();
             var factory = scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
-            await using var unit = await factory.BeginAsync(new WorkScope("acme", ReadOnly: false), Unwitnessed.Instance, Ct);
+            await using var unit = await factory.BeginAsync(new WorkScope("acme", ReadOnly: false), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
             try
             {
                 await work(scope.ServiceProvider.GetRequiredService<PlansDb>(), scope.ServiceProvider.GetRequiredService<IFlush>());

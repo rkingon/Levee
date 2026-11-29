@@ -33,7 +33,7 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
         });
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<TContext>();
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         more?.Invoke(builder.Services);
         return builder.Build();
@@ -233,7 +233,7 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
         builder.Services.AddDbContext<TContext>(o => o.UseNpgsql(connection));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<TContext>();
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         return builder.Build();
     }

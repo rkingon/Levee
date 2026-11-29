@@ -1,7 +1,6 @@
 using System.Text;
 using Levee.EntityFrameworkCore;
 using Npgsql;
-using Oxbow;
 using Sample.Adapters;
 using Testcontainers.PostgreSql;
 
@@ -25,23 +24,27 @@ public sealed class PostgresFixture : IAsyncLifetime
         await _postgres.StartAsync();
         var sql = new StringBuilder()
             .AppendLine("create role app login password 'app' nosuperuser nobypassrls nocreaterole nocreatedb;")
+            .AppendLine("create role jobs login password 'jobs' nosuperuser nobypassrls nocreaterole nocreatedb;")
             .AppendLine("revoke create on schema public from public;")
             // Not even a temporary table: what Oxbow's setup revokes too.
             .AppendLine("do $$ begin execute format('revoke temporary on database %I from public', current_database()); end $$;")
             .AppendLine(LeveeSchema.Sql)
             .AppendLine(SampleDbContext.Sql);
-        foreach (var migration in OxbowSchema.GetMigrations(0))
-        {
-            sql.AppendLine(migration.Sql);
-        }
+        sql.AppendLine(OxbowSql.Sql);
         sql.AppendLine(Grants);
         await ExecuteAsync(sql.ToString());
         App = new NpgsqlConnectionStringBuilder(Owner) { Username = "app", Password = "app" }.ConnectionString;
+        Jobs = new NpgsqlConnectionStringBuilder(Owner) { Username = "jobs", Password = "jobs" }.ConnectionString;
     }
 
-    /// <summary>What `dotnet levee db grants app --jobs` prints: the shipped grants, held as the real role, Levee's first.</summary>
-    public static string Grants { get; } = LeveeSchema.Grants("app") + "\n" + OxbowSchema.GetGrants("app")
-        + "\nrevoke insert, update, delete on oxbow_migration from app;";
+    /// <summary>The jobs role's: what Oxbow works the queue as, reaching none of the app's tables.</summary>
+    public string Jobs { get; private set; } = "";
+
+    /// <summary>Oxbow's data source, as the jobs role: what every <c>AddLeveeOxbow</c> here is given.</summary>
+    public Func<IServiceProvider, NpgsqlDataSource> JobsSource => _ => NpgsqlDataSource.Create(Jobs);
+
+    /// <summary>What `dotnet levee db grants app --jobs-role jobs` prints: the shipped grants, held as the real roles.</summary>
+    public static string Grants { get; } = LeveeSchema.Grants("app", "public", OxbowSql.Grants("app", "jobs"));
 
     public async ValueTask DisposeAsync() => await _postgres.DisposeAsync();
 

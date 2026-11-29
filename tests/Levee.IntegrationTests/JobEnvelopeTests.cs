@@ -149,7 +149,7 @@ public sealed class JobEnvelopeTests(PostgresFixture postgres) : IClassFixture<P
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
-        builder.Services.AddLeveeOxbow(o =>
+        builder.Services.AddLeveeOxbow(postgres.JobsSource, o =>
             {
                 if (work)
                 {
@@ -165,7 +165,7 @@ public sealed class JobEnvelopeTests(PostgresFixture postgres) : IClassFixture<P
     private IHost Alpha3Client()
     {
         var builder = Host.CreateApplicationBuilder();
-        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.Jobs));
         builder.Services.AddOxbow();
         return builder.Build();
     }

@@ -37,10 +37,10 @@ internal static partial class NewApp
               cd {cd}{(choices.Build == false ? "\n  dotnet tool restore && dotnet build" : "")}
               dotnet levee brief                 # read before designing anything: each need, Levee's shape for it, every rule's fix
               dotnet test                        # the pipeline test, on Postgres in Docker
-              dotnet run --project src/{name}.Host   # with ConnectionStrings__Postgres set to the app's role
+              dotnet run --project src/{name}.Host   # with ConnectionStrings__Postgres set to the app's role{(choices.Shape.Jobs ? ", ConnectionStrings__Jobs to the jobs role" : "")}
               dotnet levee check                 # Levee's rules, and the build's catalog against the published src/{name}.Host/catalog.json
               dotnet levee db schema{jobs,-7}     # the owner's DDL; then each table's: dotnet levee db isolate <table> <column> (or share <table>)
-              dotnet levee db grants <app_role>{jobs}
+              dotnet levee db grants <app_role>{(choices.Shape.Jobs ? " --jobs-role <jobs_role>" : "")}
             """);
         return 0;
     }
@@ -290,10 +290,10 @@ internal static partial class NewApp
 
                 """,
             [$"src/{name}.Host/{CatalogFile.Name}"] = Placeholders[^1](name),
-            [$"src/{name}.Host/appsettings.json"] = """
+            [$"src/{name}.Host/appsettings.json"] = $$"""
                 {
                   "ConnectionStrings": {
-                    "Postgres": ""
+                    "Postgres": ""{{(shape.Jobs ? ",\n    \"Jobs\": \"\"" : "")}}
                   },
                   "Logging": {
                     "LogLevel": {
@@ -344,7 +344,7 @@ internal static partial class NewApp
                                 await db.Database.MigrateAsync(ct);
                             },{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
                         }, TestContext.Current.CancellationToken);
-                        Host = _app.WithWebHostBuilder(host => host.UseSetting("ConnectionStrings:Postgres", _postgres.App));
+                        Host = _app.WithWebHostBuilder(host => host.UseSetting("ConnectionStrings:Postgres", _postgres.App){{(shape.Jobs ? ".UseSetting(\"ConnectionStrings:Jobs\", _postgres.Jobs)" : "")}});
                         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
                         // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
                         Host.Services.GetRequiredService<LeveeOptions>().RefuseUndeclaredErrors = true;

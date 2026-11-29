@@ -4,7 +4,8 @@ Jobs are Oxbow's, enlisted in Levee's unit of work: a job commits or rolls back 
 post-commit side effect (an email, a vendor call, a handover) is a job, with no window to lose it.
 
 ```csharp
-services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 })
+services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(configuration.GetConnectionString("Jobs")!),   // the jobs role's, never the app's
+        o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 })
     .AddLeveeJobs(sealSecrets: true);   // with Oxbow's AddArgsEncryption, for inputs that carry secrets
 ```
 
@@ -128,12 +129,13 @@ the run.
   null. A result whose type declares a `[Secret]` is refused before the step acts, unless jobs seal their inputs, which
   seals step results too.
 - **A superseded run can't write.** An attempt that outlives its timeout or heartbeat can be rescued while it still runs.
-  Every write a process sends takes Oxbow's attempt lock first, in the operation's own transaction, so a run the rescuer
-  has taken over rolls back and ends there; its rescuer's run is the process now. A read takes no lock.
+  Every write a process sends takes Oxbow's attempt lock first, as the jobs role, held until the write's transaction has
+  ended, so a run the rescuer has taken over rolls back and ends there; its rescuer's run is the process now. A read
+  takes no lock.
 
 Needs Oxbow's schema version 3 (0.2.0-alpha.5 or later; Levee pins Oxbow 1.0.0-rc.1). A fresh installation gets it from `dotnet levee db schema --jobs`; one
 from before alpha.3 applies only Oxbow's pending migrations (`OxbowSchema.GetMigrations(fromVersion: 2)`), then runs
-`dotnet levee db grants <role> --jobs` again.
+`dotnet levee db grants <role> --jobs-role <jobs_role>` again.
 
 A process started in a scope (or in none) stays there: every step runs in that scope, whatever the step declares (its
 input's, its caller's, the platform's), even when the access policy would let its caller elsewhere. Its principal is
@@ -152,7 +154,7 @@ tenant, so each tenant's run retries and resumes on its own.
 
 ```csharp
 // Composition: registered once, enqueued by the leader
-services.AddLeveeOxbow(o => o.AddPeriodicJob("nightly-invoicing", PeriodicSchedule.Cron("0 2 * * *"), () => new NightlyInvoicing()))
+services.AddLeveeOxbow(jobs, o => o.AddPeriodicJob("nightly-invoicing", PeriodicSchedule.Cron("0 2 * * *"), () => new NightlyInvoicing()))
     .AddLeveeJobs()
     .AddWorker<NightlyInvoicing, NightlyInvoicingWorker>();
 
@@ -187,8 +189,33 @@ process that works no queue only enqueues, and may enqueue kinds other processes
 they wait until a process that works their queue picks them up. An app with one process works `default` (where a job
 without `JobOptions.Queue` goes) and every queue it names, or its jobs sit in `oxbow_job` and never run.
 
-The app's own Oxbow job kinds, through the scoped `IOxbowClient`, commit or roll back with the operation too, inserted
-from its handler alone, as `IJobs` enqueues: an insert while an access policy or an admission runs is refused, however the
-check came by the client, since a check decides and doesn't act.
+## The jobs role
+
+Oxbow works the queue as a role of its own, never the app's: the jobs role, a login on its own data source
+(`ConnectionStrings:Jobs`), handed to `AddLeveeOxbow`. It claims, runs and finishes jobs, records a process's steps and
+holds its attempt, and reaches none of the app's tables: the operation a job runs goes through the pipeline as the app's
+role, in its scope, as any operation does. The app's role only enqueues, in its operation's transaction: it inserts one
+of Levee's jobs, which names the caller that operation runs as (subject, whether it's the system, and its scope), and sees
+only the jobs its own transaction inserted. So an operation's SQL reads no other tenant's queued work, and queues none
+that runs as someone else; a sealed job, whose envelope Postgres can't read, is held to the same by the worker, which
+cancels one naming anyone but who its row says enqueued it. A unique job's live duplicate is named by its id alone.
+
+```sh
+dotnet levee db schema --jobs                           # Oxbow's tables, and what holds the app's role to enqueuing
+dotnet levee db grants app_role --jobs-role jobs_role   # the app's role enqueues; the jobs role works the queue
+dotnet levee db jobs-guard                              # for an install from before 0.0.1-alpha.5, then the grants again
+```
+
+An app whose own migrations install Oxbow's tables (`OxbowSchema.GetMigrations`) runs what `dotnet levee db jobs-guard`
+prints after them, in the same migration. Every process that registers Oxbow has the jobs role's connection, the ones
+that work no queue too (Oxbow reads its schema's version as it starts). Start refuses Oxbow on the app's role, on a role
+not granted as the jobs role, or on one that reaches an app's table; the first operation refuses an app's role granted
+more than enqueuing, or a queue without the guard.
+
+App code reaches jobs only through `IJobs`: holding Oxbow's client (`IOxbowClient`), which reads and changes any
+tenant's jobs as the jobs role, fails the build in every role but a Tool (LEVEE018), and the app's role can't insert a
+job kind of its own. An enqueue while an access policy or an admission runs is refused, since a check decides and
+doesn't act. Work on a schedule is a periodic job, enqueued by Oxbow's leader as the jobs role, whose worker sends an
+operation ([Scheduled work](#scheduled-work)).
 
 <!-- guide: pending -->

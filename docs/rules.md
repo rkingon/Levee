@@ -129,7 +129,7 @@ internal sealed class EfNotes(AppDbContext db, IFlush flush) : INotes
 
 Raw SQL is held to the same rule: a constant or interpolated statement that begins, commits, rolls back or shapes a
 transaction (`ExecuteSqlRaw("commit; begin")`, a command's `CommandText`) is refused, and so is `TransactionScope` and a
-savepoint. So is SQL that sets `levee.scope` or `levee.platform`, the settings row-level security trusts, however it's
+savepoint. So is SQL that sets `levee.scope` or `levee.platform`, the settings row-level security trusts, or the caller a job is held to (`levee.subject`, `levee.system`, `levee.caller_scope`), however it's
 spelled (`set_config`, `SET`, an update of `pg_settings`): set by code of the app's, they'd move the operation into another
 tenant's rows. Only the unit of work sets them, and only it calls the idempotency key functions (`levee_idempotency_*`)
 and `levee_audit_write`: SQL that does (text that begins as a statement does, `select`, `with` or a `DO` block, wherever
@@ -495,12 +495,26 @@ raw SQL rules of LEVEE004. A set-based write (raw SQL, `ExecuteUpdate`) runs pas
 and audited with the operation, but an update of a root's table isn't held to the version a caller saw
 (`IVersionedOperation`); a change that must be is the aggregate's own method, saved through its repository. The
 operation's connection is Levee's alone: Oxbow's inserts join it through `IOxbowTransactionAccessor`, which is Oxbow's
-to read, so the app's code reading its `Current` fails the build (a job is enqueued through `IJobs` or `IOxbowClient`),
+to read, so the app's code reading its `Current` fails the build (a job is enqueued through `IJobs`),
 and a connection an app's type takes is one of its own, a record's too. Hearing what changed (Postgres `LISTEN`) is Levee's own connection's: raise with `IChangeSignals.RaiseAsync`
 in the operation, and watch with `IChangeSignals.WatchAsync` in a subscription. A record that must survive the operation rolling back (a paid vendor call) is an internal operation,
 sent as the system by Composition's or the Host's own code, which makes the principal there and hands it to nothing
 (LEVEE021): the adapter takes a shared interface that Composition implements by dispatching, as LEVEE016 shows. Work as the database's owner is a Tool's; Composition and a Host may resolve the data source
 to configure the context with.
+
+Oxbow's client (`IOxbowClient`, `IOxbowNpgsqlClient`) is the queue's own, on the jobs role's data source: it reads,
+cancels and inserts any tenant's jobs, outside the operation's transaction and scope. Holding it (a parameter, a field, a
+property, a local, a lambda's, or resolving it from the container) fails the build in every role but a Tool, which
+administers the queue as the owner. A job is enqueued through `IJobs` from the handler, in the operation's transaction;
+what it does is an operation, run through the pipeline as whoever enqueued it.
+
+```csharp
+// Wrong, in an adapter: every tenant's jobs, as the jobs role
+internal sealed class Outbox(IOxbowClient oxbow) : IOutbox { ... }
+
+// Right: an operation enqueued from the handler, as its caller, in its transaction
+await jobs.EnqueueAsync(new SendReceipt(order.Id), null, ct);
+```
 
 A separate bounded context's context (`[SeparateContext]`: identity's, for the library that serves it) is outside every
 operation, so the app's own code never holds it, in any role: a field, a property, a parameter, a local, a return of it,

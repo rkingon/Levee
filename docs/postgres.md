@@ -4,8 +4,8 @@
 
 Every operation is one Postgres transaction, read-only unless the operation declares a write, held by row-level security
 to the operation's scope and audited before it commits. Isolation is the database's, not a filter each query must
-remember: the app connects as a role that owns nothing and reaches only tables a policy holds (and, with jobs, Oxbow's
-queue), so a query that forgets its tenant still sees only the operation's rows.
+remember: the app connects as a role that owns nothing and reaches only tables a policy holds (and, with jobs, enqueuing
+on Oxbow's queue, which a role of its own works), so a query that forgets its tenant still sees only the operation's rows.
 
 ## You write
 
@@ -52,8 +52,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 ```
 <!-- end-snippet -->
 
-Registered in the Host by its options, over one data source connecting as the runtime role, which Oxbow takes from the
-container too, with `AddLeveePostgres<AppDbContext>()` making it the unit of work ([the Host](operations.md#you-write)):
+Registered in the Host by its options, over one data source connecting as the runtime role, with
+`AddLeveePostgres<AppDbContext>()` making it the unit of work ([the Host](operations.md#you-write)). With jobs, Oxbow
+works its queue on a second data source, the jobs role's (`ConnectionStrings:Jobs`), given to `AddLeveeOxbow`
+([Jobs](jobs.md#the-jobs-role)):
 
 <!-- snippet: postgres-registration -->
 ```csharp
@@ -81,14 +83,14 @@ public async Task<long> CountAsync(CancellationToken ct)
 ## Setup, as the owner
 
 The owner (the role that owns the schema; never the app's) runs Levee's schema, each table's policy, then the runtime
-role's grants. The tool prints each, for a migration or a script:
+role's grants (and, with jobs, the jobs role's). The tool prints each, for a migration or a script:
 
 ```sh
-dotnet levee db schema [--jobs] [--schema S]        # Levee's functions and audit; Oxbow's tables with --jobs
+dotnet levee db schema [--jobs] [--schema S]        # Levee's functions and audit; Oxbow's tables, held to who enqueues, with --jobs
 dotnet levee db isolate notes Tenant --type text    # one scope's rows: EnableScopeIsolation
 dotnet levee db share plans                         # every scope reads, only platform operations write: ShareAcrossScopes
 dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope: HoldChildToRoot
-dotnet levee db grants app_role [--jobs]            # what the runtime role needs, Oxbow's after Levee's
+dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime role needs; with jobs, enqueuing, and the jobs role's
 ```
 
 - **Names.** A table and column are named as the model maps them, case kept, and Levee quotes each: EF's defaults are
@@ -136,9 +138,10 @@ The grants are an allow-list:
   and its result replayed, only where and for whom it was sent. `LeveeSchema.SweepExpiredKeys()` removes the expired ones,
   on a schedule of the owner's.
 
-Levee's grants run first, then the app's own (Oxbow's; a table with a policy of the app's; a view), since `Grants`
-revokes what came before. With jobs, Oxbow's grants reach its queue's tables without row-level security (every tenant's
-queued jobs: [Security](security.md#footholds)). A grant of the app's own is the app's to answer for, so each process's
+Levee's grants run first, then the app's own (a table with a policy of the app's; a view), since `Grants` revokes what
+came before. With jobs, the runtime role may only enqueue on Oxbow's queue: insert one of Levee's jobs, naming the caller
+its unit of work runs as, and see only what its own transaction inserted; the jobs role works the queue and reaches
+nothing else ([Jobs](jobs.md#the-jobs-role)). A grant of the app's own is the app's to answer for, so each process's
 first operation checks what the role can reach: everything the context maps, however it's mapped, and everything in any schema the role may use
 that it may read or write, since schema-qualified SQL reaches past the search path. Each is judged by what it is in the
 database, every view by what it reads, down to the tables:
@@ -148,8 +151,10 @@ database, every view by what it reads, down to the tables:
   view reads with its owner's rights;
 - a materialized view or a foreign table is refused: row-level security holds neither.
 
-Oxbow's tables are Oxbow's once the app registers `AddLeveeOxbow()`. Installed without it, they're refused, and the fix is
-to register Oxbow or drop its tables, never to isolate or share its queue.
+Oxbow's tables are Oxbow's once the app registers `AddLeveeOxbow(jobs)`, and the runtime role is held there to
+enqueuing: holding more (any privilege on another of Oxbow's tables, a delete, an update of a column but `kind`, the
+worker's policy) fails the first operation with the grants as the fix. Installed without it, they're refused, and the
+fix is to register Oxbow or drop its tables, never to isolate or share its queue.
 
 The check needs a connection, so it isn't the Host's start: the Host starts, and the first operation fails with the fix,
 answered `internal`, until the database holds. It runs once per process for each server (its address, port and start

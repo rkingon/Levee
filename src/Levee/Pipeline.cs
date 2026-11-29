@@ -106,7 +106,11 @@ internal sealed class CurrentOperation
 /// Relations a Levee package installs and answers for (Oxbow's queue), by schema-qualified name: their owner's, so the
 /// isolation check leaves exactly these alone, never a whole prefix an app's table could share.
 /// </summary>
-internal sealed record OwnedRelations(IReadOnlyList<string> Names);
+/// <param name="Names">The relations, schema-qualified.</param>
+/// <param name="Verify">What the package holds the app's role to on them, asked on its connection before the first
+/// operation: each refusal, with its fix.</param>
+internal sealed record OwnedRelations(IReadOnlyList<string> Names,
+    Func<System.Data.Common.DbConnection, System.Data.Common.DbTransaction?, CancellationToken, Task<IReadOnlyList<string>>>? Verify = null);
 
 /// <summary>What a unit of work may see and do. A null <see cref="Key"/> is platform scope, or no scope at all when <see cref="Unscoped"/>.</summary>
 /// <param name="Key">The scope row-level security holds the operation to; null when it's every scope's or none's.</param>
@@ -345,8 +349,10 @@ internal sealed class TransactionAbortedException(Exception cause)
 /// </summary>
 internal interface IUnitOfWorkFactory
 {
-    /// <summary>Opens a transaction, telling <paramref name="witness"/> as it opens and as it ends.</summary>
-    Task<IUnitOfWork> BeginAsync(WorkScope scope, ITransactionWitness witness, CancellationToken ct);
+    /// <summary>
+    /// Opens a transaction for <paramref name="principal"/>, telling <paramref name="witness"/> as it opens and as it ends.
+    /// </summary>
+    Task<IUnitOfWork> BeginAsync(WorkScope scope, Principal principal, ITransactionWitness witness, CancellationToken ct);
 
     /// <summary>
     /// What a failure from the store, beginning or inside a unit of work, means for the caller: an undeclared write, a

@@ -24,10 +24,14 @@ public sealed record LeveePostgresOptions
     public bool LeveeSchema { get; init; } = true;
 
     /// <summary>
-    /// For an app that registers <c>AddLeveeOxbow</c>: Oxbow's grants after Levee's, as <c>dotnet levee db grants --jobs</c>
-    /// prints them, and its tables unless <see cref="JobsSchema"/> is off.
+    /// For an app that registers <c>AddLeveeOxbow</c>: Oxbow's tables unless <see cref="JobsSchema"/> is off, and the grants
+    /// <c>dotnet levee db grants &lt;role&gt; --jobs-role &lt;jobs_role&gt;</c> prints: the app's role enqueues, and
+    /// <see cref="JobsRole"/>, a login of its own (<see cref="LeveePostgres.Jobs"/>), works the queue.
     /// </summary>
     public bool Jobs { get; init; }
+
+    /// <summary>With <see cref="Jobs"/>, the role Oxbow's worker connects as: no superuser, owning nothing, reaching none of the app's tables.</summary>
+    public string JobsRole { get; init; } = "jobs";
 
     /// <summary>
     /// With <see cref="Jobs"/>, whether Oxbow's tables are run before <see cref="Migrate"/>, as
@@ -61,10 +65,11 @@ public sealed class LeveePostgres : IAsyncDisposable
 {
     private readonly PostgreSqlContainer _container;
 
-    private LeveePostgres(PostgreSqlContainer container, string app)
+    private LeveePostgres(PostgreSqlContainer container, string app, string? jobs)
     {
         _container = container;
         App = app;
+        Jobs = jobs;
     }
 
     /// <summary>The owner's connection string: schema, seeds, and reading past row-level security.</summary>
@@ -72,6 +77,12 @@ public sealed class LeveePostgres : IAsyncDisposable
 
     /// <summary>The app's connection string, as the role it runs as.</summary>
     public string App { get; }
+
+    /// <summary>
+    /// With <see cref="LeveePostgresOptions.Jobs"/>, the jobs role's connection string, for <c>AddLeveeOxbow</c>'s data source
+    /// (<c>ConnectionStrings:Jobs</c>); otherwise null.
+    /// </summary>
+    public string? Jobs { get; }
 
     public static async Task<LeveePostgres> StartAsync(LeveePostgresOptions? options = null, CancellationToken ct = default)
     {
@@ -85,6 +96,7 @@ public sealed class LeveePostgres : IAsyncDisposable
             // The role's password is the test's alone: the container lives as long as the run.
             await ExecuteAsync(owner, $"""
                 create role {Quote(role)} login password 'levee' nosuperuser nobypassrls nocreaterole nocreatedb;
+                {(options.Jobs ? $"create role {Quote(options.JobsRole)} login password 'levee' nosuperuser nobypassrls nocreaterole nocreatedb;" : "")}
                 revoke create on schema public from public;
                 do $$ begin execute format('revoke temporary on database %I from public', current_database()); end $$;
                 {(options.LeveeSchema ? $"create schema if not exists {Quote(options.Schema)};\n{EntityFrameworkCore.LeveeSchema.Create(options.Schema)}" : "")}
@@ -94,10 +106,11 @@ public sealed class LeveePostgres : IAsyncDisposable
             {
                 await migrate(owner, ct).ConfigureAwait(false);
             }
-            var grants = EntityFrameworkCore.LeveeSchema.Grants(role, options.Schema, options.Jobs ? OxbowSql.Grants(role) : null);
+            var grants = EntityFrameworkCore.LeveeSchema.Grants(role, options.Schema, options.Jobs ? OxbowSql.Grants(role, Quote(options.JobsRole), options.Schema) : null);
             await ExecuteAsync(owner, $"{options.Sql}\n{(options.Jobs ? OxbowInstalled : "")}\n{grants}\n{options.Grants}", ct).ConfigureAwait(false);
             var app = new NpgsqlConnectionStringBuilder(owner) { Username = role, Password = "levee" }.ConnectionString;
-            return new LeveePostgres(container, app);
+            var jobs = options.Jobs ? new NpgsqlConnectionStringBuilder(owner) { Username = options.JobsRole, Password = "levee" }.ConnectionString : null;
+            return new LeveePostgres(container, app, jobs);
         }
         catch
         {
@@ -110,7 +123,10 @@ public sealed class LeveePostgres : IAsyncDisposable
     private const string OxbowInstalled = """
         do $$ begin
           if to_regclass('public.oxbow_job') is null then
-            raise exception 'Jobs is set, but Oxbow''s tables aren''t there after Migrate. Fix: leave JobsSchema on, or install them in the app''s migrations (OxbowSchema.GetMigrations).';
+            raise exception 'Jobs is set, but Oxbow''s tables aren''t there after Migrate. Fix: leave JobsSchema on, or install them in the app''s migrations (OxbowSchema.GetMigrations, then what dotnet levee db jobs-guard prints).';
+          end if;
+          if to_regprocedure('public.levee_oxbow_live_job(bytea)') is null then
+            raise exception 'Jobs is set, but Oxbow''s tables aren''t held to who enqueues after Migrate. Fix: in the migration that installs them, after OxbowSchema.GetMigrations, what dotnet levee db jobs-guard prints.';
           end if;
         end $$;
         """;

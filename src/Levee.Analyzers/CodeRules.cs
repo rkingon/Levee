@@ -31,7 +31,7 @@ public sealed class CodeRules : DiagnosticAnalyzer
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.WallClock, Descriptors.Transaction, Descriptors.ScopeSetting, Descriptors.ServiceLocation, Descriptors.SideConnection, Descriptors.OperationConnection, Descriptors.HandlerClock, Descriptors.HelperClock,
             Descriptors.SeparateContextReach, Descriptors.ByName, Descriptors.Reflected, Descriptors.SignalByHand, Descriptors.ProcessSends, Descriptors.PrincipalMade, Descriptors.PrincipalHeld, Descriptors.ProjectionCaller,
-            Descriptors.OwnerRun, Descriptors.CatalogByHand, Descriptors.StoredShape);
+            Descriptors.OwnerRun, Descriptors.CatalogByHand, Descriptors.StoredShape, Descriptors.JobQueueReach);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -61,6 +61,13 @@ public sealed class CodeRules : DiagnosticAnalyzer
                 start.RegisterSymbolAction(c => OnPrincipalHeld(c, role), SymbolKind.NamedType);
             }
             start.RegisterSymbolAction(OnSeparateContext, SymbolKind.Method, SymbolKind.Property, SymbolKind.Field);
+            // A Tool administers the queue as the owner; everything else reaches it through IJobs.
+            if (role != Role.Tool)
+            {
+                start.RegisterSymbolAction(OnQueueHeld, SymbolKind.Method, SymbolKind.Property, SymbolKind.Field);
+                start.RegisterOperationAction(c => Known.Unless(c, () => OnQueueHeldLocally(c)), OperationKind.VariableDeclarator, OperationKind.AnonymousFunction,
+                    OperationKind.LocalFunction);
+            }
             start.RegisterSymbolAction(OnUnsafeAccessor, SymbolKind.Method);
             start.RegisterOperationAction(c => Known.Unless(c, () => OnSeparateContextHeld(c)), OperationKind.VariableDeclarator, OperationKind.AnonymousFunction,
                 OperationKind.LocalFunction);
@@ -166,7 +173,8 @@ public sealed class CodeRules : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// SQL that sets the settings row-level security trusts (<c>levee.scope</c>, <c>levee.platform</c>), or writes the audit or
+    /// SQL that sets the settings row-level security trusts (<c>levee.scope</c>, <c>levee.platform</c>, and the caller a job is held
+    /// to: <c>levee.subject</c>, <c>levee.system</c>, <c>levee.caller_scope</c>), or writes the audit or
     /// an idempotency key by hand: however the string is put together (a literal, a concatenation, an interpolation, SQL's own
     /// concatenation), it would move the operation into another tenant's rows, or forge its record. Reading them is fine, and so
     /// is text that names them without being SQL (a message). A setting's bare name is judged where it's used: by the SQL it's
@@ -191,10 +199,11 @@ public sealed class CodeRules : DiagnosticAnalyzer
         }
         var flat = Flat(text);
         var names = flat.Contains("levee.scope") || flat.Contains("levee.plat") || flat.Contains("leveescope") || flat.Contains("leveeplatform")
+            || flat.Contains("levee.subject") || flat.Contains("levee.system") || flat.Contains("levee.caller")
             || flat.Contains("levee." + Hole);
         var refused = (names && Sets(text)) || CallsLevee(text)
             || PgSettingsWrite.IsMatch(SqlComment.Replace(text, " "))
-            || (flat is "levee.scope" or "levee.platform" && !ReadOnly(operation));
+            || (flat is "levee.scope" or "levee.platform" or "levee.subject" or "levee.system" or "levee.caller_scope" && !ReadOnly(operation));
         if (refused)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.ScopeSetting, operation.Syntax.GetLocation()));
@@ -459,6 +468,54 @@ public sealed class CodeRules : DiagnosticAnalyzer
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.SeparateContextReach, context.Operation.Syntax.GetLocation(), $"{owner.Name}: {name}", separate.Name));
         }
     }
+
+    private static void OnQueueHeld(SymbolAnalysisContext context)
+    {
+        var symbol = context.Symbol;
+        if (symbol.IsImplicitlyDeclared || symbol.ContainingType is not { } owner
+            || symbol.Locations.FirstOrDefault() is not { IsInSource: true } location || Known.IsLeveeGenerated(location.SourceTree))
+        {
+            return;
+        }
+        var types = symbol switch
+        {
+            IMethodSymbol m => m.Parameters.Select(p => p.Type).Append(m.ReturnType),
+            IPropertySymbol p => [p.Type],
+            IFieldSymbol f => [f.Type],
+            _ => [],
+        };
+        if (types.Select(Queue).FirstOrDefault(t => t is not null) is { } queue)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.JobQueueReach, location, $"{owner.Name}.{symbol.Name}", queue.Name));
+        }
+    }
+
+    private static void OnQueueHeldLocally(OperationAnalysisContext context)
+    {
+        var (name, types) = context.Operation switch
+        {
+            IVariableDeclaratorOperation local => (local.Symbol.Name, new[] { local.Symbol.Type }),
+            IAnonymousFunctionOperation lambda => ("a lambda", lambda.Symbol.Parameters.Select(p => p.Type).Append(lambda.Symbol.ReturnType).ToArray()),
+            ILocalFunctionOperation function => (function.Symbol.Name, function.Symbol.Parameters.Select(p => p.Type).Append(function.Symbol.ReturnType).ToArray()),
+            _ => ("", []),
+        };
+        if (context.ContainingSymbol.ContainingType is { } owner && types.Select(Queue).FirstOrDefault(t => t is not null) is { } queue)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.JobQueueReach, context.Operation.Syntax.GetLocation(), $"{owner.Name}: {name}", queue.Name));
+        }
+    }
+
+    private static bool OxbowClient(INamedTypeSymbol type) =>
+        type.Name is "IOxbowClient" or "IOxbowNpgsqlClient" && type.ContainingNamespace?.ToDisplayString() == "Oxbow";
+
+    /// <summary>Oxbow's client, which queries and changes jobs on its own data source, or one wrapped (Lazy&lt;T&gt;, Func&lt;T&gt;).</summary>
+    private static INamedTypeSymbol? Queue(ITypeSymbol? type) => type switch
+    {
+        INamedTypeSymbol named when OxbowClient(named) || named.AllInterfaces.Any(OxbowClient) => named,
+        INamedTypeSymbol { IsGenericType: true } generic => generic.TypeArguments.Select(Queue).FirstOrDefault(c => c is not null),
+        IArrayTypeSymbol array => Queue(array.ElementType),
+        _ => null,
+    };
 
     /// <summary>A DbContext marked as a separate bounded context's, or one wrapped (Task&lt;T&gt;, Lazy&lt;T&gt;, IDbContextFactory&lt;T&gt;).</summary>
     private static INamedTypeSymbol? Separate(ITypeSymbol? type) => type switch
@@ -918,6 +975,13 @@ public sealed class CodeRules : DiagnosticAnalyzer
                 ?? (context.Operation as IInvocationOperation)?.Arguments.Select(a => (a.Value as ITypeOfOperation)?.TypeOperand).Select(Separate).FirstOrDefault(c => c is not null)) is { } resolved)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.SeparateContextReach, context.Operation.Syntax.GetLocation(), $"{method.Name}<{resolved.Name}>", resolved.Name));
+            return;
+        }
+        if (role != Role.Tool && LocatorMembers.Contains(method.Name) && IsLocator(method)
+            && (method.TypeArguments.Select(Queue).FirstOrDefault(c => c is not null)
+                ?? (context.Operation as IInvocationOperation)?.Arguments.Select(a => (a.Value as ITypeOfOperation)?.TypeOperand).Select(Queue).FirstOrDefault(c => c is not null)) is { } queue)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.JobQueueReach, context.Operation.Syntax.GetLocation(), $"{method.Name}<{queue.Name}>", queue.Name));
             return;
         }
         var made = method.TypeArguments.FirstOrDefault() as INamedTypeSymbol;

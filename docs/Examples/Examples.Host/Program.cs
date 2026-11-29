@@ -31,7 +31,9 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOIN
 // begin-snippet: host
 builder.Services.AddLeveeOperations(builder.Configuration); // generated: the catalog, the dispatcher, every handler and adapter, ports bound
 builder.Services.AddLeveePostgres<AppDbContext>();          // the unit of work
-builder.Services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 }) // Oxbow in the operation's transaction;
+builder.Services.AddLeveeOxbow(                            // Oxbow in the operation's transaction, enqueued as the runtime role;
+        _ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Jobs")!), // its queue worked as the jobs role, never the app's
+        o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 })
     .AddLeveeJobs();                                        // IJobs on top. A process that works no queue runs none of its jobs
 builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the app's authorization
 

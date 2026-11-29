@@ -115,7 +115,8 @@ public sealed class TestingTests
         Assert.Equal("billing", await database.ExecuteScalarAsync(Ct));
     }
 
-    private static readonly string OxbowTables = string.Join("\n", global::Oxbow.OxbowSchema.GetMigrations(0).Select(m => m.Sql));
+    // Oxbow's migrations and Levee's guard after them, as the app's own migrations install them.
+    private static readonly string OxbowTables = string.Join("\n", global::Oxbow.OxbowSchema.GetMigrations(0).Select(m => m.Sql)) + "\n" + OxbowSql.Guard;
 
     /// <summary>The app's own migrations, or its Tool, run as the owner.</summary>
     private static Func<string, CancellationToken, Task> Installs(string sql) => async (owner, ct) =>

@@ -214,7 +214,8 @@ public sealed class CliTests : IDisposable
         Assert.Contains("request.Scope.Key", Read("Acme.Billing", "src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         // A process that works no queue only enqueues: the scaffold's own Host runs the jobs it inserts.
         var program = Read("Acme.Billing", "src", "Acme.Billing.Host", "Program.cs");
-        Assert.Contains("""AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions""", program, StringComparison.Ordinal);
+        Assert.Contains("""AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs), o => o.Queues["default"] = new QueueOptions""", program, StringComparison.Ordinal);
+        Assert.Contains("GetConnectionString(\"Jobs\")", program, StringComparison.Ordinal);
         // Telemetry with nothing to write: Levee's, Oxbow's and the request's, exported once an endpoint is named.
         foreach (var wired in new[] { "AddSource(LeveeTelemetry.ActivitySourceName, \"Oxbow\").AddAspNetCoreInstrumentation()",
             "AddMeter(LeveeTelemetry.MeterName, \"Oxbow\").AddAspNetCoreInstrumentation()", "builder.Configuration[\"OTEL_EXPORTER_OTLP_ENDPOINT\"]", "telemetry.UseOtlpExporter();" })
@@ -767,20 +768,28 @@ public sealed class CliTests : IDisposable
         var schema = (await Run(_dir, "db", "schema")).Output;
         var withJobs = (await Run(_dir, "db", "schema", "--jobs")).Output;
         var isolate = (await Run(_dir, "db", "isolate", "notes", "tenant_id", "--type", "uuid")).Output;
-        var grants = (await Run(_dir, "db", "grants", "app", "--jobs")).Output;
+        var grants = (await Run(_dir, "db", "grants", "app", "--jobs-role", "jobs")).Output;
 
         Assert.Contains("create table public.levee_audit", schema, StringComparison.Ordinal);
         Assert.DoesNotContain("oxbow_job", schema, StringComparison.Ordinal);
         Assert.Contains("oxbow_job", withJobs, StringComparison.Ordinal);
+        Assert.Contains("create trigger levee_oxbow_enqueue before insert on public.oxbow_job", withJobs, StringComparison.Ordinal);
+        Assert.Contains("create trigger levee_oxbow_enqueue", (await Run(_dir, "db", "jobs-guard")).Output, StringComparison.Ordinal);
         Assert.Contains("\"tenant_id\" = nullif(public.levee_scope(), '')::uuid", isolate, StringComparison.Ordinal);
         Assert.Contains("create table elsewhere.levee_audit", (await Run(_dir, "db", "schema", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
         Assert.Contains("grant usage on schema elsewhere to app", (await Run(_dir, "db", "grants", "app", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
         Assert.Contains("then 'grant select on %s to app'", grants, StringComparison.Ordinal);
         Assert.DoesNotContain("commit;", grants, StringComparison.Ordinal);
         Assert.Contains("grant execute on function public.levee_audit_write", grants, StringComparison.Ordinal);
-        Assert.Contains("revoke insert, update, delete on public.oxbow_migration from app;", grants, StringComparison.Ordinal);
-        // Oxbow's tables stay in public whatever the app's schema is.
-        Assert.Contains("on public.oxbow_migration from app;", (await Run(_dir, "db", "grants", "app", "--jobs", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
+        // The app's role enqueues; the jobs role works the queue.
+        Assert.Contains("create policy levee_oxbow_enqueue on public.oxbow_job for insert to app", grants, StringComparison.Ordinal);
+        Assert.Contains("revoke insert, update, delete on public.oxbow_migration from jobs;", grants, StringComparison.Ordinal);
+        Assert.Contains("create policy levee_oxbow_worker on public.oxbow_job to jobs using (true)", grants, StringComparison.Ordinal);
+        Assert.DoesNotContain("on public.oxbow_job_step to app", grants, StringComparison.Ordinal);
+        // Oxbow's tables stay in public whatever the app's schema is; the policy reads Levee's functions where they are.
+        var elsewhere = (await Run(_dir, "db", "grants", "app", "--jobs-role", "jobs", "--schema", "elsewhere")).Output;
+        Assert.Contains("on public.oxbow_migration from jobs;", elsewhere, StringComparison.Ordinal);
+        Assert.Contains("elsewhere.levee_platform()", elsewhere, StringComparison.Ordinal);
         Assert.Contains("create policy levee_shared_read on \"public\".\"plans\" for select using (true);", (await Run(_dir, "db", "share", "plans")).Output, StringComparison.Ordinal);
         // EF's names, case kept.
         var pascal = (await Run(_dir, "db", "isolate", "Tickets", "TeamId", "--type", "uuid")).Output;
@@ -791,6 +800,17 @@ public sealed class CliTests : IDisposable
         Assert.Contains("on \"billing\".\"invoices\"", billing, StringComparison.Ordinal);
         Assert.Contains("levee.levee_scope()", billing, StringComparison.Ordinal);
         Assert.Contains("on \"billing\".\"plans\" for select", (await Run(_dir, "db", "share", "billing.plans")).Output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("--jobs", "Jobs are worked by a role of their own: --jobs-role <jobs_role>")]
+    [InlineData("--jobs-role=app", "app can't be both")]
+    public async Task Db_grants_refuse_jobs_without_a_role_of_their_own(string jobs, string refusal)
+    {
+        var (code, _, error) = await Run(_dir, ["db", "grants", "app", .. jobs.Split('=')]);
+
+        Assert.NotEqual(0, code);
+        Assert.Contains(refusal, error, StringComparison.Ordinal);
     }
 
     [Theory]

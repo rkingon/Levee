@@ -28,7 +28,7 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
         services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         services.AddLeveeOperations(builder.Configuration);
         services.AddLeveePostgres<SampleDbContext>();
-        services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 2 }).AddLeveeJobs();
+        services.AddLeveeOxbow(postgres.JobsSource, o => o.Queues["default"] = new QueueOptions { MaxWorkers = 2 }).AddLeveeJobs();
         services.AddSingleton<IAccessPolicy, TenantAccess>();
         services.AddScoped<CleanupThatThrows>();
         services.AddScoped<IAdmission, EnqueuesAsItAdmits>();
@@ -127,9 +127,9 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
         var id = Guid.CreateVersion7();
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var input = ContractWire.Snapshot(dispatcher.Catalog.Find(typeof(WriteNeverTwice))!, new WriteNeverTwice(id, tenant)).Value.Wire;
-        // Queued when it declared a repeat safe, as an earlier build's IJobs would have; it declares Idempotency.None now.
+        // Queued when it declared a repeat safe, as an earlier build's IJobs would have (a row from before the jobs role, which no policy stamped); it declares Idempotency.None now.
         var queuer = Host.CreateApplicationBuilder();
-        queuer.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        queuer.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.Jobs));
         queuer.Services.AddOxbow();
         using (var earlier = queuer.Build())
         {

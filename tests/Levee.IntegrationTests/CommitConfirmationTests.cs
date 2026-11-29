@@ -78,7 +78,7 @@ public sealed class CommitConfirmationTests(PostgresFixture postgres) : IClassFi
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
         // Oxbow's tables are in the database, and the isolation check leaves alone only what an installed package owns.
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         return builder.Build();
     }

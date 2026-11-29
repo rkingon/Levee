@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="../Levee/Levee.csproj" />
     <PackageReference Include="Oxbow" />
+    <Compile Include="../Shared/OxbowSql.cs" Link="OxbowSql.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
