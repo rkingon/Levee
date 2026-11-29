@@ -378,3 +378,17 @@ Process input … is run by … processes (…), and a queued job names only its
 ```text wrap
 … is marked [AdapterSetup], so its project's registration calls it wherever the app composes, and this call would set it up a second time. Fix: remove the call, and compose with AddLeveeOperations, which calls it once; a setup that needs another's registrations takes them from what that one registers
 ```
+
+## LEVEE119: A product event is declared, never improvised
+
+```text wrap
+context.Track is handed …, …: an event is a type, so the catalog names it, dotnet levee diff holds its shape across a deploy and the audit redacts it, where a name and a bag of properties compile with a typo. Fix: declare it in Contracts, [ProductEvent] public sealed record FirstInvoiceSent(Guid InvoiceId, int Cents), its members in the contract language, and track that: context.Track(new FirstInvoiceSent(invoice.Id, invoice.Cents)); an operation's own call is already its event, renamed or left out with [ProductEvent] on the operation
+```
+
+```text wrap
+…: …
+```
+
+```text wrap
+ProductEvent.… is compared to "…", a name written by hand: a typo compiles, and renaming the operation or its [ProductEvent] passes the comparison by without a word. Fix: ask by type, e.Is<IssueInvoice>() (an operation, or a [ProductEvent] record), or select it on the drain, o.Filter.On<IssueInvoice>()
+```

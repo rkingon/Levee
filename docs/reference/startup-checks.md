@@ -355,6 +355,38 @@ Oxbow works the queue as …, the app's role, which only enqueues: its worker ca
 … carries …, an interceptor of EF's transactions: Levee's unit of work commits each operation's transaction on the connection itself, so it would never see a commit. Fix: remove it; what follows a commit is a job the operation enqueues, which commits with it.
 ```
 
+## Product events
+
+### Filter ignored
+
+```text wrap
+The drain … takes On<…>(), but … is [ProductEvent(Ignore = true)], so it's never an event. Fix: take it out of the drain's filter, or drop Ignore from …'s [ProductEvent].
+```
+
+### Filter names no event
+
+```text wrap
+The drain … takes On<…>(), which is neither an operation in the catalog nor a [ProductEvent] record, so it's never an event. Fix: name an operation's type or a declared event's ([ProductEvent] public sealed record …(...) in Contracts).
+```
+
+### Interval under a second
+
+```text wrap
+The drain … runs every …, and Oxbow schedules at most once a second. Fix: set o.Interval to a second or more.
+```
+
+### Name taken
+
+```text wrap
+A drain named … is registered already: each drain's cursor is its name's. Fix: name each drain apart.
+```
+
+### No connection
+
+```text wrap
+The drain … has no connection string, so it can't read the audit. Fix: set o.ConnectionString to the drain role's, a role of its own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).
+```
+
 ## Vendor calls
 
 ### Key header unkeyed

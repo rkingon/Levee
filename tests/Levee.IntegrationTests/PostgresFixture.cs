@@ -13,11 +13,16 @@ namespace Levee.IntegrationTests;
 public sealed class PostgresFixture : IAsyncLifetime
 {
     private readonly PostgreSqlContainer _postgres =
-        new PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
+        new PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine")
+            // A prepared transaction holds back a drain as a running one does: the events tests prepare one.
+            .WithCommand("-c", "max_prepared_transactions=10").Build();
 
     public string Owner => _postgres.GetConnectionString();
 
     public string App { get; private set; } = "";
+
+    /// <summary>The product-event drains' own role: the audit, every scope's, and its cursors, and nothing else.</summary>
+    public string Drain { get; private set; } = "";
 
     public async ValueTask InitializeAsync()
     {
@@ -32,9 +37,12 @@ public sealed class PostgresFixture : IAsyncLifetime
             .AppendLine(SampleDbContext.Sql);
         sql.AppendLine(OxbowSql.Sql);
         sql.AppendLine(Grants);
+        sql.AppendLine("create role drain login password 'drain' nosuperuser nobypassrls nocreaterole nocreatedb;");
+        sql.AppendLine(LeveeSchema.DrainGrants("drain"));
         await ExecuteAsync(sql.ToString());
         App = new NpgsqlConnectionStringBuilder(Owner) { Username = "app", Password = "app" }.ConnectionString;
         Jobs = new NpgsqlConnectionStringBuilder(Owner) { Username = "jobs", Password = "jobs" }.ConnectionString;
+        Drain = new NpgsqlConnectionStringBuilder(Owner) { Username = "drain", Password = "drain" }.ConnectionString;
     }
 
     /// <summary>The jobs role's: what Oxbow works the queue as, reaching none of the app's tables.</summary>

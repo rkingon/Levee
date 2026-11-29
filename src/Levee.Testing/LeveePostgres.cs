@@ -51,6 +51,12 @@ public sealed record LeveePostgresOptions
 
     /// <summary>SQL the owner runs after Levee's grants: another package's (Oxbow's), or the app's own narrowing.</summary>
     public string? Grants { get; init; }
+
+    /// <summary>
+    /// For an app that drains product events (<c>AddLeveeEvents</c>): a role of its own for the drains, granted
+    /// <c>LeveeSchema.DrainGrants</c>, whose connection string is <see cref="LeveePostgres.Drain"/>.
+    /// </summary>
+    public string? DrainRole { get; init; }
 }
 
 /// <summary>
@@ -65,11 +71,12 @@ public sealed class LeveePostgres : IAsyncDisposable
 {
     private readonly PostgreSqlContainer _container;
 
-    private LeveePostgres(PostgreSqlContainer container, string app, string? jobs)
+    private LeveePostgres(PostgreSqlContainer container, string app, string? jobs, string? drain)
     {
         _container = container;
         App = app;
         Jobs = jobs;
+        Drain = drain;
     }
 
     /// <summary>The owner's connection string: schema, seeds, and reading past row-level security.</summary>
@@ -83,6 +90,9 @@ public sealed class LeveePostgres : IAsyncDisposable
     /// (<c>ConnectionStrings:Jobs</c>); otherwise null.
     /// </summary>
     public string? Jobs { get; }
+
+    /// <summary>The drains' connection string, as <see cref="LeveePostgresOptions.DrainRole"/>; null without one.</summary>
+    public string? Drain { get; }
 
     public static async Task<LeveePostgres> StartAsync(LeveePostgresOptions? options = null, CancellationToken ct = default)
     {
@@ -114,9 +124,18 @@ public sealed class LeveePostgres : IAsyncDisposable
             }
             var grants = EntityFrameworkCore.LeveeSchema.Grants(role, options.Schema, options.Jobs ? OxbowSql.Grants(role, Quote(options.JobsRole), options.Schema) : null);
             await ExecuteAsync(owner, $"{grants}\n{options.Grants}", ct).ConfigureAwait(false);
+            string? drain = null;
+            if (options.DrainRole is { } drainRole)
+            {
+                await ExecuteAsync(owner, $"""
+                    create role {Quote(drainRole)} login password 'levee' nosuperuser nobypassrls nocreaterole nocreatedb;
+                    {EntityFrameworkCore.LeveeSchema.DrainGrants(drainRole, options.Schema)}
+                    """, ct).ConfigureAwait(false);
+                drain = new NpgsqlConnectionStringBuilder(owner) { Username = drainRole, Password = "levee" }.ConnectionString;
+            }
             var app = new NpgsqlConnectionStringBuilder(owner) { Username = role, Password = "levee" }.ConnectionString;
             var jobs = options.Jobs ? new NpgsqlConnectionStringBuilder(owner) { Username = options.JobsRole, Password = "levee" }.ConnectionString : null;
-            return new LeveePostgres(container, app, jobs);
+            return new LeveePostgres(container, app, jobs, drain);
         }
         catch
         {

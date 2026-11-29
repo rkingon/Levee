@@ -33,6 +33,7 @@ public sealed class BriefTests
         ["Levee.LeveeAdaptsAttribute"] = Generated,
         ["Levee.LeveeRefusesAttribute"] = Generated,
         ["Levee.LeveeContractAttribute"] = Generated,
+        ["Levee.LeveeEventAttribute"] = Generated,
         ["Levee.LeveeServesAttribute"] = Generated,
         ["Levee.LeveeHeldSecretAttribute"] = Generated,
     };

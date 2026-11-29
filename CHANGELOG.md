@@ -6,10 +6,16 @@
 (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It makes the audit's select and insert policies
 again (an installation from before alpha.2 gets them too), and adds `levee_audit_aggregate`, `levee_audit_part` and the `levee_audit_write`
 that fills them. Until then, a write that names no aggregate (it saved none, or only roots keyed otherwise than by one uuid
-or integer) is audited as before, and one that names an aggregate is answered `internal` and rolled back, its log naming
-the function it lacks. History is complete from when the installation is upgraded and every process writing to it runs
+or integer) is audited as before, and so is one that names an aggregate, through the writer the installation has, naming
+none. History is complete from when the installation is upgraded and every process writing to it runs
 alpha.5: records from before name no aggregate, and an earlier Levee keeps writing records that name none. A Domain,
 Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: take it in the Application handler.
+The same upgrade adds what product events read: the audit's `result`, `subject_kind`, `entry`, `credential`, `trace_id`,
+`app_version`, `events`, `http` and `txid` columns (`txid` by definition alone, so no record from before is rewritten and
+those keep none), the aggregates' `version_from` and `version_to`, `levee_event_cursor`, `levee_event_rejected`, and the
+seven-argument `levee_audit_write`; until it's run, alpha.5 audits through the writer the installation has. Principals
+have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists them. A drain's own role is granted
+`dotnet levee db drain <role>`.
 
 **Breaking, for an app on jobs:** Oxbow works the queue as a role of its own, and the app's role only enqueues. To
 migrate: create a login for the jobs role (no superuser, no `bypassrls`, owning nothing); as the owner, run what
@@ -20,6 +26,25 @@ replace app code that holds `IOxbowClient` with `IJobs` (LEVEE018), and an app j
 operation enqueued as a job. Jobs queued before the upgrade run as they were.
 
 ### Levee
+- Product events (docs/events.md): every dispatched operation is an event, with nothing tracked by hand, delivered to the
+  app's drains (`IEventDrain.DeliverAsync(EventBatch, ct)`) as `ProductEvent`s, redacted as the audit is. Committed ones
+  are read from the audit, complete and replayable; observed ones (reads, refusals, failures, cancels, a stream's opening
+  and close, a stream failing mid-way) are buffered in the process, each drain's losses counted. `JsonLinesEventDrain`
+  writes a file per batch, named by the batch's stable id, the reference for a drain that writes an object per batch.
+- `[ProductEvent]`: on a record in Contracts, an event of the app's own, tracked with `context.Track(...)`, committing
+  with a write's audit record; on an operation, the name its events go by, or `Ignore = true` for none.
+- `Principal.Kind` (`SubjectKind`: user, anonymous, system, operator) and `Principal.Credential` (`CredentialKind`: none,
+  session, api key, token), which the audit and events record. An app's staff principal overrides `Kind` with
+  `SubjectKind.Operator`. A job's credential is its enqueuer's, kept with the job as it's enqueued.
+- The audit records each write's result (redacted), subject kind, credential, entry point, trace, app version
+  (`LeveeOptions.AppVersion`), the events it tracked, its transaction, and each aggregate's version before and after. Every
+  internal send names its entry point (`http`, `mcp`, `job`; the public sends are `app`, or what sent them: `operation`,
+  `subscription`, `process`, `check`).
+- `OperationOutcome.Result`: what a successful operation answered, redacted, told to `IOperationOutcome`.
+- `DrainFilter` (`On<T>()`, `Committed()`, `Observed()`, `Outcomes(...)`, `Where(...)`), `ProductEvent.Is<T>()`,
+  `EventsFrom`, `ProductEventsRejectedException`: a drain's selection by type, its starting point, and a permanent
+  rejection, recorded and skipped.
+- Metrics: `levee.events.dropped`, `levee.events.rejected`, and each drain's `levee.events.lag` and `levee.events.held`.
 - An `internal` failure says whether the same call may succeed later: one Levee knows the same call meets every time (an
   aggregate loaded in part, a child attached by hand, a save another interceptor suppressed) is answered not transient, so
   `LeveeClient` and jobs don't try it again; the problem carries it, and a client reads it as answered.
@@ -47,24 +72,9 @@ operation enqueued as a job. Jobs queued before the upgrade run as they were.
   its project is registered. A typed client an Infrastructure project shares keeps a registration of its own, which
   Composition or the Host calls.
 
-### Levee.Oxbow
-- Oxbow works the queue as the jobs role: `AddLeveeOxbow(Func<IServiceProvider, NpgsqlDataSource> jobs, configure)`
-  takes its data source, never the app's, and Oxbow claims, heartbeats and finishes jobs, records a process's steps and
-  takes a process write's attempt lock on it (the lock held, as the jobs role, until the write's transaction has ended).
-  A job's operation still runs through the pipeline as the app's role, in its scope.
-- The app's role only enqueues: Levee's insert policy on `oxbow_job` admits one of Levee's jobs naming the caller the
-  transaction's unit of work runs as (`levee.subject`, `levee.system`, and a scope that caller may run in, any for a
-  platform operation), and the role reads and updates (only `kind`, as Oxbow's unique insert does) the rows its own
-  transaction inserted, nothing of Oxbow's other tables. A unique job's live duplicate the role can't see is answered by
-  its id alone (`Enqueued.Duplicate`), through a trigger and Levee's insert middleware; a concurrent duplicate waits for
-  the first and is named by it. Oxbow is unchanged.
-- The worker cancels a job whose envelope names a subject, system flag or scope other than who its row says enqueued it
-  (a sealed envelope Postgres couldn't read): `Jobs` › "Forged enqueuer" on the run-time checks page.
-- Start refuses Oxbow on the app's role, on a role not granted as the jobs role (a superuser, one bypassing row-level
-  security or owning the queue, one no worker policy names), on a jobs role reaching an app's table, and a queue without
-  Levee's guard; the first operation refuses an app's role granted more than enqueuing. Each says the fix.
-
 ### Levee.EntityFrameworkCore
+- `LeveeSchema.DrainGrants(role)`: the drains' own role, which reads every scope's audit and its cursors and nothing else.
+- `LeveeAuditRecord` maps the audit's new columns.
 - The unit of work sets who it runs as beside the scope: `levee.subject`, `levee.system` and `levee.caller_scope`,
   local to the transaction, which the insert policy on Oxbow's queue holds a job to. LEVEE004 refuses SQL that sets them,
   as it does the scope's.
@@ -143,7 +153,33 @@ operation enqueued as a job. Jobs queued before the upgrade run as they were.
   it, and the five-argument one was, since alpha.1): `Upgrade` revokes it, and `Grants` grants both to the runtime role.
   The audit's insert policies hold them when the schema's owner is an ordinary role.
 
+### Levee.Oxbow
+- Oxbow works the queue as the jobs role: `AddLeveeOxbow(Func<IServiceProvider, NpgsqlDataSource> jobs, configure)`
+  takes its data source, never the app's, and Oxbow claims, heartbeats and finishes jobs, records a process's steps and
+  takes a process write's attempt lock on it (the lock held, as the jobs role, until the write's transaction has ended).
+  A job's operation still runs through the pipeline as the app's role, in its scope.
+- The app's role only enqueues: Levee's insert policy on `oxbow_job` admits one of Levee's jobs naming the caller the
+  transaction's unit of work runs as (`levee.subject`, `levee.system`, and a scope that caller may run in, any for a
+  platform operation), and the role reads and updates (only `kind`, as Oxbow's unique insert does) the rows its own
+  transaction inserted, nothing of Oxbow's other tables. A unique job's live duplicate the role can't see is answered by
+  its id alone (`Enqueued.Duplicate`), through a trigger and Levee's insert middleware; a concurrent duplicate waits for
+  the first and is named by it. Oxbow is unchanged.
+- The worker cancels a job whose envelope names a subject, system flag or scope other than who its row says enqueued it
+  (a sealed envelope Postgres couldn't read): `Jobs` › "Forged enqueuer" on the run-time checks page.
+- Start refuses Oxbow on the app's role, on a role not granted as the jobs role (a superuser, one bypassing row-level
+  security or owning the queue, one no worker policy names), on a jobs role reaching an app's table, and a queue without
+  Levee's guard; the first operation refuses an app's role granted more than enqueuing. Each says the fix.
+
+- `AddLeveeEvents(name, from, drain, o => ...)` on Oxbow's builder: a drain whose committed side is an Oxbow periodic job,
+  one run at a time across every process, reading past its own cursor below the oldest running transaction, retried with
+  Oxbow's backoff; its observed side a buffer of its own in each process. Drains are independent of one another.
+
+### Levee.AspNetCore
+- An operation sent over `MapLeveeOperations` carries its route template and the status it was answered with on its own
+  audit record and event.
+
 ### Levee.Testing
+- `LeveePostgresOptions.DrainRole`, and `LeveePostgres.Drain`, its connection string: a drain's own role, granted.
 - `LeveePostgresOptions.Jobs` provisions the jobs role too (`JobsRole`, `jobs` by default), granted as
   `dotnet levee db grants <role> --jobs-role <jobs_role>` grants it; `LeveePostgres.Jobs` is its connection string, for
   `ConnectionStrings:Jobs`. Migrations that install Oxbow's tables without Levee's guard are refused with the fix.
@@ -159,6 +195,11 @@ operation enqueued as a job. Jobs queued before the upgrade run as they were.
   the [run-time checks](docs/reference/run-time-checks.md#testing) page, rather than as a Postgres exception raised by SQL.
 
 ### Generator and analyzers
+- LEVEE119: a product event is declared, never improvised. `context.Track` takes only a `[ProductEvent]` record (never an
+  anonymous type, a dictionary or an operation); such a record is a public sealed record in Contracts, its members in the
+  contract language, never `Ignore = true`; and `ProductEvent.Operation` or `.Event` compared to a string literal is
+  refused for `e.Is<T>()` or the drain's `o.Filter.On<T>()`. The generator writes each declared event's shape into its
+  assembly (`LeveeEventAttribute`), which only generated code may.
 - LEVEE018 refuses Oxbow's client (`IOxbowClient`, `IOxbowNpgsqlClient`) held or resolved by app code in every role but
   a Tool: it reads, cancels and inserts any tenant's jobs as the jobs role. A job is enqueued through `IJobs`.
 - LEVEE012 refuses Levee's own ports (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the `Dispatcher`,
@@ -185,6 +226,10 @@ operation enqueued as a job. Jobs queued before the upgrade run as they were.
   keyword (`@class`) is called as written.
 
 ### Levee.Cli
+- `catalog.json` lists product events: an operation's `event` where it's renamed or left out, and the events the app
+  declares under `events`. A catalog with neither is written as before. `dotnet levee diff` holds them as it holds a
+  result: a renamed, removed or newly ignored event is breaking, and a declared event's members are judged as a result's.
+- `dotnet levee db drain <role>`: what the product-event drains' own role needs.
 - `dotnet levee db grants <role> --jobs-role <jobs_role>` grants the app's role enqueuing alone and the jobs role Oxbow's
   queue (`--jobs` without `--jobs-role` is refused); `dotnet levee db schema --jobs` installs Levee's guard after Oxbow's
   tables, and `dotnet levee db jobs-guard` prints it alone, for an install from before.
@@ -280,6 +325,11 @@ operation enqueued as a job. Jobs queued before the upgrade run as they were.
   `AddLeveeOperations` takes none a test can reach, and no setting reads them.
 
 ### Documentation
+- docs/events.md, a guide: product events, their two sources, the cursor, drains, filters, order, rejections, lag,
+  redaction and erasure. docs/reference/product-events.md, generated from `ProductEvent`: every field a drain is sent.
+  docs/postgres.md: the drains' role. Decisions: product analytics built, with what it closes (an operation's result in
+  `IOperationOutcome`, `[Personal]` on a result) and what it declines, holds and leaves open (a drain per vendor, a
+  string-named `Track`, an event per HTTP request, the page's events, an S3 drain).
 - [Jobs](docs/jobs.md#the-jobs-role): the jobs role. [Postgres & RLS](docs/postgres.md) and
   [Security](docs/security.md#who-trusts-what) say what each role reaches; a [decision](docs/decisions/jobs-worked-by-a-role-of-their-own.md) records why.
 - [Postgres & RLS](docs/postgres.md) and [Security](docs/security.md) are guides in the template. Postgres: the owner's

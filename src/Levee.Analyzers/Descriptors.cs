@@ -318,6 +318,18 @@ internal static class Descriptors
         "LEVEE118", "An adapter's setup is its registration's to call",
         "{0} is marked [AdapterSetup], so its project's registration calls it wherever the app composes, and this call would set it up a second time. Fix: remove the call, and compose with AddLeveeOperations, which calls it once; a setup that needs another's registrations takes them from what that one registers");
 
+    public static readonly DiagnosticDescriptor EventImprovised = Rule(
+        "LEVEE119", "A product event is declared, never improvised",
+        "context.Track is handed {0}, {1}: an event is a type, so the catalog names it, dotnet levee diff holds its shape across a deploy and the audit redacts it, where a name and a bag of properties compile with a typo. Fix: declare it in Contracts, [ProductEvent] public sealed record FirstInvoiceSent(Guid InvoiceId, int Cents), its members in the contract language, and track that: context.Track(new FirstInvoiceSent(invoice.Id, invoice.Cents)); an operation's own call is already its event, renamed or left out with [ProductEvent] on the operation");
+
+    /// <summary>A <c>[ProductEvent]</c> declared wrong; the fix depends on what's wrong, so the generator supplies it.</summary>
+    public static readonly DiagnosticDescriptor MalformedEvent = Rule(
+        "LEVEE119", "A product event is declared, never improvised", "{0}: {1}");
+
+    public static readonly DiagnosticDescriptor EventByName = Rule(
+        "LEVEE119", "A product event is declared, never improvised",
+        "ProductEvent.{0} is compared to \"{1}\", a name written by hand: a typo compiles, and renaming the operation or its [ProductEvent] passes the comparison by without a word. Fix: ask by type, e.Is<IssueInvoice>() (an operation, or a [ProductEvent] record), or select it on the drain, o.Filter.On<IssueInvoice>()");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -325,6 +337,6 @@ internal static class Descriptors
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
         "LEVEE021", "LEVEE022", "LEVEE023",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
-        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118",
+        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119",
     ];
 }

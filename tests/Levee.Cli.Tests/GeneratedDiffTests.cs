@@ -16,7 +16,7 @@ public sealed class GeneratedDiffTests
         public sealed record Put({{members}}) : IOperation<int>;
         """;
 
-    private static IReadOnlyList<CatalogChange> Changes(string was, string now) => CatalogDiff.Between(Generated.Catalog(was), Generated.Catalog(now));
+    private static IReadOnlyList<CatalogChange> Changes(string was, string now) => CatalogDiff.Between(Generated.Published(was), Generated.Published(now));
 
     private const string Converter = """
         public sealed class CodeJson : System.Text.Json.Serialization.JsonConverter<Code>
@@ -76,7 +76,7 @@ public sealed class GeneratedDiffTests
             return;
         }
         Assert.Empty(Generated.Refusals(source));
-        var catalog = Generated.Catalog(source);
+        var catalog = Generated.Published(source);
         Assert.Empty(CatalogDiff.Of(CatalogFile.Serialize(catalog), CatalogFile.Name, catalog));
     }
 
@@ -259,8 +259,8 @@ public sealed class GeneratedDiffTests
         Assert.Equal(new CatalogChange("keys.issue", false, "result.score is gone, its name retired."), Assert.Single(Changes(first, retired)));
 
         // The record carries its history: the catalog lists what it retired, read back as written.
-        var published = Generated.Catalog(retired);
-        Assert.Equal(["score"], ((RecordShape)Assert.Single(published).Types["App.Issued"]).Retired);
+        var published = Generated.Published(retired);
+        Assert.Equal(["score"], ((RecordShape)Assert.Single(published.Operations).Types["App.Issued"]).Retired);
         Assert.Contains("\"retired\": [\n", CatalogFile.Serialize(published), StringComparison.Ordinal);
         Assert.Equal(CatalogFile.Serialize(published), CatalogFile.Serialize(CatalogFile.Parse(CatalogFile.Serialize(published), CatalogFile.Name)));
         Assert.Empty(Changes(retired, retired));

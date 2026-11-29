@@ -120,6 +120,14 @@ dotnet levee db grants <role> [--jobs-role JOBS] [--schema S]
 
 What the app's runtime role needs (and, with jobs, enqueuing alone; the jobs role, Oxbow's worker).
 
+## db drain
+
+```sh
+dotnet levee db drain <role> [--schema S]
+```
+
+What the product-event drains' own role needs: the audit, every scope's, and their cursors.
+
 ## version
 
 ```sh

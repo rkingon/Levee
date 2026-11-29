@@ -592,7 +592,17 @@ public static class LeveeJson
     internal static string? FindSecret(Type type, JsonSerializerOptions? options = null)
     {
         var json = options ?? Options;
-        return Find(json.GetTypeInfo(type), json, []);
+        return Find(json.GetTypeInfo(type), json, [], personal: false);
+    }
+
+    /// <summary>
+    /// The first <see cref="SecretAttribute"/> or <see cref="PersonalAttribute"/> anywhere in <paramref name="type"/>'s wire
+    /// shape, or null: when there's none, what the wire wrote is already as the audit keeps it.
+    /// </summary>
+    internal static string? FindMarked(Type type, JsonSerializerOptions? options = null)
+    {
+        var json = options ?? Options;
+        return Find(json.GetTypeInfo(type), json, [], personal: true);
     }
 
     /// <summary>What the audit keeps in place of <paramref name="property"/>'s value on <paramref name="owner"/>: its marker, or null for the value.</summary>
@@ -684,7 +694,7 @@ public static class LeveeJson
         property.AttributeProvider?.GetCustomAttributes(typeof(JsonIgnoreAttribute), inherit: false).OfType<JsonIgnoreAttribute>()
             .Any(a => a.Condition == JsonIgnoreCondition.Always) == true;
 
-    private static string? Find(System.Text.Json.Serialization.Metadata.JsonTypeInfo info, JsonSerializerOptions json, HashSet<Type> seen)
+    private static string? Find(System.Text.Json.Serialization.Metadata.JsonTypeInfo info, JsonSerializerOptions json, HashSet<Type> seen, bool personal)
     {
         if (!seen.Add(info.Type))
         {
@@ -692,32 +702,38 @@ public static class LeveeJson
         }
         if (Nullable.GetUnderlyingType(info.Type) is { } underlying)
         {
-            return Find(json.GetTypeInfo(underlying), json, seen);
+            return Find(json.GetTypeInfo(underlying), json, seen, personal);
         }
         // Written whole by a converter: what its type carries is all there is to go by.
-        if (info.Kind == JsonTypeInfoKind.None && CarriedMark(info.Type) == "[secret]")
+        if (info.Kind == JsonTypeInfoKind.None && CarriedMark(info.Type) is { } carried && (personal || carried == "[secret]"))
         {
             return info.Type.Name;
         }
         if (info.ElementType is { } element)
         {
-            return Find(json.GetTypeInfo(element), json, seen);
+            return Find(json.GetTypeInfo(element), json, seen, personal);
         }
         // A declared polymorphic base may arrive as any of its derived types: each is searched as well.
         foreach (var derived in info.PolymorphismOptions?.DerivedTypes ?? [])
         {
-            if (Find(json.GetTypeInfo(derived.DerivedType), json, seen) is { } inDerived)
+            if (Find(json.GetTypeInfo(derived.DerivedType), json, seen, personal) is { } inDerived)
             {
                 return inDerived;
             }
         }
         foreach (var property in (info.Kind == System.Text.Json.Serialization.Metadata.JsonTypeInfoKind.Object ? info.Properties : []).Where(p => !Ignored(p)))
         {
-            if (Marked(property.AttributeProvider, info.Type, typeof(SecretAttribute)))
+            if (Marked(property.AttributeProvider, info.Type, typeof(SecretAttribute))
+                || (personal && Marked(property.AttributeProvider, info.Type, typeof(PersonalAttribute))))
             {
                 return property.Name;
             }
-            if (Find(json.GetTypeInfo(property.PropertyType), json, seen) is { } nested)
+            // A member whose value's own type may mark it at run time (behind an interface, or virtual) can't be told from here.
+            if (personal && MayMarkAtRunTime(info, property))
+            {
+                return property.Name;
+            }
+            if (Find(json.GetTypeInfo(property.PropertyType), json, seen, personal) is { } nested)
             {
                 return $"{property.Name}.{nested}";
             }

@@ -1,3 +1,24 @@
 #nullable enable
 *REMOVED*static Levee.Oxbow.LeveeOxbowServiceCollectionExtensions.AddLeveeOxbow(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Oxbow.OxbowOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!
 static Levee.Oxbow.LeveeOxbowServiceCollectionExtensions.AddLeveeOxbow(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>! jobs, System.Action<Oxbow.OxbowOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!
+Levee.Oxbow.LeveeEventOptions
+Levee.Oxbow.LeveeEventOptions.BatchSize.get -> int
+Levee.Oxbow.LeveeEventOptions.BatchSize.set -> void
+Levee.Oxbow.LeveeEventOptions.ConnectionString.get -> string?
+Levee.Oxbow.LeveeEventOptions.ConnectionString.set -> void
+Levee.Oxbow.LeveeEventOptions.Filter.get -> Levee.DrainFilter!
+Levee.Oxbow.LeveeEventOptions.Interval.get -> System.TimeSpan
+Levee.Oxbow.LeveeEventOptions.Interval.set -> void
+Levee.Oxbow.LeveeEventOptions.LeveeEventOptions() -> void
+Levee.Oxbow.LeveeEventOptions.ObservedCapacity.get -> int
+Levee.Oxbow.LeveeEventOptions.ObservedCapacity.set -> void
+Levee.Oxbow.LeveeEventOptions.ObservedFlush.get -> System.TimeSpan
+Levee.Oxbow.LeveeEventOptions.ObservedFlush.set -> void
+Levee.Oxbow.LeveeEventOptions.Queue.get -> string?
+Levee.Oxbow.LeveeEventOptions.Queue.set -> void
+Levee.Oxbow.LeveeEventOptions.RunFor.get -> System.TimeSpan
+Levee.Oxbow.LeveeEventOptions.RunFor.set -> void
+Levee.Oxbow.LeveeEventOptions.Schema.get -> string!
+Levee.Oxbow.LeveeEventOptions.Schema.set -> void
+Levee.Oxbow.LeveeEventsOxbowBuilderExtensions
+static Levee.Oxbow.LeveeEventsOxbowBuilderExtensions.AddLeveeEvents(this Microsoft.Extensions.DependencyInjection.IOxbowBuilder! oxbow, string! drain, Levee.EventsFrom from, System.Func<System.IServiceProvider!, Levee.IEventDrain!>! create, System.Action<Levee.Oxbow.LeveeEventOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!

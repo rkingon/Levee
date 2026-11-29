@@ -73,8 +73,11 @@ internal sealed class Generated : IDisposable
             .Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Id)];
     }
 
-    /// <summary>The catalog of one Contracts project, its source compiled as <c>App.Contracts</c>.</summary>
-    public static IReadOnlyList<CatalogCommand.OperationView> Catalog(string contracts)
+    /// <summary>The operations of one Contracts project, its source compiled as <c>App.Contracts</c>.</summary>
+    public static IReadOnlyList<CatalogCommand.OperationView> Catalog(string contracts) => Published(contracts).Operations;
+
+    /// <summary>The catalog of one Contracts project, its operations and its events, its source compiled as <c>App.Contracts</c>.</summary>
+    public static CatalogCommand.CatalogView Published(string contracts)
     {
         using var build = new Generated();
         build.Compile("Contracts", "App.Contracts", [.. Framework(Runtime), .. build.Levee()], Usings, contracts);
