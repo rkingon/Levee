@@ -243,9 +243,10 @@ app.MapLeveeOperations(http => MyAuth.PrincipalAsync(http)); // a lookup if need
   context's `ConfigureConventions`: two operations changing one aggregate at once can't both commit (409 `store.stale`).
   A part that needs a table is a child row of its own table in one collection of its root
   (`HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()`, a unique index on it), loaded with the
-  root and held to its scope, and any change to one writes its root's row first, so a change anywhere in the aggregate
-  is a change of the root ([docs/postgres.md](docs/postgres.md)); a value with no constraint of its own is a complex type
-  on the root's row. An edit held to what its caller saw is an `IVersionedOperation<TId>`, which names
+  root and held to its scope, and any change to one writes its root's row, so a change anywhere in the aggregate is a
+  change of the root; a value with no constraint of its own is a complex type on the root's row.
+  [docs/aggregates.md](docs/aggregates.md) shows what a save does, each concurrency case, the history kept of each child
+  and every shape refused. An edit held to what its caller saw is an `IVersionedOperation<TId>`, which names
   the one root it changes (`RootId`, of the type that root alone is keyed by) and the version its caller saw
   (`ExpectedVersion`, a view's `Version`, read from `uint Version { get; private set; }` on the root): the root loaded
   at any other version is refused (409 `store.stale`) before the handler acts on it, and compared again as it's written.

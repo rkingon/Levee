@@ -215,6 +215,27 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   test (Docker).
 
 ### Documentation
+- [Aggregates](docs/aggregates.md): one page for an aggregate's child rows, which were spread across postgres.md,
+  rules.md and the README. What Levee decides and what the app writes (the mapping, the conventions, the child table held
+  to the root's scope); what a save does, as a sequence diagram (lock at the read `xmin` in one order, the membership
+  check, EF's writes, the touch by `ctid`, the read-back); each concurrency case with its answer and whether a retry
+  helps; the history kept of an added, changed and removed child, as a real record; every refusal at start; the
+  bypasses; what it costs; and Spring Data JDBC, plain EF Core and Hibernate beside it. Each case is an integration test,
+  and `AggregatesPageTests` holds the page to them, so it can't drift: new ones prove raw SQL on a child table
+  (committed first, it's loaded; landing during a load, a delete is `store.stale` and an insert `internal`), a child's
+  version mapped off `xmin` refused at start, a rule across a team's members held without a lock, and one job per item
+  issuing each once however often its run runs. postgres.md and LEVEE007 link to it instead of repeating it. The site
+  renders Mermaid diagrams (`astro-mermaid`); `llms-full.txt` keeps them as text.
+- [A rule across rows, without a row lock](docs/aggregates.md#a-rule-across-rows-without-a-row-lock): every alpha.5
+  trial agent wrote `FromSql(... for update)`, raw SQL a renamed column breaks only at run time. A rule across several
+  rows (a team keeps a lead) is a method on the one aggregate whose child rows they are (the sample's `Team.StepDown`),
+  so a change to any of them writes the root's row and the second of two concurrent changes is `store.stale`; with each
+  row an aggregate of its own, both commit. Work split across workers is one job per item through `IJobs`, the run
+  returning any enqueue's refusal, and the job's handler checking what's persisted: `Unique` skips a job only while an
+  equal one is still to run, so a later run queues it again. A lock stays the answer for a hot row a decision of several
+  steps reads, where measured retries cost more than waiting, which is rare, and never for a counter. The brief indexes
+  the need on `IAggregateRoot` and `IJobs`, the raw-read example takes no lock, and a row-lock operator (`.ForUpdate()`)
+  is held ([decisions](docs/decisions.md)).
 - [What a key names](docs/providers.md#what-a-key-names): a key names each distinct send the app means, so it's a send
   id the deciding operation makes and copies into the job's input. Keyed by a subscription alone, a recurring charge goes
   through once; a version the caller read keys two sends one edit decides as one. LEVEE023's section says the same, and
@@ -225,6 +246,7 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 - Examples no longer use the trial spec's words (PartsHub, work orders, shops, mechanics, a status page at
   `/status/{token}`), in the docs or in Levee's messages (`EnableScopeIsolation("Invoices", "TenantId")`, `InvoiceId`,
   LEVEE021's `MapSharedNote` at `/shared/{token}`); a test holds README, `docs/` and `src/` to it.
+  It catches `work_orders` too: the raw read of a root that selects `xmin` was still a `work_orders` row lock.
 - `llms.txt` names `dotnet levee brief`, the brief of an app's own version, rather than copying it.
 - Docs per version: the site keeps every release's pages at `/v/<version>/`, each built from its own tag with that tag's
   own site, back to alpha.2 (alpha.1 had no site), and its `llms*.txt` from alpha.3.1, the first release that had them.

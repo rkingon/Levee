@@ -30,6 +30,7 @@ public sealed class ChildRowShapeTests
         { nameof(RestrictedParentDb), "is held by a key to Invoice that's optional, isn't deleted with it" },
         { nameof(CompositeChildKeyDb), "Line, a child row of Invoice.Lines, is keyed by more than one column" },
         { nameof(NotIncludedDb), "Invoice.Lines isn't loaded with Invoice" },
+        { nameof(UnversionedChildDb), "Line, a child row of Invoice.Lines, has no version, Postgres's xmin" },
         { nameof(SingleChildDb), "Invoice.Summary navigates to one LineNote, an entity, from an aggregate root" },
         { nameof(StrayChildDb), "Line is deleted with Invoice (a cascade key) but isn't one of its child rows" },
         { nameof(TableAndViewChildDb), "Line, a child row of Invoice.Lines, is mapped to no table, split across several, read from somewhere else" },
@@ -332,6 +333,12 @@ public sealed class CompositeChildKeyDb(DbContextOptions options) : InvoicesDb(o
 public sealed class NotIncludedDb(DbContextOptions options) : InvoicesDb(options)
 {
     protected override void Shape(ModelBuilder modelBuilder) => modelBuilder.Entity<Invoice>().Navigation(i => i.Lines).AutoInclude(false);
+}
+
+/// <summary>A line whose version the app mapped to a column of its own: no write moves it.</summary>
+public sealed class UnversionedChildDb(DbContextOptions options) : InvoicesDb(options)
+{
+    protected override void Shape(ModelBuilder modelBuilder) => modelBuilder.Entity<Line>().Property<uint>("xmin").HasColumnName("version");
 }
 
 public sealed class SingleChildDb(DbContextOptions options) : InvoicesDb(options)

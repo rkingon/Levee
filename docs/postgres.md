@@ -10,6 +10,7 @@ The owner (the role that owns the schema; never the app's) runs, once:
 dotnet levee db schema [--jobs] [--schema S]   # Levee's functions and audit, and Oxbow's tables with --jobs
 dotnet levee db isolate notes tenant_id --type uuid
 dotnet levee db share plans                    # a table every scope reads, only platform operations write
+dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope
 dotnet levee db grants app_role [--jobs]       # what the runtime role needs
 ```
 
@@ -20,93 +21,24 @@ underscores is refused.
 A scaffolded app builds a migration as `dotnet ef migrations add` writes it: its `.editorconfig` marks `Migrations/`
 generated code, which IDE0161, CA1861 and the other .NET rules that skip generated code skip; Levee's rules still hold it.
 
-An aggregate's parts that need a table are child rows: an ordinary entity on a table of its own, held in one collection
-of its root, its required key to the root deleted with it. A team's members are rows, so the database holds one
-membership per email; the root shows them read-only (LEVEE007), a view over a private list EF fills through its field:
-
-```csharp
-modelBuilder.Entity<Team>(e =>
-{
-    e.HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired();
-});
-modelBuilder.Entity<Member>(e =>
-{
-    e.ToTable("team_members");
-    e.HasIndex(m => new { m.TeamId, m.Email }).IsUnique();
-});
-```
-
-`AddLeveeConventions()` auto-includes the collection, so a team always loads with its members, and leaves a child's Guid
-id the app's (`context.NewId()`). Any change to a member (added, changed, removed) is a write of its team's row, one
-real update per save (each flush is a save of its own). Before EF writes, the unit of work locks the team at the version it
-read (`select ... where id = @id and xmin = @read for update`), so a concurrent change to a different member is
-`store.stale` and a stale save writes none of its rows. After EF writes, the store says whether EF's own update wrote the
-team's row (its physical version, `ctid`, moved since the lock); if not, the unit of work writes it
-(`update teams set name = name where id = @id and ctid = @locked`: a column of the root's own, never an identity key). A
-write that takes no row while the row hasn't moved (a trigger dropping it, as `suppress_redundant_updates_trigger` drops
-a write that changes no value) fails the save rather than leave the version where it was. Nothing about it is predicted
-from EF's metadata. `xmin` is the writing transaction's id, so two saves in one
-operation leave the same version; a later transaction's write is what reads as a new one. Roots are taken in one order
-within a save (table, then key as stored, text ordinally), so two saves never deadlock over them; across an operation's
-flushes the roots an earlier one took stay taken, so two operations flushing the same aggregates in opposite orders can
-deadlock, and Postgres's refusal of one is `store.contention`, which a client or job tries again. A root written or
-deleted is checked against the table, under its lock, as loaded whole, by each child's key and version: every child row
-has its own `xmin` as its concurrency token, as a root has, mapped by `AddLeveeConventions()`. A child tracked other
-than as a query read it (attached, updated, given a state by hand), or one the table holds that the context never loaded
-(a filtered or partial `Include`, a subset loaded by hand) while what it holds of the children was read at the root's
-version it's held to, is a bug in how the aggregate was loaded, answered `internal` and not transient, with its fix, since
-a fresh call would load it the same way. A child tracked that the table no longer holds, one at another version than this
-operation read, or one the context never loaded while what it holds was read at another version of the root (the root
-reloaded since, or its children read before it) is `store.stale`: the aggregate changed under the operation, and a fresh
-call decides over it as it is. Each child is noted with the root's version as it was read, and each root with the version
-it was taken at. What the audit says each child was is its row as the table held it under the lock, and what it is, its row read
-back after EF wrote, each column as Postgres renders it (`to_jsonb`: an enum's label, an interval's own fields, an
-array's nulls, a map's pairs, a number at its scale; a `json` column's text as it's kept, which `jsonb` would refuse or
-rewrite), and a column is changed when that rendering is, so a generated key, a key EF passed on from its root, a store
-default or a rounded value is what the table holds. Of a changed child only the columns EF writes and those the store
-generates are read; a `[Secret]` or `[Personal]` column's value is never selected at all, and is kept by its marker. A
-child's or a root's key may not be marked: the audit names a row by its key.
-A root holding no children keeps the path every root had before: none of this runs for it.
-
-What it costs, per save: one statement per root type locked, one per child type of those roots (each child's key and
-version, and the columns of the ones the save changes or removes), one per root type whose children changed (the
-conditional write of its root), and one per child type added to or changed (the read-back). Locked roots stay locked to
-the commit, as any written row is. Measured locally on Postgres 17, a team's lock and the check of its members took
-about 9 ms with 1,200 members, 49 ms with 12,000 and 57 ms with 24,000; loading an aggregate that size whole takes longer
-than either. An aggregate of tens of thousands of rows is one whose version every change contends on: what grows that far
-is usually an aggregate of its own, referring to the root by its id. A root holding children, and
-its children, are keyed by a Guid, an `int`, a `long`, text, or a typed id over one; start refuses another key with its fix. Start refuses every other shape (a grandchild, a link
-table, a child split, shared or read from a view, owned types, a JSON or optional complex type on a child, a child of two
-roots, a child's own cascade key, a navigation from a child to anything but its root, a root with children keyed by more
-than one column), each with its fix.
-
-A child carries its root's scope, isolated as the root is and held to it by a key over the root's id and scope, so no
-member of one tenant sits under another's team, and a team that loads loads every member:
+An aggregate's parts that need a table (a unique index, a key of their own) are child rows: an ordinary entity on a
+table of its own, in one collection of its root (`HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()`),
+held to the root's version, scope and history. A child table is isolated as its root is, and held to it by a key over
+the root's id and scope, checked before the first operation:
 
 ```csharp
 migrationBuilder.EnableScopeIsolation("team_members", "tenant_id", "uuid");
 migrationBuilder.HoldChildToRoot("team_members", "team_id", "teams", "id", "tenant_id");
 ```
 
-Before the first operation, a child table without that key, or held by other policies than its root's, is refused.
-
-A value with no constraint of its own (an address) is a complex type on the root's row, `ComplexProperty`, or
-`ComplexCollection(...).ToJson()` for a list of them: a change to it is a change of the root's row, but nothing in it can
-be unique, indexed or keyed.
-
-Another aggregate is referred to by its id, never navigated to: a key with no navigation, restricted, so deleting the one
-referred to never writes this one. The key is still a relationship EF knows, so a save that adds both inserts the one
-referred to first:
-
-```csharp
-modelBuilder.Entity<Invitation>().HasOne<Team>().WithMany().HasForeignKey(i => i.TeamId).OnDelete(DeleteBehavior.Restrict);
-```
+[aggregates.md](aggregates.md) has the rest: the mapping, what a save does to the root and its children, each
+concurrency case and its answer, the history kept of each child, every shape start refuses, and what it costs.
 
 A root's version is `xmin`, a system column `*` doesn't return, so a raw read of a root selects it too:
-`FromSql($"select o.*, o.xmin from work_orders o where ... for update skip locked")`. Without it EF answers
+`FromSql($"select i.*, i.xmin from invoices i where ...")`. Without it EF answers
 `The required column 'xmin' was not present in the results of a 'FromSql' operation`, or, for a root with a JSON
 column or child rows (EF reads it from a query over the raw one), Postgres answers `column ... xmin does not exist`. Raw
-SQL that writes a child table runs past its root's version, as raw SQL against a root's table runs past a caller's.
+SQL that writes a child table runs past its root's version ([bypasses](aggregates.md#bypasses)).
 
 An installation from an earlier release is brought up to date by `migrationBuilder.UpgradeLeveeSchema()`
 (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more: alpha.3 added idempotency keys, alpha.5
@@ -194,14 +126,13 @@ app has checked isn't seen until it restarts.
    refused inside an operation and fails it the same way. What a save writes is fixed as EF begins writing it, after the
    context's `SavingChanges` callbacks and any save interceptor registered before Levee's (one after is refused at start):
    a callback that tracks a root or a child, or moves one's state, from then until the save ends fails the operation
-   too, since what the save wrote could no longer be told; so does a flush inside the save. A child changed apart from
-   its root (the root not tracked), or moved to another root, is refused before anything is written: moving one is
-   removing it from one root and adding a new one to the other.
+   too, since what the save wrote could no longer be told; so does a flush inside the save. What a save does to a root
+   holding children, and what it refuses, is [aggregates.md](aggregates.md#what-a-save-does).
 5. The audit record, for a write, through `levee_audit_write`, after the last save: it names every aggregate the
    operation's saves wrote (inserted, changed or deleted, a flush's included), by the relation its table resolves to in
    the operation's session and its key as stored, a row each in `levee_audit_aggregate`, and every child row it saved under
-   its root's, by its own table and key, with what was done to it and each property it set, from what to what
-   (`levee_audit_part`; a `[Secret]` or `[Personal]` property by its marker). A root keyed otherwise than by
+   its root's, by its own table and key, with each column it changed from what to what (`levee_audit_part`,
+   [history](aggregates.md#history)). A root keyed otherwise than by
    one uuid or integer column is audited unnamed, and a set-based `ExecuteUpdate` or `ExecuteDelete` runs past the unit of
    work, so it isn't named. The caller's cancellation is heard up to COMMIT: everything before it rolls back.
 6. `commit`, never cancelled by the caller once sent; or a rollback, on any failure. The commit is the connection's own,

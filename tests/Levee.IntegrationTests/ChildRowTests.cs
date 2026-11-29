@@ -537,6 +537,62 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal(3, (await dispatcher.SendAsync(new GetTeam(team, tenant), ada, Ct)).Value.Members.Count);
     }
 
+    public static TheoryData<string, bool> RawWrites() => new() { { "insert", true }, { "insert", false }, { "delete", true }, { "delete", false } };
+
+    /// <summary>
+    /// Raw SQL against a child table moves no version. Committed before an operation loads the team, it's just what the team
+    /// loads. Committed while an operation holds the team, it's found at that operation's save of the team, under its lock: a
+    /// row it never loaded is a bug in how the aggregate was loaded as far as Levee can tell (internal, not transient), and a
+    /// row it holds that's gone is the aggregate changing under it (stale).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RawWrites))]
+    public async Task Raw_sql_on_a_child_table_is_loaded_when_it_commits_first_and_found_at_the_save_when_it_lands_during_a_load(string write, bool overlapping)
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (team, members) = await TeamAsync(dispatcher, tenant, ada, 1);
+        var (raw, added) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var sql = write == "insert"
+            ? $"insert into team_members (id, team_id, tenant, email, rank) values ('{raw}', '{team}', '{tenant}', 'raw@example.com', 'member')"
+            : $"delete from team_members where id = '{members[0]}'";
+
+        Result<string> saved;
+        if (overlapping)
+        {
+            var adding = dispatcher.SendAsync(new TeamProbe(tenant, team, "load-then-add", raw, added), ada, Ct);
+            await Interleave.Read(raw).Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            await postgres.ExecuteAsync(sql);
+            Interleave.Committed(raw).SetResult();
+            saved = await adding;
+        }
+        else
+        {
+            await postgres.ExecuteAsync(sql);
+            saved = await dispatcher.SendAsync(new TeamProbe(tenant, team, "add", null, added), ada, Ct);
+        }
+
+        if (!overlapping)
+        {
+            Assert.True(saved.IsSuccess, Logged);
+            Assert.Equal(write == "insert" ? 3 : 1, await postgres.CountAsync("select count(*) from team_members where team_id = $1", team));
+        }
+        else if (write == "insert")
+        {
+            Assert.Equal(ErrorKind.Internal, saved.Error!.Kind);
+            Assert.False(saved.Error.Transient);
+        }
+        else
+        {
+            Assert.Equal(LeveeErrors.Stale, saved.Error!.Code);
+        }
+        if (overlapping)
+        {
+            Assert.Equal(0, await postgres.CountAsync("select count(*) from team_members where id = $1", added));
+        }
+    }
+
     [Fact]
     public async Task A_team_removed_whole_keeps_each_member_it_removed_in_its_history()
     {
@@ -994,6 +1050,14 @@ internal sealed class EfTeamProbe(SampleDbContext db) : ITeamProbe
                 Interleave.Read(member!.Value).SetResult();
                 await Interleave.Committed(member.Value).Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
                 (await db.Set<Team>().IgnoreAutoIncludes().SingleAsync(t => t.Id == team, ct)).Add(other!.Value, "late@example.com");
+                break;
+            }
+            case "load-then-add":
+            {
+                var found = await FindAsync(team, ct);
+                Interleave.Read(member!.Value).SetResult();
+                await Interleave.Committed(member.Value).Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                found.Add(other!.Value, "late@example.com");
                 break;
             }
             case "read-then-add":

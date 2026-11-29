@@ -50,6 +50,24 @@ public sealed class Team : IAggregateRoot
     public bool Remove(Guid member) => _members.RemoveAll(m => m.Id == member) > 0;
 
     public bool Promote(Guid member) => _members.Find(m => m.Id == member) is { } found && found.Promote();
+
+    /// <summary>
+    /// A team with a lead keeps one: a rule over several members' rows, held here because every change to any of them is a
+    /// change of the team, so of two concurrent step-downs one is stale and, tried again, refused.
+    /// </summary>
+    public Result<Unit> StepDown(Guid member)
+    {
+        if (_members.Find(m => m.Id == member) is not { Lead: true } lead)
+        {
+            return Unit.Value;
+        }
+        if (!_members.Any(m => m != lead && m.Lead))
+        {
+            return Error.Conflict("team.lead", "A team keeps a lead.");
+        }
+        lead.StepDown();
+        return Unit.Value;
+    }
 }
 
 /// <summary>A member of a team: its scope is its team's, set as the team adds it.</summary>
@@ -82,6 +100,12 @@ public sealed class Member
         Lead = true;
         Standing = new("lead");
         return true;
+    }
+
+    internal void StepDown()
+    {
+        Lead = false;
+        Standing = new("member");
     }
 }
 

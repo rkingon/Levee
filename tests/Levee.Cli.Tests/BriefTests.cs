@@ -291,10 +291,57 @@ public sealed class BriefTests
     }
 
     [Fact]
+    public void A_rule_across_rows_or_work_split_across_workers_is_briefed_as_an_aggregate_and_jobs_not_a_row_lock()
+    {
+        // Every alpha.5 trial agent hand-wrote FromSql(... for update): a lock on a parent row to hold a rule across its
+        // children's rows, and a batch claimed by a worker. Each has a shape that takes no lock.
+        const string Need = "A rule across several rows that concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer";
+        var shapes = Brief.Shapes(Types).Where(s => s.Need == Need).OrderBy(s => s.Type, StringComparer.Ordinal).ToList();
+
+        Assert.Equal(["IAggregateRoot", "IJobs"], shapes.Select(s => s.Type));
+        Assert.All(shapes, s => Assert.Equal("docs/aggregates.md#A rule across rows, without a row lock", s.Doc));
+        Assert.Equal(
+            "the rule a method of the one `IAggregateRoot` whose child rows those are, whose version every change moves; one job per item through `IJobs.EnqueueAsync(..., new JobOptions(Unique: true))`, its handler checking what's persisted, not a row lock",
+            string.Join("; ", Brief.Index(shapes)));
+        Assert.Contains("child rows of one aggregate (a team's members, HasMany(t => t.Members) on the team)", shapes[0].Text, StringComparison.Ordinal);
+        Assert.Contains("one is refused as store.stale", shapes[0].Text, StringComparison.Ordinal);
+        Assert.Contains("with each row an aggregate of its own, two changes to two rows both commit", shapes[0].Text, StringComparison.Ordinal);
+        Assert.Contains("if (!enqueued.IsSuccess) return enqueued.Error;", shapes[1].Text, StringComparison.Ordinal);
+        Assert.Contains("Unique skips only a job equal to one still to run, so the job's handler checks what's persisted", shapes[1].Text, StringComparison.Ordinal);
+
+        var page = File.ReadAllText(Path.Combine(Repo, "docs", "aggregates.md"));
+        var start = page.IndexOf("\n## A rule across rows, without a row lock\n", StringComparison.Ordinal);
+        Assert.NotEqual(-1, start);
+        var section = page[start..page.IndexOf("\n## ", start + 1, StringComparison.Ordinal)];
+        // The wrong shape, the rule on the root over its child rows, the run that checks each enqueue, the guard Unique
+        // doesn't replace; and, the app's choice, when a lock is still the answer: never a counter, which Postgres already serializes.
+        Assert.Contains("// Wrong: the rule lives between aggregates, held by a lock on a row neither operation changes", section, StringComparison.Ordinal);
+        Assert.Contains("for update\", ct);", section, StringComparison.Ordinal);
+        Assert.Contains("public Result<Unit> StepDown(Guid member)", section, StringComparison.Ordinal);
+        Assert.Contains("if (!enqueued.IsSuccess) return enqueued.Error;", section, StringComparison.Ordinal);
+        Assert.Contains("if (bill.IssuedAt is not null) return Unit.Value;", section, StringComparison.Ordinal);
+        Assert.Contains("What\nstops a bill being issued twice is the state the job checks", section, StringComparison.Ordinal);
+        var choice = page[page.IndexOf("\n## Your choice\n", StringComparison.Ordinal)..];
+        Assert.Contains("**When a lock is still right.** Rarely", choice, StringComparison.Ordinal);
+        Assert.Contains("Not a counter", choice, StringComparison.Ordinal);
+        // The sample's own rule, the one the test proves, is the one the page shows.
+        var team = File.ReadAllText(Path.Combine(Repo, "tests", "Sample", "Sample.Domain", "Team.cs"));
+        Assert.Contains("return Error.Conflict(\"team.lead\", \"A team keeps a lead.\");", team, StringComparison.Ordinal);
+        // A raw read of a root selects xmin, and no page's example of one takes a lock.
+        foreach (var doc in Directory.GetFiles(Path.Combine(Repo, "docs"), "*.md"))
+        {
+            Assert.All(File.ReadLines(doc).Where(l => l.Contains(".xmin from ", StringComparison.Ordinal)),
+                l => Assert.DoesNotContain("for update", l, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    [Fact]
     public void Guidance_an_app_reads_names_none_of_the_trial_specs_own_words()
     {
         // Guidance tuned to the trial's spec would pass the trial and teach no other app: its examples are their own.
-        var words = new Regex(@"partshub|work ?orders?|\bshops?\b|\bmechanics?\b|\bvins?\b|repair shop|/status/|MapStatusPage", RegexOptions.IgnoreCase);
+        var words = new Regex(@"partshub|work[ _]?orders?|\bshops?\b|\bmechanics?\b|\bvins?\b|repair shop|/status/|MapStatusPage", RegexOptions.IgnoreCase);
+        // The trial's table as a raw read names it, which alpha.5's docs taught: "work order" spelled as SQL.
+        Assert.Matches(words, "select o.*, o.xmin from work_orders o");
         var shipped = new[] { Path.Combine(Repo, "README.md") }
             .Concat(Directory.GetFiles(Path.Combine(Repo, "docs"), "*.md").Where(f => Path.GetFileName(f) != "decisions.md"))
             .Concat(Directory.GetFiles(Path.Combine(Repo, "src"), "*.cs", SearchOption.AllDirectories)
