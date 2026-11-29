@@ -36,3 +36,9 @@ internal sealed class ListTenantsHandler(ITenants tenants) : IOperationHandler<L
     public async Task<Result<IReadOnlyList<TenantView>>> HandleAsync(ListTenants operation, OperationContext context, CancellationToken ct) =>
         Result<IReadOnlyList<TenantView>>.Success(await tenants.ListAsync(ct));
 }
+
+internal sealed class GetPlayerHandler : IOperationHandler<GetPlayer, PlayerView>
+{
+    public Task<Result<PlayerView>> HandleAsync(GetPlayer operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<PlayerView>>(new PlayerView(operation.Id, "Ada"));
+}
