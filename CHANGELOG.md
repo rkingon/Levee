@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.1-alpha.4.2 (unreleased)
+
+Fixes to alpha.4.1, from its published repair shop trial (Astra).
+
+### Levee
+
+### Levee.AspNetCore
+
+### Documentation
+
 ## 0.0.1-alpha.4.1 (2026-11-28)
 
 Fixes to alpha.4, from its published repair shop trial ([the write-up](docs/trials/repair-shop.alpha4-published.md)).
