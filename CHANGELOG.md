@@ -215,8 +215,50 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   both alpha.5 trials the agent built a Testcontainers fixture of its own, roles, grants and all, since nothing in the
   scaffold used `Levee.Testing`. A test packs Levee, scaffolds an app on the packages, builds it and runs its pipeline
   test (Docker).
+- An app starts in one line: `dnx levee.cli --prerelease new Acme.Billing`, then `cd` (`dnx` is the .NET 10 SDK's
+  `dotnet tool exec`, which runs the tool without installing it; pinned, `dotnet tool exec Levee.Cli@<version> new ...`).
+  `dotnet levee new` pins the version that ran in the app's tool manifest and packages, then runs `dotnet tool restore`
+  and `dotnet build` and prints the next steps; `--no-build` skips both. The build runs with no build server or reused
+  node, so nothing it starts holds the caller's output open (an agent's shell, CI). A restore or build that fails leaves
+  the app in place, naming the step and the command to rerun. A directory in use is refused before anything is written,
+  with its fix. `--package-source` is written to the app's `nuget.config` as XML (a path's `&` is the path's) and, for a
+  local feed, absolute, there yet or not. A path it prints (`cd`, the command that says it all) is quoted for the shell
+  it's read in, POSIX or PowerShell, and that command names the feed as the tool's source too (`--add-source`), so it
+  finds the tool with nothing cached.
+  It was five lines: a tool manifest, an install, `new`, `cd`, then a restore and build.
+- `dotnet levee new`'s shape, each a flag: `--surface http|mcp|both` (the catalog at `/ops`, as MCP tools at `/mcp`
+  through `Levee.Mcp`, or both), `--no-jobs` (no Oxbow: no `Levee.Oxbow`, no queue, the fixture without Oxbow's tables),
+  `--composition` (a Composition project whose `Add<Name>(services, configuration)` the Host calls, the access policy
+  in it) and `--tool` (a Tool project that migrates as the database's owner). Each builds clean, holds to its published
+  catalog and passes its pipeline test.
+- On a terminal, `new` without a name (or with `--ask`) asks each choice, naming its flag, then prints the command that
+  says it all. It never asks without a terminal (an agent, CI) or with `--defaults`, and an answer a flag gave isn't asked
+  again. Plain lines read and written, no package. The flags are `--ask` and `--defaults`, not `--interactive` and
+  `--yes`: `dotnet tool exec` takes both as its own, so through `dnx` neither reached `new`. A test sends every one of
+  `new`'s flags through `dotnet tool exec`.
+- `dotnet levee new`'s `PipelineFixture` turns on `RefuseUndeclaredErrors`, so a handler failing with a code its operation
+  doesn't declare (through a helper LEVEE110 doesn't follow) fails the app's pipeline tests, naming the code, where
+  production only logs it. It's set on the options the Host registered, after the Host is built: the Host's own
+  `AddLeveeOperations` takes none a test can reach, and no setting reads them.
 
 ### Documentation
+- [Postgres & RLS](docs/postgres.md) and [Security](docs/security.md) are guides in the template. Postgres: the owner's
+  setup, the runtime role's allow-list, an operation's transaction step by step (the admissions before the key's claim,
+  as the dispatcher runs them), Postgres's refusals as a table, and what runs outside an operation; an aggregate's save
+  and history are [Aggregates](docs/aggregates.md). Security: who trusts what, what each foothold can and can't do (a
+  runtime role's password reaches every tenant the grants reach, as hostile code in the app does), redaction by where
+  each mark keeps a value out, and where the app decides. Their code is compiled: a migration, the context, the
+  registration, a separate context, principals, an access policy, the marks, and LEVEE018's, LEVEE021's and LEVEE113's
+  wrong shapes.
+- The Postgres refusals with a fix are declared once, as the aggregate ones are: the Host's start's (another context,
+  one registered twice, a separate context's mapping or user name, `UseInternalServiceProvider`, `OnConfiguring`, a
+  transaction interceptor, a save interceptor after Levee's, `EnableRetryOnFailure`) on the
+  [startup checks](docs/reference/startup-checks.md), and the rest on the new
+  [run-time checks](docs/reference/run-time-checks.md): what each process's first operation finds in the database (a role
+  row-level security doesn't bind, a table or view it doesn't hold, Oxbow's tables unregistered, a child table not held
+  as its root), a command outside an operation, a name Levee can't write into SQL, history read by an id that names no
+  one root, and a platform operation's signal with no scope. Three messages now say `Fix:` where they didn't: another
+  context ("Map its entities" before), a command outside an operation, and a role or schema that isn't an identifier.
 - [What a key names](docs/providers.md#what-a-key-names): a key names each distinct send the app means, so it's a send
   id the deciding operation makes and copies into the job's input. Keyed by a subscription alone, a recurring charge goes
   through once; a version the caller read keys two sends one edit decides as one. LEVEE023's section says the same, and
@@ -260,8 +302,9 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 - [Testing](docs/testing.md) is written: an operation is tested through the dispatcher of the Host's own composition, on
   `LeveePostgres` as the app's role, each test in a tenant of its own, undeclared errors refused, with what the database
   holds read as the owner; adapters, jobs and processes the same way. Its fixture and test are in `docs/Examples/Examples.Tests`,
-  which CI and publish now run against Postgres, beside an Examples Host that now starts (its data source, settings, `Entry`, a
-  member's access) and EF migrations that isolate its tables. The brief's need for a pipeline test points at it.
+  which CI and publish now run against Postgres: the Examples Host started as the fixture starts it (its settings, `Entry`,
+  a public `Member`), its migrations run as the app runs them (Levee's schema and `notes`, then `subscriptions`, each
+  isolated). The brief's need for a pipeline test points at it.
 - Every link, the brief's docs included, is checked against the pages and headings the site serves.
 - The decisions are a file each in `docs/decisions/` (status, release, where they came from, and why), from which the
   site generates their index and "Why doesn't Levee…?". The roadmap is `docs/roadmap.md`, how a release ships is

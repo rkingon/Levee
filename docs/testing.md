@@ -11,7 +11,7 @@ proves none of it.
 
 `dotnet levee new` scaffolds the fixture every pipeline test shares, `tests/<Name>.Tests/PipelineFixture.cs`: the Host's
 own composition (`WebApplicationFactory<Entry>`) on `LeveePostgres`, migrated as the owner, connected as the app's role.
-This is the scaffold's, with the owner's connection kept for assertions and undeclared errors refused:
+This is the scaffold's, with the owner's connection kept for assertions:
 
 <!-- snippet: pipeline-fixture -->
 ```csharp
@@ -31,19 +31,25 @@ public sealed class PipelineFixture : IAsyncLifetime
     {
         _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
         {
+            // This app's first migration adds Levee's schema (migrationBuilder.AddLeveeSchema()).
+            LeveeSchema = false,
             Migrate = async (owner, ct) =>
             {
                 await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
                 await db.Database.MigrateAsync(ct);
             },
+            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.
             Jobs = true,
         }, TestContext.Current.CancellationToken);
         Host = _app.WithWebHostBuilder(host => host.UseSetting("ConnectionStrings:Postgres", _postgres.App));
+        // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
+        // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
         Host.Services.GetRequiredService<LeveeOptions>().RefuseUndeclaredErrors = true;
     }
 
     public async ValueTask DisposeAsync()
     {
+        // Host with it: a factory disposes the ones it made.
         await _app.DisposeAsync();
         if (_postgres is not null)
         {
@@ -127,19 +133,19 @@ is public and unnamespaced, so a Test project that references two Hosts can't na
 ## Through the dispatcher, as a principal
 
 `Dispatcher.SendAsync(operation, principal, ct)` is the whole pipeline: the access policy, admission, the scope, the
-unit of work, the handler, the audit and the commit. The test constructs the principal (`Member` above) and sends as it:
-how a request becomes a principal is the Host's authentication, not the operation's. HTTP and MCP are projections of the
-catalog with no logic of their own, so an operation's test needs neither.
+unit of work, the handler, the audit and the commit. The test constructs the principal (`Member` above, public in the
+Host for that) and sends as it: how a request becomes a principal is the Host's authentication, not the operation's.
+HTTP and MCP are projections of the catalog with no logic of their own, so an operation's test needs neither.
 
 A failure is asserted by its kind and code (`created.Error!.Code`), the contract a client branches on, never by its
 message.
 
 ## Only declared errors
 
-The fixture sets `RefuseUndeclaredErrors` on the Host's own `LeveeOptions`: a handler failing with a code its operation
-doesn't declare is answered `internal` instead of only logged, so every path a test takes is held to the catalog. The
-build already refuses a literal undeclared code (LEVEE110); this catches the ones it can't see, from a domain method or
-a helper. Production keeps the code and logs it ([Failures](failures.md#what-holds-it)).
+The scaffold's fixture sets `RefuseUndeclaredErrors` on the Host's own `LeveeOptions`: a handler failing with a code
+its operation doesn't declare is answered `internal` instead of only logged, so every path a test takes is held to the
+catalog. The build already refuses a literal undeclared code (LEVEE110); this catches the ones it can't see, from a
+domain method or a helper. Production keeps the code and logs it ([Failures](failures.md#what-holds-it)).
 
 ## What the database holds
 
@@ -153,8 +159,8 @@ says how it's made, in the order it's made:
 
 - `LeveeSchema` (on) runs Levee's schema first, as `dotnet levee db schema` prints it, in `Schema`. Off when the app's
   migrations add it (`migrationBuilder.AddLeveeSchema()`).
-- `Jobs` installs Oxbow's tables (unless `JobsSchema` is off, for migrations that install them) and grants them. The
-  scaffolded Host works the default queue, so it doesn't start without them.
+- `Jobs` installs Oxbow's tables (unless `JobsSchema` is off, for migrations that install them) and grants them. A Host
+  that works a queue (the scaffold's, unless it's made without jobs) doesn't start without them.
 - `Migrate` is the app's schema, run with the owner's connection string as the app's Tool runs it: EF's migrations,
   or the app's SQL files.
 - `Sql` runs as the owner after `Migrate`: seed rows, or isolation a migration doesn't add.

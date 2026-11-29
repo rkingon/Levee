@@ -26,19 +26,25 @@ public sealed class PipelineFixture : IAsyncLifetime
     {
         _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
         {
+            // This app's first migration adds Levee's schema (migrationBuilder.AddLeveeSchema()).
+            LeveeSchema = false,
             Migrate = async (owner, ct) =>
             {
                 await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
                 await db.Database.MigrateAsync(ct);
             },
+            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.
             Jobs = true,
         }, TestContext.Current.CancellationToken);
         Host = _app.WithWebHostBuilder(host => host.UseSetting("ConnectionStrings:Postgres", _postgres.App));
+        // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
+        // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
         Host.Services.GetRequiredService<LeveeOptions>().RefuseUndeclaredErrors = true;
     }
 
     public async ValueTask DisposeAsync()
     {
+        // Host with it: a factory disposes the ones it made.
         await _app.DisposeAsync();
         if (_postgres is not null)
         {
