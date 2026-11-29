@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Levee.Cases;
 using Npgsql;
 using Sample.Adapters;
 using Sample.Contracts;
@@ -102,12 +103,13 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
             dispatcher.SendAsync(new TeamProbe(tenant, team, "promote-held", members[1], theirs), ada, Ct));
 
         Assert.Single(edits, e => e.IsSuccess);
-        Assert.Equal(LeveeErrors.Stale, Assert.Single(edits, e => !e.IsSuccess).Error!.Code);
+        AggregateCases.Answered("different-members", Assert.Single(edits, e => !e.IsSuccess));
         Assert.Equal(1, await postgres.CountAsync("select count(*) from team_members where team_id = $1 and lead", team));
         // The stale side's whole save rolled back: neither its promotion nor the member it added.
-        var lost = edits[0].IsSuccess ? theirs : mine;
+        var (lost, lostMember) = edits[0].IsSuccess ? (theirs, members[1]) : (mine, members[0]);
         Assert.Equal(0, await postgres.CountAsync("select count(*) from team_members where id = $1", lost));
         Assert.Equal(3, await postgres.CountAsync("select count(*) from team_members where team_id = $1", team));
+        AggregateCases.Retried("different-members", await dispatcher.SendAsync(new TeamProbe(tenant, team, "promote-held", lostMember, lost), ada, Ct));
     }
 
     [Fact]
@@ -188,8 +190,9 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         var stale = await dispatcher.SendAsync(new PromoteVersioned(tenant, team, member, seen.Version), ada, Ct);
         var current = await dispatcher.SendAsync(new PromoteVersioned(tenant, team, member, now.Version), ada, Ct);
 
-        Assert.Equal(LeveeErrors.Stale, stale.Error!.Code);
-        Assert.True(current.IsSuccess, current.Error?.Message);
+        AggregateCases.Answered("versioned", stale);
+        // A versioned call's fresh call carries the version read now.
+        AggregateCases.Retried("versioned", current);
         Assert.Equal(1, await postgres.CountAsync("select count(*) from team_members where id = $1 and lead", member));
     }
 
@@ -215,14 +218,16 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         using var host = Build();
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var (tenant, ada) = NewTenant();
-        var (team, members) = await TeamAsync(dispatcher, tenant, ada, 1);
+        var (team, members) = await TeamAsync(dispatcher, tenant, ada, 2);
+        // Another lead first: a team with a lead keeps one, so its last can't be removed.
+        Assert.True((await dispatcher.SendAsync(new TeamProbe(tenant, team, "promote", members[1], null), ada, Ct)).IsSuccess);
         var version = uint.Parse(await VersionAsync(team), System.Globalization.CultureInfo.InvariantCulture);
         Assert.True((await dispatcher.SendAsync(new PromoteVersioned(tenant, team, members[0], version), ada, Ct)).IsSuccess);
         Assert.True((await dispatcher.SendAsync(new RemoveMember(team, tenant, members[0]), ada, Ct)).IsSuccess);
 
         var history = await dispatcher.SendAsync(new TeamProbe(tenant, team, "history", null, null), ada, Ct);
 
-        Assert.Equal("teams.form,teams.add_member,probe.team_promote_versioned,teams.remove_member", history.Value);
+        Assert.Equal("teams.form,teams.add_member,teams.add_member,probe.team,probe.team_promote_versioned,teams.remove_member", history.Value);
         Task<string> Part(string change, string path) => postgres.TextAsync(
             $"select p.changes #>> '{{{path}}}' from levee_audit_part p where p.root_table = 'teams' and p.root_id = $1 and p.part_table = 'team_members' "
             + "and p.part_id = $2 and p.change = $3", team.ToString(), members[0].ToString(), change);
@@ -254,22 +259,23 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
 
         var refused = await dispatcher.SendAsync(new TeamProbe(tenant, team, act, members[0], added), ada, Ct);
 
-        Assert.Equal(ErrorKind.Internal, refused.Error!.Kind);
+        AggregateCases.Answered("apart", refused);
+        AggregateCases.Retried("apart", await dispatcher.SendAsync(new TeamProbe(tenant, team, act, members[0], added), ada, Ct));
         Assert.Equal(version, await VersionAsync(team));
         Assert.Equal(0, await postgres.CountAsync("select count(*) from team_members where id = $1 or (team_id = $2 and lead)", added, team));
     }
 
     /// <summary>A read in part, or a member tracked other than as a query read it, is a bug in how the team was loaded: a fresh call would load it the same way.</summary>
-    public static TheoryData<string, ErrorKind> Partial() => new()
+    public static TheoryData<string, string> Partial() => new()
     {
-        { "filtered", ErrorKind.Internal }, { "taken", ErrorKind.Internal }, { "loaded-in-part", ErrorKind.Internal }, { "remove-partial", ErrorKind.Internal },
-        { "attached", ErrorKind.Internal }, { "attached-all", ErrorKind.Internal }, { "cleared", ErrorKind.Internal }, { "state-by-hand", ErrorKind.Internal },
+        { "filtered", "partial-load" }, { "taken", "partial-load" }, { "loaded-in-part", "partial-load" }, { "remove-partial", "partial-load" },
+        { "attached", "attached" }, { "attached-all", "attached" }, { "cleared", "attached" }, { "state-by-hand", "attached" },
     };
 
     /// <summary>A tracked team doesn't prove its members are all there: each way of holding some of them is refused at its save.</summary>
     [Theory]
     [MemberData(nameof(Partial))]
-    public async Task A_team_loaded_without_all_its_members_is_refused_as_it_saves(string act, ErrorKind kind)
+    public async Task A_team_loaded_without_all_its_members_is_refused_as_it_saves(string act, string answered)
     {
         using var host = Build();
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
@@ -279,13 +285,9 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
 
         var refused = await dispatcher.SendAsync(new TeamProbe(tenant, team, act, members[1], Guid.CreateVersion7()), ada, Ct);
 
-        Assert.Equal(kind, refused.Error!.Kind);
+        AggregateCases.Answered(answered, refused);
         // The same call loads it the same way: nothing is gained trying it again.
-        Assert.False(refused.Error.Transient);
-        if (kind == ErrorKind.Conflict)
-        {
-            Assert.Equal(LeveeErrors.Stale, refused.Error.Code);
-        }
+        AggregateCases.Retried(answered, await dispatcher.SendAsync(new TeamProbe(tenant, team, act, members[1], Guid.CreateVersion7()), ada, Ct));
         Assert.Equal(version, await VersionAsync(team));
         Assert.Equal(2, await postgres.CountAsync("select count(*) from team_members where team_id = $1 and not lead", team));
     }
@@ -319,7 +321,8 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
 
         var refused = await dispatcher.SendAsync(new TeamProbe(tenant, team, act, members[0], other), ada, Ct);
 
-        Assert.Equal(ErrorKind.Internal, refused.Error!.Kind);
+        AggregateCases.Answered("apart", refused);
+        AggregateCases.Retried("apart", await dispatcher.SendAsync(new TeamProbe(tenant, team, act, members[0], other), ada, Ct));
         Assert.Equal((from, to), (await VersionAsync(team), await VersionAsync(other)));
         Assert.Equal(1, await postgres.CountAsync("select count(*) from team_members where team_id = $1", team));
     }
@@ -376,7 +379,10 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
                 dispatcher.SendAsync(new TeamProbe(tenant, second, "promote-both", b[0], first, a[0]), ada, Ct));
 
             Assert.Single(both, r => r.IsSuccess);
-            Assert.Equal(LeveeErrors.Stale, Assert.Single(both, r => !r.IsSuccess).Error!.Code);
+            AggregateCases.Answered("opposite-one-save", Assert.Single(both, r => !r.IsSuccess));
+            AggregateCases.Retried("opposite-one-save", both[0].IsSuccess
+                ? await dispatcher.SendAsync(new TeamProbe(tenant, second, "promote-both", b[0], first, a[0]), ada, Ct)
+                : await dispatcher.SendAsync(new TeamProbe(tenant, first, "promote-both", a[0], second, b[0]), ada, Ct));
         }
         finally
         {
@@ -465,7 +471,9 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         using var host = Build();
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var (tenant, ada) = NewTenant();
-        var (team, members) = await TeamAsync(dispatcher, tenant, ada, 1);
+        var (team, members) = await TeamAsync(dispatcher, tenant, ada, 2);
+        // Another lead, so the member promoted below isn't the last one, and removing it decides nothing but whether it's stale.
+        Assert.True((await dispatcher.SendAsync(new TeamProbe(tenant, team, "promote", members[1], null), ada, Ct)).IsSuccess, Logged);
 
         var removing = dispatcher.SendAsync(new TeamProbe(tenant, team, act, members[0], Guid.CreateVersion7()), ada, Ct);
         await Interleave.Read(members[0]).Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
@@ -474,10 +482,19 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         var removed = await removing;
 
         Assert.True(promoted.IsSuccess, Logged);
-        Assert.Equal(LeveeErrors.Stale, removed.Error?.Code);
+        AggregateCases.Answered("changed-elsewhere", removed);
         Assert.Equal(1, await postgres.CountAsync("select count(*) from team_members where id = $1 and lead", members[0]));
         Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_audit_part where part_id = $1 and change = 'removed'", members[0].ToString()));
-        Assert.Equal(1, await postgres.CountAsync("select count(*) from team_members where team_id = $1", team));
+        Assert.Equal(2, await postgres.CountAsync("select count(*) from team_members where team_id = $1", team));
+        // The same change, called fresh: it reads the member as the other operation left it.
+        if (act == "read-then-remove")
+        {
+            AggregateCases.Retried("changed-elsewhere", await dispatcher.SendAsync(new RemoveMember(team, tenant, members[0]), ada, Ct));
+        }
+        else
+        {
+            AggregateCases.Retried("changed-elsewhere", await dispatcher.SendAsync(new TeamProbe(tenant, team, "add", null, Guid.CreateVersion7()), ada, Ct));
+        }
     }
 
     /// <summary>
@@ -502,8 +519,8 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         var fresh = await dispatcher.SendAsync(new TeamProbe(tenant, team, "add", null, added), ada, Ct);
 
         Assert.True(removed.IsSuccess, Logged);
-        Assert.Equal(LeveeErrors.Stale, stale.Error?.Code);
-        Assert.True(fresh.IsSuccess, Logged);
+        AggregateCases.Answered("removed-elsewhere", stale);
+        AggregateCases.Retried("removed-elsewhere", fresh);
         Assert.Equal([added], (await dispatcher.SendAsync(new GetTeam(team, tenant), ada, Ct)).Value.Members.Select(m => m.Id));
     }
 
@@ -532,9 +549,97 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         var fresh = await dispatcher.SendAsync(new TeamProbe(tenant, team, "add", null, added), ada, Ct);
 
         Assert.True(theirs.IsSuccess, Logged);
-        Assert.Equal(LeveeErrors.Stale, stale.Error?.Code);
-        Assert.True(fresh.IsSuccess, Logged);
+        AggregateCases.Answered("reloaded", stale);
+        AggregateCases.Retried("reloaded", fresh);
         Assert.Equal(3, (await dispatcher.SendAsync(new GetTeam(team, tenant), ada, Ct)).Value.Members.Count);
+    }
+
+    public static TheoryData<string, bool> RawWrites() => new() { { "insert", true }, { "insert", false }, { "delete", true }, { "delete", false } };
+
+    /// <summary>
+    /// Raw SQL against a child table, as the app's own role in the operation's scope, moves no root's version. Committed
+    /// before an operation loads the team, it's just what the team loads. Committed after the load and before the save, it's
+    /// found under the team's lock: a row the operation never loaded looks, to Levee, exactly like a partial load (internal,
+    /// not transient, though a fresh call succeeds), and a row it holds that's gone is the aggregate changing under it (stale).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RawWrites))]
+    public async Task Raw_sql_on_a_child_table_is_loaded_when_it_commits_first_and_found_at_the_save_when_it_lands_during_a_load(string write, bool overlapping)
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (team, members) = await TeamAsync(dispatcher, tenant, ada, 1);
+        var (raw, added) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var sql = write == "insert"
+            ? $"insert into team_members (id, team_id, tenant, email, rank) values ('{raw}', '{team}', '{tenant}', 'raw@example.com', 'member')"
+            : $"delete from team_members where id = '{members[0]}'";
+        var answered = (write, overlapping) switch
+        {
+            (_, false) => "raw-before",
+            ("insert", true) => "raw-insert-during",
+            _ => "raw-delete-during",
+        };
+
+        Result<string> saved;
+        if (overlapping)
+        {
+            var adding = dispatcher.SendAsync(new TeamProbe(tenant, team, "load-then-add", raw, added), ada, Ct);
+            await Interleave.Read(raw).Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            Assert.Equal(1, await AsAppAsync(tenant, sql));
+            Interleave.Committed(raw).SetResult();
+            saved = await adding;
+        }
+        else
+        {
+            Assert.Equal(1, await AsAppAsync(tenant, sql));
+            saved = await dispatcher.SendAsync(new TeamProbe(tenant, team, "add", null, added), ada, Ct);
+        }
+
+        AggregateCases.Answered(answered, saved);
+        if (overlapping)
+        {
+            Assert.Equal(0, await postgres.CountAsync("select count(*) from team_members where id = $1", added));
+            AggregateCases.Retried(answered, await dispatcher.SendAsync(new TeamProbe(tenant, team, "add", null, added), ada, Ct));
+        }
+        Assert.Equal(write == "insert" ? 3 : 1, await postgres.CountAsync("select count(*) from team_members where team_id = $1", team));
+    }
+
+    /// <summary>A write of the app's own role, in the scope's own transaction, as raw SQL in an adapter would run: the rows it changed.</summary>
+    private async Task<int> AsAppAsync(string tenant, string sql)
+    {
+        await using var db = new NpgsqlConnection(postgres.App);
+        await db.OpenAsync(Ct);
+        await using var tx = await db.BeginTransactionAsync(Ct);
+        await using (var scope = new NpgsqlCommand("select set_config('levee.scope', $1, true)", db, tx) { Parameters = { new() { Value = tenant } } })
+        {
+            await scope.ExecuteNonQueryAsync(Ct);
+        }
+        await using var write = new NpgsqlCommand(sql, db, tx);
+        var rows = await write.ExecuteNonQueryAsync(Ct);
+        await tx.CommitAsync(Ct);
+        return rows;
+    }
+
+    /// <summary>
+    /// Two teams in one save: one loaded whole, its members read before it (which alone commits), the other loaded in part. The
+    /// part load is judged on the team it's in, so it's the bug it is, every time, and not a stale answer a retry would loop on.
+    /// </summary>
+    [Fact]
+    public async Task Two_teams_in_one_save_one_loaded_in_part_is_internal_however_often_its_tried()
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (whole, _) = await TeamAsync(dispatcher, tenant, ada, 1);
+        var (part, members) = await TeamAsync(dispatcher, tenant, ada, 2);
+        var versions = (await VersionAsync(whole), await VersionAsync(part));
+
+        var refused = await dispatcher.SendAsync(new TeamProbe(tenant, whole, "two-teams-one-partial", members[1], part), ada, Ct);
+
+        AggregateCases.Answered("two-teams-one-partial", refused);
+        AggregateCases.Retried("two-teams-one-partial", await dispatcher.SendAsync(new TeamProbe(tenant, whole, "two-teams-one-partial", members[1], part), ada, Ct));
+        Assert.Equal(versions, (await VersionAsync(whole), await VersionAsync(part)));
     }
 
     [Fact]
@@ -568,8 +673,10 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
             dispatcher.SendAsync(new TeamProbe(tenant, second, "flush-each", b[0], first, a[0]), ada, Ct));
 
         Assert.Single(both, r => r.IsSuccess);
-        var lost = Assert.Single(both, r => !r.IsSuccess).Error!;
-        Assert.Equal((ErrorKind.Unavailable, LeveeErrors.Contention), (lost.Kind, lost.Code));
+        AggregateCases.Answered("opposite-flushes", Assert.Single(both, r => !r.IsSuccess));
+        AggregateCases.Retried("opposite-flushes", both[0].IsSuccess
+            ? await dispatcher.SendAsync(new TeamProbe(tenant, second, "flush-each", b[0], first, a[0]), ada, Ct)
+            : await dispatcher.SendAsync(new TeamProbe(tenant, first, "flush-each", a[0], second, b[0]), ada, Ct));
     }
 
     [Fact]
@@ -615,7 +722,7 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
 
     [Theory]
     [MemberData(nameof(Unheld))]
-    public async Task A_child_table_not_held_to_its_roots_scope_fails_before_the_first_operation(string context, string refused)
+    public async Task A_child_table_not_held_to_its_roots_scope_fails_the_hosts_start(string context, string refused)
     {
         var prefix = context.Replace("CrewsDb", "", StringComparison.Ordinal).ToLowerInvariant();
         var (crews, hands) = ($"{prefix}_crews", $"{prefix}_hands");
@@ -661,18 +768,14 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
                 Use<UnvalidatedCrewsDb>();
                 break;
         }
-        builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveeOxbow();
         using var host = builder.Build();
 
-        var failure = await Record.ExceptionAsync(async () =>
-        {
-            await using var scope = host.Services.CreateAsyncScope();
-            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Unwitnessed.Instance, Ct);
-        });
+        var failure = await Record.ExceptionAsync(() => host.StartAsync(Ct));
 
-        Assert.Contains(refused, failure?.Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: ", failure?.Message, StringComparison.Ordinal);
+        Assert.IsType<InvalidOperationException>(failure);
+        Assert.Contains(refused, failure.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: ", failure.Message, StringComparison.Ordinal);
     }
 }
 
@@ -818,6 +921,12 @@ internal sealed class TeamProbeHandler(ITeamProbe teams, IFlush flush, IAggregat
             }
             case "rename":
                 (await teams.FindAsync(id, ct)).Rename("renamed");
+                break;
+            case "step-down":
+                if ((await teams.FindAsync(id, ct)).StepDown(operation.Member!.Value) is { IsSuccess: false } refused)
+                {
+                    return refused.Error;
+                }
                 break;
             case "load":
                 await teams.FindAsync(id, ct);
@@ -996,6 +1105,23 @@ internal sealed class EfTeamProbe(SampleDbContext db) : ITeamProbe
                 (await db.Set<Team>().IgnoreAutoIncludes().SingleAsync(t => t.Id == team, ct)).Add(other!.Value, "late@example.com");
                 break;
             }
+            case "two-teams-one-partial":
+            {
+                // The whole one: its members read before it, then it, renamed.
+                await db.Set<Sample.Domain.Member>().Where(m => m.TeamId == team).ToListAsync(ct);
+                (await FindAsync(team, ct)).Rename("renamed");
+                // The other without one of its members.
+                (await db.Set<Team>().Include(t => t.Members.Where(m => m.Id != member)).SingleAsync(t => t.Id == new TeamId(other!.Value), ct)).Rename("renamed");
+                break;
+            }
+            case "load-then-add":
+            {
+                var found = await FindAsync(team, ct);
+                Interleave.Read(member!.Value).SetResult();
+                await Interleave.Committed(member.Value).Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                found.Add(other!.Value, "late@example.com");
+                break;
+            }
             case "read-then-add":
             {
                 await db.Set<Sample.Domain.Member>().SingleAsync(m => m.Id == member, ct);
@@ -1022,8 +1148,8 @@ internal sealed class EfTeamProbe(SampleDbContext db) : ITeamProbe
                 break;
             case "update-team-through-projection":
                 // A team's own column, set from what's counted of its members: the setter names the team alone.
-                await db.Set<Team>().Where(t => t.Id == team).Select(t => new { Team = t, Staffed = t.Members.Count })
-                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.Team.Name, x => x.Staffed > 0 ? "staffed" : "empty"), ct);
+                await db.Set<Team>().Where(t => t.Id == team).Select(t => new { Team = t, MemberCount = t.Members.Count })
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.Team.Name, x => x.MemberCount > 0 ? "occupied" : "empty"), ct);
                 break;
             case "loaded-whole":
             {

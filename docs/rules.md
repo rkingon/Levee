@@ -245,32 +245,12 @@ public sealed class Invoice : IAggregateRoot
 }
 ```
 
-The mapping is the one shape start lets an aggregate take (docs/postgres.md): the line an entity on a table of its own,
-`HasMany(i => i.Lines).WithOne().HasForeignKey(l => l.InvoiceId).IsRequired()`, auto-included, its table isolated as
-the invoice's and held to its scope (`HoldChildToRoot`). A change to a line, from the root's method or not, is written as
-a write of the invoice's row, so the invoice's version covers it. A value with no constraint of its own (an address) is
-a record on the root's row, a complex type.
-
-What gets around an aggregate's version, and what's refused:
-
-- A child changed apart from its root (the root not loaded), moved to another root, or saved (or deleted) from a root
-  loaded without all of it as the store holds it (a filtered or partial `Include`, a subset loaded by hand, a child read
-  apart and attached, updated or given a state, the tracker cleared and the graph attached again): refused as it saves,
-  with nothing written.
-- `ExecuteUpdate` or `ExecuteDelete` of a child table, through a projection whose setters write a child or name no
-  entity at all, or one that sets a root from a child's value (`s.SetProperty(x => x.Team.Name, x => x.Member.Email)`):
-  refused as it's compiled, since it would move no child's version, or decide from a row no version holds. A projection
-  that sets a root's own columns from the root or from what's counted over its children
-  (`s.SetProperty(x => x.Team.Name, x => x.Staffed > 0 ? "staffed" : "empty")`) is allowed, as is any set-based write
-  in a model whose roots hold no children. Of a root's table: allowed, and it moves that root's `xmin`,
-  so a concurrent edit is stale, though it isn't held to the version a caller saw.
-- A save interceptor registered after Levee's: refused at start. One before it is seen like the handler's change; one
-  that suppresses the save fails the operation, since what it wrote instead isn't what was held and audited.
-- Raw SQL (`ExecuteSql`, `SqlQuery`) that writes a child table, or a root's: outside the version, as LEVEE004 lets SQL
-  of the app's own run. A raw update of a root's row still moves its `xmin`; a raw write of a child's moves none, though
-  a raw insert or delete of one changes the aggregate's membership. One that commits before an operation loads the
-  aggregate is just loaded; one that lands while an operation holds the aggregate is answered at that operation's next
-  save of the root: a raw delete `store.stale`, a raw insert `internal`, as a child it never loaded. Write aggregates through their roots.
+The line is an entity on a table of its own, `HasMany(i => i.Lines).WithOne().HasForeignKey(l => l.InvoiceId).IsRequired()`,
+its table isolated as the invoice's and held to its scope (`HoldChildToRoot`). Any change to a line is written as a write
+of the invoice's row, so the invoice's version covers it; a value with no constraint of its own (an address) is a record
+on the root's row, a complex type. [aggregates.md](aggregates.md) has the mapping, each concurrency case, what's
+refused at start and as a save runs, and the bypasses: a set-based write of a child table is refused, and raw SQL runs
+past every version. Write aggregates through their roots.
 
 ## LEVEE008: Inner roles reference only the BCL and abstractions
 
@@ -1312,3 +1292,73 @@ internal static class AcmeSetup
 [AdapterSetup]
 public static IServiceCollection AddAcme(this IServiceCollection services, IConfiguration configuration) => services;
 ```
+
+## LEVEE119: A product event is declared, never improvised
+
+Every operation is a product event already: its call, committed with the audit or observed, under its catalog name.
+`[ProductEvent("Invoice Issued")]` on the operation renames it, `[ProductEvent(Ignore = true)]` leaves it out (a
+poll, a history read). A fact the operation doesn't say (a first invoice sent, a trial converted) is an event of the
+app's own, and it's a type: a `[ProductEvent]` record in Contracts, tracked from the handler with `context.Track`. Its
+type is what the catalog names and `dotnet levee diff` holds across a deploy (a report downstream is keyed by its name
+and reads its members), what the audit redacts by (`[Secret]`, `[Personal]`), and what a drain selects by. A name and a
+bag of properties would compile with a typo, change shape unseen, and leak what nothing marks.
+
+So the build holds four things:
+
+- **`context.Track` takes a declared event, by its static type**: a `[ProductEvent]` record that isn't an operation. An
+  anonymous type, `object`, a dictionary, a record without the mark, a type parameter, or an operation (whose own call
+  is its event) is refused where it's tracked.
+- **A declared event is a public sealed record in Contracts**, top-level and not generic, its members its parameters, in
+  the contract language as an operation's are (LEVEE104's: no `object`, no raw JSON, no member besides its parameters).
+  A test declares its own in its project. Its name, `[ProductEvent("Trial Converted")]` or its type's, is never empty and
+  never another event's in its project; `Ignore = true` means nothing on it, since it's sent only when a handler tracks it.
+- **On an operation**, a name is never empty, and never given with `Ignore = true`.
+- **A drain asks an event what it is by type**: `e.Is<IssueInvoice>()`, or `o.Filter.On<IssueInvoice>()` on the
+  drain, never `ProductEvent.Operation` or `ProductEvent.Event` compared to a name written by hand (`==`, `Equals`, a
+  pattern, a switch). A typo compiles, and renaming the operation or its event passes the comparison by. A test may
+  compare them: asserting the names its events go by is what it's for.
+
+Wrong: a name and a bag of properties, tracked as an event.
+
+<!-- snippet: levee119-wrong -->
+```csharp
+public static void Imported(OperationContext context, int count) =>
+    context.Track(new { Event = "Notes Imported", Count = count });
+```
+<!-- end-snippet -->
+
+Right: the event declared in Contracts, and tracked by its type.
+
+<!-- snippet: event-declared -->
+```csharp
+// A fact the operation itself doesn't say: a record in Contracts, its members in the contract language, marked as an input's are.
+[ProductEvent("Notes Imported")]
+public sealed record NotesImported(int Count, [property: Personal] string ImportedFrom);
+```
+<!-- end-snippet -->
+
+<!-- snippet: event-track -->
+```csharp
+internal sealed class ImportNotesHandler(INotes notes) : IOperationHandler<ImportNotes, int>
+{
+    public async Task<Result<int>> HandleAsync(ImportNotes operation, OperationContext context, CancellationToken ct)
+    {
+        foreach (var line in operation.Lines)
+        {
+            await notes.AddAsync(Note.Create(context.NewId(), operation.Tenant, line, context.Now), ct);
+        }
+        // Commits with the write's audit record, so a rollback sends nothing.
+        context.Track(new NotesImported(operation.Lines.Count, operation.ImportedFrom));
+        return operation.Lines.Count;
+    }
+}
+```
+<!-- end-snippet -->
+
+A drain asks by type too: `e.Is<ImportNotes>()`, or `o.Filter.On<ImportNotes>()` on the drain, never
+`e.Event == "Notes Imported"`.
+
+The catalog lists each operation's event where it isn't its catalog name (`"event": "Invoice Issued"`, or `"event":
+null` when it's left out) and every declared event under `events`, its name, type and shape, and `diff` holds them as
+it holds an operation's result: a renamed, removed or newly left-out event, or a change of shape a reader can't read, is
+breaking ([Product events](events.md#in-the-catalog)).

@@ -1,6 +1,6 @@
 namespace Levee.EntityFrameworkCore;
 
-/// <summary>What the unit of work refuses of the app's contexts as the host starts, and of its role and tables as its first operation runs.</summary>
+/// <summary>What the unit of work refuses of the app's contexts, its role and its tables as the Host starts, and of what it does as it runs.</summary>
 internal static class PostgresChecks
 {
     private const string Area = "Postgres";
@@ -51,20 +51,26 @@ internal static class PostgresChecks
         "{0} retries on failure (EnableRetryOnFailure), which can't run a transaction the caller began. Fix: remove it; a transient "
         + "failure answers Unavailable, which a client may repeat and a job retries.");
 
-    // What the database holds, checked by each process's first operation against a target (server, database, role, search
-    // path): it needs a connection, so a Host starts without it.
-    public static readonly RunTimeCheck RoleUnbound = new(Area,
+    // What the database holds, checked against a target (server, database, role, search path) as the Host starts, for the one
+    // its context's connection reaches, and by the first operation on one start didn't reach: a connection chosen per call, a
+    // server restarted since, a Host built and never started.
+    public static readonly StartupCheck Unreachable = new(Area,
+        "{0}'s database couldn't be checked as the Host started ({1}), so what its role reaches is unknown, and the Host doesn't "
+        + "start. Fix: start the Host once its database is reachable and migrated, as the owner migrates it first (dotnet levee db "
+        + "schema, then the app's migrations and grants); a test migrates before it starts the Host (LeveePostgres.StartAsync).");
+
+    public static readonly StartupCheck RoleUnbound = new(Area,
         "Row-level security doesn't bind the role the app connects as: {0}, so every tenant's operations could see every row. "
         + "Fix: connect as a role that is no superuser, doesn't bypass row-level security and owns nothing, granted only "
         + "LeveeSchema.Grants(role); the owner (or a superuser) runs migrations and grants, never the app.");
 
-    public static readonly RunTimeCheck Unprotected = new(Area,
+    public static readonly StartupCheck Unprotected = new(Area,
         "Row-level security doesn't hold what the app's role can read and write, so every tenant's operations would see all of it: "
         + "{0}. Fix: in the migration that creates a table, EnableScopeIsolation(table, column) for one scope's rows, or "
         + "ShareAcrossScopes(table) for rows every scope reads and only platform operations write; create a view with "
         + "(security_invoker = true); read a materialized view's data through a table instead.");
 
-    public static readonly RunTimeCheck OxbowUnregistered = new(Area,
+    public static readonly StartupCheck OxbowUnregistered = new(Area,
         "Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches a queue "
         + "no one holds: {0}. Fix: register it where the app composes, services.AddLeveeOxbow() (Levee.Oxbow), or drop Oxbow's tables if the app "
         + "runs no jobs; never isolate or share them.");
@@ -74,14 +80,14 @@ internal static class PostgresChecks
         + "root over its id and scope (HoldChildToRoot(\"{0}\", \"{6}\", \"{3}\", \"{7}\", \"{5}\"), LeveeSchema.ChildOf), with {1} setting "
         + "a {4}'s scope as it adds one.";
 
-    public static readonly RunTimeCheck ChildUnkeyed = new(Area,
+    public static readonly StartupCheck ChildUnkeyed = new(Area,
         "{0}, where {1}'s {2} are kept, has no validated key to {3}, over columns that can't be null, of {1}'s id and its scope ({8}), "
         + "so a {4} of another scope could sit under a {1}, and a {1} would load without it. " + HoldChild);
 
-    public static readonly RunTimeCheck ChildPolicies = new(Area,
+    public static readonly StartupCheck ChildPolicies = new(Area,
         "{0}, where {1}'s {2} are kept, isn't held by the policies {3} is, so a {1} that loads could load only some of its {2}. " + HoldChild);
 
-    public static readonly RunTimeCheck ChildNotShared = new(Area,
+    public static readonly StartupCheck ChildNotShared = new(Area,
         "{0}, where {1}'s {2} are kept, isn't held by the policies {3} is, so a {1} that loads could load only some of its {2}. "
         + "Fix: share it as {3} is (ShareAcrossScopes(\"{0}\")).");
 

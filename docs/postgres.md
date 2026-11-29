@@ -46,6 +46,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.ToTable("notes");
             e.HasKey(n => n.Id);
         });
+        modelBuilder.MapTeams();
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
     }
 }
@@ -138,8 +139,8 @@ The grants are an allow-list:
 
 Levee's grants run first, then the app's own (Oxbow's; a table with a policy of the app's; a view), since `Grants`
 revokes what came before. With jobs, Oxbow's grants reach its queue's tables without row-level security (every tenant's
-queued jobs: [Security](security.md#footholds)). A grant of the app's own is the app's to answer for, so each process's
-first operation checks what the role can reach: everything the context maps, however it's mapped, and everything in any schema the role may use
+queued jobs: [Security](security.md#footholds)). A grant of the app's own is the app's to answer for, so the Host's
+start checks what the role can reach: everything the context maps, however it's mapped, and everything in any schema the role may use
 that it may read or write, since schema-qualified SQL reaches past the search path. Each is judged by what it is in the
 database, every view by what it reads, down to the tables:
 
@@ -151,10 +152,42 @@ database, every view by what it reads, down to the tables:
 Oxbow's tables are Oxbow's once the app registers `AddLeveeOxbow()`. Installed without it, they're refused, and the fix is
 to register Oxbow or drop its tables, never to isolate or share its queue.
 
-The check needs a connection, so it isn't the Host's start: the Host starts, and the first operation fails with the fix,
-answered `internal`, until the database holds. It runs once per process for each server (its address, port and start
-time), database, role and search path: a policy dropped, or a grant added, after it ran isn't seen until the process
-restarts.
+The Host's start connects as the app's role, through the context's own connection, and runs the check before any hosted
+service starts: a database that doesn't hold, or that start can't reach, fails the start with the fix, so the Host never
+serves a request or works a queue against it. Levee doesn't wait or retry: a database that isn't up yet fails the
+start, and the orchestrator's restart policy retries it with its backoff (Kubernetes' `restartPolicy: Always`, or
+`OnFailure` for a Job; Compose's `restart: on-failure`), so a rollout never completes on a Host that didn't start. The
+database is migrated before the Host starts (a test's fixture migrates, then starts it); a Tool, the owner's work, checks
+nothing at its start. A database start didn't reach (a connection the context chooses per call, a server restarted
+since) and a Host built but never started are checked by their first operation, which fails with the same fix, answered
+`internal`, until the database holds. The check runs once per Host for each server (its address, port and start time),
+database, role and search path, each its own, never joined into one name: a policy dropped, or a grant added, after it
+ran isn't seen until the process restarts.
+
+## The drains' role
+
+Product events ([events.md](events.md)) are read from the audit by drains, which read every scope's records: what the
+runtime role, held to one scope at a time, must never do. So a drain connects as a role of its own, made by the owner and
+granted, after Levee's grants:
+
+```sh
+dotnet levee db drain levee_drain    # LeveeSchema.DrainGrants("levee_drain")
+```
+
+It reads `levee_audit` and `levee_audit_aggregate`, every scope's, through a policy of its own (`levee_drain_<role>`, for
+select, to that role alone), keeps its place in `levee_event_cursor` and what it rejected for good in
+`levee_event_rejected`, and reaches nothing else: none of the app's tables, no write to the audit. The grant refuses the
+runtime role itself. The runtime role's allow-list is untouched: the drain's policy names only the drain's role, and the
+drains' tables are granted to it alone.
+
+Each record written from alpha.5's upgrade carries the transaction that wrote it (`txid xid8 default
+pg_current_xact_id()`, from the writer's own transaction). A drain reads past its cursor in `(txid, id)` order and only below `pg_snapshot_xmin(pg_current_snapshot())`,
+the oldest transaction still running: one that took a lower id may still commit, and is read once it has, never skipped.
+The price is that a long-running transaction holds every drain back ([events.md](events.md#lag)).
+
+alpha.5's upgrade adds the audit's stamps (`result`, `subject_kind`, `entry`, `credential`, `trace_id`, `app_version`,
+`events`, `http`), `txid`, and the drains' tables. `txid` is a column's definition alone, its default set after: no record
+from before is rewritten, and those keep none ([events.md](events.md#where-a-drain-starts)).
 
 ## Per operation
 
@@ -169,7 +202,7 @@ restarts.
    the admissions, so a refused caller learns nothing of what a key did.
 5. The handler. `IFlush` sends pending writes inside the transaction, so a later query sees them;
    each flush, and the last save, writes every aggregate it changes held to the version it was read at
-   ([Aggregates](aggregates.md)). A save of the context's own (`SaveChanges`, which LEVEE004 refuses) fails the
+   ([what a save does](aggregates.md#what-a-save-does)). A save of the context's own (`SaveChanges`, which LEVEE004 refuses) fails the
    operation, as does a flush that failed, however the handler caught it: every later flush, and the commit, throws the
    same failure.
 6. For a write, the audit record, through `levee_audit_write`, after the last save: who, which operation, its input
@@ -199,10 +232,10 @@ Postgres's refusals come back as Levee's errors:
 A set-based `ExecuteUpdate` or `ExecuteDelete` runs as it's called, past the change tracker: it answers how many rows it
 changed, and a handler that needs one checks the count. It's rolled back and audited with the operation, but the record
 doesn't name what it changed, and an update of a root's table isn't held to the version a caller saw. One of a child
-table is refused, since it would move no root's version.
+table is refused, since it would move no root's version ([bypasses](aggregates.md#bypasses)).
 
 An aggregate's history is read from the audit, `IAggregateHistory.OfAsync(id, ct)`, in the operation's own transaction,
-so row-level security holds it to the operation's scope ([Aggregates](aggregates.md)). It's kept for a root keyed by one
+so row-level security holds it to the operation's scope ([history](aggregates.md#history)). It's kept for a root keyed by one
 `uuid`, `smallint`, `integer` or `bigint` column; the key is copied into the append-only audit, so it's a surrogate,
 never a person's data. It's kept by the stored schema and table, so a migration that renames a root's table leaves its
 history under the old name. Records from before an installation's upgrade to alpha.5 name no aggregate.
@@ -258,11 +291,11 @@ identity comes through an operation or a port.
 - **The build:** only the dispatcher saves and commits, and SQL of the app's own is the context's (LEVEE004); nothing
   locates the context (LEVEE005); no connection, data source, context factory or `new` context of the app's own outside a
   Tool, and no separate context held (LEVEE018). [The rules](rules.md) have each one's why and shape.
-- **The Host's start:** the contexts registered and how each is configured
-  ([startup checks](reference/startup-checks.md#postgres)); an aggregate's mapping too
+- **The Host's start:** the contexts registered and how each is configured, and the role and every table and view it
+  reaches ([startup checks](reference/startup-checks.md#postgres)); an aggregate's mapping too
   ([Aggregates](reference/startup-checks.md#aggregates)).
-- **The first operation, and after:** the role and every table and view it reaches, a command outside an operation, a
-  name Levee can't write into SQL ([run-time checks](reference/run-time-checks.md#postgres)).
+- **At run time:** a command outside an operation, a name Levee can't write into SQL
+  ([run-time checks](reference/run-time-checks.md#postgres)); what start didn't reach, by the first operation on it.
 - **The database:** a write in a read-only transaction, a row outside the scope, a table with no policy, and a change to
   an audit record are Postgres's refusals, whatever code asked. `tests/Levee.IntegrationTests` proves each as the
   runtime role, never the owner.

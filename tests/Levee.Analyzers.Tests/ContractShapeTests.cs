@@ -149,6 +149,7 @@ public sealed class ContractShapeTests
     [InlineData("[assembly: Levee.LeveeHandles(typeof(App.Ping))]", true)]
     [InlineData("[assembly: Levee.LeveeRefuses(\"access.denied\")]", true)]
     [InlineData("[assembly: Levee.LeveeServes(typeof(App.Ping))]", true)]
+    [InlineData("[assembly: Levee.LeveeEvent(typeof(App.Ping), \"{}\")]", true)]
     [InlineData("[assembly: System.Reflection.AssemblyDescription(\"pings\")]", false)]
     public async Task What_the_generator_writes_on_an_assembly_is_never_written_by_hand(string attribute, bool refused)
     {

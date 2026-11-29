@@ -36,5 +36,5 @@ trace, OpenTelemetry's messaging default, since a job runs at least once and may
 of its own, linked the same way, its steps beneath it. The demo, an admission refusal in the sample read back from the
 problem's trace alone, is an integration test: the sample has no host, and an Aspire AppHost would be a project with no
 role. No rule, because an app's own spans are its own, and nothing an app writes against Levee's telemetry compiles
-wrong in a way the build could hold. A subscription's close and a stream's failure mid-way aren't observed yet (the
-failure is logged under its request's trace): alpha.5's events add them.
+wrong in a way the build could hold. A subscription's close and a stream's failure mid-way, unobserved here, are
+alpha.5's product events (`subscription.close`, [product analytics](product-analytics-first-party.md)).

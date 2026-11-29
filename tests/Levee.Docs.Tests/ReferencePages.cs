@@ -237,12 +237,14 @@ internal static partial class ReferencePages
 
     public static string StartupChecks() => CheckPage("Startup checks", "StartupCheck", """
         What Levee refuses as an app starts, before its first operation, each with what's wrong, then `Fix:` and the shape to
-        write. "…" is what the check names from the app it found.
+        write. "…" is what the check names from the app it found. What Postgres holds is checked against the database the
+        context's own connection reaches; a database start didn't reach (a connection chosen per call, a server restarted
+        since) is checked by its first operation, which fails with the same message.
         """, Checks());
 
     public static string RunTimeChecks() => CheckPage("Run-time checks", "RunTimeCheck", """
-        What Levee refuses as an app runs, where no check at start could see it (the database as a process's first operation
-        finds it, a call's argument, what an operation did), each with what's wrong, then `Fix:` and the shape to write. "…" is what the check names from the app it found.
+        What Levee refuses as an app runs, where no check at start could see it (a call's argument, what an operation did), each
+        with what's wrong, then `Fix:` and the shape to write. "…" is what the check names from the app it found.
         """, RunTimeCheckList());
 
     private static string CheckPage(string title, string type, string intro, IReadOnlyList<Check> checks)
@@ -351,6 +353,38 @@ internal static partial class ReferencePages
     }
 
     private static string? Summary(SyntaxNode node) => DocOf(node)?.Element("summary") is { } summary ? Xml(summary) : null;
+
+    // --- The product event, read from its record's source, where each field's comment is. ---
+
+    public static string ProductEvents()
+    {
+        var text = new StringBuilder($"""
+            # Product events
+
+            {Marker("src/Levee/Events.cs")}
+
+            What a drain is sent: each field of a `ProductEvent`, as `JsonLinesEventDrain` writes it (snake_cased), its type and
+            what it holds. [Product events](../events.md) has how they're made and drained.
+
+            """);
+        var types = CSharpSyntaxTree.ParseText(Repo.Read("src/Levee/Events.cs")).GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>()
+            .Where(t => IsPublic(t) && t.Identifier.Text.StartsWith("ProductEvent", StringComparison.Ordinal))
+            .ToList();
+        foreach (var type in types)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"\n## {type.Identifier.Text}\n\n");
+            if (Summary(type) is { } summary)
+            {
+                text.Append(CultureInfo.InvariantCulture, $"{Prose(summary)}\n\n");
+            }
+            text.Append("| Field | Type | What it holds |\n|---|---|---|\n");
+            foreach (var (name, fieldType, _, what) in Settings(type))
+            {
+                text.Append(CultureInfo.InvariantCulture, $"| `{System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(name)}` | `{fieldType}` | {Cell(what ?? "")} |\n");
+            }
+        }
+        return text.ToString();
+    }
 
     // --- Packages, for the README and the quickstart. ---
 

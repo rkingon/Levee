@@ -89,6 +89,12 @@ internal static class AggregateChecks
         "{0} holds child rows ({1}) but is keyed by {2}, where a root holding children is keyed as every "
         + "save orders and reads it alike. " + KeyFix("{0}"));
 
+    public static readonly StartupCheck RootKeyUnaudited = new(Area,
+        "{0} holds child rows ({1}) but is keyed by a {2} column, where the audit names a root holding children by a uuid or "
+        + "integer key: its children's changes would be kept under no aggregate. Fix: key {0} by a Guid (from context.NewId()) or an "
+        + "integer, stored as one, or a typed id over one (public readonly record struct {0}Id(Guid Value), its key mapped with "
+        + "HasConversion(id => id.Value, value => new {0}Id(value))); a natural key is a unique index beside it.");
+
     public static readonly StartupCheck NoColumnToTouch = new(Area,
         "{0} holds child rows ({1}), so a change to one is written as a write of {0}'s row, but it has no column "
         + "it may set to itself: its key is the store's (an identity) and nothing else is its own. Fix: give {0} a column of its own "

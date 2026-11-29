@@ -4,17 +4,97 @@ namespace Levee;
 /// Who an operation runs as. Established by the host (a key, a session, a job), never by the caller's input. Apps derive
 /// their own principals; their <see cref="IAccessPolicy"/> knows them.
 /// </summary>
-public abstract record Principal(string Subject);
+public abstract record Principal(string Subject)
+{
+    /// <summary>Who it is, as the audit keeps it: never blank, and an opaque id (a token's <c>sub</c>), never an email or a name.</summary>
+    public string Subject { get; init => field = Named(value); } = Named(Subject);
+
+    // Refused as it's made, so no principal the audit could record as no one exists, however the host built it.
+    private static string Named(string subject) => string.IsNullOrWhiteSpace(subject)
+        ? throw new BlankSubjectException(PrincipalChecks.BlankSubject.Format(subject is null ? "null" : $"\"{subject}\""))
+        : subject;
+
+    /// <summary>
+    /// Who the subject is, as the audit and product events record it: a person by default; an app's staff principal
+    /// overrides it with <see cref="SubjectKind.Operator"/>, so what they do isn't counted as a customer's.
+    /// </summary>
+    public virtual SubjectKind Kind => SubjectKind.User;
+
+    /// <summary>
+    /// How the host established it, as the audit and product events record it; null when the app doesn't say. Never the
+    /// credential itself. A job's is its enqueuer's, kept with the job, whatever principal it runs as.
+    /// </summary>
+    public virtual CredentialKind? Credential => null;
+}
+
+/// <summary>
+/// How a caller proved who it is, as Levee records it: a closed set, so what's recorded means the same in every app and every
+/// release. Four, as they differ in what an analyst asks of them: no proof at all; a person's interactive session (a cookie
+/// the host can revoke); a key issued to a client or a tenant (long-lived, a machine's); a token minted by an identity
+/// provider or a link (a bearer's, short-lived, scoped). The platform acting on its own presents none.
+/// </summary>
+public enum CredentialKind
+{
+    None,
+    Session,
+    ApiKey,
+    Token,
+}
+
+/// <summary>Who a principal's subject is, for what's recorded of it: a person, no one, the platform, or the platform's staff.</summary>
+public enum SubjectKind
+{
+    User,
+    Anonymous,
+    System,
+
+    /// <summary>The platform's own staff, acting on a customer's behalf (support, an admin tool): declared by the app's principal.</summary>
+    Operator,
+}
+
+internal static class PrincipalChecks
+{
+    public static readonly RunTimeCheck BlankSubject = new("Security",
+        "A principal was made with the subject {0}, so the audit would record what it wrote as no one's, and every caller "
+        + "without one as the same caller. Fix: resolve a non-blank subject where the Host authenticates the caller, an "
+        + "opaque id that names no one (the token's sub, an API key's id), never an email or a name; a caller with none is "
+        + "answered as no one (return null: 401).");
+}
+
+/// <summary>
+/// A principal made with a blank subject: the host's own bug, answered <c>internal</c> with the fix in its log, never as a
+/// caller to sign in again or retry.
+/// </summary>
+internal sealed class BlankSubjectException(string message) : ArgumentException(message)
+{
+    /// <summary>What a projection answers when the host's principal is refused, under the trace it logs it with.</summary>
+    public static Error Answer(out string trace)
+    {
+        trace = System.Diagnostics.Activity.Current?.TraceId.ToHexString() ?? System.Diagnostics.ActivityTraceId.CreateRandom().ToHexString();
+        // Every call the Host makes so meets it again: a client or a job that retried would only repeat it.
+        return Error.Internal(trace, repeats: true);
+    }
+}
 
 /// <summary>
 /// A caller with no credentials, for what anyone may do (a customer's shared link, a sign-in). The access policy decides
 /// what that is, within what's in no one's scope (<c>Unscoped</c>); an operation that runs in its caller's own scope, or
 /// across every scope, answers it <see cref="ErrorKind.Unauthenticated"/>, since what it lacks is credentials, not permission.
 /// </summary>
-public sealed record AnonymousPrincipal() : Principal("anonymous");
+public sealed record AnonymousPrincipal() : Principal("anonymous")
+{
+    public override SubjectKind Kind => SubjectKind.Anonymous;
+
+    public override CredentialKind? Credential => CredentialKind.None;
+}
 
 /// <summary>The platform acting on its own behalf: bootstrapping, periodic work. The access policy still decides what it may do.</summary>
-public sealed record SystemPrincipal(string Subject) : Principal(Subject);
+public sealed record SystemPrincipal(string Subject) : Principal(Subject)
+{
+    public override SubjectKind Kind => SubjectKind.System;
+
+    public override CredentialKind? Credential => CredentialKind.None;
+}
 
 /// <summary>
 /// A job, running for whoever enqueued it: <see cref="Principal.Subject"/> is theirs, so the audit names them, and
@@ -26,6 +106,8 @@ public sealed record SystemPrincipal(string Subject) : Principal(Subject);
 /// <param name="Scope">The scope of the principal that enqueued it, when it carried one: a caller-scoped operation runs there.</param>
 public sealed record JobPrincipal(string Subject, bool System, string? Scope = null) : Principal(Subject), IScopedPrincipal
 {
+    public override SubjectKind Kind => System ? SubjectKind.System : SubjectKind.User;
+
     string IScopedPrincipal.ScopeKey => Scope ?? "";
 }
 

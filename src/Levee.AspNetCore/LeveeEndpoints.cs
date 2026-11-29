@@ -43,6 +43,10 @@ public static class LeveeEndpointRouteBuilderExtensions
             {
                 return await principal(http) is { } caller ? (caller, null) : (null, Error.Unauthenticated("Sign in first."));
             }
+            catch (BlankSubjectException e)
+            {
+                return (null, Refused(http, e));
+            }
             catch (Exception e) when (!http.RequestAborted.IsCancellationRequested)
             {
                 RecheckFailed(http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Levee.AspNetCore"), e, http.Request.Path);
@@ -77,7 +81,7 @@ public static class LeveeEndpointRouteBuilderExtensions
             }
             // Sent twice is a key, as an empty one is: the dispatcher refuses either rather than guessing which was meant.
             var key = http.Request.Headers["Idempotency-Key"] is { Count: > 0 } sent ? (sent.Count == 1 ? sent[0] ?? "" : "") : null;
-            var result = await dispatcher.SendFromClientAsync(name, input, caller, key, http.RequestAborted);
+            var result = await dispatcher.SendFromClientAsync(Entry.Http, name, input, caller, key, Arrival(http), http.RequestAborted);
             return result.IsSuccess ? Results.Json(result.Value, LeveeJson.Options) : Fail(result.Error, http, options);
         });
         group.MapGet("{name}/events", async (string name, string? input, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
@@ -100,7 +104,7 @@ public static class LeveeEndpointRouteBuilderExtensions
                     return Fail(Error.InvalidInput(e), http, options);
                 }
             }
-            var opened = await dispatcher.OpenFromClientAsync(name, parsed, caller, http.RequestAborted);
+            var opened = await dispatcher.OpenFromClientAsync(Entry.Http, name, parsed, caller, http.RequestAborted, Arrival(http));
             if (!opened.IsSuccess)
             {
                 return Fail(opened.Error, http, options);
@@ -112,6 +116,10 @@ public static class LeveeEndpointRouteBuilderExtensions
                 try
                 {
                     now = await principal(http);
+                }
+                catch (BlankSubjectException e)
+                {
+                    return Refused(http, e);
                 }
                 catch (Exception e) when (!ct.IsCancellationRequested)
                 {
@@ -125,6 +133,10 @@ public static class LeveeEndpointRouteBuilderExtensions
         });
         return group;
     }
+
+    /// <summary>The route the request matched, as its template (never the path, which carries what the caller sent), and its method.</summary>
+    private static HttpArrival Arrival(HttpContext http) =>
+        new((http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "", http.Request.Method);
 
     /// <summary>As the other overload, for a host whose authentication needs no I/O.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by the principal's delegate, not by the optional prefix.")]
@@ -233,6 +245,20 @@ public static class LeveeEndpointRouteBuilderExtensions
     private static readonly Action<ILogger, string, Exception?> RecheckFailedMessage =
         LoggerMessage.Define<string>(LogLevel.Warning, new(1, "RecheckFailed"), "Confirming {Operation}'s caller as its stream was rechecked failed");
 
+    private static readonly Action<ILogger, string, Exception?> PrincipalRefusedMessage =
+        LoggerMessage.Define<string>(LogLevel.Error, new(2, "PrincipalRefused"), "The Host's principal was refused; answered internal ({Trace})");
+
+    /// <summary>The Host made a principal with a blank subject: its bug, logged with the fix, never the caller's to retry.</summary>
+    private static Error Refused(HttpContext http, BlankSubjectException e)
+    {
+        var answer = BlankSubjectException.Answer(out var trace);
+        if (http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Levee.AspNetCore") is { } log)
+        {
+            PrincipalRefusedMessage(log, trace, e);
+        }
+        return answer;
+    }
+
     private static void RecheckFailed(ILogger? log, Exception e, string operation)
     {
         if (log is not null)
@@ -314,3 +340,4 @@ internal sealed class EffectsJson : System.Text.Json.Serialization.JsonConverter
             ? "none"
             : string.Join(", ", Each.Where(e => value.HasFlag(e)).Select(e => JsonNamingPolicy.CamelCase.ConvertName(e.ToString()))));
 }
+

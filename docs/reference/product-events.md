@@ -1,0 +1,58 @@
+# Product events
+
+<!-- generated from src/Levee/Events.cs by tests/Levee.Docs.Tests: LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it. -->
+
+What a drain is sent: each field of a `ProductEvent`, as `JsonLinesEventDrain` writes it (snake_cased), its type and
+what it holds. [Product events](../events.md) has how they're made and drained.
+
+## ProductEvent
+
+One fact about the platform, as a drain receives it: an operation that committed, one that didn't, a stream opened or closed, or an event the app declared. `Source` says how sure it is: `committed` facts are read from the audit, written in the write's own transaction, so none is lost or invented; `observed` ones are buffered in the process and a crash can lose its tail (counted, as an `events.dropped` event). Redacted before it leaves the process, as the audit is: a `SecretAttribute` value is `"[secret]"`, a `PersonalAttribute` one `"[personal]"`. Delivered at least once: `EventId` is what a receiver dedupes on.
+
+| Field | Type | What it holds |
+|---|---|---|
+| `event_id` | `string` | The dedupe key: a committed operation's audit id, its `n`th declared event's `{id}:{n}`; a new one for an observed fact. |
+| `source` | `string` | `committed` (read from the audit: complete) or `observed` (buffered in the process: best effort). |
+| `kind` | `string` | `operation`, `custom` (an event the app declared), `subscription.open`, `subscription.close`, or `events.dropped`. |
+| `event` | `string` | What it's called downstream: the operation's catalog name, or the name its `ProductEventAttribute` gives it; a declared event's name. |
+| `at` | `DateTimeOffset` | When: the time of a committed write's transaction, or an observed call's start. |
+| `operation` | `string?` | The operation that ran (its catalog name), or that a declared event was tracked in. |
+| `scope` | `string?` | The scope it ran in; null at platform scope, in no scope, or before it had one. |
+| `subject` | `string?` | The principal's subject: a surrogate id, never a person's name or address. |
+| `subject_kind` | `string?` | `user`, `anonymous`, `system` or `operator`, as the principal declares (`Kind`). |
+| `credential` | `string?` | How the principal was established (`CredentialKind`): `none`, `session`, `api_key`, `token`. A job's is its enqueuer's. |
+| `entry` | `string?` | What dispatched it: `http`, `mcp`, `job`, `process`, `operation` (another's handler), `subscription` (a stream's handler), `check` (an access policy or admission), or `app` (the app's own code). |
+| `outcome` | `string?` | `ok`, `refused` (the platform said no), `failed` (a bug, or the store unavailable) or `cancelled`. |
+| `error_kind` | `string?` | The error's kind, lowercase, when it didn't end `ok`. |
+| `error_code` | `string?` | The error's code, when it didn't end `ok`: one the catalog declares. |
+| `input` | `JsonElement?` | The operation's input, redacted. |
+| `result` | `JsonElement?` | What it answered, redacted: a committed write's, or a read's. |
+| `properties` | `JsonElement?` | A declared event's own members, redacted; the count of an `events.dropped`. |
+| `aggregates` | `IReadOnlyList<ProductEventAggregate>` | The aggregates a committed write saved. |
+| `trace_id` | `string?` |  |
+| `duration_ms` | `double?` | How long an observed call took; null for a committed one, which the audit doesn't time. |
+| `http` | `ProductEventHttp?` | For an operation sent over Levee's own HTTP endpoints: the route template (never its path), method and status it was answered with. A request that never reached the dispatcher is no product event, only telemetry. |
+| `app_version` | `string?` | The release that wrote it (`AppVersion`). |
+| `ui` | `JsonElement?` | Reserved for the page and the element a request came from, once Levee serves pages; null until then. |
+
+## ProductEventAggregate
+
+An aggregate a committed write saved: its table, its id, and its version as the write found it (null when the write added it) and left it (null when it removed it). Events aren't delivered in the order they committed: one aggregate's are put in order by these, each write's `VersionFrom` the `VersionTo` of the one before it.
+
+| Field | Type | What it holds |
+|---|---|---|
+| `schema` | `string` | The schema of the root's table. |
+| `table` | `string` | The root's table. |
+| `id` | `string` | The root's key, as stored. |
+| `version_from` | `long?` | Its version as the write found it; null when the write added it. |
+| `version_to` | `long?` | Its version as the write left it; null when the write removed it. |
+
+## ProductEventHttp
+
+An operation's request: its route template (`/ops/{name}`, never the path a caller sent), method and status.
+
+| Field | Type | What it holds |
+|---|---|---|
+| `route` | `string` | The route template that answered. |
+| `method` | `string` | The request's method. |
+| `status` | `int` | The status it was answered with. |

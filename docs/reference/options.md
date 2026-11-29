@@ -26,6 +26,24 @@ When and where a job runs. `Unique` skips the insert while an equal job is still
 | `SubscriptionRecheck` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How often a projection checks again that a subscription's caller may still read it (a revoked key, a lost membership), ending the stream when not: a subscription is authorized as it opens, and may outlive that. |
 | `OutcomeTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(5)` | How long the `IOperationOutcome` recorders, together, have to record how an operation ended: built, recording and disposed. The caller waits for them, after the commit too, so past it they're cancelled, logged, and left running, unawaited. |
 | `IdempotencyKeyLifetime` | `TimeSpan` | `TimeSpan.FromHours(24)` | How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. |
+| `AppVersion` | `string?` | `EventFacts.EntryVersion()` | The release writing the audit and product events: the entry assembly's informational version by default, so a fact says which build made it, during a rolling deploy too. |
+
+## Levee.Oxbow
+
+### LeveeEventOptions
+
+How one drain reads the audit and its share of what's observed.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `ConnectionString` | `string?` |  | The drain role's connection string: a role of its own, granted `LeveeSchema.DrainGrants(role)`, which reads every scope's audit and nothing else. Never the app's runtime role, which reads one scope at a time. |
+| `Schema` | `string` | `"public"` | The schema Levee's objects are in. |
+| `BatchSize` | `int` | `500` | How many audit records one read takes. |
+| `Interval` | `TimeSpan` | `TimeSpan.FromSeconds(5)` | How often the drain's job runs: at least a second, as Oxbow's periodic schedule allows. |
+| `RunFor` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How long one run of the job delivers before it ends and leaves the rest to the next, inside Oxbow's job timeout. |
+| `Queue` | `string?` |  | The queue the drain's job is enqueued on: one some process works. |
+| `ObservedFlush` | `TimeSpan` | `TimeSpan.FromSeconds(1)` | How long observed events gather in each process before they're sent, unless a batch fills first: with `Interval` and `BatchSize`, the latency what's downstream of the drain sees. |
+| `ObservedCapacity` | `int` | `10_000` | How many observed events wait for this drain in each process before the newest are dropped and counted. |
 
 ## Levee.Client
 
@@ -86,3 +104,4 @@ What `StartAsync` sets up, beyond Levee's own schema and grants.
 | `Migrate` | `Func<string, CancellationToken, Task>?` |  | The app's schema, run as the owner after Levee's: its migrations (`Database.MigrateAsync`), given the owner's connection string. |
 | `Sql` | `string?` |  | SQL the owner runs after `Migrate`: each table's isolation policy, seed rows. |
 | `Grants` | `string?` |  | SQL the owner runs after Levee's grants: another package's (Oxbow's), or the app's own narrowing. |
+| `DrainRole` | `string?` |  | For an app that drains product events (`AddLeveeEvents`): a role of its own for the drains, granted `LeveeSchema.DrainGrants`, whose connection string is `Drain`. |

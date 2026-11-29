@@ -131,7 +131,8 @@ internal sealed class NotifyFollowersHandler(INoteViews views, IMailer mailer) :
 
 A batch is one job per item, never a worker claiming rows (`for update skip locked`): each item is its own operation and
 transaction, changing one aggregate, retried on its own, and the job's handler checks what's persisted before it acts,
-since `Unique` only skips a job still to run (the digest's guard below is the same shape).
+since `Unique` only skips a job still to run. [Aggregates](aggregates.md#a-rule-across-rows-without-a-row-lock) has the
+shape, with the test that holds it.
 
 ## Long-running work
 
@@ -328,8 +329,8 @@ internal sealed class Charge : IProcess<ChargeDue>
 ```
 <!-- end-snippet -->
 
-- **Before the first operation:** Oxbow's tables installed with no `AddLeveeOxbow` are refused as the database is checked
-  ([Run-time checks](reference/run-time-checks.md#postgres)).
+- **Startup:** Oxbow's tables installed with no `AddLeveeOxbow` stop the Host as it starts
+  ([Startup checks](reference/startup-checks.md#postgres)).
 - **At run time,** each a bug, thrown with its fix ([Run-time checks](reference/run-time-checks.md#jobs)): enqueuing or starting a process anywhere but a running handler (a
   check, a task left running after the handler returned); enqueuing an operation that declares `Idempotency.None` or
   streams; a `[Secret]` in a stored input or step result while jobs don't seal; a process's input or a step's result that
