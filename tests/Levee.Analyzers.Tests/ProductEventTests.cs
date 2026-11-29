@@ -96,6 +96,58 @@ public sealed class ProductEventTests
     }
 
     [Fact]
+    public async Task Track_in_a_nested_or_a_partial_type_is_reported_once()
+    {
+        // A nested type is analyzed on its own, a partial type's parts as one: neither is reported twice nor dropped.
+        const string code = """
+            namespace App.Tests;
+            internal static partial class Billing
+            {
+                public static void Sent<T>(OperationContext context, T sent) where T : class => context.Track(sent);
+                internal static class Inner
+                {
+                    public static Action<object> Later(OperationContext context) => context.Track;
+                }
+            }
+            internal static partial class Billing
+            {
+                public static void Anonymous(OperationContext context) => context.Track(new { Cents = 1 });
+            }
+            """;
+        var orders = new System.Collections.Concurrent.ConcurrentBag<string>();
+        await Parallel.ForEachAsync(Enumerable.Range(0, 100), new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, async (_, _) =>
+        {
+            var output = await Compile("Test", code);
+            orders.Add(string.Join(" | ", output.Errors.Where(e => e.Id == "LEVEE119").OrderBy(e => e.Location.SourceSpan.Start)
+                .Select(e => Message(e)[..Message(e).IndexOf(',', StringComparison.Ordinal)])));
+        });
+
+        Assert.Equal(["context.Track is handed T | context.Track is handed object | context.Track is handed an anonymous type"], orders.Distinct());
+    }
+
+    [Fact]
+    public async Task A_suppressed_Track_is_left_out_and_the_rest_of_its_type_still_reported()
+    {
+        var output = await Probe.CompileAsync(new Probe.Settings("Application", Properties: new Dictionary<string, string> { ["LeveeAllowSuppressions"] = "true" }),
+            """
+            using System;
+            using Levee;
+            namespace App;
+            internal static class Billing
+            {
+            #pragma warning disable LEVEE119 // migrating: the old tracking stays until its event is declared
+                public static void Old(OperationContext context) => context.Track(new { Cents = 1 });
+            #pragma warning restore LEVEE119
+                public static void Sent<T>(OperationContext context, T sent) where T : class => context.Track(sent);
+            }
+            """, "App", [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration]);
+
+        Assert.Equal("context.Track is handed T", Assert.Single(output.Errors, e => e.Id == "LEVEE119") is var found
+            ? Message(found)[..Message(found).IndexOf(',', StringComparison.Ordinal)] : null);
+        Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE006");
+    }
+
+    [Fact]
     public async Task Track_in_top_level_statements_is_held_too()
     {
         var output = await Probe.CompileAsync(new Probe.Settings("Test", Exe: true),

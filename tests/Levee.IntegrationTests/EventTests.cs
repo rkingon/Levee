@@ -622,6 +622,27 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
 
         Assert.Contains($"{role} belongs to {lender}", belongs.MessageText, StringComparison.Ordinal);
         Assert.Contains("the drain's role holds the drain's grants and nothing else", belongs.Hint, StringComparison.Ordinal);
+
+        // The lender holds a grant option and passes it on: the owner's revoke can't take back what the lender granted.
+        var theirs = $"theirs_{Guid.CreateVersion7():N}"[..30];
+        await postgres.ExecuteAsync($"""
+            revoke {lender} from {role};
+            create table {theirs}(v int);
+            grant select on {theirs} to {lender} with grant option;
+            set role {lender};
+            grant select on {theirs} to {role};
+            reset role;
+            """);
+
+        var granted = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.DrainGrants(role)));
+
+        Assert.Contains(theirs, granted.MessageText, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: ", granted.Hint, StringComparison.Ordinal);
+        await using var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(postgres.Owner) { Username = role, Password = "lent" }.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var read = new NpgsqlCommand("select 1 from levee_event_cursor", connection);
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => read.ExecuteNonQueryAsync(Ct));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
     }
 
     [Fact]
