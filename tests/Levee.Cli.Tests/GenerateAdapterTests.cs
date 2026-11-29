@@ -60,9 +60,56 @@ public sealed class GenerateAdapterTests : IDisposable
 
         """;
 
-    /// <summary>The scaffold's shape: an Application declaring <paramref name="port"/>, built; an Adapter project; a Host; a Test project.</summary>
+    private string _port = Prices;
+
+    /// <summary>
+    /// The Application and every Adapter project compiled with Levee's generator where their builds would put them, as the
+    /// command reads them (--no-build): an Adapter project from its sources as they stand, a scaffolded adapter's included.
+    /// </summary>
+    private void Build()
+    {
+        string Bin(string project) => Path.Combine(Path.GetDirectoryName(project)!, "bin", "Debug", "net10.0");
+        void Emit(Generated build, string bin)
+        {
+            Directory.CreateDirectory(bin);
+            foreach (var dll in Directory.GetFiles(build.Directory, "*.dll"))
+            {
+                File.Copy(dll, Path.Combine(bin, Path.GetFileName(dll)), overwrite: true);
+            }
+        }
+        string application;
+        using (var build = new Generated())
+        {
+            build.Compile("Application", "App.Application", [.. Generated.Framework(Generated.Runtime), .. build.Levee()], Generated.Usings, _port);
+            var bin = Bin(Path.Combine(_dir, "src", "App.Application", "App.Application.csproj"));
+            Emit(build, bin);
+            application = Path.Combine(bin, "App.Application.dll");
+        }
+        // What Levee.Http brings, as NuGet would, from beside the tests.
+        var http = Directory.GetFiles(AppContext.BaseDirectory, "*.dll")
+            .Where(f => Path.GetFileName(f) is var n && (n == "Levee.Http.dll" || n.StartsWith("Microsoft.Extensions.", StringComparison.Ordinal) || n.StartsWith("Polly", StringComparison.Ordinal)))
+            .ToList();
+        foreach (var project in Directory.GetFiles(_dir, "*.csproj", SearchOption.AllDirectories).Where(p => File.ReadAllText(p).Contains("<LeveeRole>Adapter</LeveeRole>", StringComparison.Ordinal)))
+        {
+            using var build = new Generated();
+            var sources = Directory.GetFiles(Path.GetDirectoryName(project)!, "*.cs", SearchOption.AllDirectories)
+                .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal)).Select(File.ReadAllText);
+            build.Compile("Adapter", Path.GetFileNameWithoutExtension(project),
+                [.. Generated.Framework(Generated.Runtime), .. build.Levee(), MetadataReference.CreateFromFile(application), .. http.Select(f => MetadataReference.CreateFromFile(f))],
+                [Generated.Usings + " global using System.Net.Http; global using System.Linq; global using System.IO;", .. sources]);
+            foreach (var dll in http)
+            {
+                File.Copy(dll, Path.Combine(build.Directory, Path.GetFileName(dll)), overwrite: true);
+            }
+            File.Copy(application, Path.Combine(build.Directory, "App.Application.dll"), overwrite: true);
+            Emit(build, Bin(project));
+        }
+    }
+
+    /// <summary>The scaffold's shape: an Application declaring <paramref name="port"/>; an Adapter project; a Host; a Test project; all built.</summary>
     private void App(string port = Prices, params string[] adapters)
     {
+        _port = port;
         Write("App.slnx", "<Solution />\n");
         Write("Directory.Packages.props", """
             <Project>
@@ -74,16 +121,6 @@ public sealed class GenerateAdapterTests : IDisposable
 
             """);
         Write("src/App.Application/App.Application.csproj", Project("Application"));
-        using (var build = new Generated())
-        {
-            build.Compile("Application", "App.Application", [.. Generated.Framework(Generated.Runtime), .. build.Levee()], Generated.Usings, port);
-            var bin = Path.Combine(_dir, "src", "App.Application", "bin", "Debug", "net10.0");
-            Directory.CreateDirectory(bin);
-            foreach (var dll in Directory.GetFiles(build.Directory, "*.dll"))
-            {
-                File.Copy(dll, Path.Combine(bin, Path.GetFileName(dll)), overwrite: true);
-            }
-        }
         foreach (var adapter in adapters.DefaultIfEmpty("App.Adapters"))
         {
             Write($"src/{adapter}/{adapter}.csproj", Project("Adapter", "../App.Application/App.Application.csproj"));
@@ -99,6 +136,7 @@ public sealed class GenerateAdapterTests : IDisposable
             """);
         Write("src/App.Host/appsettings.json", "{\n  \"Logging\": {}\n}\n");
         Write("tests/App.Tests/App.Tests.csproj", Project("Test", "../../src/App.Application/App.Application.csproj"));
+        Build();
     }
 
     private string[] Files() => [.. Directory.GetFiles(_dir, "*", SearchOption.AllDirectories)
@@ -129,7 +167,11 @@ public sealed class GenerateAdapterTests : IDisposable
             "+            Error.Unavailable(LeveeErrors.NotImplemented, \"AcmePrices's answer isn't mapped into HomePrice yet.\"));",
             // Registered by the project's own generated registration, wherever the app composes: nothing calls it by hand.
             "+internal static class AcmePricesSetup\n",
-            "+    [AdapterSetup]\n+    internal static void AddAcmePrices(IServiceCollection services, IConfiguration configuration)",
+            // A root that passes no configuration composes; the adapter is told what's unset as it's resolved.
+            "+    [AdapterSetup]\n+    internal static void AddAcmePrices(IServiceCollection services, IConfiguration? configuration)",
+            "+        services.AddLeveeProvider<AcmePricesApi>(http => http.BaseAddress = new Uri(configuration?[\"AcmePrices:Url\"]",
+            // The Test project imports nothing for every file, so the test imports xUnit itself.
+            "+using Xunit;\n",
             "+++ b/tests/App.Tests/AcmePricesTests.cs",
             "+            [\"Providers:HomePrices\"] = \"acme_prices\",",
             "+        var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration);\n",
@@ -164,6 +206,7 @@ public sealed class GenerateAdapterTests : IDisposable
         Assert.Contains("\"HomePrices\": \"acme_prices\"", Read("src/App.Host/appsettings.json"), StringComparison.Ordinal);
 
         Write("src/App.Adapters/AcmePrices.cs", Read("src/App.Adapters/AcmePrices.cs") + "// mapped\n");
+        Build();
         var wired = Files();
         var (again, rerun, _) = await Run([.. Generate, "--write"]);
 
@@ -185,6 +228,7 @@ public sealed class GenerateAdapterTests : IDisposable
     {
         App(Prices + "\n[Port]\npublic interface ISingle { Task<Result<int>> CountAsync(CancellationToken ct); }\n");
         Assert.Equal(0, (await Run([.. For("ISingle"), "--write"])).Code);
+        Build();
 
         var (code, output, error) = await Run([.. For("ISingle"), "--write"]);
 
@@ -198,12 +242,46 @@ public sealed class GenerateAdapterTests : IDisposable
     {
         App(Prices + "\n[Port(SelectedBy = \"Providers:Rates\")]\npublic interface IRates { Task<Result<decimal>> RateAsync(CancellationToken ct); }\n");
         Assert.Equal(0, (await Run([.. Generate, "--write"])).Code);
+        Build();
         var before = Files();
 
         var (code, _, error) = await Run([.. For("IRates"), "--write"]);
 
         Assert.Equal(1, code);
-        Assert.Contains("src/App.Adapters/AcmePrices.cs is there, and isn't AcmePrices's adapter of IRates (AcmePricesRates)", error, StringComparison.Ordinal);
+        Assert.Contains("src/App.Adapters/AcmePrices.cs is there, and its project's build has no AcmePricesRates serving App.Application.IRates", error, StringComparison.Ordinal);
+        Assert.Equal(before, Files());
+    }
+
+    [Fact]
+    public async Task A_port_of_the_same_name_in_another_namespace_is_another_port()
+    {
+        App("""
+            using Levee;
+
+            namespace App.Application
+            {
+                public sealed record Zip3(string Value);
+
+                public sealed record HomePrice(decimal Median);
+
+                [Port(SelectedBy = "Providers:HomePrices")]
+                public interface IHomePrices { Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct); }
+            }
+
+            namespace Other
+            {
+                [Port(SelectedBy = "Providers:Others")]
+                public interface IHomePrices { Task<Result<int>> FindAsync(CancellationToken ct); }
+            }
+            """);
+        Assert.Equal(0, (await Run([.. For("App.Application.IHomePrices"), "--write"])).Code);
+        Build();
+        var before = Files();
+
+        var (code, _, error) = await Run([.. For("Other.IHomePrices"), "--write"]);
+
+        Assert.Equal(1, code);
+        Assert.Contains("its project's build has no AcmePricesHomePrices serving Other.IHomePrices", error, StringComparison.Ordinal);
         Assert.Equal(before, Files());
     }
 
@@ -231,6 +309,7 @@ public sealed class GenerateAdapterTests : IDisposable
         App(Prices, "App.Adapters");
         Write("Vendors/Vendors.csproj", Project("Adapter", "../src/App.Application/App.Application.csproj"));
         Write("Duplicate/Vendors/Vendors.csproj", Project("Adapter", "../../src/App.Application/App.Application.csproj"));
+        Build();
 
         var (exact, output, _) = await Run([.. Generate, "--project", "Vendors"]);
         var (shared, _, error) = await Run([.. Generate, "--project", "Vendors.csproj"]);
@@ -281,6 +360,7 @@ public sealed class GenerateAdapterTests : IDisposable
     [InlineData("--port", "IByRef", "IByRef.TryAsync takes found by reference, and a vendor's answer comes back in the Result. Fix: ")]
     [InlineData("--port", "ILookups", "ILookups declares Lookup and LookupAsync, which name one action of the vendor's (lookup). Fix: ")]
     [InlineData("--port", "IFeeds", "IFeeds's set has an unnamed adapter, Bulk, and a set names every adapter or none (LEVEE108). Fix: ")]
+    [InlineData("--tests", "App.Asserts", "App.Asserts.csproj isn't on xUnit v3 (it references no xunit.v3)")]
     [InlineData("--tests", "App.Specs", "App.Specs.csproj isn't on xUnit v3 (it references no xunit.v3), which the adapter's test is written for. Fix: ")]
     public async Task What_it_cant_scaffold_is_refused_with_its_fix_and_nothing_written(string option, string value, string refusal)
     {
@@ -309,11 +389,14 @@ public sealed class GenerateAdapterTests : IDisposable
             [Port(Many = true)]
             public interface IFeeds { Task<Result<int>> CountAsync(CancellationToken ct); }
             """);
-        Write("src/App.Adapters/Embedded.cs", "internal sealed class Embedded : App.Application.ISingle { }");
-        Write("src/App.Adapters/Bulk.cs", "[Levee.Adapter(Lifetime = Levee.AdapterLifetime.Singleton)]\ninternal sealed class Bulk : App.Application.IFeeds { }");
+        Write("src/App.Adapters/Embedded.cs", "internal sealed class Embedded : App.Application.ISingle { public Task<Levee.Result<int>> CountAsync(CancellationToken ct) => throw new NotImplementedException(); }");
+        // A record, and through an alias: what the build says it implements is what counts.
+        Write("src/App.Adapters/Bulk.cs", "using Feeds = App.Application.IFeeds;\n[Levee.Adapter(Lifetime = Levee.AdapterLifetime.Singleton)]\n"
+            + "internal sealed record Bulk : Feeds { public Task<Levee.Result<int>> CountAsync(CancellationToken ct) => throw new NotImplementedException(); }");
+        Build();
         if (option == "--tests")
         {
-            Write("tests/App.Specs/App.Specs.csproj", Project("Test").Replace("xunit.v3", "NUnit", StringComparison.Ordinal));
+            Write($"tests/{value}/{value}.csproj", Project("Test").Replace("xunit.v3", value == "App.Specs" ? "NUnit" : "xunit.v3.assert", StringComparison.Ordinal));
         }
         var before = Files();
         List<string> args = option == "--tests" ? [.. Generate, option, value] : [.. Generate];
@@ -337,7 +420,8 @@ public sealed class GenerateAdapterTests : IDisposable
             [Port(Many = true)]
             public interface IFeeds { ValueTask<Result<int>> CountAsync(CancellationToken ct); }
             """);
-        Write("src/App.Adapters/Daily.cs", "[Levee.Adapter(\"daily\")]\ninternal sealed class Daily : App.Application.IFeeds { }");
+        Write("src/App.Adapters/Daily.cs", "[Levee.Adapter(\"daily\")]\ninternal sealed class Daily : App.Application.IFeeds { public ValueTask<Levee.Result<int>> CountAsync(CancellationToken ct) => throw new NotImplementedException(); }");
+        Build();
 
         var (_, single, _) = await Run(For("ISingle"));
         var (_, set, _) = await Run(For("IFeeds"));
@@ -355,10 +439,14 @@ public sealed class GenerateAdapterTests : IDisposable
     // Nothing of the setting there: it's added, under the section as the file names it.
     [InlineData("{\n  \"providers\": {\n    \"Rates\": \"fixed\"\n  }\n}\n", "{\n  \"providers\": {\n    \"Rates\": \"fixed\",\n    \"HomePrices\": \"acme_prices\"\n  }\n}\n", null)]
     // Anything of it there is the deployment's, left as it is.
-    [InlineData("{\n  \"Providers\": {\n    \"HomePrices\": {\n      \"Endpoint\": \"https://s3\"\n    }\n  }\n}\n", null, "Providers:HomePrices is a section there, so it's left as it is.")]
-    [InlineData("{\n  \"Providers\": \"s3\"\n}\n", null, "Providers is a value there, not a section, so it's left as it is.")]
+    [InlineData("{\n  \"Providers\": {\n    \"HomePrices\": {\n      \"Endpoint\": \"https://s3\"\n    }\n  }\n}\n", null, "Providers:HomePrices, Providers:HomePrices:Endpoint is there already, so it's left as it is.")]
+    [InlineData("{\n  \"Providers\": \"s3\"\n}\n", null, "Providers is there already, so it's left as it is.")]
+    // A key written flat is the same key: nesting another beside it is a duplicate configuration refuses to load.
+    [InlineData("{\n  \"Providers:HomePrices\": \"existing\"\n}\n", null, "Providers:HomePrices chooses 'existing' in src/App.Host/appsettings.json")]
+    [InlineData("{\n  \"Providers\": {\n    \"HomePrices:Endpoint\": \"https://s3\"\n  }\n}\n", null, "Providers:HomePrices:Endpoint is there already")]
+    [InlineData("{\n  \"Providers:Rates\": \"fixed\"\n}\n", "{\n  \"Providers:Rates\": \"fixed\",\n  \"Providers\": {\n    \"HomePrices\": \"acme_prices\"\n  }\n}\n", null)]
     [InlineData("{\n  \"providers\": {\n    \"homeprices\": \"s3\"\n  }\n}\n", null, "Providers:HomePrices chooses 's3' in src/App.Host/appsettings.json: set it to acme_prices where acme_prices is to serve.")]
-    [InlineData("{\n  \"Providers\": {},\n  \"providers\": {}\n}\n", null, "it names Providers 2 ways, so it's left as it is.")]
+    [InlineData("{\n  \"Providers\": {},\n  \"providers\": {}\n}\n", null, "it names Providers more than one way, so it's left as it is.")]
     [InlineData("{\n    \"Logging\": {}\n}\n", null, "(src/App.Host/appsettings.json is written in a way this doesn't rewrite).")]
     [InlineData("{\n  // the deployment's\n  \"Logging\": {}\n}\n", null, "(src/App.Host/appsettings.json is written in a way this doesn't rewrite).")]
     public async Task The_setting_is_added_only_where_nothing_of_it_is_there(string settings, string? written, string? note)
@@ -421,6 +509,56 @@ public sealed class GenerateAdapterTests : IDisposable
         Assert.Contains("src/App.Host/appsettings.json changed since this read it; nothing was written.", refused.Message, StringComparison.Ordinal);
         Assert.Equal("{ \"theirs\": true }\n", File.ReadAllText(settings));
         Assert.False(File.Exists(created));
+    }
+
+    [Fact]
+    public async Task A_file_that_isnt_UTF_8_is_left_as_it_is_or_refused_and_nothing_written()
+    {
+        App();
+        var settings = Path.Combine(_dir, "src", "App.Host", "appsettings.json");
+        File.WriteAllText(settings, "{\n  \"Logging\": {}\n}\n", System.Text.Encoding.Unicode);
+        var utf16 = File.ReadAllBytes(settings);
+
+        var (code, output, _) = await Run([.. Generate, "--write"]);
+
+        Assert.Equal(0, code);
+        Assert.Contains("(src/App.Host/appsettings.json is written in a way this doesn't rewrite)", output, StringComparison.Ordinal);
+        Assert.Equal(utf16, File.ReadAllBytes(settings));
+
+        App();
+        File.WriteAllText(Path.Combine(_dir, "src", "App.Adapters", "App.Adapters.csproj"), Project("Adapter", "../App.Application/App.Application.csproj"), System.Text.Encoding.Unicode);
+        var before = Files();
+        var (refused, _, error) = await Run([.. Generate, "--write"]);
+        Assert.Equal(1, refused);
+        Assert.Contains("src/App.Adapters/App.Adapters.csproj isn't UTF-8, which this edits alone; nothing was written.", error, StringComparison.Ordinal);
+        Assert.Equal(before, Files());
+    }
+
+    [Fact]
+    public void A_file_changed_between_the_check_and_its_write_is_written_over_by_nothing()
+    {
+        App();
+        var settings = Path.Combine(_dir, "src", "App.Host", "appsettings.json");
+        var csproj = Path.Combine(_dir, "src", "App.Adapters", "App.Adapters.csproj");
+        var plan = new GenerateAdapter.Plan(_dir) { Writing = path => { if (path == settings) { File.WriteAllText(settings, "{ \"theirs\": true }\n"); } } };
+        plan.Edit(csproj, text => text + "<!-- planned -->\n");
+        plan.Edit(settings, text => text + "\n");
+
+        var refused = Assert.Throws<CliException>(plan.Write);
+
+        Assert.Contains("src/App.Host/appsettings.json changed as this wrote it, so it wasn't written; src/App.Adapters/App.Adapters.csproj was.", refused.Message, StringComparison.Ordinal);
+        Assert.Equal("{ \"theirs\": true }\n", File.ReadAllText(settings));
+    }
+
+    [Fact]
+    public async Task A_port_is_named_by_its_arity_so_a_generic_one_of_its_name_is_another()
+    {
+        App(Prices + "\n[Port(SelectedBy = \"Providers:Feed\")]\npublic interface IHomePrices<T> { Task<Result<T>> NextAsync(CancellationToken ct); }\n");
+
+        var (code, output, error) = await Run(For("App.Application.IHomePrices"));
+
+        Assert.Equal((0, ""), (code, error));
+        Assert.Contains("+    public async Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct) =>", output, StringComparison.Ordinal);
     }
 
     [Fact]

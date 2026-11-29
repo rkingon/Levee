@@ -46,6 +46,12 @@ internal static void AddLingo(IServiceCollection services, IConfiguration config
 
 `tests/Sample` holds this whole, with its tests.
 
+A typed client several adapters share (one vendor's transport behind two ports) lives in an Infrastructure project, and
+`[AdapterSetup]` is an Adapter project's alone: the shared client's registration is a public `IServiceCollection`
+extension of the Infrastructure project's (`services.AddAcmeTransport(configuration)`), called from Composition, or from
+the Host when it composes itself. Neither LEVEE013 nor LEVEE015 holds an Infrastructure project's code, so that call is
+the Host's to make; the adapters over the client take it in their constructors, as an adapter takes its own.
+
 ## Scaffolding an adapter
 
 `dotnet levee generate adapter` writes that shape for a port and a vendor, from the port's own signatures:
@@ -58,16 +64,19 @@ dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --a
 It builds the Application project and reads the port from its build. In the Adapter project it writes `AcmePrices.cs`:
 the typed client (`AcmePricesApi`, an action per port method, each answered by a record of the vendor's), the adapter
 (`AcmePricesHomePrices`, named `[Adapter("acme_prices")]` when a setting or a set chooses among adapters) implementing
-each method with its real signature, and its setup (`[AdapterSetup] AddAcmePrices`: the base address from
+each method with its real signature, and its setup (`[AdapterSetup] AddAcmePrices`, taking `IConfiguration?` so a root
+that passes none composes, and reading the rest as the adapter is resolved: the base address from
 `AcmePrices:Url`, a bearer key from `AcmePrices:Key`, timeouts and retries from `AcmePrices:Calls`), which the project's
 generated registration calls wherever the app composes, so no Host or Composition is edited to register it. In the Test
 project it writes `AcmePricesTests.cs`: the port composed as the app composes it, over a fake of the vendor's wire, as
 [Testing an adapter](#testing-an-adapter) has it. Then it adds `Levee.Http` to the Adapter project (at Levee's own
 version), the Adapter project to the Test project and to the composition root if it's the one root and doesn't reference
 it, and the port's setting naming the adapter to the Host's `appsettings.json` when nothing of the setting is there and
-the port has no default, since the Host won't start without it. Anything of the setting there (a value, a section, the
-key in another case), or a file written another way than .NET writes JSON (comments, its own layout), is the
-deployment's: it's left as it is, and the step is listed.
+the port has no default, since the Host won't start without it. Anything of the setting there, as configuration reads
+keys (a value, a section, a key written flat with colons, in any case), or a file written another way than .NET writes
+JSON (comments, its own layout, an encoding but UTF-8), is the deployment's: it's left as it is, and the step is
+listed. Which adapters serve the port, and whether a file of the vendor's name is its own, are read from the Adapter
+projects' builds, by the port's full name and the interfaces each type implements, never from how a source spells them.
 
 Each adapter method answers `not_implemented` from what the vendor answered until its mapping is written, and each test
 holds the port's answer to a value it leaves unwritten (`Unwritten<HomePrice>(...)`, which throws), so what's written

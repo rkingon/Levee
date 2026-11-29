@@ -9,7 +9,22 @@ namespace Levee.Cli.Tests;
 /// </summary>
 public sealed class ScaffoldAdapterTests : IDisposable
 {
-    private readonly string _dir = Directory.CreateTempSubdirectory("levee-scaffold-").FullName;
+    // Its real path: MSBuild resolves the stand-in's absolute references to Levee's projects across a linked temp folder (macOS's /var) one way, and relative paths another.
+    private readonly string _dir = Real(Directory.CreateTempSubdirectory("levee-scaffold-").FullName);
+
+    private static string Real(string path)
+    {
+        var real = Path.GetPathRoot(path)!;
+        foreach (var part in path[real.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            real = Path.Combine(real, part);
+            if (new DirectoryInfo(real).ResolveLinkTarget(returnFinalTarget: true) is { } target)
+            {
+                real = target.FullName;
+            }
+        }
+        return real;
+    }
 
 #if DEBUG
     private const string Configuration = "Debug";
@@ -179,6 +194,7 @@ public sealed class ScaffoldAdapterTests : IDisposable
     public async Task The_scaffold_builds_and_its_behaviour_test_is_red_until_the_mapping_is_written()
     {
         App();
+        var program = Read("src/App.Host/Program.cs");
         string[] generate = ["generate", "adapter", "AcmePrices", "--port", "IHomePrices", "--transport", "http", "--acts", "reads"];
 
         var preview = await Levee(generate);
@@ -189,7 +205,6 @@ public sealed class ScaffoldAdapterTests : IDisposable
         // A port whose type is nested in a generic one builds too.
         var keys = await Levee("generate", "adapter", "AcmeKeys", "--port", "IKeys", "--transport", "http", "--acts", "reads", "--write");
         Assert.True(keys.Code == 0, keys.Output);
-        var program = Read("src/App.Host/Program.cs");
 
         // Red, each step, until what only the vendor and the product know is written: the value the answer means,
         Assert.Contains("Write the HomePrice AcmePrices's answer above means.", await RedAsync(), StringComparison.Ordinal);
@@ -210,7 +225,7 @@ public sealed class ScaffoldAdapterTests : IDisposable
         var rerun = await Levee([.. generate, "--write"]);
         Assert.Contains("  keep    src/App.Adapters/AcmePrices.cs", rerun.Output, StringComparison.Ordinal);
         Assert.Equal(adapter, Read("src/App.Adapters/AcmePrices.cs"));
-        // The Host composes, and its registration reaches the setup: nothing of the Host's was touched.
+        // The Host composes, and its registration reaches the setup: no write touched the Host.
         Assert.Equal(program, Read("src/App.Host/Program.cs"));
 
         var build = await Build();

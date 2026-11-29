@@ -121,6 +121,14 @@ public sealed class OperationGenerator : IIncrementalGenerator
                 .AppendLine("        public static void Register(global::Microsoft.Extensions.DependencyInjection.IServiceCollection services,")
                 .AppendLine("            global::Microsoft.Extensions.Configuration.IConfiguration? configuration = null)")
                 .AppendLine("        {");
+            // Checked before anything is registered, so a root that passed no configuration is told with nothing half-done.
+            if (setups.FirstOrDefault(s => !s.Optional) is { Method: { } required })
+            {
+                source.AppendLine("            if (configuration is null)").AppendLine("            {")
+                    .AppendLine("                throw new global::System.InvalidOperationException(" + Literal($"{required.ContainingType.Name}.{required.Name} sets up {compilation.AssemblyName}'s adapters "
+                        + "from the configuration: pass it to AddLeveeOperations, or take IConfiguration? and read it as the adapter is resolved.") + ");")
+                    .AppendLine("            }");
+            }
             foreach (var h in handlers)
             {
                 var contract = h.Streams ? "ISubscriptionHandler" : "IOperationHandler";
@@ -178,13 +186,24 @@ public sealed class OperationGenerator : IIncrementalGenerator
                     source.AppendLine("            }");
                 }
             }
-            foreach (var (setup, optional) in setups)
+            if (setups.Count > 0)
             {
-                var configuration = optional ? "configuration" : "configuration ?? throw new global::System.InvalidOperationException("
-                    + Literal($"{setup.ContainingType.Name}.{setup.Name} sets up {compilation.AssemblyName}'s adapters from the configuration: pass it to AddLeveeOperations.") + ")";
-                source.AppendLine($"            {setup.ContainingType.ToDisplayString(Global)}.{setup.Name}(services, {configuration});");
+                // Once per collection, however many roots compose it: a provider's typed client registered twice is refused.
+                source.AppendLine("            if (!global::System.Linq.Enumerable.Any(services, static d => d.ServiceType == typeof(SetUp)))").AppendLine("            {")
+                    .AppendLine("                global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, new SetUp());");
+                foreach (var (setup, optional) in setups)
+                {
+                    var name = SyntaxFacts.GetKeywordKind(setup.Name) == SyntaxKind.None ? setup.Name : "@" + setup.Name;
+                    source.AppendLine($"                {setup.ContainingType.ToDisplayString(Global)}.{name}(services, {(optional ? "configuration" : "configuration!")});");
+                }
+                source.AppendLine("            }");
             }
-            source.AppendLine("        }").AppendLine("    }").AppendLine("}");
+            source.AppendLine("        }");
+            if (setups.Count > 0)
+            {
+                source.AppendLine().AppendLine("        private sealed class SetUp { }");
+            }
+            source.AppendLine("    }").AppendLine("}");
         }
         context.AddSource("Levee.Assembly.g.cs", source.ToString());
 
@@ -384,7 +403,8 @@ public sealed class OperationGenerator : IIncrementalGenerator
         const string Configuration = "Microsoft.Extensions.Configuration.IConfiguration";
         static string Named(ITypeSymbol type) => type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString();
         static bool Reachable(INamedTypeSymbol? type) =>
-            type is null || (type.DeclaredAccessibility is Accessibility.Internal or Accessibility.Public && Reachable(type.ContainingType));
+            type is null || (type.DeclaredAccessibility is Accessibility.Internal or Accessibility.Public && !type.IsFileLocal && !type.IsGenericType
+                && Reachable(type.ContainingType));
         List<(IMethodSymbol, bool)> found = [];
         foreach (var method in own.SelectMany(t => t.GetMembers()).OfType<IMethodSymbol>()
             .Where(m => m.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == AdapterSetupAttribute)))
@@ -392,8 +412,11 @@ public sealed class OperationGenerator : IIncrementalGenerator
             var parameters = method.Parameters;
             var why = role != Role.Adapter ? $"it's in a {role} project, where no adapter's registration calls it"
                 : !method.IsStatic || method.IsGenericMethod || method.MethodKind != MethodKind.Ordinary ? "it isn't a static, non-generic method"
-                : method.DeclaredAccessibility != Accessibility.Internal || !Reachable(method.ContainingType)
+                : method.IsAsync ? "it's async, and the app's composition ends before what it awaits does"
+                : method.DeclaredAccessibility != Accessibility.Internal
                     ? "it isn't internal to its project, so something other than its registration may call it, and register it twice"
+                : !Reachable(method.ContainingType)
+                    ? "its registration can't name the type it's in (a generic type, a file-local one, or one private to another): declare it in an internal or public static class"
                 : parameters.Length != 2 || parameters.Any(p => p.RefKind != RefKind.None) || Named(parameters[0].Type) != Services || Named(parameters[1].Type) != Configuration
                     ? "it doesn't take (IServiceCollection services, IConfiguration configuration), which its registration hands it"
                 : !method.ReturnsVoid && Named(method.ReturnType) != Services ? "it answers something other than the IServiceCollection, which no one reads"

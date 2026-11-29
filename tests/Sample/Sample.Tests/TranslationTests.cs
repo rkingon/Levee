@@ -45,7 +45,7 @@ public sealed class TranslationTests : IDisposable
 
     public void Dispose() => _lingo.Dispose();
 
-    private async Task<Result<NoteText>> TranslateAsync(string text, string language, string translator = "lingo")
+    private async Task<Result<NoteText>> TranslateAsync(string text, string language, string translator = "lingo", int roots = 1)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -55,7 +55,11 @@ public sealed class TranslationTests : IDisposable
             ["Lingo:Key"] = "key-1",
             ["Lingo:Calls:RetryDelay"] = "00:00:00",
         }).Build();
-        var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration);
+        var services = new ServiceCollection().AddLogging();
+        for (var root = 0; root < roots; root++)
+        {
+            services.AddLeveeOperations(configuration);
+        }
         services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => _lingo));
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
@@ -105,6 +109,16 @@ public sealed class TranslationTests : IDisposable
 
         Assert.Equal("Hallo", translated.Value.Value);
         Assert.Equal(2, _lingo.Sent.Count);
+    }
+
+    [Fact]
+    public async Task Lingo_is_set_up_once_however_many_roots_compose_one_collection()
+    {
+        _lingo.Answers(HttpStatusCode.OK, """{"translated_text":"Bonjour","detected_source_lang":"en"}""");
+
+        var translated = await TranslateAsync("Hello", "fr", roots: 2);
+
+        Assert.Equal("Bonjour", translated.Value.Value);
     }
 
     [Fact]

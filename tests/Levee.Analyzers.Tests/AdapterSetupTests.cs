@@ -25,10 +25,15 @@ public sealed class AdapterSetupTests
     [InlineData("internal static class Setup { [AdapterSetup] internal static void AddAcme(IServiceCollection services, ref IConfiguration configuration) { } }", true)]
     [InlineData("internal static class Setup { [AdapterSetup] internal static int AddAcme(IServiceCollection services, IConfiguration configuration) => 0; }", true)]
     [InlineData("internal static class Outer { private static class Setup { [AdapterSetup] internal static void AddAcme(IServiceCollection services, IConfiguration configuration) { } } }", true)]
+    [InlineData("internal static class Setup<T> { [AdapterSetup] internal static void AddAcme(IServiceCollection services, IConfiguration configuration) { } }", true)]
+    [InlineData("file static class Setup { [AdapterSetup] internal static void AddAcme(IServiceCollection services, IConfiguration configuration) { } }", true)]
+    [InlineData("internal static class Setup { [AdapterSetup] internal static async void AddAcme(IServiceCollection services, IConfiguration configuration) => await Task.Yield(); }", true)]
+    [InlineData("internal static class Setup { [AdapterSetup] internal static void @class(IServiceCollection services, IConfiguration configuration) { } }", false)]
     public async Task A_setup_is_internal_static_and_takes_what_its_registration_hands_it(string declaration, bool refused)
     {
-        var output = await Compile("Adapter", Usings + "namespace App;\n" + declaration);
+        var output = await Compile("Adapter", Usings + "using System.Threading.Tasks;\nnamespace App;\n" + declaration);
 
+        // What the registration calls is what compiles: a setup it can't name is refused, not written into code that fails.
         Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
         Assert.Equal(refused, output.Ids.Contains("LEVEE118"));
     }
@@ -63,9 +68,40 @@ public sealed class AdapterSetupTests
         Assert.Empty(output.Errors);
         var registration = output.Generated("Levee.Assembly.g.cs");
         Assert.Contains("[assembly: global::Levee.LeveeRegistration(", registration, StringComparison.Ordinal);
-        Assert.Contains("global::App.Setup.AddAcme(services, configuration ?? throw new global::System.InvalidOperationException(\"Setup.AddAcme sets up App.Adapter's adapters from the configuration: pass it to AddLeveeOperations.\"));",
+        // A setup that needs the configuration is told so before anything is registered, so nothing is left half-done.
+        var told = registration.IndexOf("if (configuration is null)", StringComparison.Ordinal);
+        Assert.True(told >= 0 && told < registration.IndexOf("AddSingleton", StringComparison.Ordinal), registration);
+        Assert.Contains("Setup.AddAcme sets up App.Adapter's adapters from the configuration: pass it to AddLeveeOperations, or take IConfiguration? and read it as the adapter is resolved.",
             registration, StringComparison.Ordinal);
+        // Once per collection, however many roots compose it.
+        Assert.Contains("if (!global::System.Linq.Enumerable.Any(services, static d => d.ServiceType == typeof(SetUp)))", registration, StringComparison.Ordinal);
+        Assert.Contains("global::App.Setup.AddAcme(services, configuration!);", registration, StringComparison.Ordinal);
         Assert.Contains("global::App.Setup.AddOther(services, configuration);", registration, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("AddAcme(services, configuration);", true)]
+    [InlineData("System.Action<IServiceCollection, IConfiguration> later = AddAcme;", true)]
+    [InlineData("services.AddSingleton<object>(new object());", false)]
+    public async Task A_setup_is_called_by_its_registration_alone(string call, bool refused)
+    {
+        var output = await Compile("Adapter", Usings + $$"""
+            namespace App;
+            internal static class Setup
+            {
+                [AdapterSetup]
+                internal static void AddAcme(IServiceCollection services, IConfiguration configuration) { }
+
+                [AdapterSetup]
+                internal static void AddOther(IServiceCollection services, IConfiguration configuration)
+                {
+                    {{call}}
+                }
+            }
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Equal(refused, output.Ids.Contains("LEVEE118"));
     }
 
     private const string Adapter = Usings + """
@@ -110,5 +146,30 @@ public sealed class AdapterSetupTests
 
         Assert.Equal(refused, composing.Ids.Contains("LEVEE013"));
         Assert.Equal(refused, composed.Ids.Contains("LEVEE013"));
+    }
+
+    [Fact]
+    public async Task A_client_an_Infrastructure_project_shares_is_registered_by_its_own_extension_which_a_host_calls()
+    {
+        var infrastructure = await Compile("Infrastructure", Usings + """
+            namespace App.Transport;
+            public static class AcmeTransport
+            {
+                public static IServiceCollection AddAcmeTransport(this IServiceCollection services, IConfiguration configuration) => services;
+            }
+            """);
+        Assert.Empty(infrastructure.Errors);
+
+        var host = await Compile("Host", """
+            using App.Transport;
+            using Microsoft.Extensions.Configuration;
+            using Microsoft.Extensions.DependencyInjection;
+            public static class Program
+            {
+                public static void Compose(IServiceCollection services, IConfiguration configuration) => services.AddAcmeTransport(configuration);
+            }
+            """, "App", infrastructure.Reference());
+
+        Assert.Empty(host.Errors);
     }
 }

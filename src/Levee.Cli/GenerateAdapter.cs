@@ -50,15 +50,14 @@ internal static partial class GenerateAdapter
         var tests = Files.ProjectsOf(root, "Test") is { Count: 0 } && args.Option("tests") is null
             ? null
             : Destination(root, workingDirectory, "Test", args.Option("tests"), "--tests", "the Test project its test is written in");
-        if (tests is not null)
-        {
-            await RequireXunitAsync(tests);
-        }
-        var scaffold = new Scaffold(name, port, Files.RootNamespace(adapters), tests is null ? null : Files.RootNamespace(tests), args.Flag("billed"));
+        var xunit = tests is null ? false : await XunitAsync(tests);
+        var scaffold = new Scaffold(name, port, Files.RootNamespace(adapters), tests is null ? null : Files.RootNamespace(tests), args.Flag("billed"), xunit);
         var adapterFile = Path.Combine(Path.GetDirectoryName(adapters)!, $"{name}.cs");
         var testFile = tests is null ? null : Path.Combine(Path.GetDirectoryName(tests)!, $"{name}Tests.cs");
-        Theirs(root, adapterFile, testFile, scaffold, port);
-        Competing(root, adapters, adapterFile, scaffold, port);
+        var serving = await ServingAsync(root, port, args.Flag("no-build"));
+        var own = serving.FirstOrDefault(s => s.Project == adapters && s.Type == $"{scaffold.Namespace}.{scaffold.AdapterClass}");
+        Theirs(root, adapterFile, testFile, scaffold, port, own is not null);
+        Competing(serving.Where(s => s != own).ToList(), scaffold, port);
 
         var plan = new Plan(root);
         plan.Create(adapterFile, scaffold.Adapter());
@@ -146,7 +145,7 @@ internal static partial class GenerateAdapter
     }
 
     /// <summary>The port as its build declares it, every method the adapter implements with its C# signature.</summary>
-    internal sealed record Port(string Name, string Namespace, string Project, string? SelectedBy, string? Default, bool Many,
+    internal sealed record Port(string Name, string FullName, string Namespace, string Project, string? SelectedBy, string? Default, bool Many,
         IReadOnlyList<PortMethod> Methods, IReadOnlyList<string> Namespaces, IReadOnlySet<string> Shadowed)
     {
         public bool Selected => SelectedBy is not null;
@@ -188,7 +187,10 @@ internal static partial class GenerateAdapter
         try
         {
             var assembly = context.LoadFromAssemblyPath(Path.GetFullPath(target));
-            var named = Types(assembly).Where(t => t.IsInterface && (Unticked(t.Name) == name || Unticked(t.FullName ?? "") == name)).ToList();
+            var interfaces = Types(assembly).Where(t => t.IsInterface).ToList();
+            // By its arity too: IFeed names the port IFeed, and only a generic one (IFeed<T>) when there's no other, to be refused as one.
+            var named = interfaces.Where(t => t.Name == name || t.FullName == name).ToList() is { Count: > 0 } exact ? exact
+                : interfaces.Where(t => t.IsGenericType && (Unticked(t.Name) == name || Unticked(t.FullName ?? "") == name)).ToList();
             return [.. named.Select(t => Read(t, context, graph, project))];
         }
         catch (FileNotFoundException e)
@@ -233,7 +235,7 @@ internal static partial class GenerateAdapter
         var nullability = new NullabilityInfoContext();
         var read = methods.Select(m => Method(type, m, names, nullability)).ToList();
         names.Seal(type.Namespace);
-        return new Port(type.Name, type.Namespace ?? "", project,
+        return new Port(type.Name, type.FullName!, type.Namespace ?? "", project,
             settings.GetValueOrDefault("SelectedBy") as string, settings.GetValueOrDefault("Default") as string, settings.GetValueOrDefault("Many") is true,
             [.. read.Select(r => r())], [.. names.Namespaces.Append(type.Namespace ?? "").Where(n => n.Length > 0).Distinct(StringComparer.Ordinal)],
             Scaffold.Named.Where(names.Shadowed).ToHashSet(StringComparer.Ordinal));
@@ -451,7 +453,7 @@ internal static partial class GenerateAdapter
     }
 
     /// <summary>The files of one vendor's adapter of one port, written as the provider docs' own integration is.</summary>
-    private sealed class Scaffold(string name, Port port, string adaptersNamespace, string? testsNamespace, bool billed)
+    private sealed class Scaffold(string name, Port port, string adaptersNamespace, string? testsNamespace, bool billed, bool xunitImported)
     {
         private static readonly string[] AdapterUsings = ["Levee", "Levee.Http", "Microsoft.Extensions.Configuration", "Microsoft.Extensions.DependencyInjection"];
 
@@ -556,15 +558,16 @@ internal static partial class GenerateAdapter
                 {
                     /// <summary>
                     /// {{name}}'s typed client, registered wherever the app composes: its address and its key, read when its first call asks
-                    /// for them (so a deployment that doesn't use {{name}} sets neither), and its calls' timeouts and retries from <c>{{name}}:Calls</c>.
+                    /// for them (so a deployment that doesn't use {{name}}, or a root that passes no configuration, sets neither), and its
+                    /// calls' timeouts and retries from <c>{{name}}:Calls</c>.
                     /// </summary>
                     [{{Q("Levee.AdapterSetupAttribute")}}]
-                    internal static void Add{{name}}({{services}} services, {{configuration}} configuration)
+                    internal static void Add{{name}}({{services}} services, {{configuration}}? configuration)
                     {
-                        services.AddLeveeProvider<{{Api}}>(http => http.BaseAddress = new {{Q("System.Uri")}}(configuration["{{name}}:Url"]
+                        services.AddLeveeProvider<{{Api}}>(http => http.BaseAddress = new {{Q("System.Uri")}}(configuration?["{{name}}:Url"]
                                 ?? throw new {{missing}}({{Literal($"{name}:Url is {name}'s base address, ending in /: set it {where}.")}})),
-                                options => configuration.GetSection("{{name}}:Calls").Bind(options))
-                            .AddHttpMessageHandler(() => new {{name}}Key(configuration["{{name}}:Key"]
+                                options => configuration?.GetSection("{{name}}:Calls").Bind(options))
+                            .AddHttpMessageHandler(() => new {{name}}Key(configuration?["{{name}}:Key"]
                                 ?? throw new {{missing}}({{Literal($"{name}:Key is {name}'s API key: set it {where}.")}})));
                     }
                 }
@@ -588,6 +591,7 @@ internal static partial class GenerateAdapter
             var faked = "_" + Field;
             var usings = TestUsings
                 .Concat(port.Many ? ["Levee"] : [])
+                .Concat(xunitImported ? [] : ["Xunit"])
                 .Concat(port.Namespaces)
                 .Append(adaptersNamespace)
                 .Where(n => n.Length > 0 && n != testsNamespace)
@@ -741,60 +745,79 @@ internal static partial class GenerateAdapter
         };
     }
 
-    /// <summary>
-    /// A file a run of this would write, already there, is this vendor's adapter of this port (a rerun keeps it), or the
-    /// vendor's of another, which a second run must not take for its own.
-    /// </summary>
-    private static void Theirs(string root, string adapterFile, string? testFile, Scaffold scaffold, Port port)
+    /// <summary>A type of an Adapter project's build that implements the port, by the interfaces it implements, and the name it's given.</summary>
+    private sealed record Serving(string Project, string Type, string? Name);
+
+    /// <summary>What serves the port in every Adapter project, read from their builds: the port's own full name, whatever a source spells.</summary>
+    private static async Task<List<Serving>> ServingAsync(string root, Port port, bool noBuild)
     {
-        if (File.Exists(adapterFile) && !Implementing(port.Name).Matches(File.ReadAllText(adapterFile)).Any(m => m.Groups["class"].Value == scaffold.AdapterClass))
+        List<Serving> found = [];
+        foreach (var project in Files.ProjectsOf(root, "Adapter"))
         {
-            throw new CliException($"{Relative(root, adapterFile)} is there, and isn't {scaffold.Vendor}'s adapter of {port.Name} ({scaffold.AdapterClass}): "
-                + $"a vendor's client is written once, for the ports it serves. Fix: add {port.Name}'s adapter to it by hand, or scaffold it under another name; nothing was written.");
+            var build = await CatalogCommand.BuildAsync(project, noBuild);
+            var graph = CatalogCommand.Graph(build.Target, build.Packages);
+            using var context = new MetadataLoadContext(new PathAssemblyResolver([.. CatalogCommand.Frameworks(), .. graph]));
+            try
+            {
+                found.AddRange(Types(context.LoadFromAssemblyPath(Path.GetFullPath(build.Target)))
+                    .Where(t => t is { IsClass: true, IsAbstract: false } && t.GetInterfaces().Any(i => i.FullName == port.FullName))
+                    .Select(t => new Serving(project, t.FullName!, t.GetCustomAttributesData().FirstOrDefault(a => a.AttributeType.FullName == "Levee.AdapterAttribute")
+                        ?.ConstructorArguments.FirstOrDefault().Value as string)));
+            }
+            catch (FileNotFoundException e)
+            {
+                throw new CliException($"Can't read {Path.GetFileName(project)}'s build: it names {e.FileName ?? "an assembly"}, which isn't where its build or restore put it. Fix: build it (dotnet build {Path.GetFileName(project)}).");
+            }
         }
-        if (testFile is not null && File.Exists(testFile) && !Regex.IsMatch(File.ReadAllText(testFile), $@"\b{Regex.Escape(port.Name)}\b", RegexOptions.None, TimeSpan.FromSeconds(1)))
+        return found;
+    }
+
+    /// <summary>
+    /// A file a run of this would write, already there, is this vendor's adapter of this port, as its build says (a rerun
+    /// keeps it); anything else of the name is refused, never taken for the scaffold's own.
+    /// </summary>
+    private static void Theirs(string root, string adapterFile, string? testFile, Scaffold scaffold, Port port, bool built)
+    {
+        if (File.Exists(adapterFile) && !built)
         {
-            throw new CliException($"{Relative(root, testFile)} is there, and doesn't test {port.Name}. Fix: test {port.Name}'s adapter there by hand, or scaffold it under another name; nothing was written.");
+            throw new CliException($"{Relative(root, adapterFile)} is there, and its project's build has no {scaffold.AdapterClass} serving {port.FullName}: it's another port's, "
+                + $"or isn't built. Fix: build it, add {port.Name}'s adapter to it by hand, or scaffold the vendor under another name; nothing was written.");
+        }
+        if (testFile is not null && File.Exists(testFile) && !File.Exists(adapterFile))
+        {
+            throw new CliException($"{Relative(root, testFile)} is there, and the adapter it would test isn't. Fix: move it aside, or scaffold the vendor under another name; nothing was written.");
         }
     }
 
-    /// <summary>The port's other adapters, in every Adapter project's sources: what the new one must sit beside.</summary>
-    private static void Competing(string root, string adapters, string adapterFile, Scaffold scaffold, Port port)
+    /// <summary>The port's other adapters, as their builds have them: what the new one must sit beside.</summary>
+    private static void Competing(List<Serving> others, Scaffold scaffold, Port port)
     {
-        var others = Files.ProjectsOf(root, "Adapter").Append(adapters).Distinct(StringComparer.Ordinal)
-            .SelectMany(p => Directory.EnumerateFiles(Path.GetDirectoryName(p)!, "*.cs", SearchOption.AllDirectories).Where(Source))
-            .Where(f => Path.GetFullPath(f) != Path.GetFullPath(adapterFile))
-            .SelectMany(f => Implementing(port.Name).Matches(File.ReadAllText(f)))
-            .Select(m => (Class: m.Groups["class"].Value, Name: AdapterNamed().Match(m.Groups["attributes"].Value) is { Success: true } a ? a.Groups[1].Value : null))
-            .ToList();
         if (!port.Selected && !port.Many && others is [var existing, ..])
         {
-            throw new CliException($"{port.Name} has exactly one adapter, {existing.Class}, since it names no setting to choose among them. "
+            throw new CliException($"{port.Name} has exactly one adapter, {Simple(existing.Type)}, since it names no setting to choose among them. "
                 + $"Fix: declare it [Port(SelectedBy = \"Providers:{Bare(port.Name)}\")] and name each adapter [Adapter(\"name\")], then run this again.");
         }
-        if (port.Many && others.FirstOrDefault(o => o.Name is null) is { Class.Length: > 0 } unnamed)
+        if (port.Many && others.FirstOrDefault(o => o.Name is null) is { } unnamed)
         {
-            throw new CliException($"{port.Name}'s set has an unnamed adapter, {unnamed.Class}, and a set names every adapter or none (LEVEE108). "
+            throw new CliException($"{port.Name}'s set has an unnamed adapter, {Simple(unnamed.Type)}, and a set names every adapter or none (LEVEE108). "
                 + $"Fix: name each of its adapters [Adapter(\"name\")], then run this again.");
         }
-        if (others.FirstOrDefault(o => o.Name == scaffold.AdapterName) is { Class.Length: > 0 } same)
+        if (others.FirstOrDefault(o => o.Name == scaffold.AdapterName) is { } same)
         {
-            throw new CliException($"{same.Class} is {port.Name}'s adapter named {scaffold.AdapterName} already. Fix: scaffold the vendor under another name.");
+            throw new CliException($"{Simple(same.Type)} is {port.Name}'s adapter named {scaffold.AdapterName} already. Fix: scaffold the vendor under another name.");
         }
+
+        static string Simple(string full) => full[(full.LastIndexOfAny(['.', '+']) + 1)..];
     }
 
-    private static Regex Implementing(string port) =>
-        new($@"(?<attributes>(?:\[[^\]]*\]\s*)*)(?:(?:public|internal|private|protected|sealed|partial|abstract|file)\s+)*class\s+(?<class>\w+)[^{{;]*:[^{{;]*\b{Regex.Escape(port)}\b",
-            RegexOptions.None, TimeSpan.FromSeconds(1));
-
-    [GeneratedRegex("""\bAdapter\s*\(\s*"([^"]*)"\s*[,)]""")]
-    private static partial Regex AdapterNamed();
-
-    /// <summary>The test is xUnit v3's (its TestContext, its runner): a Test project without it is named before anything is written.</summary>
-    private static async Task RequireXunitAsync(string tests)
+    /// <summary>
+    /// Whether the Test project imports Xunit for every file; it must reference xunit.v3 itself, whose TestContext and
+    /// runner the test is written for, or it's named before anything is written.
+    /// </summary>
+    private static async Task<bool> XunitAsync(string tests)
     {
         var start = new System.Diagnostics.ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var argument in new[] { "msbuild", tests, "-getItem:PackageReference", "-nologo" })
+        foreach (var argument in new[] { "msbuild", tests, "-getItem:PackageReference", "-getItem:Using", "-nologo" })
         {
             start.ArgumentList.Add(argument);
         }
@@ -803,24 +826,28 @@ internal static partial class GenerateAdapter
         var errors = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
         var (stdout, _) = (await read, await errors);
-        var packages = new List<string>();
+        List<string> Items(JsonElement items, string kind) => items.TryGetProperty(kind, out var list)
+            ? [.. list.EnumerateArray().Select(r => r.GetProperty("Identity").GetString() ?? "")]
+            : [];
+        var (packages, usings) = (new List<string>(), new List<string>());
         try
         {
             using var json = JsonDocument.Parse(stdout[Math.Max(0, stdout.IndexOf('{', StringComparison.Ordinal))..]);
-            if (json.RootElement.TryGetProperty("Items", out var items) && items.TryGetProperty("PackageReference", out var references))
+            if (json.RootElement.TryGetProperty("Items", out var items))
             {
-                packages.AddRange(references.EnumerateArray().Select(r => r.GetProperty("Identity").GetString() ?? ""));
+                (packages, usings) = (Items(items, "PackageReference"), Items(items, "Using"));
             }
         }
         catch (JsonException)
         {
             // Not what MSBuild reports for an evaluated project: what it references isn't known, and is named below.
         }
-        if (!packages.Any(p => p.Equals("xunit.v3", StringComparison.OrdinalIgnoreCase) || p.StartsWith("xunit.v3.", StringComparison.OrdinalIgnoreCase)))
+        if (!packages.Any(p => p.Equals("xunit.v3", StringComparison.OrdinalIgnoreCase)))
         {
             throw new CliException($"{Path.GetFileName(tests)} isn't on xUnit v3 (it references no xunit.v3), which the adapter's test is written for. "
                 + "Fix: name a Test project that is (--tests), or reference xunit.v3 in it; nothing was written.");
         }
+        return usings.Contains("Xunit", StringComparer.Ordinal);
     }
 
     private static bool Source(string path) =>
@@ -885,48 +912,50 @@ internal static partial class GenerateAdapter
 
     /// <summary>
     /// The port's setting, naming the new adapter, in the one Host's settings: only where it's unset and the port has no
-    /// default, since the Host doesn't start without it then, and only by adding it. A file written another way than this
-    /// would write it (comments, its own layout), or a setting that's there in any form, is the deployment's, left as it is.
+    /// default, since the Host doesn't start without it then, and only by adding it where nothing of it is: no key on its
+    /// path, as configuration reads keys (nested or written flat with colons, in any case). A file that isn't UTF-8 JSON
+    /// written as .NET writes it is the deployment's, left as it is.
     /// </summary>
     private static Selection Select(string settings, string setting, string adapter, string? fallback, string file)
     {
         var manual = $"{setting} chooses the adapter: set it to {adapter} in {file}";
-        var text = Files.Lf(File.ReadAllText(settings));
-        if (Parse(text) is not { } document || document.ToJsonString(Settings) + "\n" != text)
+        if (Plan.Utf8(settings) is not { } text || Parse(text) is not { } document || document.ToJsonString(Settings) + "\n" != text)
         {
             return new(null, $"{manual} ({file} is written in a way this doesn't rewrite).");
         }
+        // Anything at the setting or under it, or a value where a section on its path would be: a section it's added into isn't.
+        var on = Keys(document, "").Where(k => string.Equals(k.Key, setting, StringComparison.OrdinalIgnoreCase)
+            || k.Key.StartsWith(setting + ":", StringComparison.OrdinalIgnoreCase)
+            || (setting.StartsWith(k.Key + ":", StringComparison.OrdinalIgnoreCase) && k.Value is not JsonObject)).ToList();
+        if (on is [{ Value: JsonValue value } only] && string.Equals(only.Key, setting, StringComparison.OrdinalIgnoreCase) && value.TryGetValue<string>(out var chosen))
+        {
+            return string.Equals(chosen.Trim(), adapter, StringComparison.Ordinal) ? new(null, null)
+                : new(null, $"{setting} chooses '{chosen}' in {file}: set it to {adapter} where {adapter} is to serve.");
+        }
+        if (on.Count > 0)
+        {
+            return new(null, $"{manual}: {string.Join(", ", on.Select(k => k.Key))} is there already, so it's left as it is.");
+        }
+        if (fallback is not null)
+        {
+            return new(null, $"{setting} is unset, so {fallback} serves: set it to {adapter} where {adapter} is to.");
+        }
         var path = setting.Split(':');
         JsonObject section = document;
-        for (var i = 0; i < path.Length; i++)
+        foreach (var key in path[..^1])
         {
-            // Configuration's keys are read without regard to case.
-            var found = section.Where(p => string.Equals(p.Key, path[i], StringComparison.OrdinalIgnoreCase)).ToList();
-            var here = string.Join(':', path[..(i + 1)]);
-            if (found.Count > 1)
+            var found = section.Where(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (found.Count > 1 || found is [{ Value: not JsonObject }])
             {
-                return new(null, $"{manual}: it names {here} {found.Count} ways, so it's left as it is.");
+                return new(null, $"{manual}: it names {key} more than one way, so it's left as it is.");
             }
-            if (found.Count == 0)
+            if (found is not [{ Value: JsonObject inner }])
             {
-                return fallback is not null
-                    ? new(null, $"{setting} is unset, so {fallback} serves: set it to {adapter} where {adapter} is to.")
-                    : new(Choose(path, adapter), null);
-            }
-            if (i == path.Length - 1)
-            {
-                return found[0].Value is JsonValue value && value.TryGetValue<string>(out var chosen)
-                    ? string.Equals(chosen.Trim(), adapter, StringComparison.Ordinal) ? new(null, null)
-                        : new(null, $"{setting} chooses '{chosen}' in {file}: set it to {adapter} where {adapter} is to serve.")
-                    : new(null, $"{manual}: {here} is {(found[0].Value?.GetValueKind() switch { JsonValueKind.Object => "a section", JsonValueKind.Array => "a list", _ => "a value" })} there, so it's left as it is.");
-            }
-            if (found[0].Value is not JsonObject inner)
-            {
-                return new(null, $"{manual}: {here} is a value there, not a section, so it's left as it is.");
+                break;
             }
             section = inner;
         }
-        return new(null, null);
+        return new(Choose(path, adapter), null);
 
         static JsonObject? Parse(string text)
         {
@@ -934,21 +963,40 @@ internal static partial class GenerateAdapter
             {
                 return JsonNode.Parse(text) as JsonObject;
             }
-            catch (JsonException)
+            catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException)
             {
                 return null;
+            }
+        }
+
+        // Every key configuration reads from the file, and the node it reads it from: a section, a value, a list's item.
+        static IEnumerable<(string Key, JsonNode? Value)> Keys(JsonNode? node, string prefix)
+        {
+            var children = node switch
+            {
+                JsonObject o => o.Select(p => (p.Key, p.Value)),
+                JsonArray a => a.Select((v, i) => (i.ToString(CultureInfo.InvariantCulture), v)),
+                _ => [],
+            };
+            foreach (var (key, child) in children)
+            {
+                var full = prefix.Length == 0 ? key : $"{prefix}:{key}";
+                yield return (full, child);
+                foreach (var nested in Keys(child, full))
+                {
+                    yield return nested;
+                }
             }
         }
 
         // Each section on the path as the file already names it, the setting added under the last that's there.
         static Func<string, string> Choose(string[] path, string adapter) => text =>
         {
-            var document = Parse(text)!;
+            var document = Parse(text) ?? throw new CliException("The settings changed since this read them; nothing was written. Fix: run it again.");
             var section = document;
             foreach (var key in path[..^1])
             {
-                var existing = section.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase));
-                if (existing.Value is JsonObject inner)
+                if (section.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase)).Value is JsonObject inner)
                 {
                     section = inner;
                     continue;
@@ -964,12 +1012,16 @@ internal static partial class GenerateAdapter
 
     /// <summary>
     /// What the command would change: each file it creates, unless one is there (kept, whatever it holds), and each it
-    /// edits, by insertions alone, read as LF and written back with the line breaks and byte-order mark it had. Written only
-    /// if nothing it read has changed since.
+    /// edits, by insertions alone, read as LF and written back with the line breaks and byte-order mark it had. A file that
+    /// isn't UTF-8 is refused. Each file is written only if it's still as it was read, checked as it's written, under a lock.
     /// </summary>
     internal sealed class Plan(string root)
     {
-        private sealed record Read(string? Raw, string? Before, string After);
+        private sealed record Read(byte[]? Raw, string? Before, string After);
+
+        private static readonly UTF8Encoding Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+        private static readonly byte[] Bom = [0xEF, 0xBB, 0xBF];
 
         private readonly Dictionary<string, Read> _changes = new(StringComparer.Ordinal);
 
@@ -982,7 +1034,7 @@ internal static partial class GenerateAdapter
         {
             if (File.Exists(path))
             {
-                if (Files.Lf(File.ReadAllText(path)) != content)
+                if (Utf8(path) is not { } there || Files.Lf(there) != content)
                 {
                     Kept.Add(path);
                 }
@@ -995,36 +1047,87 @@ internal static partial class GenerateAdapter
         {
             if (!_changes.TryGetValue(path, out var planned))
             {
-                var raw = Raw(path);
-                planned = new(raw, Files.Lf(Text(raw)), Files.Lf(Text(raw)));
+                var raw = File.ReadAllBytes(path);
+                var text = Decode(raw) ?? throw new CliException($"{Display(path)} isn't UTF-8, which this edits alone; nothing was written. Fix: save it as UTF-8, or make its change by hand.");
+                planned = new(raw, Files.Lf(text), Files.Lf(text));
             }
             _changes[path] = planned with { After = edit(planned.After) };
         }
 
         public string Display(string path) => Relative(root, path);
 
+        /// <summary>Called as each file is about to be written: what a test changes there, between the check and the write.</summary>
+        internal Action<string>? Writing { get; init; }
+
         public void Write()
         {
             var changes = _changes.Where(c => c.Value.Before != c.Value.After).ToList();
-            if (changes.FirstOrDefault(c => c.Value.Raw is null ? File.Exists(c.Key) : !File.Exists(c.Key) || Raw(c.Key) != c.Value.Raw) is { Key: { } changed })
+            foreach (var (path, read) in changes)
             {
-                throw new CliException($"{Display(changed)} changed since this read it; nothing was written. Fix: run it again.");
+                try
+                {
+                    if (read.Raw is null ? File.Exists(path) : !File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(read.Raw))
+                    {
+                        throw new IOException("changed");
+                    }
+                }
+                catch (IOException)
+                {
+                    throw new CliException($"{Display(path)} changed since this read it; nothing was written. Fix: run it again.");
+                }
             }
+            List<string> written = [];
             foreach (var (path, read) in changes)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                var text = read.Raw is not null && Text(read.Raw).Contains("\r\n", StringComparison.Ordinal) ? read.After.Replace("\n", "\r\n", StringComparison.Ordinal) : read.After;
-                var bom = read.Raw is not null && read.Raw.StartsWith(ByteOrderMark, StringComparison.Ordinal);
-                File.WriteAllText(path, text, new UTF8Encoding(bom));
+                Writing?.Invoke(path);
+                try
+                {
+                    // Held from the check to the write, so nothing written between them is written over.
+                    using var file = new FileStream(path, read.Raw is null ? FileMode.CreateNew : FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                    if (read.Raw is not null)
+                    {
+                        using var current = new MemoryStream();
+                        file.CopyTo(current);
+                        if (!current.ToArray().AsSpan().SequenceEqual(read.Raw))
+                        {
+                            throw new IOException("changed");
+                        }
+                        file.SetLength(0);
+                    }
+                    file.Write(Encode(read));
+                    written.Add(Display(path));
+                }
+                catch (IOException)
+                {
+                    throw new CliException($"{Display(path)} changed as this wrote it, so it wasn't written{(written.Count == 0 ? ", nor anything else" : $"; {string.Join(", ", written)} was")}. Fix: look at it, then run it again.");
+                }
             }
         }
 
-        private const string ByteOrderMark = "\uFEFF";
+        /// <summary>The file's text if it's UTF-8 (a byte-order mark aside), or null.</summary>
+        public static string? Utf8(string path) => Decode(File.ReadAllBytes(path));
 
-        // As the bytes hold it, a byte-order mark included, so a file that changed by a byte is told from one that didn't.
-        private static string Raw(string path) => new UTF8Encoding(false).GetString(File.ReadAllBytes(path));
+        private static string? Decode(byte[] raw)
+        {
+            try
+            {
+                var text = Strict.GetString(raw.AsSpan().StartsWith(Bom) ? raw[Bom.Length..] : raw);
+                // UTF-16 without its mark decodes as UTF-8 with a NUL beside each character.
+                return text.Contains('\0', StringComparison.Ordinal) ? null : text;
+            }
+            catch (DecoderFallbackException)
+            {
+                return null;
+            }
+        }
 
-        private static string Text(string raw) => raw.StartsWith(ByteOrderMark, StringComparison.Ordinal) ? raw[1..] : raw;
+        private static byte[] Encode(Read read)
+        {
+            var crlf = read.Raw is not null && Decode(read.Raw)!.Contains("\r\n", StringComparison.Ordinal);
+            var text = Strict.GetBytes(crlf ? read.After.Replace("\n", "\r\n", StringComparison.Ordinal) : read.After);
+            return read.Raw is not null && read.Raw.AsSpan().StartsWith(Bom) ? [.. Bom, .. text] : text;
+        }
     }
 
     /// <summary>The change as a unified diff, three lines of context around each hunk.</summary>

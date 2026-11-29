@@ -1231,20 +1231,30 @@ internal sealed class Quota(IUsage usage) : IAdmission
 What an adapter needs beyond its ports (a provider's typed client, its options, a vendor's SDK) is registered once,
 wherever the app composes: a Host that composes itself, a Composition project, a Tool, a test. A method marked
 `[AdapterSetup]` is that registration: the Adapter project's generated registration calls it from every root's
-`AddLeveeOperations`, with the root's configuration, so no Host or Composition calls it, and a Host that composes itself
-needs no exception to LEVEE013. So it's held to what its registration can call and nothing else can: an internal static
-method of an Adapter project, taking `(IServiceCollection services, IConfiguration configuration)` and answering nothing
-or the `IServiceCollection`. Public, it could be called by hand as well, and a provider registered twice is refused as
-the app starts. One taking `IConfiguration?` is handed none when the root passed none; otherwise a root that passes none
-is told to.
+`AddLeveeOperations`, with the root's configuration, once per service collection however many roots compose it, so no
+Host or Composition calls it, and a Host that composes itself needs no exception to LEVEE013. So it's held to what its
+registration can call, and to being called by nothing else: an internal static method of an Adapter project, neither
+generic nor async (the app's composition would end before what it awaits), in a type the registration can name (not a
+generic type, a file-local one or one private to another), taking `(IServiceCollection services, IConfiguration
+configuration)` and answering nothing or the `IServiceCollection`. A call to it written by hand, from another setup or
+anywhere else in its project, is refused: it would set it up twice, and a provider registered twice is refused as the
+app starts.
+
+One taking `IConfiguration?` is handed none when the root passed none, and reads what it needs as the adapter is
+resolved, so a root that never resolves the adapter (a Tool, a test of something else) composes without it. One taking
+`IConfiguration` needs it: a root that passes none is told so before anything of the project is registered.
+
+A typed client several adapters share is an Infrastructure project's, with a registration of its own that Composition,
+or a Host that composes itself, calls ([providers.md](providers.md)).
 
 ```csharp
 // Adapter: called by the project's registration, wherever the app composes
 internal static class AcmeSetup
 {
     [AdapterSetup]
-    internal static void AddAcme(IServiceCollection services, IConfiguration configuration) =>
-        services.AddLeveeProvider<AcmeApi>(http => http.BaseAddress = new Uri(configuration["Acme:Url"]!));
+    internal static void AddAcme(IServiceCollection services, IConfiguration? configuration) =>
+        services.AddLeveeProvider<AcmeApi>(http => http.BaseAddress = new Uri(configuration?["Acme:Url"]
+            ?? throw new InvalidOperationException("Acme:Url is Acme's base address: set it wherever Acme serves.")));
 }
 
 // Wrong: public, so a Host or Composition could register it again (LEVEE118)

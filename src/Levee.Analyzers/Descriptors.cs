@@ -310,6 +310,10 @@ internal static class Descriptors
         "LEVEE118", "An adapter's setup is its registration's to call",
         "{0} is marked [AdapterSetup], but {1}. Fix: declare it in the Adapter project whose adapter needs it, as internal static void AddAcme(IServiceCollection services, IConfiguration configuration) (returning the IServiceCollection, if you like): the project's generated registration calls it wherever the app composes, so nothing else does");
 
+    public static readonly DiagnosticDescriptor AdapterSetupCalled = Rule(
+        "LEVEE118", "An adapter's setup is its registration's to call",
+        "{0} is marked [AdapterSetup], so its project's registration calls it wherever the app composes, and this call would set it up a second time. Fix: remove the call, and compose with AddLeveeOperations, which calls it once; a setup that needs another's registrations takes them from what that one registers");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
