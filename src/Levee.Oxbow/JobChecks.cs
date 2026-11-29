@@ -1,0 +1,32 @@
+namespace Levee.Oxbow;
+
+/// <summary>What enqueuing a job or starting a process refuses, as it's asked: each a bug, thrown with its fix.</summary>
+internal static class JobChecks
+{
+    private const string Area = "Jobs";
+
+    private const string Seal = "or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.";
+
+    public static readonly RunTimeCheck NotFromHandler = new(Area,
+        "{0} only from an operation's handler, as it runs, in its transaction: {1}. Fix: call it from the handler, awaited before it returns.");
+
+    public static readonly RunTimeCheck Streams = new(Area,
+        "{0} streams, and a job runs an operation that answers once. Fix: enqueue an operation that does the work; the subscription reads what it "
+        + "wrote.");
+
+    public static readonly RunTimeCheck NotRepeatable = new(Area,
+        "{0} can't run as a job: jobs run at least once, and it declares that repeating it isn't safe (Idempotency.None). Fix: declare what a "
+        + "repeat does, Idempotent (it leaves the same state) or Conflicts (it's refused), as LEVEE105 says.");
+
+    public static readonly RunTimeCheck SecretInput = new(Area,
+        "{0} can't run as a job: its input {1} is a secret, and job inputs are stored. Fix: pass a reference to it, " + Seal);
+
+    public static readonly RunTimeCheck SecretProcessInput = new(Area,
+        "{0} can't start a process: its input {1} is a secret, and a process's input is stored. Fix: pass a reference to it, " + Seal);
+
+    public static readonly RunTimeCheck NoProcess = new(Area,
+        "No IProcess<{0}> is registered to run what this starts. Fix: implement it in Application, where the generated registration finds it.");
+
+    public static readonly RunTimeCheck StartedFromRead = new(Area,
+        "{0} declares only reads, and starting a process is an effect. Fix: start it from an operation that declares Effects.Write.");
+}

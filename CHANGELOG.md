@@ -179,6 +179,9 @@ equal twin.
   calls, still writes a record naming none. Neither is executable by `PUBLIC` any more (Postgres grants a new function to
   it, and the five-argument one was, since alpha.1): `Upgrade` revokes it, and `Grants` grants both to the runtime role.
   The audit's insert policies hold them when the schema's owner is an ordinary role.
+- A subscription's watch that falls behind is told to read again: it still keeps the newest 1,024 signals and loses the
+  older ones, and now gets a signal with no key before the next one it reads, as after a dropped listening connection.
+  Before, the lost signals' changes went unheard until something changed again.
 
 ### Levee.Oxbow
 - Oxbow works the queue as the jobs role: `AddLeveeOxbow(Func<IServiceProvider, NpgsqlDataSource>? jobs, configure)`
@@ -486,6 +489,15 @@ equal twin.
 - [Telemetry](docs/telemetry.md) follows the template: what Levee emits with nothing instrumented and what it never
   does, the exporter as a compiled snippet (`docs/Examples`' Host now wires it, as the scaffold does), and a section
   for alpha.5's product events. `#spans` moved to `#operation-spans`, and `#whats-next` to `#product-events`.
+- [Jobs & processes](docs/jobs.md) and [Subscriptions](docs/subscriptions.md) follow the guide template, their code
+  compiled (`docs/Examples`, with LEVEE115's and LEVEE022's wrong shapes). Jobs: committed together, an operation as a
+  job (a vendor's key taken from the input), work across workers (one job per item, on the aggregates guide), processes
+  and their steps, scheduled work, and which process works which queue. Subscriptions: opening and rechecking, following
+  changes, the wire, and how a stream fails mid-way. Oxbow's tables installed with no `AddLeveeOxbow` are refused with
+  the fix of registering Oxbow where the app composes, rather than in the Host alone. Their run-time refusals
+  (enqueuing or starting a process outside the running handler, an operation a job can't repeat, a secret in what a job
+  stores, a step's null or secret result, a process sending what may not run again, a signal raised or watched where it
+  can't be) are run-time checks, each with its fix.
 
 ## 0.0.1-alpha.4.2 (2026-11-28)
 

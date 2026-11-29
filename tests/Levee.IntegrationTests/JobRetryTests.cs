@@ -5,6 +5,7 @@ using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Oxbow;
 using Sample.Adapters;
@@ -19,9 +20,13 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private IHost Build(bool principalsThatThrowOnCleanup = false)
+    private IHost Build(bool principalsThatThrowOnCleanup = false, Logs? logs = null)
     {
         var builder = Host.CreateApplicationBuilder();
+        if (logs is not null)
+        {
+            builder.Logging.AddProvider(logs);
+        }
         builder.Configuration["Sample:BannedWords"] = "list";
         var services = builder.Services;
         services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
@@ -155,7 +160,8 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
     [Fact]
     public async Task An_admission_enqueues_nothing_and_what_it_checks_commits_nothing()
     {
-        using var host = Build();
+        var logs = new Logs();
+        using var host = Build(logs: logs);
         await host.StartAsync(Ct);
         var tenant = $"t{Guid.NewGuid():N}";
         var id = Guid.CreateVersion7();
@@ -166,6 +172,9 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
 
         Assert.Equal(ErrorKind.Internal, checkedWrite.Error!.Kind);
         Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where args::text like '%' || $1 || '%'", id.ToString()));
+        Assert.Contains(logs.Entries, e => e.Exception?.Message.StartsWith(
+            "A job is enqueued only from an operation's handler, as it runs, in its transaction: probe.enqueued_by_its_admission's handler isn't what's running",
+            StringComparison.Ordinal) == true && e.Exception.Message.EndsWith(". Fix: call it from the handler, awaited before it returns.", StringComparison.Ordinal));
     }
 
     [Fact]

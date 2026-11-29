@@ -82,3 +82,26 @@ internal sealed class FixedHomePrices : IHomePrices
         Task.FromResult<Result<HomePrice>>(Error.NotFound("prices.unknown", $"No prices for {area.Value}."));
 }
 // end-snippet
+
+internal sealed class EfNoteViews(AppDbContext db) : INoteViews
+{
+    public async Task<IReadOnlyList<NoteView>> ListAsync(string tenant, CancellationToken ct) =>
+        await db.Notes.Where(n => n.Tenant == tenant).OrderBy(n => n.CreatedAt).Select(n => new NoteView(n.Id, n.Text, n.CreatedAt)).ToListAsync(ct);
+
+    public Task<NoteView?> FindAsync(Guid id, CancellationToken ct) =>
+        db.Notes.Where(n => n.Id == id).Select(n => new NoteView(n.Id, n.Text, n.CreatedAt)).FirstOrDefaultAsync(ct);
+}
+
+internal sealed class OutboxMailer : IMailer
+{
+    public Task<Result<Unit>> SendAsync(Mail mail, string key, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+internal sealed class SqlDigests(AppDbContext db) : IDigests
+{
+    public async Task<bool> SentAsync(string tenant, DateOnly day, CancellationToken ct) =>
+        await db.Database.SqlQuery<bool>($"select exists (select 1 from digests where tenant = {tenant} and day = {day}) as \"Value\"").SingleAsync(ct);
+
+    public Task RecordAsync(string tenant, DateOnly day, int notes, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync($"insert into digests (tenant, day, notes) values ({tenant}, {day}, {notes}) on conflict (tenant, day) do nothing", ct);
+}

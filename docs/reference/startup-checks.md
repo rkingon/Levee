@@ -348,7 +348,7 @@ This process works Oxbow's queue or periodic jobs (…) but was given no jobs ro
 ### Oxbow unregistered
 
 ```text wrap
-Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches a queue no one holds: …. Fix: register it in the Host, services.AddLeveeOxbow(jobs) (Levee.Oxbow, on the jobs role's data source), or drop Oxbow's tables if the app runs no jobs; never isolate or share them.
+Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches a queue no one holds: …. Fix: register it where the app composes, services.AddLeveeOxbow() (Levee.Oxbow), or drop Oxbow's tables if the app runs no jobs; never isolate or share them.
 ```
 
 ### Registered twice

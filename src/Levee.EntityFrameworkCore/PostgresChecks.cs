@@ -72,7 +72,7 @@ internal static class PostgresChecks
 
     public static readonly StartupCheck OxbowUnregistered = new(Area,
         "Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches a queue "
-        + "no one holds: {0}. Fix: register it in the Host, services.AddLeveeOxbow(jobs) (Levee.Oxbow, on the jobs role's data source), or drop Oxbow's tables if the app "
+        + "no one holds: {0}. Fix: register it where the app composes, services.AddLeveeOxbow(jobs) (Levee.Oxbow, on the jobs role's data source), or drop Oxbow's tables if the app "
         + "runs no jobs; never isolate or share them.");
 
     private const string HoldChild =
