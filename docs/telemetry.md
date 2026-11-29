@@ -4,9 +4,10 @@
 
 Levee emits a span for every operation sent, subscription opened, stream rechecked and process run, one histogram of how
 each call ended, and a log of each bug under its trace, through .NET's own `ActivitySource` and `Meter`, with nothing for
-the app to instrument. None of it holds a body, an input, a subject, a scope key or an id, and every server span of
-ASP.NET Core's is cut to an allowlist of seven bounded attributes as it stops. A trace is shipped and kept elsewhere,
-under another store's retention, so it says what the platform decided and never what a caller sent or who they are.
+the app to instrument. Levee's own spans and metric carry only what it decided (no body, input, subject, scope key or
+id), and every server span of ASP.NET Core's keeps only seven attribute names as it stops, whoever wrote them. A trace is
+shipped and kept under another store's retention, so what the app writes (a value under a kept name, its own spans, an
+exception's message in the log) is the app's to keep free of what a caller sent or who they are.
 
 ## You write
 
@@ -123,7 +124,7 @@ Its count is the outcomes, by `levee.operation`, `levee.call`, `levee.transactio
 `levee.error.code` and `error.type`. Every one is bounded by the catalog: a code is one the operation, Levee or a refusal
 declares, or `_OTHER` (a code built at run time stays on its span, and in the log that names it undeclared); a kind is
 one of `ErrorKind`'s. Nothing that grows with callers is ever a dimension. It's recorded while the call's span is
-current, so an exemplar points at its trace.
+current, so an exemplar can point at its trace (as sampling and exemplar collection allow).
 
 ## Jobs and processes
 
@@ -200,8 +201,9 @@ from.
 
 ## What holds it
 
-- **No rule:** the app writes nothing against Levee's telemetry that could compile wrong. The request span's allowlist
-  and Levee's own attributes are held as the span stops, with nothing for the app to write or forget.
+- **No rule:** the app writes nothing against Levee's telemetry that could compile wrong. ASP.NET Core's server spans
+  are cut to the allowlist as they stop; Levee's own spans are written only with the attributes above, from what the
+  dispatcher decided. Neither has anything for the app to write or forget.
 - **No startup or run-time check:** none of the [startup checks](reference/startup-checks.md) or
   [run-time checks](reference/run-time-checks.md) is this area's.
 - **Tests:** `ServerSpanTests` exports through OpenTelemetry's SDK as the scaffold wires it, and as OpenTelemetry's
@@ -212,7 +214,7 @@ from.
 
 ## Your choice
 
-The exporter and the backend (OTLP, any exporter of OpenTelemetry's, or none: without one, no span is made), how traces
+The exporter and the backend (OTLP, any exporter of OpenTelemetry's, or none: without one, spans aren't shipped), how traces
 are sampled (Levee's listener asks for nothing, so the app's sampler decides), log levels, and the app's own spans. What
 the app wants said about a request goes on a span of its own, a child of the request's, held by the app to Levee's rule:
 no subject, id or input. What a request's span holds, Levee's attribute names, the metric's dimensions and what counts as
