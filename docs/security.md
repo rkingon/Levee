@@ -107,7 +107,7 @@ public Task<Result<IReadOnlyList<TenantView>>> EveryTenantAsync(CancellationToke
 | Part | Trusted for | Held by |
 |---|---|---|
 | The Host's authentication | Who the caller is: it makes the principal | The app; Levee takes the principal as given |
-| The principal | What the access policy decides on, and the audit's subject | Made only in Composition, a Host, a Tool or a test (LEVEE021); never read from the input |
+| The principal | What the access policy decides on, and the audit's subject | Made only in Composition, a Host, a Tool or a test (LEVEE021); never read from the input; never with a blank subject |
 | The access policy | Whether this caller may run this operation in this scope | Asked once per operation, before the transaction opens; reads the scope's key (LEVEE113) |
 | The scope | Which rows the operation reaches | Set by the unit of work as transaction settings (`levee.scope`, `levee.platform`); row-level security holds every table to it |
 | The runtime role | Nothing beyond its grants | No superuser, owns nothing, doesn't bypass row-level security; granted Levee's tables a policy holds and, with jobs, Oxbow's queue ([Postgres & RLS](postgres.md#the-runtime-role)) |
@@ -134,7 +134,7 @@ What someone who has each can and can't do:
 Without row-level security, the runtime role reaches only Oxbow's tables, and only when jobs are installed (`--jobs`):
 `oxbow_job`, `oxbow_queue`, `oxbow_leader`, `oxbow_batch`, `oxbow_periodic_job` and `oxbow_rate_limit` to read and write,
 `oxbow_job_step` to read and add to, `oxbow_migration` to read. Every other table it reaches is held by a policy, checked
-before its first operation. Separating tenants against hostile code is the database's roles (a role per tenant, a
+as the Host starts. Separating tenants against hostile code is the database's roles (a role per tenant, a
 database per service), not Levee's.
 
 The audit is the dispatcher's record of each write operation, not a log of the database: a write inside an operation
@@ -177,12 +177,15 @@ A denial's log names the operation and the reason, never the caller.
   declares (LEVEE111); a check decides and doesn't act (LEVEE117); a read answers no secret (LEVEE116). Turning the rules
   off is refused too (LEVEE006, LEVEE009): by property, by severity or a global config's `build_property.Levee*`, by a
   generated-file header, or by a Test role on a project with no test framework.
-- **The Host's start** refuses a second context, a context the guard can't reach and a separate context connecting as
-  the app's role: the Host doesn't start ([startup checks](reference/startup-checks.md#postgres)).
-- **The first operation** of each process against a database checks the role row-level security must bind and every
-  table and view it reaches, and fails with the fix, answered `internal`, until they hold: the Host starts, since the
-  check needs a connection. At run time, too, the app's context refuses any command outside an operation's transaction: a
-  seeder, a hosted loop, a context resolved by hand ([run-time checks](reference/run-time-checks.md#postgres)).
+- **The Host's start** refuses a second context, a context the guard can't reach, a separate context connecting as the
+  app's role, a role row-level security doesn't bind, and a table or view it reaches that row-level security doesn't
+  hold: connected as the app's role, before any hosted service starts, so the Host doesn't start
+  ([startup checks](reference/startup-checks.md#postgres)). A database start didn't reach (a connection chosen per call)
+  is checked by its first operation, answered `internal` until it holds.
+- **At run time** the app's context refuses any command outside an operation's transaction: a seeder, a hosted loop, a
+  context resolved by hand ([run-time checks](reference/run-time-checks.md#postgres)); a principal made with a blank
+  subject is refused as it's made, and a projection answers it `internal`
+  ([run-time checks](reference/run-time-checks.md#security)).
 - **The database** refuses an undeclared write (a read-only transaction), a row outside the scope (row-level security),
   and any change to an audit record (no grant of it).
 - **Where it stops:**

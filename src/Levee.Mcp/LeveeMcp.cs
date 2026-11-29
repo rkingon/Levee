@@ -161,6 +161,16 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
                 ? (name, input, ct) => remote(request, name, input, ct)
                 : await InProcessAsync(request);
         }
+        catch (BlankSubjectException e)
+        {
+            // The host's bug, as over HTTP: logged with the fix, never the caller's to retry.
+            var answer = BlankSubjectException.Answer(out var trace);
+            if (request.Services?.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("Levee.Mcp") is { } refused)
+            {
+                PrincipalRefusedMessage(refused, trace, e);
+            }
+            return Failed(answer);
+        }
         catch (Exception e) when (!cancellationToken.IsCancellationRequested)
         {
             // The host's own lookup failing is answered as a problem, as over HTTP.
@@ -180,6 +190,10 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     private static readonly Action<Microsoft.Extensions.Logging.ILogger, string, Exception?> RenderFailedMessage =
         Microsoft.Extensions.Logging.LoggerMessage.Define<string>(Microsoft.Extensions.Logging.LogLevel.Error, new(1, "RenderFailed"),
             "Rendering {Operation}'s result failed; answered as JSON");
+
+    private static readonly Action<Microsoft.Extensions.Logging.ILogger, string, Exception?> PrincipalRefusedMessage =
+        Microsoft.Extensions.Logging.LoggerMessage.Define<string>(Microsoft.Extensions.Logging.LogLevel.Error, new(3, "PrincipalRefused"),
+            "The Host's principal was refused; answered internal ({Trace})");
 
     private static readonly Action<Microsoft.Extensions.Logging.ILogger, string, Exception?> IdentifyFailedMessage =
         Microsoft.Extensions.Logging.LoggerMessage.Define<string>(Microsoft.Extensions.Logging.LogLevel.Warning, new(2, "IdentifyFailed"),

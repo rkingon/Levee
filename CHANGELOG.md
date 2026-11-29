@@ -15,9 +15,17 @@ The same upgrade adds what product events read: the audit's `result`, `subject_k
 those keep none), the aggregates' `version_from` and `version_to`, `levee_event_cursor`, `levee_event_rejected`, and the
 seven-argument `levee_audit_write`; until it's run, alpha.5 audits through the writer the installation has. Principals
 have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists them. A drain's own role is granted
-`dotnet levee db drain <role>`.
+`dotnet levee db drain <role>`. A Host now checks its database as it starts, so it starts only once the database is reachable
+and migrated: migrate, then start it (a test's fixture included). A principal made with a blank subject is refused as
+it's made.
 
 ### Levee
+- **Breaking:** a principal's subject is never blank. `Principal`'s constructor, and `with { Subject = ... }`, refuse a
+  null, empty or whitespace subject with the fix (an opaque id that names no one, a token's `sub`; no subject is no one,
+  `null`, 401), so the audit never records an operation as no one's, and no two callers without one share a subject. The
+  HTTP and MCP projections answer a principal the Host made so `internal`, not transient, logged with the fix, so neither
+  a client nor a job retries it; a job queued by one before this is cancelled rather than run as no one.
+  `AnonymousPrincipal` ("anonymous") and a `SystemPrincipal` with a name are unchanged.
 - Product events (docs/events.md): every dispatched operation is an event, with nothing tracked by hand, delivered to the
   app's drains (`IEventDrain.DeliverAsync(EventBatch, ct)`) as `ProductEvent`s, redacted as the audit is. Committed ones
   are read from the audit, complete and replayable; observed ones (reads, refusals, failures, cancels, a stream's opening
@@ -65,6 +73,17 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   Composition or the Host calls.
 
 ### Levee.EntityFrameworkCore
+- **Breaking: the database is checked as the Host starts, not by its first operation.** Connected as the app's role
+  through the context's own connection, before any hosted service starts, the start refuses a role row-level security
+  doesn't bind, a table or view the role reaches that it doesn't hold, Oxbow's tables with no `AddLeveeOxbow()`, a child
+  table not held as its root, and a database it can't reach, each with its fix: the Host doesn't start, so it never
+  answers a health check, serves a request or works a queue against a database that doesn't hold. Before, the Host
+  started and its first operation was answered `internal`. A database start didn't reach (a connection the context
+  chooses per call, a server restarted since) and a Host built but never started (EF's design-time tools, a test that
+  resolves the dispatcher) are still checked by their first operation; a Tool, the owner's work, checks nothing at its
+  start. Levee doesn't retry a database that isn't up: the start fails, and the orchestrator's restart policy retries it.
+  What passed is the Host's own, per model and target (each of server, database, role and search path apart), never
+  another Host's in the same process, whose registrations (Oxbow's) may differ. The start's checks are a hook of Levee's own packages, so a check of what else a role reaches joins them.
 - `LeveeSchema.DrainGrants(role)`: the drains' own role, which reads every scope's audit and its cursors and nothing else.
 - `LeveeAuditRecord` maps the audit's new columns.
 - **An aggregate's parts in tables of their own.** A part that needs a table (a unique index, a foreign key of its own, a
@@ -115,8 +134,8 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
 - A child table carries its root's scope, held to it by a key over the root's id and scope
   (`LeveeSchema.ChildOf("team_members", "team_id", "teams", "id", "tenant")`, `migrationBuilder.HoldChildToRoot(...)`,
   `dotnet levee db child`), under the same policy as its root (`EnableScopeIsolation("team_members", "tenant")`): no child
-  of one scope sits under a root of another, so a root that loads loads every child it holds. Before the first operation,
-  a child table without that key, or held by other policies than its root's, is refused with its fix.
+  of one scope sits under a root of another, so a root that loads loads every child it holds. The Host's start refuses a
+  child table without that key, or held by other policies than its root's, with its fix.
 - A child's change is its root's in the audit and in `IAggregateHistory`: the record names the root's aggregate, and
   `levee_audit_part` (added by `LeveeSchema.Upgrade`, filled by `levee_audit_write`) keeps each child row the write
   saved, by its table and key: added, changed or removed, and each column that write changed (a complex type's member by
@@ -342,12 +361,12 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   wrong shapes.
 - The Postgres refusals with a fix are declared once, as the aggregate ones are: the Host's start's (another context,
   one registered twice, a separate context's mapping or user name, `UseInternalServiceProvider`, `OnConfiguring`, a
-  transaction interceptor, a save interceptor after Levee's, `EnableRetryOnFailure`) on the
-  [startup checks](docs/reference/startup-checks.md), and the rest on the new
-  [run-time checks](docs/reference/run-time-checks.md): what each process's first operation finds in the database (a role
-  row-level security doesn't bind, a table or view it doesn't hold, Oxbow's tables unregistered, a child table not held
-  as its root), a command outside an operation, a name Levee can't write into SQL, history read by an id that names no
-  one root, and a platform operation's signal with no scope. Three messages now say `Fix:` where they didn't: another
+  transaction interceptor, a save interceptor after Levee's, `EnableRetryOnFailure`, a role row-level security doesn't
+  bind, a table or view it doesn't hold, Oxbow's tables unregistered, a child table not held as its root, a database
+  start can't reach) on the [startup checks](docs/reference/startup-checks.md), and the rest on the new
+  [run-time checks](docs/reference/run-time-checks.md): a command outside an operation, a name Levee can't write into
+  SQL, history read by an id that names no one root, a platform operation's signal with no scope, and a principal made
+  with a blank subject. Three messages now say `Fix:` where they didn't: another
   context ("Map its entities" before), a command outside an operation, and a role or schema that isn't an identifier.
 - [What a key names](docs/providers.md#what-a-key-names): a key names each distinct send the app means, so it's a send
   id the deciding operation makes and copies into the job's input. Keyed by a subscription alone, a recurring charge goes
