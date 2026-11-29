@@ -20,6 +20,7 @@ internal sealed partial class ProviderCall
     private readonly ILogger _log;
     private readonly TimeProvider _time;
     private int _attempts;
+    private int _reached;
 
     public ProviderCall(ProviderRegistration provider, ProviderAction action, ProviderSnapshot request, string? operation, Activity? activity, ILogger log,
         TimeProvider time)
@@ -56,7 +57,20 @@ internal sealed partial class ProviderCall
             : throw new InvalidOperationException("A provider's HttpClient sends only through its typed client's ProviderClient<T>: take the typed client instead.");
 
     /// <summary>An attempt starting through the provider's handlers, by its number.</summary>
-    public int Begin() => Interlocked.Increment(ref _attempts);
+    public int Begin()
+    {
+        Volatile.Write(ref _reached, 0);
+        return Interlocked.Increment(ref _attempts);
+    }
+
+    /// <summary>
+    /// Whether the current attempt was handed to the wire. Once it was, no failure proves it never reached the vendor: .NET's
+    /// own handler resends on a new connection after a pooled one closed under it, so a connection's failure may follow a
+    /// send the vendor received.
+    /// </summary>
+    public bool MayHaveReached => Volatile.Read(ref _reached) == 1;
+
+    public void Leaving() => Volatile.Write(ref _reached, 1);
 
     public long Timestamp() => _time.GetTimestamp();
 

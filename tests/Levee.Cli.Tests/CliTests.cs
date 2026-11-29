@@ -94,9 +94,11 @@ public sealed class CliTests : IDisposable
             };
             start.Environment["LEVEE_CHECK_TOKEN"] = Token;
             using var process = System.Diagnostics.Process.Start(start)!;
-            var output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            // Its errors read too, or a build filling their pipe never finishes its output.
+            var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            var errors = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
             await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-            return (process.ExitCode, output);
+            return (process.ExitCode, await output + await errors);
         }
 
         var vendors = await Build(Path.Combine(_dir, "Vendors", "Vendors.csproj"));
@@ -223,7 +225,15 @@ public sealed class CliTests : IDisposable
         // LEVEE113: the policy decides by scope from the start.
         Assert.Contains("request.Scope.Key", Read("Acme.Billing", "src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         // A process that works no queue only enqueues: the scaffold's own Host runs the jobs it inserts.
-        Assert.Contains("""AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions""", Read("Acme.Billing", "src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
+        var program = Read("Acme.Billing", "src", "Acme.Billing.Host", "Program.cs");
+        Assert.Contains("""AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions""", program, StringComparison.Ordinal);
+        // Telemetry with nothing to write: Levee's, Oxbow's and the request's, exported once an endpoint is named.
+        foreach (var wired in new[] { "AddSource(LeveeTelemetry.ActivitySourceName, \"Oxbow\").AddAspNetCoreInstrumentation()",
+            "AddMeter(LeveeTelemetry.MeterName, \"Oxbow\").AddAspNetCoreInstrumentation()", "builder.Configuration[\"OTEL_EXPORTER_OTLP_ENDPOINT\"]", "telemetry.UseOtlpExporter();" })
+        {
+            Assert.Contains(wired, program, StringComparison.Ordinal);
+        }
+        Assert.Contains("""<PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />""", Read("Acme.Billing", "src", "Acme.Billing.Host", "Acme.Billing.Host.csproj"), StringComparison.Ordinal);
         // An agent reads it before designing anything: every shape the app will need is named there.
         var agents = Read("Acme.Billing", "AGENTS.md");
         foreach (var shape in new[] { "IVersionedOperation", "Idempotency-Key", "Levee.Client", "IProcess<TInput>", "StepAsync", "IJobs.EnqueueAsync",
@@ -511,6 +521,33 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task Check_holds_the_first_catalog_written_over_the_scaffolds_as_stranding_no_one_and_every_one_after_it()
+    {
+        var project = StandIn();
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"), """<Solution><Project Path="Host/Host.csproj" /></Solution>""");
+        var published = Path.Combine(_dir, "Host", "catalog.json");
+        File.WriteAllText(published, NewApp.Templates("Acme.Billing", global::Levee.Cli.Cli.Version, packageSource: null)["src/Acme.Billing.Host/catalog.json"]);
+
+        var (code, json, _) = await Run(_dir, "check", _dir, "--json");
+        using (var entries = System.Text.Json.JsonDocument.Parse(json))
+        {
+            Assert.Equal(1, code);
+            var entry = Assert.Single(entries.RootElement.EnumerateArray());
+            Assert.Equal(("catalog", false), (entry.GetProperty("rule").GetString(), entry.GetProperty("breaking").GetBoolean()));
+        }
+        var (_, output, _) = await Run(_dir, "check", _dir);
+        Assert.Equal("Not green: Host/catalog.json doesn't record 1 change the build makes.", output.TrimEnd().Split('\n')[^1].TrimEnd());
+
+        await Run(_dir, "catalog", project, "--no-build", "--write");
+        Assert.Equal(0, (await Run(_dir, "check", _dir)).Code);
+
+        Behind(published);
+        var (later, laterOutput, _) = await Run(_dir, "check", _dir);
+        Assert.Equal(1, later);
+        Assert.Equal("Not green: Host/catalog.json doesn't record 2 changes the build makes (1 breaking).", laterOutput.TrimEnd().Split('\n')[^1].TrimEnd());
+    }
+
+    [Fact]
     public async Task Catalog_of_a_directory_holding_a_project_reads_that_projects_build()
     {
         var project = Directory.CreateDirectory(Path.Combine(_dir, "App.Composition")).FullName;
@@ -737,7 +774,7 @@ public sealed class CliTests : IDisposable
         Assert.Contains("create table public.levee_audit", schema, StringComparison.Ordinal);
         Assert.DoesNotContain("oxbow_job", schema, StringComparison.Ordinal);
         Assert.Contains("oxbow_job", withJobs, StringComparison.Ordinal);
-        Assert.Contains("tenant_id = nullif(public.levee_scope(), '')::uuid", isolate, StringComparison.Ordinal);
+        Assert.Contains("\"tenant_id\" = nullif(public.levee_scope(), '')::uuid", isolate, StringComparison.Ordinal);
         Assert.Contains("create table elsewhere.levee_audit", (await Run(_dir, "db", "schema", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
         Assert.Contains("grant usage on schema elsewhere to app", (await Run(_dir, "db", "grants", "app", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
         Assert.Contains("then 'grant select on %s to app'", grants, StringComparison.Ordinal);
@@ -746,18 +783,25 @@ public sealed class CliTests : IDisposable
         Assert.Contains("revoke insert, update, delete on public.oxbow_migration from app;", grants, StringComparison.Ordinal);
         // Oxbow's tables stay in public whatever the app's schema is.
         Assert.Contains("on public.oxbow_migration from app;", (await Run(_dir, "db", "grants", "app", "--jobs", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
-        Assert.Contains("create policy levee_shared_read on public.plans for select using (true);", (await Run(_dir, "db", "share", "plans")).Output, StringComparison.Ordinal);
+        Assert.Contains("create policy levee_shared_read on \"public\".\"plans\" for select using (true);", (await Run(_dir, "db", "share", "plans")).Output, StringComparison.Ordinal);
+        // EF's names, case kept.
+        var pascal = (await Run(_dir, "db", "isolate", "WorkOrders", "ShopId", "--type", "uuid")).Output;
+        Assert.Contains("create policy levee_scope on \"public\".\"WorkOrders\"", pascal, StringComparison.Ordinal);
+        Assert.Contains("\"ShopId\" = nullif(public.levee_scope(), '')::uuid", pascal, StringComparison.Ordinal);
         // A table in a schema of its own, its policy calling Levee's functions where they are.
         var billing = (await Run(_dir, "db", "isolate", "billing.invoices", "tenant_id", "--schema", "levee")).Output;
-        Assert.Contains("on billing.invoices", billing, StringComparison.Ordinal);
+        Assert.Contains("on \"billing\".\"invoices\"", billing, StringComparison.Ordinal);
         Assert.Contains("levee.levee_scope()", billing, StringComparison.Ordinal);
-        Assert.Contains("on billing.plans for select", (await Run(_dir, "db", "share", "billing.plans")).Output, StringComparison.Ordinal);
+        Assert.Contains("on \"billing\".\"plans\" for select", (await Run(_dir, "db", "share", "billing.plans")).Output, StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData("db", "isolate", "notes; drop table x", "tenant")]
     [InlineData("db", "isolate", "a.b.c", "tenant")]
-    [InlineData("db", "share", "Billing.plans")]
+    [InlineData("db", "share", "billing.\"plans\"")]
+    [InlineData("db", "isolate", "WorkOrders", "Shop Id")]
+    [InlineData("db", "isolate", "WorkOrders\n", "ShopId")]
+    [InlineData("db", "isolate", "WorkOrders", "ShopId", "--schema", "Levee")]
     [InlineData("db", "grants", "App")]
     [InlineData("db", "nope")]
     [InlineData("nope")]

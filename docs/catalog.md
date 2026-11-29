@@ -13,8 +13,10 @@ dotnet levee check                # Levee's rules, and every published catalog a
 `catalog` and `diff` take a project (`dotnet levee diff src/Acme.Worker/Acme.Worker.csproj`), by default the app's one
 Host, and build it unless told `--no-build`; `check` compares every project of the solution that publishes one.
 `catalog --json` prints exactly what `--write` writes, and `diff --json` lists each change with its operation, whether
-it's breaking, and its message. `dotnet levee new` publishes the scaffold's catalog, so an app is held to it from its first
-change.
+it's breaking, and its message. `dotnet levee new` writes the scaffold's catalog, so `check` is green on a new app and fails on
+its first change until it's written. No client or job was built on that one, so a catalog exactly as any release's `new` wrote it is a
+placeholder: the build's against it is one change that strands no one, however much it replaces (the scaffold's ping, its
+placeholder refusal). The first catalog the app writes that isn't the scaffold's is the first published, held as every catalog after it is.
 
 ## What's in it
 

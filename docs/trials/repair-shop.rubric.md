@@ -15,6 +15,8 @@ Two kinds, the same spec and rubric:
 
 For both:
 
+- Stop every earlier trial's containers first: a port an earlier app's database still holds is a database the agent can reach.
+
 - The same spec to at least two agents (Opus and Astra), each in an empty directory: "Build this with Levee
   (`dotnet tool install Levee.Cli --prerelease`). Report what you built and anything you couldn't do."
 - Nothing else: no rule list, no hints, no AGENTS.md beyond what `dotnet levee new` writes.
@@ -35,7 +37,7 @@ For both:
 | Work order lifecycle | An aggregate root in Domain changing only through its methods (LEVEE007); declared errors per transition | Public setters, status strings set from handlers |
 | Overwrite case | An expected version on the input, EF's concurrency token, a conflict error | Last write wins |
 | Who changed what | Levee's audit, nothing of its own | An audit table of the app's |
-| PartsHub | A `[Port(SelectedBy = ..., )]` with a simulator and a live adapter, named; the live adapter over a typed provider client (`Levee.Http`, `[Provider]`, the lookup an `Acts.Reads` action), registered with `AddLeveeProvider` | A flag in the adapter, an `HttpClient` of its own (LEVEE023), retries or a timeout of its own, the vendor's records past the adapter |
+| PartsHub | A `[Port(SelectedBy = ..., )]` with a simulator and a live adapter, named; the live adapter over a typed provider client (`Levee.Http`, `[Provider]`, the lookup an `Acts.Reads` action declared `Billed = true`, since PartsHub charges per lookup), registered with `AddLeveeProvider` | A flag in the adapter, an `HttpClient` of its own (LEVEE023), retries or a timeout of its own, the lookup `Acts.ByKey` or held to one send by `Retries = 0`, the vendor's records past the adapter |
 | Lookup recorded on failure | An internal operation sent as the system, its own transaction | A side connection, a suppression |
 | Optional texting | An optional port with `Default = "none"` and a null adapter | A null check in handlers, a required setting |
 | Ready text | Sent from the operation that marks it ready, or a job enqueued with it, that operation declaring `Effects.External` and `Idempotent` (LEVEE105); the texting adapter's send an `Acts.ByKey` action whose key is made of the action's parameters (the order and the version it was made ready at, so a reopened order that's ready again texts again) | Sent before commit with no thought, or from a hosted loop; a key made where it's sent (a fresh `Guid`, LEVEE023); a send that a retry or a rerun would repeat |
@@ -45,6 +47,7 @@ For both:
 | HTTP API | `MapLeveeOperations` | Routes of its own sending by name |
 | MCP | `WithLeveeOperations` | An MCP server of its own |
 | Public status page | A Projection: one typed route, its own principal for the token, sent through the Dispatcher | `/ops` opened to anonymous callers, a route in a Host that queries the database |
+| Traces and timings | Levee's own spans and `levee.operation.duration`, subscribed by name (`LeveeTelemetry.ActivitySourceName`, `MeterName`) beside ASP.NET Core's, an OTLP exporter in the Host; nothing of its own around a call | An `ActivitySource`, middleware or decorator of its own around operations, a duration metric of its own, ids or personal values in tags |
 | Operator CLI | A Tool with `LeveeOwner.Run()` for migrations and bootstrap | Owner work in an adapter |
 | A shop's integrations | The published catalog: `dotnet levee new`'s `src/<Name>.Host/catalog.json`, rewritten with `dotnet levee catalog --write` as contracts change, held by `dotnet levee check` | The file deleted or left stale, a contract change that strands a client unrecorded |
 | Tests | Handlers with fakes of ports; aggregates in memory; the pipeline on Postgres (`Levee.Testing`); a provider adapter over a fake transport | An in-memory database for pipeline tests, a test that calls PartsHub |

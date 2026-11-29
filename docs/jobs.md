@@ -72,7 +72,9 @@ transaction. Every step is an operation it sends, as the caller that started it 
 each commits on its own and nothing is held open while it waits. Its I/O goes through ports, as a handler's does.
 
 ```csharp
-// Application
+// Application: its input is beside it, not in Contracts, where no operation carries it (LEVEE115)
+internal sealed record TurnStarted(Guid TurnId);
+
 internal sealed class RunTurn(IAgentRunner runner) : IProcess<TurnStarted>
 {
     public async Task RunAsync(TurnStarted turn, ProcessContext context, CancellationToken ct)

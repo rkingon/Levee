@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.0.1-alpha.4.1 (2026-11-28)
+
+Fixes to alpha.4, from its published repair shop trial ([the write-up](docs/trials/repair-shop.alpha4-published.md)).
+**Upgrading:** nothing to rebuild beyond taking alpha.4.1. A request's span now carries its route template, not its
+path, on every route of a host that maps Levee's operations; a table created by hand unquoted in mixed case is passed to
+the isolation helpers in lower case.
+
+### Levee
+- A request's span names its route, never a value it carried: every server span of ASP.NET Core's source, on Levee's
+  routes and the app's own (a Projection's `GET /status/{token}`), ends with `url.path` its `http.route`, none when no
+  route was named, and no `url.query` or `url.full`. OpenTelemetry's ASP.NET Core instrumentation, which
+  `docs/telemetry.md` tells apps to subscribe to, recorded the path, and with it a link's token. Held by a listener
+  `AddLeveeOperations` makes, before the container builds any exporter, with nothing for the app to write
+  ([docs/telemetry.md](docs/telemetry.md)).
+
+### Levee.EntityFrameworkCore
+- `LeveeSchema.Isolation`, `Shared` and `AppendOnly` (and `EnableScopeIsolation`, `ShareAcrossScopes`, `MakeAppendOnly`)
+  quote the table, its schema and the column, so EF's default names work as mapped: `EnableScopeIsolation("WorkOrders",
+  "ShopId")` failed with Postgres's `column "shopid" does not exist`. snake_case names are unchanged. A name of anything
+  but letters, digits and underscores, or more than schema.table, is refused with a `Fix:`. A table made by hand unquoted
+  in mixed case (`create table WorkOrders`) is `workorders` to Postgres: pass that.
+
+### Levee.Http
+- `[ProviderAction(..., Billed = true)]` for a send the vendor charges for (a lookup billed per call), on any kind of
+  action: Levee's retries send it again only after an attempt that failed before the wire (a provider's handler). One
+  handed to the wire may have reached the vendor, so its failure is answered as it otherwise is, transient, for its
+  caller to decide ([docs/providers.md](docs/providers.md#a-send-the-vendor-bills-for)).
+
+### Levee.Cli
+- The first catalog written over the one `dotnet levee new` wrote strands no one: `diff` and `check` report the build's
+  catalog against the scaffold's as one change that isn't breaking, where the placeholder's refusal (`access.unconfigured`)
+  removed was breaking. Still a change, so `check` fails until it's written; once written, it's held as every catalog is. The catalog each release's scaffold wrote is held, so an app scaffolded
+  by an earlier one is known too.
+- `catalog` and `diff` read a build's output and its errors at once: a build that filled its error pipe waited forever.
+- `dotnet levee db isolate` and `share` take a table and column as the model maps them, case kept (`WorkOrders ShopId`).
+- `dotnet levee new`'s `.editorconfig` marks `src/**/Migrations/**.cs` generated code, so a migration `dotnet ef
+  migrations add` writes builds as written (its block namespace and array arguments were IDE0161 and CA1861, as errors).
+  Levee's rules still hold there: a forged scope setting or a wall-clock read in a migration still fails the build.
+- `dotnet levee new`'s Host exports telemetry: it subscribes to Levee's spans and metric, Oxbow's and ASP.NET Core's,
+  and exports over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (OpenTelemetry 1.21.0, the Host's dependency, never
+  Levee's).
+
+### Documentation
+- `docs/jobs.md`'s process example declares its input beside the process, in Application, where LEVEE115 wants it.
+- `docs/telemetry.md`: the scaffold's exporter, and what a request's span holds.
+
 ## 0.0.1-alpha.4 (2026-11-28)
 
 **Upgrading:** rebuild every roled assembly on Levee 0.0.1-alpha.4 (Kernel, Contracts, Domain, Application, Adapters and

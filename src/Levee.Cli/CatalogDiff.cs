@@ -18,9 +18,15 @@ internal static class CatalogDiff
     /// <summary>
     /// Every change, and when the build writes the catalog differently though nothing the wire carries changed (an order, a
     /// type's name), that too: the committed catalog is the published one only while it's exactly what the build writes.
+    /// Against the scaffold's catalog, which no client or job was built on, the build's is one change, and strands no one.
     /// </summary>
     public static IReadOnlyList<CatalogChange> Of(string publishedText, string source, IReadOnlyList<View> built)
     {
+        if (NewApp.Scaffolded(publishedText) && CatalogFile.Serialize(built) != Files.Lf(publishedText))
+        {
+            return [new CatalogChange(null, false, $"{CatalogFile.Name} is the one dotnet levee new wrote, which no client or job was built on, so nothing the build changes "
+                + "from it strands anyone: the build's catalog is the first published.")];
+        }
         var changes = Between(CatalogFile.Parse(publishedText, source), built);
         return changes.Count == 0 && CatalogFile.Serialize(built) != Files.Lf(publishedText)
             ? [new CatalogChange(null, false, $"{CatalogFile.Name} isn't what the build writes, though nothing a client or a job reads changed (an order, a type's name).")]

@@ -13,6 +13,7 @@ public static class LeveeServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(catalog);
+        RequestSpans.Listen();
         var options = new LeveeOptions();
         configure?.Invoke(options);
         services.AddSingleton(new OperationCatalogPart(catalog.All, catalog.Refusals));
