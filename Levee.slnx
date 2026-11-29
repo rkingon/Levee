@@ -22,6 +22,9 @@
     <Project Path="tests/Levee.Cli.Tests/Levee.Cli.Tests.csproj" />
     <Project Path="tests/Levee.Docs.Tests/Levee.Docs.Tests.csproj" />
     <Project Path="tests/Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />
+    <Project Path="tests/Levee.Web.Sample.Contracts/Levee.Web.Sample.Contracts.csproj" />
+    <Project Path="tests/Levee.Web.Sample/Levee.Web.Sample.csproj" />
+    <Project Path="tests/Levee.Web.Tests/Levee.Web.Tests.csproj" />
   </Folder>
   <Folder Name="/docs/Examples/">
     <Project Path="docs/Examples/Examples.Contracts/Examples.Contracts.csproj" />

@@ -1,0 +1,189 @@
+using System.Net;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Levee.Client;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.Web.Tests;
+
+/// <summary>
+/// The sample web (tests/Levee.Web.Sample), its Vite build made by Levee.Web's MSBuild target, once for these tests: npm ci,
+/// then vite build with levee() and Tailwind, into wwwroot/dist.
+/// </summary>
+public sealed class BuiltSample : IAsyncLifetime
+{
+    public string? Skipped { get; private set; }
+
+    public string Output { get; private set; } = "";
+
+    public async ValueTask InitializeAsync()
+    {
+        if (NodeRun.Missing is { } why)
+        {
+            Skipped = $"The sample web's Vite build needs Node.js: {why}.";
+            return;
+        }
+        var (exit, output) = await NodeRun.RunAsync("dotnet",
+            ["msbuild", Repo.Path("tests", "Levee.Web.Sample", "Levee.Web.Sample.csproj"), "-t:LeveeWebBuildUi", "-nologo", "-v:m"], Repo.Root, CancellationToken.None);
+        Output = output;
+        Assert.True(exit == 0, output);
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+public sealed partial class SampleWebTests(BuiltSample built) : IClassFixture<BuiltSample>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private const string Notes = """[{"id":"5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"Ship it","createdAt":"2026-11-29T09:00:00Z","version":1}]""";
+
+    private (WebApplicationFactory<Program> Factory, FakePlatform Platform) Web(string environment = "Production")
+    {
+        if (built.Skipped is { } why)
+        {
+            Assert.Skip(why);
+        }
+        var platform = new FakePlatform(_ => FakePlatform.Json(Notes));
+        var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(web =>
+        {
+            web.UseEnvironment(environment);
+            web.ConfigureTestServices(services => services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => platform));
+        });
+        return (factory, platform);
+    }
+
+    [Fact]
+    public async Task A_page_links_the_builds_entries_from_the_manifest_its_styles_in_the_head()
+    {
+        var (factory, _) = Web();
+        await using var _ = factory;
+        var page = await factory.CreateClient().GetStringAsync("/", Ct);
+
+        var head = page[..page.IndexOf("</head>", StringComparison.Ordinal)];
+        Assert.Matches(@"<style>:root\{--theme-color-background:#ffffff;", head);
+        Assert.Matches(@"<link rel=""stylesheet"" href=""/dist/assets/main-[\w-]+\.css"" />", head);
+        Assert.Matches(@"<script type=""module"" src=""/dist/assets/main-[\w-]+\.js""></script>", head);
+        Assert.Matches(@"<meta name=""levee-antiforgery"" content=""[^""]+"" data-header=""RequestVerificationToken"" />", head);
+        // An element's chunk loads when its tag shows, never with the page.
+        Assert.DoesNotContain("x-hello", head, StringComparison.Ordinal);
+        Assert.Contains("<x-hello", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_builds_hashed_assets_are_served_cached_for_good()
+    {
+        var (factory, _) = Web();
+        await using var _ = factory;
+        var client = factory.CreateClient();
+        var page = await client.GetStringAsync("/", Ct);
+        var script = Regex.Match(page, @"src=""(/dist/assets/main-[\w-]+\.js)""").Groups[1].Value;
+
+        using var asset = await client.GetAsync(script, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, asset.StatusCode);
+        Assert.Contains("immutable", asset.Headers.CacheControl!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/dist/.vite/manifest.json", Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_fragment_is_the_component_alone_and_its_platform_call_says_the_page_and_element_it_came_from()
+    {
+        var (factory, platform) = Web();
+        await using var _ = factory;
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/notes");
+        request.Headers.Add("HX-Request", "true");
+        request.Headers.Add("HX-Trigger", "notes");
+
+        using var response = await factory.CreateClient().SendAsync(request, Ct);
+        var fragment = await response.Content.ReadAsStringAsync(Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.StartsWith("<ul id=\"notes\"", fragment.Trim(), StringComparison.Ordinal);
+        Assert.Contains("Ship it", fragment, StringComparison.Ordinal);
+        Assert.DoesNotContain("<html", fragment, StringComparison.Ordinal);
+        var call = Assert.Single(platform.Sent);
+        Assert.Equal("/ops/notes.list", call.RequestUri!.AbsolutePath);
+        var ui = JsonDocument.Parse(call.Headers.GetValues("Levee-Ui").Single()).RootElement;
+        Assert.Equal("/notes", ui.GetProperty("route").GetString());
+        Assert.Equal("notes", ui.GetProperty("trigger_id").GetString());
+    }
+
+    [Fact]
+    public async Task A_form_refused_is_answered_422_as_the_form_again_with_its_error()
+    {
+        var (factory, _) = Web();
+        await using var _ = factory;
+        var client = factory.CreateClient();
+        var token = await TokenAsync(client);
+
+        using var response = await client.SendAsync(Post("", token), Ct);
+        var form = await response.Content.ReadAsStringAsync(Ct);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.StartsWith("<form id=\"note-form\"", form.Trim(), StringComparison.Ordinal);
+        Assert.Contains("Write something first.", form, StringComparison.Ordinal);
+        Assert.Contains("aria-invalid=\"true\"", form, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_post_without_the_pages_token_is_refused_and_with_it_goes_through()
+    {
+        var (factory, _) = Web();
+        await using var _ = factory;
+        var client = factory.CreateClient();
+        var token = await TokenAsync(client);
+
+        using var forged = await client.SendAsync(Post("hi", token: null), Ct);
+        using var sent = await client.SendAsync(Post("hi", token), Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
+        Assert.Equal("antiforgery.invalid", JsonDocument.Parse(await forged.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
+        Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
+        Assert.Contains("levee:toast", sent.Headers.GetValues("HX-Trigger").Single(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task In_development_a_page_links_vite_on_the_hosts_own_origin_and_a_test_server_starts_none()
+    {
+        var (factory, _) = Web("Development");
+        await using var _ = factory;
+
+        var page = await factory.CreateClient().GetStringAsync("/", Ct);
+
+        Assert.Contains("<link rel=\"stylesheet\" href=\"/_vite/src/main.css\" />", page, StringComparison.Ordinal);
+        Assert.Contains("<script type=\"module\" src=\"/_vite/@vite/client\"></script>", page, StringComparison.Ordinal);
+        Assert.Contains("<script type=\"module\" src=\"/_vite/src/main.ts\"></script>", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_webs_scripts_typecheck_against_the_runtime_its_build_copied_in()
+    {
+        if (built.Skipped is { } why)
+        {
+            Assert.Skip(why);
+        }
+
+        var (exit, output) = await NodeRun.RunAsync("node", ["node_modules/typescript/bin/tsc", "--noEmit", "-p", "tsconfig.json"],
+            Repo.Path("tests", "Levee.Web.Sample", "ui"), Ct);
+
+        Assert.True(exit == 0, output);
+    }
+
+    private static async Task<string> TokenAsync(HttpClient client) =>
+        Regex.Match(await client.GetStringAsync("/", Ct), @"name=""levee-antiforgery"" content=""([^""]+)""").Groups[1].Value;
+
+    private static HttpRequestMessage Post(string text, string? token)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/notes") { Content = new FormUrlEncodedContent([new("text", text)]) };
+        request.Headers.Add("HX-Request", "true");
+        if (token is not null)
+        {
+            request.Headers.Add("RequestVerificationToken", token);
+        }
+        return request;
+    }
+}

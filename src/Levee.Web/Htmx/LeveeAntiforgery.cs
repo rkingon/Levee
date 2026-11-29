@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -37,7 +38,10 @@ public static class LeveeAntiforgery
         if (HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsHead(http.Request.Method) || HttpMethods.IsOptions(http.Request.Method)
             || HttpMethods.IsTrace(http.Request.Method)
             || http.GetEndpoint()?.Metadata.GetMetadata<IAntiforgeryMetadata>() is { RequiresValidation: false }
-            || await http.RequestServices.GetRequiredService<IAntiforgery>().IsRequestValidAsync(http))
+            // A form endpoint's token was checked by UseAntiforgery already, and its form can't be read again until that's asked.
+            || (http.Features.Get<IAntiforgeryValidationFeature>() is { } validated
+                ? validated.IsValid
+                : await http.RequestServices.GetRequiredService<IAntiforgery>().IsRequestValidAsync(http)))
         {
             await next(http);
             return;

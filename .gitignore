@@ -15,3 +15,5 @@ BenchmarkDotNet.Artifacts/
 
 # A Vite project's packages, and what a web's build copies in and writes.
 node_modules/
+# A web's Vite build, written by its publish.
+tests/Levee.Web.Sample/wwwroot/dist/

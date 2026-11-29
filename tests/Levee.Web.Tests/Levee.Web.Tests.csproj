@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
+    <ProjectReference Include="../../src/Levee.Client/Levee.Client.csproj" />
+    <!-- The web the end-to-end tests build with Vite and serve through WebApplicationFactory. -->
+    <ProjectReference Include="../Levee.Web.Sample/Levee.Web.Sample.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+  </ItemGroup>
+</Project>
