@@ -219,30 +219,47 @@ internal static partial class ReferencePages
         _ => "",
     })), @"\s+", " ").Trim();
 
-    // --- Startup checks. ---
+    // --- Startup and run-time checks. ---
 
     public sealed record Check(string Name, string Area, string Message, string Declared);
 
-    public static IReadOnlyList<Check> Checks() =>
+    public static IReadOnlyList<Check> Checks() => Declared<StartupCheck>(c => (c.Area, c.Message));
+
+    public static IReadOnlyList<Check> RunTimeCheckList() => Declared<RunTimeCheck>(c => (c.Area, c.Message));
+
+    private static List<Check> Declared<T>(Func<T, (string Area, string Message)> read) =>
     [
         .. Packages().Where(p => p.Id != "Levee.Cli").Select(p => Assembly.Load(p.Project))
             .SelectMany(a => a.GetTypes())
-            .SelectMany(t => t.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static).Where(f => f.FieldType == typeof(StartupCheck))
-                .Select(f => (StartupCheck)f.GetValue(null)! is var c ? new Check(f.Name, c.Area, c.Message, t.Name) : null!)),
+            .SelectMany(t => t.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static).Where(f => f.FieldType == typeof(T))
+                .Select(f => read((T)f.GetValue(null)!) is var c ? new Check(f.Name, c.Area, c.Message, t.Name) : null!)),
     ];
 
-    public static string StartupChecks()
+    public static string StartupChecks() => CheckPage("Startup checks", "StartupCheck", """
+        What Levee refuses as an app starts, before its first operation, each with what's wrong, then `Fix:` and the shape to
+        write. "…" is what the check names from the app it found.
+        """, Checks());
+
+    public static string RunTimeChecks() => CheckPage("Run-time checks", "RunTimeCheck", """
+        What Levee refuses as an app runs, where no check at start could see it (a call's argument, what an operation did), each
+        with what's wrong, then `Fix:` and the shape to write. "…" is what the check names from the app it found.
+        """, RunTimeCheckList());
+
+    private static string CheckPage(string title, string type, string intro, IReadOnlyList<Check> checks)
     {
         var text = new StringBuilder($"""
-            # Startup checks
+            # {title}
 
-            {Marker("each StartupCheck in Levee's packages")}
+            {Marker($"each {type} in Levee's packages")}
 
-            What Levee refuses as an app starts, before its first operation, each with what's wrong, then `Fix:` and the shape to
-            write. "…" is what the check names from the app it found.
+            {intro}
 
             """);
-        foreach (var area in Checks().GroupBy(c => c.Area, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
+        if (checks.Count == 0)
+        {
+            text.Append("\nNone yet.\n");
+        }
+        foreach (var area in checks.GroupBy(c => c.Area, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             text.Append(CultureInfo.InvariantCulture, $"\n## {area.Key}\n");
             foreach (var check in area.OrderBy(c => c.Name, StringComparer.Ordinal))
