@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace Levee.Cli.Tests;
 
 /// <summary>
@@ -7,6 +5,7 @@ namespace Levee.Cli.Tests;
 /// Levee's generator and analyzers, and the scaffold's own <c>.editorconfig</c> under warnings as errors. It builds, its
 /// behaviour test runs red until the vendor's answer is mapped, and a rerun keeps the mapping.
 /// </summary>
+[Collection(ScaffoldBuilds.Name)]
 public sealed class ScaffoldAdapterTests : IDisposable
 {
     // Its real path: MSBuild resolves the stand-in's absolute references to Levee's projects across a linked temp folder (macOS's /var) one way, and relative paths another.
@@ -60,21 +59,10 @@ public sealed class ScaffoldAdapterTests : IDisposable
         return (code, output.ToString() + error);
     }
 
-    private async Task<(int Code, string Output)> Dotnet(params string[] args)
-    {
-        var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = _dir };
-        foreach (var arg in args)
-        {
-            start.ArgumentList.Add(arg);
-        }
-        using var process = Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        var errors = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-        return (process.ExitCode, await output + await errors);
-    }
+    // Each build or test run within its own time, so a hang fails with what was said, not a stuck job.
+    private Task<(int Code, string Output)> Dotnet(params string[] args) => Processes.DotnetAsync(_dir, args, TimeSpan.FromMinutes(10), TestContext.Current.CancellationToken);
 
-    private Task<(int Code, string Output)> Build() => Dotnet("build", "App.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false");
+    private Task<(int Code, string Output)> Build() => Dotnet("build", "App.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers");
 
     private Task<(int Code, string Output)> RunTests() =>
         Dotnet(Path.Combine(_dir, "tests", "App.Tests", "bin", Configuration, "net10.0", "App.Tests.dll"), "-class", "App.Tests.AcmePricesTests");
@@ -190,7 +178,7 @@ public sealed class ScaffoldAdapterTests : IDisposable
         return red.Output;
     }
 
-    [Fact]
+    [Fact(Timeout = 25 * 60_000)]
     public async Task The_scaffold_builds_and_its_behaviour_test_is_red_until_the_mapping_is_written()
     {
         App();
