@@ -15,10 +15,23 @@ Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-publ
 ### Levee.AspNetCore
 
 ### Levee.EntityFrameworkCore
+- `LeveeSchema.Isolation`, `Shared` and `AppendOnly` (and `EnableScopeIsolation`, `ShareAcrossScopes`, `MakeAppendOnly`)
+  quote the table, its schema and the column, so EF's default names work as mapped: `EnableScopeIsolation("WorkOrders",
+  "ShopId")` failed with Postgres's `column "shopid" does not exist`. snake_case names are unchanged. A name of anything
+  but letters, digits and underscores, or more than schema.table, is refused with a `Fix:`. A table made by hand unquoted
+  in mixed case (`create table WorkOrders`) is `workorders` to Postgres: pass that.
 
 ### Levee.Http
+- `[ProviderAction(..., Billed = true)]` for a send the vendor charges for (a lookup billed per call), on any kind of
+  action: Levee's retries send it again only after an attempt that failed before the wire (a provider's handler). One
+  handed to the wire may have reached the vendor, so its failure is answered as it otherwise is, transient, for its
+  caller to decide ([docs/providers.md](docs/providers.md#a-send-the-vendor-bills-for)).
 
 ### Levee.Cli
+- `dotnet levee db isolate` and `share` take a table and column as the model maps them, case kept (`WorkOrders ShopId`).
+- `dotnet levee new`'s `.editorconfig` marks `src/**/Migrations/**.cs` generated code, so a migration `dotnet ef
+  migrations add` writes builds as written (its block namespace and array arguments were IDE0161 and CA1861, as errors).
+  Levee's rules still hold there: a forged scope setting or a wall-clock read in a migration still fails the build.
 - `dotnet levee new`'s Host exports telemetry: it subscribes to Levee's spans and metric, Oxbow's and ASP.NET Core's,
   and exports over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (OpenTelemetry 1.21.0, the Host's dependency, never
   Levee's).

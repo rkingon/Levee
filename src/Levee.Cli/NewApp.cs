@@ -128,6 +128,10 @@ internal static partial class NewApp
                 [*.cs]
                 csharp_style_namespace_declarations = file_scoped:warning
 
+                [src/**/Migrations/**.cs]
+                # dotnet ef's style, not the app's, so its output builds as written. Levee's rules still hold here.
+                generated_code = true
+
                 [tests/**.cs]
                 # Test names read as sentences, and xunit needs public classes.
                 dotnet_diagnostic.CA1707.severity = none
