@@ -15,16 +15,17 @@ The drains, on Oxbow's builder, where the app composes: each from where it start
 ```csharp
 internal static class Drains
 {
-    public static IOxbowBuilder AddDrains(this IOxbowBuilder oxbow, IConfiguration configuration) => oxbow
-        // Every event, the audit's first record first: a warehouse's backfill.
-        .AddLeveeEvents("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain("events"),
-            o => o.ConnectionString = configuration.GetConnectionString("Drain"))
-        // Only committed notes, from now: a receiver that acts on what it's sent is never sent history.
-        .AddLeveeEvents("workflows", EventsFrom.Now, sp => new ObjectStoreDrain(sp.GetRequiredService<IObjectStore>()), o =>
-        {
-            o.ConnectionString = configuration.GetConnectionString("Drain");
-            o.Filter.Committed().On<CreateNote>().On<NotesImported>();
-        });
+    public static IOxbowBuilder AddDrains(this IOxbowBuilder oxbow, IConfiguration configuration) =>
+        // A deployment with no drain role drains nothing.
+        configuration.GetConnectionString("Drain") is not { } drainRole ? oxbow : oxbow
+            // Every event, the audit's first record first: a warehouse's backfill.
+            .AddLeveeEvents("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain("events"), o => o.ConnectionString = drainRole)
+            // Only committed notes, from now: a receiver that acts on what it's sent is never sent history.
+            .AddLeveeEvents("workflows", EventsFrom.Now, sp => new ObjectStoreDrain(sp.GetRequiredService<IObjectStore>()), o =>
+            {
+                o.ConnectionString = drainRole;
+                o.Filter.Committed().On<CreateNote>().On<NotesImported>();
+            });
 }
 ```
 <!-- end-snippet -->
