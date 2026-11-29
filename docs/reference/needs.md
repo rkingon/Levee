@@ -122,7 +122,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ### A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)
 
-- `[ValueObject]`: A value object in Kernel with a converter of its own, declared [ValueObject(typeof(string))] so every schema shows the scalar it's written as; a fixed format is declared on it, [ValueObject(typeof(string), Pattern = "^[A-Z0-9]{8}$")], and its converter refuses what doesn't match, so no handler checks it. ([LEVEE104](../rules.md#levee104-operations-are-declared-whole))
+- `[ValueObject]`: A value object in Kernel with a converter of its own, declared [ValueObject(typeof(string))] so every schema shows the scalar it's written as; a fixed format is declared on it, [ValueObject(typeof(string), Pattern = "^[A-Z0-9]{8}$")], and its converter refuses what doesn't match, so no handler checks it. ([Value objects: You write](../value-objects.md#you-write))
 
 ### A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)
 

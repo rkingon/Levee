@@ -84,7 +84,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
         using var observed = Observe(Call.Open, descriptor, principal, entry: null);
         // Taken once, as a typed send's input is: what its scope, admissions, outcome and handler read is the same.
-        var snapshot = ContractWire.Snapshot(descriptor, subscription);
+        var snapshot = Snapshot(descriptor, subscription);
         if (!snapshot.IsSuccess)
         {
             // Refused as a typed send's input is, and told as one.
@@ -493,6 +493,18 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     }
 
     /// <summary>A bug: logged once with everything, answered with nothing but the trace to find it by.</summary>
+    private Result<(JsonElement Wire, IOperation Read)> Snapshot(OperationDescriptor descriptor, IOperation operation)
+    {
+        try
+        {
+            return ContractWire.Snapshot(descriptor, operation);
+        }
+        catch (UnsetValueObjectException e)
+        {
+            return Unexpected(e, descriptor);
+        }
+    }
+
     private Error Unexpected(Exception exception, OperationDescriptor descriptor)
     {
         var trace = Activity.Current?.TraceId.ToHexString() ?? ActivityTraceId.CreateRandom().ToHexString();
@@ -578,7 +590,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         Result<object?>? refused = null;
         if (wire is null)
         {
-            var snapshot = ContractWire.Snapshot(descriptor, operation);
+            var snapshot = Snapshot(descriptor, operation);
             if (snapshot.IsSuccess)
             {
                 (sent, operation) = snapshot.Value;

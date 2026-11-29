@@ -13,6 +13,7 @@
       "guides": true,
       "pages": [
         "operations",
+        "value-objects",
         "aggregates",
         "postgres",
         "jobs",
