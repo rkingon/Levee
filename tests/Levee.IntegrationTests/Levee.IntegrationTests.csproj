@@ -11,4 +11,8 @@
     <PackageReference Include="Microsoft.AspNetCore.DataProtection" />
     <PackageReference Include="Oxbow.DataProtection" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- An earlier release's DDL, as its own dotnet levee db printed it: what an upgrade starts from. -->
+    <None Include="Upgrades/**/*.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

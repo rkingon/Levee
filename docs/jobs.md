@@ -228,9 +228,21 @@ failed attempt, a snooze, a rescue) gets the recorded result back instead of run
 
 - **A step answers a `Result`.** Only a success is recorded; a failure is answered as it is, and the next run tries the
   step again.
-- **A vendor's send is an operation the step sends,** declaring `Effects.External`, its key from the process's input
-  and written the same whatever the worker's culture, so the vendor answers a repeat once. Called from the step itself,
-  outside any operation, it's thrown before anything is sent.
+- **A step's writes run once.** Each write a step sends (through its context, or a helper handed its principal) is kept
+  under a key Levee makes of the process, the step and what the write is: its input, read as a value (`1.0` is `1.00`, an
+  instant at UTC, a null member left out), and the scope it runs in. A run that ends after the write committed but before
+  the step was recorded (a crash, a failure, a snooze, a rescue, or Oxbow running the job again) is answered what it
+  committed, and its handler doesn't run again, whatever order the rerun sends in. A rerun that sends another value sends
+  another write, so what a step sends is made of what's recorded (the input, earlier steps' results). The same write sent
+  twice in one run of a step is refused before its handler runs. The key is kept while the job's row is in Oxbow's
+  table, in any state, and swept once it's gone. A write sent outside a step gets no step key and runs on every run.
+- **Commands still carry their intent.** A command that names what it's for (a digest carries its day, a renewal its
+  period) is harmless to apply again, and the same intent arrives by other routes than a rerun: a second job, a
+  double-click, an operator's rerun.
+- **A vendor's send is an operation the step sends,** declaring `Effects.External`; a keyed action called from the step
+  itself, outside any operation, is thrown before anything is sent. Its key comes from the process's input, written the
+  same whatever the worker's culture: a run that ends before the operation commits runs its handler again, and the vendor
+  answers the repeat once.
 - **It sends only what may run again.** An operation a process sends (from a step, its context, or a helper it hands the
   principal to) declaring `Idempotency.None` is a bug, answered `internal` before its handler runs.
 - **Names identify results.** Name a step for what it does, unique in the process; renaming it runs it again.
@@ -248,7 +260,8 @@ cancelled, never loaded.
 
 Steps need Oxbow's schema version 3. A fresh installation gets it from `dotnet levee db schema --jobs`; an older one
 applies Oxbow's pending migrations (`OxbowSchema.GetMigrations(fromVersion: 2)`), then runs
-`dotnet levee db grants <role> --jobs` again.
+`dotnet levee db grants <role> --jobs` again. A step's keys need `LeveeSchema.Upgrade` from alpha.5, which names Oxbow's
+job table for their sweep ([Postgres](postgres.md)); until it's run, a step's write is refused before its handler runs.
 
 ## Scheduled work
 
