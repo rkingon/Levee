@@ -13,7 +13,7 @@ internal static class RequestSpans
     private const string Source = "Microsoft.AspNetCore";
 
     // A listener of the process, made as Levee is registered: before the container exists, so before any exporter it
-    // builds. Listeners are told a span stopped in the order they were made, and an exporter reads the span as it's told,
+    // builds. Listeners are told a span stopped in the order they were registered, and an exporter reads the span as it's told,
     // so only a listener made first changes what it ships. It sees every server span of the source, OpenTelemetry's own
     // replacement for one (a propagator that chose another parent) and ASP.NET Core's natively tagged ones alike.
     private static readonly Lazy<ActivityListener> Listener = new(() =>
@@ -21,7 +21,7 @@ internal static class RequestSpans
         var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == Source,
-            // The least of every listener's answer is none, so this one never changes what's sampled or recorded.
+            // .NET takes the most any listener asks, so none never changes what's sampled or recorded.
             Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.None,
             SampleUsingParentId = static (ref ActivityCreationOptions<string> _) => ActivitySamplingResult.None,
             ActivityStopped = Hold,

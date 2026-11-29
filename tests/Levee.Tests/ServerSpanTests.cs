@@ -50,6 +50,7 @@ public sealed class ServerSpanTests
     public async Task No_exported_span_holds_a_value_a_request_carried_in_its_path_or_query(Wiring wiring)
     {
         var propagator = Propagators.DefaultTextMapPropagator;
+        var native = AppContext.TryGetSwitch(NativeTags, out var suppressed) ? suppressed : (bool?)null;
         if (wiring == Wiring.ReplacedByOpenTelemetry)
         {
             Sdk.SetDefaultTextMapPropagator(new ElsewhereParent());
@@ -83,7 +84,15 @@ public sealed class ServerSpanTests
         finally
         {
             Sdk.SetDefaultTextMapPropagator(propagator);
-            AppContext.SetSwitch(NativeTags, true);
+            if (native is { } before)
+            {
+                AppContext.SetSwitch(NativeTags, before);
+            }
+            else if (wiring == Wiring.AspNetCoreNative)
+            {
+                // Unset reads as suppressed.
+                AppContext.SetSwitch(NativeTags, true);
+            }
         }
     }
 

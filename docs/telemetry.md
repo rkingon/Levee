@@ -31,11 +31,12 @@ Core's source, on Levee's routes and the app's own alike, ends with `url.path` i
 stripping tags, no enrichment callback. ASP.NET Core's metric, `http.server.request.duration`, is by route already.
 
 It's a listener of the process, made as `AddLeveeOperations` registers Levee: a span stopping is told to listeners in the
-order they were made, and an exporter reads the span as it's told, so this one is made before the container that builds the
-exporter. It holds whatever the pipeline did (a middleware that answered first, a throw, a failure answered again) and
-OpenTelemetry's own replacement span too (a propagator that chose another parent). An exporter made before Levee is
-registered (a `TracerProvider` built by hand at the top of `Program.cs`) is told first and ships what it read: build it from
-the container, as `AddOpenTelemetry()` does.
+order they were registered, and an exporter reads the span as it's told, so this one is registered before the container that
+builds the exporter. It holds whatever the pipeline did (a middleware that answered first, a throw, a failure answered again) and
+OpenTelemetry's own replacement span too (a propagator that chose another parent). An exporter whose listener exists before Levee is
+registered is told first and ships what it read: a `TracerProvider` built by hand at the top of `Program.cs`, automatic
+instrumentation loaded before the app starts, or an earlier host's exporter in the same process. Build it from the
+container, as `AddOpenTelemetry()` does, in a process that has none before.
 
 What the app adds is its own to keep clean: a header it asks the instrumentation to record, a tag of its own. ASP.NET
 Core's request logs name the path at `Information` (`Microsoft.AspNetCore.Hosting`); the scaffold keeps
