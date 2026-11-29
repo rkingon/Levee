@@ -137,8 +137,10 @@ Every table the runtime role reaches is held by a policy, checked as the Host st
 includes Oxbow's `oxbow_job`: it inserts only the columns Oxbow's enqueue names, a job waiting to run in no batch,
 sequence or partition, one of Levee's naming the caller its unit of work runs as; it reads, and updates the `kind` of,
 only the rows its own transaction inserted. A unique key is partitioned by who enqueued it, so a duplicate it's told of
-is one of its caller's own jobs, and an enqueue the policy refuses is refused alike whatever is queued. A process's
-write is held to its attempt in its own transaction, by a function of the owner's. It reads Oxbow's schema version, and
+is one of its caller's own jobs (one queued before the upgrade too, once its row says whose it is; a sealed one's can't,
+so its twin is queued once more), and an enqueue the policy refuses is refused alike whatever is queued. A process's
+write is held to its attempt in its own transaction, by a function of the owner's that holds it only for that process's
+own caller, where it may write: any other call is refused alike, and locks nothing. It reads Oxbow's schema version, and
 none of Oxbow's other tables. The jobs role reaches all of Oxbow's tables and none of the app's.
 
 Three limits, each the same trust the rest of this page rests on:

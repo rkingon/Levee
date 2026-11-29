@@ -242,6 +242,28 @@ public sealed class TestingTests
     }
 
     [Fact]
+    public async Task The_guard_run_again_leaves_no_earlier_overload_behind()
+    {
+        await using var postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
+        {
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
+            Jobs = true,
+        }, Ct);
+        // As Levee's first jobs role revision installed it, granted to both roles.
+        await postgres.ExecuteAsync("""
+            create function public.levee_oxbow_live_job(key bytea) returns bigint language sql as $$ select null::bigint $$;
+            grant execute on function public.levee_oxbow_live_job(bytea) to app, jobs;
+            """, Ct);
+
+        await postgres.ExecuteAsync(OxbowSql.Guard, Ct);
+
+        await using var owner = new NpgsqlConnection(postgres.Owner);
+        await owner.OpenAsync(Ct);
+        await using var left = new NpgsqlCommand("select count(*) from pg_proc where proname = 'levee_oxbow_live_job' and pronargs < 3", owner);
+        Assert.Equal(0L, await left.ExecuteScalarAsync(Ct));
+    }
+
+    [Fact]
     public async Task Jobs_provisions_a_jobs_role_that_reads_the_queue_and_the_app_role_that_enqueues()
     {
         await using var postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions

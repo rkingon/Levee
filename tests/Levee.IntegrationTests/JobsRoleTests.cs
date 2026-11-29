@@ -155,7 +155,7 @@ public sealed class JobsRoleTests(PostgresFixture postgres) : IClassFixture<Post
         using var host = Build();
         var (acme, ada) = NewTenant();
 
-        Assert.Equal("refused: 42501", await RunAsync(host, acme, ada, "select public.levee_oxbow_live_job('\\x01', '\\x01')"));
+        Assert.Equal("refused: 42501", await RunAsync(host, acme, ada, "select public.levee_oxbow_live_job('\\x01', '\\x01', '[]')"));
         Assert.Equal("refused: 42501", await RunAsync(host, acme, ada, "select count(*) from (select public.levee_oxbow_enqueue()) t"));
     }
 
@@ -224,6 +224,54 @@ public sealed class JobsRoleTests(PostgresFixture postgres) : IClassFixture<Post
         finally
         {
             FencedWriteHandler.Gates.GetOrAdd(gate, _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+            await host.StopAsync(Ct);
+        }
+    }
+
+    [Fact]
+    public async Task An_enqueue_the_policy_refuses_meets_no_duplicate_first()
+    {
+        using var host = Build();
+        var (acme, ada) = NewTenant();
+        var raw = $"'\\x{Guid.NewGuid():N}'::bytea";
+        string Keyed(string columns = "", string values = "") =>
+            Forge("levee_operation", ada.Subject, false, null, columns: ", unique_key, unique_states" + columns, values: $", {raw}, B'11111111'" + values);
+        Assert.Equal("ok", await RunAsync(host, acme, ada, Keyed() + " returning 'ok'"));
+
+        // Its own live job keyed the same, and a row the policy refuses: refused as the policy refuses it, nothing looked up.
+        Assert.Equal("refused: 42501", await RunAsync(host, acme, ada, Keyed(", state", ", 'running'")));
+        Assert.Equal("refused: 42501", await RunAsync(host, acme, ada, Keyed(", batch_id", ", 1")));
+        // Admitted whole, its duplicate is found: inserted by hand, with no mark to name it by, it's refused as a duplicate.
+        Assert.Equal("refused: 23505", await RunAsync(host, acme, ada, Keyed()));
+    }
+
+    [Fact]
+    public async Task An_attempt_is_held_only_by_its_own_processs_writes()
+    {
+        using var host = Build(work: true);
+        await host.StartAsync(Ct);
+        var (acme, ada) = NewTenant();
+        var (globex, eve) = NewTenant();
+        try
+        {
+            Assert.True((await host.Services.GetRequiredService<Dispatcher>().SendAsync(new StartFenced(globex, globex), eve, Ct)).IsSuccess);
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while (!FencedWriteHandler.Entered.ContainsKey(globex) && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(50, Ct);
+            }
+            var running = await postgres.TextAsync(
+                "select id::text || '|' || to_char(attempted_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') from oxbow_job where kind = 'levee_process' and state = 'running' and args->>'scope' = $1",
+                globex);
+            var (job, attempted) = (running.Split('|')[0], running.Split('|')[1]);
+
+            // As ada, in acme: eve's running attempt, and one that doesn't exist, refused alike.
+            Assert.Equal("refused: LVJ01", await RunAsync(host, acme, ada, $"select public.levee_oxbow_hold_attempt({job}, '{attempted}')"));
+            Assert.Equal("refused: LVJ01", await RunAsync(host, acme, ada, $"select public.levee_oxbow_hold_attempt(-{job}, '{attempted}')"));
+        }
+        finally
+        {
+            FencedWriteHandler.Gates.GetOrAdd(globex, _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
             await host.StopAsync(Ct);
         }
     }

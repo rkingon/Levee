@@ -198,7 +198,13 @@ equal twin.
   of the owner's and Levee's insert middleware; a concurrent one waits for the first and is named by it. An enqueue the
   policy refuses meets no job first, so it reads the same whatever is queued.
 - A process's write takes its attempt's lock in its own transaction, through `levee_oxbow_hold_attempt`, the owner's:
-  the lock lasts exactly as long as the write can commit, whatever becomes of the worker's connections.
+  the lock lasts exactly as long as the write can commit, whatever becomes of the worker's connections. It holds only for
+  the process's own caller, in its scope (any, for a process the platform started); any other call is refused alike, and
+  locks nothing. A process queued before the upgrade is stamped with its caller as it next runs.
+- A job queued before the upgrade blocks its equal twin only once its row says it's the same caller's (its envelope, read
+  under whatever naming its serializer used); a sealed one's can't be read, so its twin is queued once more. The
+  envelope's own naming is unchanged, so Oxbow computes its key as before. A guard run again over an earlier revision
+  drops what that revision installed.
 - The worker cancels a job whose envelope names a subject, system flag or scope other than who its row says enqueued it
   (a sealed envelope Postgres couldn't read): `Jobs` › "Forged enqueuer" on the run-time checks page.
 - The Host's start refuses Oxbow on the app's role; on a role not granted as the jobs role (a superuser, one bypassing

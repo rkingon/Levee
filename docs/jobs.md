@@ -329,7 +329,8 @@ row says enqueued it.
 
 A unique key is partitioned by who enqueued the job, so a key one caller writes never meets another's job, and a
 duplicate the app is told of is its caller's own, named by its id alone. A job queued before the upgrade still blocks its
-equal twin when the queue can tell it's the same caller's: a sealed one can't be read, so its twin is queued once more.
+equal twin when its row says it's the same caller's, under whatever naming its serializer used; a sealed one's can't be
+read, so its twin is queued once more. A process queued before the upgrade is stamped with its caller as it next runs.
 
 ```sh
 dotnet levee db schema --jobs                           # Oxbow's tables, and what holds the app's role to enqueuing

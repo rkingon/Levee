@@ -70,7 +70,8 @@ internal static partial class JobsRoleChecks
               case when to_regclass('{Job}') is not null and (select relforcerowsecurity from pg_class where oid = to_regclass('{Job}'))
                 then 'row-level security on it is forced, so its owner, and the functions it owns, see no job' end,
               case when to_regprocedure('public.levee_oxbow_hold_attempt(bigint, timestamptz)') is null then 'no levee_oxbow_hold_attempt function' end,
-              case when to_regprocedure('public.levee_oxbow_enqueues(text, jsonb, jsonb)') is null then 'no levee_oxbow_enqueues function' end)
+              case when to_regprocedure('public.levee_oxbow_admits(xid8, text, bigint, text, smallint, text, text, jsonb, jsonb)') is null
+                then 'no levee_oxbow_admits function' end)
             """, ct);
         return string.IsNullOrEmpty(missing) ? null : missing;
     }
@@ -323,6 +324,20 @@ internal sealed class LeveeEnqueue(IAmbientTransaction ambient) : IJobInsertMidd
 internal sealed record JobCaller(string Subject, bool System, string? Scope, bool Unscoped)
 {
     public JsonObject ToNode() => new() { ["subject"] = Subject, ["system"] = System, ["scope"] = Scope, ["unscoped"] = Unscoped };
+
+    /// <summary>Stamps a job queued before stamps with who its envelope names, as the jobs role; one stamped already is left as it is.</summary>
+    public static async Task StampAsync(NpgsqlDataSource jobs, long id, JsonElement metadata, JobCaller caller, CancellationToken ct)
+    {
+        if (metadata.ValueKind == JsonValueKind.Object && metadata.TryGetProperty(OxbowSql.EnqueuedBy, out _))
+        {
+            return;
+        }
+        await using var stamp = jobs.CreateCommand(
+            $"update public.oxbow_job set metadata = metadata || jsonb_build_object('{OxbowSql.EnqueuedBy}', @by::jsonb) where id = @id and not metadata ? '{OxbowSql.EnqueuedBy}'");
+        stamp.Parameters.AddWithValue("by", caller.ToNode().ToJsonString());
+        stamp.Parameters.AddWithValue("id", id);
+        await stamp.ExecuteNonQueryAsync(ct);
+    }
 
     /// <summary>
     /// Null when the job runs as whoever its row says enqueued it, or a row the app's role didn't write (the jobs role's, a

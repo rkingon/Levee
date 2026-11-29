@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using System.Text.Json.Serialization;
 using Npgsql;
 using Oxbow;
 
@@ -120,26 +119,26 @@ internal sealed record LeveeJobsOptions(bool SealSecrets);
 /// part of the unique key: the same work enqueued from two requests is one job, keyed as one queued without a trace is.
 /// </summary>
 [JobKind("levee_operation")]
-internal sealed record OperationJob([property: UniqueKey] string Operation, [property: UniqueKey] JsonElement Input, [property: UniqueKey, JsonPropertyName("subject")] string Subject,
-    [property: UniqueKey, JsonPropertyName("system")] bool System, [property: UniqueKey, JsonPropertyName("scope")] string? Scope = null, string? TraceParent = null, CredentialKind? Credential = null) : IJobArgs;
+internal sealed record OperationJob([property: UniqueKey] string Operation, [property: UniqueKey] JsonElement Input, [property: UniqueKey] string Subject,
+    [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, string? TraceParent = null, CredentialKind? Credential = null) : IJobArgs;
 
 /// <summary>The same, for an operation with secret inputs: encrypted at rest, decrypted only to run.</summary>
 [JobKind("levee_operation_sealed"), EncryptArgs]
 internal sealed record SealedOperationJob([property: UniqueKey] string Operation, [property: UniqueKey] JsonElement Input,
-    [property: UniqueKey, JsonPropertyName("subject")] string Subject, [property: UniqueKey, JsonPropertyName("system")] bool System, [property: UniqueKey, JsonPropertyName("scope")] string? Scope = null, string? TraceParent = null,
+    [property: UniqueKey] string Subject, [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, string? TraceParent = null,
     CredentialKind? Credential = null)
     : IJobArgs;
 
 /// <summary>A process: its input's type by name and assembly, its input, who it runs for, where, and the trace that started it.</summary>
 [JobKind("levee_process")]
-internal sealed record ProcessJob([property: UniqueKey] string Process, [property: UniqueKey] JsonElement Input, [property: UniqueKey, JsonPropertyName("subject")] string Subject,
-    [property: UniqueKey, JsonPropertyName("system")] bool System, [property: UniqueKey, JsonPropertyName("scope")] string? Scope = null, [property: UniqueKey, JsonPropertyName("unscoped")] bool Unscoped = false, string? TraceParent = null,
+internal sealed record ProcessJob([property: UniqueKey] string Process, [property: UniqueKey] JsonElement Input, [property: UniqueKey] string Subject,
+    [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, [property: UniqueKey] bool Unscoped = false, string? TraceParent = null,
     CredentialKind? Credential = null)
     : IJobArgs;
 
 [JobKind("levee_process_sealed"), EncryptArgs]
-internal sealed record SealedProcessJob([property: UniqueKey] string Process, [property: UniqueKey] JsonElement Input, [property: UniqueKey, JsonPropertyName("subject")] string Subject,
-    [property: UniqueKey, JsonPropertyName("system")] bool System, [property: UniqueKey, JsonPropertyName("scope")] string? Scope = null, [property: UniqueKey, JsonPropertyName("unscoped")] bool Unscoped = false, string? TraceParent = null,
+internal sealed record SealedProcessJob([property: UniqueKey] string Process, [property: UniqueKey] JsonElement Input, [property: UniqueKey] string Subject,
+    [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, [property: UniqueKey] bool Unscoped = false, string? TraceParent = null,
     CredentialKind? Credential = null)
     : IJobArgs;
 
@@ -303,21 +302,23 @@ internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Disp
 /// it again later; an exception is a failed run, retried by Oxbow until its attempts run out. Like a job's worker, it holds
 /// nothing scoped.
 /// </summary>
-internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, ILogger<ProcessJobWorker> log)
+internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, ILogger<ProcessJobWorker> log,
+    [FromKeyedServices(LeveeOxbow.JobsDataSource)] NpgsqlDataSource jobs)
     : IWorker<ProcessJob>
 {
     public Task WorkAsync(Job<ProcessJob> job, CancellationToken cancellationToken) =>
-        Run.ProcessAsync(scopes, dispatcher, inputs, log, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
+        Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
             job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Attempt, new Attempt(job.StepAsync, job.Id, job.Row.AttemptedAt!.Value, Sealed: false),
             EnqueuedBy.Read(job.Args.TraceParent),
             cancellationToken);
 }
 
-internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, ILogger<SealedProcessJobWorker> log)
+internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, ILogger<SealedProcessJobWorker> log,
+    [FromKeyedServices(LeveeOxbow.JobsDataSource)] NpgsqlDataSource jobs)
     : IWorker<SealedProcessJob>
 {
     public Task WorkAsync(Job<SealedProcessJob> job, CancellationToken cancellationToken) =>
-        Run.ProcessAsync(scopes, dispatcher, inputs, log, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
+        Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
             job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Attempt, new Attempt(job.StepAsync, job.Id, job.Row.AttemptedAt!.Value, Sealed: true),
             EnqueuedBy.Read(job.Args.TraceParent),
             cancellationToken);
@@ -396,14 +397,17 @@ internal static class Run
         return principal.Subject == subject ? principal : throw new JobCancelException($"Restored as {principal.Subject}, not {subject}, who {asked} it.");
     }
 
-    public static async Task ProcessAsync(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, ILogger log, long id,
-        JsonElement metadata, string process, JsonElement input, string subject, bool system, string? scope, bool unscoped, CredentialKind? credential,
+    public static async Task ProcessAsync(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, ILogger log,
+        NpgsqlDataSource jobs, long id, JsonElement metadata, string process, JsonElement input, string subject, bool system, string? scope, bool unscoped, CredentialKind? credential,
         int attempt, Attempt current, ActivityContext startedBy, CancellationToken ct)
     {
         if (Forged(id, metadata, subject, system, scope, unscoped) is { } forged)
         {
             throw forged;
         }
+        // A process started before stamps names its caller to Postgres from here, as its envelope (read here, sealed or not)
+        // does, so its writes hold its attempt as any other's.
+        await JobCaller.StampAsync(jobs, id, metadata, new JobCaller(subject, system, scope, unscoped), ct);
         var type = inputs.Find(process) ?? throw new JobCancelException($"No process takes {process}: renamed or removed since it was started.");
         await DecideAsync(scopes, log, type.Name, async services =>
         {

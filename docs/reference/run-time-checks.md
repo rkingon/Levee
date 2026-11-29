@@ -33,6 +33,12 @@ A … keys … in …, so whose history to read can't be told. Fix: key each roo
 
 ## Jobs
 
+### Forged enqueuer
+
+```text wrap
+Job … runs as …, but was enqueued by …, so it isn't run. Fix: enqueue through IJobs, which stores who enqueues as the transaction's unit of work runs; a job's row is never written by hand.
+```
+
 ### No process
 
 ```text wrap

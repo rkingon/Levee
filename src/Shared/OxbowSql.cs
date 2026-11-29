@@ -49,24 +49,49 @@ internal static class OxbowSql
         alter table public.oxbow_job enable row level security;
         alter table public.oxbow_job no force row level security;
 
-        -- The live job a unique insert meets, by its key or, queued before Levee partitioned keys, by the key Oxbow computed.
-        -- The lock makes a concurrent insert of the same key wait, then find the first once it commits.
-        create or replace function public.levee_oxbow_live_job(key bytea, computed bytea) returns bigint
+        -- Who enqueued a job, as [subject, system, scope, unscoped]: what its stamp says, or, for one of Levee's envelopes queued
+        -- before stamps, what the envelope Postgres can read says, under whatever naming its serializer used. A sealed one
+        -- queued before stamps names no one Postgres can tell.
+        create or replace function public.levee_oxbow_field(args jsonb, name text) returns jsonb
+          language sql immutable set search_path = pg_catalog as $$
+          select case when jsonb_typeof(args) = 'object' then (select value from jsonb_each(args) where lower(key) = name limit 1) end
+          $$;
+        create or replace function public.levee_oxbow_caller(kind text, args jsonb, metadata jsonb) returns jsonb
+          language sql immutable set search_path = pg_catalog, public as $$
+          select case
+            when metadata ? '{EnqueuedBy}' then jsonb_build_array(metadata -> '{EnqueuedBy}' -> 'subject', metadata -> '{EnqueuedBy}' -> 'system',
+              coalesce(metadata -> '{EnqueuedBy}' -> 'scope', 'null'), coalesce(metadata -> '{EnqueuedBy}' -> 'unscoped', 'false'))
+            when kind in ('levee_operation', 'levee_process') and jsonb_typeof(args) = 'object' then jsonb_build_array(
+              public.levee_oxbow_field(args, 'subject'), public.levee_oxbow_field(args, 'system'),
+              coalesce(public.levee_oxbow_field(args, 'scope'), 'null'), coalesce(public.levee_oxbow_field(args, 'unscoped'), 'false'))
+          end
+          $$;
+        revoke all on function public.levee_oxbow_caller(text, jsonb, jsonb) from public;
+
+        -- Earlier shapes of what follows, so a guard run again leaves none behind.
+        drop function if exists public.levee_oxbow_live_job(bytea);
+        drop function if exists public.levee_oxbow_live_job(bytea, bytea);
+
+        -- The live job of the same caller a unique insert meets: by its key, or, queued before Levee partitioned keys, by the
+        -- key Oxbow computed, once the job is known to be that caller's. The lock makes a concurrent insert of the same key
+        -- wait, then find the first once it commits.
+        create or replace function public.levee_oxbow_live_job(key bytea, computed bytea, caller jsonb) returns bigint
           language plpgsql security definer set search_path = pg_catalog, public as $$
           begin
             perform pg_advisory_xact_lock(1818588773, hashtext(encode(key, 'hex')));
             return (select id from public.oxbow_job
-                    where (unique_key = key or (unique_key = computed and not metadata ? '{EnqueuedBy}'))
+                    where (unique_key = key or (unique_key = computed and public.levee_oxbow_caller(kind, args, metadata) = caller))
                       and unique_states is not null and public.oxbow_job_state_in_bitmask(unique_states, state)
                     order by unique_key = key desc
                     limit 1);
           end $$;
-        revoke all on function public.levee_oxbow_live_job(bytea, bytea) from public;
+        revoke all on function public.levee_oxbow_live_job(bytea, bytea, jsonb) from public;
 
         -- As the owner, on every insert. A unique key is partitioned by who enqueued it, so one caller's key never meets
-        -- another's job. For an enqueue the insert policy admits (the caller the unit of work set), a live duplicate its own
-        -- transaction didn't insert is skipped, its id left for Levee's insert middleware: one of the caller's own jobs, since
-        -- the key names them. Anything else goes on to Oxbow's ON CONFLICT and the policy, revealing nothing first.
+        -- another's job. Only an enqueue the insert policy admits whole (the caller the unit of work set, a job waiting to run
+        -- in nothing shared) is looked up: a live duplicate of that caller's its own transaction didn't insert is skipped, its
+        -- id left for Levee's insert middleware. Anything else goes on to Oxbow's ON CONFLICT and the policy, which refuses it
+        -- before the conflict arbiter runs.
         create or replace function public.levee_oxbow_enqueue() returns trigger
           language plpgsql security definer set search_path = pg_catalog, public as $$
           declare
@@ -78,15 +103,14 @@ internal static class OxbowSql
               NEW.metadata := NEW.metadata - '{Mark}';
             end if;
             if NEW.unique_key is not null and NEW.metadata ? '{EnqueuedBy}' then
-              NEW.unique_key := sha256(NEW.unique_key || convert_to(jsonb_build_array(NEW.metadata -> '{EnqueuedBy}' -> 'subject',
-                NEW.metadata -> '{EnqueuedBy}' -> 'system', NEW.metadata -> '{EnqueuedBy}' -> 'scope', NEW.metadata -> '{EnqueuedBy}' -> 'unscoped')::text, 'UTF8'));
+              NEW.unique_key := sha256(NEW.unique_key || convert_to(public.levee_oxbow_caller(NEW.kind, NEW.args, NEW.metadata)::text, 'UTF8'));
             end if;
-            -- An insert the policy refuses is refused before Oxbow's conflict arbiter runs: nothing is looked up for it here.
             if NEW.unique_key is null or NEW.unique_states is null
-               or not coalesce(public.levee_oxbow_enqueues(NEW.kind, NEW.args, NEW.metadata), false) then
+               or not coalesce(public.levee_oxbow_admits(NEW.levee_enqueued_in, NEW.state::text, NEW.batch_id, NEW.sequence_key,
+                 NEW.sequence_continue_on, NEW.partition_key, NEW.kind, NEW.args, NEW.metadata), false) then
               return NEW;
             end if;
-            live := public.levee_oxbow_live_job(NEW.unique_key, computed);
+            live := public.levee_oxbow_live_job(NEW.unique_key, computed, public.levee_oxbow_caller(NEW.kind, NEW.args, NEW.metadata));
             if live is null
                or exists (select 1 from public.oxbow_job where id = live and unique_key = NEW.unique_key and levee_enqueued_in = pg_current_xact_id()) then
               return NEW;
@@ -103,12 +127,21 @@ internal static class OxbowSql
         create trigger levee_oxbow_enqueue before insert on public.oxbow_job for each row execute function public.levee_oxbow_enqueue();
 
         -- A process's write, held to its attempt in the write's own transaction: the share lock lasts as that transaction does,
-        -- and the rescuer and the completer wait on it. Raises {Superseded} when the attempt is no longer the one running.
+        -- and the rescuer and the completer wait on it. Only for the process's own caller, where it may write (anywhere, for
+        -- one the platform started): any other call, or an attempt no longer running, raises {Superseded} alike, and locks
+        -- nothing.
         create or replace function public.levee_oxbow_hold_attempt(job bigint, attempted timestamptz) returns void
           language plpgsql security definer set search_path = pg_catalog, public as $$
+          declare
+            held boolean;
           begin
-            perform 1 from public.oxbow_job where id = job and state = 'running' and attempted_at = attempted for share;
-            if not found then
+            select coalesce(public.levee_oxbow_runs_as(j.kind, public.levee_oxbow_caller(j.kind, j.args, j.metadata), holding => true), false)
+              into held from public.oxbow_job j where j.id = job and j.state = 'running' and j.attempted_at = attempted;
+            if coalesce(held, false) then
+              perform 1 from public.oxbow_job where id = job and state = 'running' and attempted_at = attempted for share;
+              held := found;
+            end if;
+            if not coalesce(held, false) then
               raise exception 'Job %''s attempt from % is no longer the one running', job, attempted using errcode = '{Superseded}';
             end if;
           end $$;
@@ -126,30 +159,44 @@ internal static class OxbowSql
     /// </summary>
     /// <remarks><paramref name="schema"/> is where Levee's functions are, which the insert policy reads.</remarks>
     public static string Grants(string app, string jobs, string schema = "public") => $"""
-        -- What the app's role may enqueue: one of Levee's kinds, naming as who enqueued it the caller this transaction's unit
-        -- of work runs as, and a scope that caller may run in (any, for a platform operation, as it may act anywhere). An
-        -- envelope Postgres can read is held to it too; a sealed one, by the worker, which refuses one that names another.
-        create or replace function public.levee_oxbow_enqueues(kind text, args jsonb, metadata jsonb) returns boolean
+        -- Whether the caller this transaction's unit of work runs as is the one a job names, where it may act: a job enqueued
+        -- in a scope that caller may run in (any, for a platform operation); a process's write in its own scope (any, for a
+        -- process the platform started).
+        create or replace function public.levee_oxbow_runs_as(kind text, caller jsonb, holding boolean) returns boolean
           language sql stable set search_path = pg_catalog, public as $$
-          select by ->> 'subject' = current_setting('{SubjectSetting}', true)
-            and by -> 'system' = to_jsonb(coalesce(current_setting('{SystemSetting}', true), '') = 'on')
-            and case when kind in ('levee_process', 'levee_process_sealed')
-              then {schema}.levee_platform()
-                or (coalesce(by ->> 'scope', '') = {schema}.levee_scope() and by -> 'unscoped' = to_jsonb({schema}.levee_scope() = ''))
-              else {schema}.levee_platform() or by ->> 'scope' is null
-                or by ->> 'scope' in ({schema}.levee_scope(), current_setting('{CallerScopeSetting}', true))
+          select caller ->> 0 = current_setting('{SubjectSetting}', true)
+            and caller -> 1 = to_jsonb(coalesce(current_setting('{SystemSetting}', true), '') = 'on')
+            and case
+              when holding then (caller -> 2 = 'null' and caller -> 3 = 'false') or {schema}.levee_platform()
+                or (coalesce(caller ->> 2, '') = {schema}.levee_scope() and caller -> 3 = to_jsonb({schema}.levee_scope() = ''))
+              when kind in ('levee_process', 'levee_process_sealed') then {schema}.levee_platform()
+                or (coalesce(caller ->> 2, '') = {schema}.levee_scope() and caller -> 3 = to_jsonb({schema}.levee_scope() = ''))
+              else {schema}.levee_platform() or caller -> 2 = 'null'
+                or caller ->> 2 in ({schema}.levee_scope(), current_setting('{CallerScopeSetting}', true))
               end
-            and case kind
-              when 'levee_operation' then args -> 'subject' = by -> 'subject' and args -> 'system' = by -> 'system'
-                and coalesce(args -> 'scope', 'null') = coalesce(by -> 'scope', 'null')
-              when 'levee_process' then args -> 'subject' = by -> 'subject' and args -> 'system' = by -> 'system'
-                and coalesce(args -> 'scope', 'null') = coalesce(by -> 'scope', 'null') and args -> 'unscoped' = by -> 'unscoped'
+          $$;
+        revoke all on function public.levee_oxbow_runs_as(text, jsonb, boolean) from public;
+
+        -- What the app's role may enqueue, whole: a row of its own transaction's, waiting to run in no batch, sequence or
+        -- partition (what Oxbow shares across tenants is its own to set), one of Levee's kinds stamped with the caller this
+        -- transaction runs as. An envelope Postgres can read names the same caller; a sealed one is held to it by the worker.
+        drop policy if exists levee_oxbow_enqueue on public.oxbow_job;
+        drop policy if exists levee_oxbow_enqueued on public.oxbow_job;
+        drop policy if exists levee_oxbow_enqueued_again on public.oxbow_job;
+        drop function if exists public.levee_oxbow_enqueues(text, jsonb, jsonb);
+        create or replace function public.levee_oxbow_admits(enqueued_in xid8, state text, batch_id bigint, sequence_key text,
+          sequence_continue_on smallint, partition_key text, kind text, args jsonb, metadata jsonb) returns boolean
+          language sql stable set search_path = pg_catalog, public as $$
+          select enqueued_in = pg_current_xact_id() and state in ('available', 'scheduled') and batch_id is null
+            and sequence_key is null and sequence_continue_on is null and partition_key is null
+            and metadata ? '{EnqueuedBy}'
+            and public.levee_oxbow_runs_as(kind, public.levee_oxbow_caller(kind, args, metadata), holding => false)
+            and case
+              when kind in ('levee_operation', 'levee_process') then public.levee_oxbow_caller(kind, args, '{"{}"}') = public.levee_oxbow_caller(kind, args, metadata)
               else kind in ('levee_operation_sealed', 'levee_process_sealed')
               end
-          from (select metadata -> '{EnqueuedBy}' as by) enqueued
-          where by is not null
           $$;
-        revoke all on function public.levee_oxbow_enqueues(text, jsonb, jsonb) from public;
+        revoke all on function public.levee_oxbow_admits(xid8, text, bigint, text, smallint, text, text, jsonb, jsonb) from public;
 
         grant usage on schema public to {app};
         grant select on public.oxbow_job to {app};
@@ -161,20 +208,16 @@ internal static class OxbowSql
         -- Oxbow reads its schema's version as it starts, in a process that only enqueues too.
         grant select on public.oxbow_migration to {app};
         grant execute on function public.oxbow_job_state_in_bitmask(bit(8), public.oxbow_job_state) to {app};
-        grant execute on function public.levee_oxbow_enqueues(text, jsonb, jsonb) to {app};
+        grant execute on function public.levee_oxbow_admits(xid8, text, bigint, text, smallint, text, text, jsonb, jsonb),
+          public.levee_oxbow_runs_as(text, jsonb, boolean), public.levee_oxbow_caller(text, jsonb, jsonb), public.levee_oxbow_field(jsonb, text) to {app};
         grant execute on function public.levee_oxbow_hold_attempt(bigint, timestamptz) to {app};
-        drop policy if exists levee_oxbow_enqueue on public.oxbow_job;
-        -- A job enters the queue as one waiting to run, in no batch, sequence or partition: what Oxbow shares across tenants
-        -- is its own to set.
         create policy levee_oxbow_enqueue on public.oxbow_job for insert to {app}
-          with check (levee_enqueued_in = pg_current_xact_id() and state in ('available', 'scheduled') and batch_id is null
-            and sequence_key is null and sequence_continue_on is null and partition_key is null
-            and public.levee_oxbow_enqueues(kind, args, metadata));
-        drop policy if exists levee_oxbow_enqueued on public.oxbow_job;
+          with check (public.levee_oxbow_admits(levee_enqueued_in, state::text, batch_id, sequence_key, sequence_continue_on, partition_key,
+            kind, args, metadata));
         create policy levee_oxbow_enqueued on public.oxbow_job for select to {app} using (levee_enqueued_in = pg_current_xact_id());
-        drop policy if exists levee_oxbow_enqueued_again on public.oxbow_job;
         create policy levee_oxbow_enqueued_again on public.oxbow_job for update to {app} using (levee_enqueued_in = pg_current_xact_id())
-          with check (levee_enqueued_in = pg_current_xact_id() and public.levee_oxbow_enqueues(kind, args, metadata));
+          with check (public.levee_oxbow_admits(levee_enqueued_in, state::text, batch_id, sequence_key, sequence_continue_on, partition_key,
+            kind, args, metadata));
         {OxbowSchema.GetGrants(jobs)}
         -- Only the owner migrates, whatever a release of Oxbow grants on its migration table.
         revoke insert, update, delete on public.oxbow_migration from {jobs};

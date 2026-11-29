@@ -143,9 +143,79 @@ public sealed class JobEnvelopeTests(PostgresFixture postgres) : IClassFixture<P
         await host.StopAsync(Ct);
     }
 
+    [Fact]
+    public async Task A_job_queued_before_the_upgrade_blocks_its_twin_under_the_apps_own_naming()
+    {
+        // PascalCase on both sides of the upgrade, as an app that set Oxbow's serializer has it.
+        var pascal = new JsonSerializerOptions();
+        var tenant = $"t{Guid.NewGuid():N}";
+        var member = new Member($"ada@{tenant}", tenant);
+        using var host = Build(work: false, args: pascal);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var once = new CreateNote(Guid.CreateVersion7(), tenant, "once");
+        var input = ContractWire.Snapshot(dispatcher.Catalog.Find(typeof(CreateNote))!, once).Value.Wire;
+        using (var before = Alpha3Client(pascal))
+        {
+            var queued = await before.Services.GetRequiredService<IOxbowClient>().InsertAsync(new Alpha3OperationJob("notes.create", input, member.Subject, false),
+                new InsertOptions { ScheduledAt = DateTimeOffset.UtcNow.AddHours(1), Unique = new UniqueOptions { ByArgs = true, ByState = LiveStates } }, Ct);
+            Assert.False(queued.UniqueSkippedAsDuplicate);
+        }
+
+        var twin = await dispatcher.SendAsync(new EnqueueNoteOnce(once.Id, tenant, once.Text), member, Ct);
+
+        Assert.True(twin.Value, "The envelope's key moved with the upgrade, so both would run.");
+    }
+
+    [Fact]
+    public async Task A_job_stamped_before_keys_were_partitioned_blocks_its_twin()
+    {
+        var tenant = $"t{Guid.NewGuid():N}";
+        var member = new Member($"ada@{tenant}", tenant);
+        using var host = Build(work: false);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var once = new CreateNote(Guid.CreateVersion7(), tenant, "once");
+        var input = ContractWire.Snapshot(dispatcher.Catalog.Find(typeof(CreateNote))!, once).Value.Wire;
+        // As an install of Levee's first jobs role revision left it: stamped, its key Oxbow's own.
+        long id;
+        using (var earlier = Alpha3Client())
+        {
+            id = (await earlier.Services.GetRequiredService<IOxbowClient>().InsertAsync(new OperationJob("notes.create", input, member.Subject, false),
+                new InsertOptions { ScheduledAt = DateTimeOffset.UtcNow.AddHours(1), Unique = new UniqueOptions { ByArgs = true, ByState = LiveStates } }, Ct)).Job.Id;
+        }
+        await postgres.ExecuteAsync($$$"""update oxbow_job set metadata = metadata || '{"levee:by": {"subject": "{{{member.Subject}}}", "system": false, "scope": null, "unscoped": false}}' where id = {{{id}}}""");
+
+        var twin = await dispatcher.SendAsync(new EnqueueNoteOnce(once.Id, tenant, once.Text), member, Ct);
+
+        Assert.True(twin.Value, "A job stamped before keys were partitioned didn't block its twin.");
+    }
+
+    [Fact]
+    public async Task A_job_queued_before_the_upgrade_blocks_no_other_callers_enqueue()
+    {
+        var tenant = $"t{Guid.NewGuid():N}";
+        var member = new Member($"ada@{tenant}", tenant);
+        using var host = Build(work: false);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var once = new CreateNote(Guid.CreateVersion7(), tenant, "once");
+        var input = ContractWire.Snapshot(dispatcher.Catalog.Find(typeof(CreateNote))!, once).Value.Wire;
+        // Queued before the upgrade by someone else: its envelope names eve, keyed as ada's would be.
+        long theirs;
+        using (var before = Alpha3Client())
+        {
+            theirs = (await before.Services.GetRequiredService<IOxbowClient>().InsertAsync(new OperationJob("notes.create", input, member.Subject, false),
+                new InsertOptions { ScheduledAt = DateTimeOffset.UtcNow.AddHours(1), Unique = new UniqueOptions { ByArgs = true, ByState = LiveStates } }, Ct)).Job.Id;
+        }
+        await postgres.ExecuteAsync($"update oxbow_job set args = jsonb_set(args, '{{subject}}', '\"eve@{tenant}\"') where id = {theirs}");
+
+        var mine = await dispatcher.SendAsync(new EnqueueNoteOnce(once.Id, tenant, once.Text), member, Ct);
+
+        Assert.False(mine.Value, "Another caller's job was answered as this one's duplicate.");
+        Assert.Equal(2, await postgres.CountAsync("select count(*) from oxbow_job where args->'input'->>'id' = $1", once.Id.ToString()));
+    }
+
     private static readonly IReadOnlyList<JobState> LiveStates = [JobState.Available, JobState.Pending, JobState.Running, JobState.Scheduled, JobState.Retryable];
 
-    private IHost Build(bool work)
+    private IHost Build(bool work, JsonSerializerOptions? args = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "list";
@@ -155,6 +225,10 @@ public sealed class JobEnvelopeTests(PostgresFixture postgres) : IClassFixture<P
         builder.Services.AddLeveePostgres<SampleDbContext>();
         builder.Services.AddLeveeOxbow(postgres.JobsSource, o =>
             {
+                if (args is not null)
+                {
+                    o.JsonSerializerOptions = args;
+                }
                 if (work)
                 {
                     o.Queues["default"] = new QueueOptions { MaxWorkers = 2 };
@@ -166,11 +240,17 @@ public sealed class JobEnvelopeTests(PostgresFixture postgres) : IClassFixture<P
     }
 
     /// <summary>An insert-only Oxbow client outside any operation, for writing a job as an alpha.3 process wrote it.</summary>
-    private IHost Alpha3Client()
+    private IHost Alpha3Client(JsonSerializerOptions? args = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.Jobs));
-        builder.Services.AddOxbow();
+        builder.Services.AddOxbow(o =>
+        {
+            if (args is not null)
+            {
+                o.JsonSerializerOptions = args;
+            }
+        });
         return builder.Build();
     }
 }
