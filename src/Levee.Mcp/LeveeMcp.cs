@@ -194,7 +194,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
             ?? throw new InvalidOperationException("The MCP server has no services to find Levee's dispatcher in.");
         return (name, input, ct) => caller is null
             ? Task.FromResult<Result<JsonElement>>(Error.Unauthenticated("Sign in first."))
-            : dispatcher.SendFromClientAsync(name, input, caller, ct);
+            : dispatcher.SendFromClientAsync(Entry.Mcp, name, input, caller, ct);
     }
 
     /// <summary>The call itself: the arguments, bound inputs over them, as the operation's input; the result or the problem as the answer.</summary>

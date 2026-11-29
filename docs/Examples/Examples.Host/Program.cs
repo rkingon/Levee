@@ -6,13 +6,17 @@ using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 using Oxbow;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(builder.Configuration.GetConnectionString("Postgres")));
+// begin-snippet: postgres-registration
+builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Postgres")!)); // the runtime role, never the owner
+builder.Services.AddDbContext<AppDbContext>((services, options) => options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>()));
+// end-snippet
 
 // begin-snippet: telemetry-exporter
 var telemetry = builder.Services.AddOpenTelemetry()
@@ -28,7 +32,8 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOIN
 builder.Services.AddLeveeOperations(builder.Configuration); // generated: the catalog, the dispatcher, every handler and adapter, ports bound
 builder.Services.AddLeveePostgres<AppDbContext>();          // the unit of work
 builder.Services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 }) // Oxbow in the operation's transaction;
-    .AddLeveeJobs();                                        // IJobs on top. A process that works no queue runs none of its jobs
+    .AddLeveeJobs()                                         // IJobs on top. A process that works no queue runs none of its jobs
+    .AddDrains(builder.Configuration);                      // product events, to the app's drains
 builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the app's authorization
 
 var app = builder.Build();

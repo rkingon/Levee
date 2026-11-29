@@ -14,11 +14,16 @@ namespace Levee.IntegrationTests;
 public sealed class PostgresFixture : IAsyncLifetime
 {
     private readonly PostgreSqlContainer _postgres =
-        new PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
+        new PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine")
+            // A prepared transaction holds back a drain as a running one does: the events tests prepare one.
+            .WithCommand("-c", "max_prepared_transactions=10").Build();
 
     public string Owner => _postgres.GetConnectionString();
 
     public string App { get; private set; } = "";
+
+    /// <summary>The product-event drains' own role: the audit, every scope's, and its cursors, and nothing else.</summary>
+    public string Drain { get; private set; } = "";
 
     public async ValueTask InitializeAsync()
     {
@@ -35,8 +40,11 @@ public sealed class PostgresFixture : IAsyncLifetime
             sql.AppendLine(migration.Sql);
         }
         sql.AppendLine(Grants);
+        sql.AppendLine("create role drain login password 'drain' nosuperuser nobypassrls nocreaterole nocreatedb;");
+        sql.AppendLine(LeveeSchema.DrainGrants("drain"));
         await ExecuteAsync(sql.ToString());
         App = new NpgsqlConnectionStringBuilder(Owner) { Username = "app", Password = "app" }.ConnectionString;
+        Drain = new NpgsqlConnectionStringBuilder(Owner) { Username = "drain", Password = "drain" }.ConnectionString;
     }
 
     /// <summary>What `dotnet levee db grants app --jobs` prints: the shipped grants, held as the real role, Levee's first.</summary>

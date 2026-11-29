@@ -3,18 +3,42 @@
 Start with the .NET 10 SDK. One line scaffolds an app: a project per role, one operation end to end, building clean.
 
 ```sh
-dotnet tool exec levee.cli@<version> new Acme.Billing
+dnx levee.cli --prerelease new Acme.Billing
 cd Acme.Billing
 ```
 
-`dotnet tool exec` (`dnx` for short) runs the CLI without installing it. `new` writes the app's tool manifest pinned to
-the same version, restores and builds, so from then on `dotnet levee` inside the app is the version it was made with.
+Or, if `dnx` isn't on your PATH (Homebrew's SDK keeps it out): `dotnet tool exec levee.cli --prerelease new Acme.Billing`.
+
+`dnx` is `dotnet tool exec` for short: it runs the CLI without installing it, here the newest release (`--prerelease`
+while Levee has no stable one). Pinned to a release:
+
+```sh
+dotnet tool exec levee.cli@<version> new Acme.Billing
+```
+
+Either way, `new` pins the app's tool manifest and packages to the version that ran, then restores and builds, so from
+then on `dotnet levee` inside the app is the version it was made with. Just after a release, the newest can still
+resolve the one before it, from NuGet's local cache of the package's versions; `dotnet nuget locals http-cache --clear`
+clears it.
+
+What the app is made of beyond a project per role is a flag each:
+
+| Flag | |
+|---|---|
+| `--surface http\|mcp\|both` | The catalog at `/ops`, as MCP tools at `/mcp` for the platform's own agents (`Levee.Mcp`), or both. `http` by default. |
+| `--no-jobs` | No Oxbow: no queue worked, no `Levee.Oxbow`, the pipeline test's Postgres without Oxbow's tables. |
+| `--composition` | A Composition project: the registration every Host shares (`Add<Name>(services, configuration)`), the access policy in it. Without one, the Host is the root. |
+| `--tool` | A Tool project: the process that migrates as the database's owner. |
+| `--output DIR` | Where, if not `./<Name>`. A directory in use is refused before anything is written. |
+| `--package-source SOURCE` | A feed beside nuget.org (a local one, as trials use), written to the app's `nuget.config`. |
+| `--no-build` | Write the app only; `dotnet tool restore && dotnet build` later. A restore or build that fails leaves the app in place and names the command to rerun. |
+| `--ask`, `--defaults` | On a terminal, `new` with no name asks each choice, naming its flag, then prints the command that says it all; `--ask` asks though the name was given. It never asks without a terminal (an agent, CI), or with `--defaults`. |
 
 ## The CLI
 
 ```sh
 dotnet levee brief                                # what an agent reads before designing: each need, its shape and doc, every rule's fix
-dotnet levee new Acme.Billing                     # a project per role, one operation end to end, the tool pinned
+dotnet levee new Acme.Ops --output ../Acme.Ops    # a sibling app, by the tool this one pins: written, restored and built
 dotnet levee generate operation notes.create CreateNote --access member --summary "Writes a note." \
     --scoped-by Tenant --writes --idempotency conflicts --result NoteView --errors notes.too_long
 dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads   # the diff; --write writes it

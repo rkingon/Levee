@@ -9,6 +9,8 @@ public sealed record Stranger(string Subject) : Principal(Subject);
 /// <summary>An API key issued to one tenant: its credentials carry the scope.</summary>
 public sealed record Key(string Subject, string Tenant) : Principal(Subject), IScopedPrincipal
 {
+    public override CredentialKind? Credential => CredentialKind.ApiKey;
+
     string IScopedPrincipal.ScopeKey => Tenant;
 }
 

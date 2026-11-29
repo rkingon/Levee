@@ -12,6 +12,25 @@ public sealed class LeveeAuditRecord
     public required string Subject { get; init; }
     public required string Operation { get; init; }
     public required string Input { get; init; }
+
+    /// <summary>What the write answered, redacted as its input is; null in a record from before 0.0.1-alpha.5.</summary>
+    public string? Result { get; init; }
+
+    /// <summary><c>user</c>, <c>anonymous</c>, <c>system</c> or <c>operator</c>, as the principal declared (<see cref="Principal.Kind"/>).</summary>
+    public string? SubjectKind { get; init; }
+
+    /// <summary>The entry point that sent it: <c>http</c>, <c>mcp</c>, <c>job</c>, <c>process</c>, <c>operation</c>, <c>app</c>.</summary>
+    public string? Entry { get; init; }
+
+    /// <summary>How the principal was established (<see cref="Principal.Credential"/>).</summary>
+    public string? Credential { get; init; }
+
+    public string? TraceId { get; init; }
+
+    public string? AppVersion { get; init; }
+
+    /// <summary>The product events its handler tracked, which commit with it.</summary>
+    public string? Events { get; init; }
 }
 
 /// <summary>
@@ -28,6 +47,12 @@ public static class LeveeSchema
 
     /// <summary>The child rows each audit record's write saved, under their root's aggregate: what was done to each, property by property.</summary>
     internal const string AuditPartTable = "levee_audit_part";
+
+    /// <summary>How far each drain has read the audit, by the transaction that wrote each record and its id.</summary>
+    internal const string EventCursorTable = "levee_event_cursor";
+
+    /// <summary>The events each drain rejected for good, as they were built: skipped, and kept.</summary>
+    internal const string EventRejectedTable = "levee_event_rejected";
 
     /// <summary>Levee's objects in <c>public</c>: <see cref="Create"/>.</summary>
     public static string Sql { get; } = Create();
@@ -63,7 +88,8 @@ public static class LeveeSchema
 
     /// <summary>
     /// What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2),
-    /// idempotency keys (0.0.1-alpha.3) and the aggregates each audit record names (0.0.1-alpha.5). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
+    /// idempotency keys (0.0.1-alpha.3), and the aggregates each audit record names, its result and how it came in, and the
+    /// transaction that wrote it, which product events are drained by (0.0.1-alpha.5). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
     /// installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
@@ -78,8 +104,11 @@ public static class LeveeSchema
     /// with the transaction's own time. It holds no insert, update or delete of its own, so it can neither backdate a record
     /// nor change or remove one. Each record names the aggregates its write saved, a row each, keyed for a lookup by one
     /// aggregate: text equality is leakproof, so row-level security lets the runtime role's read use the index. The
-    /// five-argument writer is the one an app from before 0.0.1-alpha.5 calls, so it keeps auditing while its installation is
-    /// upgraded. Each policy is made again, so an installation from before 0.0.1-alpha.2 gets the select and insert ones too.
+    /// five- and six-argument writers are the ones an app from before this release calls, so it keeps auditing while its
+    /// installation is upgraded. Each policy is made again, so an installation from before 0.0.1-alpha.2 gets the select and
+    /// insert ones too. Every record carries the transaction that wrote it (<c>txid</c>): a drain reads the audit in that order,
+    /// only up to the oldest transaction still running, so one that commits late is read late, never skipped. Added to an
+    /// installation from before, its records take the upgrade's own transaction, so a drain reads them too, first.
     /// </summary>
     private static string Audit(string schema) => $"""
             -- Read as any isolated table is. Added to with the transaction's own scope, or none for an unscoped operation's
@@ -138,31 +167,82 @@ public static class LeveeSchema
             create policy levee_audit_insert on {schema}.{AuditPartTable} for insert
               with check ({schema}.levee_platform() or scope is not distinct from nullif({schema}.levee_scope(), ''));
             {Admit($"{schema}.{AuditPartTable}", schema, "select")}
-            create or replace function {schema}.levee_audit_write(p_id uuid, p_scope text, p_subject text, p_operation text, p_input jsonb, p_aggregates jsonb)
+            alter table {schema}.{AuditTable}
+              add column if not exists result jsonb,
+              add column if not exists subject_kind text,
+              add column if not exists entry text,
+              add column if not exists credential text,
+              add column if not exists trace_id text,
+              add column if not exists app_version text,
+              add column if not exists events jsonb,
+              add column if not exists http jsonb,
+              add column if not exists txid xid8;
+            -- The transaction that wrote each record from here: a column's definition alone, so no record from before is rewritten.
+            -- Those keep no txid, and a drain from the beginning reads them first, by time, every one committed before this ran.
+            alter table {schema}.{AuditTable} alter column txid set default pg_current_xact_id();
+            create index if not exists {AuditTable}_txid on {schema}.{AuditTable} (txid, id);
+            create index if not exists {AuditTable}_before_txid on {schema}.{AuditTable} (at, id) where txid is null;
+            -- The aggregate's version as the write found it and left it: one aggregate's writes in the order they committed.
+            alter table {schema}.{AuditAggregateTable}
+              add column if not exists version_from bigint,
+              add column if not exists version_to bigint;
+            -- Each drain's own place in the audit: none of the runtime role's, granted to a drain's role alone (LeveeSchema.DrainGrants).
+            create table if not exists {schema}.{EventCursorTable} (
+              drain text primary key,
+              txid xid8 not null default '0',
+              id uuid not null default '00000000-0000-0000-0000-000000000000'
+            );
+            -- A drain from now skips what its starting snapshot saw committed; a batch in flight is delivered again, exactly, after a lost answer.
+            alter table {schema}.{EventCursorTable}
+              add column if not exists since pg_snapshot,
+              add column if not exists phase text not null default 'txid' check (phase in ('before', 'txid')),
+              add column if not exists before_at timestamptz not null default '-infinity',
+              add column if not exists pending_at timestamptz,
+              add column if not exists pending_txid xid8,
+              add column if not exists pending_id uuid;
+            -- What a drain rejected for good (a payload its receiver refuses whatever it's sent): skipped, kept here to read and send again by hand.
+            create table if not exists {schema}.{EventRejectedTable} (
+              drain text not null,
+              event_id text not null,
+              source text not null,
+              reason text not null,
+              at timestamptz not null default now(),
+              event jsonb not null,
+              primary key (drain, event_id)
+            );
+            -- The stamps beyond the first five are one object (p_facts), so a stamp a later release adds is a member, not a signature.
+            create or replace function {schema}.levee_audit_write(p_id uuid, p_scope text, p_subject text, p_operation text, p_input jsonb, p_aggregates jsonb,
+              p_facts jsonb)
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$
-                insert into {schema}.{AuditTable} (id, at, scope, subject, operation, input)
-                  values (p_id, now(), p_scope, p_subject, p_operation, p_input);
-                insert into {schema}.{AuditAggregateTable} (audit_id, scope, root_schema, root_table, root_id)
-                  select p_id, p_scope, a.root_schema, a.root_table, a.root_id
-                  from jsonb_to_recordset(p_aggregates) as a(root_schema text, root_table text, root_id text);
+                insert into {schema}.{AuditTable} (id, at, scope, subject, operation, input, result, subject_kind, entry, credential, trace_id, app_version, events, http)
+                  values (p_id, now(), p_scope, p_subject, p_operation, p_input, p_facts->'result', p_facts->>'subject_kind', p_facts->>'entry',
+                    p_facts->>'credential', p_facts->>'trace_id', p_facts->>'app_version', p_facts->'events', p_facts->'http');
+                insert into {schema}.{AuditAggregateTable} (audit_id, scope, root_schema, root_table, root_id, version_from, version_to)
+                  select p_id, p_scope, a.root_schema, a.root_table, a.root_id, a.version_from, a.version_to
+                  from jsonb_to_recordset(p_aggregates) as a(root_schema text, root_table text, root_id text, version_from bigint, version_to bigint);
                 insert into {schema}.{AuditPartTable} (audit_id, seq, scope, root_schema, root_table, root_id, part_schema, part_table, part_id, change, changes)
                   select p_id, p.seq, p_scope, a.root_schema, a.root_table, a.root_id, p.part_schema, p.part_table, p.part_id, p.change, p.changes
                   from jsonb_to_recordset(p_aggregates) as a(root_schema text, root_table text, root_id text, parts jsonb)
                   cross join lateral jsonb_to_recordset(coalesce(a.parts, '[]'::jsonb))
                     as p(seq integer, part_schema text, part_table text, part_id text, change text, changes jsonb);
               $$;
+            create or replace function {schema}.levee_audit_write(p_id uuid, p_scope text, p_subject text, p_operation text, p_input jsonb, p_aggregates jsonb)
+              returns void language sql security definer set search_path = {schema}, pg_temp
+              as $$ select {schema}.levee_audit_write(p_id, p_scope, p_subject, p_operation, p_input, p_aggregates, jsonb_build_object()) $$;
             create or replace function {schema}.levee_audit_write(p_id uuid, p_scope text, p_subject text, p_operation text, p_input jsonb)
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$ select {schema}.levee_audit_write(p_id, p_scope, p_subject, p_operation, p_input, '[]'::jsonb) $$;
             -- Postgres grants a new function to PUBLIC: these run as the owner, so only the runtime role may call them.
             revoke all on function {schema}.levee_audit_write(uuid, text, text, text, jsonb) from public;
             revoke all on function {schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb) from public;
+            revoke all on function {schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb, jsonb) from public;
             do $levee$
             begin
               if to_regprocedure('{schema}.levee_runtime()') is not null then
                 execute format('grant execute on function {schema}.levee_audit_write(uuid, text, text, text, jsonb), '
-                  || '{schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb) to %I', {schema}.levee_runtime());
+                  || '{schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb), '
+                  || '{schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb, jsonb) to %I', {schema}.levee_runtime());
               end if;
             end $levee$;
             """;
@@ -453,6 +533,9 @@ public static class LeveeSchema
               if to_regprocedure('{schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb)') is not null then
                 execute 'grant execute on function {schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb) to {role}';
               end if;
+              if to_regprocedure('{schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb, jsonb)') is not null then
+                execute 'grant execute on function {schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb, jsonb) to {role}';
+              end if;
               -- An installation from before alpha.3 has no idempotency keys until the owner adds them (LeveeSchema.Upgrade).
               if to_regprocedure('{schema}.levee_idempotency_claim(text, text, text, bytea, boolean)') is not null then
                 execute 'grant execute on function {schema}.levee_idempotency_claim(text, text, text, bytea, boolean), '
@@ -519,6 +602,39 @@ public static class LeveeSchema
             """;
     }
 
+    /// <summary>
+    /// What a drain's role may reach, run by the owner after <see cref="Grants"/>: the audit and the aggregates it names, every
+    /// scope's (a policy of their own, for this role alone), its place in it (<c>levee_event_cursor</c>) and what it rejected
+    /// for good (<c>levee_event_rejected</c>), and nothing else.
+    /// A role of its own, never the app's: the runtime role reads one scope at a time, and a drain reads them all, so the two
+    /// can't be one. It writes nothing of the app's and reads none of its tables.
+    /// </summary>
+    public static string DrainGrants(string role, string schema = "public")
+    {
+        Identifier(role, nameof(role));
+        Identifier(schema, nameof(schema));
+        return $"""
+            do $levee$
+            begin
+              -- Asked only once the function exists: the expression is planned whole, so a missing function would fail it either way.
+              if to_regprocedure('{schema}.levee_runtime()') is not null then
+                if {schema}.levee_runtime() = '{role}' then
+                raise exception '{role} is the app''s runtime role, which reads one scope at a time: a drain reads every scope''s audit'
+                  using hint = 'Create a role of its own for the drain (create role levee_drain login ...), and grant it this.';
+                end if;
+              end if;
+            end $levee$;
+            grant usage on schema {schema} to {role};
+            grant select on {schema}.{AuditTable}, {schema}.{AuditAggregateTable} to {role};
+            grant select, insert, update on {schema}.{EventCursorTable} to {role};
+            grant select, insert on {schema}.{EventRejectedTable} to {role};
+            drop policy if exists levee_drain_{role} on {schema}.{AuditTable};
+            create policy levee_drain_{role} on {schema}.{AuditTable} for select to {role} using (true);
+            drop policy if exists levee_drain_{role} on {schema}.{AuditAggregateTable};
+            create policy levee_drain_{role} on {schema}.{AuditAggregateTable} for select to {role} using (true);
+            """;
+    }
+
     /// <summary>Refuses every update and delete on <paramref name="table"/>, whoever asks.</summary>
     public static string AppendOnly(string table, string schema = "public")
     {
@@ -532,7 +648,7 @@ public static class LeveeSchema
     {
         if (!System.Text.RegularExpressions.Regex.IsMatch(name, "^[a-z_][a-z0-9_]{0,62}$"))
         {
-            throw new ArgumentException($"\"{name}\" isn't a Postgres identifier.", parameter);
+            throw new ArgumentException(PostgresChecks.NotAnIdentifier.Format(name, parameter), parameter);
         }
     }
 
@@ -548,11 +664,7 @@ public static class LeveeSchema
     private static string Quoted(string name, string parameter) =>
         System.Text.RegularExpressions.Regex.IsMatch(name, @"^[\p{L}_][\p{L}\p{Nd}_]*\z") ? $"\"{name}\"" : throw Unquotable(name, parameter);
 
-    private static ArgumentException Unquotable(string name, string parameter) => new(
-        $"\"{name}\" isn't a {parameter} name Levee can write: letters, digits and underscores, "
-        + "or schema.table for a table. Fix: pass the name as the model maps it, unquoted, its case kept "
-        + "(EnableScopeIsolation(\"Invoices\", \"TenantId\") for EF's defaults, EnableScopeIsolation(\"billing.invoices\", \"tenant_id\") for snake_case).",
-        parameter);
+    private static ArgumentException Unquotable(string name, string parameter) => new(PostgresChecks.Unquotable.Format(name, parameter), parameter);
 }
 
 public static class LeveeModelBuilderExtensions
@@ -571,6 +683,13 @@ public static class LeveeModelBuilderExtensions
             e.Property(a => a.Subject).HasColumnName("subject");
             e.Property(a => a.Operation).HasColumnName("operation");
             e.Property(a => a.Input).HasColumnName("input").HasColumnType("jsonb");
+            e.Property(a => a.Result).HasColumnName("result").HasColumnType("jsonb");
+            e.Property(a => a.SubjectKind).HasColumnName("subject_kind");
+            e.Property(a => a.Entry).HasColumnName("entry");
+            e.Property(a => a.Credential).HasColumnName("credential");
+            e.Property(a => a.TraceId).HasColumnName("trace_id");
+            e.Property(a => a.AppVersion).HasColumnName("app_version");
+            e.Property(a => a.Events).HasColumnName("events").HasColumnType("jsonb");
         });
         return modelBuilder;
     }

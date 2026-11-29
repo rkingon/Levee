@@ -78,6 +78,41 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     public TPrincipal PrincipalAs<TPrincipal>()
         where TPrincipal : Principal =>
         Principal as TPrincipal ?? throw new InvalidOperationException($"{Descriptor.Name} runs as a {Principal.GetType().Name}, not a {typeof(TPrincipal).Name}.");
+
+    private readonly List<TrackedEvent> _tracked = [];
+
+    /// <summary>
+    /// A product event of the app's own (a <see cref="ProductEventAttribute"/> record), redacted as it's tracked. A write's
+    /// commits with its audit record, so a rollback sends nothing; a read's is observed once the read succeeds. Its type is
+    /// what makes it one: a name and a bag of properties would compile with a typo and couldn't be redacted (LEVEE119).
+    /// </summary>
+    public void Track<TEvent>(TEvent productEvent)
+        where TEvent : class
+    {
+        ArgumentNullException.ThrowIfNull(productEvent);
+        var type = productEvent.GetType();
+        if (!EventFacts.Declared(type))
+        {
+            throw new InvalidOperationException(EventChecks.TrackedNoEvent.Format(Descriptor.Name, type.Name));
+        }
+        var tracked = new TrackedEvent(type, EventFacts.EventOf(type), LeveeJson.Redact(productEvent, type, LeveeJson.Options));
+        lock (_tracked)
+        {
+            _tracked.Add(tracked);
+        }
+    }
+
+    /// <summary>What the handler tracked, in order.</summary>
+    internal IReadOnlyList<TrackedEvent> Tracked
+    {
+        get
+        {
+            lock (_tracked)
+            {
+                return [.. _tracked];
+            }
+        }
+    }
 }
 
 public sealed class SubscriptionContext(Principal principal, OperationDescriptor descriptor, WorkScope scope) : ICallContext
@@ -154,7 +189,11 @@ public interface IAdmission
 /// How an operation ended: <see cref="Error"/> is null when it committed (or a subscription opened). <see cref="Input"/> is as
 /// the audit keeps it, secrets redacted; <see cref="Scope"/> is null when it never got one.
 /// </summary>
-public sealed record OperationOutcome(OperationDescriptor Operation, string Input, WorkScope? Scope, Principal Principal, Error? Error);
+public sealed record OperationOutcome(OperationDescriptor Operation, string Input, WorkScope? Scope, Principal Principal, Error? Error)
+{
+    /// <summary>What it answered, redacted as its input is (a [Secret] it issues is <c>"[secret]"</c>), when it succeeded; null otherwise.</summary>
+    public string? Result { get; init; }
+}
 
 /// <summary>
 /// Told how every dispatched operation ended, after its unit of work committed or rolled back, in a DI scope of its own: so
@@ -207,7 +246,86 @@ internal interface IAmbientTransaction
     (System.Data.Common.DbConnection Connection, System.Data.Common.DbTransaction Transaction)? Current { get; }
 }
 
-internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subject, string Operation, string Input);
+/// <summary>
+/// One write's audit record: who, what, where, its input and result redacted, and how it came in (<see cref="Facts"/>), which
+/// product events are read from.
+/// </summary>
+internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subject, string Operation, string Input)
+{
+    public string? Result { get; init; }
+    public SubjectKind SubjectKind { get; init; }
+    public Entry Entry { get; init; }
+    public CredentialKind? Credential { get; init; }
+    public HttpArrival? Http { get; init; }
+    public string? TraceId { get; init; }
+    public string? AppVersion { get; init; }
+    public IReadOnlyList<TrackedEvent> Events { get; init; } = [];
+
+    /// <summary>
+    /// The stamps beyond the five every installation keeps, as one JSON object for <c>levee_audit_write</c>: a stamp a later
+    /// release adds is another member, never another signature.
+    /// </summary>
+    public string Facts()
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer = new System.Text.Json.Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            if (Result is not null)
+            {
+                writer.WritePropertyName("result");
+                writer.WriteRawValue(Storable(Result));
+            }
+            writer.WriteString("subject_kind", EventFacts.Name(SubjectKind));
+            writer.WriteString("entry", EventFacts.Name(Entry));
+            writer.WriteString("credential", EventFacts.Name(Credential));
+            if (Http is { } http)
+            {
+                writer.WriteStartObject("http");
+                writer.WriteString("route", http.Route);
+                writer.WriteString("method", http.Method);
+                writer.WriteEndObject();
+            }
+            writer.WriteString("trace_id", TraceId);
+            writer.WriteString("app_version", AppVersion);
+            if (Events.Count > 0)
+            {
+                writer.WriteStartArray("events");
+                foreach (var each in Events)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("event", each.Name);
+                    writer.WritePropertyName("properties");
+                    writer.WriteRawValue(Storable(each.Properties));
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+            }
+            writer.WriteEndObject();
+        }
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    /// <summary>
+    /// JSON as jsonb takes it: a NUL in a string, which the wire may carry and jsonb refuses, is U+FFFD, so a result that holds
+    /// one is still recorded rather than failing the write it records.
+    /// </summary>
+    private static string Storable(string json)
+    {
+        if (!json.Contains("\\u0000", StringComparison.OrdinalIgnoreCase))
+        {
+            return json;
+        }
+        static System.Text.Json.Nodes.JsonNode? Clean(System.Text.Json.Nodes.JsonNode? node) => node switch
+        {
+            System.Text.Json.Nodes.JsonObject o => new System.Text.Json.Nodes.JsonObject(o.Select(m => KeyValuePair.Create(m.Key.Replace('\0', '\uFFFD'), Clean(m.Value)))),
+            System.Text.Json.Nodes.JsonArray a => new System.Text.Json.Nodes.JsonArray([.. a.Select(Clean)]),
+            System.Text.Json.Nodes.JsonValue v when v.TryGetValue<string>(out var text) => System.Text.Json.Nodes.JsonValue.Create(text.Replace('\0', '\uFFFD')),
+            _ => node?.DeepClone(),
+        };
+        return Clean(System.Text.Json.Nodes.JsonNode.Parse(json))?.ToJsonString() ?? "null";
+    }
+}
 
 /// <summary>
 /// A retried write's key: one request, by who sent it, what to, and the hash of its input. <paramref name="Replayable"/> says

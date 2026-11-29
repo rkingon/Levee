@@ -261,6 +261,100 @@ write. "…" is what the check names from the app it found.
 … is a value object written as the enum …, whose names the catalog doesn't show through it. Fix: make the member's type … itself, or write the value object as a string, [ValueObject(typeof(string))] (LEVEE104).
 ```
 
+## Postgres
+
+### Another context
+
+```text wrap
+… is a DbContext besides …, Levee's unit of work: it reaches the database outside every operation's transaction. Fix: map its entities in …; a Tool's owner work builds its own context; a separate bounded context the app doesn't model (identity) is marked [SeparateContext(library)] and registered with AddLeveeSeparateContext<T>, and nothing else.
+```
+
+### Internal service provider
+
+```text wrap
+… is configured with UseInternalServiceProvider, a provider of EF's services the app built: Levee's guard and aggregate interceptors can't be added to it, and what it holds runs unchecked. Fix: remove UseInternalServiceProvider and let EF build its own; an interceptor goes in the context's options (AddInterceptors), where Levee checks it.
+```
+
+### No guard
+
+```text wrap
+… doesn't carry Levee's guard, so it would run commands outside every operation. Fix: take DbContextOptions<…> in its constructor and configure it in AddDbContext, not OnConfiguring.
+```
+
+### Registered twice
+
+```text wrap
+… is registered more than once, so it resolves as more than one context and only one is checked. Fix: register it once, with …<…>, and nothing else.
+```
+
+### Retries on failure
+
+```text wrap
+… retries on failure (EnableRetryOnFailure), which can't run a transaction the caller began. Fix: remove it; a transient failure answers Unavailable, which a client may repeat and a job retries.
+```
+
+### Save interceptor after
+
+```text wrap
+… carries …, a save interceptor registered after Levee's, so what it changes as a save begins is written after the unit of work took what the save writes, and no aggregate's version is held to it. Fix: configure it in AddDbContext's options, before AddLeveePostgres<…>() adds Levee's, so the unit of work sees what it changes; work that follows a save is a job the operation enqueues.
+```
+
+### Separate as app role
+
+```text wrap
+… connects as …, the app's own role, so nothing in the database keeps the two apart. Fix: connect it as a role of its own, granted only its library's schema; the app's role is granted only the tables Levee's policies hold.
+```
+
+### Separate maps app entity
+
+```text wrap
+… is …'s store ([SeparateContext]), but maps …, the app's own (its assembly is built with Levee): that would be the app's data outside every operation. Fix: map it in …; a separate context holds a library's entities alone, and names that library, not the app.
+```
+
+### Separate maps foreign
+
+```text wrap
+… is …'s store ([SeparateContext]), but maps …, which isn't …'s: that would be the app's own data outside every operation. Fix: map it in …; a separate context holds its library's entities alone.
+```
+
+### Transaction interceptor
+
+```text wrap
+… carries …, an interceptor of EF's transactions: Levee's unit of work commits each operation's transaction on the connection itself, so it would never see a commit. Fix: remove it; what follows a commit is a job the operation enqueues, which commits with it.
+```
+
+## Product events
+
+### Filter ignored
+
+```text wrap
+The drain … takes On<…>(), but … is [ProductEvent(Ignore = true)], so it's never an event. Fix: take it out of the drain's filter, or drop Ignore from …'s [ProductEvent].
+```
+
+### Filter names no event
+
+```text wrap
+The drain … takes On<…>(), which is neither an operation in the catalog nor a [ProductEvent] record, so it's never an event. Fix: name an operation's type or a declared event's ([ProductEvent] public sealed record …(...) in Contracts).
+```
+
+### Interval under a second
+
+```text wrap
+The drain … runs every …, and Oxbow schedules at most once a second. Fix: set o.Interval to a second or more.
+```
+
+### Name taken
+
+```text wrap
+A drain named … is registered already: each drain's cursor is its name's. Fix: name each drain apart.
+```
+
+### No connection
+
+```text wrap
+The drain … has no connection string, so it can't read the audit. Fix: set o.ConnectionString to the drain role's, a role of its own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).
+```
+
 ## Vendor calls
 
 ### Key header unkeyed

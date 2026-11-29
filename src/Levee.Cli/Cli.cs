@@ -8,28 +8,34 @@ internal static class Cli
     /// Every command: what <c>help</c> prints, what the CLI reference lists, and what runs. Its synopsis (a long one over
     /// several lines), what it does, and how it runs, handed the arguments after its first word.
     /// </summary>
-    internal sealed record Command(string[] Synopsis, string Summary, Func<Args, string, TextWriter, Task<int>> Run)
+    internal sealed record Command(string[] Synopsis, string Summary, Func<Args, Call, Task<int>> Run)
     {
         /// <summary>The words that name it: <c>generate operation</c>, <c>db schema</c>.</summary>
         public IReadOnlyList<string> Name { get; } = [.. Synopsis[0].Split(' ').Skip(2).TakeWhile(w => w.Length > 0 && char.IsLower(w[0]))];
     }
 
-    private static Func<Args, string, TextWriter, Task<int>> Done(Action<Args, string, TextWriter> run) => (a, dir, output) =>
+    /// <summary>Where a command runs, what it writes to, and what a person types, when there's one at a terminal.</summary>
+    internal sealed record Call(string Directory, TextWriter Output, TextWriter Error, TextReader? Terminal);
+
+    private static Func<Args, Call, Task<int>> Done(Action<Args, string, TextWriter> run) => (a, call) =>
     {
-        run(a, dir, output);
+        run(a, call.Directory, call.Output);
         return Task.FromResult(0);
     };
 
-    private static readonly Func<Args, string, TextWriter, Task<int>> DbRun = Done((a, _, output) => Db.Run(a, output));
+    private static Func<Args, Call, Task<int>> Coded(Func<Args, string, TextWriter, Task<int>> run) => (a, call) => run(a, call.Directory, call.Output);
+
+    private static readonly Func<Args, Call, Task<int>> DbRun = Done((a, _, output) => Db.Run(a, output));
 
     public static IReadOnlyList<Command> Commands { get; } =
     [
         new(["dotnet levee brief"],
             "What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule's fix. This version's, from the tool itself.",
             Done((_, _, output) => Brief.Run(output))),
-        new(["dotnet levee new <Name> [--output DIR] [--package-source SOURCE]"],
-            "An app with a project per role, wired to Levee, building clean.",
-            Done((a, dir, output) => NewApp.Write(a, dir, output))),
+        new(["dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [--tool] [--output DIR]",
+             "                       [--package-source SOURCE] [--no-build] [--ask | --defaults]"],
+            "An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project and a Tool project. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.",
+            (a, call) => NewApp.RunAsync(a, call.Directory, call.Output, call.Error, call.Terminal)),
         new(["dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)",
              "                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...]"],
             "The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects.",
@@ -37,24 +43,24 @@ internal static class Cli
         new(["dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads [--billed] [--write]",
              "                              [--project ADAPTERS] [--tests TESTS] [--no-build]"],
             "A vendor's adapter of a port, read from its build: the typed client, the adapter, its setup and selection, and a test over a fake of the vendor's wire. Previews the diff until --write; never overwrites.",
-            async (a, dir, output) =>
+            async (a, call) =>
             {
-                await GenerateAdapter.WriteAsync(a, dir, output);
+                await GenerateAdapter.WriteAsync(a, call.Directory, call.Output);
                 return 0;
             }),
         new(["dotnet levee catalog [PROJECT | ASSEMBLY | DIRECTORY] [--no-build] [--json | --write]"],
             "Every operation a Host (by default, the app's one Host) can see, read from its build. --json prints the catalog as it's published; --write publishes it, to catalog.json beside the project.",
-            async (a, dir, output) =>
+            async (a, call) =>
             {
-                await CatalogCommand.RunAsync(a, dir, output);
+                await CatalogCommand.RunAsync(a, call.Directory, call.Output);
                 return 0;
             }),
         new(["dotnet levee diff [PROJECT] [--no-build] [--json]"],
             "The project's build (by default, the app's one Host) against the catalog.json beside it: fails on every change it doesn't record, naming each that strands a client or a queued job, with its fix.",
-            Diff.RunAsync),
+            Coded(Diff.RunAsync)),
         new(["dotnet levee check [DIRECTORY] [--json]"],
             "Every LEVEE rule the app breaks, project by project: compiles everything once without the analyzers, then analyzes each project alone, so one project's errors never hide another's.",
-            Check.RunAsync),
+            Coded(Check.RunAsync)),
         new(["dotnet levee explain [LEVEEnnn]"],
             "A rule's why, the shape it refuses and the shape to write instead; every rule, without an id.",
             Done((a, _, output) => Explain.Run(a, output))),
@@ -63,6 +69,7 @@ internal static class Cli
         new(["dotnet levee db share <table> [--schema S]"], "A table every scope reads and only platform operations write.", DbRun),
         new(["dotnet levee db child <table> <key> <root> <root-key> <column> [--schema S]"], "A child table held to its root's scope.", DbRun),
         new(["dotnet levee db grants <role> [--jobs] [--schema S]"], "What the app's runtime role needs.", DbRun),
+        new(["dotnet levee db drain <role> [--schema S]"], "What the product-event drains' own role needs: the audit, every scope's, and their cursors.", DbRun),
         new(["dotnet levee version"], "The tool's version.", Done((_, _, output) => output.WriteLine(Version))),
     ];
 
@@ -100,7 +107,8 @@ internal static class Cli
     public static string Version { get; } =
         typeof(Cli).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 
-    public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, string workingDirectory)
+    /// <param name="terminal">What a person types, when there's one at a terminal: only then does a command ask.</param>
+    public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, string workingDirectory, TextReader? terminal = null)
     {
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(output);
@@ -112,7 +120,7 @@ internal static class Cli
         }
         try
         {
-            return await Find(args).Run(Args.Parse(args.Skip(1)), workingDirectory, output);
+            return await Find(args).Run(Args.Parse(args.Skip(1)), new Call(workingDirectory, output, error, terminal));
         }
         catch (CliException e)
         {
@@ -127,7 +135,8 @@ internal sealed class CliException(string message) : Exception(message);
 /// <summary>Positional arguments, <c>--name value</c> options and the known <c>--flags</c>.</summary>
 internal sealed class Args
 {
-    private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "json", "no-build", "write", "billed"];
+    private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "json", "no-build", "write", "billed",
+        "no-jobs", "composition", "tool", "ask", "defaults"];
     private readonly List<string> _positionals = [];
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);

@@ -52,7 +52,8 @@ The Host composes what the generator wrote:
 builder.Services.AddLeveeOperations(builder.Configuration); // generated: the catalog, the dispatcher, every handler and adapter, ports bound
 builder.Services.AddLeveePostgres<AppDbContext>();          // the unit of work
 builder.Services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 }) // Oxbow in the operation's transaction;
-    .AddLeveeJobs();                                        // IJobs on top. A process that works no queue runs none of its jobs
+    .AddLeveeJobs()                                         // IJobs on top. A process that works no queue runs none of its jobs
+    .AddDrains(builder.Configuration);                      // product events, to the app's drains
 builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the app's authorization
 
 var app = builder.Build();
@@ -93,9 +94,8 @@ stay the app's.
 - Every write is audited in the operation's own transaction (`levee_audit`, append-only, `[Secret]` and `[Personal]`
   inputs redacted, a mark on an abstract or interface member holding for the property that implements it (an explicit
   implementation returning another property doesn't carry it: mark that one): an append-only record can never forget personal data, so it never holds it).
-  A mark only the value's own type carries is seen when the member is written through an interface or is virtual, and not
-  when the app's options set a `ReferenceHandler`: mark the member where the contract declares it. Denial logs name the
-  operation and the reason, not the caller.
+  A mark only the value's own type carries is seen when the member is written through an interface or is virtual: mark
+  the member where the contract declares it. Denial logs name the operation and the reason, not the caller.
   `[Secret]` is property-only: on a positional record it's `[property: Secret]`, and a bare one doesn't compile.
   Each record names the aggregates its write saved (a root keyed by one uuid or integer), so `IAggregateHistory` answers who changed one, and when
   (`history.OfAsync(order.Id, ct)`), without a table of the app's own ([Postgres & RLS](postgres.md)).

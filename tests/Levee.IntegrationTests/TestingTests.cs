@@ -157,13 +157,13 @@ public sealed class TestingTests
     [Fact]
     public async Task Jobs_with_Oxbows_tables_installed_by_nothing_says_so()
     {
-        var failed = await Assert.ThrowsAsync<PostgresException>(() => LeveePostgres.StartAsync(new LeveePostgresOptions
+        var failed = await Assert.ThrowsAsync<InvalidOperationException>(() => LeveePostgres.StartAsync(new LeveePostgresOptions
         {
             Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
             Jobs = true,
             JobsSchema = false,
         }, Ct));
 
-        Assert.StartsWith("Jobs is set, but Oxbow's tables aren't there after Migrate. Fix:", failed.MessageText, StringComparison.Ordinal);
+        Assert.StartsWith("Jobs is set, but Oxbow's tables aren't there after Migrate. Fix:", failed.Message, StringComparison.Ordinal);
     }
 }

@@ -1,19 +1,48 @@
+using System.Security.Claims;
 using Levee;
 
 namespace Examples.Host;
 
+// begin-snippet: principals
+// Public, as a principal the Host's tests send as is.
+public sealed record Member(string Subject, string Tenant) : Principal(Subject);
+
+internal sealed record Operator(string Subject) : Principal(Subject);
+
 internal static class Authentication
 {
-    public static Principal? Principal(HttpContext http) => new AnonymousPrincipal();
+    // Who the request runs as, from what the Host's authentication verified; null answers 401. The subject is kept in the
+    // audit as it is, so it's an opaque id (the token's sub), never an email or a name.
+    public static Principal? Principal(HttpContext http)
+    {
+        if (http.User.Identity?.IsAuthenticated != true)
+        {
+            return new AnonymousPrincipal();
+        }
+        if (http.User.FindFirstValue("sub") is not { } subject || string.IsNullOrWhiteSpace(subject))
+        {
+            return null;
+        }
+        if (http.User.IsInRole("operator"))
+        {
+            return new Operator(subject);
+        }
+        return http.User.FindFirstValue("tenant") is { } tenant && !string.IsNullOrWhiteSpace(tenant) ? new Member(subject, tenant) : null;
+    }
 }
+// end-snippet
 
+// begin-snippet: access-policy
 [Refuses("access.denied")]
 internal sealed class AccessPolicy : IAccessPolicy
 {
     public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
-        ValueTask.FromResult(request.Operation.Access switch
+        ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
-            "anyone" when request.Scope is { Unscoped: true, Key: null } => null,
-            var access => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
+            ("member", Member m) when request.Scope.Key == m.Tenant => null, // a member, in their own tenant only
+            ("platform-admin", Operator) when request.Scope.Platform => null,
+            ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
+            var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
         });
 }
+// end-snippet

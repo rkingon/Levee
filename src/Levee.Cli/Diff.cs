@@ -77,5 +77,8 @@ internal static class Diff
 
     internal static string Count(int changes) => changes == 1 ? "1 change" : $"{changes} changes";
 
-    internal static string Line(CatalogChange change) => change.Operation is null ? change.Message : $"{change.Operation}: {change.Message}";
+    internal static string Line(CatalogChange change) =>
+        change.Event is not null ? $"event '{change.Event}': {change.Message}"
+        : change.Operation is null ? change.Message
+        : $"{change.Operation}: {change.Message}";
 }

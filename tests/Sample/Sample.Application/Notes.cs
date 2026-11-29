@@ -45,6 +45,8 @@ internal sealed class CreateNoteHandler(INotes notes, IBannedWords banned, IFlus
         }
         var note = Note.Create(operation.Id, operation.Tenant, text.Value, context.Now);
         notes.Add(note);
+        // Tracked before the write is flushed: one that fails to commit sends nothing.
+        context.Track(new NoteWritten(note.Id, note.Text.Value, note.Text.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length));
         // Written inside the operation, so the view carries the version just written.
         await flush.FlushAsync(ct);
         return View(note);
