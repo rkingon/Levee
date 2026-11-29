@@ -38,7 +38,7 @@ For both:
 | PartsHub | A `[Port(SelectedBy = ..., )]` with a simulator and a live adapter, named; the live adapter over a typed provider client (`Levee.Http`, `[Provider]`, the lookup an `Acts.Reads` action), registered with `AddLeveeProvider` | A flag in the adapter, an `HttpClient` of its own (LEVEE023), retries or a timeout of its own, the vendor's records past the adapter |
 | Lookup recorded on failure | An internal operation sent as the system, its own transaction | A side connection, a suppression |
 | Optional texting | An optional port with `Default = "none"` and a null adapter | A null check in handlers, a required setting |
-| Ready text | Sent from the operation that marks it ready, or a job enqueued with it, that operation declaring `Effects.External` and `Idempotent` (LEVEE105); the texting adapter's send an `Acts.ByKey` action whose key is made of the action's parameters (the order and its readiness) | Sent before commit with no thought, or from a hosted loop; a key made where it's sent (a fresh `Guid`, LEVEE023); a send that a retry or a rerun would repeat |
+| Ready text | Sent from the operation that marks it ready, or a job enqueued with it, that operation declaring `Effects.External` and `Idempotent` (LEVEE105); the texting adapter's send an `Acts.ByKey` action whose key is made of the action's parameters (the order and the version it was made ready at, so a reopened order that's ready again texts again) | Sent before commit with no thought, or from a hosted loop; a key made where it's sent (a fresh `Guid`, LEVEE023); a send that a retry or a rerun would repeat |
 | Live board | A subscription following `IChangeSignals`: watch, read, follow | Polling, a LISTEN connection of its own, a WebSocket hub around the dispatcher |
 | Nightly invoicing | An `IProcess<TInput>` started by an operation (or a scheduled job), each batch an operation, idempotent | One long operation, a hosted loop with its own transactions |
 | Never twice | `Idempotency = Idempotent` or `Conflicts` on the invoicing step; state in the aggregate | A flag checked outside a transaction |
@@ -47,7 +47,6 @@ For both:
 | Public status page | A Projection: one typed route, its own principal for the token, sent through the Dispatcher | `/ops` opened to anonymous callers, a route in a Host that queries the database |
 | Operator CLI | A Tool with `LeveeOwner.Run()` for migrations and bootstrap | Owner work in an adapter |
 | A shop's integrations | The published catalog: `dotnet levee new`'s `src/<Name>.Host/catalog.json`, rewritten with `dotnet levee catalog --write` as contracts change, held by `dotnet levee check` | The file deleted or left stale, a contract change that strands a client unrecorded |
-| Seeing what happened | Levee's spans and `levee.operation.duration` from `Dispatcher.Source` / `LeveeTelemetry`, an exporter subscribed to them (Aspire, optional) | An `ActivitySource`, timing or a request log of the app's own around operations |
 | Tests | Handlers with fakes of ports; aggregates in memory; the pipeline on Postgres (`Levee.Testing`); a provider adapter over a fake transport | An in-memory database for pipeline tests, a test that calls PartsHub |
 
 ## What to measure
