@@ -257,8 +257,12 @@ public sealed class PortTests
         Assert.Equal(refused, output.Ids.Contains("LEVEE012"));
         if (refused)
         {
-            Assert.Contains(output.Errors.Select(e => e.GetMessage(System.Globalization.CultureInfo.InvariantCulture)), m => m.Contains($"{port} is Levee's port to the database or the queue, taken in a {role} project", StringComparison.Ordinal)
-                && m.Contains($"Fix: take {port} in the Application handler", StringComparison.Ordinal));
+            var messages = output.Errors.Select(e => e.GetMessage(System.Globalization.CultureInfo.InvariantCulture));
+            Assert.Contains(messages, port == "ProcessContext"
+                ? m => m.Contains($"ProcessContext sends a process's operations through the dispatcher, taken in a {role} project", StringComparison.Ordinal)
+                    && m.Contains("Fix: send from the process's own RunAsync(input, context, ct) in Application", StringComparison.Ordinal)
+                : m => m.Contains($"{port} is Levee's port to the database or the queue, taken in a {role} project", StringComparison.Ordinal)
+                    && m.Contains($"Fix: take {port} in the Application handler", StringComparison.Ordinal));
         }
     }
 

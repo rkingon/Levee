@@ -52,7 +52,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         "System.Xml.XmlWriter", "System.Xml.XmlDocument", "System.Xml.XmlTextReader");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.PortPlacement, Descriptors.AdapterPlacement, Descriptors.CoreIo, Descriptors.CoreIoPort, Descriptors.HostReach, Descriptors.CompositionSurface,
+        ImmutableArray.Create(Descriptors.PortPlacement, Descriptors.AdapterPlacement, Descriptors.CoreIo, Descriptors.CoreIoPort, Descriptors.CoreIoProcess, Descriptors.HostReach, Descriptors.CompositionSurface,
             Descriptors.CompositionDrives, Descriptors.ApplicationExposed, Descriptors.ToolUses);
 
     public override void Initialize(AnalysisContext context)
@@ -213,7 +213,9 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         }
         else if (role != Role.Application && (LeveePort(symbol) ?? LeveePort(Receiver(context))) is { } port)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.CoreIoPort, context.Node.GetLocation(), port, role));
+            context.ReportDiagnostic(port == "ProcessContext"
+                ? Diagnostic.Create(Descriptors.CoreIoProcess, context.Node.GetLocation(), role)
+                : Diagnostic.Create(Descriptors.CoreIoPort, context.Node.GetLocation(), port, role));
         }
     }
 

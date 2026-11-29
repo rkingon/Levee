@@ -160,8 +160,8 @@ refusal, a stale edit or a rollback leaves none. A read is one index lookup for 
 applies the scope first, and the lookup is text equality, which it lets through. History is complete from when the
 installation is upgraded and every process writing to it runs alpha.5: records from before name no aggregate, and an
 earlier Levee keeps writing records that name none. It's kept by the stored schema and table, so a migration that renames
-a root's table strands its history under the old name (move its rows in `levee_audit_aggregate` as the owner, in the
-same migration), and a table made under a name used before inherits that one's. History is what the unit of work's
+a root's table strands its history under the old name (the rows are append-only, so they stay there), and a table made
+under a name used before inherits that one's. History is what the unit of work's
 saves wrote through EF, as ABP's entity history and Hibernate Envers record their ORM's: a save callback or interceptor
 that stops EF's account and the database's agreeing (suppressing the save, accepting its changes itself, clearing the
 change tracker) is outside it ([trust model](decisions.md#trust-model)).

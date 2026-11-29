@@ -19,7 +19,7 @@ internal sealed class PostgresAggregateHistory<TContext>(TContext db) : IAggrega
         var schema = db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
         var named = AuditedAggregate.Of(root, key, id);
         // Its table resolved as the writes' were; the aggregate's rows found by text equality, which row-level security lets the index serve.
-        var rows = await db.Database.SqlQuery<Row>(FormattableStringFactory.Create($$"""
+        return await db.Database.SqlQuery<AggregateChange>(FormattableStringFactory.Create($$"""
             select a.at as "At", a.subject as "Subject", a.operation as "Operation"
             from {{schema}}.{{LeveeSchema.AuditAggregateTable}} g
             join {{schema}}.{{LeveeSchema.AuditTable}} a on a.id = g.audit_id
@@ -28,7 +28,6 @@ internal sealed class PostgresAggregateHistory<TContext>(TContext db) : IAggrega
               where c.oid = to_regclass({0}))
             order by a.at, a.id
             """, named.Relation, named.Id)).ToListAsync(ct);
-        return [.. rows.Select(r => new AggregateChange(r.At, r.Subject, r.Operation))];
 
         (IEntityType Root, IProperty Key) Root(string idName) => KeyedRoot.Of(db.Model, typeof(TId)) switch
         {
@@ -50,14 +49,5 @@ internal sealed class PostgresAggregateHistory<TContext>(TContext db) : IAggrega
                 $"No aggregate root in {db.GetType().Name} is keyed by a {idName}, so there's no history to read by one. Fix: read it by the type of the "
                 + $"root's key, {TypedId("WorkOrder")} when it has one: history.OfAsync(order.Id, ct)."),
         };
-    }
-
-    private sealed class Row
-    {
-        public DateTimeOffset At { get; init; }
-
-        public string Subject { get; init; } = "";
-
-        public string Operation { get; init; } = "";
     }
 }

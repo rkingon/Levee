@@ -29,7 +29,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   callback's change before it included. From then until the save ends, a callback that tracks a root or moves one's state
   (a `SavedChanges` handler attaching, removing or re-adding one) fails the operation, `internal`, as does a flush inside
   the save. A versioned operation whose callback only reads another root before that point is no longer refused. A change
-  EF sends no UPDATE for (a property it doesn't write after an insert) names no aggregate. History is what the unit of
+  EF sends no UPDATE for (a property it doesn't write after an insert) names no aggregate. A context that turns off
+  `AutoDetectChangesEnabled` has its changes detected as EF would, not at all, so what's written is what EF writes. History is what the unit of
   work's saves wrote through EF: a callback or interceptor that suppresses the save, accepts its changes itself or clears
   the tracker is outside it, as it is for ABP's entity history and Envers.
 - `levee_audit_aggregate`: a row for each aggregate an audit record's write saved, by the schema and table its root's

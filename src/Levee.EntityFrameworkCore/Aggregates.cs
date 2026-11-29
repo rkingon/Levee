@@ -582,15 +582,28 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         }
         try
         {
-            // Changes detected once and the roots taken once: what's held is what's written, and the guard is armed before EF
-            // detects again.
-            db!.ChangeTracker.DetectChanges();
-            if (unit.Named is not null && unit.Held)
+            // Changes detected once, as EF's save would (not at all when the app turned that off, so what's written is what EF
+            // writes), and the roots taken once: what's held is what's written, and the guard is armed before EF detects again.
+            var tracker = db!.ChangeTracker;
+            var detects = tracker.AutoDetectChangesEnabled;
+            if (detects)
             {
-                SawTaken(db, unit);
+                tracker.DetectChanges();
             }
-            var changed = db.ChangeTracker.Entries().Where(e => IsRoot(e.Metadata) && e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
-                .ToList();
+            List<EntityEntry> changed;
+            tracker.AutoDetectChangesEnabled = false;
+            try
+            {
+                if (unit.Named is not null && unit.Held)
+                {
+                    SawTaken(db, unit);
+                }
+                changed = [.. tracker.Entries().Where(e => IsRoot(e.Metadata) && e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)];
+            }
+            finally
+            {
+                tracker.AutoDetectChangesEnabled = detects;
+            }
             if (unit.Named is not null)
             {
                 HoldWrites(unit, changed);

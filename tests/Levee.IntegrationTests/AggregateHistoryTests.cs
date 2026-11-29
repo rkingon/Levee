@@ -155,10 +155,12 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
         await using var connection = new NpgsqlConnection(postgres.App);
         await connection.OpenAsync(Ct);
         await using var tx = await connection.BeginTransactionAsync(Ct);
-        await using var read = new NpgsqlCommand($"""
-            select set_config('levee.scope', '{tenant}', true);
-            select string_agg(scope, ',') from levee_audit_aggregate where scope in ('{tenant}', '{elsewhere}');
-            """, connection, tx);
+        await using (var scoped = new NpgsqlCommand($"select set_config('levee.scope', '{tenant}', true)", connection, tx))
+        {
+            await scoped.ExecuteNonQueryAsync(Ct);
+        }
+        await using var read = new NpgsqlCommand($"select string_agg(scope, ',') from levee_audit_aggregate where scope in ('{tenant}', '{elsewhere}')",
+            connection, tx);
 
         Assert.Equal(tenant, (string?)await read.ExecuteScalarAsync(Ct));
         await using var add = new NpgsqlCommand("insert into levee_audit_aggregate (audit_id, scope, root_schema, root_table, root_id) "
@@ -288,6 +290,24 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
 
         Assert.Equal(0, await NamingAsync("shelves", shelf, "probe.shelf_note"));
         Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_audit where scope = $1 and operation = 'probe.shelf_note'", tenant));
+    }
+
+    [Fact]
+    public async Task A_context_that_detects_no_changes_writes_and_names_what_EF_would()
+    {
+        await TableAsync("tallies", "id uuid primary key, tenant text not null, label text not null");
+        using var host = Build<ManualTalliesDb>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var tally = Guid.CreateVersion7();
+        Assert.True((await dispatcher.SendAsync(new PutTally(tenant, tally, "a"), ada, Ct)).IsSuccess);
+
+        // Changed but never marked, in a context that leaves detecting to the app: EF writes nothing, so neither does Levee.
+        Assert.True((await dispatcher.SendAsync(new LabelTally(tenant, tally, "b"), ada, Ct)).IsSuccess);
+
+        Assert.Equal("a", await postgres.TextAsync("select label from tallies where id = $1", tally));
+        Assert.Equal(0, await NamingAsync("tallies", tally, "probe.tally_label"));
+        Assert.Equal(1, await NamingAsync("tallies", tally, "probe.tally_put"));
     }
 
     [Fact]
@@ -467,8 +487,32 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
                 """, connection, tx);
 
             var refused = await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync(Ct));
-
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+            await tx.RollbackAsync(Ct);
+
+            // In its own scope, the writer adds the record and its aggregate.
+            var written = Guid.CreateVersion7();
+            await using (var inScope = await connection.BeginTransactionAsync(Ct))
+            await using (var write = new NpgsqlCommand($$"""
+                select set_config('levee.scope', 'acme', true);
+                select levee_audit_write('{{written}}', 'acme', 'ada', 'notes.create', '{}', '[{"root_schema":"public","root_table":"notes","root_id":"1"}]');
+                """, connection, inScope))
+            {
+                await write.ExecuteNonQueryAsync(Ct);
+                await inScope.CommitAsync(Ct);
+            }
+            Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_audit_aggregate where audit_id = $1", written));
+
+            // The aggregates' own policy holds their owner too, whatever the record it names.
+            await using var owner = new NpgsqlConnection(postgres.Owner);
+            await owner.OpenAsync(Ct);
+            await using var asOwner = await owner.BeginTransactionAsync(Ct);
+            await using var stray = new NpgsqlCommand($"""
+                select set_config('levee.scope', 'acme', true);
+                set local role audit_definer;
+                insert into levee_audit_aggregate (audit_id, scope, root_schema, root_table, root_id) values ('{written}', 'globex', 'public', 'notes', '2');
+                """, owner, asOwner);
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => stray.ExecuteNonQueryAsync(Ct))).SqlState);
         }
         finally
         {
@@ -983,4 +1027,81 @@ internal sealed class CounterHistoryHandler(IAggregateHistory history) : IOperat
 {
     public async Task<Result<IReadOnlyList<string>>> HandleAsync(CounterHistory operation, OperationContext context, CancellationToken ct) =>
         (await history.OfAsync(new CounterId(operation.Counter), ct)).Select(c => c.Operation).ToList();
+}
+
+public sealed class Tally(Guid id, string tenant, string label) : IAggregateRoot
+{
+    public Guid Id { get; private set; } = id;
+
+    public string Tenant { get; private set; } = tenant;
+
+    public string Label { get; private set; } = label;
+
+    public void Relabel(string label) => Label = label;
+}
+
+/// <summary>Tallies in a context that leaves detecting changes to the app, as a bulk importer's might.</summary>
+internal sealed class ManualTalliesDb : DbContext
+{
+    public ManualTalliesDb(DbContextOptions<ManualTalliesDb> options)
+        : base(options) => ChangeTracker.AutoDetectChangesEnabled = false;
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Tally>(e =>
+        {
+            e.ToTable("tallies");
+            e.Property(t => t.Id).HasColumnName("id");
+            e.Property(t => t.Tenant).HasColumnName("tenant");
+            e.Property(t => t.Label).HasColumnName("label");
+        });
+    }
+}
+
+public interface ITallies : IRepository<Tally>
+{
+    void Add(Tally tally);
+
+    Task<Tally> FindAsync(Guid id, CancellationToken ct);
+}
+
+[Adapter]
+internal sealed class EfTallies(ManualTalliesDb db) : ITallies
+{
+    public void Add(Tally tally) => db.Add(tally);
+
+    public async Task<Tally> FindAsync(Guid id, CancellationToken ct) => await db.Set<Tally>().SingleAsync(t => t.Id == id, ct);
+}
+
+[Operation("probe.tally_put", "member", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record PutTally(string Tenant, Guid Tally, string Label) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+[Operation("probe.tally_label", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record LabelTally(string Tenant, Guid Tally, string Label) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class PutTallyHandler(ITallies tallies) : IOperationHandler<PutTally, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(PutTally operation, OperationContext context, CancellationToken ct)
+    {
+        tallies.Add(new Tally(operation.Tally, operation.Tenant, operation.Label));
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+internal sealed class LabelTallyHandler(ITallies tallies) : IOperationHandler<LabelTally, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(LabelTally operation, OperationContext context, CancellationToken ct)
+    {
+        (await tallies.FindAsync(operation.Tally, ct)).Relabel(operation.Label);
+        return Unit.Value;
+    }
 }
