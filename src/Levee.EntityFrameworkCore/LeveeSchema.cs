@@ -391,7 +391,7 @@ public static class LeveeSchema
 
     // Letters, digits and underscores only, so the quoted name is safe bare, in a string literal and in a dollar quote alike.
     private static string Quoted(string name, string parameter) =>
-        System.Text.RegularExpressions.Regex.IsMatch(name, @"^[\p{L}_][\p{L}\p{Nd}_]*$") ? $"\"{name}\"" : throw Unquotable(name, parameter);
+        System.Text.RegularExpressions.Regex.IsMatch(name, @"^[\p{L}_][\p{L}\p{Nd}_]*\z") ? $"\"{name}\"" : throw Unquotable(name, parameter);
 
     private static ArgumentException Unquotable(string name, string parameter) => new(
         $"\"{name}\" isn't a {parameter} name Levee can write: letters, digits and underscores, "

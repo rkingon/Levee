@@ -60,11 +60,12 @@ internal static partial class Db
 
     /// <summary>A table's or column's name as the model maps it, case kept: Levee quotes it (WorkOrders, ShopId).</summary>
     private static string Name(string value, string what) =>
-        ModelName().IsMatch(value) ? value : throw new CliException($"'{value}' isn't a {what} name: letters, digits and underscores.");
+        ModelName().IsMatch(value) ? value : throw new CliException(
+            $"'{value}' isn't a {what} name: letters, digits and underscores. Fix: pass it as the model maps it, unquoted, its case kept (WorkOrders ShopId).");
 
     [GeneratedRegex("^[a-z_][a-z0-9_]{0,62}$")]
     private static partial Regex SqlName();
 
-    [GeneratedRegex(@"^[\p{L}_][\p{L}\p{Nd}_]*$")]
+    [GeneratedRegex(@"^[\p{L}_][\p{L}\p{Nd}_]*\z")]
     private static partial Regex ModelName();
 }

@@ -1313,6 +1313,8 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     [InlineData("work_orders", "shop id")]
     [InlineData("work_orders", "\"ShopId\"")]
     [InlineData("", "shop_id")]
+    [InlineData("WorkOrders\n", "shop_id")]
+    [InlineData("work_orders", "ShopId\n")]
     public void A_name_Levee_cant_quote_is_refused(string table, string column)
     {
         var refused = Assert.Throws<ArgumentException>(() => LeveeSchema.Isolation(table, column));

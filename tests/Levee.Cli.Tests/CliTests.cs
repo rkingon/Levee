@@ -763,6 +763,7 @@ public sealed class CliTests : IDisposable
     [InlineData("db", "isolate", "a.b.c", "tenant")]
     [InlineData("db", "share", "billing.\"plans\"")]
     [InlineData("db", "isolate", "WorkOrders", "Shop Id")]
+    [InlineData("db", "isolate", "WorkOrders\n", "ShopId")]
     [InlineData("db", "isolate", "WorkOrders", "ShopId", "--schema", "Levee")]
     [InlineData("db", "grants", "App")]
     [InlineData("db", "nope")]
