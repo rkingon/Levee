@@ -793,32 +793,56 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     public void Audit(AuditEntry entry) => _audit = entry ?? throw new ArgumentNullException(nameof(entry));
 
+    // Where the writer of this release is installed, by connection and schema: once it is, it stays.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Upgraded = new(StringComparer.Ordinal);
+
     /// <summary>
     /// Through <c>levee_audit_write</c>, the one way the runtime role may add to the audit, in this transaction, at its time.
-    /// Each aggregate's table, and each child row's, is resolved here, in the operation's own session, as EF's statements were. A write that named no
-    /// aggregate calls the writer as an installation from before alpha.5 has it, so one not yet upgraded still audits it.
+    /// Each aggregate's table, and each child row's, is resolved here, in the operation's own session, as EF's statements were.
+    /// An installation not yet upgraded is written through the writer it has, so it keeps auditing while the owner upgrades it.
     /// </summary>
     private async Task WriteAuditAsync(AuditEntry entry, CancellationToken ct)
     {
         var schema = Schema;
         var id = Guid.CreateVersion7(entry.At);
         var written = Aggregates.Written(db);
-        await db.Database.ExecuteSqlAsync(written.Count == 0
-            ? FormattableStringFactory.Create($"select {schema}.levee_audit_write({{0}}, {{1}}, {{2}}, {{3}}, {{4}}::jsonb)",
-                id, entry.Scope, entry.Subject, entry.Operation, entry.Input)
-            : FormattableStringFactory.Create($$"""
-                select {{schema}}.levee_audit_write({0}, {1}, {2}, {3}, {4}::jsonb, (
-                  select jsonb_agg(jsonb_build_object('root_schema', s.nspname, 'root_table', c.relname, 'root_id', w.id, 'parts', (
-                    select coalesce(jsonb_agg(jsonb_build_object('seq', p.seq, 'part_schema', ps.nspname, 'part_table', pc.relname, 'part_id', p.id,
-                      'change', p.change, 'changes', p.changes) order by p.seq), '[]'::jsonb)
-                    from jsonb_to_recordset(w.parts) as p(seq integer, relation text, id text, change text, changes jsonb)
-                    join pg_catalog.pg_class pc on pc.oid = to_regclass(p.relation)
-                    join pg_catalog.pg_namespace ps on ps.oid = pc.relnamespace)))
-                  from jsonb_to_recordset({5}::jsonb) as w(relation text, id text, parts jsonb)
-                  join pg_catalog.pg_class c on c.oid = to_regclass(w.relation)
-                  join pg_catalog.pg_namespace s on s.oid = c.relnamespace))
-                """, id, entry.Scope, entry.Subject, entry.Operation, entry.Input, AuditedAggregate.Json(written, Aggregates.PartsWritten(db))), ct);
+        var installation = $"{db.Database.GetConnectionString()}|{schema}";
+        if (!Upgraded.ContainsKey(installation))
+        {
+            if (await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+                $"select to_regprocedure('{schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb, jsonb)') is not null as \"Value\"")).SingleAsync(ct))
+            {
+                Upgraded.TryAdd(installation, true);
+            }
+            else
+            {
+                await WriteBeforeAsync(schema, id, entry, ct);
+                return;
+            }
+        }
+        await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create($$"""
+            select {{schema}}.levee_audit_write({0}, {1}, {2}, {3}, {4}::jsonb, coalesce((
+              select jsonb_agg(jsonb_build_object('root_schema', s.nspname, 'root_table', c.relname, 'root_id', w.id,
+                'version_from', w.version_from, 'version_to', w.version_to, 'parts', (
+                select coalesce(jsonb_agg(jsonb_build_object('seq', p.seq, 'part_schema', ps.nspname, 'part_table', pc.relname, 'part_id', p.id,
+                  'change', p.change, 'changes', p.changes) order by p.seq), '[]'::jsonb)
+                from jsonb_to_recordset(w.parts) as p(seq integer, relation text, id text, change text, changes jsonb)
+                join pg_catalog.pg_class pc on pc.oid = to_regclass(p.relation)
+                join pg_catalog.pg_namespace ps on ps.oid = pc.relnamespace)))
+              from jsonb_to_recordset({5}::jsonb) as w(relation text, id text, version_from bigint, version_to bigint, parts jsonb)
+              join pg_catalog.pg_class c on c.oid = to_regclass(w.relation)
+              join pg_catalog.pg_namespace s on s.oid = c.relnamespace), '[]'::jsonb), {6}::jsonb)
+            """, id, entry.Scope, entry.Subject, entry.Operation, entry.Input,
+            AuditedAggregate.Json(written, Aggregates.Versions(db), Aggregates.PartsWritten(db)), entry.Facts()), ct);
     }
+
+    /// <summary>
+    /// The writer an installation from before 0.0.1-alpha.5 has: the record alone. What it saved is named once the owner
+    /// upgrades it, from then on.
+    /// </summary>
+    private Task<int> WriteBeforeAsync(string schema, Guid id, AuditEntry entry, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync(FormattableStringFactory.Create($"select {schema}.levee_audit_write({{0}}, {{1}}, {{2}}, {{3}}, {{4}}::jsonb)",
+            id, entry.Scope, entry.Subject, entry.Operation, entry.Input), ct);
 
     public async Task CommitAsync(CancellationToken ct)
     {

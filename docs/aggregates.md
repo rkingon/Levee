@@ -212,16 +212,10 @@ root's scope (`dotnet levee db child team_members team_id teams id tenant` print
 
 <!-- snippet: team-migration -->
 ```csharp
-public sealed class AddTeams : Migration
-{
-    protected override void Up(MigrationBuilder migrationBuilder)
-    {
-        // The tables first, as `dotnet ef migrations add` writes them from the model; then each isolated, and the child held to its root's scope.
-        migrationBuilder.EnableScopeIsolation(TeamModel.TeamsTable, "tenant");
-        migrationBuilder.EnableScopeIsolation(TeamModel.MembersTable, "tenant");
-        migrationBuilder.HoldChildToRoot(TeamModel.MembersTable, "team_id", TeamModel.TeamsTable, "id", "tenant");
-    }
-}
+// After the tables `dotnet ef migrations add` wrote: each isolated, and the child held to its root's scope.
+migrationBuilder.EnableScopeIsolation(TeamModel.TeamsTable, "tenant");
+migrationBuilder.EnableScopeIsolation(TeamModel.MembersTable, "tenant");
+migrationBuilder.HoldChildToRoot(TeamModel.MembersTable, "team_id", TeamModel.TeamsTable, "id", "tenant");
 ```
 <!-- end-snippet -->
 

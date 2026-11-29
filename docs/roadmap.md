@@ -4,13 +4,7 @@ What's planned for the next releases; each item becomes a decision in `docs/deci
 
 ## 0.0.1-alpha.5
 
-- **Product analytics, first-party.** Everything the app does as events, with nothing instrumented by hand: one per
-  dispatched call (reads and a subscription's open and close included) with its operation, scope, subject, outcome and
-  trace id, its input and result redacted by `[Secret]` and `[Personal]`, and one per HTTP request by its route
-  template, never the raw path. A write's events go out through the outbox, never for a rollback; a read's are buffered
-  and drained in batches; where they go is a drain, a hook like a log drain, with S3 a package of its own and nothing in
-  Levee depending on AWS. Settles [an operation's result in
-  `IOperationOutcome`](decisions/operation-result-in-outcomes.md).
+- **Product analytics, first-party:** built, [its decision](decisions/product-analytics-first-party.md).
 
 ## 0.0.1-alpha.6
 

@@ -6,12 +6,37 @@
 (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It makes the audit's select and insert policies
 again (an installation from before alpha.2 gets them too), and adds `levee_audit_aggregate`, `levee_audit_part` and the `levee_audit_write`
 that fills them. Until then, a write that names no aggregate (it saved none, or only roots keyed otherwise than by one uuid
-or integer) is audited as before, and one that names an aggregate is answered `internal` and rolled back, its log naming
-the function it lacks. History is complete from when the installation is upgraded and every process writing to it runs
+or integer) is audited as before, and so is one that names an aggregate, through the writer the installation has, naming
+none. History is complete from when the installation is upgraded and every process writing to it runs
 alpha.5: records from before name no aggregate, and an earlier Levee keeps writing records that name none. A Domain,
 Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: take it in the Application handler.
+The same upgrade adds what product events read: the audit's `result`, `subject_kind`, `entry`, `credential`, `trace_id`,
+`app_version`, `events`, `http` and `txid` columns (`txid` by definition alone, so no record from before is rewritten and
+those keep none), the aggregates' `version_from` and `version_to`, `levee_event_cursor`, `levee_event_rejected`, and the
+seven-argument `levee_audit_write`; until it's run, alpha.5 audits through the writer the installation has. Principals
+have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists them. A drain's own role is granted
+`dotnet levee db drain <role>`.
 
 ### Levee
+- Product events (docs/events.md): every dispatched operation is an event, with nothing tracked by hand, delivered to the
+  app's drains (`IEventDrain.DeliverAsync(EventBatch, ct)`) as `ProductEvent`s, redacted as the audit is. Committed ones
+  are read from the audit, complete and replayable; observed ones (reads, refusals, failures, cancels, a stream's opening
+  and close, a stream failing mid-way) are buffered in the process, each drain's losses counted. `JsonLinesEventDrain`
+  writes a file per batch, named by the batch's stable id, the reference for a drain that writes an object per batch.
+- `[ProductEvent]`: on a record in Contracts, an event of the app's own, tracked with `context.Track(...)`, committing
+  with a write's audit record; on an operation, the name its events go by, or `Ignore = true` for none.
+- `Principal.Kind` (`SubjectKind`: user, anonymous, system, operator) and `Principal.Credential` (`CredentialKind`: none,
+  session, api key, token), which the audit and events record. An app's staff principal overrides `Kind` with
+  `SubjectKind.Operator`. A job's credential is its enqueuer's, kept with the job as it's enqueued.
+- The audit records each write's result (redacted), subject kind, credential, entry point, trace, app version
+  (`LeveeOptions.AppVersion`), the events it tracked, its transaction, and each aggregate's version before and after. Every
+  internal send names its entry point (`http`, `mcp`, `job`; the public sends are `app`, or what sent them: `operation`,
+  `subscription`, `process`, `check`).
+- `OperationOutcome.Result`: what a successful operation answered, redacted, told to `IOperationOutcome`.
+- `DrainFilter` (`On<T>()`, `Committed()`, `Observed()`, `Outcomes(...)`, `Where(...)`), `ProductEvent.Is<T>()`,
+  `EventsFrom`, `ProductEventsRejectedException`: a drain's selection by type, its starting point, and a permanent
+  rejection, recorded and skipped.
+- Metrics: `levee.events.dropped`, `levee.events.rejected`, and each drain's `levee.events.lag` and `levee.events.held`.
 - An `internal` failure says whether the same call may succeed later: one Levee knows the same call meets every time (an
   aggregate loaded in part, a child attached by hand, a save another interceptor suppressed) is answered not transient, so
   `LeveeClient` and jobs don't try it again; the problem carries it, and a client reads it as answered.
@@ -40,6 +65,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   Composition or the Host calls.
 
 ### Levee.EntityFrameworkCore
+- `LeveeSchema.DrainGrants(role)`: the drains' own role, which reads every scope's audit and its cursors and nothing else.
+- `LeveeAuditRecord` maps the audit's new columns.
 - **An aggregate's parts in tables of their own.** A part that needs a table (a unique index, a foreign key of its own, a
   query of its rows) is a child row: an ordinary entity on a table of its own, held in one collection of one root
   (`HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()`), its required key to the root deleted
@@ -121,7 +148,17 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   it, and the five-argument one was, since alpha.1): `Upgrade` revokes it, and `Grants` grants both to the runtime role.
   The audit's insert policies hold them when the schema's owner is an ordinary role.
 
+### Levee.Oxbow
+- `AddLeveeEvents(name, from, drain, o => ...)` on Oxbow's builder: a drain whose committed side is an Oxbow periodic job,
+  one run at a time across every process, reading past its own cursor below the oldest running transaction, retried with
+  Oxbow's backoff; its observed side a buffer of its own in each process. Drains are independent of one another.
+
+### Levee.AspNetCore
+- An operation sent over `MapLeveeOperations` carries its route template and the status it was answered with on its own
+  audit record and event.
+
 ### Levee.Testing
+- `LeveePostgresOptions.DrainRole`, and `LeveePostgres.Drain`, its connection string: a drain's own role, granted.
 - `LeveePostgresOptions.Jobs`: Oxbow's grants after Levee's, and its tables unless `JobsSchema` is off, as
   `dotnet levee db schema --jobs` and `db grants --jobs` print them, from one definition the tool shares. An app that
   registers `AddLeveeOxbow` (every `new` scaffold) had to copy Oxbow's migrations and grants into its fixture, and its
@@ -130,8 +167,15 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   is refused with its fix before a grant fails on them.
 - `LeveePostgresOptions.Database`: the database's name, so the app's own owner SQL that names it
   (`grant connect on database billing to app`) runs in a test as it does in production. It was always `postgres`.
+- `Jobs` with Oxbow's tables installed by nothing is refused as `InvalidOperationException` with its fix, declared on
+  the [run-time checks](docs/reference/run-time-checks.md#testing) page, rather than as a Postgres exception raised by SQL.
 
 ### Generator and analyzers
+- LEVEE119: a product event is declared, never improvised. `context.Track` takes only a `[ProductEvent]` record (never an
+  anonymous type, a dictionary or an operation); such a record is a public sealed record in Contracts, its members in the
+  contract language, never `Ignore = true`; and `ProductEvent.Operation` or `.Event` compared to a string literal is
+  refused for `e.Is<T>()` or the drain's `o.Filter.On<T>()`. The generator writes each declared event's shape into its
+  assembly (`LeveeEventAttribute`), which only generated code may.
 - LEVEE012 refuses Levee's own ports (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the `Dispatcher`,
   `ProcessContext`) in Kernel, Contracts and Domain, whether named, extended by an interface of anyone's, or called
   through one (an extension on one, a method a port's subtype inherits from elsewhere): they reach the database or the
@@ -156,6 +200,10 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   keyword (`@class`) is called as written.
 
 ### Levee.Cli
+- `catalog.json` lists product events: an operation's `event` where it's renamed or left out, and the events the app
+  declares under `events`. A catalog with neither is written as before. `dotnet levee diff` holds them as it holds a
+  result: a renamed, removed or newly ignored event is breaking, and a declared event's members are judged as a result's.
+- `dotnet levee db drain <role>`: what the product-event drains' own role needs.
 - `dotnet levee db child <table> <key> <root> <root-key> <column>`: the key that holds a child table to its root's scope
   (`LeveeSchema.ChildOf`).
 - `dotnet levee brief`: what an agent reads before it designs anything. Each need an app meets (an edit two people make,
@@ -275,6 +323,11 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   steps reads, where measured retries cost more than waiting, which is rare, and never for a counter. The brief indexes
   the need on `IAggregateRoot` and `IJobs`, the raw-read example takes no lock, and a row-lock operator (`.ForUpdate()`)
   is held ([decision](docs/decisions/row-lock-operator.md)).
+- docs/events.md, a guide: product events, their two sources, the cursor, drains, filters, order, rejections, lag,
+  redaction and erasure. docs/reference/product-events.md, generated from `ProductEvent`: every field a drain is sent.
+  docs/postgres.md: the drains' role. Decisions: product analytics built, with what it closes (an operation's result in
+  `IOperationOutcome`, `[Personal]` on a result) and what it declines, holds and leaves open (a drain per vendor, a
+  string-named `Track`, an event per HTTP request, the page's events, an S3 drain).
 - [Postgres & RLS](docs/postgres.md) and [Security](docs/security.md) are guides in the template. Postgres: the owner's
   setup, the runtime role's allow-list, an operation's transaction step by step (the admissions before the key's claim,
   as the dispatcher runs them), Postgres's refusals as a table, and what runs outside an operation; an aggregate's save
@@ -334,6 +387,12 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   declared once and raised from where it's declared: the aggregate refusals first), the run-time checks (each
   `RunTimeCheck`, a refusal no check at start could make, declared the same way) and the options types. The README's
   package table is each package's description; its version is the package's, named as it's packed.
+- [Testing](docs/testing.md) is written: an operation is tested through the dispatcher of the Host's own composition, on
+  `LeveePostgres` as the app's role, each test in a tenant of its own, undeclared errors refused, with what the database
+  holds read as the owner; adapters, jobs and processes the same way. Its fixture and test are in `docs/Examples/Examples.Tests`,
+  which CI and publish now run against Postgres: the Examples Host started as the fixture starts it (its settings, `Entry`,
+  a public `Member`), its migrations run as the app runs them (Levee's schema and `notes`, then `subscriptions`, each
+  isolated). The brief's need for a pipeline test points at it.
 - Every link, the brief's docs included, is checked against the pages and headings the site serves.
 - The decisions are a file each in `docs/decisions/` (status, release, where they came from, and why), from which the
   site generates their index and "Why doesn't Levee…?". The roadmap is `docs/roadmap.md`, how a release ships is

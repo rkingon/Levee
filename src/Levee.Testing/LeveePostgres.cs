@@ -47,6 +47,12 @@ public sealed record LeveePostgresOptions
 
     /// <summary>SQL the owner runs after Levee's grants: another package's (Oxbow's), or the app's own narrowing.</summary>
     public string? Grants { get; init; }
+
+    /// <summary>
+    /// For an app that drains product events (<c>AddLeveeEvents</c>): a role of its own for the drains, granted
+    /// <c>LeveeSchema.DrainGrants</c>, whose connection string is <see cref="LeveePostgres.Drain"/>.
+    /// </summary>
+    public string? DrainRole { get; init; }
 }
 
 /// <summary>
@@ -54,17 +60,18 @@ public sealed record LeveePostgresOptions
 /// context, the audit) live in the database, so a test of the pipeline runs against one, not a fake.
 /// </summary>
 [Brief("A test of the pipeline as production runs it",
-    Shape = "Levee.Testing in a Test project: LeveePostgres.StartAsync migrates as the owner and hands the app its own role, held to row-level security. An aggregate is tested in memory, a handler with fakes of its ports.",
+    Shape = "The scaffold's PipelineFixture: the Host's own composition (WebApplicationFactory<Entry>) on LeveePostgres.StartAsync, migrated as the owner and connected as the app's role, held to row-level security. Each test sends operations through the Dispatcher as a principal in a tenant of its own; an adapter is tested over a fake of its vendor's wire.",
     Index = "`LeveePostgres.StartAsync` (Levee.Testing)",
-    Doc = "docs/postgres.md")]
+    Doc = "docs/testing.md")]
 public sealed class LeveePostgres : IAsyncDisposable
 {
     private readonly PostgreSqlContainer _container;
 
-    private LeveePostgres(PostgreSqlContainer container, string app)
+    private LeveePostgres(PostgreSqlContainer container, string app, string? drain)
     {
         _container = container;
         App = app;
+        Drain = drain;
     }
 
     /// <summary>The owner's connection string: schema, seeds, and reading past row-level security.</summary>
@@ -72,6 +79,9 @@ public sealed class LeveePostgres : IAsyncDisposable
 
     /// <summary>The app's connection string, as the role it runs as.</summary>
     public string App { get; }
+
+    /// <summary>The drains' connection string, as <see cref="LeveePostgresOptions.DrainRole"/>; null without one.</summary>
+    public string? Drain { get; }
 
     public static async Task<LeveePostgres> StartAsync(LeveePostgresOptions? options = null, CancellationToken ct = default)
     {
@@ -94,10 +104,25 @@ public sealed class LeveePostgres : IAsyncDisposable
             {
                 await migrate(owner, ct).ConfigureAwait(false);
             }
+            await ExecuteAsync(owner, options.Sql ?? "", ct).ConfigureAwait(false);
+            // Named before Oxbow's grants would fail on a table they can't find.
+            if (options.Jobs && !await OxbowInstalledAsync(owner, ct).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException(TestingChecks.JobsWithoutTables.Format());
+            }
             var grants = EntityFrameworkCore.LeveeSchema.Grants(role, options.Schema, options.Jobs ? OxbowSql.Grants(role) : null);
-            await ExecuteAsync(owner, $"{options.Sql}\n{(options.Jobs ? OxbowInstalled : "")}\n{grants}\n{options.Grants}", ct).ConfigureAwait(false);
+            await ExecuteAsync(owner, $"{grants}\n{options.Grants}", ct).ConfigureAwait(false);
+            string? drain = null;
+            if (options.DrainRole is { } drainRole)
+            {
+                await ExecuteAsync(owner, $"""
+                    create role {Quote(drainRole)} login password 'levee' nosuperuser nobypassrls nocreaterole nocreatedb;
+                    {EntityFrameworkCore.LeveeSchema.DrainGrants(drainRole, options.Schema)}
+                    """, ct).ConfigureAwait(false);
+                drain = new NpgsqlConnectionStringBuilder(owner) { Username = drainRole, Password = "levee" }.ConnectionString;
+            }
             var app = new NpgsqlConnectionStringBuilder(owner) { Username = role, Password = "levee" }.ConnectionString;
-            return new LeveePostgres(container, app);
+            return new LeveePostgres(container, app, drain);
         }
         catch
         {
@@ -105,15 +130,6 @@ public sealed class LeveePostgres : IAsyncDisposable
             throw;
         }
     }
-
-    // Named before Oxbow's grants would fail on a table they can't find.
-    private const string OxbowInstalled = """
-        do $$ begin
-          if to_regclass('public.oxbow_job') is null then
-            raise exception 'Jobs is set, but Oxbow''s tables aren''t there after Migrate. Fix: leave JobsSchema on, or install them in the app''s migrations (OxbowSchema.GetMigrations).';
-          end if;
-        end $$;
-        """;
 
     /// <summary>Runs <paramref name="sql"/> as the owner.</summary>
     public Task ExecuteAsync(string sql, CancellationToken ct = default) => ExecuteAsync(Owner, sql, ct);
@@ -130,6 +146,14 @@ public sealed class LeveePostgres : IAsyncDisposable
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await using DbCommand command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task<bool> OxbowInstalledAsync(string owner, CancellationToken ct)
+    {
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using DbCommand command = new NpgsqlCommand("select to_regclass('public.oxbow_job') is not null", connection);
+        return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
     private static string Quote(string identifier) =>

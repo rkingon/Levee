@@ -205,5 +205,7 @@ public sealed class AggregatesPageTests
                 "Coming from elsewhere", "What holds it", "Your choice", "Not here"],
             headings);
         Assert.Contains("```mermaid sequenceDiagram", Page, StringComparison.Ordinal);
+        // Its examples are a team, its members and bills: none of a trial's people.
+        Assert.DoesNotMatch(new Regex(@"\bstaff", RegexOptions.IgnoreCase), Source);
     }
 }

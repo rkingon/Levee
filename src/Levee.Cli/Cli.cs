@@ -69,6 +69,7 @@ internal static class Cli
         new(["dotnet levee db share <table> [--schema S]"], "A table every scope reads and only platform operations write.", DbRun),
         new(["dotnet levee db child <table> <key> <root> <root-key> <column> [--schema S]"], "A child table held to its root's scope.", DbRun),
         new(["dotnet levee db grants <role> [--jobs] [--schema S]"], "What the app's runtime role needs.", DbRun),
+        new(["dotnet levee db drain <role> [--schema S]"], "What the product-event drains' own role needs: the audit, every scope's, and their cursors.", DbRun),
         new(["dotnet levee version"], "The tool's version.", Done((_, _, output) => output.WriteLine(Version))),
     ];
 

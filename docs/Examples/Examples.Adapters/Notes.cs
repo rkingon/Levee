@@ -56,6 +56,11 @@ internal sealed class EfNotes(AppDbContext db, IFlush flush) : INotes
 }
 // end-snippet
 
+internal sealed class EfNoteCounts(AppDbContext db) : INoteCounts
+{
+    public Task<int> CountAsync(CancellationToken ct) => db.Notes.CountAsync(ct);
+}
+
 internal sealed class FixedTenants : ITenants
 {
     public Task<IReadOnlyList<TenantView>> ListAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<TenantView>>([new("acme", "Acme")]);

@@ -506,6 +506,13 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         /// <summary>Every aggregate this unit's saves wrote, once each: what its audit names.</summary>
         public HashSet<AuditedAggregate> Written { get; } = [];
 
+        /// <summary>
+        /// Each written aggregate's version as this unit found it (null when it added it) and as it left it (null when it removed
+        /// it): a chain a reader of the audit orders one aggregate's writes by, since the order transactions took their ids in isn't
+        /// the order they committed in.
+        /// </summary>
+        public Dictionary<AuditedAggregate, (uint? From, uint? To)> Versions { get; } = [];
+
         /// <summary>The child rows the save running now writes, as it began writing them; null outside a save.</summary>
         public List<PartWrite>? Saving { get; set; }
 
@@ -973,6 +980,8 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     /// <summary>Every aggregate the unit of work's saves have written so far.</summary>
     public static IReadOnlyCollection<AuditedAggregate> Written(DbContext db) => UnitOf(db).Written;
 
+    public static IReadOnlyDictionary<AuditedAggregate, (uint? From, uint? To)> Versions(DbContext db) => UnitOf(db).Versions;
+
     /// <summary>Every child row the unit of work's saves have written so far, each under its root.</summary>
     public static IReadOnlyList<AuditedPart> PartsWritten(DbContext db) => UnitOf(db).PartsWritten;
 
@@ -1031,6 +1040,10 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
                 if (AuditedAggregate.Of(root.Entry) is { } audited)
                 {
                     unit.Written.Add(audited);
+                    uint? to = root.State == EntityState.Deleted ? null : (uint)Token(root.Entry).CurrentValue!;
+                    unit.Versions[audited] = unit.Versions.TryGetValue(audited, out var first)
+                        ? (first.From, to)
+                        : (root.State == EntityState.Added ? null : root.Version, to);
                 }
             }
             unit.PartsWritten.AddRange(parts.Select(Audited).OfType<AuditedPart>());
@@ -1690,12 +1703,18 @@ internal readonly record struct AuditedAggregate(string Relation, string Id)
         });
     }
 
-    /// <summary>The aggregates a write saved, each with the child rows it wrote under it, in the order it wrote them.</summary>
-    public static string Json(IEnumerable<AuditedAggregate> aggregates, IReadOnlyList<AuditedPart> parts) =>
+    /// <summary>
+    /// The aggregates a write saved, each with its version before and after, and the child rows it wrote under it, in the
+    /// order it wrote them.
+    /// </summary>
+    public static string Json(IEnumerable<AuditedAggregate> aggregates, IReadOnlyDictionary<AuditedAggregate, (uint? From, uint? To)>? versions,
+        IReadOnlyList<AuditedPart> parts) =>
         new System.Text.Json.Nodes.JsonArray([.. aggregates.Select(a => new System.Text.Json.Nodes.JsonObject
         {
             ["relation"] = a.Relation,
             ["id"] = a.Id,
+            ["version_from"] = versions?.TryGetValue(a, out var v) == true ? v.From : null,
+            ["version_to"] = versions?.TryGetValue(a, out var w) == true ? w.To : null,
             ["parts"] = new System.Text.Json.Nodes.JsonArray([.. parts.Select((p, i) => (p, i)).Where(x => x.p.Root == a).Select(x => new System.Text.Json.Nodes.JsonObject
             {
                 ["seq"] = x.i,

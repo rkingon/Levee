@@ -20,8 +20,8 @@ public sealed class WirePathTests
     {
         var input = JsonSerializer.SerializeToElement(new { tenant = "acme", stamp = 7 });
 
-        var first = await _dispatcher.SendFromClientAsync("probe.stamp_input", input, Ada, "key-1", Ct);
-        var again = await _dispatcher.SendFromClientAsync("probe.stamp_input", input, Ada, "key-1", Ct);
+        var first = await _dispatcher.SendFromClientAsync(Entry.Http, "probe.stamp_input", input, Ada, "key-1", Ct);
+        var again = await _dispatcher.SendFromClientAsync(Entry.Http, "probe.stamp_input", input, Ada, "key-1", Ct);
 
         Assert.True(again.IsSuccess, again.Error?.Message);
         Assert.Equal(first.Value.GetRawText(), again.Value.GetRawText());
@@ -79,7 +79,7 @@ public sealed class WirePathTests
     [Fact]
     public async Task A_stream_item_whose_converter_throws_a_cancellation_ends_the_stream_with_an_error()
     {
-        var opened = await _dispatcher.SubscribeJsonAsync("probe.halts", JsonDocument.Parse("{}").RootElement, Ada, Ct);
+        var opened = await _dispatcher.SubscribeJsonAsync(Entry.App, "probe.halts", JsonDocument.Parse("{}").RootElement, Ada, Ct);
 
         var failed = await Assert.ThrowsAsync<OperationFailedException>(async () =>
         {
@@ -94,7 +94,7 @@ public sealed class WirePathTests
     [Fact]
     public async Task A_stream_item_its_contract_cant_read_back_ends_the_stream_as_the_handlers_bug()
     {
-        var opened = await _dispatcher.SubscribeJsonAsync("probe.empty_views", JsonDocument.Parse("{}").RootElement, Ada, Ct);
+        var opened = await _dispatcher.SubscribeJsonAsync(Entry.App, "probe.empty_views", JsonDocument.Parse("{}").RootElement, Ada, Ct);
 
         var failed = await Assert.ThrowsAsync<OperationFailedException>(async () =>
         {
@@ -111,7 +111,7 @@ public sealed class WirePathTests
     {
         var input = JsonDocument.Parse("""{"tenant":"acme","stamp":1,"STAMP":2}""").RootElement;
 
-        var sent = await _dispatcher.SendFromClientAsync("probe.stamp_input", input, Ada, "key-1", Ct);
+        var sent = await _dispatcher.SendFromClientAsync(Entry.Http, "probe.stamp_input", input, Ada, "key-1", Ct);
 
         Assert.Equal(LeveeErrors.InvalidInput, sent.Error!.Code);
     }
@@ -119,7 +119,7 @@ public sealed class WirePathTests
     [Fact]
     public async Task A_result_sent_as_JSON_that_its_contract_cant_read_back_commits_nothing()
     {
-        var said = await _dispatcher.SendJsonAsync("probe.say_empty", JsonSerializer.SerializeToElement(new { tenant = "acme" }), Ada, Ct);
+        var said = await _dispatcher.SendJsonAsync(Entry.App, "probe.say_empty", JsonSerializer.SerializeToElement(new { tenant = "acme" }), Ada, Ct);
 
         Assert.Equal(ErrorKind.Internal, said.Error!.Kind);
         Assert.Equal(0, _store.Commits);

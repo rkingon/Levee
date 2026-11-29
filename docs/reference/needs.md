@@ -12,6 +12,8 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 - [A capability: anything a caller, an agent or a job does](#a-capability-anything-a-caller-an-agent-or-a-job-does) → an `[Operation(name, access)]` record and its handler: `dotnet levee generate operation`
 - [A change to an operation clients or queued jobs were built against](#a-change-to-an-operation-clients-or-queued-jobs-were-built-against) → `[Retired("name")]` on the record; `dotnet levee diff`
 - [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission` in Composition, declaring `[Refuses]`
+- [A drain whose receiver acts on what it's sent (a workflow), or a second destination beside a warehouse](#a-drain-whose-receiver-acts-on-what-its-sent-a-workflow-or-a-second-destination-beside-a-warehouse) → `AddLeveeEvents(name, EventsFrom.Now, ...)` with `o.Filter.On<T>()`
+- [A fact the operation itself doesn't say (First Invoice Sent, a trial converted)](#a-fact-the-operation-itself-doesnt-say-first-invoice-sent-a-trial-converted) → a `[ProductEvent]` record, `context.Track(...)`
 - [A job that runs as its enqueuer is now (their roles today, not at enqueue)](#a-job-that-runs-as-its-enqueuer-is-now-their-roles-today-not-at-enqueue) → an `IJobPrincipals` in Composition
 - [A key, a password or a token](#a-key-a-password-or-a-token) → `[Secret]` on the property
 - [A later query in the same operation must see its own pending writes](#a-later-query-in-the-same-operation-must-see-its-own-pending-writes) → `IFlush.FlushAsync`, never `SaveChanges`
@@ -35,6 +37,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 - [Data about a person (a name, a phone number, an email)](#data-about-a-person-a-name-a-phone-number-an-email) → `[Personal]` on the property
 - [Data that belongs to one tenant (a team, a household, an account)](#data-that-belongs-to-one-tenant-a-team-a-household-an-account) → `IScopedOperation.ScopeKey`, each table under `LeveeSchema.Isolation`
 - [One of several adapters, chosen at run time by name (a launcher per workbench)](#one-of-several-adapters-chosen-at-run-time-by-name-a-launcher-per-workbench) → `[Port(Many = true)]`, taken as `IAdapters<TPort>`
+- [Product analytics: what every caller did, without instrumenting each screen](#product-analytics-what-every-caller-did-without-instrumenting-each-screen) → `AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` with an `IEventDrain`
 - [Seeing what the platform serves (every operation, its input, result and errors)](#seeing-what-the-platform-serves-every-operation-its-input-result-and-errors) → `dotnet levee catalog`
 - [Something from outside the application (data, a vendor, a store)](#something-from-outside-the-application-data-a-vendor-a-store) → `[Port]` on an interface in Application, `[Adapter("name")]` on each implementation
 - [State with rules of its own (an order, an account)](#state-with-rules-of-its-own-an-order-an-account) → an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port
@@ -62,6 +65,14 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 ### A check that needs the database (a membership row, a lease)
 
 - `IAdmission`: An IAdmission in Composition, run in the operation's transaction before its handler, declaring what it refuses with [Refuses]. It decides, and sends, enqueues or calls nothing. ([LEVEE117](../rules.md#levee117-a-check-decides-it-doesnt-act))
+
+### A drain whose receiver acts on what it's sent (a workflow), or a second destination beside a warehouse
+
+- `LeveeEventsOxbowBuilderExtensions`: Another AddLeveeEvents(name, EventsFrom.Now, ...) with a filter of its own (o.Filter.Committed().On&lt;CreateInvoice>()): each drain has its own cursor, buffer and losses, starts where it's told, and takes only what its filter selects, by type. ([Product events: Several drains](../events.md#several-drains))
+
+### A fact the operation itself doesn't say (First Invoice Sent, a trial converted)
+
+- `[ProductEvent]`: A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new FirstInvoiceSent(...)): in a write it commits with the audit, and a rollback sends nothing. Never a name and a bag of properties. ([LEVEE119](../rules.md#levee119-a-product-event-is-declared-never-improvised))
 
 ### A job that runs as its enqueuer is now (their roles today, not at enqueue)
 
@@ -107,7 +118,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ### A test of the pipeline as production runs it
 
-- `LeveePostgres`: Levee.Testing in a Test project: LeveePostgres.StartAsync migrates as the owner and hands the app its own role, held to row-level security. An aggregate is tested in memory, a handler with fakes of its ports. ([Postgres & RLS](../postgres.md))
+- `LeveePostgres`: The scaffold's PipelineFixture: the Host's own composition (WebApplicationFactory&lt;Entry>) on LeveePostgres.StartAsync, migrated as the owner and connected as the app's role, held to row-level security. Each test sends operations through the Dispatcher as a principal in a tenant of its own; an adapter is tested over a fake of its vendor's wire. ([Testing](../testing.md))
 
 ### A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)
 
@@ -157,6 +168,10 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 ### One of several adapters, chosen at run time by name (a launcher per workbench)
 
 - `IAdapters<TPort>`: [Port(Many = true)] with each adapter named ([Adapter("ecs")]), taken as IAdapters&lt;TPort> and asked for one by name: never a service locator. ([The shape of an app: Ports and adapters](../shape.md#ports-and-adapters))
+
+### Product analytics: what every caller did, without instrumenting each screen
+
+- `IEventDrain`: AddLeveeOxbow(...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => o.ConnectionString = &lt;the drain role's>) and an IEventDrain: every operation is an event, nothing tracked by hand; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. Rename or leave one out with [ProductEvent] on the operation. ([Product events](../events.md))
 
 ### Seeing what the platform serves (every operation, its input, result and errors)
 

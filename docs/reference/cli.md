@@ -112,6 +112,14 @@ dotnet levee db grants <role> [--jobs] [--schema S]
 
 What the app's runtime role needs.
 
+## db drain
+
+```sh
+dotnet levee db drain <role> [--schema S]
+```
+
+What the product-event drains' own role needs: the audit, every scope's, and their cursors.
+
 ## version
 
 ```sh

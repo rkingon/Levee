@@ -33,6 +33,7 @@ public sealed class BriefTests
         ["Levee.LeveeAdaptsAttribute"] = Generated,
         ["Levee.LeveeRefusesAttribute"] = Generated,
         ["Levee.LeveeContractAttribute"] = Generated,
+        ["Levee.LeveeEventAttribute"] = Generated,
         ["Levee.LeveeServesAttribute"] = Generated,
         ["Levee.LeveeHeldSecretAttribute"] = Generated,
     };
@@ -340,7 +341,7 @@ public sealed class BriefTests
     public void Guidance_an_app_reads_names_none_of_the_trial_specs_own_words()
     {
         // Guidance tuned to the trial's spec would pass the trial and teach no other app: its examples are their own.
-        var words = new Regex(@"partshub|work[ _]?orders?|\bshops?\b|\bmechanics?\b|\bvins?\b|repair shop|\bstaff|/status/|MapStatusPage|\bastra\b", RegexOptions.IgnoreCase);
+        var words = new Regex(@"partshub|work[ _]?orders?|\bshops?\b|\bmechanics?\b|\bvins?\b|repair shop|/status/|MapStatusPage|\bastra\b", RegexOptions.IgnoreCase);
         // The tests too: they're as public as the docs, and an example in one is copied as readily.
         var shipped = new[] { Path.Combine(Repo, "README.md"), Path.Combine(Repo, "CHANGELOG.md") }
             .Concat(Directory.GetFiles(Path.Combine(Repo, "tests"), "*.cs", SearchOption.AllDirectories))

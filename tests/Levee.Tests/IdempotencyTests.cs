@@ -129,7 +129,7 @@ public sealed class IdempotencyTests
         await ReplayKept("""{"name":"ci","copies":2}""");
         var input = System.Text.Json.JsonSerializer.SerializeToElement(new Place("acme", "ci"), LeveeJson.Options);
 
-        var again = await _dispatcher.SendFromClientAsync("probe.place", input, Ada, "key-1", CancellationToken.None);
+        var again = await _dispatcher.SendFromClientAsync(Entry.Http, "probe.place", input, Ada, "key-1", CancellationToken.None);
 
         Assert.Equal(ErrorKind.Internal, again.Error!.Kind);
     }
