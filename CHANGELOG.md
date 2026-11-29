@@ -13,6 +13,9 @@ Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-publ
 ### Levee.Http
 
 ### Levee.Cli
+- `dotnet levee new`'s `.editorconfig` marks `src/**/Migrations/**.cs` generated code, so a migration `dotnet ef
+  migrations add` writes builds as written (its block namespace and array arguments were IDE0161 and CA1861, as errors).
+  Levee's rules still hold there: a forged scope setting or a wall-clock read in a migration still fails the build.
 
 ### Documentation
 

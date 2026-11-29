@@ -15,6 +15,8 @@ dotnet levee db grants app_role [--jobs]       # what the runtime role needs
 
 or the same from a migration: `migrationBuilder.AddLeveeSchema()`, `EnableScopeIsolation("notes", "tenant_id", "uuid")`,
 `ShareAcrossScopes("plans")`.
+A scaffolded app builds a migration as `dotnet ef migrations add` writes it: its `.editorconfig` marks `Migrations/`
+generated code, which .NET's style and quality rules skip and Levee's rules don't.
 
 An aggregate is its root's row: every part of it a complex type on the root, its lines in a JSON column. The root shows
 them read-only (LEVEE007), so EF maps the private list and ignores the view:
