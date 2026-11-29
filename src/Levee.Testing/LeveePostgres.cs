@@ -14,11 +14,21 @@ public sealed record LeveePostgresOptions
     /// <summary>The role the app connects as: no superuser, no bypassing row-level security, owning nothing.</summary>
     public string Role { get; init; } = "app";
 
+    /// <summary>The database, by the name the app's own owner SQL uses for it (<c>grant connect on database shop</c>).</summary>
+    public string Database { get; init; } = "postgres";
+
     /// <summary>
-    /// Whether Levee's schema is run before <see cref="Migrate"/>. Off when the app's own migrations add it
+    /// Whether Levee's schema, and with <see cref="Jobs"/> Oxbow's tables, run before <see cref="Migrate"/>, as
+    /// <c>dotnet levee db schema</c> prints them. Off when the app's own migrations add them
     /// (<c>migrationBuilder.AddLeveeSchema()</c>), as they do in production.
     /// </summary>
     public bool LeveeSchema { get; init; } = true;
+
+    /// <summary>
+    /// For an app that registers <c>AddLeveeOxbow</c>: Oxbow's tables (with <see cref="LeveeSchema"/>), and its grants
+    /// after Levee's, as <c>dotnet levee db schema --jobs</c> and <c>db grants --jobs</c> print them.
+    /// </summary>
+    public bool Jobs { get; init; }
 
     /// <summary>The schema Levee's objects are in, as production has them (<c>LeveeSchema.Create(schema)</c>): its grants follow.</summary>
     public string Schema { get; init; } = "public";
@@ -59,7 +69,7 @@ public sealed class LeveePostgres : IAsyncDisposable
     public static async Task<LeveePostgres> StartAsync(LeveePostgresOptions? options = null, CancellationToken ct = default)
     {
         options ??= new LeveePostgresOptions();
-        var container = new PostgreSqlBuilder(options.Image).Build();
+        var container = new PostgreSqlBuilder(options.Image).WithDatabase(options.Database).Build();
         await container.StartAsync(ct).ConfigureAwait(false);
         try
         {
@@ -71,12 +81,14 @@ public sealed class LeveePostgres : IAsyncDisposable
                 revoke create on schema public from public;
                 do $$ begin execute format('revoke temporary on database %I from public', current_database()); end $$;
                 {(options.LeveeSchema ? $"create schema if not exists {Quote(options.Schema)};\n{EntityFrameworkCore.LeveeSchema.Create(options.Schema)}" : "")}
+                {(options.LeveeSchema && options.Jobs ? JobsSchema.Sql : "")}
                 """, ct).ConfigureAwait(false);
             if (options.Migrate is { } migrate)
             {
                 await migrate(owner, ct).ConfigureAwait(false);
             }
-            await ExecuteAsync(owner, $"{options.Sql}\n{EntityFrameworkCore.LeveeSchema.Grants(role, options.Schema)}\n{options.Grants}", ct).ConfigureAwait(false);
+            var grants = EntityFrameworkCore.LeveeSchema.Grants(role, options.Schema, options.Jobs ? JobsSchema.Grants(role) : null);
+            await ExecuteAsync(owner, $"{options.Sql}\n{grants}\n{options.Grants}", ct).ConfigureAwait(false);
             var app = new NpgsqlConnectionStringBuilder(owner) { Username = role, Password = "levee" }.ConnectionString;
             return new LeveePostgres(container, app);
         }

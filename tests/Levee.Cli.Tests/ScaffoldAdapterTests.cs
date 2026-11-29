@@ -7,6 +7,7 @@ namespace Levee.Cli.Tests;
 /// Levee's generator and analyzers, and the scaffold's own <c>.editorconfig</c> under warnings as errors. It builds, its
 /// behaviour test runs red until the vendor's answer is mapped, and a rerun keeps the mapping.
 /// </summary>
+[Collection(ScaffoldBuilds.Name)]
 public sealed class ScaffoldAdapterTests : IDisposable
 {
     // Its real path: MSBuild resolves the stand-in's absolute references to Levee's projects across a linked temp folder (macOS's /var) one way, and relative paths another.

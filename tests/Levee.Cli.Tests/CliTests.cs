@@ -236,7 +236,8 @@ public sealed class CliTests : IDisposable
         Assert.Contains("""<PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />""", Read("Acme.Billing", "src", "Acme.Billing.Host", "Acme.Billing.Host.csproj"), StringComparison.Ordinal);
         // A pointer to the brief, which the pinned tool prints, so the app's guidance moves with the tool and not apart from it.
         var agents = Read("Acme.Billing", "AGENTS.md");
-        foreach (var said in new[] { "run `dotnet levee brief`", "llms-full.txt", "src/Acme.Billing.Host/AccessPolicy.cs", "src/Acme.Billing.Host/catalog.json" })
+        foreach (var said in new[] { "run `dotnet levee brief`", "llms-full.txt", "src/Acme.Billing.Host/AccessPolicy.cs", "src/Acme.Billing.Host/catalog.json",
+            "tests/Acme.Billing.Tests/PipelineFixture.cs" })
         {
             Assert.Contains(said, agents, StringComparison.Ordinal);
         }

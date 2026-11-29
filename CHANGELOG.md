@@ -58,6 +58,14 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   it, and the five-argument one was, since alpha.1): `Upgrade` revokes it, and `Grants` grants both to the runtime role.
   The audit's insert policies hold them when the schema's owner is an ordinary role.
 
+### Levee.Testing
+- `LeveePostgresOptions.Jobs`: Oxbow's tables (with `LeveeSchema`), and its grants after Levee's, as
+  `dotnet levee db schema --jobs` and `db grants --jobs` print them, from one definition the tool shares. An app that
+  registers `AddLeveeOxbow` (every `new` scaffold) had to copy Oxbow's migrations and grants into its fixture, and its
+  Host didn't start without them.
+- `LeveePostgresOptions.Database`: the database's name, so the app's own owner SQL that names it
+  (`grant connect on database shop to app`) runs in a test as it does in production. It was always `postgres`.
+
 ### Generator and analyzers
 - LEVEE012 refuses Levee's own ports (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the `Dispatcher`,
   `ProcessContext`) in Kernel, Contracts and Domain, whether named, extended by an interface of anyone's, or called
@@ -115,6 +123,13 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   and the adapter maps the answer to it. What's left is listed, each needing the vendor's documentation or the product.
   A vendor's reads alone (`--acts reads`): an action that acts is sent only from an External operation, which a test of
   the adapter alone isn't. The test is xUnit v3's.
+- `dotnet levee new` scaffolds the pipeline test on `Levee.Testing`. Its Tests project references the Host, and
+  `tests/<Name>.Tests/PipelineFixture.cs` starts `LeveePostgres` migrated as the owner (the app's EF migrations, Levee's
+  and Oxbow's schema) and the Host's own composition on it, as the app's role (`WebApplicationFactory`);
+  `Health/PingTests.cs` sends `health.ping` through the dispatcher there. Its `AGENTS.md` says where the fixture is. In
+  both alpha.5 trials the agent built a Testcontainers fixture of its own, roles, grants and all, since nothing in the
+  scaffold used `Levee.Testing`. A test packs Levee, scaffolds an app on the packages, builds it and runs its pipeline
+  test (Docker).
 
 ### Documentation
 - `llms.txt` names `dotnet levee brief`, the brief of an app's own version, rather than copying it.
