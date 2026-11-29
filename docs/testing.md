@@ -195,8 +195,9 @@ wait for the state its operations commit.
   never starts a container. Test projects are held to no code rule, and nothing that ships references them
   ([roles](reference/roles.md)).
 - **The database:** the app's role is no superuser, doesn't bypass row-level security and owns nothing, so a test's
-  queries are held as production's are. Levee refuses the first operation of a role that row-level security doesn't
-  bind ([the runtime role](postgres.md#the-runtime-role)), so a Host given the owner's connection string runs nothing.
+  queries are held as production's are. A Host's start refuses a role that row-level security doesn't bind, or a table
+  it reaches that it doesn't hold ([the runtime role](postgres.md#the-runtime-role)), so the fixture migrates before
+  the Host starts, and a Host given the owner's connection string doesn't start.
 - **The fixture:** `LeveePostgres.StartAsync` refuses options that can't make the database production has, with what to
   write instead ([Testing](reference/run-time-checks.md#testing)).
 

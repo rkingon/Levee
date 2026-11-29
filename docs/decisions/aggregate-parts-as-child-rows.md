@@ -47,11 +47,15 @@ turned an enum into its CLR number, merged two intervals .NET reads as one span,
 saw an unchanged map as changed, and a converter needn't be its own inverse. It's jsonb, not text, so numbers stay
 numbers, arrays and composites structured, a SQL null null, and a map in any key order compares as one; `json` columns
 are kept as their text, since `to_jsonb` refuses an escaped NUL and folds a repeated key; a marked column's value is
-never selected, and a marked key is refused, since the audit names rows by their keys. A write of the root that takes no
+never selected by the audit's queries, nor anything made of it (of a changed row, Postgres keeps its rendering for the
+transaction under the root's lock and answers only whether it differs after EF writes: a digest would leave the database
+too, and a four-digit PIN has ten thousand), and a marked key is refused, since the audit names rows by their keys. A write of the root that takes no
 row while the row hasn't moved (a trigger dropping it) fails the save. A root holding no children runs none of this.
 Roots holding children and their children are keyed by a Guid, a number, text or a typed id over one, the keys every
-save orders, reads and compares alike; another is refused at start. The order roots are taken in is total within a save
-(table, then key as stored, text ordinally); across an operation's flushes earlier locks stay held, so two operations
+save orders, reads and compares alike; another is refused at start, and so is a root holding children whose key column
+the audit can't name it by (text, or a Guid kept as text), whose children's history would be kept under no aggregate. The order roots are taken in is total within a save
+(schema and table ordinally, then key as Postgres orders it); each root is judged on its own child rows, so a root of
+the same save read otherwise doesn't make another's partial load read as stale, which a retry would loop on; across an operation's flushes earlier locks stay held, so two operations
 flushing the same aggregates in opposite orders can deadlock, which Postgres breaks and Levee answers
 `store.contention`, to be tried again: ordering a whole transaction would mean taking every root before the first flush,
 which nothing can know. Refused rather than handled, since proving it safe would cost more than it's worth: a JSON or

@@ -3,7 +3,9 @@
 <!-- generated from each StartupCheck in Levee's packages by tests/Levee.Docs.Tests: LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it. -->
 
 What Levee refuses as an app starts, before its first operation, each with what's wrong, then `Fix:` and the shape to
-write. "…" is what the check names from the app it found.
+write. "…" is what the check names from the app it found. What Postgres holds is checked against the database the
+context's own connection reaches; a database start didn't reach (a connection chosen per call, a server restarted
+since) is checked by its first operation, which fails with the same message.
 
 ## Aggregates
 
@@ -143,6 +145,12 @@ write. "…" is what the check names from the app it found.
 
 ```text wrap
 … holds child rows (…) but is keyed by …, where a root holding children is keyed as every save orders and reads it alike. Fix: key … by a Guid (from context.NewId()), a number or text, or a typed id over one (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))).
+```
+
+### Root key unaudited
+
+```text wrap
+… holds child rows (…) but is keyed by a … column, where the audit names a root holding children by a uuid or integer key: its children's changes would be kept under no aggregate. Fix: key … by a Guid (from context.NewId()) or an integer, stored as one, or a typed id over one (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))); a natural key is a unique index beside it.
 ```
 
 ### Root table
@@ -301,6 +309,24 @@ Oxbow works the queue as …, the app's role, which only enqueues: its worker ca
 … is a DbContext besides …, Levee's unit of work: it reaches the database outside every operation's transaction. Fix: map its entities in …; a Tool's owner work builds its own context; a separate bounded context the app doesn't model (identity) is marked [SeparateContext(library)] and registered with AddLeveeSeparateContext<T>, and nothing else.
 ```
 
+### Child not shared
+
+```text wrap
+…, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: share it as … is (ShareAcrossScopes("…")).
+```
+
+### Child policies
+
+```text wrap
+…, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one.
+```
+
+### Child unkeyed
+
+```text wrap
+…, where …'s … are kept, has no validated key to …, over columns that can't be null, of …'s id and its scope (…), so a … of another scope could sit under a …, and a … would load without it. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one.
+```
+
 ### Internal service provider
 
 ```text wrap
@@ -313,6 +339,12 @@ Oxbow works the queue as …, the app's role, which only enqueues: its worker ca
 … doesn't carry Levee's guard, so it would run commands outside every operation. Fix: take DbContextOptions<…> in its constructor and configure it in AddDbContext, not OnConfiguring.
 ```
 
+### Oxbow unregistered
+
+```text wrap
+Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches a queue no one holds: …. Fix: register it in the Host, services.AddLeveeOxbow() (Levee.Oxbow), or drop Oxbow's tables if the app runs no jobs; never isolate or share them.
+```
+
 ### Registered twice
 
 ```text wrap
@@ -323,6 +355,12 @@ Oxbow works the queue as …, the app's role, which only enqueues: its worker ca
 
 ```text wrap
 … retries on failure (EnableRetryOnFailure), which can't run a transaction the caller began. Fix: remove it; a transient failure answers Unavailable, which a client may repeat and a job retries.
+```
+
+### Role unbound
+
+```text wrap
+Row-level security doesn't bind the role the app connects as: …, so every tenant's operations could see every row. Fix: connect as a role that is no superuser, doesn't bypass row-level security and owns nothing, granted only LeveeSchema.Grants(role); the owner (or a superuser) runs migrations and grants, never the app.
 ```
 
 ### Save interceptor after
@@ -353,6 +391,18 @@ Oxbow works the queue as …, the app's role, which only enqueues: its worker ca
 
 ```text wrap
 … carries …, an interceptor of EF's transactions: Levee's unit of work commits each operation's transaction on the connection itself, so it would never see a commit. Fix: remove it; what follows a commit is a job the operation enqueues, which commits with it.
+```
+
+### Unprotected
+
+```text wrap
+Row-level security doesn't hold what the app's role can read and write, so every tenant's operations would see all of it: …. Fix: in the migration that creates a table, EnableScopeIsolation(table, column) for one scope's rows, or ShareAcrossScopes(table) for rows every scope reads and only platform operations write; create a view with (security_invoker = true); read a materialized view's data through a table instead.
+```
+
+### Unreachable
+
+```text wrap
+…'s database couldn't be checked as the Host started (…), so what its role reaches is unknown, and the Host doesn't start. Fix: start the Host once its database is reachable and migrated, as the owner migrates it first (dotnet levee db schema, then the app's migrations and grants); a test migrates before it starts the Host (LeveePostgres.StartAsync).
 ```
 
 ## Product events

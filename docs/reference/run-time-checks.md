@@ -2,8 +2,8 @@
 
 <!-- generated from each RunTimeCheck in Levee's packages by tests/Levee.Docs.Tests: LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it. -->
 
-What Levee refuses as an app runs, where no check at start could see it (the database as a process's first operation
-finds it, a call's argument, what an operation did), each with what's wrong, then `Fix:` and the shape to write. "…" is what the check names from the app it found.
+What Levee refuses as an app runs, where no check at start could see it (a call's argument, what an operation did), each
+with what's wrong, then `Fix:` and the shape to write. "…" is what the check names from the app it found.
 
 ## Aggregates
 
@@ -73,24 +73,6 @@ Job … runs as …, but was enqueued by …, so it isn't run. Fix: enqueue thro
 
 ## Postgres
 
-### Child not shared
-
-```text wrap
-…, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: share it as … is (ShareAcrossScopes("…")).
-```
-
-### Child policies
-
-```text wrap
-…, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one.
-```
-
-### Child unkeyed
-
-```text wrap
-…, where …'s … are kept, has no validated key to …, over columns that can't be null, of …'s id and its scope (…), so a … of another scope could sit under a …, and a … would load without it. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one.
-```
-
 ### Not an identifier
 
 ```text wrap
@@ -101,24 +83,6 @@ Job … runs as …, but was enqueued by …, so it isn't run. Fix: enqueue thro
 
 ```text wrap
 The app's DbContext ran a command outside an operation's unit of work (…), so it's not authorized, scoped or audited. Fix: send an operation through the Dispatcher; a Tool's owner work runs inside LeveeOwner.Run().
-```
-
-### Oxbow unregistered
-
-```text wrap
-Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches a queue no one holds: …. Fix: register it in the Host, services.AddLeveeOxbow(jobs) (Levee.Oxbow, on the jobs role's data source), or drop Oxbow's tables if the app runs no jobs; never isolate or share them.
-```
-
-### Role unbound
-
-```text wrap
-Row-level security doesn't bind the role the app connects as: …, so every tenant's operations could see every row. Fix: connect as a role that is no superuser, doesn't bypass row-level security and owns nothing, granted only LeveeSchema.Grants(role); the owner (or a superuser) runs migrations and grants, never the app.
-```
-
-### Unprotected
-
-```text wrap
-Row-level security doesn't hold what the app's role can read and write, so every tenant's operations would see all of it: …. Fix: in the migration that creates a table, EnableScopeIsolation(table, column) for one scope's rows, or ShareAcrossScopes(table) for rows every scope reads and only platform operations write; create a view with (security_invoker = true); read a materialized view's data through a table instead.
 ```
 
 ### Unquotable
@@ -151,6 +115,14 @@ No drain named … is registered here: a job for it was enqueued by a process th
 
 ```text wrap
 The drain … filters by type, and … is neither an operation in the catalog nor an event the app declares (renamed or removed), so its filter can't place it: recorded in levee_event_rejected and counted, never left out unseen. Fix: keep the operation's name, or the event's [ProductEvent("...")] name, while its records may still be drained; to deliver it, send it again from levee_event_rejected.
+```
+
+## Security
+
+### Blank subject
+
+```text wrap
+A principal was made with the subject …, so the audit would record what it wrote as no one's, and every caller without one as the same caller. Fix: resolve a non-blank subject where the Host authenticates the caller, an opaque id that names no one (the token's sub, an API key's id), never an email or a name; a caller with none is answered as no one (return null: 401).
 ```
 
 ## Subscriptions

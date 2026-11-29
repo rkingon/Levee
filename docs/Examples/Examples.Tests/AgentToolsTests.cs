@@ -42,6 +42,14 @@ public sealed class AgentToolsTests : IAsyncLifetime
                 {LeveeSchema.Isolation("notes", "Tenant")}
                 create table subscriptions ("Id" uuid primary key, "Tenant" text not null, "Monthly" numeric not null, "PaidThrough" date not null);
                 {LeveeSchema.Isolation("subscriptions", "Tenant")}
+                create table bills ("Id" uuid primary key, "Tenant" text not null, "DueAt" timestamptz not null, "IssuedAt" timestamptz);
+                {LeveeSchema.Isolation("bills", "Tenant")}
+                create table teams (id uuid primary key, tenant text not null, name text not null);
+                {LeveeSchema.Isolation("teams", "tenant")}
+                create table team_members (id uuid primary key, team_id uuid not null references teams (id) on delete cascade, tenant text not null,
+                  email text not null, lead boolean not null, rank text not null, unique (team_id, email));
+                {LeveeSchema.Isolation("team_members", "tenant")}
+                {LeveeSchema.ChildOf("team_members", "team_id", "teams", "id", "tenant")}
                 """,
         });
 

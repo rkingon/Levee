@@ -173,24 +173,15 @@ internal static class JobsRoleChecks
     }
 }
 
-/// <summary>
-/// Refuses, before Oxbow starts, a jobs data source that isn't the jobs role, or an app's role holding more than enqueuing:
-/// Oxbow's own service starts after this one.
-/// </summary>
+/// <summary>Refuses, before Oxbow starts, a jobs data source that isn't the jobs role: Oxbow's own service starts after this one.</summary>
 internal sealed class JobsRoleCheck(IServiceProvider services, Microsoft.Extensions.Options.IOptions<OxbowOptions> options, OwnedRelations tables)
     : IHostedService
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         var jobs = services.GetRequiredKeyedService<NpgsqlDataSource>(LeveeOxbow.JobsDataSource);
-        var refusals = (await JobsRoleChecks.JobsAsync(jobs, options.Value, tables.Names, cancellationToken)).ToList();
-        // The app's role is checked here too when the app registers its data source as the scaffold does; else, and again
-        // per target, before its first operation (OwnedRelations.Verify).
-        if (refusals.Count == 0 && services.GetService<NpgsqlDataSource>() is { } app)
-        {
-            await using var connection = await app.OpenConnectionAsync(cancellationToken);
-            refusals.AddRange(await JobsRoleChecks.AppAsync(connection, null, options.Value, tables.Names, cancellationToken));
-        }
+        // The app's role is held on its own connection by the isolation check (OwnedRelations.Verify), as the Host starts.
+        var refusals = await JobsRoleChecks.JobsAsync(jobs, options.Value, tables.Names, cancellationToken);
         if (refusals.Count > 0)
         {
             throw new InvalidOperationException(string.Join(" ", refusals));

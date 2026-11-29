@@ -6,7 +6,8 @@ from: the maintainer
 
 # Raw SQL against a child table
 
-Outside the version, as against a root's table, and said in [rules.md](../rules.md). `ExecuteUpdate` and
+Outside the version, as against a root's table, and said in [aggregates.md](../aggregates.md#bypasses), with what a
+save answers when it lands between an operation's load and its save. `ExecuteUpdate` and
 `ExecuteDelete`, which the model sees, are refused against a child table. Waits for an app that needs raw writes of
 child rows.
 

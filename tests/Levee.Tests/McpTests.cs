@@ -57,6 +57,22 @@ public sealed class McpTests
     }
 
     [Fact]
+    public async Task A_principal_the_host_made_without_a_subject_is_answered_internal_and_not_to_retry()
+    {
+        var (_, tools) = Build(new LeveeMcpOptions { Principal = _ => ValueTask.FromResult<Principal?>(new Member(" ", "acme")) });
+        var echo = tools.Single(t => t.ProtocolTool.Name == "probe_echo");
+        await using var server = McpServer.Create(new StreamServerTransport(Stream.Null, Stream.Null), new McpServerOptions());
+        var request = new RequestContext<CallToolRequestParams>(server, new JsonRpcRequest { Method = "tools/call" }, new CallToolRequestParams { Name = "probe_echo" });
+
+        var answered = await echo.InvokeAsync(request, CancellationToken.None);
+        var problem = JsonDocument.Parse(Assert.IsType<TextContentBlock>(Assert.Single(answered.Content)).Text).RootElement;
+
+        Assert.True(answered.IsError);
+        Assert.Equal(LeveeErrors.Internal, problem.GetProperty("code").GetString());
+        Assert.False(problem.GetProperty("transient").GetBoolean());
+    }
+
+    [Fact]
     public void Two_operations_one_tool_name_fail_at_startup()
     {
         var catalog = new OperationCatalog(
