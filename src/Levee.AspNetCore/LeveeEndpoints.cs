@@ -27,7 +27,8 @@ public static class LeveeEndpointRouteBuilderExtensions
     /// kept no key, so a retry runs it again: what it did outside the platform (<see cref="Effects.External"/>) is harmless to
     /// repeat, as it declares (<see cref="Idempotency.Idempotent"/>, LEVEE105).
     /// Both need a caller: <paramref name="principal"/> is the host's authentication, who the request runs as, or null for no one.
-    /// Internal operations are neither listed nor run.
+    /// Internal operations are neither listed nor run. Every request the host serves, on these routes or the app's own, keeps its
+    /// route and none of its values in its server span: <c>url.path</c> is the route's template, with no query.
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by the principal's delegate, not by the optional prefix.")]
     public static RouteGroupBuilder MapLeveeOperations(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal?>> principal,
@@ -35,6 +36,7 @@ public static class LeveeEndpointRouteBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentNullException.ThrowIfNull(principal);
+        ServerSpans.Hold(endpoints.ServiceProvider);
         var group = endpoints.MapGroup(prefix);
         // The host's own lookup failing (an identity store timing out) is answered as a problem, like every failure.
         async Task<(Principal? Caller, Error? Failure)> Identify(HttpContext http)

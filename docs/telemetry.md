@@ -4,16 +4,36 @@ Levee writes what the dispatcher observes as spans and a metric, through .NET's 
 OpenTelemetry package is a dependency of Levee's: an app's exporter subscribes by name, and the same spans go to Aspire's
 dashboard on a laptop and to a product's own backend in production.
 
+`dotnet levee new` writes the exporter into the app's Host, so a new app has telemetry before anyone asks for it:
+
 ```csharp
-// Host: the app's exporter, OpenTelemetry's SDK (OpenTelemetry.Extensions.Hosting, OpenTelemetry.Exporter.OpenTelemetryProtocol)
-builder.Services.AddOpenTelemetry()
+// Host: OpenTelemetry's SDK (OpenTelemetry.Extensions.Hosting, .Instrumentation.AspNetCore, .Exporter.OpenTelemetryProtocol)
+var telemetry = builder.Services.AddOpenTelemetry()
     .WithTracing(t => t.AddSource(LeveeTelemetry.ActivitySourceName, "Oxbow").AddAspNetCoreInstrumentation())
-    .WithMetrics(m => m.AddMeter(LeveeTelemetry.MeterName, "Oxbow").AddAspNetCoreInstrumentation())
-    .UseOtlpExporter();   // OTEL_EXPORTER_OTLP_ENDPOINT: Aspire's dashboard, or the product's collector
+    .WithMetrics(m => m.AddMeter(LeveeTelemetry.MeterName, "Oxbow").AddAspNetCoreInstrumentation());
+if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
+{
+    telemetry.UseOtlpExporter();   // Aspire's dashboard, or the product's collector
+}
 ```
 
-Subscribe to ASP.NET Core's spans too: a problem's `trace` is its request's, and Levee's span is that request's child.
+ASP.NET Core's spans are subscribed too: a problem's `trace` is its request's, and Levee's span is that request's child.
 An app with Aspire's service defaults has this already, but for the two `Add*` calls naming Levee.
+
+## A request's span
+
+A request's span names its route, never a value it carried. A path holds what's the caller's (a link's token in a
+Projection's `GET /status/{token}`, an id) and a query holds a subscription's input, and OpenTelemetry's ASP.NET Core
+instrumentation records the path as `url.path`. So in a host that maps `MapLeveeOperations`, every request's span, on
+Levee's routes and the app's own alike, ends with `url.path` the route's template (`/status/{token}`, as `http.route`
+says it), no `url.path` at all when no route matched, and no `url.query` or `url.full`. It's held as the host ends the
+span, before any exporter reads it, so a middleware that answered first or a handler that threw is held too, and the
+app writes nothing for it: no processor stripping tags, no enrichment callback. The metric ASP.NET Core records,
+`http.server.request.duration`, is by route already.
+
+What the app adds is its own to keep clean: a header it asks the instrumentation to record, a tag of its own. ASP.NET
+Core's request logs name the path at `Information` (`Microsoft.AspNetCore.Hosting`); the scaffold keeps
+`Microsoft.AspNetCore` at `Warning`.
 
 ## Spans
 

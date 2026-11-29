@@ -7,14 +7,24 @@ Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-publ
 ### Levee
 
 ### Levee.AspNetCore
+- A request's span names its route, never a value it carried: in a host that maps `MapLeveeOperations`, every request's
+  server span, on Levee's routes and the app's own (a Projection's `GET /status/{token}`), ends with `url.path` the
+  route's template, none when no route matched, and no `url.query` or `url.full`. OpenTelemetry's ASP.NET Core
+  instrumentation, which `docs/telemetry.md` tells apps to subscribe to, recorded the path, and with it a link's token.
+  Held on the host's own `DiagnosticListener` as the span ends, before any exporter reads it, with nothing for the app to
+  write ([docs/telemetry.md](docs/telemetry.md)).
 
 ### Levee.EntityFrameworkCore
 
 ### Levee.Http
 
 ### Levee.Cli
+- `dotnet levee new`'s Host exports telemetry: it subscribes to Levee's spans and metric, Oxbow's and ASP.NET Core's,
+  and exports over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (OpenTelemetry 1.21.0, the Host's dependency, never
+  Levee's).
 
 ### Documentation
+- `docs/telemetry.md`: the scaffold's exporter, and what a request's span holds.
 
 ## 0.0.1-alpha.4 (2026-11-28)
 

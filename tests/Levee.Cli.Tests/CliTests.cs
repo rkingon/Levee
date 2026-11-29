@@ -223,7 +223,15 @@ public sealed class CliTests : IDisposable
         // LEVEE113: the policy decides by scope from the start.
         Assert.Contains("request.Scope.Key", Read("Acme.Billing", "src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         // A process that works no queue only enqueues: the scaffold's own Host runs the jobs it inserts.
-        Assert.Contains("""AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions""", Read("Acme.Billing", "src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
+        var program = Read("Acme.Billing", "src", "Acme.Billing.Host", "Program.cs");
+        Assert.Contains("""AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions""", program, StringComparison.Ordinal);
+        // Telemetry with nothing to write: Levee's, Oxbow's and the request's, exported once an endpoint is named.
+        foreach (var wired in new[] { "AddSource(LeveeTelemetry.ActivitySourceName, \"Oxbow\").AddAspNetCoreInstrumentation()",
+            "AddMeter(LeveeTelemetry.MeterName, \"Oxbow\").AddAspNetCoreInstrumentation()", "builder.Configuration[\"OTEL_EXPORTER_OTLP_ENDPOINT\"]", "telemetry.UseOtlpExporter();" })
+        {
+            Assert.Contains(wired, program, StringComparison.Ordinal);
+        }
+        Assert.Contains("""<PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />""", Read("Acme.Billing", "src", "Acme.Billing.Host", "Acme.Billing.Host.csproj"), StringComparison.Ordinal);
         // An agent reads it before designing anything: every shape the app will need is named there.
         var agents = Read("Acme.Billing", "AGENTS.md");
         foreach (var shape in new[] { "IVersionedOperation", "Idempotency-Key", "Levee.Client", "IProcess<TInput>", "StepAsync", "IJobs.EnqueueAsync",

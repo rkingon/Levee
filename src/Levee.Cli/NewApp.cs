@@ -86,6 +86,9 @@ internal static partial class NewApp
                     <PackageVersion Include="Levee.Oxbow" Version="{{version}}" />
                     <PackageVersion Include="Levee.AspNetCore" Version="{{version}}" />
                     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+                    <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
+                    <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
+                    <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
 
                     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
                     <PackageVersion Include="xunit.v3" Version="3.2.2" />
@@ -254,7 +257,7 @@ internal static partial class NewApp
                 """,
 
             [$"src/{name}.Host/{name}.Host.csproj"] = Project("Host", sdk: "Microsoft.NET.Sdk.Web", references: [$"../{name}.Adapters/{name}.Adapters.csproj"],
-                packages: ["Levee.Oxbow", "Levee.AspNetCore"]),
+                packages: ["Levee.Oxbow", "Levee.AspNetCore", "OpenTelemetry.Extensions.Hosting", "OpenTelemetry.Instrumentation.AspNetCore", "OpenTelemetry.Exporter.OpenTelemetryProtocol"]),
             [$"src/{name}.Host/Program.cs"] = $$"""
                 using Levee;
                 using Levee.AspNetCore;
@@ -263,6 +266,9 @@ internal static partial class NewApp
                 using Levee.Oxbow;
                 using Microsoft.EntityFrameworkCore;
                 using Npgsql;
+                using OpenTelemetry;
+                using OpenTelemetry.Metrics;
+                using OpenTelemetry.Trace;
                 using Oxbow;
                 using {{name}}.Adapters;
                 using {{name}}.Host;
@@ -278,6 +284,15 @@ internal static partial class NewApp
                 // Works the default queue: a process that works none only enqueues, and runs none of its jobs.
                 builder.Services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 }).AddLeveeJobs();
                 builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>();
+                // Levee's spans and metric, Oxbow's and ASP.NET Core's; exported over OTLP to OTEL_EXPORTER_OTLP_ENDPOINT (Aspire's
+                // dashboard, the product's collector) when it's set. A request's span names its route, never a value in its path.
+                var telemetry = builder.Services.AddOpenTelemetry()
+                    .WithTracing(t => t.AddSource(LeveeTelemetry.ActivitySourceName, "Oxbow").AddAspNetCoreInstrumentation())
+                    .WithMetrics(m => m.AddMeter(LeveeTelemetry.MeterName, "Oxbow").AddAspNetCoreInstrumentation());
+                if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
+                {
+                    telemetry.UseOtlpExporter();
+                }
 
                 var app = builder.Build();
                 app.MapLeveeOperations(Authentication.Principal);
