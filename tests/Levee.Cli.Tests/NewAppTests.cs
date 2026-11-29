@@ -53,20 +53,20 @@ public sealed class NewAppTests : IDisposable
     [Fact]
     public async Task A_flag_given_is_never_asked_and_ask_asks_the_rest_though_the_name_was_given()
     {
-        Directory.CreateDirectory(Path.Combine(_dir, "Shop"));
-        await File.WriteAllTextAsync(Path.Combine(_dir, "Shop", "keep.txt"), "mine", TestContext.Current.CancellationToken);
+        Directory.CreateDirectory(Path.Combine(_dir, "Ledger"));
+        await File.WriteAllTextAsync(Path.Combine(_dir, "Ledger", "keep.txt"), "mine", TestContext.Current.CancellationToken);
 
         // The default directory is in use, so it's asked again.
         var (code, output, _) = await Run(new StringReader(string.Join('\n', "", "", "", "Elsewhere", "", "n") + "\n"),
-            "new", "Shop", "--ask", "--surface", "mcp", "--tool");
+            "new", "Ledger", "--ask", "--surface", "mcp", "--tool");
 
         Assert.Equal(0, code);
         Assert.DoesNotContain("<Name>", output, StringComparison.Ordinal);
         Assert.DoesNotContain("(--surface)", output, StringComparison.Ordinal);
         Assert.DoesNotContain("(--tool)", output, StringComparison.Ordinal);
         Assert.Contains("Expected a new or empty directory.", output, StringComparison.Ordinal);
-        Assert.Contains($"dotnet tool exec Levee.Cli@{Version} new Shop --surface mcp --tool --output Elsewhere --no-build", output, StringComparison.Ordinal);
-        Assert.True(File.Exists(Path.Combine(_dir, "Elsewhere", "Shop.slnx")));
+        Assert.Contains($"dotnet tool exec Levee.Cli@{Version} new Ledger --surface mcp --tool --output Elsewhere --no-build", output, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(_dir, "Elsewhere", "Ledger.slnx")));
     }
 
     [Fact]
@@ -74,15 +74,15 @@ public sealed class NewAppTests : IDisposable
     {
         var noTerminal = await Run(null, "new");
         var yes = await Run(new Untouched(), "new", "--yes");
-        var named = await Run(new Untouched(), "new", "Shop", "--no-build");
-        var askWithoutTerminal = await Run(null, "new", "Shop", "--ask");
+        var named = await Run(new Untouched(), "new", "Ledger", "--no-build");
+        var askWithoutTerminal = await Run(null, "new", "Ledger", "--ask");
 
         Assert.Equal((1, 1, 0, 1), (noTerminal.Code, yes.Code, named.Code, askWithoutTerminal.Code));
         Assert.Contains("Missing the app's name. Fix: dotnet levee new <Name>", noTerminal.Error, StringComparison.Ordinal);
         Assert.Contains("Missing the app's name.", yes.Error, StringComparison.Ordinal);
         Assert.Contains("--ask asks on a terminal, and this isn't one. Fix:", askWithoutTerminal.Error, StringComparison.Ordinal);
         Assert.Equal("", noTerminal.Output + yes.Output + askWithoutTerminal.Output);
-        Assert.Equal([Path.Combine(_dir, "Shop")], Directory.GetFileSystemEntries(_dir));
+        Assert.Equal([Path.Combine(_dir, "Ledger")], Directory.GetFileSystemEntries(_dir));
     }
 
     [Fact]
@@ -101,7 +101,7 @@ public sealed class NewAppTests : IDisposable
     [InlineData("--surface", "grpc")]
     public async Task Choices_that_contradict_or_arent_known_are_refused_before_anything_is_written(params string[] flags)
     {
-        var (code, _, error) = await Run(null, ["new", "Shop", "--no-build", .. flags]);
+        var (code, _, error) = await Run(null, ["new", "Ledger", "--no-build", .. flags]);
 
         Assert.Equal(1, code);
         Assert.Contains("Fix:", error, StringComparison.Ordinal);
@@ -143,13 +143,13 @@ public sealed class NewAppTests : IDisposable
     public async Task A_restore_that_fails_leaves_the_app_and_says_what_to_rerun()
     {
         // A feed that isn't there: the pinned tool's restore fails at once, offline or not.
-        var (code, output, error) = await Run(null, "new", "Shop", "--package-source", Path.Combine(_dir, "no-feed"));
+        var (code, output, error) = await Run(null, "new", "Ledger", "--package-source", Path.Combine(_dir, "no-feed"));
 
         Assert.NotEqual(0, code);
         Assert.Contains("dotnet tool restore", output, StringComparison.Ordinal);
         Assert.Contains("dotnet tool restore failed", error, StringComparison.Ordinal);
         Assert.Contains("The app is written and left in place.", error, StringComparison.Ordinal);
-        Assert.Contains("rerun: cd Shop && dotnet tool restore && dotnet build", error, StringComparison.Ordinal);
-        Assert.True(File.Exists(Path.Combine(_dir, "Shop", "Shop.slnx")));
+        Assert.Contains("rerun: cd Ledger && dotnet tool restore && dotnet build", error, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(_dir, "Ledger", "Ledger.slnx")));
     }
 }
