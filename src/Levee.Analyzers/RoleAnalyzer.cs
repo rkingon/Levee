@@ -9,7 +9,7 @@ namespace Levee.Analyzers;
 /// Kernel, Contracts, Domain or Application project references nothing beyond the BCL, Microsoft.Extensions abstractions,
 /// Levee and the pure libraries <c>LeveeAllowedReferences</c> names. LEVEE009: nothing it references uses Levee without
 /// Levee's rules. LEVEE017: a Tool is a process. LEVEE002 holds Levee.Http, the provider client, to the roles that reach a
-/// vendor or compose what does.
+/// vendor or compose what does, and keeps what reaches the database or the queue out of a Web.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RoleAnalyzer : DiagnosticAnalyzer
@@ -18,7 +18,7 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.NoRole, Descriptors.RoleReference, Descriptors.ProviderReference, Descriptors.PackageReference, Descriptors.Unanalyzed,
-            Descriptors.ToolProcess);
+            Descriptors.ToolProcess, Descriptors.WebData);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -80,6 +80,11 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
                 }
                 continue;
             }
+            if (role == Role.Web && ReachesData(assembly.Name))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebData, Location.None, assembly.Name));
+                continue;
+            }
             if (!IsLevee(assembly.Name) && assembly.Modules.SelectMany(m => m.ReferencedAssemblies).Any(a => a.Name == "Levee"))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.Unanalyzed, Location.None, assembly.Name));
@@ -107,6 +112,18 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
         var prefix = wildcard ? entry.Substring(0, entry.Length - 1) : entry;
         return Frameworks.Any(f => prefix.StartsWith(f, StringComparison.Ordinal) || (wildcard && f.StartsWith(prefix, StringComparison.Ordinal)));
     }
+
+    // A web is ASP.NET Core and whatever renders its pages, too many packages to allow by name, so it's held by what it may
+    // not reach: the database and the queue. A vendor's SDK can't be told from a UI library by its name; LEVEE012 holds its
+    // own code.
+    private static readonly string[] DataAccess =
+        ["Microsoft.EntityFrameworkCore", "Npgsql", "Microsoft.Data.", "System.Data.SqlClient", "System.Data.Odbc", "System.Data.OleDb", "Dapper", "Oxbow",
+            "Levee.EntityFrameworkCore", "Levee.Oxbow"];
+
+    private static bool ReachesData(string name) =>
+        DataAccess.Any(d => d.EndsWith(".", StringComparison.Ordinal)
+            ? name.StartsWith(d, StringComparison.Ordinal)
+            : name == d || name.StartsWith(d + ".", StringComparison.Ordinal));
 
     private static bool IsLevee(string name) => name == "Levee" || name.StartsWith("Levee.", StringComparison.Ordinal);
 

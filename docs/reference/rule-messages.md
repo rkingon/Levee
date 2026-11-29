@@ -14,11 +14,15 @@ This project uses Levee but … Fix: set <LeveeRole> in the project file to the 
 ## LEVEE002: A role references only what it may
 
 ```text wrap
-A … project may not reference … (…); it may reference only …. Fix: move the shared type inward (Kernel for ids and values, Contracts for what clients see); if the application needs something from outside, declare a port in Application and let an Adapter implement it
+A … project may not reference … (…); it may reference only …. Fix: move the shared type inward (Kernel for ids and values, Contracts for what clients see); if the application needs something from outside, declare a port in Application and let an Adapter implement it; a Client or a Web reaches the application only by sending its operations through the LeveeClient
 ```
 
 ```text wrap
-A … project may not reference Levee.Http, the provider client: a vendor is reached by an adapter, behind a port, never by the core or a client. Fix: remove the reference; declare a port in Application named for what the application needs from the vendor, and implement it in an Adapter project over a typed provider client (in an Infrastructure project when several adapters share the vendor)
+A … project may not reference Levee.Http, the provider client: a vendor is reached by an adapter, behind a port, never by the core, a client or a web. Fix: remove the reference; declare a port in Application named for what the application needs from the vendor, and implement it in an Adapter project over a typed provider client (in an Infrastructure project when several adapters share the vendor); a Client or a Web sends the operation whose handler takes that port
+```
+
+```text wrap
+A Web project may not reference …, which reaches the database or the queue: a web does no I/O of its own, and reaches the platform only through Levee.Client. Fix: remove the reference; send the operation that reads or writes the data through the LeveeClient (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform), the browser's credentials forwarded by a DelegatingHandler added to what that returns), and let its handler reach the data through the unit of work, or the queue through IJobs
 ```
 
 ```text wrap
@@ -28,7 +32,7 @@ A … project may not reference Levee.Http, the provider client: a vendor is rea
 ## LEVEE003: Time comes from TimeProvider
 
 ```text wrap
-… reads the wall clock. Fix: in an operation's handler, use OperationContext.Now (the operation's one time) and OperationContext.NewId() for a new id, never a clock of its own; a subscription's handler reads time through the operations it sends. In an adapter or a process, take a TimeProvider (or NodaTime's IClock) through the constructor. Only Composition, a Host or a Tool uses TimeProvider.System
+… reads the wall clock. Fix: in an operation's handler, use OperationContext.Now (the operation's one time) and OperationContext.NewId() for a new id, never a clock of its own; a subscription's handler reads time through the operations it sends. In an adapter or a process, take a TimeProvider (or NodaTime's IClock) through the constructor. Only Composition, a Host, a Tool or a Web uses TimeProvider.System
 ```
 
 ```text wrap
@@ -91,10 +95,14 @@ Port … is declared in a … project. Fix: move it to Application; a port is wh
 … …
 ```
 
-## LEVEE012: The core does I/O only through ports
+## LEVEE012: The core and a web do no I/O of their own
 
 ```text wrap
 … does I/O in a … project. Fix: declare a port in Application named for what the application needs (not for the vendor or the transport), take it through the handler's constructor, and implement it in an Adapter project
+```
+
+```text wrap
+… does I/O of its own in a Web project, which reaches the platform only through Levee.Client. Fix: send the operation that does it through the LeveeClient the web registers (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform), the browser's credentials forwarded by a DelegatingHandler added to what that returns), and let its handler do the I/O through a port an Adapter implements; a file the web serves as it is, the framework reads (MapStaticAssets)
 ```
 
 ```text wrap

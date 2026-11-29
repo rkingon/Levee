@@ -16,7 +16,7 @@ The role decides what a project may reference and which rules apply to its code.
 
 Kernel holds ids and values every layer shares; Contracts, the operations and views clients see; Domain, aggregates;
 Application, handlers and ports; Adapter, ports' implementations; Infrastructure, plumbing adapters share; Composition, the wiring hosts share; Host, a process;
-Client, a consumer over the wire; Tool, a process run as the database's owner (migrations, role bootstrap); Projection, the app's own public API (typed routes, a webhook), which maps HTTP onto
+Client, a consumer over the wire; Web, a process serving pages, which reaches the platform through `Levee.Client`; Tool, a process run as the database's owner (migrations, role bootstrap); Projection, the app's own public API (typed routes, a webhook), which maps HTTP onto
 operations and sends them through the `Dispatcher`; Test, tests.
 
 ## LEVEE002: A role references only what it may
@@ -40,12 +40,21 @@ references fails the build. Code several adapters share (a vendor transport, `De
 
 Levee's own packages are held the same way. `Levee.Http`, the provider client, is referenced by an Adapter or an
 Infrastructure project, and seen by what composes them (Composition, a Host, a Tool, tests): a Kernel, Contracts, Domain,
-Application, Client or Projection project that references it fails the build, since a vendor is reached by an adapter,
+Application, Client, Web or Projection project that references it fails the build, since a vendor is reached by an adapter,
 behind a port. `Levee.Testing` is a test's alone.
+
+A Web is a process serving pages, beside Client: it references Kernel, Contracts, Client and other Web projects (an
+app's webs share their plumbing through a Web project of its own), and only a test or another web references it. It sees no
+Application, Domain or adapter, so it holds no logic of theirs: what a page shows, the platform answered, through
+`Levee.Client`. Nor does it reference what reaches the database or the queue: EF Core, Npgsql, `Microsoft.Data.*`,
+`System.Data.SqlClient`, Dapper, Oxbow, `Levee.EntityFrameworkCore` or `Levee.Oxbow` in a Web fails the build. A web is
+ASP.NET Core and whatever renders its pages, too many packages to allow by name, so it's held by what it may not reach;
+a vendor's SDK can't be told from a UI library by its name, so its own code is held instead (LEVEE012).
 
 Wrong: Application references the Postgres adapter to use its `DbContext`. Right: Application declares a port
 (`INotes`), the adapter implements it, and composition binds it. Wrong: two adapters share code by referencing each other.
-Right: what they share is Kernel (values) or a port both serve.
+Right: what they share is Kernel (values) or a port both serve. Wrong: a Web references Application to call a handler,
+or Npgsql to read a table. Right: it sends the operation through the `LeveeClient` (LEVEE012 has the shape).
 
 ## LEVEE003: Time comes from TimeProvider
 
@@ -77,7 +86,7 @@ holds a clock: a helper the handlers share takes the time as an argument, `Deadl
 and later than every id the operation made before it, which `Guid.CreateVersion7(context.Now)` isn't (every id in one
 operation shares its one time, so their order would be random). Elsewhere, pass the time.
 
-Only Composition, a Host or a Tool uses `TimeProvider.System`; tests register a `FakeTimeProvider`. NodaTime is held the
+Only Composition, a Host, a Tool or a Web (which composes its own process) uses `TimeProvider.System`; tests register a `FakeTimeProvider`. NodaTime is held the
 same way: its `SystemClock.Instance` is registered as the `IClock` where the app composes, and everything else takes the
 `IClock` through its constructor. `Microsoft.VisualBasic.DateAndTime`'s `Now`, `Today`, `TimeOfDay`, `Timer`, `DateString`
 and `TimeString` are the wall clock, like `DateTime.Now`.
@@ -296,7 +305,7 @@ interface of Application's, Domain's, Kernel's or Contracts' that isn't a port: 
 adapter around the dispatcher. Mark it `[Port]` in Application if the application needs it; work run as the database's
 owner (a migrator, a role bootstrap) is a Tool's, which references the adapter directly.
 
-## LEVEE012: The core does I/O only through ports
+## LEVEE012: The core and a web do no I/O of their own
 
 Kernel, Contracts, Domain and Application do no I/O: no HTTP, sockets, files, databases, processes, console or
 environment. I/O there can't be swapped, simulated or tested without the world.
@@ -327,6 +336,46 @@ order.Close(changes.Count, context.Now);
 Naming an exception or an enum from an I/O namespace isn't I/O, nor is a doc comment's `cref`, nor a value like
 `HttpMethod` or a header value. A reader, writer or document given a path (`new StreamReader("x")`, `XDocument.Load("x")`), a
 temporary file, and a member named without its type (`using static System.IO.File`) are.
+
+A Web isn't the core: it composes its own process, and its console and environment are its own. But what a page shows
+comes from the platform, so a web does no I/O of its own either: no HTTP of its own, sockets, files, databases or
+processes. A web that fetches or reads for itself shows what no operation authorized, scoped or audited, and can't be
+tested without the world.
+
+Wrong, in a Web:
+
+<!-- snippet: levee012-web-wrong -->
+```csharp
+public Task<PlayerView?> ShowAsync(Guid id, CancellationToken ct) =>
+    http.CreateClient("platform").GetFromJsonAsync<PlayerView>($"/players/{id}", ct);
+```
+<!-- end-snippet -->
+
+Right: it sends the operation through `Levee.Client`, registered with the Contracts project's catalog, the signed-in
+user's credentials forwarded by a handler, so the platform makes the caller:
+
+<!-- snippet: web-client -->
+```csharp
+// The platform is reached only through its typed client, and the signed-in user's token goes with each call.
+builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Platform"]!))
+    .AddHttpMessageHandler<ForwardAccessToken>();
+builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
+```
+<!-- end-snippet -->
+
+<!-- snippet: web-send -->
+```csharp
+// What a page shows, the platform answered: the web reads nothing of its own.
+app.MapGet("/players/{id:guid}", async (Guid id, LeveeClient platform, CancellationToken ct) =>
+    await platform.SendAsync(new GetPlayer(id), ct) is { IsSuccess: true } player ? Results.Text(player.Value.Name) : Results.NotFound());
+```
+<!-- end-snippet -->
+
+What sends HTTP is held by its type, however it's come by (`HttpClient`, `HttpMessageInvoker`, `IHttpClientFactory`,
+the older `WebClient` and `WebRequest`, a field or a parameter of one): only the `HttpClient` the `LeveeClient`'s
+registration hands its `configure` may be set. A `DelegatingHandler` added to that registration is the web's: it's handed
+each request, and sends nothing of its own. A file the web serves as it is (a stylesheet, an image) is the framework's
+to read (`MapStaticAssets`); one whose content is the app's is the platform's, read by an adapter behind a port.
 
 ## LEVEE013: The Host reaches the application only through the dispatcher
 
@@ -633,6 +682,9 @@ endpoints.MapSharedNote(http => ShareLinks.PrincipalAsync(http));
 // Composition's access policy: a link opens its one note (GetSharedNote is CallerScoped, in the link's tenant)
 LinkPrincipal link => request.Input is GetSharedNote shared && shared.Note == link.Note ? null : Error.Forbidden(...),
 ```
+
+A Client or a Web isn't held to it: it holds no dispatcher, so a principal it makes goes nowhere. What it sends runs as
+whoever the platform makes of the credentials it forwards (a handler on the `LeveeClient`, LEVEE012's shape).
 
 ## LEVEE022: Change signals go only through IChangeSignals
 
