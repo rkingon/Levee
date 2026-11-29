@@ -95,6 +95,10 @@ it's made.
   Composition or the Host calls.
 
 ### Levee.EntityFrameworkCore
+- `LeveeSchema.DrainGrants(role)` resets its role to exactly the drain's list, as `Grants` resets the runtime role: what
+  the role held from an earlier setup, in any schema, and the defaults that would grant it more, are revoked, and a role
+  that belongs to another, or holds what another role granted, is refused by name. It refuses the jobs role as it refuses
+  the runtime role. A role is one installation's drain: granted it for another schema, it's reset to that one's.
 - **Breaking: the database is checked as the Host starts, not by its first operation.** Connected as the app's role
   through the context's own connection, before any hosted service starts, the start refuses a role row-level security
   doesn't bind, a table or view the role reaches that it doesn't hold, Oxbow's tables with no `AddLeveeOxbow()`, a child
@@ -223,6 +227,8 @@ it's made.
   the [run-time checks](docs/reference/run-time-checks.md#testing) page, rather than as a Postgres exception raised by SQL.
 
 ### Generator and analyzers
+- LEVEE119 reports a type's `context.Track` findings in source order: its members' bodies are analyzed concurrently, and
+  two findings in one type came out in either order from one build to the next.
 - LEVEE119: a product event is declared, never improvised. `context.Track` takes only a `[ProductEvent]` record (never an
   anonymous type, a dictionary or an operation); such a record is a public sealed record in Contracts, its members in the
   contract language, never `Ignore = true`; and `ProductEvent.Operation` or `.Event` compared to a string literal is

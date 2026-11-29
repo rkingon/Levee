@@ -182,8 +182,10 @@ dotnet levee db drain levee_drain    # LeveeSchema.DrainGrants("levee_drain")
 
 It reads `levee_audit` and `levee_audit_aggregate`, every scope's, through a policy of its own (`levee_drain_<role>`, for
 select, to that role alone), keeps its place in `levee_event_cursor` and what it rejected for good in
-`levee_event_rejected`. `DrainGrants` adds these and revokes nothing, so grant it to a fresh role, which then reaches
-nothing else: none of the app's tables, no write to the audit. The grant refuses the runtime role itself. The runtime role's allow-list is untouched: the drain's policy names only the drain's role, and the
+`levee_event_rejected`. `DrainGrants` resets the role to exactly these, as `Grants` resets the runtime role: whatever it
+held from an earlier setup, in any schema, and the defaults that would grant it more, are revoked, and a role that would
+still reach more (through a role it belongs to, or a grant another role made) is refused by name. So a reused role is
+granted it as a fresh one is, and reaches nothing else: none of the app's tables, no write to the audit. The grant refuses the runtime role and the jobs role. The runtime role's allow-list is untouched: the drain's policy names only the drain's role, and the
 drains' tables are granted to it alone.
 
 Each record written from alpha.5's upgrade carries the transaction that wrote it (`txid xid8 default

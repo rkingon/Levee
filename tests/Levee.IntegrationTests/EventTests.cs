@@ -406,7 +406,8 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
         }
         var stored = await postgres.TextAsync($"select pg_relation_filenode('{schema}.levee_audit')::text");
 
-        await postgres.ExecuteAsync(LeveeSchema.Upgrade(schema) + LeveeSchema.DrainGrants("drain", schema));
+        // A drain role is one installation's, as the runtime role is: this schema's has its own.
+        await postgres.ExecuteAsync($"create role {schema}_drain login password 'drain'; " + LeveeSchema.Upgrade(schema) + LeveeSchema.DrainGrants($"{schema}_drain", schema));
 
         // History is immutable: the table isn't rewritten, and what was there keeps no transaction id.
         Assert.Equal(stored, await postgres.TextAsync($"select pg_relation_filenode('{schema}.levee_audit')::text"));
@@ -431,6 +432,7 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
         {
             o.Schema = schema;
             o.BatchSize = 2;
+            o.ConnectionString = new NpgsqlConnectionStringBuilder(postgres.Owner) { Username = $"{schema}_drain", Password = "drain" }.ConnectionString;
         }));
         await Assert.ThrowsAsync<TimeoutException>(() => RunAsync(host, name));
         await RunAsync(host, name);
@@ -518,6 +520,74 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
             $"select levee_audit_write('{Guid.CreateVersion7()}', null, 'x', 'x', '{{}}'::jsonb)"))?.SqlState);
         var runtime = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.DrainGrants("app")));
         Assert.Contains("runtime role", runtime.MessageText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_role_reused_for_a_drain_is_reset_to_the_drains_access_alone_however_often_its_granted()
+    {
+        var (tenant, ada) = NewTenant();
+        using (var host = Build())
+        {
+            await host.Services.GetRequiredService<Dispatcher>().SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "read by the reused drain"), ada, Ct);
+        }
+        var role = $"reused_{Guid.CreateVersion7():N}"[..30];
+        var elsewhere = $"elsewhere_{Guid.CreateVersion7():N}"[..30];
+        // What an earlier setup left it: an app table, another schema's table, and the defaults that would grant it the next one.
+        await postgres.ExecuteAsync($"""
+            create role {role} login password 'reused' nosuperuser nobypassrls nocreaterole nocreatedb;
+            create schema {elsewhere};
+            create table {elsewhere}.ledger (id int);
+            grant usage on schema {elsewhere} to {role};
+            grant select, insert on {elsewhere}.ledger to {role};
+            grant select, update on notes to {role};
+            alter default privileges in schema {elsewhere} grant select on tables to {role};
+            """);
+
+        await postgres.ExecuteAsync(LeveeSchema.DrainGrants(role));
+        await postgres.ExecuteAsync(LeveeSchema.DrainGrants(role));
+        await postgres.ExecuteAsync($"create table {elsewhere}.later (id int);");
+
+        // As the role itself: the drain's tables, as the drain uses them, and nothing it held before.
+        await using var reused = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(postgres.Owner) { Username = role, Password = "reused" }.ConnectionString);
+        await reused.OpenAsync(Ct);
+        async Task<string?> As(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, reused);
+            try
+            {
+                await command.ExecuteNonQueryAsync(Ct);
+                return null;
+            }
+            catch (PostgresException e)
+            {
+                return e.SqlState;
+            }
+        }
+        Assert.Null(await As($"select 1 from levee_audit where scope = '{tenant}'"));
+        Assert.Null(await As("select 1 from levee_audit_aggregate"));
+        Assert.Null(await As($"insert into levee_event_cursor (drain) values ('{role}'); update levee_event_cursor set id = id where drain = '{role}'"));
+        Assert.Null(await As("select 1 from levee_event_rejected"));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await As("select 1 from notes"));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await As($"select 1 from {elsewhere}.ledger"));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await As($"select 1 from {elsewhere}.later"));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await As($"delete from levee_event_cursor where drain = '{role}'"));
+        await using (var read = new NpgsqlCommand($"select count(*) from levee_audit where scope = '{tenant}'", reused))
+        {
+            Assert.Equal(1L, await read.ExecuteScalarAsync(Ct));
+        }
+    }
+
+    [Fact]
+    public async Task A_role_that_belongs_to_another_or_holds_what_another_role_granted_isnt_made_a_drain()
+    {
+        var role = $"lent_{Guid.CreateVersion7():N}"[..30];
+        var lender = $"lender_{Guid.CreateVersion7():N}"[..30];
+        await postgres.ExecuteAsync($"create role {role} login password 'lent'; create role {lender}; grant {lender} to {role};");
+
+        var belongs = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.DrainGrants(role)));
+
+        Assert.Contains($"{role} belongs to {lender}", belongs.MessageText, StringComparison.Ordinal);
+        Assert.Contains("the drain's role holds the drain's grants and nothing else", belongs.Hint, StringComparison.Ordinal);
     }
 
     [Fact]
