@@ -345,9 +345,10 @@ internal static class CatalogDiff
             {
                 if (!y.Retires(name))
                 {
-                    Judge($"{path} no longer retires {name}",
-                        e => e.Stored ? $"{e.Who} may hold {name} as the member it retired was, and another may take its name now" : null,
-                        $"keep [Retired(\"{name}\")] on {record}: a retired name stays retired.");
+                    // Not only what was kept: a client or a caller built before the retirement holds the old member too.
+                    Judge($"{path} no longer retires {name}, so another member may take it",
+                        e => $"{e.Who}{(e.Stored ? "" : ", or one built before it,")} may hold {name} as the member it retired was",
+                        $"keep {ContractLanguage.Retirement(name)} on {record}: a retired name stays retired.");
                 }
             }
             foreach (var name in (y.Retired ?? []).Where(n => !x.Retires(n) && !before.Contains(n)))
@@ -367,7 +368,7 @@ internal static class CatalogDiff
             string? Refused(Exchange e) =>
                 e.WrittenBefore ? e.Tolerant ? null : $"{e.Who} {e.Carries} it, and a member the platform doesn't know is refused"
                 : member.Required ? $"{e.Who} requires it, and it isn't answered" : null;
-            var retire = $"[Retired(\"{member.Name}\")] on {unretiredOn}";
+            var retire = $"{ContractLanguage.Retirement(member.Name)} on {unretiredOn}";
             var refused = exchanges.Any(e => Refused(e) is not null);
             Judge(unretiredOn is null ? $"{at} is gone, its name retired" : $"{at} is gone",
                 e => Refused(e) ?? (unretiredOn is null ? null

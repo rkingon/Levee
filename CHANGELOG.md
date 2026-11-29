@@ -56,9 +56,11 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   queue, so they're the application's to take. Levee's own, by its assembly: a type of the app's that shares a name isn't
   one. A name read for its text (`nameof`) isn't I/O, for this rule's I/O types too.
 - LEVEE104 refuses a member written under a name its record retired (`[Retired]`), whatever its case, by its wire name (a
-  `[JsonPropertyName]` too), in an input, a result, a stream's item, a nested record and a choice's case; LEVEE115 holds what
-  a job keeps to the same. `[Retired]` on a choice is refused: it has no members, and a case it no longer has is breaking
-  already. The catalog the generator writes lists each record's retired names.
+  `[JsonPropertyName]` too), in an input, a result, a stream's item, a nested record and a choice's case, and a blank
+  name; LEVEE115 holds a process's input and a step's result to the same, as declared (the catalog doesn't publish what a
+  process keeps, so a retirement dropped there isn't seen). `[Retired]` on a choice is refused: its cases own the members.
+  The catalog the generator writes lists each record's retired names. A fix that prints `[Retired(...)]` writes the name
+  as a C# literal.
 
 ### Levee.Cli
 - `dotnet levee brief`: what an agent reads before it designs anything. Each need an app meets (an edit two people make,
@@ -73,7 +75,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 - **Breaking:** `dotnet levee diff` (and `check`) refuses a member removed without its name retired, in an input or a
   result, with `[Retired("name")]` on its record as the fix: a result's member removed with a default was a change that
   stranded no one, and its name could come back as another type, which an answer kept before both no longer reads. A
-  name no longer retired is breaking where anything was kept with it. `catalog.json` lists a record's retired names
+  name no longer retired is breaking wherever the record is read across the deploy, a client or a caller built before
+  the retirement included. `catalog.json` lists a record's retired names
   (`"retired": [...]`), written from the record, so a catalog with none retired reads as it did.
 - `dotnet levee new`'s `AGENTS.md` points at `dotnet levee brief` instead of listing shapes itself, so an app's guidance
   moves with the tool it pins. Written inline, it had stopped at alpha.2's shapes.

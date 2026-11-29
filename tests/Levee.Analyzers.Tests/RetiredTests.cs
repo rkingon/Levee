@@ -19,7 +19,9 @@ public sealed class RetiredTests
     [InlineData("[System.Text.Json.Serialization.JsonDerivedType(typeof(Card), \"card\")] public abstract record Pay; [Retired(\"last4\")] public sealed record Card(string Last4) : Pay;",
         "Pay A", "writes Last4 under last4, a name it retired")]
     [InlineData("[Retired(\"cash\")][System.Text.Json.Serialization.JsonDerivedType(typeof(Card), \"card\")] public abstract record Pay; public sealed record Card(string Last4) : Pay;",
-        "Pay A", "retires a name, but a choice has no members to retire")]
+        "Pay A", "retires a name, but a choice's cases own the members. Fix: retire the name on the record of the case that had it")]
+    [InlineData("[Retired(null!)] public sealed record Player(string Name);", "Player A", "retires a blank name, which no member was written under. Fix: ")]
+    [InlineData("[Retired(\" \")] public sealed record Player(string Name);", "Player A", "retires a blank name")]
     public async Task A_member_under_a_name_its_record_retired_is_refused(string types, string members, string problem)
     {
         var refused = Assert.Single((await Compile(types, members)).Errors, e => e.Id == "LEVEE104").GetMessage(CultureInfo.InvariantCulture);
@@ -48,6 +50,19 @@ public sealed class RetiredTests
     [InlineData("[Retired(\"score\")][Retired(\"rank\")] public sealed record Player(string Name);", "System.Collections.Generic.List<Player> A, " + "Line B")]
     public async Task A_record_that_retired_a_name_and_takes_fresh_ones_is_in_the_language(string types, string members) =>
         Assert.DoesNotContain("LEVEE104", (await Compile(types + Line, members)).Ids);
+
+    /// <summary>The fix names the attribute it retires the name by, as C# writes it, whatever the wire name holds.</summary>
+    [Fact]
+    public async Task A_reused_names_attribute_is_printed_as_CSharp_writes_it()
+    {
+        var name = Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral("x\"y\\z", quote: true);
+        var refused = Assert.Single((await Compile($"[Retired({name})] public sealed record Player([property: System.Text.Json.Serialization.JsonPropertyName({name})] int Points);", "Player A"))
+            .Errors, e => e.Id == "LEVEE104").GetMessage(CultureInfo.InvariantCulture);
+
+        var attribute = refused[refused.IndexOf("[Retired(", StringComparison.Ordinal)..(refused.IndexOf(")]", StringComparison.Ordinal) + 2)];
+        Assert.Equal($"[Retired({name})]", attribute);
+        Assert.DoesNotContain("LEVEE104", (await Compile(attribute + " public sealed record Player(int Points);", "Player A")).Ids);
+    }
 
     [Fact]
     public async Task What_a_job_keeps_is_held_to_its_retired_names()

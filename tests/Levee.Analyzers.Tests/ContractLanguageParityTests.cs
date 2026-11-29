@@ -69,6 +69,8 @@ public sealed class ContractLanguageParityTests
     [InlineData("public sealed record Line([property: System.Text.Json.Serialization.JsonPropertyName(\"Sku\")] int Code, int Sku);", "Line A", true, false)]
     [InlineData("", "string A = null!", true, false)]
     [InlineData("[Levee.Retired(\"score\")] public sealed record Player(string Score);", "Player A", true, false)]
+    [InlineData("[Levee.Retired(null!)] public sealed record Player(string Name);", "Player A", true, false)]
+    [InlineData("[Levee.Retired(\"\")] public sealed record Player(string Name);", "Player A", true, false)]
     [InlineData("[Levee.Retired(\"score\")] public sealed record Player([property: System.Text.Json.Serialization.JsonPropertyName(\"Score\")] int Points);", "Player A", true, false)]
     [InlineData("[Levee.Retired(\"cash\")][System.Text.Json.Serialization.JsonDerivedType(typeof(Card), \"card\")] public abstract record Pay; public sealed record Card(string Last4) : Pay;", "Pay A", true, false)]
     [InlineData("public sealed record Box<T>(T Item = default!) where T : class;", "Box<string> A", true, false)]

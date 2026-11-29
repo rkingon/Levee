@@ -267,10 +267,58 @@ public sealed class GeneratedDiffTests
 
         Assert.Contains("LEVEE104", Generated.Refusals(Scored("string Key, string Score = \"\"", "[Retired(\"score\")]")));
         var back = Changes(retired, Scored("string Key, string Score = \"\""));
-        Assert.Contains(back, c => c.Breaking && c.Message.StartsWith(
-            "result no longer retires score: an answer kept under its key before (a retry's replay) may hold score as the member it retired was, and another may take its name now", StringComparison.Ordinal)
+        Assert.Contains(back, c => c.Breaking && c.Message.StartsWith("result no longer retires score, so another member may take it: ", StringComparison.Ordinal)
+            && c.Message.Contains("an answer kept under its key before (a retry's replay) may hold score as the member it retired was", StringComparison.Ordinal)
             && c.Message.EndsWith("Fix: keep [Retired(\"score\")] on App.Issued: a retired name stays retired.", StringComparison.Ordinal));
         Assert.Contains(back, c => !c.Breaking && c.Message == "result.score is new, with a default.");
+    }
+
+    private static string Watched(string item, string retired = "") => $$"""
+        using Levee;
+        namespace App;
+        {{retired}}
+        public sealed record Item({{item}});
+        [Operation("scores.watch", "member", Platform = true)]
+        public sealed record Watch(string Name) : ISubscription<Item>;
+        """;
+
+    public sealed record ItemBefore(int Score = 0);
+
+    public sealed record ItemAfter(string Score = "gold");
+
+    /// <summary>
+    /// A stream's item is kept nowhere, but its client is built on some catalog: one built before a name was retired holds the
+    /// member it retired, so a retirement dropped strands it, as it does what was kept.
+    /// </summary>
+    [Fact]
+    public void A_retirement_dropped_from_a_stream_item_strands_a_client_built_before_it()
+    {
+        var first = Watched("int Score = 0");
+        var second = Watched("", "[Retired(\"score\")]");
+        var third = Watched("string Score = \"gold\"");
+
+        Assert.DoesNotContain(Changes(first, second), c => c.Breaking);
+        var dropped = Assert.Single(Changes(second, third), c => c.Breaking);
+        Assert.StartsWith("result no longer retires score, so another member may take it: a client built on catalog.json, or one built before it, may hold score as the member it retired was",
+            dropped.Message, StringComparison.Ordinal);
+
+        // The first release's client reading the third's item, as it reads every answer: tolerant of a member it doesn't know (LeveeJson.Answers).
+        var answers = new JsonSerializerOptions(LeveeJson.Options) { UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip };
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<ItemBefore>(JsonSerializer.Serialize(new ItemAfter(), LeveeJson.Options), answers));
+    }
+
+    /// <summary>A fix prints the attribute to write, so it's C# whatever the wire name holds: a quote, a backslash, a line break.</summary>
+    [Fact]
+    public void A_removals_fix_is_the_attribute_as_CSharp_writes_it()
+    {
+        const string Name = "x\"y\\z\n\u2028";
+        var issued = $$"""[property: System.Text.Json.Serialization.JsonPropertyName({{Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(Name, quote: true)}})] int Points = 0""";
+
+        var fix = Assert.Single(Changes(Scored($"string Key, {issued}"), Scored("string Key"))).Message;
+
+        var attribute = fix[fix.IndexOf("[Retired(", StringComparison.Ordinal)..(fix.IndexOf(")] on App.Issued", StringComparison.Ordinal) + 2)];
+        Assert.Empty(Generated.Refusals(Scored("string Key", attribute)));
+        Assert.Equal([Name], ((RecordShape)Assert.Single(Generated.Catalog(Scored("string Key", attribute))).Types["App.Issued"]).Retired);
     }
 
     private static string Expire(string members) => $$"""

@@ -109,4 +109,59 @@ internal static class ContractLanguage
                 + "the first. Fix: rename one"
             : null;
     }
+
+    /// <summary>
+    /// Why the names a type retired (<c>[Retired]</c>) aren't ones it can keep, or null: a choice has none of its own to retire,
+    /// a blank name is none, and a member written under one would read what was written with the member it retired as itself.
+    /// The generator and the start check each hand this what they see, so the two can't judge a record apart.
+    /// </summary>
+    /// <param name="choice">Whether the type is a choice of shapes, whose members are its cases'.</param>
+    /// <param name="retired">Each <c>[Retired]</c>'s name as written, null included.</param>
+    /// <param name="members">Each member's name and its name as the wire writes it.</param>
+    public static string? RetiredProblem(bool choice, IReadOnlyList<string?> retired, IReadOnlyList<(string Name, string Wire)> members)
+    {
+        if (retired.Count == 0)
+        {
+            return null;
+        }
+        if (choice)
+        {
+            return "retires a name, but a choice's cases own the members. Fix: retire the name on the record of the case that had it, " + Retirement("score");
+        }
+        if (retired.Any(string.IsNullOrWhiteSpace))
+        {
+            return "retires a blank name, which no member was written under. Fix: name the wire name the removed member had, " + Retirement("score");
+        }
+        foreach (var name in retired)
+        {
+            if (members.FirstOrDefault(m => string.Equals(m.Wire, name, StringComparison.OrdinalIgnoreCase)) is { Name: not null } reused)
+            {
+                return $"writes {reused.Name} under {reused.Wire}, a name it retired ({Retirement(name!)}), so what was written with the member it retired "
+                    + $"(a job queued, an answer a key or a step kept, a client not yet upgraded) is read as {reused.Name}. Fix: give {reused.Name} a name "
+                    + "of its own; a retired name stays retired";
+            }
+        }
+        return null;
+    }
+
+    /// <summary>The attribute retiring <paramref name="name"/>, as C# writes it, so a fix that prints it compiles whatever the name holds.</summary>
+    public static string Retirement(string name)
+    {
+        var literal = new System.Text.StringBuilder("[Retired(\"");
+        foreach (var c in name)
+        {
+            literal.Append(c switch
+            {
+                '"' => "\\\"",
+                '\\' => "\\\\",
+                '\n' => "\\n",
+                '\r' => "\\r",
+                '\t' => "\\t",
+                // What a regular literal can't hold as itself: a control character, a line break C# reads as one, half a surrogate pair.
+                _ when c < ' ' || c is '\u0085' or '\u2028' or '\u2029' || char.IsSurrogate(c) => $"\\u{(int)c:x4}",
+                _ => c.ToString(),
+            });
+        }
+        return literal.Append("\")]").ToString();
+    }
 }

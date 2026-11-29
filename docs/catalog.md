@@ -135,7 +135,7 @@ carry is judged from each, so a new value in an enum both carry is breaking, fro
 | A member removed, that had no default | breaking | breaking | A caller and a job carry it, refused once it's unknown; a client requires it, and it isn't answered. |
 | A member removed, that had a default | breaking | breaking, unless its name is retired | A caller and a job carry it; a client fills in its default, and an answer kept with it skips it, but each holds it as its type, so its name taken again by another shape strands them. |
 | A name retired | no | no | |
-| A name no longer retired | breaking | breaking | A job and an answer kept with the member it retired may still be read, and another member may take its name now. |
+| A name no longer retired | breaking | breaking | A client or a caller built before it was retired, a job, and an answer kept with the member it retired may each still hold it, and another member may take its name now. |
 | A member gains a default | no | no | No writer left it out while it had none. |
 | A member loses its default | breaking | breaking | A caller that left it out, as it could, is refused; so are a job and an answer kept from before the member was added. |
 | Its default changed | breaking | breaking | A caller that leaves it out is read as something else; so are a job and an answer kept from before the member was added. |
@@ -181,7 +181,8 @@ public sealed record PlayerView(Guid Id, string Name);
 ```
 
 `diff` refuses a member removed without its name retired, with the retirement as its fix, and a name no longer retired
-where anything was kept. LEVEE104, and the start check, refuse a member written under a retired name, read whatever its
+wherever the record is read across the deploy: a client, a caller, a job or an answer kept may be from before it was
+retired. LEVEE104, and the start check, refuse a member written under a retired name, read whatever its
 case, by its wire name (a `[JsonPropertyName]` too). The record carries its own history: `catalog.json` lists its
 retired names (`"retired": ["score"]`) because the build writes them from the record, so the file stays exactly what the
 build writes, with no tombstone of its own. A retired name stays retired; a new shape is a member of its own, under a name
@@ -189,8 +190,14 @@ of its own.
 
 It covers every record a contract carries, wherever: an input, which a job queued under it holds; a result, which a client
 and an answer kept hold; a subscription's item; a record nested in any of them; and a choice's case, which is a record. A
-record a process's job keeps is held by LEVEE115 the same way. A choice itself has no members to retire, so LEVEE104
-refuses `[Retired]` on one: a case it no longer has is breaking already.
+choice's cases own the members, so LEVEE104 refuses `[Retired]` on the choice itself: the name is retired on the case's
+record.
+
+A record only a process keeps, its input or a step's recorded result, is held as it's declared and no further. LEVEE115
+refuses a member under a name it retires, but the catalog doesn't publish what a process keeps (see
+[What it can't see](#what-it-cant-see)), so a retirement dropped there, and the name taken again, is a change nothing
+compares: a process started before both resumes reading the old member as the new. Keep its retirements as an operation's
+are kept; holding them across releases is [open](decisions.md#open).
 
 An input's member removed is breaking either way, since a caller and a job carry it and the platform reads them strictly.
 Retiring it doesn't make the platform skip it, which would lose a value sent with it unseen; it keeps the name from coming

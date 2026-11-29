@@ -169,12 +169,12 @@ public sealed class CatalogDiffTests
         Assert.EndsWith("Fix: keep it, unused if need be, until nothing written or read with it is left.", input.Message, StringComparison.Ordinal);
 
         var back = CatalogDiff.Between([Built["a result member with a default, gone and its name retired"](Op())], [Op()]);
-        Assert.Equal([("result.total is new, with a default.", false), ("result no longer retires total", true)], back.Select(c => (c.Message.Split(':')[0], c.Breaking)));
+        Assert.Equal([("result.total is new, with a default.", false), ("result no longer retires total, so another member may take it", true)], back.Select(c => (c.Message.Split(':')[0], c.Breaking)));
     }
 
-    /// <summary>What nothing kept can't strand: an internal operation that keeps no answer has no one to hold a retired name for.</summary>
+    /// <summary>An internal operation that keeps no answer has no reader across the deploy to hold a retired name for.</summary>
     [Fact]
-    public void A_retirement_dropped_strands_only_what_was_kept()
+    public void A_retirement_dropped_strands_no_one_where_nothing_reads_across_the_deploy()
     {
         var inside = Op() with { Internal = true, Idempotency = Idempotency.None, Replayable = false };
 
