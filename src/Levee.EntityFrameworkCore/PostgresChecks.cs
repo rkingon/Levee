@@ -1,0 +1,100 @@
+namespace Levee.EntityFrameworkCore;
+
+/// <summary>What the unit of work refuses of the app's contexts as the host starts, and of its role and tables as its first operation runs.</summary>
+internal static class PostgresChecks
+{
+    private const string Area = "Postgres";
+
+    public static readonly StartupCheck AnotherContext = new(Area,
+        "{0} is a DbContext besides {1}, Levee's unit of work: it reaches the database outside every operation's transaction. "
+        + "Fix: map its entities in {1}; a Tool's owner work builds its own context; a separate bounded context the app doesn't model "
+        + "(identity) is marked [SeparateContext(library)] and registered with AddLeveeSeparateContext<T>, and nothing else.");
+
+    public static readonly StartupCheck RegisteredTwice = new(Area,
+        "{0} is registered more than once, so it resolves as more than one context and only one is checked. "
+        + "Fix: register it once, with {1}<{0}>, and nothing else.");
+
+    public static readonly StartupCheck SeparateMapsAppEntity = new(Area,
+        "{0} is {1}'s store ([SeparateContext]), but maps {2}, the app's own (its assembly is built with Levee): that would be the app's "
+        + "data outside every operation. Fix: map it in {3}; a separate context holds a library's entities alone, and names that library, "
+        + "not the app.");
+
+    public static readonly StartupCheck SeparateMapsForeign = new(Area,
+        "{0} is {1}'s store ([SeparateContext]), but maps {2}, which isn't {1}'s: that would be the app's own data outside every "
+        + "operation. Fix: map it in {3}; a separate context holds its library's entities alone.");
+
+    public static readonly StartupCheck SeparateAsAppRole = new(Area,
+        "{0} connects as {1}, the app's own role, so nothing in the database keeps the two apart. Fix: connect it as a role of its own, "
+        + "granted only its library's schema; the app's role is granted only the tables Levee's policies hold.");
+
+    public static readonly StartupCheck InternalServiceProvider = new(Area,
+        "{0} is configured with UseInternalServiceProvider, a provider of EF's services the app built: Levee's guard and aggregate "
+        + "interceptors can't be added to it, and what it holds runs unchecked. Fix: remove UseInternalServiceProvider and let EF build "
+        + "its own; an interceptor goes in the context's options (AddInterceptors), where Levee checks it.");
+
+    public static readonly StartupCheck NoGuard = new(Area,
+        "{0} doesn't carry Levee's guard, so it would run commands outside every operation. Fix: take DbContextOptions<{0}> in its "
+        + "constructor and configure it in AddDbContext, not OnConfiguring.");
+
+    public static readonly StartupCheck TransactionInterceptor = new(Area,
+        "{0} carries {1}, an interceptor of EF's transactions: Levee's unit of work commits each operation's transaction on the "
+        + "connection itself, so it would never see a commit. Fix: remove it; what follows a commit is a job the operation enqueues, "
+        + "which commits with it.");
+
+    public static readonly StartupCheck SaveInterceptorAfter = new(Area,
+        "{0} carries {1}, a save interceptor registered after Levee's, so what it changes as a save begins is written after the unit "
+        + "of work took what the save writes, and no aggregate's version is held to it. Fix: configure it in AddDbContext's options, "
+        + "before AddLeveePostgres<{0}>() adds Levee's, so the unit of work sees what it changes; work that follows a save is a job the "
+        + "operation enqueues.");
+
+    public static readonly StartupCheck RetriesOnFailure = new(Area,
+        "{0} retries on failure (EnableRetryOnFailure), which can't run a transaction the caller began. Fix: remove it; a transient "
+        + "failure answers Unavailable, which a client may repeat and a job retries.");
+
+    // What the database holds, checked by each process's first operation against a target (server, database, role, search
+    // path): it needs a connection, so a Host starts without it.
+    public static readonly RunTimeCheck RoleUnbound = new(Area,
+        "Row-level security doesn't bind the role the app connects as: {0}, so every tenant's operations could see every row. "
+        + "Fix: connect as a role that is no superuser, doesn't bypass row-level security and owns nothing, granted only "
+        + "LeveeSchema.Grants(role); the owner (or a superuser) runs migrations and grants, never the app.");
+
+    public static readonly RunTimeCheck Unprotected = new(Area,
+        "Row-level security doesn't hold what the app's role can read and write, so every tenant's operations would see all of it: "
+        + "{0}. Fix: in the migration that creates a table, EnableScopeIsolation(table, column) for one scope's rows, or "
+        + "ShareAcrossScopes(table) for rows every scope reads and only platform operations write; create a view with "
+        + "(security_invoker = true); read a materialized view's data through a table instead.");
+
+    public static readonly RunTimeCheck OxbowUnregistered = new(Area,
+        "Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches a queue "
+        + "no one holds: {0}. Fix: register it in the Host, services.AddLeveeOxbow() (Levee.Oxbow), or drop Oxbow's tables if the app "
+        + "runs no jobs; never isolate or share them.");
+
+    private const string HoldChild =
+        "Fix: give {0} its own copy of {3}'s scope column, isolated as {3} is (EnableScopeIsolation(\"{0}\", \"{5}\")), and a key to the "
+        + "root over its id and scope (HoldChildToRoot(\"{0}\", \"{6}\", \"{3}\", \"{7}\", \"{5}\"), LeveeSchema.ChildOf), with {1} setting "
+        + "a {4}'s scope as it adds one.";
+
+    public static readonly RunTimeCheck ChildUnkeyed = new(Area,
+        "{0}, where {1}'s {2} are kept, has no validated key to {3}, over columns that can't be null, of {1}'s id and its scope ({8}), "
+        + "so a {4} of another scope could sit under a {1}, and a {1} would load without it. " + HoldChild);
+
+    public static readonly RunTimeCheck ChildPolicies = new(Area,
+        "{0}, where {1}'s {2} are kept, isn't held by the policies {3} is, so a {1} that loads could load only some of its {2}. " + HoldChild);
+
+    public static readonly RunTimeCheck ChildNotShared = new(Area,
+        "{0}, where {1}'s {2} are kept, isn't held by the policies {3} is, so a {1} that loads could load only some of its {2}. "
+        + "Fix: share it as {3} is (ShareAcrossScopes(\"{0}\")).");
+
+    public static readonly RunTimeCheck OutsideAnOperation = new(Area,
+        "The app's DbContext ran a command outside an operation's unit of work ({0}), so it's not authorized, scoped or audited. "
+        + "Fix: send an operation through the Dispatcher; a Tool's owner work runs inside LeveeOwner.Run().");
+
+    public static readonly RunTimeCheck NotAnIdentifier = new(Area,
+        "\"{0}\" isn't a Postgres identifier Levee writes unquoted, as the {1}. Fix: name it in lowercase letters, digits and "
+        + "underscores, starting with a letter or an underscore, at most 63 characters (app_role, billing).");
+
+    public static readonly RunTimeCheck Unquotable = new(Area,
+        "\"{0}\" isn't a {1} name Levee can write: letters, digits and underscores, or schema.table for a table. Fix: pass the name as "
+        + "the model maps it, unquoted, its case kept (EnableScopeIsolation(\"Invoices\", \"TenantId\") for EF's defaults, "
+        + "EnableScopeIsolation(\"billing.invoices\", \"tenant_id\") for snake_case).");
+}

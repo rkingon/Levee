@@ -42,9 +42,7 @@ internal sealed partial class PostgresSignals<TContext>(TContext db, SignalHub<T
         // changes some scope's rows, so it says whose, or its change would reach everyone but that scope.
         if (scope is null && context.Scope.Platform)
         {
-            throw new InvalidOperationException(
-                $"{context.Descriptor.Name} is a platform operation raising {kind} with no scope, which would reach every unscoped watcher and none of the "
-                + "scope whose rows changed. Fix: name it: RaiseAsync(kind, key, scope, ct), once for each scope it changed.");
+            throw new InvalidOperationException(SignalChecks.PlatformWithoutScope.Format(context.Descriptor.Name, kind));
         }
         // The scope is the transaction's own setting, so a signal can't claim a scope its operation wasn't authorized in.
         // Typed: a null key or scope is a parameter Postgres can't infer a type for inside json_build_object's variadic any.
@@ -265,4 +263,12 @@ internal sealed partial class SignalHub<TContext>(IServiceScopeFactory scopes, I
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "A signal's payload isn't Levee's: {Payload}")]
     private static partial void LogUnreadable(ILogger logger, Exception exception, string payload);
+}
+
+/// <summary>What raising a signal refuses, where the operation raising it is known.</summary>
+internal static class SignalChecks
+{
+    public static readonly RunTimeCheck PlatformWithoutScope = new("Subscriptions",
+        "{0} is a platform operation raising {1} with no scope, which would reach every unscoped watcher and none of the scope whose "
+        + "rows changed. Fix: name it: RaiseAsync(kind, key, scope, ct), once for each scope it changed.");
 }
