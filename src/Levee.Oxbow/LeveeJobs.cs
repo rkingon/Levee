@@ -369,6 +369,11 @@ internal static class Run
     private static async Task<Principal> RestoreAsync(IServiceProvider services, string subject, bool system, string? scope, string asked,
         CancellationToken ct)
     {
+        // Queued before a blank subject was refused: it runs as no one, so it doesn't run.
+        if (string.IsNullOrWhiteSpace(subject))
+        {
+            throw new JobCancelException($"It was {asked} by a principal with no subject, which nothing may run as now.");
+        }
         var job = new JobPrincipal(subject, system, scope);
         var principal = services.GetServices<IJobPrincipals>().FirstOrDefault() is { } restore ? await restore.RestoreAsync(job, ct) : job;
         // It runs as whoever asked for it, where they were: a lookup that now finds them elsewhere (a session switched tenant)
