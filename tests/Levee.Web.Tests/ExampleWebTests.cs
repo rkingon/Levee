@@ -1,0 +1,61 @@
+namespace Levee.Web.Tests;
+
+/// <summary>
+/// The docs' web (docs/Examples/Examples.Web), whose Razor the solution's build holds: its Vite build made as a publish
+/// makes it, so the scripts the guide shows are held to the plugin's rules (LEVEE026, LEVEE028–034) too.
+/// </summary>
+public sealed class BuiltExample : IAsyncLifetime
+{
+    public string? Skipped { get; private set; }
+
+    public string Output { get; private set; } = "";
+
+    public int Exit { get; private set; }
+
+    public async ValueTask InitializeAsync()
+    {
+        if (NodeRun.Missing is { } why)
+        {
+            Skipped = $"The docs' web's Vite build needs Node.js: {why}.";
+            return;
+        }
+        (Exit, Output) = await NodeRun.RunAsync("dotnet",
+            ["msbuild", Repo.Path("docs", "Examples", "Examples.Web", "Examples.Web.csproj"), "-t:LeveeWebBuildUi", "-nologo", "-v:m"], Repo.Root, CancellationToken.None);
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+public sealed class ExampleWebTests(BuiltExample built) : IClassFixture<BuiltExample>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public void The_docs_web_builds_with_Vite_breaking_none_of_the_plugins_rules()
+    {
+        if (built.Skipped is { } why)
+        {
+            Assert.Skip(why);
+        }
+
+        Assert.True(built.Exit == 0, built.Output);
+        Assert.DoesNotContain("LEVEE", built.Output, StringComparison.Ordinal);
+        var manifest = File.ReadAllText(Repo.Path("docs", "Examples", "Examples.Web", "wwwroot", "dist", ".vite", "manifest.json"));
+        Assert.Contains("src/elements/x-ago.ts", manifest, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_docs_webs_scripts_typecheck_against_the_runtime_its_build_copied_in()
+    {
+        if (built.Skipped is { } why)
+        {
+            Assert.Skip(why);
+        }
+        Assert.True(built.Exit == 0, built.Output);
+
+        var (exit, output) = await NodeRun.RunAsync("node", ["node_modules/typescript/bin/tsc", "--noEmit", "-p", "tsconfig.json"],
+            Repo.Path("docs", "Examples", "Examples.Web", "ui"), Ct);
+
+        Assert.True(exit == 0, output);
+    }
+}

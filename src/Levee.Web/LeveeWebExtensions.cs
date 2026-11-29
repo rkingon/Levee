@@ -13,6 +13,10 @@ using Microsoft.Extensions.Options;
 
 namespace Levee.Web;
 
+[Brief("Pages a browser shows (a marketing site, the app, an admin)",
+    Shape = "A Web project (<LeveeRole>Web</LeveeRole>) referencing Levee.Web: AddLeveeWeb(), AddLeveeClient(LeveeCatalog.Catalog, ...) with the browser's credentials forwarded by a DelegatingHandler, then MapLeveeWeb<App>(). Its pages are Razor components rendered on the server; what one shows is an operation sent through the LeveeClient by the endpoint htmx asks, answered LeveeResults.Answer(result, value => LeveeResults.Fragment<T>(...)). No handler, DbContext, HttpClient or vendor of its own.",
+    Index = "a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, its endpoints sending through `LeveeClient`",
+    Doc = "docs/web.md#You write")]
 public static class LeveeWebServiceCollectionExtensions
 {
     /// <summary>
@@ -77,10 +81,11 @@ public static class LeveeWebApplicationExtensions
         }
         app.UseAntiforgery();
         app.Use(LeveeAntiforgery.Validate);
-        // Each platform call a page or fragment makes says which page and which element it came from (product events' ui).
-        app.Use(static async (http, next) =>
+        // Each platform call a page or fragment makes says which web, page and element it came from (product events' ui).
+        var web = environment.ApplicationName;
+        app.Use(async (http, next) =>
         {
-            using (UiOrigin.Use((http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText, http.Request.Headers["HX-Trigger"], http.Request.Headers["HX-Trigger-Name"]))
+            using (UiOrigin.Use(web, (http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText, http.Request.Headers["HX-Trigger"], http.Request.Headers["HX-Trigger-Name"]))
             {
                 await next(http);
             }

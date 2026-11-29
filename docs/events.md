@@ -123,13 +123,15 @@ never reached the dispatcher is telemetry. A job's or a process's event says how
 (`credential`), kept with the job as it's enqueued, and that it came by `job`, or by `process` for an operation a
 process sent.
 
-An operation a web sent through `Levee.Client` carries the page and the element it came from on its event's `ui`: the
-page's route template (`/orders/{id}`, never its path or query, which carry what the user sent) and the htmx trigger's
-`id` and `name` (`HX-Trigger`, `HX-Trigger-Name`), the same three facts in every app. `Levee.Web` sets them for each
-request it serves, and the client sends them as one header, `Levee-Ui`; a stream opened from a page carries them on its
-opening. They're the client's word, which the platform can't check, so they're analytics alone: nothing authorizes,
-scopes or decides by them. Each is bounded and checked as it arrives (a route that isn't a template drops the whole, a
-trigger that isn't a markup name drops that trigger), and what isn't well-formed is dropped, never the call's failure.
+An operation a web sent through `Levee.Client` carries the web, the page and the element it came from on its event's
+`ui`: the web's application name (`web`, `IHostEnvironment.ApplicationName`, so an app's webs are told apart), the page's
+route template (`/orders/{id}`, never its path or query, which carry what the user sent) and the htmx trigger's `id` and
+`name` (`HX-Trigger`, `HX-Trigger-Name`), the same facts in every app. `Levee.Web` sets them for each request it serves,
+and the client sends them as one header, `Levee-Ui`; a stream opened from a page carries them on its opening. They're
+the client's word, which the platform can't check, so they're analytics alone: nothing authorizes, scopes or decides by
+them. Each is bounded and checked as it arrives (a route that isn't a template drops the whole, a trigger or a web that
+isn't a name drops that one), and what isn't well-formed is dropped, never the call's failure. A member the platform
+doesn't know is ignored, so a newer web's header reaches an older platform without failing.
 A committed write keeps them on its audit record (`ui`), so `ui` is null on every record from before alpha.6 and on any
 call no web sent. `app_version` is the release that wrote the
 event, kept on the audit record as a fact of when it happened: the event's schema version, so a consumer reading an old

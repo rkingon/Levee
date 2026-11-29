@@ -10,20 +10,26 @@ before is rewritten and each keeps `ui` null, and makes `levee_audit_write` keep
 the writer the installation has, which keeps no `ui`, and a drain reads every record's `ui` as null.
 
 ### Levee
-- Product events' `ui` (`ProductEventUi`, which `ProductEvent.Ui` was reserved for as `JsonElement?`): the page and element
-  an operation a web sent came from, as the web says: the page's route template (`route`, never its path or query) and
-  the htmx trigger's `trigger_id` and `trigger_name` (`HX-Trigger`, `HX-Trigger-Name`). On a committed write's event, read
-  from its audit record's `ui`, on an observed call's, and on a stream's opening; null for a call no web sent. Asserted by
-  the client, so analytics alone: nothing authorizes, scopes or decides by it.
+- Product events' `ui` (`ProductEventUi`, which `ProductEvent.Ui` was reserved for as `JsonElement?`): the web, page and
+  element an operation a web sent came from, as the web says: the web's application name (`web`,
+  `IHostEnvironment.ApplicationName`, so an app's webs are told apart), the page's route template (`route`, never its
+  path or query) and the htmx trigger's `trigger_id` and `trigger_name` (`HX-Trigger`, `HX-Trigger-Name`). On a
+  committed write's event, read from its audit record's `ui`, on an observed call's, and on a stream's opening; null for
+  a call no web sent. Asserted by the client, so analytics alone: nothing authorizes, scopes or decides by it. A reader
+  ignores a member it doesn't know, so a web newer than its platform is read without its `web`, never refused.
+- `LeveeErrors.AntiforgeryInvalid` (`antiforgery.invalid`, Validation): what `Levee.Web` refuses a request that isn't a
+  GET with, without its page's antiforgery token or with one no longer valid; listed in
+  [the error codes](docs/reference/errors.md).
 
 ### Levee.Client
-- A web's calls carry the page and element they came from as one header, `Levee-Ui`, set for each request by
+- A web's calls carry the web, page and element they came from as one header, `Levee-Ui`, set for each request by
   `Levee.Web`; internal, since no app sets it. Each fact is bounded and checked before it's sent.
 
 ### Levee.AspNetCore
 - `MapLeveeOperations` reads `Levee-Ui` on a call and a stream's opening: kept when well-formed (a route template of 256
   characters at most, with no `%`, `#` or `?` outside a parameter; a trigger of 128 at most, letters, digits and `-_.:[]`;
-  1024 characters in all), dropped otherwise, never the call's failure.
+  a web's name of 128 at most, letters, digits and `-_.`; 1024 characters in all), dropped otherwise, never the call's
+  failure.
 
 ### Levee.Web (new)
 - The plumbing every app's web rewrote, for a project that references it: `AddLeveeWeb()` and `app.MapLeveeWeb<App>()`.
@@ -46,7 +52,8 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   its status for the app's status pages) and `LeveeResults.Answer(result, ok, invalid)`. Antiforgery on every request
   that isn't a GET (htmx's header from `<ViteAssets />`'s meta; an endpoint that takes a post from elsewhere says
   `DisableAntiforgery()`), and `HttpContext.RotateAntiforgery(user)` after a sign-in mid-page. Each request's calls
-  through `LeveeClient` carry its page's route template and htmx trigger (`Levee-Ui`).
+  through `LeveeClient` carry the web's application name, its page's route template and htmx trigger (`Levee-Ui`). A
+  request refused for its antiforgery token is `LeveeErrors.AntiforgeryInvalid`.
 - The theme: `LeveeTheme`, the roles every page is styled by (colors, light and dark; radii; fonts; a card's shadow),
   each required, emitted by `<ThemeVariables Theme="..." />` as `--theme-*` variables; Levee's `theme.css` maps
   Tailwind v4's theme onto them with Tailwind's defaults removed, so one stylesheet serves every brand.
@@ -62,6 +69,10 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   evaluates its config) with one policy, `data-client-owned` (attributes, or `children`, a morph leaves), and a morph
   with no extension in scope loud in development; the page-wide elements a layout shows: `<levee-toasts>`,
   `<levee-focus>`, `<levee-failure>`.
+- `dotnet levee brief` lists a web's needs: pages a browser shows (`AddLeveeWeb`, `MapLeveeWeb<App>`, endpoints sending
+  through `LeveeClient`), a form whose input may be refused (`LeveeResults.Invalid`), a live screen in a web
+  (`LeveeClient.Live`), script a page runs (an element), and a brand's look (`LeveeTheme`)
+  ([needs](docs/reference/needs.md)).
 
 ### Generator and analyzers
 - A `Web` role (`<LeveeRole>Web</LeveeRole>`): a process serving pages, or the plumbing an app's webs share. It
@@ -93,6 +104,20 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   `dotnet publish` fails with the LEVEE id.
 - LEVEE012's title is now "The core and a web do no I/O of their own", and LEVEE008's "The core and a web reference only
   the packages they may". LEVEE002's messages and LEVEE003's name what a Client or a Web does instead.
+- A web's key ring may also name the certificates rotated out that still read its keys: the certificate made in
+  `UnprotectKeysWithAnyCertificate`'s arguments is the key ring's, as `ProtectKeysWith*`'s is (LEVEE012).
+
+### Documentation
+- [Webs](docs/web.md): a guide in the template. The stack and why, several webs and the shared Web project, the dev
+  loop, scripts as elements, styles and the theme, htmx's defaults, live pages, failures and 422, antiforgery, and what
+  holds it, the `Web` role apart from `Levee.Web`'s rules. Its code is `docs/Examples/Examples.Web`, a web as an app
+  writes it (a theme, a layout, a page, a fragment sending an operation, a form answered 422, a live page over
+  `WatchNotes`, an element), built in the solution with Levee's analyzers; `Levee.Web.Tests` runs its Vite build, so its
+  scripts are held to the plugin's rules, and typechecks them. A page's snippets are Razor and TypeScript too
+  (`@* begin-snippet: name *@`, `// begin-snippet: name`), each fenced in its language.
+- [What a web is, beside the platform](docs/decisions/a-web-is-a-driving-adapter.md): a driving adapter, which owns no
+  data, calls no vendor from the server and hosts no dispatcher; why the role's allowlist, key ring and references are
+  what they are, and why Polly isn't on it.
 
 ## 0.0.1-alpha.5 (unreleased)
 

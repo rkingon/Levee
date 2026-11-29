@@ -109,15 +109,17 @@ Levee.ProductEventHttp.Status.get -> int
 Levee.ProductEventHttp.Status.init -> void
 Levee.ProductEventUi
 Levee.ProductEventUi.<Clone>$() -> Levee.ProductEventUi!
-Levee.ProductEventUi.Deconstruct(out string! Route, out string? TriggerId, out string? TriggerName) -> void
+Levee.ProductEventUi.Deconstruct(out string! Route, out string? TriggerId, out string? TriggerName, out string? Web) -> void
 Levee.ProductEventUi.Equals(Levee.ProductEventUi? other) -> bool
-Levee.ProductEventUi.ProductEventUi(string! Route, string? TriggerId, string? TriggerName) -> void
+Levee.ProductEventUi.ProductEventUi(string! Route, string? TriggerId, string? TriggerName, string? Web) -> void
 Levee.ProductEventUi.Route.get -> string!
 Levee.ProductEventUi.Route.init -> void
 Levee.ProductEventUi.TriggerId.get -> string?
 Levee.ProductEventUi.TriggerId.init -> void
 Levee.ProductEventUi.TriggerName.get -> string?
 Levee.ProductEventUi.TriggerName.init -> void
+Levee.ProductEventUi.Web.get -> string?
+Levee.ProductEventUi.Web.init -> void
 Levee.SubjectKind
 Levee.SubjectKind.Anonymous = 1 -> Levee.SubjectKind
 Levee.SubjectKind.Operator = 3 -> Levee.SubjectKind
@@ -205,3 +207,4 @@ Levee.CredentialKind.Token = 3 -> Levee.CredentialKind
 override Levee.AnonymousPrincipal.Credential.get -> Levee.CredentialKind?
 override Levee.SystemPrincipal.Credential.get -> Levee.CredentialKind?
 virtual Levee.Principal.Credential.get -> Levee.CredentialKind?
+const Levee.LeveeErrors.AntiforgeryInvalid = "antiforgery.invalid" -> string!

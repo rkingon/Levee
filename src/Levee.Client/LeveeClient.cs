@@ -373,14 +373,15 @@ internal static class UiOrigin
     public static string? Header => Current.Value;
 
     /// <summary>
-    /// From here until it's disposed, every call in this async flow says it came from <paramref name="route"/>'s page (its
-    /// template, never its path) and the element htmx names (<c>HX-Trigger</c>, <c>HX-Trigger-Name</c>). Checked as the
-    /// platform checks it: a route that isn't a template sets nothing, a trigger that isn't a name is left out.
+    /// From here until it's disposed, every call in this async flow says it came from <paramref name="web"/> (its application
+    /// name), <paramref name="route"/>'s page (its template, never its path) and the element htmx names (<c>HX-Trigger</c>,
+    /// <c>HX-Trigger-Name</c>). Checked as the platform checks it: a route that isn't a template sets nothing, a trigger or a
+    /// web that isn't a name is left out.
     /// </summary>
-    public static IDisposable Use(string? route, string? triggerId, string? triggerName)
+    public static IDisposable Use(string? web, string? route, string? triggerId, string? triggerName)
     {
         var before = Current.Value;
-        Current.Value = UiFacts.Of(route, triggerId, triggerName) is { } ui ? UiFacts.Write(ui) : null;
+        Current.Value = UiFacts.Of(route, triggerId, triggerName, web) is { } ui ? UiFacts.Write(ui) : null;
         return new Restore(before);
     }
 

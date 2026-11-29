@@ -46,7 +46,7 @@ public static class LeveeAntiforgery
             await next(http);
             return;
         }
-        await LeveeResults.Failure(Error.Validation("antiforgery.invalid",
+        await LeveeResults.Failure(Error.Validation(LeveeErrors.AntiforgeryInvalid,
             "The page's antiforgery token is missing or no longer valid: reload the page and try again.")).ExecuteAsync(http);
     }
 }

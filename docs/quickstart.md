@@ -118,5 +118,6 @@ A build the tool starts that stalls is killed, and the command fails with what i
 <!-- end-generated -->
 
 `MapLeveeOperations` (`/ops`) is the platform's own surface, for its own clients and agents, which reach it through
-`Levee.Client` ([Clients, catalog & MCP](clients.md)). A public API, with routes, versions and a contract outside customers
-rely on, is the app's to design, in a `Projection` project ([The shape of an app](shape.md#roles)).
+`Levee.Client` ([Clients, catalog & MCP](clients.md)), as a web's pages do ([Webs](web.md)). A public API, with routes,
+versions and a contract outside customers rely on, is the app's to design, in a `Projection` project
+([The shape of an app](shape.md#roles)).

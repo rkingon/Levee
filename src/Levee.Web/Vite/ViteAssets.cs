@@ -17,6 +17,10 @@ namespace Levee.Web;
 /// an element's module isn't preloaded, since a page loads it only when it shows the tag. It also carries the page's
 /// antiforgery token, which htmx sends on every request that isn't a GET.
 /// </summary>
+[Brief("Script a page runs in the browser (a picker, a relative time, a menu)",
+    Shape = "A light-DOM element around markup the server rendered: ui/src/elements/x-name.ts default-exporting class XName extends LeveeElement, its work in connected(signal) through this.on, this.every and this.later, so it ends with the connection. The loader defines it the first time a page shows <x-name>. It renders no HTML and fetches nothing (htmx does); what the client changes and a morph must keep, it names in data-client-owned.",
+    Index = "`ui/src/elements/x-name.ts`: `export default class XName extends LeveeElement`",
+    Doc = "docs/web.md#Scripts as elements")]
 public sealed class ViteAssets : IComponent
 {
     private RenderHandle _handle;
