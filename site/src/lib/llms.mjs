@@ -35,10 +35,10 @@ const head = () => {
 export const ref = tag ?? head() ?? 'main';
 
 /**
- * The tool pinned, as `dotnet tool exec` runs it: this release's. A build no release is at keeps the placeholder, since the
- * newest prerelease may be older than these docs.
+ * The tool pinned to a release, as `dotnet tool exec` runs it: this one's at a tag, the latest before it otherwise (never
+ * `--prerelease`, which pins nothing). A clone with no tag knows no release, so keeps the placeholder.
  */
-export const tool = (pinned = tagged, at = version) => (pinned ? `levee.cli@${at}` : 'levee.cli@<version>');
+export const tool = (at = version) => (at === 'unreleased' ? 'levee.cli@<version>' : `levee.cli@${at}`);
 
 /** A page's `levee.cli@<version>` as the version these docs are. */
 export const versioned = (markdown, as = tool()) => markdown.replaceAll('levee.cli@<version>', as);

@@ -3,10 +3,10 @@ using System.Xml.Linq;
 namespace Levee.Cli.Tests;
 
 /// <summary>
-/// The quickstart's one line, as a person or an agent runs it: <c>dotnet tool exec</c> (<c>dnx</c>) runs the tool from a
-/// feed without installing it, and <c>new</c> writes the app, pins the version that ran, restores it and builds it. Both
-/// forms the docs give, pinned (<c>Levee.Cli@version</c>) and the newest prerelease, on Levee's packages packed from this
-/// build at a version no restore has seen.
+/// The quickstart as a person or an agent runs it: <c>dotnet tool exec</c> (<c>dnx</c>) runs the tool from a feed without
+/// installing it, and <c>new</c> writes the app, pins the version that ran, restores it and builds it. Both forms the docs
+/// give, pinned (<c>Levee.Cli@version</c>) and the newest prerelease, on Levee's packages packed from this build at a
+/// version no restore has seen; then every command of the quickstart's marked blocks, read from the page, in its order.
 /// </summary>
 [Collection(ScaffoldBuilds.Name)]
 public sealed class ScaffoldOneLineTests : IDisposable
@@ -19,14 +19,16 @@ public sealed class ScaffoldOneLineTests : IDisposable
     private const string Configuration = "Release";
 #endif
 
-    internal const int Timeout = 65 * 60_000;
+    internal const int Timeout = 120 * 60_000;
 
     // Generous for a cold runner, which restores what the machine's cache lacks.
-    internal static Steps Plan() => new(Timeout,
+    internal static Steps Plan() => new(Timeout, [
         ("pack", TimeSpan.FromMinutes(4)), ("pack the tool", TimeSpan.FromMinutes(5)),
         ("every flag reaches new", TimeSpan.FromMinutes(3)), ("--jobs and --no-jobs", TimeSpan.FromMinutes(1)), ("--ask and --defaults", TimeSpan.FromMinutes(1)),
-        ("pinned", TimeSpan.FromMinutes(10)), ("newest", TimeSpan.FromMinutes(10)),
-        ("brief", TimeSpan.FromMinutes(2)), ("brief", TimeSpan.FromMinutes(2)), ("diff", TimeSpan.FromMinutes(2)), ("pipeline test", TimeSpan.FromMinutes(4)));
+        ("pinned", TimeSpan.FromMinutes(10)),
+        .. Quickstart.Commands(RepoRoot()).Where(c => c[0] != "cd").Select(c => (Quickstart.Line(c), Quickstart.Limit(c))),
+        ("brief", TimeSpan.FromMinutes(2)), ("diff", TimeSpan.FromMinutes(2)), ("pipeline test", TimeSpan.FromMinutes(4)),
+    ]);
 
     private readonly Steps _steps = Plan();
 
@@ -91,36 +93,58 @@ public sealed class ScaffoldOneLineTests : IDisposable
 
         // Pinned, with every choice of shape the default leaves out.
         var pinned = await Processes.DotnetAsync(work, ["tool", "exec", $"Levee.Cli@{version}", "--add-source", feed,
-            "new", "Acme.Billing", "--surface", "both", "--no-jobs", "--composition", "--tool", "--package-source", feed], _steps.Next("pinned"), Ct, environment);
+            "new", "Acme.Shaped", "--surface", "both", "--no-jobs", "--composition", "--tool", "--package-source", feed], _steps.Next("pinned"), Ct, environment);
         Assert.True(pinned.Code == 0, pinned.Output);
-        // The newest prerelease, the docs' first line, with the default shape; from the feed alone, so no release outranks it.
-        var newest = await Processes.DotnetAsync(work, ["tool", "exec", "--prerelease", "--source", feed, "levee.cli",
-            "new", "Acme.Newest", "--package-source", feed], _steps.Next("newest"), Ct, environment);
-        Assert.True(newest.Code == 0, newest.Output);
 
-        foreach (var (name, said) in new[] { ("Acme.Billing", pinned.Output), ("Acme.Newest", newest.Output) })
+        // The quickstart, line by line as the page has it. Its first line is dnx's newest prerelease, run from the feed alone
+        // (so no release outranks it) and given the feed for the app it writes; every other line runs as written.
+        var said = new Dictionary<string, string>(StringComparer.Ordinal);
+        var at = work;
+        foreach (var command in Quickstart.Commands(RepoRoot()))
+        {
+            var line = Quickstart.Line(command);
+            if (command[0] == "cd")
+            {
+                at = Path.GetFullPath(Path.Combine(at, Assert.Single(command[1..])));
+                continue;
+            }
+            string[] args = command switch
+            {
+                ["dnx", "levee.cli", "--prerelease", .. var rest] => ["tool", "exec", "--prerelease", "--source", feed, "levee.cli", .. rest, "--package-source", feed],
+                ["dotnet", .. var rest] => rest,
+                _ => throw new Xunit.Sdk.XunitException(
+                    $"The quickstart's '{line}' isn't a dotnet or dnx levee.cli --prerelease command this test runs. Fix: write it as one, or move it out of the marked blocks."),
+            };
+            var ran = await Processes.DotnetAsync(at, args, _steps.Next(line), Ct, environment);
+            Assert.True(ran.Code == 0, $"The quickstart's '{line}' failed in {at}:\n{ran.Output}");
+            said[line] = ran.Output;
+        }
+
+        foreach (var (name, output) in new[] { ("Acme.Shaped", pinned.Output), ("Acme.Billing", said["dnx levee.cli --prerelease new Acme.Billing"]) })
         {
             var app = Path.Combine(work, name);
-            Assert.Contains($"{name} is ready, built, its tool pinned at {version}.", said, StringComparison.Ordinal);
+            Assert.Contains($"{name} is ready, built, its tool pinned at {version}.", output, StringComparison.Ordinal);
             Assert.Contains($"\"version\": \"{version}\"", await File.ReadAllTextAsync(Path.Combine(app, ".config", "dotnet-tools.json"), Ct), StringComparison.Ordinal);
             Assert.Contains($"""<PackageVersion Include="Levee" Version="{version}" />""", await File.ReadAllTextAsync(Path.Combine(app, "Directory.Packages.props"), Ct), StringComparison.Ordinal);
-            Assert.True(File.Exists(Path.Combine(app, "src", $"{name}.Host", "bin", "Debug", "net10.0", $"{name}.Host.dll")), said);
-            // The app's own dotnet levee is the tool that wrote it.
-            var brief = await Processes.DotnetAsync(app, ["levee", "brief"], _steps.Next("brief"), Ct, environment);
-            Assert.True(brief.Code == 0, brief.Output);
-            Assert.Contains($"# Levee {version}: an agent's brief", brief.Output, StringComparison.Ordinal);
+            Assert.True(File.Exists(Path.Combine(app, "src", $"{name}.Host", "bin", "Debug", "net10.0", $"{name}.Host.dll")), output);
         }
+        // The app's own dotnet levee is the tool that wrote it, and serves what the quickstart generated.
+        Assert.Contains($"# Levee {version}: an agent's brief", said["dotnet levee brief"], StringComparison.Ordinal);
+        Assert.Contains("notes.create", said["dotnet levee catalog"], StringComparison.Ordinal);
 
         // The shaped app holds to its published catalog, and its Host, composed by the Composition project and working no
         // queue, sends the scaffold's operation through the pipeline as the app's role (Docker).
-        var billing = Path.Combine(work, "Acme.Billing");
-        var diff = await Processes.DotnetAsync(billing, ["levee", "diff", "--no-build"], _steps.Next("diff"), Ct, environment);
+        var shaped = Path.Combine(work, "Acme.Shaped");
+        var brief = await Processes.DotnetAsync(shaped, ["levee", "brief"], _steps.Next("brief"), Ct, environment);
+        Assert.True(brief.Code == 0, brief.Output);
+        Assert.Contains($"# Levee {version}: an agent's brief", brief.Output, StringComparison.Ordinal);
+        var diff = await Processes.DotnetAsync(shaped, ["levee", "diff", "--no-build"], _steps.Next("diff"), Ct, environment);
         Assert.True(diff.Code == 0, diff.Output);
         var results = Path.Combine(_dir, "results.xml");
-        var tests = await Processes.DotnetAsync(billing, [Path.Combine(billing, "tests", "Acme.Billing.Tests", "bin", "Debug", "net10.0", "Acme.Billing.Tests.dll"),
-            "-class", "Acme.Billing.Tests.Health.PingTests", "-xml", results], _steps.Next("pipeline test"), Ct);
+        var tests = await Processes.DotnetAsync(shaped, [Path.Combine(shaped, "tests", "Acme.Shaped.Tests", "bin", "Debug", "net10.0", "Acme.Shaped.Tests.dll"),
+            "-class", "Acme.Shaped.Tests.Health.PingTests", "-xml", results], _steps.Next("pipeline test"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
-        var ran = Assert.Single(XDocument.Load(results).Descendants("test"));
-        Assert.Equal("Pass", (string?)ran.Attribute("result"));
+        var test = Assert.Single(XDocument.Load(results).Descendants("test"));
+        Assert.Equal("Pass", (string?)test.Attribute("result"));
     }
 }

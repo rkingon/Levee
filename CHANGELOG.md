@@ -344,9 +344,22 @@ it's made.
 - Every process the CLI starts (`generate adapter`'s, `catalog`'s and `diff`'s builds, `check`'s, `new`'s restore and
   build) runs within a time (15 minutes a build, 2 an evaluation), reusing no MSBuild node and, for `dotnet build`, no
   compiler or Razor server; past it, it's killed with everything it started and the command fails naming it and what it
-  said, where it used to wait forever. `generate adapter`, `catalog` and `diff` used to build with both.
+  said, where it used to wait forever. `generate adapter`, `catalog` and `diff` used to build with both. The
+  [CLI reference](docs/reference/cli.md) says so, the limits read from the tool.
+- `check`'s summary in `help` and the CLI reference says all it holds: a published catalog compared as `diff` compares
+  it, a suppression still failing it, and a project that doesn't compile or whose analysis is incomplete named.
 
 ### Documentation
+- [Quickstart](docs/quickstart.md): a sequence that works as written in the app its first line makes (brief, the
+  scaffold's tests, an operation generated, the catalog published and held, the check, the database's SQL), and
+  `ScaffoldOneLineTests` runs it, line by line, read from the page's `<!-- runs: quickstart -->` blocks, against
+  packages packed from the build. `generate adapter`, which needs a port the scaffold doesn't declare, moved beside the
+  port it starts from, as did the sibling app. The pinned line names a release on an untagged build too (the latest
+  before it), where it used to show `--prerelease`, which pins nothing; an untagged build's source links read its
+  commit, not main's.
+- The site's hero and every AI download's description say the architecture decision beside the tagline
+  ([positioning](docs/decisions/positioning-the-architecture-decided.md)). "Why doesn't Levee…?" lists each answer
+  with a link to its why, so the full download carries each decision once; Reference lists Needs before the rules.
 - [Aggregates](docs/aggregates.md): one guide for an aggregate's child rows, which were spread across postgres.md,
   rules.md and the README. Its code is compiled snippets of `docs/Examples` (the team and its members, the mapping, the
   repository query, the owner's schema and its EF migration, the run and its job), and `AggregatesPageTests` holds each

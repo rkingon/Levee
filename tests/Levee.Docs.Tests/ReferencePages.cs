@@ -124,10 +124,10 @@ internal static partial class ReferencePages
             `dotnet levee`, installed into the app's tool manifest and pinned, so every agent in the repo runs the same rules
             ([Quickstart](../quickstart.md)). `dotnet levee help` prints the same.
 
-            Every process the tool starts runs within a time: {Minutes(Levee.Cli.Child.Build)} for each restore or build,
-            {Minutes(Levee.Cli.Child.Evaluate)} for each evaluation. One that doesn't finish is killed with everything it started,
-            and the command fails naming it and everything it said. The limits are each process's, not the command's: `new`,
-            `catalog`, `diff` and `generate adapter` build, and `check` builds the app once, then each project.
+            Every process the tool starts runs within a time: {Minutes(Levee.Cli.Child.Build)} for each restore or build, {Minutes(Levee.Cli.Child.Evaluate)} for
+            each evaluation. One that doesn't finish is killed with everything it started, and the command fails naming it and
+            everything it said. The limits are each process's, not the command's: `new`, `catalog`, `diff` and `generate adapter`
+            build, and `check` builds the app once, then each project.
 
             """);
         foreach (var command in Levee.Cli.Cli.Commands)

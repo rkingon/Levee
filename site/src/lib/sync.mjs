@@ -55,7 +55,7 @@ function relinker(targets) {
 }
 
 // What only the repository's readers need: the markers a page's tooling reads.
-const unmarked = (markdown) => markdown.replace(/^<!-- (guide|generated|end-generated)[^>]*-->\n\n?/gm, '');
+const unmarked = (markdown) => markdown.replace(/^<!-- (guide|generated|end-generated|runs)[^>]*-->\n\n?/gm, '');
 
 const stub = `:::caution[Stub]
 This guide is outlined, not yet written: each section says what it will hold, and links what's documented elsewhere today.
@@ -89,11 +89,14 @@ function decisionPages(list, relink) {
 	for (const d of list) {
 		if (!statuses.includes(d.status)) throw new Error(`docs/decisions/${d.file} has status "${d.status}", not one of ${statuses.join(', ')}.`);
 	}
-	const sections = (wanted) =>
+	const sections = (wanted, render = (d) => relink(decision(d, list), `docs/decisions/${d.file}`)) =>
 		wanted
 			.filter((s) => by(s).length)
-			.map((s) => `## ${label[s]}\n\n` + by(s).map((d) => relink(decision(d, list), `docs/decisions/${d.file}`)).join('\n\n'))
+			.map((s) => `## ${label[s]}\n\n` + by(s).map(render).join('\n\n'))
 			.join('\n\n');
+	// The answer alone, its why a link away: the combined download carries each decision's whole text once, on Decisions.
+	const linked = (d) =>
+		`### ${d.title}\n\n` + relink(d.body.split(/\n\s*\n/)[0], `docs/decisions/${d.file}`) + ` [Why →](${base}decisions/#${anchor(d.title)})`;
 	const counts = statuses.map((s) => `${by(s).length} ${s}`).join(', ');
 	write(
 		'decisions/index',
@@ -104,8 +107,8 @@ function decisionPages(list, relink) {
 	write(
 		'decisions/why-not',
 		{ title: "Why doesn't Levee…?", description: "What Levee declined, or holds while the consumer changes its side, and why.", editUrl: false },
-		"Levee is opinionated on purpose: these are the requests it answered by keeping its shape. Each says what to write instead, and why.\n\n" +
-			sections(['declined', 'held']),
+		"Levee is opinionated on purpose: these are the requests it answered by keeping its shape. Each says what to write instead; its link has why.\n\n" +
+			sections(['declined', 'held'], linked),
 	);
 }
 
