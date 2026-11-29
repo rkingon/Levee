@@ -161,7 +161,7 @@ public sealed class BriefTests
         Assert.Contains("record the change with `dotnet levee catalog --write`, in the same change", brief, StringComparison.Ordinal);
         // A brace the descriptor escapes for formatting is one brace, as the build prints it: this is C# to paste.
         Assert.Contains("\n- Fix: write the request, its key on it, as the request SendAsync is passed: vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey(sendId), ct)\n", brief, StringComparison.Ordinal);
-        Assert.Contains("\n- Fix: take the key as a parameter of the action, a send id naming the one send it's for (WithIdempotencyKey(sendId)), not the id of what it's about, made by the operation that decides to send and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own;", brief, StringComparison.Ordinal);
+        Assert.Contains("\n- Fix: take the key as a parameter of the action, a send id naming the one send it's for (WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever;", brief, StringComparison.Ordinal);
         Assert.DoesNotContain("{{", brief, StringComparison.Ordinal);
         Assert.Contains("A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed.", brief, StringComparison.Ordinal);
         // What the build found is the finding's, never a placeholder in the brief.
@@ -236,14 +236,18 @@ public sealed class BriefTests
 
         Assert.StartsWith("[ProviderAction(\"name\", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId).", shape.Text, StringComparison.Ordinal);
         Assert.Contains("names each distinct send the app means", shape.Text, StringComparison.Ordinal);
-        Assert.Contains("copies it into the input of the job that sends, whose every run keys on it", shape.Text, StringComparison.Ordinal);
+        Assert.Contains("give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends, so every rerun of one send repeats it", shape.Text, StringComparison.Ordinal);
+        // A fresh id is made again wherever the deciding operation runs again (a process's step), so it's held to one.
+        Assert.Contains("context.NewId() only in an operation that runs once, held by its caller's idempotency key", shape.Text, StringComparison.Ordinal);
+        Assert.Contains(OncePerEntity, shape.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("version", shape.Text, StringComparison.Ordinal);
         Assert.Equal("docs/providers.md#What a key names", shape.Doc);
         var page = File.ReadAllText(Path.Combine(Repo, "docs", "providers.md"));
         var start = page.IndexOf("\n### What a key names\n", StringComparison.Ordinal);
         var section = page[start..page.IndexOf("\n### ", start + 1, StringComparison.Ordinal)];
         // The enqueue, what it copies into the job's input, and the send keyed on it.
-        Assert.Contains("jobs.EnqueueAsync(new ChargeSubscription(subscription.Id, period.Amount, SendId: context.NewId().ToString()), null, ct)", section, StringComparison.Ordinal);
+        Assert.Contains("jobs.EnqueueAsync(new ChargeSubscription(subscription.Id, period.Amount, SendId: $\"{subscription.Id}:{period.Id}\"), null, ct)", section, StringComparison.Ordinal);
+        Assert.Contains("`context.NewId()` is a send id only in an operation that runs once, held by its caller's idempotency key", section, StringComparison.Ordinal);
         Assert.Contains(".WithIdempotencyKey(sendId)", section, StringComparison.Ordinal);
         Assert.DoesNotContain("reopen", section, StringComparison.OrdinalIgnoreCase);
     }
@@ -258,22 +262,32 @@ public sealed class BriefTests
         Assert.DoesNotContain("once per thing", shape.Need, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("once per send", shape.Need, StringComparison.Ordinal);
         Assert.Contains("`WithIdempotencyKey(sendId)`", shape.Index, StringComparison.Ordinal);
-        Assert.Contains("send id the operation puts in the job's input as it enqueues (`context.NewId()`)", shape.Index, StringComparison.Ordinal);
-        Assert.Contains("not the entity's id", shape.Index, StringComparison.Ordinal);
+        Assert.Contains("each intended send its own stable key in the job's input (the subscription and its billing period, the event's id)", shape.Index, StringComparison.Ordinal);
+        Assert.Contains(OncePerEntity, shape.Index, StringComparison.Ordinal);
     }
+
+    // An entity's id alone keys an action meant once per entity, ever, and nothing else: every surface says it this way.
+    const string OncePerEntity = "the entity's id alone only for an action meant once per entity, ever";
 
     [Fact]
     public void The_provider_page_states_what_a_key_names_where_it_first_shows_a_keyed_action()
     {
         // The same trial read the page through head -142, and the section starts past it.
-        var lines = File.ReadAllLines(Path.Combine(Repo, "docs", "providers.md"));
-        var first = Array.FindIndex(lines, l => l.Contains("Acts.ByKey", StringComparison.Ordinal));
-        var rule = string.Join(" ", lines[first..(first + 5)]);
+        var head = File.ReadAllLines(Path.Combine(Repo, "docs", "providers.md")).Take(120).ToArray();
+        var first = Array.FindIndex(head, l => l.Contains("Acts.ByKey", StringComparison.Ordinal));
+        Assert.NotEqual(-1, first);
+        var end = Array.FindIndex(head, first, string.IsNullOrWhiteSpace);
+        Assert.NotEqual(-1, end);
+        var rule = string.Join(" ", head[first..end]);
 
-        Assert.InRange(first, 0, 120);
-        Assert.Contains("key names one send the app decides on, not the entity it's about", rule, StringComparison.Ordinal);
-        Assert.Contains("(`context.NewId()`)", rule, StringComparison.Ordinal);
+        // Each intended send its own key, the same on every rerun of it: a key of the entity across its sends reads wrong here.
+        Assert.Contains("give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message)", rule, StringComparison.Ordinal);
+        Assert.Contains("so every rerun of one send repeats it and the next send gets its own", rule, StringComparison.Ordinal);
+        Assert.Contains(OncePerEntity, rule, StringComparison.Ordinal);
         Assert.Contains("[what a key names](#what-a-key-names)", rule, StringComparison.Ordinal);
+        var rules = File.ReadAllText(Path.Combine(Repo, "docs", "rules.md")).ReplaceLineEndings(" ");
+        Assert.Contains("give each intended send its own stable key, made of what durably names it (the subscription and its billing period", rules, StringComparison.Ordinal);
+        Assert.Contains(OncePerEntity, rules, StringComparison.Ordinal);
     }
 
     [Fact]

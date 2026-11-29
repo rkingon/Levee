@@ -112,12 +112,14 @@ The name is what its calls are logged and traced under. `Naming` is the vendor's
 
 Each of the vendor's actions is a method marked `[ProviderAction("name", Acts.Reads)]`, `Acts.Idempotently` or
 `Acts.ByKey` that sends through `ProviderClient<T>.SendAsync`. An `Acts.ByKey` action's key names one send the app
-decides on, not the entity it's about: a send id the operation that decides to send makes (`context.NewId()`) and puts
-in the input of the job that sends, so each billing period's charge or each event's message gets a key of its own, and
-every retry of one send repeats it ([what a key names](#what-a-key-names)). The method is the action: the
-compiler names it to `SendAsync` (`[CallerMemberName]`), so the declaration reaches the send without the call restating
-it. A send from anywhere else, or one that names its action by hand, fails the build (LEVEE023), and fails at run time if
-it gets past it.
+decides on: give each intended send its own stable key, made of what durably names it (the subscription and its billing
+period, the id of the event that calls for a message) and carried in the input of the job that sends, so every rerun of
+one send repeats it and the next send gets its own; the entity's id alone only for an action meant once per entity,
+ever ([what a key names](#what-a-key-names)).
+
+The method is the action: the compiler names it to `SendAsync` (`[CallerMemberName]`), so the declaration reaches the
+send without the call restating it. A send from anywhere else, or one that names its action by hand, fails the build
+(LEVEE023), and fails at run time if it gets past it.
 
 ## Every action is sent again
 
@@ -133,10 +135,10 @@ no fourth to hold to one send:
 - **`Acts.ByKey`**: changes the vendor's state, held by the vendor to the idempotency key it carries, so every send of
   it is one act there (a charge, a message). The action takes the key as an argument and sends what
   `.WithIdempotencyKey(key)` returns, in the IETF's `Idempotency-Key` header, or the one it names
-  (`KeyHeader = "X-Request-Key"`). The key names one send the app decides on, not the entity it's about, taken from
-  what the operation was asked (a send id its input carries), so every run sends the same one and the next send its own
-  ([what a key names](#what-a-key-names)); one made where it's sent (`Guid.NewGuid()`, a random number) is a new act
-  each run.
+  (`KeyHeader = "X-Request-Key"`). Each intended send gets its own stable key, taken from what the operation was asked
+  (a send id its input carries), so every run sends the same one and the next send its own; the entity's id alone only
+  for an action meant once per entity, ever ([what a key names](#what-a-key-names)). One made where it's sent
+  (`Guid.NewGuid()`, a random number) is a new act each run.
 
 ```csharp
 [ProviderAction("charge", Acts.ByKey)]
@@ -168,13 +170,18 @@ key, and no two acts share one. A key of too little makes two sends one: a subsc
 subscription alone goes through in its first billing period and never again, since the vendor answers the second
 period's charge as the first's. A key of too much (a time, an attempt's count) makes each run of one send a new act.
 
-So the key is a send id: the operation that decides to send makes it, and it's kept where every run of the send reads
-it, in the input of the job that sends, or on the aggregate when the send is recorded there. The job's every run, a
-retry or a run after a crash, sends the same key, and the next send the operation decides on gets its own:
+So give each intended send its own stable key: a send id made of what durably names the send (the subscription and
+its billing period, the id of the event that calls for a message), kept where every run of the send reads it, in the
+input of the job that sends, or on the aggregate when the send is recorded there. Made of what names the send, it's the
+same however often the send is run: a job's retry, a run after a crash, and the operation that decided it run again,
+as a process's step is when its run dies after the step committed but before it was recorded (the step's operation is
+sent again with no idempotency key, so its handler runs again; see [decisions.md](decisions.md#open)). The next send
+the operation decides on gets its own:
 
 ```csharp
-// The operation that decides to charge copies what the charge is into the job's input, its send id made once here.
-var queued = await jobs.EnqueueAsync(new ChargeSubscription(subscription.Id, period.Amount, SendId: context.NewId().ToString()), null, ct);
+// The operation that decides to charge copies what the charge is into the job's input: its send id names the
+// subscription and the period it's for, so the operation run again makes the same one.
+var queued = await jobs.EnqueueAsync(new ChargeSubscription(subscription.Id, period.Amount, SendId: $"{subscription.Id}:{period.Id}"), null, ct);
 
 // The job's operation hands the send id to the adapter, which keys on it.
 [ProviderAction("charges.create", Acts.ByKey)]
@@ -182,8 +189,9 @@ public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, string sen
     acme.SendAsync<AcmeCharge>(ProviderRequest.Post("charges", charge).WithIdempotencyKey(sendId), ct);
 ```
 
-What the app already keeps can be the send id when it names one send and never repeats: an entity's id for a send made
-once per entity ever, a billing period's id for one charge per period. A version the caller read (an
+`context.NewId()` is a send id only in an operation that runs once, held by its caller's idempotency key: a client's
+retry under a live key gets the committed answer back, and a run rolled back took its job with it. Anywhere it runs
+again, it makes another. The entity's id alone is the key only for an action meant once per entity, ever. A version the caller read (an
 `IVersionedOperation`'s `ExpectedVersion`) is one only if no edit decides two sends: it's the version before the edit,
 which two sends from one edit share, and Postgres's `xmin` wraps.
 
@@ -226,8 +234,8 @@ declare each action by what it does at the vendor:
 - a lookup, a quote, anything that changes nothing there: `Acts.Reads`;
 - an upsert by your own id, a delete by id, anything that lands the same state however often it's sent:
   `Acts.Idempotently`, sent from an External operation;
-- anything the vendor holds to an idempotency key: `Acts.ByKey`, keyed by a send id the operation's input carries, one
-  per send the app decides on, not per entity;
+- anything the vendor holds to an idempotency key: `Acts.ByKey`, keyed by a send id the operation's input carries, each
+  intended send its own stable key (the entity's id alone only for an action meant once per entity, ever);
 - an old `SafeToRepeat = false` has no automatic replacement: find the vendor's idempotency key for it and declare it
   `Acts.ByKey`, or, if it has none, it can't be called through `Levee.Http` yet.
 

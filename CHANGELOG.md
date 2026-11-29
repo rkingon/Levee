@@ -138,9 +138,12 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 - The brief has a need for a vendor call that acts once per send the app decides on (a charge each billing period, a
   message each event that calls for one): `[ProviderAction("name", Acts.ByKey)]`, keyed by a send id
   (`WithIdempotencyKey(sendId)`) the operation that decides to send makes and copies into the job's input, so every run
-  of one send carries one key and the next send its own. Its index line says so: the send id put in the job's input as
-  it enqueues (`context.NewId()`), not the entity's id. The third alpha.5 Astra trial read the index alone, where "once
-  per thing it's for" read as one key per entity, and keyed every send about an entity as one.
+  of one send carries one key and the next send its own. Its index line says so: each intended send its own stable key
+  in the job's input (the subscription and its billing period, the event's id), the entity's id alone only for an action
+  meant once per entity, ever. The third alpha.5 Astra trial read the index alone, where "once per thing it's for" read
+  as one key per entity, and keyed every send about an entity as one. `context.NewId()` is a send id only in an operation
+  that runs once, held by its caller's idempotency key: a process's step run again runs its operation's handler again
+  (an open question in `decisions.md`), which would make another.
 - `dotnet levee new` scaffolds the pipeline test on `Levee.Testing`. Its Tests project references the Host, and
   `tests/<Name>.Tests/PipelineFixture.cs` starts `LeveePostgres` migrated as the owner (the app's EF migrations, Levee's
   and Oxbow's schema) and the Host's own composition on it, as the app's role (`WebApplicationFactory<Entry>`, the
@@ -156,7 +159,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 - [What a key names](docs/providers.md#what-a-key-names): a key names each distinct send the app means, so it's a send
   id the deciding operation makes and copies into the job's input. Keyed by a subscription alone, a recurring charge goes
   through once; a version the caller read keys two sends one edit decides as one. LEVEE023's section says the same, and
-  its `Fix:` says the send id is not the id of what the send is about. [The typed client](docs/providers.md#the-typed-client)
+  its `Fix:` says to give each intended send its own stable key, the entity's id alone only for an action meant once per
+  entity, ever. [The typed client](docs/providers.md#the-typed-client)
   states the rule where `Acts.ByKey` first appears, since the same trial read the page through `head -142` and the
   section starts past it.
 - Examples no longer use the trial spec's words (PartsHub, work orders, shops, mechanics, a status page at
