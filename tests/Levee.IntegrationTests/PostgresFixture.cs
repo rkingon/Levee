@@ -36,6 +36,7 @@ public sealed class PostgresFixture : IAsyncLifetime
             .AppendLine(LeveeSchema.Sql)
             .AppendLine(SampleDbContext.Sql);
         sql.AppendLine(OxbowSql.Sql);
+        sql.AppendLine(LeveeSchema.ProcessJobTable());
         sql.AppendLine(Grants);
         sql.AppendLine("create role drain login password 'drain' nosuperuser nobypassrls nocreaterole nocreatedb;");
         sql.AppendLine(LeveeSchema.DrainGrants("drain"));

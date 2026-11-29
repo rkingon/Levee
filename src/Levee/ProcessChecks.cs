@@ -12,4 +12,14 @@ internal static class ProcessChecks
     public static readonly RunTimeCheck StepNull = new(Area,
         "Step {0} answered null, which a step never does: its result is what every later run reads. Fix: answer a value (Unit.Value for a "
         + "step that only acts).");
+
+    public static readonly RunTimeCheck StepSentTwice = new(Area,
+        "Step {0} sent {1} twice with the same input in one run: a step's write is kept under a key made of what it is, so the "
+        + "second would only be answered as the first, not done again. Fix: make each send's input name what it's for (carry the "
+        + "item's id, the line it's about), or send the repeat from a step of its own.");
+
+    public static readonly RunTimeCheck StepWriteSecretUnsealed = new(Area,
+        "{0}, sent in step {1}, answers {2}, a secret, and a step's write is kept to answer its rerun, but this process's "
+        + "results aren't sealed. Fix: answer a reference to the secret, not the secret; or seal them: "
+        + "AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.");
 }

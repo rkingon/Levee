@@ -334,9 +334,9 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
 /// <summary>
 /// A retried write's key: one request, by who sent it, what to, and the hash of its input. <paramref name="Replayable"/> says
 /// whether its result may be answered again at all (not when its contract declares a secret), so what was kept is never read
-/// when it may not be.
+/// when it may not be. <paramref name="Lifetime"/> is null for a key held until it's released (a process's step's).
 /// </summary>
-internal sealed record IdempotencyKey(string Subject, string Operation, string Key, byte[] InputHash, TimeSpan Lifetime, bool Replayable);
+internal sealed record IdempotencyKey(string Subject, string Operation, string Key, byte[] InputHash, TimeSpan? Lifetime, bool Replayable);
 
 /// <summary>What claiming a key found: one of four, and only a kept result carries the wire it answered.</summary>
 internal abstract record IdempotencyClaim
@@ -392,6 +392,12 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// after its last write and its audit: the key's lifetime runs from there.
     /// </summary>
     void Keep(IdempotencyKey key, string? result);
+
+    /// <summary>
+    /// Removes, in this transaction, the keys processes in the job table <paramref name="jobs"/> kept for their steps' writes,
+    /// once each one's job has completed or is gone.
+    /// </summary>
+    Task SweepProcessKeysAsync(string jobs, CancellationToken ct);
 
     /// <summary>
     /// Returns once the store answered that it committed. <paramref name="ct"/> stops what comes before COMMIT (the last save,

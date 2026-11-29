@@ -228,7 +228,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         AmbientOperation.Current is { } handler ? Sender.Of(handler.Descriptor)
         : AmbientOperation.Checking ? Sender.Check
         : AmbientOperation.Expired ? Sender.Ended
-        : principal is not null && Attempts.TryGetValue(principal, out _) ? Sender.Process
+        : principal is not null && Runs.TryGetValue(principal, out _) ? Sender.Process
         : null;
 
     /// <summary>
@@ -530,16 +530,32 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// </summary>
     internal static void Confine(Principal principal, WorkScope scope) => Confined.AddOrUpdate(principal, scope);
 
-    // What holds a process's writes to its attempt, by the run's own principal, as its confinement is: a helper it hands the
-    // principal to sends through the same lock as its context does.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, Func<IServiceProvider, CancellationToken, Task>> Attempts = [];
+    // A process's run, by its own principal, as its confinement is: a helper it hands the principal to sends through the same
+    // lock, and under the same keys, as its context does.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, ProcessRun> Runs = [];
 
     /// <summary>
-    /// Holds every write <paramref name="principal"/> sends to its process's attempt: <paramref name="enlist"/> runs first in
-    /// each write's transaction (Oxbow's attempt lock), so a superseded run's write can't commit, and throws
-    /// <see cref="AttemptSuperseded"/> when the attempt is no longer the one running.
+    /// Holds every write <paramref name="principal"/> sends to its process's <paramref name="run"/>: its attempt's lock runs
+    /// first in each write's transaction, so a superseded run's write can't commit; and a write sent in a step is keyed by
+    /// the process, the step and what it is, so a rerun of the step is answered what it committed.
     /// </summary>
-    internal static void HoldToAttempt(Principal principal, Func<IServiceProvider, CancellationToken, Task> enlist) => Attempts.AddOrUpdate(principal, enlist);
+    internal static void HoldToAttempt(Principal principal, ProcessRun run) => Runs.AddOrUpdate(principal, run);
+
+    /// <summary>
+    /// Removes the keys processes in <paramref name="jobs"/> kept for their steps' writes once each process's job's
+    /// row is gone: Oxbow may run a job again in any state it keeps, completed included. Never from a run. Across every scope,
+    /// where a platform process's writes may be. Oxbow's table is read by the owner of Levee's functions, only one the owner
+    /// named (<c>LeveeSchema.ProcessJobTable</c>), and the sweep is refused, deleting nothing, where row-level security
+    /// would hide a job from it: the runtime role reads none of the table.
+    /// </summary>
+    internal async Task SweepProcessKeysAsync(string jobs, CancellationToken ct)
+    {
+        await using var services = OwnedScope.Of(scopes, log, "processes' keys");
+        await using var unit = await services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+            .BeginAsync(new WorkScope(null, ReadOnly: false), Unwitnessed.Instance, ct);
+        await unit.SweepProcessKeysAsync(jobs, ct);
+        await unit.CommitAsync(ct);
+    }
 
     private static Result<WorkScope> Confine(Result<WorkScope> scoped, OperationDescriptor descriptor, Principal principal) =>
         scoped.IsSuccess && Confined.TryGetValue(principal, out var to) && (scoped.Value.Key != to.Key || scoped.Value.Unscoped != to.Unscoped)
@@ -552,7 +568,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     private async Task<Result<object?>> RunAsync(OperationDescriptor descriptor, IOperation operation, Principal principal,
         JsonElement? wire, string? pinned, string? key, Observation observed, CancellationToken ct)
     {
-        var enlist = Attempts.TryGetValue(principal, out var attempt) ? attempt : null;
+        var run = Runs.TryGetValue(principal, out var held) ? held : null;
         // A typed input is taken once, before any transaction opens: written and read back as the wire would (refused as it
         // would, if it holds what its own type refuses), and what's read back is what everything after reads.
         var sent = wire ?? default;
@@ -599,12 +615,25 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     $"{descriptor.Name} was sent with an idempotency key by no one: a key is held by a caller who signs in.");
             }
         }
-        Result<object?> result;
+        StepKey? step = null;
+        var taken = false;
+        Result<object?> result = Error.Uninitialized;
         try
         {
             HoldToSender(descriptor, observed);
+            // A write the run sends in a step: kept under the step's key, of what it is, the caller's own key, if any, part of it.
+            if (refused is null && scoped.IsSuccess && !descriptor.ReadOnly && run is not null && ProcessStep.Current is { } current
+                && ReferenceEquals(current.Run, run))
+            {
+                step = current.KeyOf(descriptor.Name, scoped.Value, key, StepHash(scoped.Value, operation, descriptor.InputType));
+            }
+            // Twice in one run of a step, the second would only be answered as the first: a loop that sends the same write is a bug.
+            if (step is not null && !(taken = step.Step.Take(step)))
+            {
+                throw new InvalidOperationException(ProcessChecks.StepSentTwice.Format(step.Step.Name, descriptor.Name));
+            }
             result = refused ?? (scoped.IsSuccess
-                ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire, sent, key, enlist, observed, ct)
+                ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire, sent, key, step, run?.Enlist, observed, ct)
                 : scoped.Error);
         }
         catch (AttemptSuperseded)
@@ -629,6 +658,14 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             // Rolled back already: the unit of work was disposed on the way out.
             result = Unexpected(e, descriptor);
+        }
+        finally
+        {
+            // Answered a failure: sent again, it claims the same key, which answers what committed under it, if anything did.
+            if (taken && !result.IsSuccess)
+            {
+                step!.Step.Release(step);
+            }
         }
         // After the commit, the caller's cancel can't undo the operation, so it doesn't stop it being told either.
         await RecordOutcomeAsync(new OperationOutcome(descriptor, input ?? SafeRedact(operation), scoped.IsSuccess ? scoped.Value : null, principal,
@@ -820,7 +857,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     private static bool IsKey(string key) => key.Length is > 0 and <= 255 && !key.Any(char.IsControl);
 
     private async Task<Result<object?>> RunCoreAsync(OperationDescriptor descriptor, IOperation operation, string? input, Principal principal, WorkScope scope,
-        JsonElement? wire, JsonElement sent, string? key, Func<IServiceProvider, CancellationToken, Task>? enlist, Observation observed, CancellationToken ct)
+        JsonElement? wire, JsonElement sent, string? key, StepKey? step, Func<IServiceProvider, CancellationToken, Task>? enlist, Observation observed,
+        CancellationToken ct)
     {
         if (await AuthorizeAsync(descriptor, operation, principal, scope, observed, ct) is { } denied)
         {
@@ -853,11 +891,20 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     return refused;
                 }
             }
+            var seal = step?.Step.Run.Seal;
+            // A step's write is answered again to its rerun, so a secret it answers is kept only as its steps' results are: sealed.
+            if (step is not null && seal is null && LeveeJson.FindSecret(descriptor.ResultType, LeveeJson.Options) is { } secret)
+            {
+                throw new InvalidOperationException(ProcessChecks.StepWriteSecretUnsealed.Format(descriptor.Name, step.Step.Name, secret));
+            }
             // After the admissions, so a refused caller learns nothing of what a key did; before the handler, so a repeat never runs it.
-            var claimed = key is not null && !scope.ReadOnly
-                ? new IdempotencyKey(principal.Subject, descriptor.Name, key, Hash(scope, sent), options.IdempotencyKeyLifetime,
-                    Replayable: Declared.KeptByKey(descriptor.Effects, descriptor.Streams, replayable: !DeclaresSecret(descriptor)))
-                : null;
+            // A step's key, the caller's own part of it, is kept until the process's job has completed, however long its reruns take.
+            var claimed = step is not null
+                ? new IdempotencyKey(principal.Subject, descriptor.Name, step.Key, step.Input, Lifetime: null, Replayable: true)
+                : key is not null && !scope.ReadOnly
+                    ? new IdempotencyKey(principal.Subject, descriptor.Name, key, Hash(scope, sent), options.IdempotencyKeyLifetime,
+                        Replayable: Declared.KeptByKey(descriptor.Effects, descriptor.Streams, replayable: !DeclaresSecret(descriptor)))
+                    : null;
             if (claimed is not null)
             {
                 var replayed = Error.Conflict(LeveeErrors.IdempotencyReplayed,
@@ -874,7 +921,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                         // Done already: its first answer, the wire it was kept as, and nothing written or audited again. One whose
                         // contract declares a secret was answered Replayed, without what was kept being read. Read back however
                         // it's sent: one the contract can't read now is a bug, never handed on as it was kept.
-                        var first = Parse(kept.Result);
+                        var first = Parse(seal is null ? kept.Result : seal.Open(kept.Result));
                         var answer = Read(descriptor, first);
                         return Result<object?>.Success(wire is not null ? first : answer);
                 }
@@ -929,7 +976,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 var copy = Read(descriptor, written);
                 if (claimed is not null)
                 {
-                    unit.Keep(claimed, claimed.Replayable ? written.GetRawText() : null);
+                    unit.Keep(claimed, !claimed.Replayable ? null : seal is null ? written.GetRawText() : seal.Seal(written.GetRawText()));
                 }
                 typed = copy;
                 // Written once: what nothing in its shape marks is kept as the wire wrote it, not written again for the audit.
@@ -1035,10 +1082,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// sent twice was refused as it was read), its arrays' as they are: what a key's repeat is compared by. Never read and
     /// written again, so a converter that writes something new each time can't make a repeat another request.
     /// </summary>
-    internal static byte[] Hash(WorkScope scope, JsonElement input)
+    // byValue: each number written by its value, whoever wrote it (a value object's own converter), as the canonical form's are.
+    internal static byte[] Hash(WorkScope scope, JsonElement input, bool byValue = false)
     {
         // From the element, not a JsonObject: members that differ only in case ("ABC", "abc") are two members on the wire.
-        static void Write(Utf8JsonWriter writer, JsonElement element)
+        void Write(Utf8JsonWriter writer, JsonElement element)
         {
             switch (element.ValueKind)
             {
@@ -1058,6 +1106,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                         Write(writer, item);
                     }
                     writer.WriteEndArray();
+                    break;
+                case JsonValueKind.Number when byValue:
+                    writer.WriteRawValue(element.TryGetDecimal(out var number)
+                        ? number == 0 ? "0" : number.ToString("G29", System.Globalization.CultureInfo.InvariantCulture)
+                        : element.GetDouble() is var real && real == 0 ? "0" : element.GetDouble().ToString("R", System.Globalization.CultureInfo.InvariantCulture));
                     break;
                 default:
                     element.WriteTo(writer);
@@ -1084,6 +1137,13 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
         return System.Security.Cryptography.SHA256.HashData(buffer.WrittenSpan);
     }
+
+    /// <summary>
+    /// What a process's step's write is: its input read as it was read, written canonically (<see cref="LeveeJson.Canonical"/>),
+    /// so an equal value however it was written, and a member added since with its default, is the same write.
+    /// </summary>
+    internal static byte[] StepHash(WorkScope scope, object input, Type type) =>
+        Hash(scope, JsonSerializer.SerializeToElement(input, type, LeveeJson.Canonical), byValue: true);
 
     /// <summary>The input as the audit keeps it: every [Secret] and [Personal] value replaced, at any depth.</summary>
     private static string Redact(IOperation operation) => LeveeJson.Redact(operation, operation.GetType(), LeveeJson.Options);
@@ -1186,7 +1246,8 @@ public sealed class LeveeOptions
 
     /// <summary>
     /// How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred
-    /// constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request.
+    /// constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. A
+    /// process's step's key isn't held to it: it's kept while the process's job's row is in Oxbow's table, in any state.
     /// </summary>
     public TimeSpan IdempotencyKeyLifetime { get; set; } = TimeSpan.FromHours(24);
 
@@ -1196,6 +1257,12 @@ public sealed class LeveeOptions
     /// </summary>
     public string? AppVersion { get; set; } = EventFacts.EntryVersion();
 }
+
+/// <summary>
+/// The key a process's step sends a write under, in the step that sent it, for the operation and the scope its row is under,
+/// and the hash of the write's canonical input, which it's compared by.
+/// </summary>
+internal sealed record StepKey(ProcessStep Step, string Operation, string Scope, string Key, byte[] Input);
 
 /// <summary>A stream a projection opened: its items, and who it was opened for, where, for its rechecks.</summary>
 internal sealed record OpenedSubscription(IAsyncEnumerable<JsonElement> Items, OperationDescriptor Descriptor, IOperation Subscription, string Subject,

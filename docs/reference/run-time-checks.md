@@ -87,6 +87,18 @@ Step … answered null, which a step never does: its result is what every later 
 Step …'s result … is a secret, and a step's result is stored. Fix: return a reference to it, or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.
 ```
 
+### Step sent twice
+
+```text wrap
+Step … sent … twice with the same input in one run: a step's write is kept under a key made of what it is, so the second would only be answered as the first, not done again. Fix: make each send's input name what it's for (carry the item's id, the line it's about), or send the repeat from a step of its own.
+```
+
+### Step write secret unsealed
+
+```text wrap
+…, sent in step …, answers …, a secret, and a step's write is kept to answer its rerun, but this process's results aren't sealed. Fix: answer a reference to the secret, not the secret; or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.
+```
+
 ### Streams
 
 ```text wrap
@@ -137,6 +149,12 @@ Step …'s result … is a secret, and a step's result is stored. Fix: return a 
 
 ```text wrap
 The app's DbContext ran a command outside an operation's unit of work (…), so it's not authorized, scoped or audited. Fix: send an operation through the Dispatcher; a Tool's owner work runs inside LeveeOwner.Run().
+```
+
+### Step keys not installed
+
+```text wrap
+A process's step sent a write, and the schema … can't keep its key until the process's job completes: it lacks levee_idempotency_complete(text, text, text, text), which 0.0.1-alpha.5 adds. Fix: run LeveeSchema.Upgrade as the owner (migrationBuilder.UpgradeLeveeSchema()), then Levee's grants again.
 ```
 
 ### Unquotable

@@ -834,10 +834,11 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 await db.Database.ExecuteSqlRawAsync("set transaction read only", ct);
             }
             // A target the Host's start didn't reach (a connection chosen per call, a server restarted since) is checked here.
-            await IsolatedAsync(await ScopeAsync(scope.Key ?? "", scope.Platform ? "on" : "off", Enqueuer.Of(principal), ct), ct);
+            var target = await ScopeAsync(scope.Key ?? "", scope.Platform ? "on" : "off", Enqueuer.Of(principal), ct);
+            await IsolatedAsync(target, ct);
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
             Aggregates.Begin(db);
-            return new PostgresUnitOfWork(db, tx, scope, ambient, witness);
+            return new PostgresUnitOfWork(db, tx, scope, ambient, witness, target);
         }
         catch
         {
@@ -848,8 +849,9 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     }
 }
 
-internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx, WorkScope scope, AmbientTransaction ambient, ITransactionWitness witness)
-    : IUnitOfWork
+// target: where the transaction resolves names (server, database, role, search path), as the factory read it.
+internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx, WorkScope scope, AmbientTransaction ambient, ITransactionWitness witness,
+    IsolationTarget target) : IUnitOfWork
 {
     private bool _committed;
 
@@ -861,9 +863,19 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     private string Schema => db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
 
+    // Installations whose schema keeps a key with no lifetime, by model and target, once seen: checked before a step's claim, so
+    // a handler never runs with a write whose key can't be kept.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Microsoft.EntityFrameworkCore.Metadata.IModel, IsolationTarget), byte> Keeping = new();
+
     public async Task<IdempotencyClaim> ClaimAsync(IdempotencyKey key, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(key);
+        if (key.Lifetime is null && !Keeping.ContainsKey((db.Model, target)))
+        {
+            var keeps = await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select to_regprocedure('{Schema}.levee_idempotency_complete(text, text, text, text)') is not null as \"Value\"")).SingleAsync(ct);
+            _ = keeps ? Keeping.TryAdd((db.Model, target), 0) : throw new InvalidOperationException(IdempotencyChecks.StepKeysNotInstalled.Format(Schema));
+        }
         var answer = await db.Database.SqlQuery<string>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
             $"select {Schema}.levee_idempotency_claim({{0}}, {{1}}, {{2}}, {{3}}, {{4}})::text as \"Value\"",
             key.Subject, key.Operation, key.Key, key.InputHash, key.Replayable)).SingleAsync(ct);
@@ -881,6 +893,10 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
     private (IdempotencyKey Key, string? Result)? _kept;
 
     public void Keep(IdempotencyKey key, string? result) => _kept = (key, result);
+
+    public async Task SweepProcessKeysAsync(string jobs, CancellationToken ct) =>
+        await db.Database.ExecuteSqlAsync(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+            $"select {Schema}.levee_idempotency_sweep_processes({{0}}::regclass)", jobs), ct);
 
     private AuditEntry? _audit;
 
@@ -948,9 +964,12 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
         // Last before COMMIT, so a key's lifetime starts as its write lands, not as its handler returned.
         if (_kept is var (key, result))
         {
-            await db.Database.ExecuteSqlAsync(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                $"select {Schema}.levee_idempotency_complete({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
-                key.Subject, key.Operation, key.Key, new NpgsqlParameter<string?>("result", NpgsqlTypes.NpgsqlDbType.Text) { TypedValue = result }, key.Lifetime), ct);
+            var kept = new NpgsqlParameter<string?>("result", NpgsqlTypes.NpgsqlDbType.Text) { TypedValue = result };
+            await db.Database.ExecuteSqlAsync(key.Lifetime is { } lifetime
+                ? System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                    $"select {Schema}.levee_idempotency_complete({{0}}, {{1}}, {{2}}, {{3}}, {{4}})", key.Subject, key.Operation, key.Key, kept, lifetime)
+                : System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                    $"select {Schema}.levee_idempotency_complete({{0}}, {{1}}, {{2}}, {{3}})", key.Subject, key.Operation, key.Key, kept), ct);
         }
         // The last point the caller's cancellation is heard: COMMIT, once sent, is waited for.
         ct.ThrowIfCancellationRequested();

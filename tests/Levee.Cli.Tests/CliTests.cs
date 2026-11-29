@@ -774,8 +774,10 @@ public sealed class CliTests : IDisposable
         var grants = (await Run(_dir, "db", "grants", "app", "--jobs-role", "jobs")).Output;
 
         Assert.Contains("create table public.levee_audit", schema, StringComparison.Ordinal);
-        Assert.DoesNotContain("oxbow_job", schema, StringComparison.Ordinal);
-        Assert.Contains("oxbow_job", withJobs, StringComparison.Ordinal);
+        // Oxbow's tables only with --jobs (the schema names Oxbow's job table for processes' keys only where it's there).
+        Assert.DoesNotMatch(@"(?i)create\s+table\s+(if\s+not\s+exists\s+)?(public\.)?oxbow_", schema);
+        Assert.Matches(@"(?i)create\s+table\s+(if\s+not\s+exists\s+)?(public\.)?oxbow_job\b", withJobs);
+        Assert.Contains("insert into public.levee_process_job_table (job_table) values ('\"public\".\"oxbow_job\"'::regclass)", withJobs, StringComparison.Ordinal);
         Assert.Contains("create trigger levee_oxbow_enqueue before insert on public.oxbow_job", withJobs, StringComparison.Ordinal);
         Assert.Contains("create trigger levee_oxbow_enqueue", (await Run(_dir, "db", "jobs-guard")).Output, StringComparison.Ordinal);
         Assert.Contains("\"tenant_id\" = nullif(public.levee_scope(), '')::uuid", isolate, StringComparison.Ordinal);
