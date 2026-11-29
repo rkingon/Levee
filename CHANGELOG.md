@@ -49,14 +49,15 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   types stay, for a value with no constraint of its own; the guidance leads with child rows.
 - Any change to a child row is a write of its root's row, once per aggregate per save (each flush a save of its own):
   before EF writes, the unit of work locks each root holding children at the version it read (`select ... where id = @id
-  and xmin = @read for update`), in one order (table, then key as stored, text ordinally), so a stale aggregate writes none
+  and xmin = @read for update`), in one order (schema and table ordinally, then key as Postgres orders it), so a stale aggregate writes none
   of its rows, `store.stale`, and two saves over the same aggregates never deadlock. After EF writes, the store says
   whether EF's update wrote the root's row (its `ctid` moved since the lock); if not, the unit of work writes it (`update
   ... set name = name where id = @id and ctid = @locked`, a column of its own, never an identity key) and carries its new
   `xmin` back; a write a trigger drops fails the save. Nothing is predicted from EF's metadata. A root holding no
   children keeps the path it had before. Locks and writes go one statement per root type, checks one per child type. Across an
   operation's flushes, two operations taking the same aggregates in opposite orders can deadlock: Postgres refuses one,
-  `store.contention`, to be tried again. `xmin` is the transaction's, so two flushes in one operation leave one version.
+  `store.contention`, to be tried again. Each flush moves the root's `xmin` again, even within one operation; it's
+  opaque, and carried back so the next flush is held to it.
   A versioned operation is held to its root through a child's change as through the root's own. A save another
   interceptor suppressed fails the operation.
 - A root written or deleted is checked as loaded whole against the store, under its lock, in one query per child type:
@@ -64,7 +65,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   `internal`, not transient, with its fix: a filtered or partial include fails the same way however often it's tried);
   each child tracked still in the table at the version the operation read, and what it holds of them read at the root's
   version it's held to (a root reloaded since, or children read before it), or it's `store.stale`, which a fresh call gets
-  past. Every child row's
+  past. Each root is judged on its own rows, so a root of the same save read otherwise doesn't make another's partial
+  load read as stale, which a retry would loop on. Every child row's
   version is its own `xmin`, a concurrency token as a root's is. A filtered or partial include (`Include(t => t.Members.Where(...))`, `Take`), a subset loaded by hand, or a
   child read apart and attached, updated, given a state by hand, or attached again after `ChangeTracker.Clear` is refused
   as it saves, with its fix; so is a root deleted without its children, whose rows the store's cascade would take unseen. A
@@ -78,7 +80,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   own cascade or set-null key, a navigation from a child to anything but its root, an optional or restricted key to the
   root, a composite child key, auto-include turned off, a single entity part, a child or root read from a view, SQL or a
   function, a JSON or optional complex type on a child (at any depth), a root with children keyed by more than one column,
-  by anything but a Guid, a number, text or a typed id over one (its children too), or with no column of its own to write
+  by anything but a Guid, a number, text or a typed id over one (its children too), by a column the audit can't name it
+  by (text, or a Guid kept as text: its children's history would be kept under no aggregate), or with no column of its own to write
   (a complex value's column counts), and an entity, owned or not, deleted with a root (a cascade key) that the root doesn't hold. A save interceptor registered after Levee's is refused at start: what it changed as a
   save began was written past the version.
 - A child table carries its root's scope, held to it by a key over the root's id and scope
@@ -93,7 +96,7 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   after EF wrote, each column as Postgres renders it (`to_jsonb`; a `json` column as its text), never through .NET or a
   converter, and changed when that rendering is; of a changed row, only what EF writes and what the store generates. A
   `[Secret]` or `[Personal]` property, or one inside a complex value so marked, is kept by its marker and its value never
-  selected; a marked key, a child's or a root's, is refused at start, since the audit names rows by their keys.
+  selected; of a changed row, Postgres's `md5` of it is, so an unchanged one isn't recorded as changed; a marked key, a child's or a root's, is refused at start, since the audit names rows by their keys.
 - **Breaking:** what a save writes is fixed as EF begins writing it, after the context's `SavingChanges` callbacks: the
   roots then added, changed or deleted, each held by EF's row count. A versioned operation is held at that one point, a
   callback's change before it included. From then until the save ends, a callback that tracks a root or moves one's state
@@ -216,19 +219,23 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 
 ### Documentation
 - [Aggregates](docs/aggregates.md): one page for an aggregate's child rows, which were spread across postgres.md,
-  rules.md and the README. What Levee decides and what the app writes (the mapping, the conventions, the child table held
-  to the root's scope); what a save does, as a sequence diagram (lock at the read `xmin` in one order, the membership
-  check, EF's writes, the touch by `ctid`, the read-back); each concurrency case with its answer and whether a retry
-  helps; the history kept of an added, changed and removed child, as a real record; every refusal at start; the
-  bypasses; what it costs; and Spring Data JDBC, plain EF Core and Hibernate beside it. Each case is an integration test,
-  and `AggregatesPageTests` holds the page to them, so it can't drift: new ones prove raw SQL on a child table
-  (committed first, it's loaded; landing during a load, a delete is `store.stale` and an insert `internal`), a child's
-  version mapped off `xmin` refused at start, a rule across a team's members held without a lock, and one job per item
-  issuing each once however often its run runs. postgres.md and LEVEE007 link to it instead of repeating it. The site
-  renders Mermaid diagrams (`astro-mermaid`); `llms-full.txt` keeps them as text.
+  rules.md and the README, in the guide anatomy (what Levee decides, what the app writes, what holds it, the app's choice,
+  what's not here). Its code is the sample's own `Team`, `Member`, mapping, repository query and schema, quoted from the
+  files; what a save does, as a sequence diagram; each concurrency case with its answer, whether it's transient, and what a
+  fresh call does; the history kept of an added, changed and removed child, as a real record, and the SQL to read it;
+  every refusal at start; the bypasses; what it costs; and Spring Data JDBC, plain EF Core and Hibernate beside it.
+  `AggregatesPageTests` holds the page to the tests: the concurrency table to the answers the integration tests assert
+  from shared data (each case's answer, transient flag and retry, the retry actually made), each quoted block to its file,
+  and every other case to a test of that name. New tests prove raw SQL on a child table as the app's role (committed
+  first, it's loaded; landing between load and save, a delete is `store.stale` and an insert `internal`), a child's
+  version mapped off `xmin` refused, a rule across a team's members held without a lock on every way a lead leaves, and
+  one job per item issuing each once however often its run runs. postgres.md and LEVEE007 link to it instead of
+  repeating it. The site renders Mermaid diagrams (`astro-mermaid`), and its check parses each one, since a diagram that
+  doesn't parse builds clean and fails in the reader's browser; `llms-full.txt` keeps them as text.
 - [A rule across rows, without a row lock](docs/aggregates.md#a-rule-across-rows-without-a-row-lock): every alpha.5
   trial agent wrote `FromSql(... for update)`, raw SQL a renamed column breaks only at run time. A rule across several
-  rows (a team keeps a lead) is a method on the one aggregate whose child rows they are (the sample's `Team.StepDown`),
+  rows (a team keeps a lead) is a method on the one aggregate whose child rows they are (the sample's `Team.StepDown`, and
+  `Team.Remove`, which no longer takes the last lead off),
   so a change to any of them writes the root's row and the second of two concurrent changes is `store.stale`; with each
   row an aggregate of its own, both commit. Work split across workers is one job per item through `IJobs`, the run
   returning any enqueue's refusal, and the job's handler checking what's persisted: `Unique` skips a job only while an

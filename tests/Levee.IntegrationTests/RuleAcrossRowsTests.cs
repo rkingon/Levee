@@ -72,6 +72,28 @@ public sealed class RuleAcrossRowsTests(PostgresFixture postgres) : IClassFixtur
     }
 
     [Fact]
+    public async Task A_teams_last_lead_neither_steps_down_nor_is_removed()
+    {
+        // Every way a lead leaves asks the rule, not only the one the concurrency test races.
+        using var host = Build<SampleDbContext>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (team, lead, other) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        Assert.True((await dispatcher.SendAsync(new Sample.Contracts.FormTeam(team, tenant, "crew"), ada, Ct)).IsSuccess);
+        Assert.True((await dispatcher.SendAsync(new Sample.Contracts.AddMember(team, tenant, lead, "lead@example.com"), ada, Ct)).IsSuccess);
+        Assert.True((await dispatcher.SendAsync(new Sample.Contracts.AddMember(team, tenant, other, "other@example.com"), ada, Ct)).IsSuccess);
+        Assert.True((await dispatcher.SendAsync(new TeamProbe(tenant, team, "promote", lead, null), ada, Ct)).IsSuccess);
+
+        var removed = await dispatcher.SendAsync(new Sample.Contracts.RemoveMember(team, tenant, lead), ada, Ct);
+        var stepped = await dispatcher.SendAsync(new TeamProbe(tenant, team, "step-down", lead, null), ada, Ct);
+        var removedOther = await dispatcher.SendAsync(new Sample.Contracts.RemoveMember(team, tenant, other), ada, Ct);
+
+        Assert.Equal(("team.lead", "team.lead"), (removed.Error?.Code, stepped.Error?.Code));
+        Assert.True(removedOther.IsSuccess);
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from team_members where team_id = $1 and lead", team));
+    }
+
+    [Fact]
     public async Task Members_each_an_aggregate_of_their_own_both_commit_and_break_the_rule_between_them()
     {
         // The shape the rule above can't hold in: each seat's version is its own row's, so changing two seats conflicts nowhere.

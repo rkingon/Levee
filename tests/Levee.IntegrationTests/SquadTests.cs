@@ -40,6 +40,7 @@ public sealed class SquadTests(PostgresFixture postgres) : IClassFixture<Postgre
                   ratio double precision not null default 0, marks integer[], status hand_status not null default 'pending',
                   labels hstore not null default '', calendar boolean not null default true,
                   span interval generated always as (case when calendar then interval '1 day' else interval '24 hours' end) stored,
+                  shift interval generated always as (case when calendar then interval '1 day' else interval '24 hours' end) stored,
                   doc json not null, meta jsonb not null);
                 {LeveeSchema.Isolation("squad_hands", "tenant")}
                 {LeveeSchema.ChildOf("squad_hands", "squad_id", "squads", "id", "tenant")}
@@ -147,6 +148,31 @@ public sealed class SquadTests(PostgresFixture postgres) : IClassFixture<Postgre
             () => Assert.Equal("\"1 day\"", span),
             () => Assert.Equal("\"24:00:00\"", spanChanged),
             () => Assert.Equal("", labelsChanged));
+    }
+
+    /// <summary>
+    /// A secret column the store generates is never read, so a digest the store makes of it says whether it changed: an
+    /// edit that leaves it as it was keeps nothing of it, and one that moves it keeps its marker on both sides.
+    /// </summary>
+    [Fact]
+    public async Task A_secret_column_the_store_generates_is_in_a_hands_history_only_when_it_changed()
+    {
+        using var host = await BuildAsync();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var squad = long.Parse((await dispatcher.SendAsync(new SquadProbe(tenant, "form", null), ada, Ct)).Value, System.Globalization.CultureInfo.InvariantCulture);
+
+        Assert.True((await dispatcher.SendAsync(new SquadProbe(tenant, "add-shaped", squad), ada, Ct)).IsSuccess, Logged);
+        Assert.True((await dispatcher.SendAsync(new SquadProbe(tenant, "edit-shaped-call", squad), ada, Ct)).IsSuccess, Logged);
+        Assert.True((await dispatcher.SendAsync(new SquadProbe(tenant, "elapse-edited", squad), ada, Ct)).IsSuccess, Logged);
+
+        var id = await postgres.TextAsync("select id::text from squad_hands where squad_id = $1 and call = 'edited'", squad);
+        Task<string> Changed(string has) => postgres.TextAsync(
+            $"select coalesce(string_agg(changes::text, ' | '), '') from levee_audit_part where part_table = 'squad_hands' and part_id = $1 and change = 'changed' and changes ? '{has}'", id);
+        Assert.Equal("{\"Call\": {\"to\": \"edited\", \"from\": \"shaped\"}}", await Changed("Call"));
+        Task<string> Window(string side) => postgres.TextAsync(
+            $"select changes #>> '{{Window,{side}}}' from levee_audit_part where part_table = 'squad_hands' and part_id = $1 and change = 'changed' and changes ? 'Calendar'", id);
+        Assert.Equal(("[secret]", "[secret]"), (await Window("from"), await Window("to")));
     }
 
     /// <summary>
@@ -390,6 +416,10 @@ public sealed class Hand2
     /// <summary>The store's, from <see cref="Calendar"/>: a day, or 24 hours, which .NET reads as one span.</summary>
     public TimeSpan Span { get; private set; }
 
+    /// <summary>The store's too, and secret: its value is never read, so whether it changed is the store's to say.</summary>
+    [Secret]
+    public TimeSpan Window { get; private set; }
+
     public void Shape()
     {
         Call = "shaped";
@@ -465,6 +495,7 @@ internal sealed class SquadsDb(DbContextOptions<SquadsDb> options) : DbContext(o
             e.Property(h => h.Labels).HasColumnName("labels");
             e.Property(h => h.Calendar).HasColumnName("calendar");
             e.Property(h => h.Span).HasColumnName("span").HasComputedColumnSql("case when calendar then interval '1 day' else interval '24 hours' end", stored: true);
+            e.Property(h => h.Window).HasColumnName("shift").HasComputedColumnSql("case when calendar then interval '1 day' else interval '24 hours' end", stored: true);
         });
     }
 }
@@ -508,6 +539,12 @@ internal sealed class SquadProbeHandler(ISquads squads, IFlush flush) : IOperati
             }
             case "edit-shaped":
                 (await squads.FindAsync(operation.Squad!.Value, ct)).Hands.Single(h => h.Call == "shaped").Elapse();
+                break;
+            case "edit-shaped-call":
+                (await squads.FindAsync(operation.Squad!.Value, ct)).Hands.Single(h => h.Call == "shaped").Edit();
+                break;
+            case "elapse-edited":
+                (await squads.FindAsync(operation.Squad!.Value, ct)).Hands.Single(h => h.Call == "edited").Elapse();
                 break;
             case "add-inexact-then-edit":
             {

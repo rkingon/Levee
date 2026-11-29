@@ -40,6 +40,8 @@ public sealed class ChildRowShapeTests
         { nameof(JsonItemsDb), "Item.Size, on Item, a child row of Basket.Items, is a complex type kept in JSON or one that may be absent" },
         { nameof(OptionalItemsDb), "Item.Extra, on Item, a child row of Basket.Items, is a complex type kept in JSON or one that may be absent" },
         { nameof(CompositeRootDb), "Basket holds child rows (Items) but is keyed by more than one column" },
+        { nameof(TextRootDb), "Album holds child rows (Tracks) but is keyed by a text column, where the audit names a root holding children by a uuid or integer key" },
+        { nameof(GuidAsTextRootDb), "Invoice holds child rows (Lines) but is keyed by a text column, where the audit names a root holding children by a uuid or integer key" },
         { nameof(NestedOptionalItemsDb), "Box.Inner, on Item, a child row of Basket.Items, is a complex type kept in JSON or one that may be absent" },
         { nameof(ComplexOnlyRootDb), null },
         { nameof(TimedPagesDb), "Page`1, a child row of Book`1.Pages, is keyed by DateTimeOffset" },
@@ -671,4 +673,35 @@ public sealed class MarkedRootKeyDb(DbContextOptions options) : DbContext(option
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<Patient>();
+}
+
+/// <summary>A root keyed by text, holding children: the audit would keep its children's changes under no aggregate.</summary>
+public sealed class Album : IAggregateRoot
+{
+    public string Id { get; private set; } = "";
+
+    public string Tenant { get; private set; } = "";
+
+    public List<Track> Tracks { get; private set; } = [];
+}
+
+public sealed class Track
+{
+    public Guid Id { get; private set; }
+
+    public string AlbumId { get; private set; } = "";
+}
+
+public class TextRootDb(DbContextOptions options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<Album>().HasMany(a => a.Tracks).WithOne().HasForeignKey(t => t.AlbumId).IsRequired();
+}
+
+/// <summary>A Guid key kept in a text column: what the audit reads is the column, not the CLR type.</summary>
+public sealed class GuidAsTextRootDb(DbContextOptions options) : InvoicesDb(options)
+{
+    protected override void Shape(ModelBuilder modelBuilder) => modelBuilder.Entity<Invoice>().Property(i => i.Id).HasColumnType("text");
 }

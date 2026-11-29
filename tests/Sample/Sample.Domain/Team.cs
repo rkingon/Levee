@@ -47,13 +47,27 @@ public sealed class Team : IAggregateRoot
         return member;
     }
 
-    public bool Remove(Guid member) => _members.RemoveAll(m => m.Id == member) > 0;
+    /// <summary>Takes a member off the team; not the team's last lead (<see cref="StepDown"/>).</summary>
+    public Result<Unit> Remove(Guid member)
+    {
+        if (_members.Find(m => m.Id == member) is not { } leaving)
+        {
+            return Unit.Value;
+        }
+        if (LastLead(leaving) is { } refused)
+        {
+            return refused;
+        }
+        _members.Remove(leaving);
+        return Unit.Value;
+    }
 
     public bool Promote(Guid member) => _members.Find(m => m.Id == member) is { } found && found.Promote();
 
     /// <summary>
     /// A team with a lead keeps one: a rule over several members' rows, held here because every change to any of them is a
-    /// change of the team, so of two concurrent step-downs one is stale and, tried again, refused.
+    /// change of the team, so of two concurrent changes that would each leave the other the last lead, one is stale and,
+    /// tried again, refused. Every way a lead leaves (stepping down, being removed) asks it.
     /// </summary>
     public Result<Unit> StepDown(Guid member)
     {
@@ -61,13 +75,16 @@ public sealed class Team : IAggregateRoot
         {
             return Unit.Value;
         }
-        if (!_members.Any(m => m != lead && m.Lead))
+        if (LastLead(lead) is { } refused)
         {
-            return Error.Conflict("team.lead", "A team keeps a lead.");
+            return refused;
         }
         lead.StepDown();
         return Unit.Value;
     }
+
+    private Error? LastLead(Member leaving) =>
+        leaving.Lead && !_members.Any(m => m != leaving && m.Lead) ? Error.Conflict("team.lead", "A team keeps a lead.") : null;
 }
 
 /// <summary>A member of a team: its scope is its team's, set as the team adds it.</summary>

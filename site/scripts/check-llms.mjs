@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { origin, pages as publishedPages, read, root, rules } from '../src/lib/source.mjs';
 import { sidebar } from '../src/lib/sidebar.mjs';
+import mermaid from 'mermaid';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const failures = [];
@@ -93,6 +94,17 @@ for (const file of fs.existsSync(trials) ? fs.readdirSync(trials) : []) {
 }
 for (const [name, text] of [['llms.txt', index], ['llms-full.txt', full], ['llms-small.txt', small]]) {
 	if (text.includes('docs/trials')) fail(`${name} names docs/trials.`);
+}
+
+// The site renders a diagram in the browser, so a fence Mermaid can't parse builds clean and shows an error to readers.
+for (const { source } of published) {
+	for (const [, diagram] of read(source).matchAll(/^```mermaid\n([\s\S]*?)\n```/gm)) {
+		try {
+			await mermaid.parse(diagram);
+		} catch (e) {
+			fail(`${source} has a Mermaid diagram that doesn't parse: ${String(e.message).split('\n').slice(0, 3).join(' ')}`);
+		}
+	}
 }
 
 if (failures.length) {

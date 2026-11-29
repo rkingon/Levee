@@ -318,15 +318,14 @@ public sealed class BriefTests
         Assert.Contains("// Wrong: the rule lives between aggregates, held by a lock on a row neither operation changes", section, StringComparison.Ordinal);
         Assert.Contains("for update\", ct);", section, StringComparison.Ordinal);
         Assert.Contains("public Result<Unit> StepDown(Guid member)", section, StringComparison.Ordinal);
-        Assert.Contains("if (!enqueued.IsSuccess) return enqueued.Error;", section, StringComparison.Ordinal);
-        Assert.Contains("if (bill.IssuedAt is not null) return Unit.Value;", section, StringComparison.Ordinal);
-        Assert.Contains("What\nstops a bill being issued twice is the state the job checks", section, StringComparison.Ordinal);
+        Assert.Contains("if (!enqueued.IsSuccess)\n            {\n                return enqueued.Error;", section, StringComparison.Ordinal);
+        Assert.Contains("if (bill.IssuedAt is not null)\n        {\n            return Unit.Value;", section, StringComparison.Ordinal);
+        Assert.Contains("What stops a bill being issued twice is the state the job checks", Regex.Replace(section, @"\s+", " "), StringComparison.Ordinal);
         var choice = page[page.IndexOf("\n## Your choice\n", StringComparison.Ordinal)..];
         Assert.Contains("**When a lock is still right.** Rarely", choice, StringComparison.Ordinal);
         Assert.Contains("Not a counter", choice, StringComparison.Ordinal);
-        // The sample's own rule, the one the test proves, is the one the page shows.
-        var team = File.ReadAllText(Path.Combine(Repo, "tests", "Sample", "Sample.Domain", "Team.cs"));
-        Assert.Contains("return Error.Conflict(\"team.lead\", \"A team keeps a lead.\");", team, StringComparison.Ordinal);
+        // The sample's own rule, the one the tests prove, is the one the page quotes (AggregatesPageTests holds the quote).
+        Assert.Contains("(`tests/Sample/Sample.Domain/Team.cs`):", section, StringComparison.Ordinal);
         // A raw read of a root selects xmin, and no page's example of one takes a lock.
         foreach (var doc in Directory.GetFiles(Path.Combine(Repo, "docs"), "*.md"))
         {
@@ -339,7 +338,7 @@ public sealed class BriefTests
     public void Guidance_an_app_reads_names_none_of_the_trial_specs_own_words()
     {
         // Guidance tuned to the trial's spec would pass the trial and teach no other app: its examples are their own.
-        var words = new Regex(@"partshub|work[ _]?orders?|\bshops?\b|\bmechanics?\b|\bvins?\b|repair shop|/status/|MapStatusPage", RegexOptions.IgnoreCase);
+        var words = new Regex(@"partshub|work[ _]?orders?|\bshops?\b|\bmechanics?\b|\bvins?\b|repair shop|\bstaff|/status/|MapStatusPage", RegexOptions.IgnoreCase);
         // The trial's table as a raw read names it, which alpha.5's docs taught: "work order" spelled as SQL.
         Assert.Matches(words, "select o.*, o.xmin from work_orders o");
         var shipped = new[] { Path.Combine(Repo, "README.md") }
