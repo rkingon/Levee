@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using Examples.Contracts;
 using Examples.Domain;
 using Levee;
@@ -61,7 +62,7 @@ internal sealed class NotifyFollowersHandler(INoteViews views, IMailer mailer) :
 // Its input is stored with the job and read back on every run: beside the process, in the contract language (LEVEE115).
 internal sealed record DigestDue(string Tenant, DateOnly Day);
 
-internal sealed class SendDigest(IMailer mailer) : IProcess<DigestDue>
+internal sealed class SendDigest : IProcess<DigestDue>
 {
     public async Task RunAsync(DigestDue due, ProcessContext context, CancellationToken ct)
     {
@@ -82,9 +83,11 @@ internal sealed class SendDigest(IMailer mailer) : IProcess<DigestDue>
         {
             Fail(notes.Error, context);
         }
-        // Keyed by tenant and day, from the input: the vendor answers a repeat of this send once.
-        var digest = new Mail(due.Tenant, $"Notes for {due.Day}", string.Join("\n", notes.Value.Select(n => n.Text)));
-        var mailed = await context.StepAsync("mail the digest", t => mailer.SendAsync(digest, $"digest:{due.Tenant}:{due.Day}", t), ct);
+        // The send id names the tenant and day, written the same on every worker whatever its culture: the vendor answers a
+        // repeat of this send once.
+        var day = due.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var digest = new MailDigest(due.Tenant, $"Notes for {day}", string.Join("\n", notes.Value.Select(n => n.Text)), SendId: $"digest:{due.Tenant}:{day}");
+        var mailed = await context.StepAsync("mail the digest", t => context.SendAsync(digest, t), ct);
         if (!mailed.IsSuccess)
         {
             Fail(mailed.Error, context);
@@ -142,6 +145,12 @@ internal sealed class DigestSentHandler(IDigests digests) : IOperationHandler<Di
 {
     public async Task<Result<bool>> HandleAsync(DigestSent operation, OperationContext context, CancellationToken ct) =>
         await digests.SentAsync(operation.Tenant, operation.Day, ct);
+}
+
+internal sealed class MailDigestHandler(IMailer mailer) : IOperationHandler<MailDigest, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(MailDigest operation, OperationContext context, CancellationToken ct) =>
+        mailer.SendAsync(new Mail(operation.Tenant, operation.Subject, operation.Body), operation.SendId, ct);
 }
 
 internal sealed class RecordDigestHandler(IDigests digests) : IOperationHandler<RecordDigest, Unit>

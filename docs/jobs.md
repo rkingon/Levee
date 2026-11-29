@@ -139,14 +139,15 @@ shape, with the test that holds it.
 An operation is one transaction, so work that runs for minutes isn't one operation. It's a process: an
 `IProcess<TInput>` in Application, started by an operation and run as a job, outside any transaction. Each step is an
 operation it sends, as the caller that started it and in the scope it was started in, so each commits on its own and
-nothing is held open while it waits. Its I/O goes through ports, as a handler's does.
+nothing is held open while it waits. What changes anything, in the platform or at a vendor, is an operation it sends:
+a vendor's send is an `Effects.External` operation's, never the process's own.
 
 <!-- snippet: process -->
 ```csharp
 // Its input is stored with the job and read back on every run: beside the process, in the contract language (LEVEE115).
 internal sealed record DigestDue(string Tenant, DateOnly Day);
 
-internal sealed class SendDigest(IMailer mailer) : IProcess<DigestDue>
+internal sealed class SendDigest : IProcess<DigestDue>
 {
     public async Task RunAsync(DigestDue due, ProcessContext context, CancellationToken ct)
     {
@@ -167,9 +168,11 @@ internal sealed class SendDigest(IMailer mailer) : IProcess<DigestDue>
         {
             Fail(notes.Error, context);
         }
-        // Keyed by tenant and day, from the input: the vendor answers a repeat of this send once.
-        var digest = new Mail(due.Tenant, $"Notes for {due.Day}", string.Join("\n", notes.Value.Select(n => n.Text)));
-        var mailed = await context.StepAsync("mail the digest", t => mailer.SendAsync(digest, $"digest:{due.Tenant}:{due.Day}", t), ct);
+        // The send id names the tenant and day, written the same on every worker whatever its culture: the vendor answers a
+        // repeat of this send once.
+        var day = due.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var digest = new MailDigest(due.Tenant, $"Notes for {day}", string.Join("\n", notes.Value.Select(n => n.Text)), SendId: $"digest:{due.Tenant}:{day}");
+        var mailed = await context.StepAsync("mail the digest", t => context.SendAsync(digest, t), ct);
         if (!mailed.IsSuccess)
         {
             Fail(mailed.Error, context);
@@ -197,6 +200,21 @@ internal sealed class SendDigest(IMailer mailer) : IProcess<DigestDue>
 ```
 <!-- end-snippet -->
 
+The mail is an operation of its own, whose handler hands `SendId` to the mail port
+([Vendor calls](providers.md#every-action-is-sent-again)):
+
+<!-- snippet: process-mail -->
+```csharp
+// A keyed vendor action is sent only from an External operation's handler, so the process's mail is one.
+[Operation("digests.mail", "member", Summary = "Mails a tenant its digest for a day.", Internal = true,
+    Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record MailDigest(string Tenant, string Subject, string Body, string SendId) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
 A run that's retried, or that snoozes (`context.Snooze(delay)`), starts again from the top. A process that returns has
 completed, so a failure never falls through: an unavailable store or vendor snoozes, and anything else (a refusal, a
 bug) throws, failing the run, which is retried until its attempts (`MaxAttempts`) run out. A snooze isn't an attempt, so
@@ -210,7 +228,9 @@ failed attempt, a snooze, a rescue) gets the recorded result back instead of run
 
 - **A step answers a `Result`.** Only a success is recorded; a failure is answered as it is, and the next run tries the
   step again.
-- **A vendor call in a step takes a key** from the process's input, as a job's does, so the vendor answers a repeat once.
+- **A vendor's send is an operation the step sends,** declaring `Effects.External`, its key from the process's input
+  and written the same whatever the worker's culture, so the vendor answers a repeat once. Called from the step itself,
+  outside any operation, it's thrown before anything is sent.
 - **It sends only what may run again.** An operation a process sends (from a step, its context, or a helper it hands the
   principal to) declaring `Idempotency.None` is a bug, answered `internal` before its handler runs.
 - **Names identify results.** Name a step for what it does, unique in the process; renaming it runs it again.

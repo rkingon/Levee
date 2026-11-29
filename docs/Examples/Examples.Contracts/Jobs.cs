@@ -29,6 +29,16 @@ public sealed record DigestSent(string Tenant, DateOnly Day) : IOperation<bool>,
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+// begin-snippet: process-mail
+// A keyed vendor action is sent only from an External operation's handler, so the process's mail is one.
+[Operation("digests.mail", "member", Summary = "Mails a tenant its digest for a day.", Internal = true,
+    Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record MailDigest(string Tenant, string Subject, string Body, string SendId) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+// end-snippet
+
 [Operation("digests.record", "member", Summary = "Records that a tenant's digest for a day went out.", Internal = true,
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record RecordDigest(string Tenant, DateOnly Day, int Notes) : IOperation<Unit>, IScopedOperation

@@ -13,7 +13,7 @@ namespace Levee;
 /// </summary>
 /// <typeparam name="TInput">What it's started with, stored with the job: renaming it strands runs still queued.</typeparam>
 [Brief("Work that runs for minutes, or resumes where it stopped (an agent's turn, a backfill)",
-    Shape = "A process: an IProcess<TInput> in Application, started with IJobs.StartAsync, each step a ProcessContext.StepAsync recorded once it succeeds, so a rerun resumes. Each step sends an operation, which commits on its own; a step may still run twice, so a vendor call in one takes an idempotency key.",
+    Shape = "A process: an IProcess<TInput> in Application, started with IJobs.StartAsync, each step a ProcessContext.StepAsync recorded once it succeeds, so a rerun resumes. Each step sends an operation, which commits on its own; a step may still run twice, so a vendor's send is an Effects.External operation the step sends, keyed from the process's input.",
     Index = "an `IProcess<TInput>`, started with `IJobs.StartAsync`",
     Doc = "docs/jobs.md#Long-running work")]
 [Brief("A nightly run over thousands of rows",
@@ -67,10 +67,11 @@ public sealed class ProcessContext
     /// One step of the process, recorded under <paramref name="name"/> once it succeeds: a later run (after a failed attempt,
     /// a snooze, a rescue) gets the recorded result back instead of running it again, so a process written from the top
     /// resumes where it was. A failure records nothing, so the next run tries it again. At least once: a run that dies after
-    /// the step acted but before its result was recorded runs it again, so a vendor call takes an idempotency key.
+    /// the step acted but before its result was recorded runs it again, so a vendor's send is an <see cref="Effects.External"/>
+    /// operation the step sends, keyed from the process's input.
     /// </summary>
     /// <param name="name">What the step does, unique in the process: its result's identity, so renaming it runs it again.</param>
-    /// <param name="run">The step: an operation sent (<see cref="SendAsync{TResult}"/>), or a port's call.</param>
+    /// <param name="run">The step: an operation sent (<see cref="SendAsync{TResult}"/>), or a port's call that only reads.</param>
     /// <param name="ct">Passed to <paramref name="run"/>.</param>
     public async Task<Result<T>> StepAsync<T>(string name, Func<CancellationToken, Task<Result<T>>> run, CancellationToken ct)
         where T : notnull

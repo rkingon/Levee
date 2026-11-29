@@ -122,7 +122,8 @@ An action declares what it does at the vendor, as one of three kinds:
 The last two change the vendor's state, so they're sent only from the handler of an operation declaring
 `Effects.External` (`Effects = Effects.Write | Effects.External`), and such an operation declares
 `Idempotency.Idempotent` (LEVEE105): a client, a job and a
-process's next run try it again after a failure ([Jobs & processes](jobs.md)). Sent from anywhere else (a read, a write
+process's next run try it again after a failure. A process's step sends such an operation, never the port itself
+([Jobs & processes](jobs.md#steps)). Sent from anywhere else (a read, a write
 that doesn't say it's external, an access policy or admission, outside any operation), it's thrown before anything is
 sent.
 
