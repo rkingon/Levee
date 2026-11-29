@@ -259,10 +259,10 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal(0, await postgres.CountAsync("select count(*) from team_members where id = $1 or (team_id = $2 and lead)", added, team));
     }
 
-    /// <summary>A read in part is stale (a fresh call reads whole); a member tracked other than as a query read it is a bug in how it was loaded.</summary>
+    /// <summary>A read in part, or a member tracked other than as a query read it, is a bug in how the team was loaded: a fresh call would load it the same way.</summary>
     public static TheoryData<string, ErrorKind> Partial() => new()
     {
-        { "filtered", ErrorKind.Conflict }, { "taken", ErrorKind.Conflict }, { "loaded-in-part", ErrorKind.Conflict }, { "remove-partial", ErrorKind.Conflict },
+        { "filtered", ErrorKind.Internal }, { "taken", ErrorKind.Internal }, { "loaded-in-part", ErrorKind.Internal }, { "remove-partial", ErrorKind.Internal },
         { "attached", ErrorKind.Internal }, { "attached-all", ErrorKind.Internal }, { "cleared", ErrorKind.Internal }, { "state-by-hand", ErrorKind.Internal },
     };
 

@@ -57,9 +57,9 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   A versioned operation is held to its root through a child's change as through the root's own. A save another
   interceptor suppressed fails the operation.
 - A root written or deleted is checked as loaded whole against the store, under its lock, in one query per child type:
-  each child tracked as a query read it or as the operation wrote it (otherwise `internal`, with its fix), and its children
-  in the table the ones tracked under it, each at the version the operation read, or it's `store.stale`, which a fresh call
-  that loads it whole gets past. Every child row's
+  each child tracked as a query read it or as the operation wrote it, and every child in the table tracked (otherwise
+  `internal`, with its fix: a filtered or partial include fails the same way however often it's tried); each child tracked
+  still in the table at the version the operation read, or it's `store.stale`, which a fresh call gets past. Every child row's
   version is its own `xmin`, a concurrency token as a root's is. A filtered or partial include (`Include(t => t.Members.Where(...))`, `Take`), a subset loaded by hand, or a
   child read apart and attached, updated, given a state by hand, or attached again after `ChangeTracker.Clear` is refused
   as it saves, with its fix; so is a root deleted without its children, whose rows the store's cascade would take unseen. A

@@ -52,11 +52,12 @@ flushes the roots an earlier one took stay taken, so two operations flushing the
 deadlock, and Postgres's refusal of one is `store.contention`, which a client or job tries again. A root written or
 deleted is checked against the table, under its lock, as loaded whole, by each child's key and version: every child row
 has its own `xmin` as its concurrency token, as a root has, mapped by `AddLeveeConventions()`. A child tracked other
-than as a query read it (attached, updated, given a state by hand) is a bug in how the aggregate was loaded, answered
-`internal` with its fix. A child the table holds that isn't tracked, one tracked that it doesn't hold, or one at another
-version than this operation read is `store.stale`: another write added, removed or changed one since it read them (or it
-read them in part, a filtered or partial `Include`), and a fresh call that loads the aggregate whole decides over its
-own. What the audit says each child was is its row as the table held it under the lock, and what it is, its row read
+than as a query read it (attached, updated, given a state by hand), or one the table holds that the context never loaded
+(a filtered or partial `Include`, a subset loaded by hand), is a bug in how the aggregate was loaded, answered `internal`
+with its fix, since a fresh call would load it the same way; a concurrent insert through a unit of work moves the root's
+version and fails at its lock first. A child tracked that the table no longer holds, or one at another version than this
+operation read, is `store.stale`: another write removed or changed it since, and a fresh call decides over the
+aggregate as it is. What the audit says each child was is its row as the table held it under the lock, and what it is, its row read
 back after EF wrote, each column as Postgres renders it (`to_jsonb`: an enum's label, an interval's own fields, an
 array's nulls, a map's pairs, a number at its scale), and a column is changed when that rendering is, so a generated key,
 a key EF passed on from its root, a store default or a rounded value is what the table holds.

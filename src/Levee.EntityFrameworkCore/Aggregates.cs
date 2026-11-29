@@ -1288,9 +1288,10 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     /// <summary>
     /// The children of each locked root as the store holds them, against the ones the context tracks under it, by each one's
     /// key and version (<c>xmin</c>, a child's concurrency token as a root's is). A child tracked other than as a query read it
-    /// (attached, given a state by hand) is a bug in how the aggregate was loaded, answered as one. A child the store holds
-    /// that isn't tracked, one tracked that it doesn't, or one at another version means the aggregate changed since this
-    /// operation read it, or was read in part: stale, which a fresh call reads whole. Each child the save changes or removes is
+    /// (attached, given a state by hand), or one the store holds that isn't tracked (a filtered or partial include), is a bug
+    /// in how the aggregate was loaded, answered as one, since a fresh call would load it the same way. One tracked that the
+    /// store doesn't hold, or one at another version, means the aggregate changed since this operation read it: stale, which
+    /// a fresh call reads whole. Each child the save changes or removes is
     /// read in the same statement, column by column as stored: what the audit says it was. One statement per child type.
     /// </summary>
     private static async Task WholeAsync(DbContext db, Unit unit, List<EntityEntry> roots, List<EntityEntry> children, List<PartWrite> saving,
@@ -1323,15 +1324,19 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
                 }
                 var missing = stored.Count(r => !tracked.ContainsKey(r.Key));
                 var extra = tracked.Count(t => !stored.ContainsKey(t.Key));
-                if (missing > 0 || extra > 0)
+                // A row the table holds that the context never loaded is how this operation loaded the aggregate: a concurrent
+                // insert through a unit of work moves the root's version, and fails at its lock first.
+                if (missing > 0)
                 {
-                    // Under the root's lock, its children aren't the ones this operation holds: one was added or removed since it
-                    // read them (by another operation, or a write past the unit of work), or it read them in part. Either way it
-                    // decided over children that aren't the aggregate's now; a fresh call reads them whole.
+                    throw Unloaded(group.Key, part, $"{missing} of its rows not loaded");
+                }
+                // One it holds that the table doesn't was removed since it read it: the aggregate changed under the operation, and a
+                // fresh call reads it whole.
+                if (extra > 0)
+                {
                     throw new DbUpdateConcurrencyException(
-                        $"{group.Key.ClrType.Name}'s {part.Navigation.Name} aren't the ones this operation holds ({missing} in the table it doesn't hold, "
-                        + $"{extra} it holds the table doesn't): another write added or removed one since it read them, or it read them in part "
-                        + $"(a filtered or partial Include). A fresh call that loads the {group.Key.ClrType.Name} whole decides over its own.");
+                        $"{extra} of the {part.Navigation.Name} this operation holds of {group.Key.ClrType.Name} are no longer in the table: another write "
+                        + "removed them since it read them.");
                 }
                 foreach (var (id, (child, _)) in tracked)
                 {
