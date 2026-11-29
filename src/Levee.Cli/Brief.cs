@@ -66,17 +66,24 @@ internal static partial class Brief
                 [.. g.Select(d => Fix(d.MessageFormat.ToString(CultureInfo.InvariantCulture))).OfType<string>().Distinct(StringComparer.Ordinal)])),
     ];
 
-    /// <summary>A message's fix, its placeholders (what the build found) left as "…"; none when the finding supplies it.</summary>
-    private static string? Fix(string message)
+    /// <summary>
+    /// A message's fix, formatted as the build formats it, with "…" for what the build found, so a brace it escapes reads as
+    /// the one brace the build prints. None when the finding supplies it.
+    /// </summary>
+    private static string? Fix(string format)
     {
+        var message = string.Format(CultureInfo.InvariantCulture, format, [.. Enumerable.Repeat<object>("…", Arguments(format))]);
         var start = message.IndexOf("Fix: ", StringComparison.Ordinal);
         if (start < 0)
         {
             return null;
         }
         var end = message.LastIndexOf(" (dotnet levee explain ", StringComparison.Ordinal);
-        return Placeholder().Replace(message[start..(end > start ? end : message.Length)], "…");
+        return message[start..(end > start ? end : message.Length)];
     }
+
+    private static int Arguments(string format) =>
+        Placeholder().Matches(format.Replace("{{", "", StringComparison.Ordinal)).Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) + 1).DefaultIfEmpty(0).Max();
 
     public static string Render(IReadOnlyList<Shape> shapes, IReadOnlyList<Rule> rules)
     {
@@ -134,12 +141,18 @@ internal static partial class Brief
             return $"`dotnet levee explain {doc}`";
         }
         var (page, heading) = Page(doc);
-        var slug = page == "README.md" ? "overview" : Path.GetFileNameWithoutExtension(page);
+        // As the site's pages() names them (site/src/lib/source.mjs).
+        var slug = page switch
+        {
+            "README.md" => "overview",
+            "docs/README.md" => "docs",
+            _ => Path.GetFileNameWithoutExtension(page),
+        };
         return heading is null ? $"{Site}{slug}/" : $"{Site}{slug}/#{Anchor(heading)}";
     }
 
     /// <summary>A doc's page, relative to the repository, and its heading, if it names one.</summary>
-    public static (string Page, string? Heading) Page(string doc) =>
+    private static (string Page, string? Heading) Page(string doc) =>
         doc.IndexOf('#', StringComparison.Ordinal) is var hash and >= 0 ? (doc[..hash], doc[(hash + 1)..]) : (doc, null);
 
     /// <summary>As github-slugger (the site's) makes it: lowercased, punctuation dropped, each space a hyphen.</summary>
@@ -196,7 +209,7 @@ internal static partial class Brief
         return $"{type.Name[..tick]}<{string.Join(", ", own.Select(a => a.Name))}>";
     }
 
-    [GeneratedRegex(@"\{\d+\}")]
+    [GeneratedRegex(@"\{(\d+)[,:}]")]
     private static partial Regex Placeholder();
 
     [GeneratedRegex(@"^LEVEE\d{3}$")]

@@ -72,7 +72,7 @@ public enum Effects
 }
 
 [Brief("A write a client may send again (a lost answer, a retry)",
-    Shape = "Its Idempotency on [Operation] (an edit is Idempotent; a create whose caller picks the id, Conflicts), and an idempotency key on the send (the Idempotency-Key header, or Levee.Client's own): sent again, it answers the first result instead of writing twice.",
+    Shape = "Its Idempotency on [Operation] (an edit is Idempotent; a create whose caller picks the id, Conflicts), and an idempotency key on the send (the Idempotency-Key header, or Levee.Client's own): sent again, it answers the first result instead of writing twice. A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed.",
     Doc = "LEVEE105")]
 public enum Idempotency
 {

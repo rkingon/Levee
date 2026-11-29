@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Levee.Cli;
 
 namespace Levee.Cli.Tests;
@@ -47,23 +48,29 @@ public sealed class BriefTests
     [Fact]
     public void An_unbriefed_shape_a_stale_reason_and_a_companion_its_brief_doesnt_name_all_fail()
     {
-        Brief.PublicType Type(string name, bool briefed = false, string shape = "") =>
-            new(name, name, IsInterface: true, IsAttribute: false, briefed ? [new("A need", name, shape, "LEVEE001")] : []);
+        Brief.PublicType Type(string name, bool briefed = false, string shape = "A shape.", string? display = null, string need = "A need") =>
+            new(name, display ?? name, IsInterface: true, IsAttribute: false, briefed ? [new(need, display ?? name, shape, "LEVEE001")] : []);
         var types = new[]
         {
             Type("Levee.INew"),
             Type("Levee.IOwner", briefed: true, shape: "Takes nothing else."),
             Type("Levee.ICompanion"),
             Type("Levee.IBriefed", briefed: true),
+            // IOperationHandler names a handler, not IOperation<TResult>: a name is matched whole.
+            Type("Levee.IHandled", briefed: true, shape: "A record handled by one IOperationHandler.", display: "IHandled"),
+            Type("Levee.IOperation<TResult>", display: "IOperation<TResult>"),
+            Type("Levee.IBlank", briefed: true, need: " "),
         };
 
         var problems = Uncovered(
-            ["Levee.INew", "Levee.IOwner", "Levee.ICompanion", "Levee.IBriefed", "Levee.IUnshipped"],
+            ["Levee.INew", "Levee.IOwner", "Levee.ICompanion", "Levee.IBriefed", "Levee.IUnshipped", "Levee.IHandled", "Levee.IOperation<TResult>", "Levee.IBlank"],
             types,
-            new Dictionary<string, string>(StringComparer.Ordinal) { ["Levee.ICompanion"] = "Levee.IOwner" },
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["Levee.ICompanion"] = "Levee.IOwner", ["Levee.IOperation<TResult>"] = "Levee.IHandled" },
             new Dictionary<string, string>(StringComparer.Ordinal) { ["Levee.IBriefed"] = "No longer true.", ["Levee.IGone"] = "Removed." });
 
-        Assert.Equal(5, problems.Count);
+        Assert.Equal(7, problems.Count);
+        Assert.Contains(problems, p => p.StartsWith("Levee.IOperation<TResult> is part of Levee.IHandled's shape, which doesn't name it (IOperation)", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("Levee.IBlank has a [Brief] with no need, shape or doc", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.StartsWith("Levee.INew has no [Brief]", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.StartsWith("Levee.ICompanion is part of Levee.IOwner's shape, which doesn't name it", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.StartsWith("Levee.IBriefed has a [Brief] and a reason it has none", StringComparison.Ordinal));
@@ -84,6 +91,8 @@ public sealed class BriefTests
 
         var problems = MissingDocs([
             Shape("docs/jobs.md#Scheduled work"),
+            // The site serves docs/README.md at /docs/, not /README/.
+            Shape("docs/README.md"),
             Shape("docs/jobs.md#Nightly work"),
             Shape("docs/cron.md"),
             Shape("LEVEE999"),
@@ -91,10 +100,21 @@ public sealed class BriefTests
         ]);
 
         Assert.Equal(4, problems.Count);
-        Assert.Contains(problems, p => p.Contains("docs/jobs.md has no heading \"Nightly work\"", StringComparison.Ordinal));
-        Assert.Contains(problems, p => p.Contains("docs/cron.md is no page of the site's", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("https://rkingon.github.io/Levee/jobs/#nightly-work: docs/jobs.md has no heading there", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("https://rkingon.github.io/Levee/cron/ is no page the site serves", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.Contains("LEVEE999 is no rule", StringComparison.Ordinal));
-        Assert.Contains(problems, p => p.Contains("docs/rules.md is no page of the site's", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("https://rkingon.github.io/Levee/rules/#levee001-every-levee-project-declares-its-role is no page the site serves", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_site_names_its_pages_as_the_brief_reads_them()
+    {
+        // The routes MissingDocs holds a brief's URL to are these, from the site's own pages().
+        var source = File.ReadAllText(Path.Combine(Repo, "site", "src", "lib", "source.mjs"));
+
+        Assert.Contains("{ source: 'README.md', slug: 'overview'", source, StringComparison.Ordinal);
+        Assert.Contains(".filter((file) => file.endsWith('.md') && file !== 'rules.md')", source, StringComparison.Ordinal);
+        Assert.Contains("slug: file === 'README.md' ? 'docs' : path.basename(file, '.md')", source, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -138,6 +158,10 @@ public sealed class BriefTests
         }
         Assert.Contains("- Fix: change tracked state and return; take IFlush", brief, StringComparison.Ordinal);
         Assert.Contains("record the change with `dotnet levee catalog --write`, in the same change", brief, StringComparison.Ordinal);
+        // A brace the descriptor escapes for formatting is one brace, as the build prints it: this is C# to paste.
+        Assert.Contains("\n- Fix: write the request, its key on it, as the request SendAsync is passed: vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey($\"order-{orderId}\"), ct)\n", brief, StringComparison.Ordinal);
+        Assert.DoesNotContain("{{", brief, StringComparison.Ordinal);
+        Assert.Contains("A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed.", brief, StringComparison.Ordinal);
         // What the build found is the finding's, never a placeholder in the brief.
         Assert.DoesNotContain("{0}", brief, StringComparison.Ordinal);
         Assert.Contains("a method on … that enforces its invariants", brief, StringComparison.Ordinal);
@@ -156,23 +180,51 @@ public sealed class BriefTests
     [InlineData("docs/providers.md#Coming from SafeToRepeat or Repeats", "https://rkingon.github.io/Levee/providers/#coming-from-safetorepeat-or-repeats")]
     [InlineData("docs/catalog.md#What it can't see", "https://rkingon.github.io/Levee/catalog/#what-it-cant-see")]
     [InlineData("docs/subscriptions.md", "https://rkingon.github.io/Levee/subscriptions/")]
+    [InlineData("docs/README.md", "https://rkingon.github.io/Levee/docs/")]
     [InlineData("LEVEE021", "`dotnet levee explain LEVEE021`")]
     public void A_doc_is_read_where_the_site_puts_it(string doc, string where)
     {
         Assert.Equal(where, Brief.Where(doc));
     }
 
-    /// <summary>Every type line of every package's PublicAPI.Shipped.txt and PublicAPI.Unshipped.txt.</summary>
+    [Fact]
+    public void A_type_a_package_records_removing_is_no_longer_declared()
+    {
+        var declared = Declared([
+            ("Levee.IKept\nLevee.IGone\nLevee.IKept.Run() -> void", "*REMOVED*Levee.IGone\nLevee.INew"),
+            ("Levee.Other.IGone", ""),
+        ]);
+
+        Assert.Equal(["Levee.IKept", "Levee.INew", "Levee.Other.IGone"], declared.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void The_brief_reads_the_packages_this_build_made()
+    {
+        // The test runs against the same build of Levee it ships in brief/, wherever that build's output went.
+        var shipped = Path.Combine(AppContext.BaseDirectory, "brief", "Levee.dll");
+
+        Assert.Equal(File.ReadAllBytes(typeof(Levee.IOperation).Assembly.Location), File.ReadAllBytes(shipped));
+    }
+
+    /// <summary>Every package's public types: its Shipped and Unshipped type lines, less what its Unshipped records removing.</summary>
     private static List<string> Declared() =>
-    [
-        .. Directory.GetFiles(Path.Combine(Repo, "src"), "PublicAPI.*.txt", SearchOption.AllDirectories)
+        Declared(Directory.GetFiles(Path.Combine(Repo, "src"), "PublicAPI.Shipped.txt", SearchOption.AllDirectories)
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
                 && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .SelectMany(File.ReadAllLines)
-            .Select(l => l.Trim())
-            .Where(l => l.Length > 0 && !l.StartsWith('#') && !l.StartsWith("*REMOVED*", StringComparison.Ordinal) && !l.Contains("->", StringComparison.Ordinal))
-            .Distinct(StringComparer.Ordinal),
-    ];
+            .Select(f => (File.ReadAllText(f), File.ReadAllText(Path.Combine(Path.GetDirectoryName(f)!, "PublicAPI.Unshipped.txt")))));
+
+    private static List<string> Declared(IEnumerable<(string Shipped, string Unshipped)> packages)
+    {
+        static IEnumerable<string> Lines(string text) => text.Split('\n').Select(l => l.Trim())
+            .Where(l => l.Length > 0 && !l.StartsWith('#') && !l.Contains("->", StringComparison.Ordinal));
+        const string Removed = "*REMOVED*";
+        return [.. packages.SelectMany(p =>
+        {
+            var removed = Lines(p.Unshipped).Where(l => l.StartsWith(Removed, StringComparison.Ordinal)).Select(l => l[Removed.Length..]).ToHashSet(StringComparer.Ordinal);
+            return Lines(p.Shipped).Concat(Lines(p.Unshipped).Where(l => !l.StartsWith(Removed, StringComparison.Ordinal))).Where(l => !removed.Contains(l));
+        }).Distinct(StringComparer.Ordinal)];
+    }
 
     private static List<string> Uncovered(IEnumerable<string> declared, IReadOnlyList<Brief.PublicType> types,
         IReadOnlyDictionary<string, string> partOf, IReadOnlyDictionary<string, string> unbriefed)
@@ -193,14 +245,19 @@ public sealed class BriefTests
             }
             shapes.Add(name);
             var briefed = type.Briefs.Count > 0;
-            if (briefed && (partOf.ContainsKey(name) || unbriefed.ContainsKey(name)))
+            if (type.Briefs.Any(b => string.IsNullOrWhiteSpace(b.Need) || string.IsNullOrWhiteSpace(b.Text) || string.IsNullOrWhiteSpace(b.Doc)))
+            {
+                problems.Add($"{name} has a [Brief] with no need, shape or doc: say each, in words an agent can act on.");
+            }
+            else if (briefed && (partOf.ContainsKey(name) || unbriefed.ContainsKey(name)))
             {
                 problems.Add($"{name} has a [Brief] and a reason it has none: drop the reason.");
             }
             else if (partOf.TryGetValue(name, out var owner))
             {
                 var mention = type.IsAttribute ? type.Display.TrimEnd(']') : type.Display.Split('<')[0];
-                if (!byName.TryGetValue(owner, out var of) || !of.Briefs.Any(b => b.Text.Contains(mention, StringComparison.Ordinal)))
+                var named = new Regex($@"(?<![\w.]){Regex.Escape(mention)}(?!\w)");
+                if (!byName.TryGetValue(owner, out var of) || !of.Briefs.Any(b => named.IsMatch(b.Text)))
                 {
                     problems.Add($"{name} is part of {owner}'s shape, which doesn't name it ({mention}): name it there, or brief it.");
                 }
@@ -230,18 +287,16 @@ public sealed class BriefTests
                 }
                 continue;
             }
-            var (page, heading) = Brief.Page(shape.Doc);
-            // The site's pages: the README and docs/, but rules.md, which is a page per rule, named by its id.
-            var published = page == "README.md" || (page.StartsWith("docs/", StringComparison.Ordinal) && page.Count(c => c == '/') == 1 && page != "docs/rules.md");
-            var path = Path.Combine(Repo, page);
-            if (!published || !File.Exists(path))
+            var where = Brief.Where(shape.Doc);
+            var route = where.StartsWith(Brief.Site, StringComparison.Ordinal) ? where[Brief.Site.Length..] : where;
+            var hash = route.IndexOf('#', StringComparison.Ordinal);
+            if (!Routes.TryGetValue(hash < 0 ? route : route[..hash], out var page))
             {
-                problems.Add($"{at}{page} is no page of the site's (README.md or docs/*.md; a rule by its id).");
-                continue;
+                problems.Add($"{at}{where} is no page the site serves (README.md or docs/*.md; a rule by its id).");
             }
-            if (heading is not null && Headings(path).Count(h => h == heading) != 1)
+            else if (hash >= 0 && Headings(Path.Combine(Repo, page)).Count(h => Brief.Anchor(h) == route[(hash + 1)..]) != 1)
             {
-                problems.Add($"{at}{page} has no heading \"{heading}\", or more than one.");
+                problems.Add($"{at}{where}: {page} has no heading there, or more than one.");
             }
         }
         return problems;
@@ -265,6 +320,15 @@ public sealed class BriefTests
     }
 
     private static string Repo { get; } = FindRepo();
+
+    /// <summary>What the site serves at each page's route, as its pages() names them (held by a test of its own).</summary>
+    private static Dictionary<string, string> Routes { get; } = new(
+        Directory.GetFiles(Path.Combine(Repo, "docs"), "*.md")
+            .Select(f => Path.GetFileName(f))
+            .Where(f => f != "rules.md")
+            .Select(f => KeyValuePair.Create(f == "README.md" ? "docs/" : $"{Path.GetFileNameWithoutExtension(f)}/", $"docs/{f}"))
+            .Append(KeyValuePair.Create("overview/", "README.md")),
+        StringComparer.Ordinal);
 
     private static string FindRepo()
     {
