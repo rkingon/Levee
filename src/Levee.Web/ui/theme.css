@@ -1,0 +1,104 @@
+/*
+  Levee's theme for Tailwind v4: the web's ui/src/main.css imports it (@import "../.levee/theme.css";). Every role reads a
+  variable the server emits (LeveeTheme, rendered by <ThemeVariables>), so one stylesheet serves every brand; the scales are
+  fixed here. Tailwind's defaults are gone (--*: initial): a palette color (bg-blue-500) or an off-scale step produces
+  nothing, so the markup says what a thing is (bg-primary), never what it looks like. The theme is inline and reference, so
+  Tailwind writes no variables of its own: a utility reads the role's variable directly.
+*/
+@layer theme, base, components, utilities;
+
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+
+/* The web's markup: its components and pages, its C# class lists, and its elements' scripts. */
+@source "../../**/*.razor";
+@source "../../**/*.cs";
+@source "../src";
+
+@theme inline reference {
+  --*: initial;
+
+  --color-background: var(--theme-color-background);
+  --color-foreground: var(--theme-color-foreground);
+  --color-muted: var(--theme-color-muted);
+  --color-muted-foreground: var(--theme-color-muted-foreground);
+  --color-card: var(--theme-color-card);
+  --color-card-foreground: var(--theme-color-card-foreground);
+  --color-primary: var(--theme-color-primary);
+  --color-primary-foreground: var(--theme-color-primary-foreground);
+  --color-secondary: var(--theme-color-secondary);
+  --color-secondary-foreground: var(--theme-color-secondary-foreground);
+  --color-accent: var(--theme-color-accent);
+  --color-accent-foreground: var(--theme-color-accent-foreground);
+  --color-destructive: var(--theme-color-destructive);
+  --color-destructive-foreground: var(--theme-color-destructive-foreground);
+  --color-border: var(--theme-color-border);
+  --color-input: var(--theme-color-input);
+  --color-ring: var(--theme-color-ring);
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --radius-control: var(--theme-radius-control);
+  --radius-card: var(--theme-radius-card);
+  --radius-full: 9999px;
+  --radius-none: 0;
+
+  --shadow-card: var(--theme-shadow-card);
+  --shadow-none: none;
+
+  --font-sans: var(--theme-font-sans);
+  --font-heading: var(--theme-font-heading);
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Spacing: a 4px grid; p-4 is 1rem. */
+  --spacing: 0.25rem;
+
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.5;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.5;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.4;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.35;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 1.25;
+  --text-3xl: 1.875rem;
+  --text-3xl--line-height: 1.2;
+  --text-4xl: 2.25rem;
+  --text-4xl--line-height: 1.1;
+
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  --leading-tight: 1.15;
+  --leading-snug: 1.3;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.625;
+
+  --tracking-tight: -0.02em;
+  --tracking-normal: 0;
+  --tracking-wide: 0.05em;
+
+  --breakpoint-sm: 40rem;
+  --breakpoint-md: 48rem;
+  --breakpoint-lg: 64rem;
+  --breakpoint-xl: 80rem;
+
+  --container-xs: 20rem;
+  --container-sm: 24rem;
+  --container-md: 28rem;
+  --container-lg: 32rem;
+  --container-xl: 36rem;
+  --container-2xl: 42rem;
+  --container-3xl: 48rem;
+  --container-4xl: 56rem;
+  --container-prose: 65ch;
+
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+}

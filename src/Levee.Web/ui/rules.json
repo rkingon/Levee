@@ -1,0 +1,42 @@
+{
+  "WebBudget": {
+    "id": "LEVEE034",
+    "title": "A page's script stays within its budget",
+    "message": "{0} loads {1} KB of script, gzipped ({2}), over the web's {3} KB budget: a web renders on the server, so script that grows is the client rendering. Fix: move the work to the server (a fragment htmx swaps, a value the server computes), or split the element so a page loads only what it shows; raise the budget (levee({{ scriptBudget: n }})) only for what has to run in the browser (dotnet levee explain LEVEE034)"
+  },
+  "WebDefine": {
+    "id": "LEVEE029",
+    "title": "Elements are defined only by Levee's loader",
+    "message": "{0} defines {1} by hand (customElements.define), which loads its module on every page and races the loader. Fix: name the file for its tag, ui/src/elements/x-name.ts, and default-export its class: the loader defines it the first time a page shows <x-name> (dotnet levee explain LEVEE029)"
+  },
+  "WebElementShape": {
+    "id": "LEVEE030",
+    "title": "An element file default-exports its element, named for its tag",
+    "message": "ui/src/elements/{0}.ts {1}. Fix: the file's name is its tag (a lowercase prefix, a hyphen and a name: x-money.ts), and it holds export default class {2} extends LeveeElement (import {{ LeveeElement }} from 'levee'), whose connected(signal) does its work; declare global {{ interface HTMLElementTagNameMap {{ '{0}': {2} }} }} types querySelector('{0}') (dotnet levee explain LEVEE030)"
+  },
+  "WebFetches": {
+    "id": "LEVEE032",
+    "title": "An element fetches only through htmx",
+    "message": "{0} {1}: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders: hx-get or hx-post on the markup, hx-trigger=\"name\" fired by htmx.trigger(this, 'name'), or htmx.ajax('get', url, {{ target }}); a live page follows its stream with hx-ext=\"sse\" and sse-connect (dotnet levee explain LEVEE032)"
+  },
+  "WebGlobalListener": {
+    "id": "LEVEE033",
+    "title": "A global listener ends with its connection",
+    "message": "{0} listens on {1} without the connection's signal, so the listener outlives the element and is added again each time it connects. Fix: this.on({1}, 'type', listener) in the element, or pass its connection's signal: {1}.addEventListener('type', listener, {{ signal }}) (dotnet levee explain LEVEE033)"
+  },
+  "WebRenders": {
+    "id": "LEVEE031",
+    "title": "An element enhances markup, never renders its own",
+    "message": "{0} {1}: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in the element's markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment with htmx (hx-get, htmx.ajax); light DOM only, never a shadow root (dotnet levee explain LEVEE031)"
+  },
+  "WebScriptCss": {
+    "id": "LEVEE026",
+    "title": "A web's styles are Tailwind's, linked in the head",
+    "message": "{0} imports {1}, a stylesheet, from a script: Vite injects it when the script runs, after the page painted without it. Fix: import it from ui/src/main.css (@import \"./money.css\";), which <ViteAssets /> links in the head (dotnet levee explain LEVEE026)"
+  },
+  "WebSideEffect": {
+    "id": "LEVEE028",
+    "title": "A web's module only declares",
+    "message": "{0} runs {1} as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone. Fix: a module holds imports, its element's class, and pure helpers and constants; do the work in the element's connected(signal), where it ends with the connection, and what every page needs is an element in the layout; only src/main.ts imports a module for its effects (import 'levee';) (dotnet levee explain LEVEE028)"
+  }
+}

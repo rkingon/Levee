@@ -1,0 +1,339 @@
+// Levee's rules over a web's scripts: what a module does as it loads, how an element is made, and what it may touch. Each
+// problem names a rule by its descriptor's name in rules.json, written from Levee's analyzers, so the plugin, the build's
+// .NET rules and `dotnet levee explain` say the same thing.
+import { readFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseAst } from 'vite';
+
+/** @typedef {{ rule: string, file: string, line: number, column: number, args: string[] }} Problem */
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+/** @type {Record<string, { id: string, title: string, message: string }>} */
+export const rules = JSON.parse(readFileSync(join(here, 'rules.json'), 'utf8'));
+
+/** A problem as the build prints it: MSBuild reads `file(line,col): error LEVEEnnn: message` as an error of its own. */
+export function format(problem) {
+  const rule = rules[problem.rule];
+  if (rule === undefined) throw new Error(`rules.json has no ${problem.rule}: the web's .levee is from another Levee.Web.`);
+  const message = rule.message.replace(/\{\{|\}\}|\{(\d+)\}/g, (hole, index) =>
+    hole === '{{' ? '{' : hole === '}}' ? '}' : (problem.args[Number(index)] ?? '…'));
+  return `${problem.file}(${problem.line},${problem.column}): error ${rule.id}: ${message}`;
+}
+
+const tagName = /^[a-z][a-z0-9]*(-[a-z0-9]+)+$/;
+
+/** x-money's class is XMoney. */
+export const className = (tag) => tag.split('-').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join('');
+
+/** Globals a module mustn't touch as it loads, and whose listeners outlive an element. */
+const globals = new Set(['document', 'window', 'globalThis', 'self', 'localStorage', 'sessionStorage', 'navigator', 'location', 'history', 'customElements']);
+const constructible = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'RegExp']);
+
+function position(code, offset) {
+  let line = 1;
+  let column = 1;
+  for (let i = 0; i < offset && i < code.length; i++) {
+    if (code.charCodeAt(i) === 10) {
+      line++;
+      column = 1;
+    } else column++;
+  }
+  return { line, column };
+}
+
+/** What a node says, as the source wrote it: its first line, cut short. */
+function said(code, node) {
+  const text = code.slice(node.start, node.end).split('\n')[0].trim();
+  return text.length > 60 ? `${text.slice(0, 57)}...` : text;
+}
+
+function walk(node, visit) {
+  if (node === null || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const child of node) walk(child, visit);
+    return;
+  }
+  if (typeof node.type === 'string') visit(node);
+  for (const key of Object.keys(node)) {
+    if (key !== 'parent' && key !== 'type') walk(node[key], visit);
+  }
+}
+
+const unwrap = (node) =>
+  node && ['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'TSTypeAssertion', 'ParenthesizedExpression'].includes(node.type) ? unwrap(node.expression) : node;
+
+/** `a.b.c` as text when it's a chain of names, else null. */
+function path(node) {
+  node = unwrap(node);
+  if (node?.type === 'Identifier') return node.name;
+  if (node?.type === 'ThisExpression') return 'this';
+  if (node?.type === 'MetaProperty') return `${node.meta.name}.${node.property.name}`;
+  if (node?.type === 'MemberExpression' && !node.computed) {
+    const object = path(node.object);
+    return object === null ? null : `${object}.${node.property.name}`;
+  }
+  return null;
+}
+
+const rootOf = (name) => name.split('.')[0];
+
+/** Whether evaluating it, as the module loads, does nothing but make a value. */
+function pure(node) {
+  node = unwrap(node);
+  if (node === null || node === undefined) return true;
+  switch (node.type) {
+    case 'Literal':
+    case 'ArrowFunctionExpression':
+    case 'FunctionExpression':
+    case 'MetaProperty':
+      return true;
+    case 'Identifier':
+      return !globals.has(node.name);
+    case 'TemplateLiteral':
+      return node.expressions.every(pure);
+    case 'ArrayExpression':
+      return node.elements.every((element) => element === null || pure(element.type === 'SpreadElement' ? element.argument : element));
+    case 'ObjectExpression':
+      return node.properties.every((p) => (p.type === 'SpreadElement' ? pure(p.argument) : (!p.computed || pure(p.key)) && pure(p.value)));
+    case 'UnaryExpression':
+      return node.operator !== 'delete' && pure(node.argument);
+    case 'BinaryExpression':
+    case 'LogicalExpression':
+      return pure(node.left) && pure(node.right);
+    case 'ConditionalExpression':
+      return pure(node.test) && pure(node.consequent) && pure(node.alternate);
+    case 'MemberExpression': {
+      const name = path(node);
+      return name !== null && !globals.has(rootOf(name)) && pure(node.object);
+    }
+    case 'ClassExpression':
+      return classSideEffect(node) === null;
+    case 'NewExpression': {
+      const callee = path(node.callee);
+      return callee !== null && (constructible.has(callee) || callee.startsWith('Intl.')) && node.arguments.every(pure);
+    }
+    case 'CallExpression': {
+      const callee = path(node.callee);
+      return (callee === 'Symbol' || callee === 'Object.freeze') && node.arguments.every(pure);
+    }
+    default:
+      return false;
+  }
+}
+
+/** What a class runs as it's declared: a static block, or a static field whose value isn't pure. */
+function classSideEffect(node) {
+  for (const member of node.body.body) {
+    if (member.type === 'StaticBlock') return member;
+    if ((member.type === 'PropertyDefinition' || member.type === 'AccessorProperty') && member.static && !pure(member.value)) return member;
+  }
+  return null;
+}
+
+const declarations = new Set([
+  'FunctionDeclaration', 'TSTypeAliasDeclaration', 'TSInterfaceDeclaration', 'TSModuleDeclaration', 'TSEnumDeclaration',
+  'TSDeclareFunction', 'EmptyStatement',
+]);
+
+/** The top-level statements that run something as the module loads, each with what it runs. */
+function sideEffects(program, code, entry) {
+  const found = [];
+  const declaration = (node) => {
+    if (node === null || declarations.has(node.type)) return;
+    if (node.type === 'ClassDeclaration') {
+      const effect = classSideEffect(node);
+      if (effect !== null) found.push([effect, said(code, effect)]);
+      return;
+    }
+    if (node.type === 'VariableDeclaration') {
+      if (node.declare) return;
+      if (node.kind !== 'const') {
+        found.push([node, `${said(code, node)} (module state, shared by every element and never reset)`]);
+        return;
+      }
+      for (const declarator of node.declarations) if (!pure(declarator.init)) found.push([declarator.init, said(code, declarator.init)]);
+      return;
+    }
+    found.push([node, said(code, node)]);
+  };
+  for (const statement of program.body) {
+    switch (statement.type) {
+      case 'ImportDeclaration':
+        // A bare import runs a module for what it does; only the entry pulls in the runtime (or an htmx extension) that way.
+        if (!entry && statement.importKind !== 'type' && statement.specifiers.length === 0 && !/\.css($|\?)/.test(statement.source.value)) {
+          found.push([statement, said(code, statement)]);
+        }
+        break;
+      case 'ExportNamedDeclaration':
+        declaration(statement.declaration);
+        break;
+      case 'ExportDefaultDeclaration':
+        if (statement.declaration.type === 'ClassDeclaration' || statement.declaration.type === 'FunctionDeclaration') declaration(statement.declaration);
+        else if (!pure(statement.declaration)) found.push([statement.declaration, said(code, statement.declaration)]);
+        break;
+      case 'ExportAllDeclaration':
+      case 'TSExportAssignment':
+        break;
+      default:
+        declaration(statement);
+    }
+  }
+  return found;
+}
+
+const renders = new Set(['attachShadow', 'insertAdjacentHTML', 'setHTMLUnsafe', 'createContextualFragment', 'parseHTMLUnsafe']);
+const fetches = new Set(['XMLHttpRequest', 'EventSource', 'WebSocket']);
+const everywhere = new Set(['document', 'window', 'globalThis', 'self', 'document.body', 'document.documentElement']);
+
+/**
+ * The problems in one of the web's modules (`ui/src/**`): its top level, how it defines elements, what it renders, fetches
+ * and listens to; an element file's shape besides. `entry` is src/main.ts, which may import the runtime for its effects.
+ *
+ * @param {string} code @param {string} file @param {{ entry?: boolean, element?: string | null }} [what]
+ * @returns {Problem[]}
+ */
+export function checkModule(code, file, what = {}) {
+  const program = parseAst(code, { lang: file.endsWith('.js') || file.endsWith('.mjs') ? 'js' : 'ts' }, file);
+  /** @type {Problem[]} */
+  const problems = [];
+  const raise = (rule, node, ...args) => problems.push({ rule, file, ...position(code, node.start), args });
+
+  for (const [node, text] of sideEffects(program, code, what.entry === true)) raise('WebSideEffect', node, file, text);
+
+  walk(program, (node) => {
+    if (node.type === 'CallExpression') {
+      const callee = path(node.callee);
+      const method = unwrap(node.callee)?.type === 'MemberExpression' && !unwrap(node.callee).computed ? unwrap(node.callee).property.name : null;
+      if (callee !== null && /^((window|globalThis|self)\.)?customElements\.define$/.test(callee)) {
+        const tag = unwrap(node.arguments[0]);
+        raise('WebDefine', node, file, tag?.type === 'Literal' ? `<${tag.value}>` : 'an element');
+      } else if (method !== null && renders.has(method)) {
+        raise('WebRenders', node, file, `calls ${method}`);
+      } else if (callee !== null && /^((window|globalThis|self)\.)?document\.(write|writeln)$/.test(callee)) {
+        raise('WebRenders', node, file, `calls ${callee}`);
+      } else if (callee !== null && /^((window|globalThis|self)\.)?fetch$/.test(callee)) {
+        raise('WebFetches', node, file, 'calls fetch');
+      } else if (callee !== null && /^((window|globalThis|self)\.)?navigator\.sendBeacon$/.test(callee)) {
+        raise('WebFetches', node, file, 'calls navigator.sendBeacon');
+      } else if (method === 'addEventListener') {
+        const target = path(unwrap(node.callee).object);
+        if (target !== null && everywhere.has(target)) {
+          const options = unwrap(node.arguments[2]);
+          const signalled =
+            options !== undefined &&
+            (options.type === 'Identifier' ||
+              options.type === 'MemberExpression' ||
+              (options.type === 'ObjectExpression' &&
+                options.properties.some((p) => p.type === 'SpreadElement' || (p.key?.type === 'Identifier' && p.key.name === 'signal'))));
+          if (!signalled) raise('WebGlobalListener', node, file, target);
+        }
+      }
+    } else if (node.type === 'NewExpression') {
+      const callee = path(node.callee);
+      if (callee !== null && fetches.has(callee.replace(/^(window|globalThis|self)\./, ''))) raise('WebFetches', node, file, `makes a ${callee.replace(/^(window|globalThis|self)\./, '')}`);
+      if (callee === 'DOMParser') raise('WebRenders', node, file, 'parses HTML with a DOMParser');
+    } else if (node.type === 'AssignmentExpression') {
+      const left = unwrap(node.left);
+      if (left?.type === 'MemberExpression' && !left.computed && (left.property.name === 'innerHTML' || left.property.name === 'outerHTML')) {
+        raise('WebRenders', node, file, `sets ${left.property.name}`);
+      }
+    }
+  });
+
+  if (typeof what.element === 'string') problems.push(...checkElement(program, code, file, what.element));
+  return problems;
+}
+
+/** An element file's shape: a valid tag for a name, its default export a class extending LeveeElement named for the tag. */
+function checkElement(program, code, file, tag) {
+  const problems = [];
+  const expected = tagName.test(tag) ? className(tag) : 'XName';
+  const raise = (node, wrong) => problems.push({ rule: 'WebElementShape', file, ...position(code, node?.start ?? 0), args: [tag, wrong, expected] });
+  if (!tagName.test(tag)) {
+    raise(null, `isn't named for a custom element's tag, which is a lowercase prefix, a hyphen and a name`);
+    return problems;
+  }
+  const leveeElement = new Set();
+  for (const statement of program.body) {
+    if (statement.type === 'ImportDeclaration' && statement.source.value === 'levee') {
+      for (const s of statement.specifiers) if (s.type === 'ImportSpecifier' && (s.imported.name ?? s.imported.value) === 'LeveeElement') leveeElement.add(s.local.name);
+    }
+  }
+  const exported = program.body.find((s) => s.type === 'ExportDefaultDeclaration');
+  let declared = exported?.declaration;
+  if (declared?.type === 'Identifier') {
+    declared = program.body.map((s) => (s.type === 'ExportNamedDeclaration' ? s.declaration : s)).find((s) => s?.type === 'ClassDeclaration' && s.id?.name === declared.name);
+  }
+  if (declared?.type !== 'ClassDeclaration' && declared?.type !== 'ClassExpression') {
+    raise(exported ?? null, `doesn't default-export a class`);
+    return problems;
+  }
+  const base = unwrap(declared.superClass);
+  if (base?.type !== 'Identifier' || !leveeElement.has(base.name)) {
+    raise(declared, `default-exports a class that extends ${base ? said(code, base) : 'nothing'}, not LeveeElement from 'levee'`);
+  }
+  if (declared.id?.name !== expected) raise(declared, `default-exports a class named ${declared.id?.name ?? 'nothing'}, not ${expected}, its tag's name`);
+  for (const member of declared.body.body) {
+    const name = member.key?.name;
+    if (member.type === 'MethodDefinition' && (name === 'connectedCallback' || name === 'disconnectedCallback')) {
+      raise(member, `overrides ${name}, which LeveeElement owns: it opens and ends each connection`);
+    }
+  }
+  walk(program, (node) => {
+    if (node.type === 'TSInterfaceDeclaration' && node.id.name === 'HTMLElementTagNameMap') {
+      for (const member of node.body.body) {
+        const key = member.key?.type === 'Literal' ? member.key.value : member.key?.name;
+        if (typeof key === 'string' && key !== tag) raise(member, `declares <${key}> in HTMLElementTagNameMap, where it's <${tag}>`);
+      }
+    }
+  });
+  return problems;
+}
+
+/** A stylesheet imported from a script: Vite would inject it when the script runs, after the page painted without it. */
+export function checkCssImport(source, importer) {
+  if (!/\.(css|scss|sass|less|styl|pcss)($|\?)/.test(source) || /[?&](url|raw)\b/.test(source)) return null;
+  return { rule: 'WebScriptCss', file: importer, line: 1, column: 1, args: [importer, source] };
+}
+
+/**
+ * The script a page loads: the entry and its static imports, then each element chunk its tags load. A page's tags are its
+ * own markup's and its layout's (a component with @Body, or the root with <html>); with no markup to read, every element.
+ *
+ * @param {{ fileName: string, size: number, imports: string[], tag: string | null, entry: boolean }[]} chunks gzipped sizes
+ * @param {{ file: string, tags: string[] }[]} pages
+ * @param {number} budget KB, gzipped
+ * @returns {Problem[]}
+ */
+export function checkBudget(chunks, pages, budget) {
+  const byName = new Map(chunks.map((c) => [c.fileName, c]));
+  const closure = (names, into) => {
+    for (const name of names) {
+      if (into.has(name) || !byName.has(name)) continue;
+      into.add(name);
+      closure(byName.get(name).imports, into);
+    }
+    return into;
+  };
+  const entry = closure(chunks.filter((c) => c.entry).map((c) => c.fileName), new Set());
+  const byTag = new Map(chunks.filter((c) => c.tag !== null).map((c) => [c.tag, c]));
+  const read = pages.length > 0 ? pages : [{ file: 'every element', tags: [...byTag.keys()] }];
+  const problems = [];
+  for (const page of read) {
+    const loaded = new Set(entry);
+    for (const tag of page.tags) if (byTag.has(tag)) closure([byTag.get(tag).fileName], loaded);
+    const total = [...loaded].reduce((sum, name) => sum + byName.get(name).size, 0);
+    if (total > budget * 1024) {
+      const parts = [...loaded].map((name) => `${basename(name)} ${(byName.get(name).size / 1024).toFixed(1)}`).join(', ');
+      problems.push({ rule: 'WebBudget', file: page.file, line: 1, column: 1, args: [page.file, (total / 1024).toFixed(1), parts, String(budget)] });
+    }
+  }
+  return problems;
+}
+
+/** The custom-element tags markup shows. */
+export function tagsIn(markup) {
+  return [...new Set([...markup.matchAll(/<([a-z][a-z0-9]*(?:-[a-z0-9]+)+)[\s/>]/g)].map((m) => m[1]))];
+}

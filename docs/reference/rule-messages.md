@@ -263,6 +263,78 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 … sends an idempotency key made of …, which the culture writes: a signed number, a decimal, a float, a date, an enum (a value no member names is written as a signed number), or any hole with a format is written one way on one worker and another on the next (Swedish writes -5 with U+2212, French writes 12,5), and every send a new act at the vendor. Fix: make the key of text, a Guid, a bool, a char or an unsigned integer, with no format in a hole; take anything else as a string the caller made (string amount)
 ```
 
+## LEVEE025: A web renders on the server, statically
+
+```text wrap
+… makes this web interactive (…), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render the component statically (no @rendermode, no AddInteractive*Components or AddInteractive*RenderMode, no blazor.web.js); give what needs the browser a light-DOM element around the server's markup (ui/src/elements/x-name.ts, export default class XName extends LeveeElement), and fetch with htmx (hx-get, hx-post) from an endpoint answering LeveeResults.Fragment<T>()
+```
+
+```text wrap
+… is a Razor Pages or MVC view in a Levee web, whose pages are Razor components. Fix: make it a component (Pages/Name.razor beginning @page "/route"), mapped by app.MapLeveeWeb<App>(); what htmx swaps is a component an endpoint answers with LeveeResults.Fragment<T>()
+```
+
+## LEVEE026: A web's styles are Tailwind's, linked in the head
+
+```text wrap
+… is scoped CSS, which Tailwind never sees and the build bundles apart from the web's stylesheet. Fix: style the component with Tailwind's classes over the theme's roles, in its markup (class="rounded-card bg-card text-card-foreground"); what a class can't say goes in ui/src/main.css, under @layer components
+```
+
+```text wrap
+… imports …, a stylesheet, from a script: Vite injects it when the script runs, after the page painted without it. Fix: import it from ui/src/main.css (@import "./money.css";), which <ViteAssets /> links in the head
+```
+
+## LEVEE027: Every element's tag has its file, and every element file its tag
+
+```text wrap
+<…> is an element's tag (its prefix, …-, is this web's elements'), but there's no ui/src/elements/….ts, so nothing ever defines it. Fix: add ui/src/elements/….ts, export default class … extends LeveeElement { protected connected(signal: AbortSignal): void { ... } }, or correct the tag
+```
+
+```text wrap
+ui/src/elements/….ts is an element no markup in this web shows, so it never loads. Fix: put <…> around the markup it enhances, or delete the file
+```
+
+## LEVEE028: A web's module only declares
+
+```text wrap
+… runs … as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone. Fix: a module holds imports, its element's class, and pure helpers and constants; do the work in the element's connected(signal), where it ends with the connection, and what every page needs is an element in the layout; only src/main.ts imports a module for its effects (import 'levee';)
+```
+
+## LEVEE029: Elements are defined only by Levee's loader
+
+```text wrap
+… defines … by hand (customElements.define), which loads its module on every page and races the loader. Fix: name the file for its tag, ui/src/elements/x-name.ts, and default-export its class: the loader defines it the first time a page shows <x-name>
+```
+
+## LEVEE030: An element file default-exports its element, named for its tag
+
+```text wrap
+ui/src/elements/….ts …. Fix: the file's name is its tag (a lowercase prefix, a hyphen and a name: x-money.ts), and it holds export default class … extends LeveeElement (import { LeveeElement } from 'levee'), whose connected(signal) does its work; declare global { interface HTMLElementTagNameMap { '…': … } } types querySelector('…')
+```
+
+## LEVEE031: An element enhances markup, never renders its own
+
+```text wrap
+… …: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in the element's markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment with htmx (hx-get, htmx.ajax); light DOM only, never a shadow root
+```
+
+## LEVEE032: An element fetches only through htmx
+
+```text wrap
+… …: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders: hx-get or hx-post on the markup, hx-trigger="name" fired by htmx.trigger(this, 'name'), or htmx.ajax('get', url, { target }); a live page follows its stream with hx-ext="sse" and sse-connect
+```
+
+## LEVEE033: A global listener ends with its connection
+
+```text wrap
+… listens on … without the connection's signal, so the listener outlives the element and is added again each time it connects. Fix: this.on(…, 'type', listener) in the element, or pass its connection's signal: ….addEventListener('type', listener, { signal })
+```
+
+## LEVEE034: A page's script stays within its budget
+
+```text wrap
+… loads … KB of script, gzipped (…), over the web's … KB budget: a web renders on the server, so script that grows is the client rendering. Fix: move the work to the server (a fragment htmx swaps, a value the server computes), or split the element so a page loads only what it shows; raise the budget (levee({ scriptBudget: n })) only for what has to run in the browser
+```
+
 ## LEVEE101: Every operation has a handler
 
 ```text wrap

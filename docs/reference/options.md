@@ -58,6 +58,21 @@ How one drain reads the audit and its share of what's observed.
 | `RetryWindow` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How long after its first send a call is still sent again. A write's key is the platform's for its `LeveeOptions.IdempotencyKeyLifetime` (24 hours, from just before its commit), so a window well inside that is what makes a retry find the first result rather than write again. |
 | `IdempotencyKeys` | `bool` | `true` | Whether each write carries an idempotency key. Off for a client that sends as no one (what anyone may do), whose caller the platform can't tell apart from anyone else's, so it holds no key: its writes are sent once, never retried. |
 
+## Levee.Web
+
+### LeveeWebOptions
+
+A web's settings. Each has the conventional default: a web sets none of them unless it moves away from it.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Ui` | `string` | `"ui"` | The web's Vite project, relative to its content root. |
+| `RunVite` | `bool` | `true` | Whether the host runs the web's Vite in Development. Off, it proxies a Vite you run yourself on `VitePort`. |
+| `VitePort` | `int` |  | The port Vite's dev server listens on, which the host proxies; 0 picks a free one as the host starts. |
+| `ViteStartTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(90)` | How long the host waits for Vite to listen, a first install included, before it refuses to start. |
+| `LiveKeepAlive` | `TimeSpan` | `TimeSpan.FromSeconds(15)` | How often an idle live page's stream sends something, so a proxy doesn't close it. |
+| `LiveRetry` | `TimeSpan` | `TimeSpan.FromSeconds(2)` | How long a browser waits to open a live page's stream again after it ended for a reason that may pass. |
+
 ## Levee.Http
 
 ### ProviderOptions

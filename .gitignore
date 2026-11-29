@@ -12,3 +12,6 @@ vibes.md
 
 # BenchmarkDotNet output: logs carry local paths, and can be huge.
 BenchmarkDotNet.Artifacts/
+
+# A Vite project's packages, and what a web's build copies in and writes.
+node_modules/

@@ -9,8 +9,6 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Levee/Levee.csproj" />
     <ProjectReference Include="../Levee.Client/Levee.Client.csproj" />
-    <!-- Vite's dev server, assets and its HMR websocket, served from the host's own origin. -->
-    <PackageReference Include="Yarp.ReverseProxy" />
     <InternalsVisibleTo Include="Levee.Web.Tests" />
     <!-- The reference pages read the startup checks they are generated from. -->
     <InternalsVisibleTo Include="Levee.Docs.Tests" />

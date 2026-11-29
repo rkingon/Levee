@@ -1,0 +1,75 @@
+import htmx from 'htmx.org';
+import 'htmx-ext-sse';
+import { defineMorph, holdMorphs, loud } from './morph.ts';
+
+/** htmx, configured once for every Levee web: the server renders, htmx swaps, and nothing a response carries runs as code. */
+export function configureHtmx(): void {
+  htmx.config.allowEval = false;
+  htmx.config.allowScriptTags = false;
+  htmx.config.responseHandling = [
+    { code: '204', swap: false },
+    { code: '[23]..', swap: true },
+    // A form refused (LeveeResults.Invalid) comes back as the form again, swapped where it is.
+    { code: '422', swap: true, error: false },
+    { code: '[45]..', swap: false, error: true },
+  ];
+  // Back and forward ask the server, as a page load: it holds what's true now, and a snapshot's token can predate a sign-in.
+  htmx.config.historyCacheSize = 0;
+  htmx.config.refreshOnHistoryMiss = true;
+  // An element's hx-* is bound as it's swapped in, not a tick later, so what's typed straight away isn't missed.
+  htmx.config.defaultSettleDelay = 0;
+  // What an element does is on the element: no hx-target or hx-swap inherited from a container it happens to sit in.
+  htmx.config.disableInheritance = true;
+  defineMorph();
+  holdMorphs();
+  sendAntiforgery();
+  followLive();
+}
+
+/** The page's token, on every request htmx sends that isn't a GET; replaced when a sign-in mid-page rotates it. */
+function sendAntiforgery(): void {
+  const meta = (): HTMLMetaElement | null => document.querySelector<HTMLMetaElement>('meta[name="levee-antiforgery"]');
+  document.addEventListener('htmx:configRequest', (event) => {
+    const detail = (event as CustomEvent<{ verb: string; headers: Record<string, string> }>).detail;
+    const token = meta();
+    const header = token?.dataset['header'];
+    if (detail.verb === 'get' || token === null || header === undefined || token.content.length === 0) return;
+    detail.headers[header] = token.content;
+  });
+  document.addEventListener('levee:antiforgery', (event) => {
+    const token = (event as CustomEvent<{ token?: string }>).detail?.token;
+    const held = meta();
+    if (held !== null && typeof token === 'string') held.content = token;
+  });
+}
+
+/**
+ * A live page's stream: one per page. Ended for good (`levee:closed`, the caller signed out or lost access), it's closed
+ * rather than opened again, and the failure is shown by the layout's `<levee-failure>`; ended otherwise, the browser opens
+ * it again and the page reads it whole.
+ */
+function followLive(): void {
+  const followed = new WeakSet<EventSource>();
+  document.addEventListener('htmx:sseOpen', (event) => {
+    const source = (event as CustomEvent<{ source: EventSource }>).detail.source;
+    const element = event.target;
+    if (followed.has(source)) return;
+    followed.add(source);
+    source.addEventListener('levee:closed', (message) => {
+      source.close();
+      let problem: unknown = null;
+      try {
+        problem = JSON.parse((message as MessageEvent<string>).data);
+      } catch {
+        problem = null;
+      }
+      (element instanceof Element ? element : document).dispatchEvent(new CustomEvent('levee:failed', { bubbles: true, detail: problem }));
+    });
+  });
+  if (import.meta.env.DEV) {
+    document.addEventListener('DOMContentLoaded', () => {
+      const streams = document.querySelectorAll('[sse-connect]').length;
+      if (streams > 1) loud(`This page opens ${streams} live streams (sse-connect); a page follows one, which every live element shares.`);
+    });
+  }
+}

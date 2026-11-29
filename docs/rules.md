@@ -864,6 +864,196 @@ its adapter: Application can't reference an adapter (LEVEE002), so they can't le
 gathers what the vendor sent beyond its members (`[JsonExtensionData]`): no log holds a body, so what it gathers goes
 nowhere but the adapter's mapping.
 
+## LEVEE025: A web renders on the server, statically
+
+A Levee web renders every page on the server with Razor components' static rendering, swaps what changes with htmx, and
+gives what needs the browser a light-DOM element. An interactive render mode (`@rendermode`, `RenderMode.InteractiveServer`,
+`AddInteractiveServerComponents`, WebAssembly, Auto) or Blazor's script (`blazor.web.js`) moves rendering to a circuit or
+the browser: state the server no longer holds, a second way to do everything, and a socket per tab. Razor Pages and MVC
+views (`.cshtml`, `AddRazorPages`, `AddControllersWithViews`) are a second page model beside the components. Held only in a
+project that references Levee.Web.
+
+```csharp
+// Wrong: a circuit per tab, rendering where the server can't see it
+builder.Services.AddRazorComponents().AddInteractiveServerComponents();
+app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
+
+// Right: static rendering, htmx and elements for the rest
+builder.Services.AddLeveeWeb();
+app.MapLeveeWeb<App>();
+```
+
+```razor
+@* Wrong *@
+@rendermode InteractiveServer
+<button @onclick="Add">Add</button>
+
+@* Right: the server renders, htmx asks it again *@
+<button hx-post="/notes" hx-target="#notes" hx-swap="beforeend">Add</button>
+```
+
+## LEVEE026: A web's styles are Tailwind's, linked in the head
+
+A web's styles are Tailwind's classes over the theme's roles (`LeveeTheme`, emitted by `<ThemeVariables>` and mapped by
+Levee's `theme.css`), in one stylesheet `<ViteAssets />` links in the head, so the first paint is styled and every brand
+shares it. Scoped CSS (`Component.razor.css`) is a stylesheet Tailwind never sees, bundled apart from the web's own; a
+stylesheet imported from a script (`import './money.css'`) is injected by Vite when the script runs, after the page painted
+without it. The build refuses the first; Levee's Vite plugin the second.
+
+```ts
+// Wrong: in ui/src/elements/x-money.ts
+import './money.css';
+```
+
+```css
+/* Right: in ui/src/main.css, linked in the head */
+@import "../.levee/theme.css";
+@import "./money.css";
+```
+
+## LEVEE027: Every element's tag has its file, and every element file its tag
+
+An element is defined by the loader the first time a page shows its tag, from `ui/src/elements/<tag>.ts`: the file's
+name is the tag. A tag in markup with the web's elements' prefix and no file is never defined (a typo, or a file never
+written), and the markup it wraps silently does nothing; an element file no markup shows never loads. The build reads the
+web's `.razor` files and its element files; the prefixes are those of its element files, Levee's own (`levee-`), and
+`<LeveeElementPrefix>` when the web sets one before its first element.
+
+```razor
+@* Wrong: ui/src/elements/x-money.ts exists, but the tag is misspelled *@
+<x-mony><input name="amount" /></x-mony>
+
+@* Right *@
+<x-money><input name="amount" /></x-money>
+```
+
+## LEVEE028: A web's module only declares
+
+A web's module is loaded once, the first time a page needs it, and never again: what its top level does (a listener on
+the document, a timer, a DOM read, a `let` every element shares) happens at no time the page chose, and is never undone
+when the element leaves. A module holds imports, its element's class, and pure helpers and constants (literals, functions,
+`new Map()`, `new Intl.NumberFormat(...)`); work goes in the element's `connected(signal)`, and what every page needs is an
+element in the layout. Only `src/main.ts` imports a module for its effects (`import 'levee';`). Raised by Levee's Vite plugin.
+
+```ts
+// Wrong: runs once, whenever the module first loads, and never stops
+document.addEventListener('keydown', onKey);
+let open = false;
+
+// Right
+export default class XMenu extends LeveeElement {
+  #open = false;
+  protected connected(): void {
+    this.on(document, 'keydown', (event) => this.#key(event));
+  }
+}
+```
+
+## LEVEE029: Elements are defined only by Levee's loader
+
+The loader defines an element the first time a page shows its tag, loading its module then. `customElements.define` by
+hand loads the module on every page (it has to run to define), and races the loader for the tag. Raised by Levee's Vite
+plugin.
+
+```ts
+// Wrong
+customElements.define('x-money', XMoney);
+
+// Right: ui/src/elements/x-money.ts
+export default class XMoney extends LeveeElement { ... }
+```
+
+## LEVEE030: An element file default-exports its element, named for its tag
+
+An element file is `ui/src/elements/<tag>.ts`, its name a custom element's (a lowercase prefix, a hyphen and a name), and
+it default-exports one class extending `LeveeElement` from `'levee'`, named for its tag (`x-money` is `XMoney`). The base
+class owns `connectedCallback` and `disconnectedCallback`: it opens each connection's `AbortController` and ends it, so an
+element that overrides them leaks what it set up. `HTMLElementTagNameMap` names the tag the file is. Raised by Levee's Vite
+plugin.
+
+```ts
+// Wrong: in ui/src/elements/x-money.ts
+export class Money extends HTMLElement {
+  connectedCallback() { this.addEventListener('input', format); }
+}
+
+// Right
+import { LeveeElement } from 'levee';
+
+export default class XMoney extends LeveeElement {
+  protected connected(): void {
+    this.on(this, 'input', () => this.#format());
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'x-money': XMoney;
+  }
+}
+```
+
+## LEVEE031: An element enhances markup, never renders its own
+
+The server renders what a page shows, so it has one source: styled, escaped and tested where the data is. An element that
+writes HTML (`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, a `DOMParser`) renders a second copy in the
+browser, unescaped unless it remembers to; one with a shadow root hides its markup from the theme and from htmx. Raised by
+Levee's Vite plugin.
+
+```ts
+// Wrong
+this.innerHTML = `<li>${message}</li>`;
+
+// Right: the server rendered a <template>; the element clones it and sets text
+const item = this.querySelector('template')!.content.cloneNode(true) as DocumentFragment;
+item.querySelector('[data-slot="message"]')!.textContent = message;
+this.querySelector('[data-items]')!.append(item);
+```
+
+## LEVEE032: An element fetches only through htmx
+
+An element that fetches (`fetch`, `XMLHttpRequest`, `EventSource`, `WebSocket`, `navigator.sendBeacon`) decides what the
+page shows from data the server didn't render, and is the start of a client that renders it. htmx fetches HTML the server
+renders, with the page's antiforgery token and its failure handling; a live page follows its one stream with htmx's SSE
+extension. Raised by Levee's Vite plugin.
+
+```ts
+// Wrong
+const options = await (await fetch(`/addresses?q=${query}`)).json();
+
+// Right: the markup says what to fetch; the element only triggers it
+// <input hx-get="/addresses" hx-trigger="search" hx-target="#options">
+htmx.trigger(this.#input, 'search');
+```
+
+## LEVEE033: A global listener ends with its connection
+
+A listener on `document` or `window` outlives the element that added it unless it's given the connection's signal: the
+element leaves (a swap, a morph that moves it), and its handler keeps running on a node that's gone, then is added again
+when it reconnects. `this.on(target, type, listener)` passes the connection's signal; so does `{ signal }` by hand. Raised
+by Levee's Vite plugin.
+
+```ts
+// Wrong
+document.addEventListener('levee:toast', show);
+
+// Right
+this.on(document, 'levee:toast', show);
+document.addEventListener('levee:toast', show, { signal });
+```
+
+## LEVEE034: A page's script stays within its budget
+
+A web renders on the server; its script enhances. A page's script is its entry (`src/main.ts`, the runtime and htmx) and the
+chunks its tags load (its own markup's and its layout's), gzipped; over the budget (`levee({ scriptBudget: 40 })`, in KB),
+the build fails, since script that keeps growing is the client rendering. The budget is the web's to raise for what must
+run in the browser. Raised by Levee's Vite plugin as `vite build` (and so `dotnet publish`) runs.
+
+```ts
+// vite.config.ts: a web with a chart that has to draw in the browser
+export default defineConfig({ plugins: [levee({ scriptBudget: 60 }), tailwindcss()] });
+```
+
 ## LEVEE101: Every operation has a handler
 
 ```csharp

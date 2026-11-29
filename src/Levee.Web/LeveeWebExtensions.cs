@@ -36,7 +36,7 @@ public static class LeveeWebServiceCollectionExtensions
         services.AddSingleton<ViteEndpoint>();
         services.AddHostedService<ManifestAtStart>();
         services.AddHostedService<ViteDevServer>();
-        services.AddHttpForwarder();
+        services.AddSingleton<ViteProxy>();
         return services;
     }
 }
@@ -56,8 +56,9 @@ public static class LeveeWebApplicationExtensions
         var environment = app.Services.GetRequiredService<IWebHostEnvironment>();
         if (environment.IsDevelopment())
         {
-            var vite = app.Services.GetRequiredService<ViteEndpoint>();
-            app.MapForwarder(ViteLayout.DevBase + "{**path}", vite.Url.ToString().TrimEnd('/'));
+            var proxy = app.Services.GetRequiredService<ViteProxy>();
+            app.UseWebSockets();
+            app.Map(ViteLayout.DevBase.TrimEnd('/'), vite => vite.Run(proxy.ForwardAsync));
         }
         else
         {
