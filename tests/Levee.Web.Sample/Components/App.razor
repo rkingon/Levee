@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Levee.Web sample</title>
+    <ThemeVariables Theme="Brand.Theme" />
+    <ViteAssets />
+</head>
+<body class="bg-background font-sans text-foreground">
+    <Routes />
+    <levee-toasts class="block">
+        <ol data-toasts aria-live="polite" class="fixed bottom-4 right-4 flex flex-col gap-2"></ol>
+        <template><li data-toast role="status" class="rounded-card bg-card p-4 shadow-card"><span data-slot="message"></span><button type="button" data-dismiss>Dismiss</button></li></template>
+    </levee-toasts>
+    <levee-failure class="block">
+        <div data-failure hidden role="alert" class="rounded-card bg-destructive p-4 text-destructive-foreground"><p data-slot="message">Something went wrong. Try again.</p><small data-slot="trace"></small><button type="button" data-dismiss>Dismiss</button></div>
+    </levee-failure>
+    <levee-focus></levee-focus>
+</body>
+</html>

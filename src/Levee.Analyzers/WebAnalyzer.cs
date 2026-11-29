@@ -1,0 +1,182 @@
+using System.Collections.Immutable;
+using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
+using Microsoft.CodeAnalysis.Text;
+
+namespace Levee.Analyzers;
+
+/// <summary>
+/// A project that references Levee.Web is held to its stack. LEVEE025: pages render on the server, statically (no interactive
+/// render mode, no Blazor script, no Razor Pages or MVC views). LEVEE026: no scoped CSS, which Tailwind never sees. LEVEE027:
+/// a tag with the web's elements' prefix has its element file, and an element file is shown by some markup. Levee.Web's Vite
+/// plugin holds the scripts themselves; this reads the markup Razor gives the analyzers and the files Levee.Web's targets add.
+/// </summary>
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class WebAnalyzer : DiagnosticAnalyzer
+{
+    private const string PrefixProperty = "build_property.LeveeElementPrefix";
+
+    /// <summary>The page-wide elements Levee.Web's runtime has (ui/runtime/elements): a layout shows them, no web writes them.</summary>
+    internal static readonly ImmutableArray<string> LeveeTags = ImmutableArray.Create("levee-failure", "levee-focus", "levee-toasts");
+
+    /// <summary>Hyphenated names SVG and MathML have, which are no custom element's.</summary>
+    private static readonly ImmutableHashSet<string> Reserved = ImmutableHashSet.Create(
+        "annotation-xml", "color-profile", "font-face", "font-face-src", "font-face-uri", "font-face-format", "font-face-name", "missing-glyph");
+
+    private static readonly ImmutableHashSet<string> InteractiveSetup = ImmutableHashSet.Create(
+        "AddInteractiveServerComponents", "AddInteractiveWebAssemblyComponents", "AddInteractiveServerRenderMode", "AddInteractiveWebAssemblyRenderMode",
+        "AddServerSideBlazor", "MapBlazorHub");
+
+    private static readonly ImmutableHashSet<string> Views = ImmutableHashSet.Create(
+        "AddRazorPages", "MapRazorPages", "AddControllersWithViews", "AddMvc", "MapControllerRoute", "MapDefaultControllerRoute", "MapAreaControllerRoute");
+
+    private static readonly ImmutableHashSet<string> InteractiveModes = ImmutableHashSet.Create(
+        "InteractiveServerRenderMode", "InteractiveWebAssemblyRenderMode", "InteractiveAutoRenderMode");
+
+    private static readonly Regex Comments = new(@"@\*.*?\*@|<!--.*?-->", RegexOptions.Singleline | RegexOptions.Compiled);
+    private static readonly Regex RenderMode = new(@"@rendermode\b", RegexOptions.Compiled);
+    private static readonly Regex BlazorScript = new(@"blazor\.(web|server|webassembly)\.js", RegexOptions.Compiled);
+    private static readonly Regex Tag = new(@"<([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?=[\s/>])", RegexOptions.Compiled);
+
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
+        ImmutableArray.Create(Descriptors.WebInteractive, Descriptors.WebViews, Descriptors.WebScopedCss, Descriptors.WebTagWithoutElement, Descriptors.WebElementUnused);
+
+    public override void Initialize(AnalysisContext context)
+    {
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+        context.EnableConcurrentExecution();
+        context.RegisterCompilationStartAction(start =>
+        {
+            if (!start.Compilation.ReferencedAssemblyNames.Any(a => a.Name == "Levee.Web") || Roles.IsTest(Roles.Of(start.Options)))
+            {
+                return;
+            }
+            start.RegisterOperationAction(OnSetup, OperationKind.Invocation, OperationKind.PropertyReference, OperationKind.ObjectCreation);
+            var web = new Lazy<Markup>(() => Markup.Read(start.Options, start.CancellationToken));
+            start.RegisterAdditionalFileAction(file => OnFile(file, web.Value));
+        });
+    }
+
+    private static void OnSetup(OperationAnalysisContext context)
+    {
+        switch (context.Operation)
+        {
+            case IInvocationOperation invocation when FromAspNetCore(invocation.TargetMethod):
+                var name = invocation.TargetMethod.Name;
+                if (InteractiveSetup.Contains(name))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebInteractive, invocation.Syntax.GetLocation(), $"{name}()", "Blazor's circuit or WebAssembly"));
+                }
+                else if (Views.Contains(name))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebViews, invocation.Syntax.GetLocation(), $"{name}()"));
+                }
+                break;
+            case IPropertyReferenceOperation { Property: { ContainingType.Name: "RenderMode" } property } reference
+                when FromAspNetCore(property) && property.Name.StartsWith("Interactive", StringComparison.Ordinal):
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebInteractive, reference.Syntax.GetLocation(), $"RenderMode.{property.Name}", "an interactive render mode"));
+                break;
+            case IObjectCreationOperation { Type: { } type } creation when InteractiveModes.Contains(type.Name) && FromAspNetCore(type):
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebInteractive, creation.Syntax.GetLocation(), $"new {type.Name}()", "an interactive render mode"));
+                break;
+        }
+    }
+
+    private static bool FromAspNetCore(ISymbol symbol) => symbol.ContainingAssembly?.Name.StartsWith("Microsoft.AspNetCore", StringComparison.Ordinal) == true;
+
+    private static void OnFile(AdditionalFileAnalysisContext context, Markup web)
+    {
+        var path = context.AdditionalFile.Path;
+        var name = Path.GetFileName(path);
+        if (name.EndsWith(".razor.css", StringComparison.OrdinalIgnoreCase))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebScopedCss, Whole(path), name));
+            return;
+        }
+        if (name.EndsWith(".cshtml", StringComparison.OrdinalIgnoreCase))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebViews, Whole(path), name));
+            return;
+        }
+        if (Markup.IsElement(path))
+        {
+            var tag = Path.GetFileNameWithoutExtension(path);
+            if (!web.Shown.Contains(tag))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebElementUnused, Whole(path), tag));
+            }
+            return;
+        }
+        if (!name.EndsWith(".razor", StringComparison.OrdinalIgnoreCase) || context.AdditionalFile.GetText(context.CancellationToken) is not { } text)
+        {
+            return;
+        }
+        var source = Markup.Uncommented(text.ToString());
+        foreach (Match mode in RenderMode.Matches(source))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebInteractive, At(path, text, mode), $"{name}'s @rendermode", "an interactive render mode"));
+        }
+        foreach (Match script in BlazorScript.Matches(source))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebInteractive, At(path, text, script), $"{name}'s {script.Value}", "Blazor's script, which opens a circuit"));
+        }
+        foreach (Match found in Tag.Matches(source))
+        {
+            var tag = found.Groups[1].Value;
+            var prefix = tag.Substring(0, tag.IndexOf('-'));
+            if (!Reserved.Contains(tag) && web.Prefixes.Contains(prefix) && !web.Elements.Contains(tag))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebTagWithoutElement, At(path, text, found), tag, prefix, ClassName(tag)));
+            }
+        }
+    }
+
+    private static string ClassName(string tag) =>
+        string.Concat(tag.Split('-').Where(p => p.Length > 0).Select(p => char.ToUpperInvariant(p[0]) + p.Substring(1)));
+
+    private static Location Whole(string path) => Location.Create(path, default, default);
+
+    private static Location At(string path, SourceText text, Match match)
+    {
+        // Comments were blanked to the same length, so an offset in the uncommented source is the file's.
+        var span = new TextSpan(match.Index, match.Length);
+        return Location.Create(path, span, text.Lines.GetLinePositionSpan(span));
+    }
+
+    /// <summary>The web's element files and the tags its markup shows, read once for a compilation.</summary>
+    private sealed class Markup(ImmutableHashSet<string> elements, ImmutableHashSet<string> prefixes, ImmutableHashSet<string> shown)
+    {
+        public ImmutableHashSet<string> Elements { get; } = elements;
+
+        public ImmutableHashSet<string> Prefixes { get; } = prefixes;
+
+        public ImmutableHashSet<string> Shown { get; } = shown;
+
+        /// <summary>A web's element file: ui/src/elements/&lt;tag&gt;.ts.</summary>
+        public static bool IsElement(string path)
+        {
+            var normalized = path.Replace('\\', '/');
+            return normalized.EndsWith(".ts", StringComparison.Ordinal) && !normalized.EndsWith(".d.ts", StringComparison.Ordinal)
+                && normalized.Contains("/src/elements/") && normalized.IndexOf('/', normalized.LastIndexOf("/src/elements/", StringComparison.Ordinal) + 14) < 0;
+        }
+
+        /// <summary>Razor and HTML comments blanked to spaces, so what's commented out isn't markup, and offsets hold.</summary>
+        public static string Uncommented(string source) => Comments.Replace(source, m => Regex.Replace(m.Value, @"[^\n]", " "));
+
+        public static Markup Read(AnalyzerOptions options, CancellationToken ct)
+        {
+            var elements = options.AdditionalFiles.Where(f => IsElement(f.Path)).Select(f => Path.GetFileNameWithoutExtension(f.Path)).ToImmutableHashSet();
+            var prefixes = elements.Concat(LeveeTags).Where(t => t.IndexOf('-') > 0).Select(t => t.Substring(0, t.IndexOf('-'))).ToImmutableHashSet();
+            if (options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(PrefixProperty, out var declared) && declared.Trim().TrimEnd('-') is { Length: > 0 } prefix)
+            {
+                prefixes = prefixes.Add(prefix);
+            }
+            var shown = options.AdditionalFiles.Where(f => f.Path.EndsWith(".razor", StringComparison.OrdinalIgnoreCase))
+                .SelectMany(f => f.GetText(ct) is { } text ? Tag.Matches(Uncommented(text.ToString())).Cast<Match>().Select(m => m.Groups[1].Value) : [])
+                .ToImmutableHashSet();
+            return new Markup(elements.Union(LeveeTags), prefixes, shown);
+        }
+    }
+}

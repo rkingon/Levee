@@ -25,6 +25,44 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   characters at most, with no `%`, `#` or `?` outside a parameter; a trigger of 128 at most, letters, digits and `-_.:[]`;
   1024 characters in all), dropped otherwise, never the call's failure.
 
+### Levee.Web (new)
+- The plumbing every app's web rewrote, for a project that references it: `AddLeveeWeb()` and `app.MapLeveeWeb<App>()`.
+  Razor components rendered on the server, statically; Vite's build linked from its manifest by `<ViteAssets />` (styles
+  in the head, the build's hashed assets served `immutable`, an element's chunk never preloaded), and in Development the
+  dev server's URLs on the host's own origin, Vite and its HMR websocket proxied by the host. The host runs the web's Vite
+  in Development only (installed from the lockfile, npm's, pnpm's or yarn's, when `node_modules` is missing; its output the
+  host's log; its tree killed on stop; Vite exits when the host's pid does), never under a test server; Node missing or
+  too old refuses the start with its `Fix:`. Outside Development, a web starts only with Vite's manifest, its entries and
+  every file they link (startup checks, area Webs).
+- `dotnet publish` builds the web's assets: the package's `LeveeWebBuildUi` target installs from the lockfile and runs
+  `vite build` into `wwwroot/dist`, published with its manifest (`LeveeWebSkipUi=true` where a Node stage builds them).
+  Every build copies Levee's runtime, Vite plugin and theme into the web's `ui/.levee` (ignored by its own `.gitignore`);
+  nothing ships to npm.
+- htmx: `HtmxRequestExtensions` (`IsHtmx`, `IsHtmxBoosted`, `IsHtmxHistoryRestore`, `WantsFragment`, `HtmxTarget`,
+  `HtmxTrigger`, `HtmxTriggerName`, `HtmxCurrentUrl`), `HtmxResponseExtensions` (`HxTrigger`, adding up into one
+  `HX-Trigger`; `HxToast`; `HxRetarget`, `HxReswap`, `HxLocation`, `HxRedirect`, `HxRefresh`, `HxPushUrl`,
+  `HxReplaceUrl`), `LeveeResults.Fragment<T>()`, `LeveeResults.Invalid<TForm>()` (the form again, 422, swapped where it
+  is), `LeveeResults.Failure(error)` (to htmx the problem at its kind's status, a sign-out reloading the page; to a page,
+  its status for the app's status pages) and `LeveeResults.Answer(result, ok, invalid)`. Antiforgery on every request
+  that isn't a GET (htmx's header from `<ViteAssets />`'s meta; an endpoint that takes a post from elsewhere says
+  `DisableAntiforgery()`), and `HttpContext.RotateAntiforgery(user)` after a sign-in mid-page. Each request's calls
+  through `LeveeClient` carry its page's route template and htmx trigger (`Levee-Ui`).
+- The theme: `LeveeTheme`, the roles every page is styled by (colors, light and dark; radii; fonts; a card's shadow),
+  each required, emitted by `<ThemeVariables Theme="..." />` as `--theme-*` variables; Levee's `theme.css` maps
+  Tailwind v4's theme onto them with Tailwind's defaults removed, so one stylesheet serves every brand.
+- Live pages: `LeveeClient.Live(subscription, item => LiveEvent.Changed("notes"))` opens a subscription as the page's
+  caller and streams it to the browser as server-sent events for htmx's SSE extension, one event per item: a change
+  elements fetch again on, or HTML made as it streams (`LiveEvent.Html`, rendered with `Fragments`). Ended for a reason
+  that may pass, the browser opens it again; refused (a recheck, a sign-out), its last event is `levee:closed` with the
+  problem and the browser doesn't. `LeveeWebOptions.LiveKeepAlive`, `LiveRetry`.
+- The script runtime, TypeScript in the package: `LeveeElement` (one `AbortController` per connection: `signal`,
+  `on`, `every`, `later`, `observe`), the loader (a file in `ui/src/elements` is its tag, loaded the first time a page
+  shows it; nothing else defines elements), htmx configured once (eval and script tags off, 422 swapped with error false,
+  history from the server, settle delay 0, attribute inheritance off), Levee's own morph extension (idiomorph's
+  evaluates its config) with one policy, `data-client-owned` (attributes, or `children`, a morph leaves), and a morph
+  with no extension in scope loud in development; the page-wide elements a layout shows: `<levee-toasts>`,
+  `<levee-focus>`, `<levee-failure>`.
+
 ### Generator and analyzers
 - A `Web` role (`<LeveeRole>Web</LeveeRole>`): a process serving pages, or the plumbing an app's webs share. It
   references Kernel, Contracts, Client and Web, and only a test or another web references it (LEVEE002). It reaches the
@@ -43,6 +81,16 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   `ProtectKeysWith*`). It composes its own process, so it may take `TimeProvider.System` (LEVEE003) and locate services
   (LEVEE005); it drives no application (LEVEE013) and makes no principal the platform would run as, so LEVEE021 doesn't
   hold it, as it doesn't a Client. No existing role changes.
+- The web's rules, held only in a project that references `Levee.Web`. In the build: LEVEE025 (an interactive render
+  mode, Blazor's script, Razor Pages or MVC views), LEVEE026 (scoped CSS), LEVEE027 (a tag with the web's elements'
+  prefix and no element file, an element file no markup shows; `<LeveeElementPrefix>`). In Levee's Vite plugin, from
+  rolldown's parse: LEVEE026 (CSS imported from a script), LEVEE028 (a module's top-level side effect), LEVEE029
+  (`customElements.define` by hand), LEVEE030 (an element file's shape: its tag, its default class extending
+  `LeveeElement` named for it, its lifecycle left to the base), LEVEE031 (an element that renders: `innerHTML`, a shadow
+  root...), LEVEE032 (one that fetches), LEVEE033 (a document or window listener without the connection's signal),
+  LEVEE034 (a page's script over its budget, `levee({ scriptBudget })`). The plugin's messages are the descriptors',
+  written to the package's `ui/rules.json` by `tests/Levee.Docs.Tests`, and print as MSBuild reads an error, so
+  `dotnet publish` fails with the LEVEE id.
 - LEVEE012's title is now "The core and a web do no I/O of their own", and LEVEE008's "The core and a web reference only
   the packages they may". LEVEE002's messages and LEVEE003's name what a Client or a Web does instead.
 

@@ -1,0 +1,10 @@
+<ul id="notes" class="flex flex-col gap-2">
+    @foreach (var note in Notes)
+    {
+        <li class="rounded-card bg-card p-4 text-card-foreground">@note.Text</li>
+    }
+</ul>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<NoteView> Notes { get; set; } = [];
+}

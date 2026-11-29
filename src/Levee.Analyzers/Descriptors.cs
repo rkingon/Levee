@@ -356,12 +356,79 @@ internal static class Descriptors
         "LEVEE119", "A product event is declared, never improvised",
         "ProductEvent.{0} is compared to \"{1}\", a name written by hand: a typo compiles, and renaming the operation or its [ProductEvent] passes the comparison by without a word. Fix: ask by type, e.Is<IssueInvoice>() (an operation, or a [ProductEvent] record), or select it on the drain, o.Filter.On<IssueInvoice>()");
 
+    /// <summary>
+    /// The tag of a rule Levee's Vite plugin raises over a web's scripts, not the compiler: its message is written to
+    /// src/Levee.Web/ui/rules.json, which the plugin reads, so both say what <c>dotnet levee explain</c> says.
+    /// </summary>
+    public const string Vite = "LeveeVite";
+
+    public static readonly DiagnosticDescriptor WebInteractive = Rule(
+        "LEVEE025", "A web renders on the server, statically",
+        "{0} makes this web interactive ({1}), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render the component statically (no @rendermode, no AddInteractive*Components or AddInteractive*RenderMode, no blazor.web.js); give what needs the browser a light-DOM element around the server's markup (ui/src/elements/x-name.ts, export default class XName extends LeveeElement), and fetch with htmx (hx-get, hx-post) from an endpoint answering LeveeResults.Fragment<T>()");
+
+    public static readonly DiagnosticDescriptor WebViews = Rule(
+        "LEVEE025", "A web renders on the server, statically",
+        "{0} is a Razor Pages or MVC view in a Levee web, whose pages are Razor components. Fix: make it a component (Pages/Name.razor beginning @page \"/route\"), mapped by app.MapLeveeWeb<App>(); what htmx swaps is a component an endpoint answers with LeveeResults.Fragment<T>()");
+
+    public static readonly DiagnosticDescriptor WebScopedCss = Rule(
+        "LEVEE026", "A web's styles are Tailwind's, linked in the head",
+        "{0} is scoped CSS, which Tailwind never sees and the build bundles apart from the web's stylesheet. Fix: style the component with Tailwind's classes over the theme's roles, in its markup (class=\"rounded-card bg-card text-card-foreground\"); what a class can't say goes in ui/src/main.css, under @layer components");
+
+    public static readonly DiagnosticDescriptor WebScriptCss = Rule(
+        "LEVEE026", "A web's styles are Tailwind's, linked in the head",
+        "{0} imports {1}, a stylesheet, from a script: Vite injects it when the script runs, after the page painted without it. Fix: import it from ui/src/main.css (@import \"./money.css\";), which <ViteAssets /> links in the head",
+        Vite);
+
+    public static readonly DiagnosticDescriptor WebTagWithoutElement = Rule(
+        "LEVEE027", "Every element's tag has its file, and every element file its tag",
+        "<{0}> is an element's tag (its prefix, {1}-, is this web's elements'), but there's no ui/src/elements/{0}.ts, so nothing ever defines it. Fix: add ui/src/elements/{0}.ts, export default class {2} extends LeveeElement {{ protected connected(signal: AbortSignal): void {{ ... }} }}, or correct the tag");
+
+    public static readonly DiagnosticDescriptor WebElementUnused = Rule(
+        "LEVEE027", "Every element's tag has its file, and every element file its tag",
+        "ui/src/elements/{0}.ts is an element no markup in this web shows, so it never loads. Fix: put <{0}> around the markup it enhances, or delete the file");
+
+    public static readonly DiagnosticDescriptor WebSideEffect = Rule(
+        "LEVEE028", "A web's module only declares",
+        "{0} runs {1} as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone. Fix: a module holds imports, its element's class, and pure helpers and constants; do the work in the element's connected(signal), where it ends with the connection, and what every page needs is an element in the layout; only src/main.ts imports a module for its effects (import 'levee';)",
+        Vite);
+
+    public static readonly DiagnosticDescriptor WebDefine = Rule(
+        "LEVEE029", "Elements are defined only by Levee's loader",
+        "{0} defines {1} by hand (customElements.define), which loads its module on every page and races the loader. Fix: name the file for its tag, ui/src/elements/x-name.ts, and default-export its class: the loader defines it the first time a page shows <x-name>",
+        Vite);
+
+    public static readonly DiagnosticDescriptor WebElementShape = Rule(
+        "LEVEE030", "An element file default-exports its element, named for its tag",
+        "ui/src/elements/{0}.ts {1}. Fix: the file's name is its tag (a lowercase prefix, a hyphen and a name: x-money.ts), and it holds export default class {2} extends LeveeElement (import {{ LeveeElement }} from 'levee'), whose connected(signal) does its work; declare global {{ interface HTMLElementTagNameMap {{ '{0}': {2} }} }} types querySelector('{0}')",
+        Vite);
+
+    public static readonly DiagnosticDescriptor WebRenders = Rule(
+        "LEVEE031", "An element enhances markup, never renders its own",
+        "{0} {1}: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in the element's markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment with htmx (hx-get, htmx.ajax); light DOM only, never a shadow root",
+        Vite);
+
+    public static readonly DiagnosticDescriptor WebFetches = Rule(
+        "LEVEE032", "An element fetches only through htmx",
+        "{0} {1}: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders: hx-get or hx-post on the markup, hx-trigger=\"name\" fired by htmx.trigger(this, 'name'), or htmx.ajax('get', url, {{ target }}); a live page follows its stream with hx-ext=\"sse\" and sse-connect",
+        Vite);
+
+    public static readonly DiagnosticDescriptor WebGlobalListener = Rule(
+        "LEVEE033", "A global listener ends with its connection",
+        "{0} listens on {1} without the connection's signal, so the listener outlives the element and is added again each time it connects. Fix: this.on({1}, 'type', listener) in the element, or pass its connection's signal: {1}.addEventListener('type', listener, {{ signal }})",
+        Vite);
+
+    public static readonly DiagnosticDescriptor WebBudget = Rule(
+        "LEVEE034", "A page's script stays within its budget",
+        "{0} loads {1} KB of script, gzipped ({2}), over the web's {3} KB budget: a web renders on the server, so script that grows is the client rendering. Fix: move the work to the server (a fragment htmx swaps, a value the server computes), or split the element so a page loads only what it shows; raise the budget (levee({{ scriptBudget: n }})) only for what has to run in the browser",
+        Vite);
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
         "LEVEE001", "LEVEE002", "LEVEE003", "LEVEE004", "LEVEE005", "LEVEE006", "LEVEE007", "LEVEE008", "LEVEE009",
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
-        "LEVEE021", "LEVEE022", "LEVEE023",
+        "LEVEE021", "LEVEE022", "LEVEE023", "LEVEE025", "LEVEE026", "LEVEE027", "LEVEE028", "LEVEE029", "LEVEE030",
+        "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119",
     ];

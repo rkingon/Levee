@@ -450,3 +450,65 @@ The drain … has no connection string, so it can't read the audit. Fix: set o.C
 ```text wrap
 ….… acts … and names a key header, …: a key is what an Acts.ByKey action is held by. Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.
 ```
+
+## Webs
+
+### Asset missing
+
+```text wrap
+The web's Vite manifest (…) links …, which isn't in …: a page would ask for it and get a 404. Fix: deploy wwwroot/dist whole, as the publish that wrote the manifest built it.
+```
+
+### Entry missing
+
+```text wrap
+The web's Vite manifest (…) has no …, an entry <ViteAssets> links on every page. Fix: keep the web's entries where levee() builds them, ui/src/main.ts and ui/src/main.css, and publish again.
+```
+
+### Install failed
+
+```text wrap
+… in … exited with …, so the web's Vite has no packages to run (its output is in the host's log above). Fix: run it yourself in … to see why; the lockfile (…) is what's installed, so commit the one your package manager wrote.
+```
+
+### Manifest missing
+
+```text wrap
+This web has no Vite manifest at …, so <ViteAssets> has nothing to link and its pages would load without their scripts and styles. Fix: publish it with dotnet publish, which runs the web's Vite build (ui/ to wwwroot/dist) through Levee.Web's LeveeWebBuildUi target; a deploy that builds elsewhere copies wwwroot/dist, its .vite/manifest.json included.
+```
+
+### Node missing
+
+```text wrap
+This web runs its Vite with Node.js, which isn't on the PATH the host runs with (…). Fix: install Node.js 22 LTS (https://nodejs.org) and start dotnet watch from a shell that finds node; Vite needs Node.js 20.19 or 22.12 and later.
+```
+
+### Node too old
+
+```text wrap
+This web runs its Vite with Node.js …, older than Vite supports. Fix: install Node.js 22 LTS (https://nodejs.org); Vite needs Node.js 20.19 or 22.12 and later.
+```
+
+### Ui missing
+
+```text wrap
+This web runs in Development, where the host runs its Vite, but … has no package.json. Fix: the web's Vite project is ui/ beside its project file (package.json, its lockfile, vite.config.ts with levee() from ./.levee/vite.js, src/main.ts and src/main.css), or set LeveeWebOptions.Ui to where it is; LeveeWebOptions.RunVite = false runs it yourself.
+```
+
+### Vite exited
+
+```text wrap
+The web's Vite exited with … before it listened on … (its output is in the host's log above). Fix: run node node_modules/vite/bin/vite.js in … to see why; a port in use is LeveeWebOptions.VitePort, 0 for a free one.
+```
+
+### Vite not installed
+
+```text wrap
+… has no node_modules/vite after its install, so the web's Vite can't run. Fix: add vite to ui/package.json's devDependencies (npm install -D vite) and commit the lockfile.
+```
+
+### Vite slow
+
+```text wrap
+The web's Vite didn't listen on … within …. Fix: see its output in the host's log above; a first install or a cold dependency optimization can take longer, which LeveeWebOptions.ViteStartTimeout allows.
+```

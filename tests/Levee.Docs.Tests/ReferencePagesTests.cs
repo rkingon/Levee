@@ -12,6 +12,9 @@ public sealed partial class ReferencePagesTests
     public void What_the_build_says_is_the_descriptors() => Repo.Holds("docs/reference/rule-messages.md", ReferencePages.RuleMessages());
 
     [Fact]
+    public void The_Vite_plugins_rules_are_the_descriptors() => Repo.Holds("src/Levee.Web/ui/rules.json", ReferencePages.ViteRules());
+
+    [Fact]
     public void The_needs_are_the_briefs() => Repo.Holds("docs/reference/needs.md", ReferencePages.Needs());
 
     [Fact]

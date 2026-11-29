@@ -1,0 +1,9 @@
+@page "/"
+<main class="mx-auto max-w-2xl p-4">
+    <h1 class="text-2xl font-semibold">Notes</h1>
+    <x-hello class="block"><output class="text-muted-foreground"></output></x-hello>
+    <NoteForm />
+    <div hx-ext="sse" sse-connect="/notes/live">
+        <div id="notes" hx-get="/notes" hx-trigger="load, sse:notes" hx-swap="morph" hx-ext="morph"></div>
+    </div>
+</main>

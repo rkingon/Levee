@@ -44,6 +44,29 @@ internal static partial class ReferencePages
         return text.ToString();
     }
 
+    /// <summary>
+    /// The rules Levee.Web's Vite plugin raises, by their descriptor's name: what it reads to say each one, so its messages are
+    /// the descriptors' and explain's.
+    /// </summary>
+    public static string ViteRules()
+    {
+        var rules = new System.Text.Json.Nodes.JsonObject();
+        foreach (var field in typeof(Levee.Analyzers.OperationGenerator).Assembly.GetType("Levee.Analyzers.Descriptors", throwOnError: true)!
+            .GetFields(BindingFlags.Public | BindingFlags.Static).OrderBy(f => f.Name, StringComparer.Ordinal))
+        {
+            if (field.GetValue(null) is DiagnosticDescriptor d && d.CustomTags.Contains("LeveeVite"))
+            {
+                rules[field.Name] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["id"] = d.Id,
+                    ["title"] = d.Title.ToString(CultureInfo.InvariantCulture),
+                    ["message"] = d.MessageFormat.ToString(CultureInfo.InvariantCulture),
+                };
+            }
+        }
+        return rules.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) + "\n";
+    }
+
     private static string Says(string format, string id)
     {
         var message = Holes(format);
