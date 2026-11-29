@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.1-alpha.6 (unreleased)
+
+The web: a `Web` role and `Levee.Web` ([the roadmap](docs/roadmap.md#001-alpha6)).
+
 ## 0.0.1-alpha.5 (unreleased)
 
 **Upgrading:** an installation from any earlier release runs `LeveeSchema.Upgrade` as the owner
