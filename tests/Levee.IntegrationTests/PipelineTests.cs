@@ -1368,6 +1368,43 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task A_target_chosen_per_call_is_checked_by_its_first_operation_after_the_host_started()
+    {
+        await postgres.ExecuteAsync("""
+            create schema per_call_a; create schema per_call_b;
+            grant usage on schema per_call_a, per_call_b to app;
+            create table per_call_a.things (id uuid primary key, tenant text not null);
+            grant select on per_call_a.things to app;
+            """ + LeveeSchema.Isolation("per_call_a.things", "tenant"));
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddScoped<ChosenSchema>();
+        builder.Services.AddDbContext<ThingsDb>((sp, o) => o.UseNpgsql(
+            new NpgsqlConnectionStringBuilder(postgres.App) { SearchPath = sp.GetRequiredService<ChosenSchema>().Name }.ConnectionString));
+        builder.Services.AddLeveePostgres<ThingsDb>();
+        builder.Services.AddLeveeOxbow();
+        using var host = builder.Build();
+
+        // Start reaches per_call_a, the connection's own; per_call_b only a call chooses, so its first operation checks it.
+        await host.StartAsync(Ct);
+        await using var scope = host.Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ChosenSchema>().Name = "per_call_b";
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Unwitnessed.Instance, Ct);
+        });
+        await host.StopAsync(Ct);
+
+        Assert.Contains("things: doesn't exist yet", refused.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class ChosenSchema
+    {
+        public string Name { get; set; } = "per_call_a";
+    }
+
+    [Fact]
     public async Task A_second_server_with_the_same_names_is_checked_on_its_own()
     {
         const string Table = "create table twin_things (id uuid primary key, tenant text not null);";
@@ -1439,24 +1476,26 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddDbContext<TContext>(o => o.UseNpgsql(connection));
-        builder.Services.AddLeveeOperations(builder.Configuration);
+        // No catalog: its versioned operations name roots these contexts don't map, which start would refuse first.
         builder.Services.AddLeveePostgres<TContext>();
         // The fixture's database has Oxbow's queue, granted to the app: its tables are Oxbow's once Levee.Oxbow says so.
         if (oxbow)
         {
             builder.Services.AddLeveeOxbow(configure);
         }
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connection));
         using var host = builder.Build();
-        await using var scope = host.Services.CreateAsyncScope();
+        // The Host's start refuses it, not its first operation.
         try
         {
-            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Unwitnessed.Instance, Ct);
-            return null;
+            await host.StartAsync(Ct);
         }
         catch (InvalidOperationException e)
         {
             return e.Message;
         }
+        await host.StopAsync(Ct);
+        return null;
     }
 
     private sealed class Split

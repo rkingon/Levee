@@ -615,7 +615,7 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
 
     [Theory]
     [MemberData(nameof(Unheld))]
-    public async Task A_child_table_not_held_to_its_roots_scope_fails_before_the_first_operation(string context, string refused)
+    public async Task A_child_table_not_held_to_its_roots_scope_fails_the_hosts_start(string context, string refused)
     {
         var prefix = context.Replace("CrewsDb", "", StringComparison.Ordinal).ToLowerInvariant();
         var (crews, hands) = ($"{prefix}_crews", $"{prefix}_hands");
@@ -661,18 +661,14 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
                 Use<UnvalidatedCrewsDb>();
                 break;
         }
-        builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveeOxbow();
         using var host = builder.Build();
 
-        var failure = await Record.ExceptionAsync(async () =>
-        {
-            await using var scope = host.Services.CreateAsyncScope();
-            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Unwitnessed.Instance, Ct);
-        });
+        var failure = await Record.ExceptionAsync(() => host.StartAsync(Ct));
 
-        Assert.Contains(refused, failure?.Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: ", failure?.Message, StringComparison.Ordinal);
+        Assert.IsType<InvalidOperationException>(failure);
+        Assert.Contains(refused, failure.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: ", failure.Message, StringComparison.Ordinal);
     }
 }
 

@@ -1,4 +1,8 @@
+using Levee.EntityFrameworkCore;
 using Levee.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -80,6 +84,61 @@ public sealed class TestingTests
         Assert.Equal(0L, await count.ExecuteScalarAsync(Ct));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => forge.ExecuteNonQueryAsync(Ct))).SqlState);
     }
+
+    [Fact]
+    public async Task A_host_started_after_the_fixture_migrated_runs_its_start_checks_on_that_database()
+    {
+        await using var postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
+        {
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
+            Migrate = Installs("create table notes (id uuid primary key, tenant text not null);"),
+            Sql = Levee.EntityFrameworkCore.LeveeSchema.Isolation("notes", "tenant"),
+        }, Ct);
+        IHost Host<TContext>()
+            where TContext : DbContext
+        {
+            var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
+            builder.Services.AddDbContext<TContext>(o => o.UseNpgsql(postgres.App));
+            builder.Services.AddLeveePostgres<TContext>();
+            return builder.Build();
+        }
+
+        using (var migrated = Host<NotesDb>())
+        {
+            await migrated.StartAsync(Ct);
+            await migrated.StopAsync(Ct);
+        }
+        await postgres.ExecuteAsync("create table drafts (id uuid primary key); grant select on drafts to app;", Ct);
+        // Another model: a process checks each model and target once, and NotesDb's passed.
+        using var open = Host<LaterNotesDb>();
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => open.StartAsync(Ct));
+
+        Assert.Contains("drafts: no forced row-level security", refused.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class NotesDb(DbContextOptions<NotesDb> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+            modelBuilder.Entity<Note>(e =>
+            {
+                e.ToTable("notes");
+                e.Property(n => n.Id).HasColumnName("id");
+                e.Property(n => n.Tenant).HasColumnName("tenant");
+            });
+    }
+
+    private sealed class LaterNotesDb(DbContextOptions<LaterNotesDb> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+            modelBuilder.Entity<Note>(e =>
+            {
+                e.ToTable("notes");
+                e.Property(n => n.Id).HasColumnName("id");
+                e.Property(n => n.Tenant).HasColumnName("tenant");
+            });
+    }
+
+    private sealed record Note(Guid Id, string Tenant);
 
     [Fact]
     public async Task An_app_that_runs_jobs_gets_Oxbows_tables_granted_as_db_grants_jobs_grants_them()

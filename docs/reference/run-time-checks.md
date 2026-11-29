@@ -37,6 +37,14 @@ with what's wrong, then `Fix:` and the shape to write. "…" is what the check n
 … was sent from …: it acts for no call, so nothing holds what it sends to anyone's contract. Fix: send it from the handler, awaited before the handler returns; work that runs after an operation is a job it enqueues (IJobs).
 ```
 
+## Security
+
+### Blank subject
+
+```text wrap
+A principal was made with the subject …, so the audit would record what it wrote as no one's, and every caller without one as the same caller. Fix: resolve a non-blank subject where the Host authenticates the caller, an opaque id that names no one (the token's sub, an API key's id), never an email or a name; a caller with none is answered as no one (return null: 401).
+```
+
 ## Vendor calls
 
 ### Acts outside external

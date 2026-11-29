@@ -28,7 +28,13 @@ public sealed class HttpTests : IAsyncDisposable
         _app.MapLeveeOperations(async http =>
         {
             await Task.Yield();
-            return http.Request.Headers.Authorization.ToString() == "Bearer ada" ? new Member("ada", "acme") : null;
+            return http.Request.Headers.Authorization.ToString() switch
+            {
+                "Bearer ada" => new Member("ada", "acme"),
+                // A token with no sub, made into a principal anyway.
+                "Bearer nosub" => new Member(http.Request.Headers["X-Sub"].ToString(), "acme"),
+                _ => null,
+            };
         });
         _app.StartAsync().GetAwaiter().GetResult();
         _http = _app.GetTestClient();
@@ -64,6 +70,27 @@ public sealed class HttpTests : IAsyncDisposable
             .GetProperty("result").GetProperty("type").EnumerateArray().Select(t => t.GetString()!)];
 
         Assert.Equal(["string", "null"], Types("probe.maybe_said"));
+    }
+
+    [Fact]
+    public async Task A_principal_the_host_made_without_a_subject_is_answered_internal_and_runs_nothing()
+    {
+        var store = _app.Services.GetRequiredService<Store>();
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/ops/probe.remember", UriKind.Relative))
+        {
+            Content = new StringContent("""{"tenant":"acme","text":"milk","pin":"1234"}""", System.Text.Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Authorization = new("Bearer", "nosub");
+        request.Headers.Add("X-Sub", " ");
+
+        using var response = await _http.SendAsync(request, TestContext.Current.CancellationToken);
+        var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).RootElement;
+
+        // The host's bug, not a caller to retry: never caller.unconfirmed, which is transient.
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal(LeveeErrors.Internal, problem.GetProperty("code").GetString());
+        Assert.Empty(store.Begun);
+        Assert.Empty(store.Audited);
     }
 
     private async Task<(HttpResponseMessage Response, JsonElement Problem)> Post(string name, string body)

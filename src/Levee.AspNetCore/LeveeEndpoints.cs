@@ -43,6 +43,10 @@ public static class LeveeEndpointRouteBuilderExtensions
             {
                 return await principal(http) is { } caller ? (caller, null) : (null, Error.Unauthenticated("Sign in first."));
             }
+            catch (BlankSubjectException e)
+            {
+                return (null, Refused(http, e));
+            }
             catch (Exception e) when (!http.RequestAborted.IsCancellationRequested)
             {
                 RecheckFailed(http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Levee.AspNetCore"), e, http.Request.Path);
@@ -112,6 +116,10 @@ public static class LeveeEndpointRouteBuilderExtensions
                 try
                 {
                     now = await principal(http);
+                }
+                catch (BlankSubjectException e)
+                {
+                    return Refused(http, e);
                 }
                 catch (Exception e) when (!ct.IsCancellationRequested)
                 {
@@ -232,6 +240,20 @@ public static class LeveeEndpointRouteBuilderExtensions
 
     private static readonly Action<ILogger, string, Exception?> RecheckFailedMessage =
         LoggerMessage.Define<string>(LogLevel.Warning, new(1, "RecheckFailed"), "Confirming {Operation}'s caller as its stream was rechecked failed");
+
+    private static readonly Action<ILogger, string, Exception?> PrincipalRefusedMessage =
+        LoggerMessage.Define<string>(LogLevel.Error, new(2, "PrincipalRefused"), "The Host's principal was refused; answered internal ({Trace})");
+
+    /// <summary>The Host made a principal with a blank subject: its bug, logged with the fix, never the caller's to retry.</summary>
+    private static Error Refused(HttpContext http, BlankSubjectException e)
+    {
+        var answer = BlankSubjectException.Answer(out var trace);
+        if (http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Levee.AspNetCore") is { } log)
+        {
+            PrincipalRefusedMessage(log, trace, e);
+        }
+        return answer;
+    }
 
     private static void RecheckFailed(ILogger? log, Exception e, string operation)
     {

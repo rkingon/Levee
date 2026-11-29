@@ -42,6 +42,9 @@ public static class LeveePostgresServiceCollectionExtensions
         // Beside the unit of work's own checks, since Levee's core holds no hosting: every port's setting, at a Host's start.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<PortSettings>, PortSettingsValidation>());
         services.AddOptions<PortSettings>().ValidateOnStart();
+        // The database as the app's role finds it, checked as the Host starts rather than by its first operation.
+        StartChecks.Add(services, new IsolationAtStart<TContext>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, StartChecksHost>());
         return services;
     }
 }
@@ -121,6 +124,34 @@ public static class LeveeOwner
 }
 
 internal sealed class OneContext;
+
+/// <summary>
+/// Levee's start checks in <see cref="Microsoft.Extensions.Hosting.IHostedLifecycleService.StartingAsync"/>: after start's
+/// options validation and before any hosted service starts, so a Host that would refuse its first operation neither serves
+/// a request nor works a queue, and its start fails with the fix.
+/// </summary>
+internal sealed class StartChecksHost(IServiceProvider services) : Microsoft.Extensions.Hosting.IHostedLifecycleService
+{
+    public Task StartingAsync(CancellationToken cancellationToken) => StartChecks.RunAsync(services, cancellationToken);
+
+    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>The isolation check of the target the context's configured connection reaches, as the Host starts.</summary>
+internal sealed class IsolationAtStart<TContext> : IStartCheck
+    where TContext : DbContext
+{
+    public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct) =>
+        ActivatorUtilities.CreateInstance<PostgresUnitOfWorkFactory<TContext>>(services).ProblemsAtStartAsync(ct);
+}
 
 internal sealed class PortSettings;
 
@@ -750,6 +781,49 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         return null;
     }
 
+    /// <summary>
+    /// Sets the transaction's scope, and in the same round trip says where it resolves names: the isolation check holds for
+    /// that target alone. The server is named by its address and its start, since two clusters may share every name in it.
+    /// </summary>
+    private Task<string> ScopeAsync(string key, string platform, CancellationToken ct) => db.Database.SqlQuery<string>($"""
+        select concat_ws(':', inet_server_addr(), inet_server_port(), pg_postmaster_start_time(), current_database(), current_user,
+          current_setting('search_path')) as "Value"
+        from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true)) as scoped
+        """).SingleAsync(ct);
+
+    private async Task IsolatedAsync(string target, CancellationToken ct)
+    {
+        if (!Isolated.ContainsKey((db.Model, target)))
+        {
+            await VerifyIsolationAsync(ct);
+            Isolated.TryAdd((db.Model, target), 0);
+        }
+    }
+
+    /// <summary>
+    /// The isolation check as the Host starts, against the target the context's own connection reaches, in a read-only
+    /// transaction that's rolled back: a refusal is the Host's start's, not its first operation's.
+    /// </summary>
+    internal async Task<IReadOnlyList<string>> ProblemsAtStartAsync(CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        LeveeTransactions.Add(tx.GetDbTransaction());
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync("set transaction read only", ct);
+            await IsolatedAsync(await ScopeAsync("", "off", ct), ct);
+            return [];
+        }
+        catch (InvalidOperationException refused)
+        {
+            return [refused.Message];
+        }
+        finally
+        {
+            LeveeTransactions.Remove(tx.GetDbTransaction());
+        }
+    }
+
     public async Task<IUnitOfWork> BeginAsync(WorkScope scope, ITransactionWitness witness, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(witness);
@@ -767,20 +841,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             {
                 await db.Database.ExecuteSqlRawAsync("set transaction read only", ct);
             }
-            var key = scope.Key ?? "";
-            var platform = scope.Platform ? "on" : "off";
-            // The same round trip says where the transaction resolves names: the check below holds for that target alone. The
-            // server is named by its address and its start, since two clusters may share every name in it.
-            var target = await db.Database.SqlQuery<string>($"""
-                select concat_ws(':', inet_server_addr(), inet_server_port(), pg_postmaster_start_time(), current_database(), current_user,
-                  current_setting('search_path')) as "Value"
-                from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true)) as scoped
-                """).SingleAsync(ct);
-            if (!Isolated.ContainsKey((db.Model, target)))
-            {
-                await VerifyIsolationAsync(ct);
-                Isolated.TryAdd((db.Model, target), 0);
-            }
+            // A target the Host's start didn't reach (a connection chosen per call, a server restarted since) is checked here.
+            await IsolatedAsync(await ScopeAsync(scope.Key ?? "", scope.Platform ? "on" : "off", ct), ct);
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
             Aggregates.Begin(db);
             return new PostgresUnitOfWork(db, tx, scope, ambient, witness);

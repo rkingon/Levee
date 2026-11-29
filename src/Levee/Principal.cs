@@ -4,7 +4,39 @@ namespace Levee;
 /// Who an operation runs as. Established by the host (a key, a session, a job), never by the caller's input. Apps derive
 /// their own principals; their <see cref="IAccessPolicy"/> knows them.
 /// </summary>
-public abstract record Principal(string Subject);
+public abstract record Principal(string Subject)
+{
+    /// <summary>Who it is, as the audit keeps it: never blank, and an opaque id (a token's <c>sub</c>), never an email or a name.</summary>
+    public string Subject { get; init => field = Named(value); } = Named(Subject);
+
+    // Refused as it's made, so no principal the audit could record as no one exists, however the host built it.
+    private static string Named(string subject) => string.IsNullOrWhiteSpace(subject)
+        ? throw new BlankSubjectException(PrincipalChecks.BlankSubject.Format(subject is null ? "null" : $"\"{subject}\""))
+        : subject;
+}
+
+internal static class PrincipalChecks
+{
+    public static readonly RunTimeCheck BlankSubject = new("Security",
+        "A principal was made with the subject {0}, so the audit would record what it wrote as no one's, and every caller "
+        + "without one as the same caller. Fix: resolve a non-blank subject where the Host authenticates the caller, an "
+        + "opaque id that names no one (the token's sub, an API key's id), never an email or a name; a caller with none is "
+        + "answered as no one (return null: 401).");
+}
+
+/// <summary>
+/// A principal made with a blank subject: the host's own bug, answered <c>internal</c> with the fix in its log, never as a
+/// caller to sign in again or retry.
+/// </summary>
+internal sealed class BlankSubjectException(string message) : ArgumentException(message)
+{
+    /// <summary>What a projection answers when the host's principal is refused, under the trace it logs it with.</summary>
+    public static Error Answer(out string trace)
+    {
+        trace = System.Diagnostics.Activity.Current?.TraceId.ToHexString() ?? System.Diagnostics.ActivityTraceId.CreateRandom().ToHexString();
+        return Error.Internal(trace);
+    }
+}
 
 /// <summary>
 /// A caller with no credentials, for what anyone may do (a customer's shared link, a sign-in). The access policy decides
