@@ -20,6 +20,11 @@ public sealed class ScaffoldPipelineTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    // Generous for a cold runner, which restores what the machine's cache lacks; a hang fails with what was said, not a stuck job.
+    private static readonly TimeSpan Pack = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan Build = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan Run = TimeSpan.FromMinutes(5);
+
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
     private static string RepoRoot()
@@ -45,13 +50,13 @@ public sealed class ScaffoldPipelineTests : IDisposable
         await File.WriteAllTextAsync(path, text, Ct);
     }
 
-    [Fact]
+    [Fact(Timeout = 25 * 60_000)]
     public async Task The_scaffold_builds_on_Levees_packages_and_its_pipeline_test_passes()
     {
         // A version no restore has seen, valid beside any release's, so no cache holds a stale build of it.
         var version = $"0.0.0-scaffold-{Guid.NewGuid():N}";
         var packages = Path.Combine(_dir, "packages");
-        var pack = await Processes.DotnetAsync(RepoRoot(), ["pack", "Levee.slnx", "-c", Configuration, "--no-build", $"-p:Version={version}", "-o", packages, "-nologo", "-v:q"], Ct);
+        var pack = await Processes.DotnetAsync(RepoRoot(), ["pack", "Levee.slnx", "-c", Configuration, "--no-build", $"-p:Version={version}", "-o", packages, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], Pack, Ct);
         Assert.True(pack.Code == 0, pack.Output);
 
         using var said = new StringWriter();
@@ -83,7 +88,7 @@ public sealed class ScaffoldPipelineTests : IDisposable
                 <ProjectReference Include="../../src/Acme.Billing.Admin/Acme.Billing.Admin.csproj" />
             """);
 
-        var build = await Processes.DotnetAsync(app, ["build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false"], Ct,
+        var build = await Processes.DotnetAsync(app, ["build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], Build, Ct,
             new Dictionary<string, string> { ["NUGET_PACKAGES"] = restored });
         Assert.True(build.Code == 0, build.Output);
         Assert.True(Directory.Exists(Path.Combine(restored, "levee.testing", version)));
@@ -91,7 +96,7 @@ public sealed class ScaffoldPipelineTests : IDisposable
 
         var results = Path.Combine(_dir, "results.xml");
         var tests = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
-            "-class", "Acme.Billing.Tests.Health.PingTests", "-xml", results], Ct);
+            "-class", "Acme.Billing.Tests.Health.PingTests", "-xml", results], Run, Ct);
         Assert.True(tests.Code == 0, tests.Output);
         // Ran and passed: a test not run (explicit, skipped) exits 0 too.
         var ran = Assert.Single(XDocument.Load(results).Descendants("test"));

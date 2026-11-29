@@ -32,16 +32,9 @@ public sealed class DocsTests
     private static async Task<string> LeveeDocs(string version)
     {
         var project = Path.Combine(BriefTests.Repo, "src", "Levee.Cli", "Levee.Cli.csproj");
-        var start = new System.Diagnostics.ProcessStartInfo("dotnet", ["msbuild", project, "-nologo", "-getProperty:LeveeDocs", $"-p:Version={version}"])
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        using var process = System.Diagnostics.Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        var errors = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-        Assert.True(process.ExitCode == 0, await errors);
-        return (await output).Trim();
+        var (code, output) = await Processes.DotnetAsync(BriefTests.Repo, ["msbuild", project, "-nologo", "-getProperty:LeveeDocs", $"-p:Version={version}"],
+            TimeSpan.FromMinutes(5), TestContext.Current.CancellationToken);
+        Assert.True(code == 0, output);
+        return output.Trim();
     }
 }

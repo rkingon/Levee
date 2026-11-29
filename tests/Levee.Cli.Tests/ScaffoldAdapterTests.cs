@@ -59,9 +59,10 @@ public sealed class ScaffoldAdapterTests : IDisposable
         return (code, output.ToString() + error);
     }
 
-    private Task<(int Code, string Output)> Dotnet(params string[] args) => Processes.DotnetAsync(_dir, args, TestContext.Current.CancellationToken);
+    // Each build or test run within its own time, so a hang fails with what was said, not a stuck job.
+    private Task<(int Code, string Output)> Dotnet(params string[] args) => Processes.DotnetAsync(_dir, args, TimeSpan.FromMinutes(10), TestContext.Current.CancellationToken);
 
-    private Task<(int Code, string Output)> Build() => Dotnet("build", "App.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false");
+    private Task<(int Code, string Output)> Build() => Dotnet("build", "App.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers");
 
     private Task<(int Code, string Output)> RunTests() =>
         Dotnet(Path.Combine(_dir, "tests", "App.Tests", "bin", Configuration, "net10.0", "App.Tests.dll"), "-class", "App.Tests.AcmePricesTests");
@@ -177,7 +178,7 @@ public sealed class ScaffoldAdapterTests : IDisposable
         return red.Output;
     }
 
-    [Fact]
+    [Fact(Timeout = 25 * 60_000)]
     public async Task The_scaffold_builds_and_its_behaviour_test_is_red_until_the_mapping_is_written()
     {
         App();

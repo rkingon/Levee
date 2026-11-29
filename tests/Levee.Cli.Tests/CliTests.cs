@@ -85,21 +85,9 @@ public sealed class CliTests : IDisposable
         File.WriteAllText(Path.Combine(_dir, "Reconfigured", "Code.cs"), "internal static class Code { }");
         File.WriteAllText(Path.Combine(_dir, "Reconfigured", ".globalconfig"), "is_global = true\nglobal_level = 1000\nbuild_property.LeveeRole = Test\n");
 
-        static async Task<(int Code, string Output)> Build(string project)
-        {
-            var start = new System.Diagnostics.ProcessStartInfo("dotnet", ["build", project, "-nologo", "-v:q", "-nodeReuse:false"])
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            start.Environment["LEVEE_CHECK_TOKEN"] = Token;
-            using var process = System.Diagnostics.Process.Start(start)!;
-            // Its errors read too, or a build filling their pipe never finishes its output.
-            var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-            var errors = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-            await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-            return (process.ExitCode, await output + await errors);
-        }
+        static Task<(int Code, string Output)> Build(string project) =>
+            Processes.DotnetAsync(Path.GetDirectoryName(project)!, ["build", project, "-nologo", "-v:q", "-nodeReuse:false"], TimeSpan.FromMinutes(10),
+                TestContext.Current.CancellationToken, new Dictionary<string, string> { ["LEVEE_CHECK_TOKEN"] = Token });
 
         var vendors = await Build(Path.Combine(_dir, "Vendors", "Vendors.csproj"));
         var payments = await Build(Path.Combine(_dir, "Payments", "Payments.csproj"));
