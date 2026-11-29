@@ -108,6 +108,26 @@ internal static partial class CatalogCommand
     /// resolved them; when they aren't known (an assembly or a directory named alone), NuGet's global folder.</param>
     internal static IReadOnlyList<OperationView> Read(string target, IReadOnlyList<string>? packages = null)
     {
+        var graph = Graph(target, packages);
+        using var context = new MetadataLoadContext(new PathAssemblyResolver([.. Frameworks(), .. graph]));
+        try
+        {
+            return Read(context, [.. graph.Where(Roled)]);
+        }
+        catch (FileNotFoundException e)
+        {
+            var missing = Quoted().Match(e.Message) is { Success: true } m ? new AssemblyName(m.Groups[1].Value).Name : e.FileName ?? "an assembly";
+            throw new CliException($"Can't read the operations in {target}: they reference {missing}, which isn't beside them or where a deps.json there says restore put it. "
+                + "Fix: point at the project or its directory (dotnet levee catalog src/App.Composition), which is built and read with everything it references.");
+        }
+    }
+
+    /// <summary>
+    /// The target's assemblies and every one they reference, transitively, beside them or restored: what a
+    /// <see cref="MetadataLoadContext"/> reading them resolves from, with the shared frameworks.
+    /// </summary>
+    internal static IReadOnlyList<string> Graph(string target, IReadOnlyList<string>? packages)
+    {
         var assembly = File.Exists(target);
         var directory = assembly ? Path.GetDirectoryName(Path.GetFullPath(target))! : target;
         string[] roots = assembly ? [Path.GetFullPath(target)] : Directory.GetFiles(directory, "*.dll");
@@ -120,18 +140,7 @@ internal static partial class CatalogCommand
         {
             restored.TryAdd(asset.Name, asset);
         }
-        var graph = Referenced(roots, directory, restored, folders);
-        using var context = new MetadataLoadContext(new PathAssemblyResolver([.. Frameworks(), .. graph]));
-        try
-        {
-            return Read(context, [.. graph.Where(Roled)]);
-        }
-        catch (FileNotFoundException e)
-        {
-            var missing = Quoted().Match(e.Message) is { Success: true } m ? new AssemblyName(m.Groups[1].Value).Name : e.FileName ?? "an assembly";
-            throw new CliException($"Can't read the operations in {target}: they reference {missing}, which isn't beside them or where a deps.json there says restore put it. "
-                + "Fix: point at the project or its directory (dotnet levee catalog src/App.Composition), which is built and read with everything it references.");
-        }
+        return Referenced(roots, directory, restored, folders);
     }
 
     /// <summary>

@@ -73,7 +73,6 @@ public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<
         services.AddDbContext<SampleDbContext>((s, o) => o.UseNpgsql(s.GetRequiredService<NpgsqlDataSource>()));
         services.AddLeveeOperations(configuration);
         services.AddLeveePostgres<SampleDbContext>();
-        services.AddLingo(configuration);
         services.AddSingleton<IAccessPolicy, TenantAccess>();
         services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => _lingo));
         _provider = services.BuildServiceProvider();

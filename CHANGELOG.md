@@ -27,6 +27,15 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   a step kept, and a client built before it went hold it as the type it had. The start check refuses a member under a
   retired name, as LEVEE104 does.
 
+- `[AdapterSetup]`: what an adapter needs beyond its ports (a provider's typed client, its options, a vendor's SDK), as
+  an internal static method of its Adapter project taking `(IServiceCollection services, IConfiguration configuration)`,
+  which the project's generated registration calls wherever the app composes, once per service collection however many
+  roots compose it. A Host that composes itself had no way to register a provider's typed client: it calls nothing of an
+  adapter's (LEVEE013), and the extension LEVEE015 has Composition call needs a Composition project. One taking
+  `IConfiguration?` is handed none when the root passes none; one taking `IConfiguration` is checked before anything of
+  its project is registered. A typed client an Infrastructure project shares keeps a registration of its own, which
+  Composition or the Host calls.
+
 ### Levee.EntityFrameworkCore
 - **Breaking:** what a save writes is fixed as EF begins writing it, after the context's `SavingChanges` callbacks: the
   roots then added, changed or deleted, each held by EF's row count. A versioned operation is held at that one point, a
@@ -64,6 +73,12 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 - Each rule's help link is its page in the docs of the version that raised it
   (`https://rkingon.github.io/Levee/v/<version>/rules/levee004/`), not the site's root.
 
+- LEVEE118 holds an `[AdapterSetup]` to what its registration can call and nothing else can: in an Adapter project,
+  internal, static, neither generic nor async, in a type the registration can name (not generic, file-local or private
+  to another), taking `(IServiceCollection, IConfiguration)` (or `IConfiguration?`), answering nothing or the
+  `IServiceCollection`; and refuses a call to one written by hand, which would set it up twice. A setup named by a C#
+  keyword (`@class`) is called as written.
+
 ### Levee.Cli
 - `dotnet levee brief`: what an agent reads before it designs anything. Each need an app meets (an edit two people make,
   work after a commit, a nightly run over thousands of rows, a record that outlives a rollback, a live screen, and the
@@ -85,6 +100,21 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 - The brief's pages and `llms-full.txt`, and the scaffold's `AGENTS.md`, link the tool's own version's docs at
   `https://rkingon.github.io/Levee/v/<version>/`. A pre-release pack (`<version>.dev.<stamp>`) links the release it's
   packed for, which is there once that's tagged; a local build (`0.0.1-dev`) links the root.
+- `dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads`: a vendor's adapter of a
+  port, as one command. It builds the Application project and reads the port's signatures from its build, then writes
+  the vendor's typed client (an action per port method), the adapter (`[Adapter("acme_prices")]`), its `[AdapterSetup]`
+  (a base address, a bearer key, timeouts and retries from settings) and a test over a fake of the vendor's wire; it
+  adds `Levee.Http` to the Adapter project, the Adapter project to the Test project and the one composition root, and the
+  port's setting to the Host's `appsettings.json` when nothing of it is there and the Host wouldn't start without it. No
+  Host or Composition is edited: the setup is registered wherever the app composes. It prints the diff and writes
+  nothing until `--write`; a file that's there is never overwritten, an edited one keeps its line breaks, one that
+  isn't UTF-8 is refused, and each is written only if it's still as it was read, checked as it's written; a destination
+  it can't choose, or a port it can't scaffold buildable, is named before anything is written. Which adapters serve the
+  port, and whether a file of the vendor's name is its own, are read from the Adapter projects' builds, by the port's
+  full name. The setting is added only where configuration reads no key on its path (flat keys with colons included). Each test is red until the value the vendor's answer means is written
+  and the adapter maps the answer to it. What's left is listed, each needing the vendor's documentation or the product.
+  A vendor's reads alone (`--acts reads`): an action that acts is sent only from an External operation, which a test of
+  the adapter alone isn't. The test is xUnit v3's.
 
 ### Documentation
 - `llms.txt` names `dotnet levee brief`, the brief of an app's own version, rather than copying it.

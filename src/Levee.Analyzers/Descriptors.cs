@@ -306,6 +306,14 @@ internal static class Descriptors
         "LEVEE116", "A read answers no secret",
         "{0} only reads, but its {1}'s {2} is a [Secret], which is shown once: a read answers it every time it's sent, and a keyed write answering the same type is never replayed (idempotency.replayed). Fix: personal data (a name, a phone number, a complaint) is [property: Personal], kept out of the audit and outcomes but answered; a secret (an issued API key, a one-time token) is answered only by the write that makes it, in a result no read answers");
 
+    public static readonly DiagnosticDescriptor AdapterSetup = Rule(
+        "LEVEE118", "An adapter's setup is its registration's to call",
+        "{0} is marked [AdapterSetup], but {1}. Fix: declare it in the Adapter project whose adapter needs it, as internal static void AddAcme(IServiceCollection services, IConfiguration configuration) (returning the IServiceCollection, if you like): the project's generated registration calls it wherever the app composes, so nothing else does");
+
+    public static readonly DiagnosticDescriptor AdapterSetupCalled = Rule(
+        "LEVEE118", "An adapter's setup is its registration's to call",
+        "{0} is marked [AdapterSetup], so its project's registration calls it wherever the app composes, and this call would set it up a second time. Fix: remove the call, and compose with AddLeveeOperations, which calls it once; a setup that needs another's registrations takes them from what that one registers");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -313,6 +321,6 @@ internal static class Descriptors
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
         "LEVEE021", "LEVEE022", "LEVEE023",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
-        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117",
+        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118",
     ];
 }

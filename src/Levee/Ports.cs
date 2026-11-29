@@ -57,6 +57,17 @@ public sealed class AdapterAttribute(string? name = null) : Attribute
 }
 
 /// <summary>
+/// An adapter's own setup beyond its ports (a provider's typed client, its options, a vendor's SDK): an internal static
+/// method of an Adapter project taking the services and the configuration, which the project's generated registration
+/// calls wherever the app composes (a Host, a Composition, a Tool, a test), so nothing calls it by hand (LEVEE118).
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, Inherited = false)]
+[Brief("An adapter's own setup (a provider's typed client, its options, a vendor's SDK)",
+    Shape = "An internal static method in its Adapter project marked [AdapterSetup], taking (IServiceCollection services, IConfiguration configuration): every composition root's AddLeveeOperations calls it, so no Host or Composition registers the adapter's needs by hand.",
+    Doc = "LEVEE118")]
+public sealed class AdapterSetupAttribute : Attribute;
+
+/// <summary>
 /// The named adapters of a set (<see cref="PortAttribute.Many"/>), each made only when it's asked for: what a router over
 /// them takes (a launcher per workbench, by configuration), instead of locating services.
 /// </summary>

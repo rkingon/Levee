@@ -7,7 +7,7 @@
     <!-- Roslyn's resources in every language would ship in the tool for messages it never shows. -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <PackageId>Levee.Cli</PackageId>
-    <Description>$(LeveeTagline) dotnet levee: print an agent's brief, scaffold a Levee app, generate operations, list and publish the catalog and hold the build to it, print the database's schema and grants.</Description>
+    <Description>$(LeveeTagline) dotnet levee: print an agent's brief, scaffold a Levee app, generate operations and vendors' adapters, list and publish the catalog and hold the build to it, print the database's schema and grants.</Description>
   </PropertyGroup>
   <ItemGroup>
     <AssemblyMetadata Include="LeveeDocs" Value="$(LeveeDocs)" />

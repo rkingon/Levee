@@ -36,17 +36,73 @@ internal sealed class LingoTranslations(LingoApi lingo) : ITranslations
                 : Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, "Lingo answered an empty translation."));
 }
 
-// Adapter: its registration, which Composition calls (LEVEE015)
-public static IServiceCollection AddLingo(this IServiceCollection services, IConfiguration configuration)
-{
+// Adapter: its setup, which the project's generated registration calls wherever the app composes (LEVEE118)
+[AdapterSetup]
+internal static void AddLingo(IServiceCollection services, IConfiguration configuration) =>
     services.AddLeveeProvider<LingoApi>(http => http.BaseAddress = new Uri(configuration["Lingo:Url"]!),
             options => configuration.GetSection("Lingo:Calls").Bind(options))
         .AddHttpMessageHandler(() => new LingoKey(configuration["Lingo:Key"]!));
-    return services;
-}
 ```
 
 `tests/Sample` holds this whole, with its tests.
+
+A typed client several adapters share (one vendor's transport behind two ports) lives in an Infrastructure project, and
+`[AdapterSetup]` is an Adapter project's alone: the shared client's registration is a public `IServiceCollection`
+extension of the Infrastructure project's (`services.AddAcmeTransport(configuration)`), called from Composition, or from
+the Host when it composes itself. Neither LEVEE013 nor LEVEE015 holds an Infrastructure project's code, so that call is
+the Host's to make; the adapters over the client take it in their constructors, as an adapter takes its own.
+
+## Scaffolding an adapter
+
+`dotnet levee generate adapter` writes that shape for a port and a vendor, from the port's own signatures:
+
+```sh
+dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads           # the diff it would write
+dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads --write   # written
+```
+
+It builds the Application project and reads the port from its build. In the Adapter project it writes `AcmePrices.cs`:
+the typed client (`AcmePricesApi`, an action per port method, each answered by a record of the vendor's), the adapter
+(`AcmePricesHomePrices`, named `[Adapter("acme_prices")]` when a setting or a set chooses among adapters) implementing
+each method with its real signature, and its setup (`[AdapterSetup] AddAcmePrices`, taking `IConfiguration?` so a root
+that passes none composes, and reading the rest as the adapter is resolved: the base address from
+`AcmePrices:Url`, a bearer key from `AcmePrices:Key`, timeouts and retries from `AcmePrices:Calls`), which the project's
+generated registration calls wherever the app composes, so no Host or Composition is edited to register it. In the Test
+project it writes `AcmePricesTests.cs`: the port composed as the app composes it, over a fake of the vendor's wire, as
+[Testing an adapter](#testing-an-adapter) has it. Then it adds `Levee.Http` to the Adapter project (at Levee's own
+version), the Adapter project to the Test project and to the composition root if it's the one root and doesn't reference
+it, and the port's setting naming the adapter to the Host's `appsettings.json` when nothing of the setting is there and
+the port has no default, since the Host won't start without it. Anything of the setting there, as configuration reads
+keys (a value, a section, a key written flat with colons, in any case), or a file written another way than .NET writes
+JSON (comments, its own layout, an encoding but UTF-8), is the deployment's: it's left as it is, and the step is
+listed. Which adapters serve the port, and whether a file of the vendor's name is its own, are read from the Adapter
+projects' builds, by the port's full name and the interfaces each type implements, never from how a source spells them.
+
+Each adapter method answers `not_implemented` from what the vendor answered until its mapping is written, and each test
+holds the port's answer to a value it leaves unwritten (`Unwritten<HomePrice>(...)`, which throws), so what's written
+builds (warnings as errors, Levee's rules) and each test is red until the value the vendor's answer means is written and
+the adapter maps the answer to it, not merely to something. The test is xUnit v3's: a Test project on another framework
+is named before anything is written. What's left needs the vendor's documentation or the product, and the command
+lists it: each action's request (its method, path and query) and
+its answer's members, the mapping into the app's types, how the vendor authenticates if not by a bearer key, the
+deployment's settings, whether the vendor bills each call (`--billed` declares it), and the arguments, answer and value
+each test holds.
+
+It prints the diff and writes nothing until `--write`. It never overwrites: a file it would create that's there is kept,
+whatever it holds, what it adds to a project or `appsettings.json` it doesn't add twice, so a rerun writes only what's
+missing, and an edited file keeps its line breaks and byte-order mark. A file that changed after it was read is written
+over by nothing. A file of the vendor's name that's there is held to being the vendor's adapter of the port: one of
+another port's is refused, since a vendor's client is written once. A destination it can't choose (two Adapter
+projects, two Test projects, a port two namespaces name) is named before anything is written, with what chooses it
+(`--project`, `--tests`, by its path or a name only it has, the port's full name). A port it can't scaffold buildable is
+refused first: two methods naming one action (`Lookup`, `LookupAsync`), a set with an unnamed adapter (LEVEE108), a
+generic port.
+
+`--acts reads` is asked for because what an action does at the vendor is the one thing the port can't tell, and a read
+is the one kind it scaffolds: an action that changes the vendor's state is sent only from an External operation's
+handler, and a test of the adapter alone runs in none, so one is declared by hand
+([Every action is sent again](#every-action-is-sent-again)). A port it scaffolds answers `Task<Result<T>>` or
+`ValueTask<Result<T>>` from each method, so a vendor's failure reaches the handler as an `Error`.
 
 ## The typed client
 
@@ -273,7 +329,7 @@ operation only from the context it's handed.
 The vendor's wire is the one thing faked: compose as the app does, and give every client a fake primary handler.
 
 ```csharp
-var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration).AddLingo(configuration);
+var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration);
 services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => fakeLingo));
 ```
 
