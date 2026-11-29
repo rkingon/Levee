@@ -23,6 +23,7 @@
     <Project Path="tests/Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />
   </Folder>
   <Folder Name="/docs/Examples/">
+    <Project Path="docs/Examples/Examples.Kernel/Examples.Kernel.csproj" />
     <Project Path="docs/Examples/Examples.Contracts/Examples.Contracts.csproj" />
     <Project Path="docs/Examples/Examples.Domain/Examples.Domain.csproj" />
     <Project Path="docs/Examples/Examples.Application/Examples.Application.csproj" />

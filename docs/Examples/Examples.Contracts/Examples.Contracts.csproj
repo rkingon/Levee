@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../src/Levee/Levee.csproj" />
+    <ProjectReference Include="../Examples.Kernel/Examples.Kernel.csproj" />
   </ItemGroup>
 </Project>

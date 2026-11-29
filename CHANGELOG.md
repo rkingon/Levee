@@ -560,6 +560,11 @@ equal twin.
   (enqueuing or starting a process outside the running handler, an operation a job can't repeat, a secret in what a job
   stores, a step's null or secret result, a process sending what may not run again, a signal raised or watched where it
   can't be) are run-time checks, each with its fix.
+- [Value objects](docs/value-objects.md), a guide: a value with rules of its own (an email address, a code with a fixed
+  format) as a type in Kernel, its converter the check; `Pattern` and `Format` from one constant the converter matches;
+  what `catalog.json` and every schema show for one; and what LEVEE104 refuses. Its code is compiled (`docs/Examples`
+  has a Kernel project now, with LEVEE104's undeclared converter as a wrong shape), and `Examples.Tests` holds the
+  converter to its pattern. The brief's `[ValueObject]` links the guide rather than only `explain LEVEE104`.
 
 ## 0.0.1-alpha.4.2 (2026-11-28)
 
