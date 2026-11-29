@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.0.1-alpha.4.2 (2026-11-28)
+
+Fixes to alpha.4.1, from its published repair shop trial (Astra).
+**Upgrading:** a request's span now holds only its route, method, status and protocol: a tag an app adds to it under
+another name, by an enrichment callback or in a handler, is dropped; put it on a span of the app's own.
+
+### Levee
+- A request's span names no caller: every server span of ASP.NET Core's source ends with only `http.route`, `url.path`
+  (the route), `http.request.method`, `http.response.status_code`, `error.type`, `url.scheme`
+  (`http` or `https`; a caller's own scheme goes) and `network.protocol.version`, and a status with no description. alpha.4.1 left `client.address`
+  (the caller's IP), `user_agent.original`, `server.address` and `server.port` (the Host header, a tenant's name), the
+  method's original text, and any other tag an enrichment callback or handler wrote. An allowlist, so what a later
+  instrumentation records goes too; held by the same listener `AddLeveeOperations` makes, with nothing for the app to
+  write ([docs/telemetry.md](docs/telemetry.md#a-requests-span)).
+
+### Documentation
+- `docs/telemetry.md`: what a request's span holds, attribute by attribute, and where a client's address belongs instead.
+
 ## 0.0.1-alpha.4.1 (2026-11-28)
 
 Fixes to alpha.4, from its published repair shop trial ([the write-up](docs/trials/repair-shop.alpha4-published.md)).
