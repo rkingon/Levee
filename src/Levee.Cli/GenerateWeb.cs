@@ -42,7 +42,7 @@ internal static partial class GenerateWeb
         var tests = app.Tests is null ? "" : $"\n  dotnet test --filter {app.Name}.Tests.{name}   # its pages, rendered against a platform stubbed on the wire";
         output.WriteLine($"""
 
-            {name} is written: src/{app.Name}.{name}{(written.Shared ? $", and src/{app.Name}.{Shared}, what the app's webs share (its theme, page-wide elements and shared elements)" : "")}. Next:
+            {name} is written: src/{app.Name}.{name}{(written.Shared ? $", and src/{app.Name}.{Shared}, what the app's webs share (the theme, the handler forwarding credentials, the page-wide elements, shared elements)" : "")}. Next:
               dotnet build                       # copies Levee's runtime and Vite plugin into the web's ui/.levee
               dotnet levee dev                   # every Host and web at once under dotnet watch, each web's Vite with it{tests}
             Its Vite project installs on its first run (Node.js 20.19 or 22.12 and later): commit ui/package-lock.json, which dotnet publish installs from.
@@ -83,6 +83,12 @@ internal static partial class GenerateWeb
         foreach (var (path, content) in writesShared ? SharedFiles(app, prefix, version) : [])
         {
             plan.Create(Path.Combine(app.Root, path), content);
+        }
+        // A shared project from before it held the handler gets it with the first web that forwards credentials.
+        var forward = Path.Combine(Path.GetDirectoryName(shared)!, "ForwardCredentials.cs");
+        if (!writesShared && !isPublic && !File.Exists(forward))
+        {
+            plan.Create(forward, ForwardCredentials(app));
         }
         foreach (var (path, content) in web.Content())
         {
@@ -203,6 +209,7 @@ internal static partial class GenerateWeb
                 </Project>
 
                 """,
+            [$"{dir}/ForwardCredentials.cs"] = ForwardCredentials(app),
             [$"{dir}/Brand.cs"] = $$"""
                 using Levee.Web;
 
@@ -285,6 +292,31 @@ internal static partial class GenerateWeb
                 """,
         };
     }
+
+    private static string ForwardCredentials(WebApp app) => $$"""
+        using Microsoft.AspNetCore.Http;
+
+        namespace {{app.Name}}.{{Shared}};
+
+        /// <summary>
+        /// The page's caller on each platform call, for every web that signs in: the credentials the browser sent go with it, so
+        /// the platform makes the principal and no web decides who anyone is. With a sign-in of the webs' own (a cookie), forward
+        /// its token instead (await http.GetTokenAsync("access_token")).
+        /// </summary>
+        public sealed class ForwardCredentials(IHttpContextAccessor accessor) : DelegatingHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                ArgumentNullException.ThrowIfNull(request);
+                if (accessor.HttpContext?.Request.Headers.Authorization.ToString() is { Length: > 0 } authorization)
+                {
+                    request.Headers.TryAddWithoutValidation("Authorization", authorization);
+                }
+                return base.SendAsync(request, cancellationToken);
+            }
+        }
+
+        """;
 
     private static string Class(string tag) => string.Concat(tag.Split('-').Select(p => char.ToUpperInvariant(p[0]) + p[1..]));
 
@@ -502,30 +534,6 @@ internal static partial class GenerateWeb
 
                     """,
             };
-            if (!Public)
-            {
-                files[$"{Dir}/ForwardCredentials.cs"] = $$"""
-                    namespace {{Project}};
-
-                    /// <summary>
-                    /// The page's caller on each platform call: the credentials the browser sent go with it, so the platform makes the
-                    /// principal and the web never decides who anyone is. With a sign-in of the web's own (a cookie), forward its token
-                    /// instead (await http.GetTokenAsync("access_token")).
-                    /// </summary>
-                    internal sealed class ForwardCredentials(IHttpContextAccessor accessor) : DelegatingHandler
-                    {
-                        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-                        {
-                            if (accessor.HttpContext?.Request.Headers.Authorization.ToString() is { Length: > 0 } authorization)
-                            {
-                                request.Headers.TryAddWithoutValidation("Authorization", authorization);
-                            }
-                            return base.SendAsync(request, cancellationToken);
-                        }
-                    }
-
-                    """;
-            }
             if (Live is not null)
             {
                 files[$"{Dir}/Components/Pages/Live.razor"] = $$"""
@@ -564,7 +572,7 @@ internal static partial class GenerateWeb
                 Contracts,
                 $"{Contracts}.Health",
                 .. Live is not null && Live.Namespace != $"{Contracts}.Health" && Live.Namespace != Contracts ? [Live.Namespace] : Array.Empty<string>(),
-                .. Public ? Array.Empty<string>() : [Project],
+                .. Public ? Array.Empty<string>() : [$"{App.Name}.{Shared}"],
                 $"{Project}.Components",
             ];
             var client = Public

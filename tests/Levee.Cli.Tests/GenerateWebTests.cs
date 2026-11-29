@@ -52,6 +52,7 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains("<acme-time><time", Read("src", "Acme.Billing.Admin", "Components", "PingAnswer.razor"), StringComparison.Ordinal);
         Assert.Contains("<PageWide />", Read("src", "Acme.Billing.Site", "Components", "App.razor"), StringComparison.Ordinal);
         Assert.Contains(".AddHttpMessageHandler<ForwardCredentials>()", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("public sealed class ForwardCredentials", Read("src", "Acme.Billing.Web", "ForwardCredentials.cs"), StringComparison.Ordinal);
         Assert.Contains("node_modules/", Read(".gitignore"), StringComparison.Ordinal);
         Assert.Contains("dotnet levee dev ", output, StringComparison.Ordinal);
         Assert.Contains("`dotnet levee dev`", Read("AGENTS.md"), StringComparison.Ordinal);
