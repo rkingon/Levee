@@ -219,6 +219,14 @@ A signal's key is at most 200 characters: it names what changed, not what it is.
 … is watched from a subscription's handler, which the dispatcher scopes: there's none streaming here. Fix: call WatchAsync from the ISubscriptionHandler's SubscribeAsync.
 ```
 
+## Testing
+
+### Jobs without tables
+
+```text wrap
+Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchema on, or install them in the app's migrations (OxbowSchema.GetMigrations).
+```
+
 ## Vendor calls
 
 ### Acts outside external

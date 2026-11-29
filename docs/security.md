@@ -14,7 +14,8 @@ the delegate `MapLeveeOperations` takes ([the Host](operations.md#you-write)).
 
 <!-- snippet: principals -->
 ```csharp
-internal sealed record Member(string Subject, string Tenant) : Principal(Subject);
+// Public, as a principal the Host's tests send as is.
+public sealed record Member(string Subject, string Tenant) : Principal(Subject);
 
 internal sealed record Operator(string Subject) : Principal(Subject);
 
