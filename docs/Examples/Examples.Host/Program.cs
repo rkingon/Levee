@@ -9,7 +9,9 @@ using Microsoft.EntityFrameworkCore;
 using Oxbow;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(builder.Configuration.GetConnectionString("Postgres")));
+// begin-snippet: postgres-registration
+builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(builder.Configuration.GetConnectionString("Postgres"))); // as the runtime role, never the owner
+// end-snippet
 
 // begin-snippet: host
 builder.Services.AddLeveeOperations(builder.Configuration); // generated: the catalog, the dispatcher, every handler and adapter, ports bound

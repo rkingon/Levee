@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Examples.Adapters;
 
+// begin-snippet: postgres-context
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
     public DbSet<Note> Notes => Set<Note>();
@@ -23,6 +24,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         });
     }
 }
+// end-snippet
 
 // begin-snippet: levee004-right
 internal sealed class EfNotes(AppDbContext db, IFlush flush) : INotes
