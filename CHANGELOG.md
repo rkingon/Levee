@@ -16,6 +16,10 @@ Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-publ
   in mixed case (`create table WorkOrders`) is `workorders` to Postgres: pass that.
 
 ### Levee.Http
+- `[ProviderAction(..., Billed = true)]` for a send the vendor charges for (a lookup billed per call), on any kind of
+  action: Levee's retries send it again only after an attempt that failed before the wire (a provider's handler). One
+  handed to the wire may have reached the vendor, so its failure is answered as it otherwise is, transient, for its
+  caller to decide ([docs/providers.md](docs/providers.md#a-send-the-vendor-bills-for)).
 
 ### Levee.Cli
 - `dotnet levee db isolate` and `share` take a table and column as the model maps them, case kept (`WorkOrders ShopId`).
