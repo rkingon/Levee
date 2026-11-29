@@ -20,4 +20,10 @@ internal sealed class BriefAttribute(string need) : Attribute
     /// a page alone, or a rule (<c>LEVEE021</c>).
     /// </summary>
     public required string Doc { get; init; }
+
+    /// <summary>
+    /// The brief's index row, in markdown: what to write, short enough for one line (<c>`[ProviderAction("name",
+    /// Acts.ByKey)]`</c>). The type's own name when unset, which is enough only where the name is what's written.
+    /// </summary>
+    public string? Index { get; init; }
 }

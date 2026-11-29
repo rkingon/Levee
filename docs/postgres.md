@@ -15,7 +15,7 @@ dotnet levee db grants app_role [--jobs]       # what the runtime role needs
 
 or the same from a migration: `migrationBuilder.AddLeveeSchema()`, `EnableScopeIsolation("notes", "tenant_id", "uuid")`,
 `ShareAcrossScopes("plans")`. A table and column are named as the model maps them, case kept, and Levee quotes each:
-EF's defaults are `EnableScopeIsolation("WorkOrders", "ShopId", "uuid")`. A name of anything but letters, digits and
+EF's defaults are `EnableScopeIsolation("Invoices", "TenantId", "uuid")`. A name of anything but letters, digits and
 underscores is refused.
 A scaffolded app builds a migration as `dotnet ef migrations add` writes it: its `.editorconfig` marks `Migrations/`
 generated code, which IDE0161, CA1861 and the other .NET rules that skip generated code skip; Levee's rules still hold it.
@@ -36,7 +36,7 @@ referred to never writes this one. The key is still a relationship EF knows, so 
 referred to first:
 
 ```csharp
-modelBuilder.Entity<Invitation>().HasOne<Shop>().WithMany().HasForeignKey(i => i.ShopId).OnDelete(DeleteBehavior.Restrict);
+modelBuilder.Entity<Invitation>().HasOne<Team>().WithMany().HasForeignKey(i => i.TeamId).OnDelete(DeleteBehavior.Restrict);
 ```
 
 A root's version is `xmin`, a system column `*` doesn't return, so a raw read of a root selects it too:
@@ -151,7 +151,7 @@ row-level security holds it to the operation's scope:
 internal sealed class OrderHistoryHandler(IAggregateHistory history) : IOperationHandler<OrderHistory, IReadOnlyList<OrderChangeView>>
 {
     public async Task<Result<IReadOnlyList<OrderChangeView>>> HandleAsync(OrderHistory operation, OperationContext context, CancellationToken ct) =>
-        (await history.OfAsync(new WorkOrderId(operation.Id), ct)).Select(c => new OrderChangeView(c.At, c.Subject, c.Operation)).ToList();
+        (await history.OfAsync(new OrderId(operation.Id), ct)).Select(c => new OrderChangeView(c.At, c.Subject, c.Operation)).ToList();
 }
 ```
 

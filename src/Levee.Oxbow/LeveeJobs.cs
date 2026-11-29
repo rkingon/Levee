@@ -9,6 +9,7 @@ namespace Levee.Oxbow;
 
 [Brief("Work after a commit (an email, a vendor call, an integration event)",
     Shape = "AddLeveeOxbow(o => o.Queues[\"default\"] = ...).AddLeveeJobs() where the app composes: a process runs jobs only from the queues it works, and one that works none only enqueues, so every queue the app's jobs name is worked by some process.",
+    Index = "`AddLeveeOxbow(o => ...).AddLeveeJobs()` where the app composes",
     Doc = "docs/jobs.md#Which process works which queue")]
 public static partial class LeveeOxbowServiceCollectionExtensions
 {

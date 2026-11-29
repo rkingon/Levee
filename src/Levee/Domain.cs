@@ -3,6 +3,7 @@ namespace Levee;
 /// <summary>An aggregate's root: the only thing a repository loads or saves, and changed only through its own methods (LEVEE007).</summary>
 [Brief("State with rules of its own (an order, an account)",
     Shape = "An aggregate: its root an IAggregateRoot in Domain, changed only through its own methods, every part a complex type on it, loaded and saved through an IRepository<TAggregate> port its adapter implements.",
+    Index = "an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port",
     Doc = "LEVEE007")]
 public interface IAggregateRoot;
 
@@ -16,6 +17,7 @@ public interface IRepository<TAggregate>
 /// </summary>
 [Brief("Who changed a record, and when",
     Shape = "OfAsync(the root's id), in a handler: read from the audit every write already records, held to the operation's scope. No history table of the app's own.",
+    Index = "`IAggregateHistory.OfAsync(id, ct)` in a handler",
     Doc = "docs/postgres.md#Per operation")]
 public interface IAggregateHistory
 {

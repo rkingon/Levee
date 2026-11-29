@@ -9,6 +9,7 @@ namespace Levee;
 /// </summary>
 [Brief("Work after a commit (an email, a vendor call, an integration event)",
     Shape = "A job: IJobs.EnqueueAsync an operation from the handler, in its transaction, so it's queued only if the operation commits, and run at least once. Never a table or a loop of the app's own.",
+    Index = "`IJobs.EnqueueAsync(operation, ...)` from the handler",
     Doc = "docs/jobs.md#Committed together")]
 public interface IJobs
 {

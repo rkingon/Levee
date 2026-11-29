@@ -57,6 +57,7 @@ public static class LeveePostgresServiceCollectionExtensions
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("A library that keeps tables of its own (OpenIddict, an identity store)",
     Shape = "A context of its own marked [SeparateContext(\"Library\")], registered with AddLeveeSeparateContext<T>: outside every operation, mapping that library's entities alone.",
+    Index = "`[SeparateContext(\"Library\")]`, registered with `AddLeveeSeparateContext<T>`",
     Doc = "docs/postgres.md#Outside an operation")]
 public sealed class SeparateContextAttribute(string library) : Attribute
 {

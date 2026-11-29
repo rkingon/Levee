@@ -170,10 +170,10 @@ internal sealed class NightlyInvoicingWorker(Dispatcher dispatcher) : IWorker<Ni
     }
 }
 
-// Application: an internal, platform operation that starts a process per shop
-foreach (var shop in await shops.ListAsync(ct))
+// Application: an internal, platform operation that starts a process per tenant
+foreach (var tenant in await tenants.ListAsync(ct))
 {
-    await jobs.StartAsync(new InvoiceShop(shop.Id), new JobOptions(Unique: true), ct);
+    await jobs.StartAsync(new InvoiceTenant(tenant.Id), new JobOptions(Unique: true), ct);
 }
 ```
 

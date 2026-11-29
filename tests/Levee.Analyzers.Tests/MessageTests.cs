@@ -104,12 +104,12 @@ public sealed class MessageTests
         var made = Fix("LEVEE023", "which isn't what the action was handed");
         var missing = Fix("LEVEE023", "isn't written in the send with one");
 
-        Assert.Contains("of the action's own parameters", made, StringComparison.Ordinal);
-        // An order's id alone keys a message sent once per order, though the app means one each time the order gets there.
-        Assert.Contains("naming the one send it's for", made, StringComparison.Ordinal);
-        Assert.Contains("when the same thing can be sent again on purpose, what makes this send different, such as the version it's for", made, StringComparison.Ordinal);
-        Assert.Contains("WithIdempotencyKey($\"order-{{orderId}}\")", made, StringComparison.Ordinal);
-        Assert.Contains("vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey($\"order-{{orderId}}\"), ct)", missing, StringComparison.Ordinal);
+        // A key of the thing's id alone makes every send about it one act: the second is answered as the first.
+        Assert.StartsWith("Fix: take the key as a parameter of the action, a send id naming the one send it's for (WithIdempotencyKey(sendId))", made, StringComparison.Ordinal);
+        Assert.Contains("made by the operation that decides to send and kept in the input of the job that sends", made, StringComparison.Ordinal);
+        Assert.Contains("the action's other parameters", made, StringComparison.Ordinal);
+        Assert.Contains("vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey(sendId), ct)", missing, StringComparison.Ordinal);
+        Assert.DoesNotContain("orderId", made + missing, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -118,7 +118,7 @@ public sealed class MessageTests
         var fix = Fix("LEVEE023", "which it {2}");
 
         Assert.StartsWith("Fix: take a key's parameters by value and never write them or their members in the action", fix, StringComparison.Ordinal);
-        Assert.Contains("WithIdempotencyKey($\"order-{{orderId}}\")", fix, StringComparison.Ordinal);
+        Assert.Contains("WithIdempotencyKey(sendId)", fix, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -127,8 +127,8 @@ public sealed class MessageTests
         var fix = Fix("LEVEE023", "which may read another each run");
 
         Assert.StartsWith("Fix: take the stable key as a parameter", fix, StringComparison.Ordinal);
-        Assert.Contains("public sealed record Order(string Id)", fix, StringComparison.Ordinal);
-        Assert.Contains("WithIdempotencyKey($\"order-{{order.Id}}\")", fix, StringComparison.Ordinal);
+        Assert.Contains("public sealed record Charge(string SendId)", fix, StringComparison.Ordinal);
+        Assert.Contains("WithIdempotencyKey(charge.SendId)", fix, StringComparison.Ordinal);
     }
 
     [Fact]

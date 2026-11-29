@@ -53,10 +53,10 @@ internal static partial class Db
     private static string Identifier(string value, string what) =>
         SqlName().IsMatch(value) ? value : throw new CliException($"'{value}' isn't a {what} name: lowercase letters, digits and underscores.");
 
-    /// <summary>A table's or column's name as the model maps it, case kept: Levee quotes it (WorkOrders, ShopId).</summary>
+    /// <summary>A table's or column's name as the model maps it, case kept: Levee quotes it (Invoices, TenantId).</summary>
     private static string Name(string value, string what) =>
         ModelName().IsMatch(value) ? value : throw new CliException(
-            $"'{value}' isn't a {what} name: letters, digits and underscores. Fix: pass it as the model maps it, unquoted, its case kept (WorkOrders ShopId).");
+            $"'{value}' isn't a {what} name: letters, digits and underscores. Fix: pass it as the model maps it, unquoted, its case kept (Invoices TenantId).");
 
     [GeneratedRegex("^[a-z_][a-z0-9_]{0,62}$")]
     private static partial Regex SqlName();

@@ -128,6 +128,7 @@ public sealed record AccessRequest(Principal Principal, OperationDescriptor Oper
 /// </summary>
 [Brief("Who may do what",
     Shape = "The app's one IAccessPolicy, in Composition (or the Host), asked once per operation before its unit of work opens: it decides by the operation's access and its scope (request.Scope.Key), and declares what it refuses with [Refuses]. Handlers never authorize.",
+    Index = "the app's one `IAccessPolicy`, in Composition",
     Doc = "LEVEE113")]
 public interface IAccessPolicy
 {
@@ -141,6 +142,7 @@ public interface IAccessPolicy
 /// </summary>
 [Brief("A check that needs the database (a membership row, a lease)",
     Shape = "An IAdmission in Composition, run in the operation's transaction before its handler, declaring what it refuses with [Refuses]. It decides, and sends, enqueues or calls nothing.",
+    Index = "an `IAdmission` in Composition, declaring `[Refuses]`",
     Doc = "LEVEE117")]
 public interface IAdmission
 {
@@ -160,6 +162,7 @@ public sealed record OperationOutcome(OperationDescriptor Operation, string Inpu
 /// </summary>
 [Brief("A record of how every operation ended, a refusal included",
     Shape = "An IOperationOutcome, told after each operation's unit of work commits or rolls back, with the input as the audit keeps it: what it keeps, it keeps by dispatching an operation of its own.",
+    Index = "an `IOperationOutcome`, keeping what it keeps through an operation",
     Doc = "README.md#An operation")]
 public interface IOperationOutcome
 {
@@ -174,6 +177,7 @@ public interface IOperationOutcome
 /// </summary>
 [Brief("A later query in the same operation must see its own pending writes",
     Shape = "Taken by the adapter, and flushed: pending writes go out inside the open transaction, which the dispatcher still commits. Never SaveChanges.",
+    Index = "`IFlush.FlushAsync`, never `SaveChanges`",
     Doc = "LEVEE004")]
 public interface IFlush
 {
@@ -186,6 +190,7 @@ public interface IFlush
 /// </summary>
 [Brief("A job that runs as its enqueuer is now (their roles today, not at enqueue)",
     Shape = "An IJobPrincipals in Composition, turning the JobPrincipal stored with each job back into the app's own principal; one restored as someone else cancels the job.",
+    Index = "an `IJobPrincipals` in Composition",
     Doc = "docs/jobs.md#An operation as a job")]
 public interface IJobPrincipals
 {

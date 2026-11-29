@@ -438,7 +438,7 @@ public static class LeveeSchema
         }
     }
 
-    /// <summary>A table, or schema.table, each part quoted as EF quotes it: <c>WorkOrders</c> is <c>"WorkOrders"</c>, not <c>workorders</c>.</summary>
+    /// <summary>A table, or schema.table, each part quoted as EF quotes it: <c>Invoices</c> is <c>"Invoices"</c>, not <c>invoices</c>.</summary>
     private static string Relation(string table, string parameter) => table.Split('.') switch
     {
         [var name] => Quoted(name, parameter),
@@ -453,7 +453,7 @@ public static class LeveeSchema
     private static ArgumentException Unquotable(string name, string parameter) => new(
         $"\"{name}\" isn't a {parameter} name Levee can write: letters, digits and underscores, "
         + "or schema.table for a table. Fix: pass the name as the model maps it, unquoted, its case kept "
-        + "(EnableScopeIsolation(\"WorkOrders\", \"ShopId\") for EF's defaults, EnableScopeIsolation(\"billing.invoices\", \"tenant_id\") for snake_case).",
+        + "(EnableScopeIsolation(\"Invoices\", \"TenantId\") for EF's defaults, EnableScopeIsolation(\"billing.invoices\", \"tenant_id\") for snake_case).",
         parameter);
 }
 

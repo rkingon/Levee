@@ -585,10 +585,10 @@ token in the input leave the operation to authenticate, which the policy never s
 endpoints.MapGet("/status/{token}", (string token, Dispatcher dispatcher, CancellationToken ct) =>
     dispatcher.SendAsync(new GetOrderStatus(token), new AnonymousPrincipal(), ct));
 
-// Right. Kernel: the caller a link makes, scoped to its shop and naming its one order
-public sealed record LinkPrincipal(Guid Shop, Guid Order) : Principal($"link/{Order}"), IScopedPrincipal
+// Right. Kernel: the caller a link makes, scoped to its tenant and naming its one order
+public sealed record LinkPrincipal(Guid Tenant, Guid Order) : Principal($"link/{Order}"), IScopedPrincipal
 {
-    string IScopedPrincipal.ScopeKey => Shop.ToString();
+    string IScopedPrincipal.ScopeKey => Tenant.ToString();
 }
 
 // Projection: the caller is the delegate's to make; the route reads it
@@ -604,7 +604,7 @@ public static IEndpointRouteBuilder MapStatusPage(this IEndpointRouteBuilder end
 // Composition: verifies the route's token, a LinkPrincipal for that order or an AnonymousPrincipal
 endpoints.MapStatusPage(http => StatusLinks.PrincipalAsync(http));
 
-// Composition's access policy: a link opens its one order (GetOrderStatus is CallerScoped, in the link's shop)
+// Composition's access policy: a link opens its one order (GetOrderStatus is CallerScoped, in the link's tenant)
 LinkPrincipal link => request.Input is GetOrderStatus status && status.Order == link.Order ? null : Error.Forbidden(...),
 ```
 
@@ -656,13 +656,13 @@ internal sealed class StripePayments(HttpClient http) : IPayments
         Map(await http.PostAsJsonAsync("v1/charges", charge, ct));
 }
 
-// Right: the vendor's API as the vendor writes it, each action declared once, a charge keyed by its order
+// Right: the vendor's API as the vendor writes it, each action declared once, a charge keyed by its send id
 [Provider("stripe", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class StripeApi(ProviderClient<StripeApi> stripe)
 {
     [ProviderAction("charges.create", Acts.ByKey)]
-    public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string orderId, CancellationToken ct) =>
-        stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey($"order-{orderId}"), ct);
+    public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string sendId, CancellationToken ct) =>
+        stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey(sendId), ct);
 }
 
 // Right: the adapter maps the vendor's records into the app's own
@@ -724,26 +724,27 @@ So these are refused, each where it's written:
   hole with a format;
 - a key sent by an action that isn't `Acts.ByKey`.
 
-What the caller passes the action's parameters is the caller's to take from what the operation was asked (an order's
-id); the client holds the rest before a send, and its last handler holds every attempt to the key it was taken with. A
-key names each distinct send the app means: when the same thing can be sent again on purpose (a message for a state an
-order reaches a second time), its parameters include what makes this send different, such as the version or the
-transition it's for (`$"order-{orderId}-v{version}"`), or the vendor answers the second send as the first and acts once.
+What the caller passes the action's parameters is the caller's to take from what the operation was asked (a send id
+its input carries); the client holds the rest before a send, and its last handler holds every attempt to the key it was
+taken with. A key names each distinct send the app means, so it's a send id the operation that decides to send makes
+and keeps (in the job's input, or on the aggregate), not only the id of what it's about: a subscription's charge keyed
+by the subscription alone is charged once, whatever the billing periods after
+([what a key names](providers.md#what-a-key-names)).
 
 ```csharp
 // Wrong: a key made where it's sent, a new one each run
 [ProviderAction("charges.create", Acts.ByKey)]
-public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string orderId, CancellationToken ct)
+public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string sendId, CancellationToken ct)
 {
-    var key = orderId;
+    var key = sendId;
     key += Guid.NewGuid();
     return stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey(key), ct);
 }
 
-// Right: the request built in the send, its key made of what the action was handed
+// Right: the request built in the send, its key the send id the action was handed
 [ProviderAction("charges.create", Acts.ByKey)]
-public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string orderId, CancellationToken ct) =>
-    stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey($"order-{orderId}"), ct);
+public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string sendId, CancellationToken ct) =>
+    stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey(sendId), ct);
 ```
 
 A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`) or read (`ProviderReply.Read<T>`, or the 2xx body
@@ -1126,17 +1127,17 @@ one (two roots keyed by `Guid`), or a root with a composite key; the fix is a ty
 reference:
 
 ```csharp
-public readonly record struct WorkOrderId(Guid Value);                              // Kernel
-e.Property(o => o.Id).HasConversion(id => id.Value, value => new WorkOrderId(value)); // the context
-public sealed record AddPart(WorkOrderId Order, string Part, uint Version) : ..., IVersionedOperation<WorkOrderId>
+public readonly record struct InvoiceId(Guid Value);                              // Kernel
+e.Property(i => i.Id).HasConversion(id => id.Value, value => new InvoiceId(value)); // the context
+public sealed record AddLine(InvoiceId Invoice, string Item, uint Version) : ..., IVersionedOperation<InvoiceId>
 {
     uint IVersionedOperation.ExpectedVersion => Version;
-    WorkOrderId IVersionedOperation<WorkOrderId>.RootId => Order;
+    InvoiceId IVersionedOperation<InvoiceId>.RootId => Invoice;
 }
 ```
 
 How the handler reaches the root (its repository, or a helper of Application's that holds it) is the build's to leave
-alone: it's held at run time. Other roots it reads first (the mechanic it assigns) aren't held. An edit on a version
+alone: it's held at run time. Other roots it reads first (the customer it bills) aren't held. An edit on a version
 that moved on is refused even when it would write nothing: its precondition failed. A versioned operation that creates a
 root, or changes any aggregate besides the one it names, is a bug, answered `internal`: what follows in another
 aggregate is an operation of its own, enqueued as a job.

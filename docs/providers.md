@@ -130,14 +130,14 @@ no fourth to hold to one send:
 - **`Acts.ByKey`**: changes the vendor's state, held by the vendor to the idempotency key it carries, so every send of
   it is one act there (a charge, a message). The action takes the key as an argument and sends what
   `.WithIdempotencyKey(key)` returns, in the IETF's `Idempotency-Key` header, or the one it names
-  (`KeyHeader = "X-Request-Key"`). The key is taken from what the operation was asked (an order's id, an id its input
-  carries), so every run sends the same one; one made where it's sent (`Guid.NewGuid()`, a random number) is a new act
-  each run. It names the one send it's for, which may take more than an id ([what a key names](#what-a-key-names)).
+  (`KeyHeader = "X-Request-Key"`). The key names the one send it's for, taken from what the operation was asked (a
+  send id its input carries), so every run sends the same one ([what a key names](#what-a-key-names)); one made where
+  it's sent (`Guid.NewGuid()`, a random number) is a new act each run.
 
 ```csharp
 [ProviderAction("charge", Acts.ByKey)]
-public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, string orderId, CancellationToken ct) =>
-    acme.SendAsync<AcmeCharge>(ProviderRequest.Post("charges", charge).WithIdempotencyKey($"order-{orderId}"), ct);
+public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, string sendId, CancellationToken ct) =>
+    acme.SendAsync<AcmeCharge>(ProviderRequest.Post("charges", charge).WithIdempotencyKey(sendId), ct);
 ```
 
 A keyed send is written one way, and the build holds it to that shape rather than following values (LEVEE023): the
@@ -160,20 +160,28 @@ and the platform can't prevent it (see [decisions.md](decisions.md#open)).
 ### What a key names
 
 A key is one act at the vendor, so it names each distinct send the app means: every send of one act carries the same
-key, and no two acts share one. A key of too little makes two sends one: a message keyed by its order alone goes out the
-first time the order reaches a state and never again, however often the order comes back to it (reopened, then finished
-again), since the vendor answers the second as the first. So when the same thing can be sent again on purpose, the key
-takes what makes this send different from the last, such as the version the operation changed (an
-`IVersionedOperation`'s `ExpectedVersion`, a `uint`) or the transition it's for, passed in as the id is:
+key, and no two acts share one. A key of too little makes two sends one: a subscription's monthly charge keyed by the
+subscription alone goes through in its first billing period and never again, since the vendor answers the second
+period's charge as the first's. A key of too much (a time, an attempt's count) makes each run of one send a new act.
+
+So the key is a send id: the operation that decides to send makes it, and it's kept where every run of the send reads
+it, in the input of the job that sends, or on the aggregate when the send is recorded there. The job's every run, a
+retry or a run after a crash, sends the same key, and the next send the operation decides on gets its own:
 
 ```csharp
-[ProviderAction("messages.send", Acts.ByKey)]
-public Task<Result<AcmeMessage>> MessageAsync(AcmeMessageRequest message, string orderId, uint version, CancellationToken ct) =>
-    acme.SendAsync<AcmeMessage>(ProviderRequest.Post("messages", message).WithIdempotencyKey($"order-{orderId}-v{version}"), ct);
+// The operation that decides to charge copies what the charge is into the job's input, its send id made once here.
+var queued = await jobs.EnqueueAsync(new ChargeSubscription(subscription.Id, period.Amount, SendId: context.NewId().ToString()), null, ct);
+
+// The job's operation hands the send id to the adapter, which keys on it.
+[ProviderAction("charges.create", Acts.ByKey)]
+public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, string sendId, CancellationToken ct) =>
+    acme.SendAsync<AcmeCharge>(ProviderRequest.Post("charges", charge).WithIdempotencyKey(sendId), ct);
 ```
 
-A job that sends it carries the same parts in its input, so its every run sends the same key. A part that changes
-between runs of one send (a time, an attempt's count) makes each run a new act instead.
+What the app already keeps can be the send id when it names one send and never repeats: an entity's id for a send made
+once per entity ever, a billing period's id for one charge per period. A version the caller read (an
+`IVersionedOperation`'s `ExpectedVersion`) is one only if no edit decides two sends: it's the version before the edit,
+which two sends from one edit share, and Postgres's `xmin` wraps.
 
 ### A send the vendor bills for
 
@@ -182,8 +190,8 @@ answer comes back the same, but each send is a charge. Declare the action by wha
 
 ```csharp
 [ProviderAction("price", Acts.Reads, Billed = true)]
-public Task<Result<PartsHubPrice>> PriceAsync(string partNumber, CancellationToken ct) =>
-    partsHub.SendAsync<PartsHubPrice>(ProviderRequest.Get($"prices/{Uri.EscapeDataString(partNumber)}"), ct);
+public Task<Result<AcmePrice>> PriceAsync(string sku, CancellationToken ct) =>
+    acme.SendAsync<AcmePrice>(ProviderRequest.Get($"prices/{Uri.EscapeDataString(sku)}"), ct);
 ```
 
 Levee's retries are the one repeat the app can't see, so a billed action is sent again within its call only after an
