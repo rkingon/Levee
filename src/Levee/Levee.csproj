@@ -14,6 +14,8 @@
     <InternalsVisibleTo Include="Levee.Client" />
     <!-- A vendor call is linked to the operation it's made in (the one current), and logged redacted as the audit redacts. -->
     <InternalsVisibleTo Include="Levee.Http" />
+    <!-- A web's startup checks are declared as every package's are. -->
+    <InternalsVisibleTo Include="Levee.Web" />
     <!-- The unit of work is Levee's to implement, not an app's: Postgres's, and the tests' fake. -->
     <InternalsVisibleTo Include="Levee.EntityFrameworkCore" />
     <!-- Every package's shapes carry the brief's attribute, which is Levee's alone. -->

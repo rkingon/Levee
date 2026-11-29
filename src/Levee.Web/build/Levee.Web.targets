@@ -1,0 +1,71 @@
+<Project>
+  <PropertyGroup>
+    <_LeveeWebPackageUi>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'ui'))</_LeveeWebPackageUi>
+    <_LeveeWebLevee>$([MSBuild]::NormalizeDirectory('$(LeveeWebUi)', '.levee'))</_LeveeWebLevee>
+  </PropertyGroup>
+
+  <!-- What LEVEE027 and LEVEE026 read beside the markup Razor already gives the analyzers: the element files, and scoped CSS. -->
+  <ItemGroup>
+    <AdditionalFiles Include="$(LeveeWebUi)/src/elements/*.ts" Exclude="$(LeveeWebUi)/src/elements/*.d.ts;$(LeveeWebUi)/src/elements/*.test.ts" />
+    <AdditionalFiles Include="**/*.razor.css" Exclude="bin/**;obj/**;ui/**;**/node_modules/**" />
+  </ItemGroup>
+
+  <!--
+    Levee's runtime, Vite plugin and theme, copied into the web's ui/.levee before anything runs Vite (a build, so dotnet watch
+    has them before the host starts Vite; a publish). Nothing ships to npm: the web's vite.config.ts imports levee() from
+    ./.levee/vite.js, which aliases 'levee' to the runtime. The folder ignores itself, so it's never committed.
+  -->
+  <Target Name="LeveeWebUi" BeforeTargets="BeforeBuild" Condition="Exists('$(LeveeWebUi)/package.json')">
+    <ItemGroup>
+      <_LeveeWebFile Include="$(_LeveeWebPackageUi)vite.js;$(_LeveeWebPackageUi)vite.d.ts;$(_LeveeWebPackageUi)checks.js;$(_LeveeWebPackageUi)rules.json;$(_LeveeWebPackageUi)theme.css;$(_LeveeWebPackageUi)tsconfig.base.json" />
+      <_LeveeWebRuntime Include="$(_LeveeWebPackageUi)runtime/**/*.ts" />
+      <_LeveeWebCopied Include="@(_LeveeWebFile->'$(_LeveeWebLevee)%(Filename)%(Extension)')" />
+      <_LeveeWebCopied Include="@(_LeveeWebRuntime->'$(_LeveeWebLevee)runtime/%(RecursiveDir)%(Filename)%(Extension)')" />
+      <_LeveeWebStale Include="$(_LeveeWebLevee)**/*" Exclude="@(_LeveeWebCopied);$(_LeveeWebLevee).gitignore" />
+    </ItemGroup>
+    <Delete Files="@(_LeveeWebStale)" />
+    <Copy SourceFiles="@(_LeveeWebFile)" DestinationFolder="$(_LeveeWebLevee)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_LeveeWebRuntime)" DestinationFiles="@(_LeveeWebRuntime->'$(_LeveeWebLevee)runtime/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <WriteLinesToFile File="$(_LeveeWebLevee).gitignore" Lines="# Levee.Web's, copied in by the build: never committed.;*" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <!--
+    The web's Vite build, into wwwroot/dist with its manifest: Node checked, packages installed from the lockfile (pnpm's or
+    yarn's when theirs is there, npm's otherwise), then vite build, whose Levee rules fail it with their LEVEE id. Run before
+    every publish; LeveeWebSkipUi=true skips it where the build is made elsewhere (a Node stage of a Dockerfile).
+  -->
+  <Target Name="LeveeWebBuildUi" DependsOnTargets="LeveeWebUi" Condition="Exists('$(LeveeWebUi)/package.json') and '$(LeveeWebSkipUi)' != 'true'">
+    <Exec Command="node --version" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_LeveeWebNode" />
+      <Output TaskParameter="ExitCode" PropertyName="_LeveeWebNodeExit" />
+    </Exec>
+    <Error Condition="'$(_LeveeWebNodeExit)' != '0'"
+           Text="This web's Vite build needs Node.js, which isn't on the PATH the build runs with. Fix: install Node.js 22 LTS (https://nodejs.org) where dotnet publish runs; Vite needs Node.js 20.19 or 22.12 and later. A build made elsewhere (a Node stage) sets LeveeWebSkipUi=true and copies its wwwroot/dist in." />
+    <PropertyGroup>
+      <_LeveeWebNodeVersion>$(_LeveeWebNode.Trim().TrimStart('v'))</_LeveeWebNodeVersion>
+      <_LeveeWebNodeMajor>$(_LeveeWebNodeVersion.Split('.')[0])</_LeveeWebNodeMajor>
+      <_LeveeWebNodeMinor>$(_LeveeWebNodeVersion.Split('.')[1])</_LeveeWebNodeMinor>
+    </PropertyGroup>
+    <Error Condition="!(('$(_LeveeWebNodeMajor)' == '20' and $(_LeveeWebNodeMinor) &gt;= 19) or ('$(_LeveeWebNodeMajor)' == '22' and $(_LeveeWebNodeMinor) &gt;= 12) or $(_LeveeWebNodeMajor) &gt; 22)"
+           Text="This web's Vite build runs on Node.js $(_LeveeWebNodeVersion), older than Vite supports. Fix: install Node.js 22 LTS (https://nodejs.org); Vite needs Node.js 20.19 or 22.12 and later." />
+    <PropertyGroup>
+      <_LeveeWebInstall Condition="Exists('$(LeveeWebUi)/pnpm-lock.yaml')">pnpm install --frozen-lockfile</_LeveeWebInstall>
+      <_LeveeWebInstall Condition="'$(_LeveeWebInstall)' == '' and Exists('$(LeveeWebUi)/yarn.lock')">yarn install --frozen-lockfile</_LeveeWebInstall>
+      <_LeveeWebInstall Condition="'$(_LeveeWebInstall)' == '' and Exists('$(LeveeWebUi)/package-lock.json')">npm ci</_LeveeWebInstall>
+    </PropertyGroup>
+    <Error Condition="'$(_LeveeWebInstall)' == ''"
+           Text="This web's Vite project ($(LeveeWebUi)) has no lockfile, so what its publish installs isn't what was tested. Fix: run npm install (or pnpm, or yarn) in ui/ and commit the lockfile it writes." />
+    <Exec Command="$(_LeveeWebInstall)" WorkingDirectory="$(LeveeWebUi)" EnvironmentVariables="NO_COLOR=1" />
+    <Exec Command="node node_modules/vite/bin/vite.js build" WorkingDirectory="$(LeveeWebUi)"
+          EnvironmentVariables="NO_COLOR=1;LEVEE_WEB_ROOT=$(MSBuildProjectDirectory)/wwwroot" />
+  </Target>
+
+  <!-- Vite writes the build outside MSBuild's items, so publish takes it as it is after the build above. -->
+  <Target Name="_LeveeWebPublishUi" BeforeTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="LeveeWebBuildUi" Condition="Exists('$(LeveeWebUi)/package.json')">
+    <ItemGroup>
+      <_LeveeWebDist Include="$(MSBuildProjectDirectory)/wwwroot/dist/**/*" />
+      <ResolvedFileToPublish Include="@(_LeveeWebDist)" RelativePath="wwwroot/dist/%(RecursiveDir)%(Filename)%(Extension)"
+                             CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFilePublish="true" />
+    </ItemGroup>
+  </Target>
+</Project>

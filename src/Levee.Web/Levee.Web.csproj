@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>$(LeveeTagline) A web's plumbing: Razor components rendered on the server, htmx with idiomorph, Vite run by dotnet watch and built by dotnet publish, a theme the server emits, live pages over a subscription, and scripts as light-DOM elements, held by rules in the build and in Vite.</Description>
+    <!-- ui/ is the runtime and Vite plugin a web copies in (ui/.levee), packed as files, never compiled here. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);ui/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Levee/Levee.csproj" />
+    <ProjectReference Include="../Levee.Client/Levee.Client.csproj" />
+    <!-- Vite's dev server, assets and its HMR websocket, served from the host's own origin. -->
+    <PackageReference Include="Yarp.ReverseProxy" />
+    <InternalsVisibleTo Include="Levee.Web.Tests" />
+    <!-- The reference pages read the startup checks they are generated from. -->
+    <InternalsVisibleTo Include="Levee.Docs.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="build/Levee.Web.props" Pack="true" PackagePath="buildTransitive/Levee.Web.props" />
+    <None Include="build/Levee.Web.targets" Pack="true" PackagePath="buildTransitive/Levee.Web.targets" />
+    <!-- What a web's build copies into its ui/.levee: the plugin, its rules, the theme and the runtime; never the plugin's tests. -->
+    <None Include="ui/vite.js;ui/vite.d.ts;ui/checks.js;ui/rules.json;ui/theme.css;ui/tsconfig.base.json" Pack="true" PackagePath="ui/" Visible="false" />
+    <None Include="ui/runtime/**/*.ts" Pack="true" PackagePath="ui/runtime/%(RecursiveDir)" Visible="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+    <AdditionalFiles Include="PublicAPI.Shipped.txt;PublicAPI.Unshipped.txt" />
+  </ItemGroup>
+</Project>
