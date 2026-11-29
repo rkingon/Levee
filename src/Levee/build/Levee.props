@@ -2,7 +2,7 @@
   <!-- A project's role (Kernel, Contracts, Domain, Application, Adapter, Infrastructure, Composition, Host, Client, Web, Projection, Tool, Test, TestSupport), read by Levee's generator and analyzers. -->
   <ItemGroup>
     <CompilerVisibleProperty Include="LeveeRole" />
-    <!-- Packages a Contracts, Domain or Application project may reference beyond the BCL: exact names, or a prefix ending in *. -->
+    <!-- Packages a Kernel, Contracts, Domain, Application or Web project may reference beyond what its role allows: exact names, or a prefix ending in *. -->
     <CompilerVisibleProperty Include="LeveeAllowedReferences" />
     <!-- An app migrating onto Levee: a Levee rule may be suppressed beside the code, with a reason, until check is green. -->
     <CompilerVisibleProperty Include="LeveeAllowSuppressions" />

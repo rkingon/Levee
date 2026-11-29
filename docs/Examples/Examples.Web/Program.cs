@@ -1,6 +1,8 @@
 using Examples.Contracts;
 using Levee.Client;
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.DataProtection;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -9,6 +11,13 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Platform"]!))
     .AddHttpMessageHandler<ForwardAccessToken>();
 builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
+// end-snippet
+
+// begin-snippet: web-key-ring
+// The key ring is the framework's own state (antiforgery, cookies), not the app's: the web keeps it itself.
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(builder.Configuration["Keys:Directory"]!))
+    .ProtectKeysWithCertificate(X509CertificateLoader.LoadPkcs12FromFile(builder.Configuration["Keys:Certificate"]!, builder.Configuration["Keys:Password"]));
 // end-snippet
 
 var app = builder.Build();

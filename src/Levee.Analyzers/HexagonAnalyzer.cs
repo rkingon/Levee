@@ -15,7 +15,8 @@ namespace Levee.Analyzers;
 /// port. LEVEE013: a Host names nothing of Application's or Domain's: it reaches them through the dispatcher. LEVEE014–015:
 /// Composition exposes only registration and never calls into the application. LEVEE016: Application and Domain implement
 /// nothing of Kernel's, Contracts' or a package's, which would hand them to whoever holds that interface. Kernel, Contracts,
-/// Domain and Application do no I/O (LEVEE012), and a Web none of its own but HTTP's, which ProviderAnalyzer holds. LEVEE002,
+/// Domain and Application do no I/O (LEVEE012), and a Web none of its own but HTTP's, which ProviderAnalyzer holds, and what
+/// it hands data protection's key ring. LEVEE002,
 /// a Tool's half: it names nothing of a Projection's or a Client's, which it may carry through the Composition it registers from.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -47,6 +48,11 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
     private static readonly ImmutableHashSet<string> WebLeaves = ImmutableHashSet.Create(
         "System.Net.Http", "System.Net.Http.Json", "System.Net.WebClient", "System.Net.WebRequest", "System.Net.HttpWebRequest", "System.Net.FtpWebRequest",
         "System.Console");
+
+    // What a web hands data protection's key ring (a directory, a certificate): the framework's own state (antiforgery,
+    // cookies), not the app's, so no port is there to hold it.
+    private static readonly ImmutableHashSet<string> KeyRingArguments = ImmutableHashSet.Create(
+        "System.IO.DirectoryInfo", "System.Security.Cryptography.X509Certificates.X509CertificateLoader");
 
     // Values a contract may carry, though their namespace is the network's.
     private static readonly ImmutableHashSet<string> IoValues = ImmutableHashSet.Create("System.Net.Http.HttpMethod", "System.Net.Http.HttpVersionPolicy");
@@ -215,7 +221,10 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         }
         if (Io(symbol, role) is { } io)
         {
-            context.ReportDiagnostic(IoIn(role, context.Node.GetLocation(), io));
+            if (!(role == Role.Web && KeyRing(symbol as INamedTypeSymbol ?? symbol.ContainingType, context.Node, context.SemanticModel, context.CancellationToken)))
+            {
+                context.ReportDiagnostic(IoIn(role, context.Node.GetLocation(), io));
+            }
         }
         // A web can't run the dispatcher or the queue: their unit of work is Levee.EntityFrameworkCore's, which it may not reference.
         else if (role is not (Role.Application or Role.Web) && (LeveePort(symbol) ?? LeveePort(Receiver(context))) is { } port)
@@ -485,9 +494,21 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
             || (name == "System.Reflection.Assembly" && member is "LoadFrom" or "LoadFile" or "UnsafeLoadFrom")
             || (name is not null && PathIo.Contains(name) && member is "new" or "Load" or "Save" or "Create"
                 && arguments.FirstOrDefault()?.Parameter?.Type.SpecialType == SpecialType.System_String);
-        if (io)
+        if (io && !(role == Role.Web && KeyRing(owner, context.Operation.Syntax, context.Operation.SemanticModel!, context.CancellationToken)))
         {
             context.ReportDiagnostic(IoIn(role, context.Operation.Syntax.GetLocation(), $"{owner!.Name}.{member}"));
         }
     }
+
+    /// <summary>
+    /// A directory or a certificate made in an argument to data protection's key ring (<c>PersistKeysTo*</c>,
+    /// <c>ProtectKeysWith*</c> on <c>IDataProtectionBuilder</c>): anything else read there, or beside it, is still held.
+    /// </summary>
+    private static bool KeyRing(INamedTypeSymbol? type, SyntaxNode node, SemanticModel model, CancellationToken ct) =>
+        type is not null && KeyRingArguments.Contains(type.OriginalDefinition.ToDisplayString())
+        && node.Ancestors().OfType<ArgumentSyntax>().Any(a => a.Parent?.Parent is InvocationExpressionSyntax call
+            && model.GetSymbolInfo(call, ct).Symbol is IMethodSymbol method
+            && (method.ReducedFrom ?? method) is { IsExtensionMethod: true } extension
+            && extension.Parameters.FirstOrDefault()?.Type.ToDisplayString() == "Microsoft.AspNetCore.DataProtection.IDataProtectionBuilder"
+            && (extension.Name.StartsWith("PersistKeysTo", StringComparison.Ordinal) || extension.Name.StartsWith("ProtectKeysWith", StringComparison.Ordinal)));
 }
