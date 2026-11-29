@@ -73,7 +73,7 @@ makes that it doesn't record, as a public API change fails until it's recorded, 
 queued job, or an answer the platform kept, with its fix: a new required input, a removed member or error code, a renamed
 operation, an answer that may now be null. Recording a breaking change, in the same change, is the deliberate act; no flag passes one.
 `check` holds every project that publishes a catalog to it (in `--json`, each change is an entry of rule `catalog`), and
-`new` publishes the scaffold's. [docs/catalog.md](docs/catalog.md) has what strands whom, and why.
+`new` writes the scaffold's, a placeholder the app's first catalog replaces without stranding anyone. [docs/catalog.md](docs/catalog.md) has what strands whom, and why.
 
 `generate` asks up front for everything the build would otherwise refuse (scope, idempotency of a write) and what the
 scaffolded app's tests check (a summary),

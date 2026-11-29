@@ -5,7 +5,7 @@ namespace Levee.Cli;
 /// <summary>
 /// <c>dotnet levee new</c>: an app with one project per role, every one referencing Levee (so its rules run everywhere),
 /// one platform operation end to end, an access policy that refuses what it doesn't know, the tool pinned, and its catalog
-/// published from the start, so its first contract change is already one <c>check</c> holds it to.
+/// written from the start as a placeholder, so its first contract change is already one <c>check</c> asks it to publish.
 /// </summary>
 internal static partial class NewApp
 {
