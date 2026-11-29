@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.1-alpha.4.1 (unreleased)
+
+Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-published.md](docs/trials/repair-shop.alpha4-published.md)).
+
+### Levee
+
+### Levee.AspNetCore
+
+### Levee.EntityFrameworkCore
+
+### Levee.Http
+
+### Levee.Cli
+
+### Documentation
+
 ## 0.0.1-alpha.4 (2026-11-28)
 
 **Upgrading:** rebuild every roled assembly on Levee 0.0.1-alpha.4 (Kernel, Contracts, Domain, Application, Adapters and
