@@ -1368,6 +1368,17 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task A_database_start_cant_reach_fails_the_hosts_start()
+    {
+        var nowhere = new NpgsqlConnectionStringBuilder(postgres.App) { Host = "127.0.0.1", Port = 1, Timeout = 2 }.ConnectionString;
+
+        var refused = await Refusal<MapsNothingDb>(nowhere, oxbow: false);
+
+        Assert.Contains("MapsNothingDb's database couldn't be checked as the Host started", refused, StringComparison.Ordinal);
+        Assert.Contains("Fix: start the Host once its database is reachable and migrated", refused, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_target_chosen_per_call_is_checked_by_its_first_operation_after_the_host_started()
     {
         await postgres.ExecuteAsync("""

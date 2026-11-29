@@ -235,18 +235,12 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
             .ToList();
         if (others.Count > 0)
         {
-            return ValidateOptionsResult.Fail(
-                $"{string.Join(", ", others.Select(t => t.Name))} is a DbContext besides {context.Name}, Levee's unit of work: it reaches the database outside "
-                + $"every operation's transaction. Map its entities in {context.Name}; a Tool's owner work builds its own context; "
-                + "a separate bounded context the app doesn't model (identity) is marked [SeparateContext(library)] and registered with "
-                + "AddLeveeSeparateContext<T>, and nothing else.");
+            return ValidateOptionsResult.Fail(PostgresChecks.AnotherContext.Format(string.Join(", ", others.Select(t => t.Name)), context.Name));
         }
         // Resolved once at start, so a second registration of the same context would be an instance nothing here checked.
         if (sanctioned.Append(context).FirstOrDefault(t => services.Count(d => d.ServiceType == t) > 1) is { } twice)
         {
-            return ValidateOptionsResult.Fail(
-                $"{twice.Name} is registered more than once, so it resolves as more than one context and only one is checked. "
-                + $"Fix: register it once, with {(twice == context ? "AddDbContext" : "AddLeveeSeparateContext")}<{twice.Name}>, and nothing else.");
+            return ValidateOptionsResult.Fail(PostgresChecks.RegisteredTwice.Format(twice.Name, twice == context ? "AddDbContext" : "AddLeveeSeparateContext"));
         }
         return Validated.In(scopes, log, "the context's check", resolved => Contexts(resolved, sanctioned));
     }
@@ -271,17 +265,12 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
             if (other.Model.GetEntityTypes().FirstOrDefault(e => !e.HasSharedClrType && !Of(e.ClrType, library)) is { } foreign)
             {
                 return ValidateOptionsResult.Fail(foreign.ClrType.Assembly.IsDefined(typeof(LeveeRoleAttribute))
-                    ? $"{type.Name} is {library}'s store ([SeparateContext]), but maps {foreign.ClrType.Name}, the app's own (its assembly is built with Levee): "
-                        + $"that would be the app's data outside every operation. Fix: map it in {context.Name}; a separate context holds a library's entities alone, "
-                        + "and names that library, not the app."
-                    : $"{type.Name} is {library}'s store ([SeparateContext]), but maps {foreign.ClrType.Name}, which isn't {library}'s: that would be "
-                        + $"the app's own data outside every operation. Fix: map it in {context.Name}; a separate context holds its library's entities alone.");
+                    ? PostgresChecks.SeparateMapsAppEntity.Format(type.Name, library, foreign.ClrType.Name, context.Name)
+                    : PostgresChecks.SeparateMapsForeign.Format(type.Name, library, foreign.ClrType.Name, context.Name));
             }
             if (Role(other) is { } role && string.Equals(role, appRole, StringComparison.Ordinal))
             {
-                return ValidateOptionsResult.Fail(
-                    $"{type.Name} connects as {role}, the app's own role, so nothing in the database keeps the two apart. Fix: connect it as a role of its own, "
-                    + "granted only its library's schema; the app's role is granted only the tables Levee's policies hold.");
+                return ValidateOptionsResult.Fail(PostgresChecks.SeparateAsAppRole.Format(type.Name, role));
             }
         }
         return ValidateOptionsResult.Success;
@@ -295,9 +284,7 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
         ((DbContextOptions)services.GetRequiredService(typeof(DbContextOptions<>).MakeGenericType(context)))
             .FindExtension<Microsoft.EntityFrameworkCore.Infrastructure.CoreOptionsExtension>()?.InternalServiceProvider is null
             ? null
-            : $"{context.Name} is configured with UseInternalServiceProvider, a provider of EF's services the app built: Levee's guard and "
-                + "aggregate interceptors can't be added to it, and what it holds runs unchecked. Fix: remove UseInternalServiceProvider and let "
-                + "EF build its own; an interceptor goes in the context's options (AddInterceptors), where Levee checks it.";
+            : PostgresChecks.InternalServiceProvider.Format(context.Name);
 
     /// <summary>The role a context connects as, from its connection's settings: nothing is sent to find out.</summary>
     private static string? Role(DbContext db) => (db.Database.GetDbConnection() as Npgsql.NpgsqlConnection)?.UserName;
@@ -342,8 +329,7 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
         var interceptors = db.GetService<IDbContextOptions>().FindExtension<CoreOptionsExtension>()?.Interceptors;
         if (interceptors?.Contains(OutsideOperationGuard.Instance) != true || !interceptors.Contains(Aggregates.Instance))
         {
-            return $"{name} doesn't carry Levee's guard, so it would run commands outside every operation. Fix: take "
-                + $"DbContextOptions<{name}> in its constructor and configure it in AddDbContext, not OnConfiguring.";
+            return PostgresChecks.NoGuard.Format(name);
         }
         // Its commit is the connection's, not EF's (PostgresUnitOfWork.CommitAsync): an interceptor of EF's transactions would
         // see them open and never see them commit. EF's own aggregate is what runs, whether an interceptor came in the options
@@ -354,26 +340,20 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
             var around = interceptors.Concat(db.GetService<IEnumerable<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor>>())
                 .OfType<Microsoft.EntityFrameworkCore.Diagnostics.IDbTransactionInterceptor>()
                 .FirstOrDefault() ?? effective;
-            return $"{name} carries {around.GetType().Name}, an interceptor of EF's transactions: Levee's unit of work commits each operation's "
-                + "transaction on the connection itself, so it would never see a commit. Fix: remove it; what follows a commit is a job the "
-                + "operation enqueues, which commits with it.";
+            return PostgresChecks.TransactionInterceptor.Format(name, around.GetType().Name);
         }
         // What an interceptor after Levee's changes as a save begins is written after the unit of work took what the save
         // writes, so no version is held to it; one before is seen like the handler's own change.
         if (interceptors.SkipWhile(i => i != Aggregates.Instance).Skip(1).OfType<Microsoft.EntityFrameworkCore.Diagnostics.ISaveChangesInterceptor>().FirstOrDefault() is { } after)
         {
-            return $"{name} carries {after.GetType().Name}, a save interceptor registered after Levee's, so what it changes as a save begins is written "
-                + "after the unit of work took what the save writes, and no aggregate's version is held to it. Fix: configure it in AddDbContext's "
-                + $"options, before AddLeveePostgres<{name}>() adds Levee's, so the unit of work sees what it changes; work that follows a save is a "
-                + "job the operation enqueues.";
+            return PostgresChecks.SaveInterceptorAfter.Format(name, after.GetType().Name);
         }
         if (AggregateLanguage.Problem(db.Model) is { } aggregates)
         {
             return $"{name}: {aggregates}";
         }
         return db.Database.CreateExecutionStrategy().RetriesOnFailure
-            ? $"{name} retries on failure (EnableRetryOnFailure), which can't run a transaction the caller began. Fix: remove it; a "
-                + "transient failure answers Unavailable, which a client may repeat and a job retries."
+            ? PostgresChecks.RetriesOnFailure.Format(name)
             : null;
     }
 }
@@ -406,9 +386,7 @@ internal sealed class OutsideOperationGuard : Microsoft.EntityFrameworkCore.Diag
     {
         if (!LeveeTransactions.Contains(command.Transaction) && !LeveeOwner.IsActive && !IsProbe(command))
         {
-            throw new InvalidOperationException(
-                $"The app's DbContext ran a command outside an operation's unit of work ({command.CommandText.Split('\n')[0]}). Send an operation through the Dispatcher; "
-                + "a Tool's owner work runs inside LeveeOwner.Run().");
+            throw new InvalidOperationException(PostgresChecks.OutsideAnOperation.Format(command.CommandText.Split('\n')[0]));
         }
     }
 
@@ -537,10 +515,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             """).ToListAsync(ct);
         if (unbound.Count > 0)
         {
-            throw new InvalidOperationException(
-                $"Row-level security doesn't bind the role the app connects as: {string.Join("; ", unbound.Order(StringComparer.Ordinal))}, so every tenant's "
-                + "operations could see every row. Fix: connect as a role that is no superuser, doesn't bypass row-level security and owns nothing, "
-                + "granted only LeveeSchema.Grants(role); the owner (or a superuser) runs migrations and grants, never the app.");
+            throw new InvalidOperationException(PostgresChecks.RoleUnbound.Format(string.Join("; ", unbound.Order(StringComparer.Ordinal))));
         }
         var theirs = owned.SelectMany(o => o.Names).ToArray();
         // Registered, Oxbow's tables are left to it however it names them; one that's open then is no unregistered Oxbow's.
@@ -596,17 +571,11 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         var refusals = new List<string>();
         if (apps.Length > 0)
         {
-            refusals.Add($"Row-level security doesn't hold what the app's role can read and write, so every tenant's operations would see all of it: "
-                + $"{List(apps)}. Fix: in the migration "
-                + "that creates a table, EnableScopeIsolation(table, column) for one scope's rows, or ShareAcrossScopes(table) for rows every "
-                + "scope reads and only platform operations write; create a view with (security_invoker = true); read a materialized view's "
-                + "data through a table instead.");
+            refusals.Add(PostgresChecks.Unprotected.Format(List(apps)));
         }
         if (oxbows.Length > 0)
         {
-            refusals.Add($"Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches "
-                + $"a queue no one holds: {List(oxbows)}. Fix: register it in the Host, services.AddLeveeOxbow() (Levee.Oxbow), or drop "
-                + "Oxbow's tables if the app runs no jobs; never isolate or share them.");
+            refusals.Add(PostgresChecks.OxbowUnregistered.Format(List(oxbows)));
         }
         if (apps.Length == 0)
         {
@@ -667,18 +636,12 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                     (c, r) => (Child: Ident(c.GetColumnName(childTableName)!), Root: Ident(r.GetColumnName(rootTableName)!))).ToList();
                 var scope = rootPolicies.SelectMany(p => p.Columns).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
                 var held = references.FirstOrDefault(r => r.Valid && pairs.All(p => Paired(r, p.Child, p.Root)) && scope.All(c => r.Root.Contains(c, StringComparer.Ordinal)));
-                var (name, child, table) = (root.ClrType.Name, part.Type.ClrType.Name, childTableName.Name);
-                string Fix(string column) =>
-                    $"Fix: give {table} its own copy of {rootTableName.Name}'s scope column, isolated as {rootTableName.Name} is "
-                    + $"(EnableScopeIsolation(\"{table}\", \"{column}\")), and a key to the root over its id and scope "
-                    + $"(HoldChildToRoot(\"{table}\", \"{pairs[0].Child.Trim('"')}\", \"{rootTableName.Name}\", \"{pairs[0].Root.Trim('"')}\", \"{column}\"), "
-                    + $"LeveeSchema.ChildOf), with {name} setting a {child}'s scope as it adds one.";
                 var example = scope.FirstOrDefault()?.Trim('"') ?? "tenant";
+                object[] found = [childTableName.Name, root.ClrType.Name, part.Navigation.Name, rootTableName.Name, part.Type.ClrType.Name, example,
+                    pairs[0].Child.Trim('"'), pairs[0].Root.Trim('"'), string.Join(", ", scope)];
                 if (scope.Count > 0 && held is null)
                 {
-                    refusals.Add($"{table}, where {name}'s {part.Navigation.Name} are kept, has no validated key to {rootTableName.Name}, over columns that can't be null, of {name}'s id "
-                        + $"and its scope ({string.Join(", ", scope)}), so a {child} of another scope could sit under a {name}, and a {name} would load without it. "
-                        + Fix(example));
+                    refusals.Add(PostgresChecks.ChildUnkeyed.Format(found));
                     continue;
                 }
                 // The child's policies, its scope columns written as the root's: the same, or a root could load what its child table hides.
@@ -687,9 +650,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                     && a.Columns.SequenceEqual(b.Columns, StringComparer.Ordinal) && a.Using == b.Using && a.Check == b.Check;
                 if (mapped.Count != rootPolicies.Count || !rootPolicies.All(r => mapped.Any(m => Same(r, m))))
                 {
-                    refusals.Add($"{table}, where {name}'s {part.Navigation.Name} are kept, isn't held by the policies {rootTableName.Name} is, so a {name} "
-                        + $"that loads could load only some of its {part.Navigation.Name}. " + (scope.Count > 0 ? Fix(example)
-                            : $"Fix: share it as {rootTableName.Name} is (ShareAcrossScopes(\"{table}\"))."));
+                    refusals.Add(scope.Count > 0 ? PostgresChecks.ChildPolicies.Format(found) : PostgresChecks.ChildNotShared.Format(found));
                 }
             }
         }
@@ -802,25 +763,33 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
 
     /// <summary>
     /// The isolation check as the Host starts, against the target the context's own connection reaches, in a read-only
-    /// transaction that's rolled back: a refusal is the Host's start's, not its first operation's.
+    /// transaction that's rolled back: a refusal is the Host's start's, not its first operation's, and so is a database start
+    /// can't reach, since what its role reaches is then unknown.
     /// </summary>
     internal async Task<IReadOnlyList<string>> ProblemsAtStartAsync(CancellationToken ct)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
-        LeveeTransactions.Add(tx.GetDbTransaction());
         try
         {
-            await db.Database.ExecuteSqlRawAsync("set transaction read only", ct);
-            await IsolatedAsync(await ScopeAsync("", "off", ct), ct);
-            return [];
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+            LeveeTransactions.Add(tx.GetDbTransaction());
+            try
+            {
+                await db.Database.ExecuteSqlRawAsync("set transaction read only", ct);
+                await IsolatedAsync(await ScopeAsync("", "off", ct), ct);
+                return [];
+            }
+            catch (InvalidOperationException refused)
+            {
+                return [refused.Message];
+            }
+            finally
+            {
+                LeveeTransactions.Remove(tx.GetDbTransaction());
+            }
         }
-        catch (InvalidOperationException refused)
+        catch (NpgsqlException unreachable) when (!ct.IsCancellationRequested)
         {
-            return [refused.Message];
-        }
-        finally
-        {
-            LeveeTransactions.Remove(tx.GetDbTransaction());
+            return [PostgresChecks.Unreachable.Format(typeof(TContext).Name, unreachable.Message)];
         }
     }
 

@@ -9,9 +9,17 @@ that fills them. Until then, a write that names no aggregate (it saved none, or 
 or integer) is audited as before, and one that names an aggregate is answered `internal` and rolled back, its log naming
 the function it lacks. History is complete from when the installation is upgraded and every process writing to it runs
 alpha.5: records from before name no aggregate, and an earlier Levee keeps writing records that name none. A Domain,
-Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: take it in the Application handler.
+Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: take it in the Application handler. A Host
+now checks its database as it starts, so it starts only once the database is reachable and migrated: migrate, then start
+it (a test's fixture included). A principal made with a blank subject is refused as it's made.
 
 ### Levee
+- **Breaking:** a principal's subject is never blank. `Principal`'s constructor, and `with { Subject = ... }`, refuse a
+  null, empty or whitespace subject with the fix (an opaque id that names no one, a token's `sub`; no subject is no one,
+  `null`, 401), so the audit never records an operation as no one's, and no two callers without one share a subject. The
+  HTTP and MCP projections answer a principal the Host made so `internal`, logged with the fix, never the transient
+  `caller.unconfirmed` a client would retry; a job queued by one before this is cancelled rather than run as no one.
+  `AnonymousPrincipal` ("anonymous") and a `SystemPrincipal` with a name are unchanged.
 - An `internal` failure says whether the same call may succeed later: one Levee knows the same call meets every time (an
   aggregate loaded in part, a child attached by hand, a save another interceptor suppressed) is answered not transient, so
   `LeveeClient` and jobs don't try it again; the problem carries it, and a client reads it as answered.
@@ -40,6 +48,15 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   Composition or the Host calls.
 
 ### Levee.EntityFrameworkCore
+- **Breaking: the database is checked as the Host starts, not by its first operation.** Connected as the app's role
+  through the context's own connection, before any hosted service starts, the start refuses a role row-level security
+  doesn't bind, a table or view the role reaches that it doesn't hold, Oxbow's tables with no `AddLeveeOxbow()`, a child
+  table not held as its root, and a database it can't reach, each with its fix: the Host doesn't start, so it never
+  answers a health check, serves a request or works a queue against a database that doesn't hold. Before, the Host
+  started and its first operation was answered `internal`. A database start didn't reach (a connection the context
+  chooses per call, a server restarted since) and a Host built but never started (EF's design-time tools, a test that
+  resolves the dispatcher) are still checked by their first operation; a Tool, the owner's work, checks nothing at its
+  start. The start's checks are a hook of Levee's own packages, so a check of what else a role reaches joins them.
 - **An aggregate's parts in tables of their own.** A part that needs a table (a unique index, a foreign key of its own, a
   query of its rows) is a child row: an ordinary entity on a table of its own, held in one collection of one root
   (`HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()`), its required key to the root deleted
@@ -84,8 +101,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 - A child table carries its root's scope, held to it by a key over the root's id and scope
   (`LeveeSchema.ChildOf("team_members", "team_id", "teams", "id", "tenant")`, `migrationBuilder.HoldChildToRoot(...)`,
   `dotnet levee db child`), under the same policy as its root (`EnableScopeIsolation("team_members", "tenant")`): no child
-  of one scope sits under a root of another, so a root that loads loads every child it holds. Before the first operation,
-  a child table without that key, or held by other policies than its root's, is refused with its fix.
+  of one scope sits under a root of another, so a root that loads loads every child it holds. The Host's start refuses a
+  child table without that key, or held by other policies than its root's, with its fix.
 - A child's change is its root's in the audit and in `IAggregateHistory`: the record names the root's aggregate, and
   `levee_audit_part` (added by `LeveeSchema.Upgrade`, filled by `levee_audit_write`) keeps each child row the write
   saved, by its table and key: added, changed or removed, and each column that write changed (a complex type's member by
@@ -213,8 +230,50 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   both alpha.5 trials the agent built a Testcontainers fixture of its own, roles, grants and all, since nothing in the
   scaffold used `Levee.Testing`. A test packs Levee, scaffolds an app on the packages, builds it and runs its pipeline
   test (Docker).
+- An app starts in one line: `dnx levee.cli --prerelease new Acme.Billing`, then `cd` (`dnx` is the .NET 10 SDK's
+  `dotnet tool exec`, which runs the tool without installing it; pinned, `dotnet tool exec Levee.Cli@<version> new ...`).
+  `dotnet levee new` pins the version that ran in the app's tool manifest and packages, then runs `dotnet tool restore`
+  and `dotnet build` and prints the next steps; `--no-build` skips both. The build runs with no build server or reused
+  node, so nothing it starts holds the caller's output open (an agent's shell, CI). A restore or build that fails leaves
+  the app in place, naming the step and the command to rerun. A directory in use is refused before anything is written,
+  with its fix. `--package-source` is written to the app's `nuget.config` as XML (a path's `&` is the path's) and, for a
+  local feed, absolute, there yet or not. A path it prints (`cd`, the command that says it all) is quoted for the shell
+  it's read in, POSIX or PowerShell, and that command names the feed as the tool's source too (`--add-source`), so it
+  finds the tool with nothing cached.
+  It was five lines: a tool manifest, an install, `new`, `cd`, then a restore and build.
+- `dotnet levee new`'s shape, each a flag: `--surface http|mcp|both` (the catalog at `/ops`, as MCP tools at `/mcp`
+  through `Levee.Mcp`, or both), `--no-jobs` (no Oxbow: no `Levee.Oxbow`, no queue, the fixture without Oxbow's tables),
+  `--composition` (a Composition project whose `Add<Name>(services, configuration)` the Host calls, the access policy
+  in it) and `--tool` (a Tool project that migrates as the database's owner). Each builds clean, holds to its published
+  catalog and passes its pipeline test.
+- On a terminal, `new` without a name (or with `--ask`) asks each choice, naming its flag, then prints the command that
+  says it all. It never asks without a terminal (an agent, CI) or with `--defaults`, and an answer a flag gave isn't asked
+  again. Plain lines read and written, no package. The flags are `--ask` and `--defaults`, not `--interactive` and
+  `--yes`: `dotnet tool exec` takes both as its own, so through `dnx` neither reached `new`. A test sends every one of
+  `new`'s flags through `dotnet tool exec`.
+- `dotnet levee new`'s `PipelineFixture` turns on `RefuseUndeclaredErrors`, so a handler failing with a code its operation
+  doesn't declare (through a helper LEVEE110 doesn't follow) fails the app's pipeline tests, naming the code, where
+  production only logs it. It's set on the options the Host registered, after the Host is built: the Host's own
+  `AddLeveeOperations` takes none a test can reach, and no setting reads them.
 
 ### Documentation
+- [Postgres & RLS](docs/postgres.md) and [Security](docs/security.md) are guides in the template. Postgres: the owner's
+  setup, the runtime role's allow-list, an operation's transaction step by step (the admissions before the key's claim,
+  as the dispatcher runs them), Postgres's refusals as a table, and what runs outside an operation; an aggregate's save
+  and history are [Aggregates](docs/aggregates.md). Security: who trusts what, what each foothold can and can't do (a
+  runtime role's password reaches every tenant the grants reach, as hostile code in the app does), redaction by where
+  each mark keeps a value out, and where the app decides. Their code is compiled: a migration, the context, the
+  registration, a separate context, principals, an access policy, the marks, and LEVEE018's, LEVEE021's and LEVEE113's
+  wrong shapes.
+- The Postgres refusals with a fix are declared once, as the aggregate ones are: the Host's start's (another context,
+  one registered twice, a separate context's mapping or user name, `UseInternalServiceProvider`, `OnConfiguring`, a
+  transaction interceptor, a save interceptor after Levee's, `EnableRetryOnFailure`, a role row-level security doesn't
+  bind, a table or view it doesn't hold, Oxbow's tables unregistered, a child table not held as its root, a database
+  start can't reach) on the [startup checks](docs/reference/startup-checks.md), and the rest on the new
+  [run-time checks](docs/reference/run-time-checks.md): a command outside an operation, a name Levee can't write into
+  SQL, history read by an id that names no one root, a platform operation's signal with no scope, and a principal made
+  with a blank subject. Three messages now say `Fix:` where they didn't: another
+  context ("Map its entities" before), a command outside an operation, and a role or schema that isn't an identifier.
 - [What a key names](docs/providers.md#what-a-key-names): a key names each distinct send the app means, so it's a send
   id the deciding operation makes and copies into the job's input. Keyed by a subscription alone, a recurring charge goes
   through once; a version the caller read keys two sends one edit decides as one. LEVEE023's section says the same, and

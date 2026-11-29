@@ -1,0 +1,221 @@
+namespace Levee.Cli.Tests;
+
+/// <summary>
+/// <c>dotnet levee new</c>'s choices: asked on a terminal, each naming its flag, and never anywhere else; the shapes they
+/// write; and a build that fails leaving the app in place. ScaffoldOneLineTests builds what they write.
+/// </summary>
+public sealed class NewAppTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("levee-new-app-").FullName;
+
+    private static string Version => global::Levee.Cli.Cli.Version;
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    private async Task<(int Code, string Output, string Error)> Run(TextReader? terminal, params string[] args)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var code = await global::Levee.Cli.Cli.RunAsync(args, output, error, _dir, terminal);
+        return (code, output.ToString(), error.ToString());
+    }
+
+    private string Read(params string[] path) => File.ReadAllText(Path.Combine([_dir, .. path]));
+
+    /// <summary>A terminal no one types at: reading it fails the test.</summary>
+    private sealed class Untouched : TextReader
+    {
+        public override string? ReadLine() => throw new InvalidOperationException("It asked.");
+    }
+
+    [Fact]
+    public async Task On_a_terminal_a_missing_name_asks_each_choice_with_its_flag_then_prints_the_command_that_says_it_all()
+    {
+        // A name refused, then taken; Enter for the defaults it keeps.
+        var answers = string.Join('\n', "acme", "Acme.Billing", "both", "n", "y", "", "", "", "n") + "\n";
+
+        var (code, output, error) = await Run(new StringReader(answers), "new");
+
+        Assert.Equal((0, ""), (code, error));
+        foreach (var asked in new[] { "(<Name>)", "(--surface) [http]", "(--jobs | --no-jobs) [Y/n]", "(--composition) [y/N]", "(--tool) [y/N]",
+            $"(--output) [.{Path.DirectorySeparatorChar}Acme.Billing]", "(--package-source) [none]", "(--no-build skips) [Y/n]", "Expected PascalCase segments" })
+        {
+            Assert.Contains(asked, output, StringComparison.Ordinal);
+        }
+        Assert.Contains($"The same, without the questions:\n  dotnet tool exec Levee.Cli@{Version} new Acme.Billing --surface both --no-jobs --composition --no-build\n",
+            output.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddAcmeBilling(builder.Configuration);", Read("Acme.Billing", "src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("app.MapMcp(\"/mcp\");", Read("Acme.Billing", "src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
+        Assert.DoesNotContain("Oxbow", Read("Acme.Billing", "src", "Acme.Billing.Composition", "AcmeBillingComposition.cs"), StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(_dir, "Acme.Billing", "src", "Acme.Billing.Tool")));
+    }
+
+    [Fact]
+    public async Task A_flag_given_is_never_asked_and_ask_asks_the_rest_though_the_name_was_given()
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "Ledger"));
+        await File.WriteAllTextAsync(Path.Combine(_dir, "Ledger", "keep.txt"), "mine", TestContext.Current.CancellationToken);
+
+        // The default directory is in use, so it's asked again.
+        var (code, output, _) = await Run(new StringReader(string.Join('\n', "", "", "", "Elsewhere", "", "n") + "\n"),
+            "new", "Ledger", "--ask", "--surface", "mcp", "--tool");
+
+        Assert.Equal(0, code);
+        Assert.DoesNotContain("<Name>", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("(--surface)", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("(--tool)", output, StringComparison.Ordinal);
+        Assert.Contains("Expected a new or empty directory.", output, StringComparison.Ordinal);
+        Assert.Contains($"dotnet tool exec Levee.Cli@{Version} new Ledger --surface mcp --tool --output Elsewhere --no-build", output, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(_dir, "Elsewhere", "Ledger.slnx")));
+    }
+
+    [Fact]
+    public async Task Without_a_terminal_or_with_yes_nothing_is_asked()
+    {
+        var noTerminal = await Run(null, "new");
+        var defaults = await Run(new Untouched(), "new", "--defaults");
+        var named = await Run(new Untouched(), "new", "Ledger", "--no-build");
+        var askWithoutTerminal = await Run(null, "new", "Ledger", "--ask");
+
+        Assert.Equal((1, 1, 0, 1), (noTerminal.Code, defaults.Code, named.Code, askWithoutTerminal.Code));
+        Assert.Contains("Missing the app's name. Fix: dotnet levee new <Name>", noTerminal.Error, StringComparison.Ordinal);
+        Assert.Contains("Missing the app's name.", defaults.Error, StringComparison.Ordinal);
+        Assert.Contains("--ask asks on a terminal, and this isn't one. Fix:", askWithoutTerminal.Error, StringComparison.Ordinal);
+        Assert.Equal("", noTerminal.Output + defaults.Output + askWithoutTerminal.Output);
+        Assert.Equal([Path.Combine(_dir, "Ledger")], Directory.GetFileSystemEntries(_dir));
+    }
+
+    [Fact]
+    public async Task Input_that_ends_before_every_answer_writes_nothing()
+    {
+        var (code, _, error) = await Run(new StringReader("Acme.Billing\nboth\n"), "new");
+
+        Assert.Equal(1, code);
+        Assert.Contains("The input ended before --jobs | --no-jobs was answered; nothing was written.", error, StringComparison.Ordinal);
+        Assert.Empty(Directory.GetFileSystemEntries(_dir));
+    }
+
+    [Theory]
+    [InlineData("--jobs", "--no-jobs")]
+    [InlineData("--ask", "--defaults")]
+    [InlineData("--surface", "grpc")]
+    public async Task Choices_that_contradict_or_arent_known_are_refused_before_anything_is_written(params string[] flags)
+    {
+        var (code, _, error) = await Run(null, ["new", "Ledger", "--no-build", .. flags]);
+
+        Assert.Equal(1, code);
+        Assert.Contains("Fix:", error, StringComparison.Ordinal);
+        Assert.Empty(Directory.GetFileSystemEntries(_dir));
+    }
+
+    [Fact]
+    public async Task The_shapes_write_what_they_name()
+    {
+        Assert.Equal(0, (await Run(null, "new", "Plain", "--no-build")).Code);
+        Assert.Equal(0, (await Run(null, "new", "Full", "--surface", "both", "--no-jobs", "--composition", "--tool", "--no-build")).Code);
+
+        // The default: HTTP, jobs, the Host its own composition root.
+        var plain = Read("Plain", "src", "Plain.Host", "Program.cs");
+        Assert.Contains("builder.Services.AddLeveeOperations(builder.Configuration);", plain, StringComparison.Ordinal);
+        Assert.Contains("AddLeveeJobs();", plain, StringComparison.Ordinal);
+        Assert.Contains("app.MapLeveeOperations(Authentication.Principal);", plain, StringComparison.Ordinal);
+        Assert.DoesNotContain("Mcp", plain, StringComparison.Ordinal);
+        Assert.Contains("Jobs = true,", Read("Plain", "tests", "Plain.Tests", "PipelineFixture.cs"), StringComparison.Ordinal);
+
+        var full = Read("Full", "src", "Full.Host", "Program.cs");
+        Assert.Contains("builder.Services.AddFull(builder.Configuration);", full, StringComparison.Ordinal);
+        Assert.Contains("WithLeveeOperations(Authentication.Agent);", full, StringComparison.Ordinal);
+        Assert.Contains("app.MapLeveeOperations(Authentication.Principal);", full, StringComparison.Ordinal);
+        Assert.DoesNotContain("Oxbow", full, StringComparison.Ordinal);
+        Assert.Contains("<LeveeRole>Composition</LeveeRole>", Read("Full", "src", "Full.Composition", "Full.Composition.csproj"), StringComparison.Ordinal);
+        Assert.Contains("../Full.Composition/Full.Composition.csproj", Read("Full", "src", "Full.Host", "Full.Host.csproj"), StringComparison.Ordinal);
+        Assert.Contains("internal sealed class AccessPolicy", Read("Full", "src", "Full.Composition", "AccessPolicy.cs"), StringComparison.Ordinal);
+        Assert.Contains("`src/Full.Composition/AccessPolicy.cs`", Read("Full", "AGENTS.md"), StringComparison.Ordinal);
+        Assert.Contains("<LeveeRole>Tool</LeveeRole>", Read("Full", "src", "Full.Tool", "Full.Tool.csproj"), StringComparison.Ordinal);
+        Assert.Contains("db.Database.MigrateAsync()", Read("Full", "src", "Full.Tool", "Program.cs"), StringComparison.Ordinal);
+        Assert.DoesNotContain("Jobs = true", Read("Full", "tests", "Full.Tests", "PipelineFixture.cs"), StringComparison.Ordinal);
+        var solution = Read("Full", "Full.slnx");
+        Assert.Contains("src/Full.Composition/Full.Composition.csproj", solution, StringComparison.Ordinal);
+        Assert.Contains("src/Full.Tool/Full.Tool.csproj", solution, StringComparison.Ordinal);
+    }
+
+    private static IEnumerable<string> Shells() => new[] { "/bin/sh", "/bin/zsh", "/bin/bash" }.Where(File.Exists);
+
+    private async Task<string> InShell(string shell, string script)
+    {
+        var (code, said) = await Processes.RunAsync(new System.Diagnostics.ProcessStartInfo(shell, ["-c", script]) { WorkingDirectory = _dir },
+            TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        Assert.True(code == 0, $"{shell}: {said}");
+        return said;
+    }
+
+    [Fact(Timeout = 60_000)]
+    public async Task The_command_it_prints_reads_back_as_the_same_words_in_a_posix_shell()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "POSIX shells are Unix's.");
+        var feed = "/feeds/a&b feed's [x]";
+        var command = new NewAppChoices("Acme.Billing", "both", false, true, true, "build here/folder[x]", feed, false).Command(powerShell: false);
+
+        // The tool's own source before new, so the tool resolves from the feed with nothing cached.
+        Assert.StartsWith($"dotnet tool exec Levee.Cli@{Version} --add-source ", command, StringComparison.Ordinal);
+        foreach (var shell in Shells())
+        {
+            var words = await InShell(shell, "printf '%s\\n' " + command["dotnet tool exec ".Length..]);
+
+            Assert.Equal([$"Levee.Cli@{Version}", "--add-source", feed, "new", "Acme.Billing", "--surface", "both", "--no-jobs", "--composition", "--tool",
+                "--output", "build here/folder[x]", "--package-source", feed, "--no-build"], words.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n'));
+        }
+    }
+
+    [Theory(Timeout = 60_000)]
+    [InlineData("build here")]
+    [InlineData("folder[x]")]
+    public async Task The_cd_it_prints_reaches_the_app_in_a_posix_shell(string output)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows() || Shell.PowerShell, "Printed for PowerShell here.");
+        var (code, said, _) = await Run(null, "new", "Ledger", "--output", output, "--no-build");
+        Assert.Equal(0, code);
+        var cd = Assert.Single(said.ReplaceLineEndings("\n").Split('\n'), l => l.StartsWith("  cd ", StringComparison.Ordinal)).Trim();
+
+        foreach (var shell in Shells())
+        {
+            // Physical, so a temp folder behind a link (macOS's /var) reads the same either way.
+            Assert.EndsWith($"/{Path.GetFileName(_dir)}/{output}", (await InShell(shell, $"{cd} && pwd -P")).Trim(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void For_PowerShell_a_word_is_quoted_as_PowerShell_reads_it()
+    {
+        Assert.Equal("src/Acme.Billing", Shell.Quote("src/Acme.Billing", powerShell: true));
+        Assert.Equal("'build here'", Shell.Quote("build here", powerShell: true));
+        Assert.Equal("'it''s'", Shell.Quote("it's", powerShell: true));
+        Assert.Equal("'a&b'", Shell.Quote("a&b", powerShell: true));
+        Assert.Equal("'it'\\''s'", Shell.Quote("it's", powerShell: false));
+    }
+
+    [Fact]
+    public async Task A_feed_is_written_absolute_and_as_xml_whatever_its_path_holds()
+    {
+        // Relative, and not there yet: it's still where it was named from, not under the app.
+        var (code, _, error) = await Run(null, "new", "Ledger", "--package-source", "feeds/a&b <feed>", "--no-build");
+
+        Assert.True(code == 0, error);
+        var config = System.Xml.Linq.XDocument.Parse(Read("Ledger", "nuget.config"));
+        Assert.Equal(Path.GetFullPath("feeds/a&b <feed>", _dir), (string?)config.Descendants("add").Single().Attribute("value"));
+    }
+
+    [Fact(Timeout = 5 * 60_000)]
+    public async Task A_restore_that_fails_leaves_the_app_and_says_what_to_rerun()
+    {
+        // A feed that isn't there: the pinned tool's restore fails at once, offline or not.
+        var (code, output, error) = await Run(null, "new", "Ledger", "--package-source", Path.Combine(_dir, "no-feed"));
+
+        Assert.NotEqual(0, code);
+        Assert.Contains("dotnet tool restore", output, StringComparison.Ordinal);
+        Assert.Contains("dotnet tool restore failed", error, StringComparison.Ordinal);
+        Assert.Contains("The app is written and left in place.", error, StringComparison.Ordinal);
+        Assert.Contains("rerun: cd Ledger && dotnet tool restore && dotnet build", error, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(_dir, "Ledger", "Ledger.slnx")));
+    }
+}

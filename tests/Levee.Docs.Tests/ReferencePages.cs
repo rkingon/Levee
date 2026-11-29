@@ -237,7 +237,9 @@ internal static partial class ReferencePages
 
     public static string StartupChecks() => CheckPage("Startup checks", "StartupCheck", """
         What Levee refuses as an app starts, before its first operation, each with what's wrong, then `Fix:` and the shape to
-        write. "…" is what the check names from the app it found.
+        write. "…" is what the check names from the app it found. What Postgres holds is checked against the database the
+        context's own connection reaches; a database start didn't reach (a connection chosen per call, a server restarted
+        since) is checked by its first operation, which fails with the same message.
         """, Checks());
 
     public static string RunTimeChecks() => CheckPage("Run-time checks", "RunTimeCheck", """
