@@ -20,8 +20,9 @@ public sealed class Alpha2AclAuditTests(PostgresFixture postgres) : IClassFixtur
             create schema review_extension;
             create schema review_diagnostics;
             create extension pg_stat_statements with schema review_diagnostics;
-            grant usage on schema review_diagnostics to review_extension_app;
-            """ + LeveeSchema.Create("review_extension") + LeveeSchema.Grants("review_extension_app", "review_extension"));
+            """ + LeveeSchema.Create("review_extension") + LeveeSchema.Grants("review_extension_app", "review_extension")
+            // The app's own grant, after Levee's, which reset the role to its list.
+            + "grant usage on schema review_diagnostics to review_extension_app;");
         var connection = new NpgsqlConnectionStringBuilder(postgres.App) { Username = "review_extension_app", Password = "review" }.ConnectionString;
         await using var app = NpgsqlDataSource.Create(connection);
         await using var readable = app.CreateCommand("""
