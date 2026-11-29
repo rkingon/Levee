@@ -858,7 +858,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
         // The fixture's database has Oxbow's queue, which start refuses unless the Host registers Oxbow.
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         using var host = builder.Build();
 
         if (refusal is null)
@@ -1413,7 +1413,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
             ? new NpgsqlConnectionStringBuilder(postgres.App) { SearchPath = "x:a,public" }.ConnectionString
             : new NpgsqlConnectionStringBuilder(postgres.App) { Username = "app:x", Password = "x", SearchPath = "a,public" }.ConnectionString));
         builder.Services.AddLeveePostgres<MapsNothingDb>();
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         using var host = builder.Build();
 
         await host.StartAsync(Ct);
@@ -1421,7 +1421,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         scope.ServiceProvider.GetRequiredService<ChosenSchema>().Name = "colliding";
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
         {
-            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Unwitnessed.Instance, Ct);
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
         });
         await host.StopAsync(Ct);
 
@@ -1444,7 +1444,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         builder.Services.AddDbContext<ThingsDb>((sp, o) => o.UseNpgsql(
             new NpgsqlConnectionStringBuilder(postgres.App) { SearchPath = sp.GetRequiredService<ChosenSchema>().Name }.ConnectionString));
         builder.Services.AddLeveePostgres<ThingsDb>();
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         using var host = builder.Build();
 
         // Start reaches per_call_a, the connection's own; per_call_b only a call chooses, so its first operation checks it.
@@ -1453,7 +1453,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         scope.ServiceProvider.GetRequiredService<ChosenSchema>().Name = "per_call_b";
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
         {
-            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), Unwitnessed.Instance, Ct);
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope("acme", ReadOnly: true), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
         });
         await host.StopAsync(Ct);
 
@@ -1748,7 +1748,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         builder.Services.AddLeveePostgres<SampleDbContext>();
         // The fixture's database has Oxbow's queue, which start refuses unless the Host registers Oxbow.
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         using var host = builder.Build();
 
