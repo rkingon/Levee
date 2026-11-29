@@ -23,7 +23,7 @@ internal static partial class Db
                 }
                 return;
             case "jobs-guard":
-                output.WriteLine(OxbowSql.Guard);
+                output.WriteLine(OxbowSql.Guard());
                 return;
             case "isolate":
                 output.WriteLine(LeveeSchema.Isolation(

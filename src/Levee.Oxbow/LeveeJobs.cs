@@ -324,7 +324,7 @@ internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher d
     public Task WorkAsync(Job<ProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
             job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Attempt,
-            new Attempt(table.Name, job.Id, job.StepAsync, job.Row.AttemptedAt!.Value, Seal: null),
+            new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.Row.AttemptedAt!.Value, Seal: null),
             EnqueuedBy.Read(job.Args.TraceParent),
             cancellationToken);
 }
@@ -338,7 +338,7 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
     public Task WorkAsync(Job<SealedProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
             job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Attempt,
-            new Attempt(table.Name, job.Id, job.StepAsync, job.Row.AttemptedAt!.Value,
+            new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.Row.AttemptedAt!.Value,
                 new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p))),
             EnqueuedBy.Read(job.Args.TraceParent), cancellationToken);
 }
@@ -349,15 +349,16 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
 /// </summary>
 internal sealed record Attempt(
     string Jobs,
+    string Hold,
     long Job,
     Func<string, Func<CancellationToken, Task<string>>, CancellationToken, Task<string>> Step,
     DateTimeOffset AttemptedAt,
     ResultSeal? Seal);
 
 /// <summary>The table this configuration's jobs are in, schema-qualified: job ids are each table's own.</summary>
-internal sealed record JobTable(string Name)
+internal sealed record JobTable(string Name, string Hold)
 {
-    public static JobTable Of(OxbowOptions options) => new($"{options.Schema}.{options.TablePrefix}job");
+    public static JobTable Of(OxbowOptions options) => new($"{options.Schema}.{options.TablePrefix}job", $"public.levee_{options.TablePrefix}hold_attempt");
 }
 
 /// <summary>Removes, every so often, the keys processes kept for their steps' writes once their jobs have completed or are gone.</summary>
@@ -476,7 +477,7 @@ internal static class Run
                         ?? throw new InvalidOperationException("A process's write has no transaction to hold to its attempt.");
                     await using var hold = connection.CreateCommand();
                     hold.Transaction = transaction;
-                    hold.CommandText = "select public.levee_oxbow_hold_attempt(@job, @attempted)";
+                    hold.CommandText = $"select {current.Hold}(@job, @attempted)";
                     hold.Parameters.Add(new NpgsqlParameter<long>("job", current.Job));
                     hold.Parameters.Add(new NpgsqlParameter<DateTimeOffset>("attempted", current.AttemptedAt));
                     try

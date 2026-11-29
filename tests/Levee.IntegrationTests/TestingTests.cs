@@ -175,7 +175,7 @@ public sealed class TestingTests
     }
 
     // Oxbow's migrations and Levee's guard after them, as the app's own migrations install them.
-    private static readonly string OxbowTables = string.Join("\n", global::Oxbow.OxbowSchema.GetMigrations(0).Select(m => m.Sql)) + "\n" + OxbowSql.Guard;
+    private static readonly string OxbowTables = string.Join("\n", global::Oxbow.OxbowSchema.GetMigrations(0).Select(m => m.Sql)) + "\n" + OxbowSql.Guard();
 
     /// <summary>The app's own migrations, or its Tool, run as the owner.</summary>
     private static Func<string, CancellationToken, Task> Installs(string sql) => async (owner, ct) =>
@@ -260,7 +260,7 @@ public sealed class TestingTests
             grant execute on function public.levee_oxbow_live_job(bytea) to app, jobs;
             """, Ct);
 
-        await postgres.ExecuteAsync(OxbowSql.Guard, Ct);
+        await postgres.ExecuteAsync(OxbowSql.Guard(), Ct);
 
         await using var owner = new NpgsqlConnection(postgres.Owner);
         await owner.OpenAsync(Ct);

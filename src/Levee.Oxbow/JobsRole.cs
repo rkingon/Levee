@@ -49,29 +49,32 @@ internal static partial class JobsRoleChecks
         "Job {0} runs as {1}, but was enqueued by {2}, so it isn't run. Fix: enqueue through IJobs, which stores who enqueues as "
         + "the transaction's unit of work runs; a job's row is never written by hand.");
 
-    private const string Job = "public.oxbow_job";
+    /// <summary>Oxbow's job table as configured, in <c>public</c>, where Levee holds it.</summary>
+    private static string JobTableOf(OxbowOptions options) => $"public.{options.TablePrefix}job";
 
-    /// <summary>What's missing of <see cref="OxbowSql.Guard"/> on Oxbow's tables, as any role sees the catalog.</summary>
+    /// <summary>What's missing of <see cref="OxbowSql.Guard(string)"/> on Oxbow's tables, as any role sees the catalog.</summary>
     internal static async Task<string?> GuardAsync(DbConnection connection, DbTransaction? transaction, OxbowOptions options, CancellationToken ct)
     {
-        if (options.Schema != "public" || options.TablePrefix != "oxbow_")
+        if (options.Schema != "public")
         {
-            return $"Oxbow is configured at {options.Schema}.{options.TablePrefix}*, and Levee holds it at public.oxbow_*";
+            return $"Oxbow is configured in {options.Schema}, and Levee holds its tables in public";
         }
+        var job = JobTableOf(options);
         var missing = await ScalarAsync<string?>(connection, transaction, $"""
             select concat_ws('; ',
-              case when to_regclass('{Job}') is null then '{Job} doesn''t exist' end,
-              case when to_regclass('{Job}') is not null and not exists (select 1 from pg_attribute
-                where attrelid = to_regclass('{Job}') and attname = 'levee_enqueued_in' and not attisdropped) then 'no levee_enqueued_in column' end,
-              case when to_regclass('{Job}') is not null and not (select relrowsecurity from pg_class where oid = to_regclass('{Job}'))
+              case when to_regclass('{job}') is null then '{job} doesn''t exist' end,
+              case when to_regclass('{job}') is not null and not exists (select 1 from pg_attribute
+                where attrelid = to_regclass('{job}') and attname = 'levee_enqueued_in' and not attisdropped) then 'no levee_enqueued_in column' end,
+              case when to_regclass('{job}') is not null and not (select relrowsecurity from pg_class where oid = to_regclass('{job}'))
                 then 'no row-level security on it' end,
-              case when to_regclass('{Job}') is not null and not exists (select 1 from pg_trigger
-                where tgrelid = to_regclass('{Job}') and tgname = 'levee_oxbow_enqueue' and tgenabled <> 'D') then 'no levee_oxbow_enqueue trigger' end,
-              case when to_regclass('{Job}') is not null and (select relforcerowsecurity from pg_class where oid = to_regclass('{Job}'))
+              case when to_regclass('{job}') is not null and not exists (select 1 from pg_trigger
+                where tgrelid = to_regclass('{job}') and tgname = 'levee_oxbow_enqueue' and tgenabled <> 'D') then 'no levee_oxbow_enqueue trigger' end,
+              case when to_regclass('{job}') is not null and (select relforcerowsecurity from pg_class where oid = to_regclass('{job}'))
                 then 'row-level security on it is forced, so its owner, and the functions it owns, see no job' end,
-              case when to_regprocedure('public.levee_oxbow_hold_attempt(bigint, timestamptz)') is null then 'no levee_oxbow_hold_attempt function' end,
-              case when to_regprocedure('public.levee_oxbow_admits(xid8, text, bigint, text, smallint, text, text, jsonb, jsonb)') is null
-                then 'no levee_oxbow_admits function' end)
+              case when to_regprocedure('public.levee_{options.TablePrefix}hold_attempt(bigint, timestamptz)') is null
+                then 'no levee_{options.TablePrefix}hold_attempt function' end,
+              case when to_regprocedure('public.levee_{options.TablePrefix}admits(xid8, text, bigint, text, smallint, text, text, jsonb, jsonb)') is null
+                then 'no levee_{options.TablePrefix}admits function' end)
             """, ct);
         return string.IsNullOrEmpty(missing) ? null : missing;
     }
@@ -85,6 +88,7 @@ internal static partial class JobsRoleChecks
             return [JobsRoleChecks.GuardMissing.Format(missing)];
         }
         var role = await ScalarAsync<string>(connection, transaction, "select current_user::text", ct);
+        var job = JobTableOf(options);
         // What enqueuing needs, by Oxbow's insert: the columns it names, the row read back (RETURNING) as policy lets it, and its
         // unique duplicate named by an update of its kind to itself; and Oxbow's schema version, read as it starts. Anything
         // else, on any of Oxbow's tables, or a policy of anyone's but Levee's that lets it see more, reaches past it.
@@ -94,16 +98,16 @@ internal static partial class JobsRoleChecks
               from unnest(@tables::text[]) t(name) join pg_class c on c.oid = to_regclass(t.name)
               cross join unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p
               where has_table_privilege(c.oid, p)
-                and not (c.oid = '{Job}'::regclass and p = 'SELECT') and not (c.oid = to_regclass('public.oxbow_migration') and p = 'SELECT')
+                and not (c.oid = '{job}'::regclass and p = 'SELECT') and not (c.oid = to_regclass('public.{options.TablePrefix}migration') and p = 'SELECT')
               union all
               select format('%s on columns of %s', p, c.oid::regclass)
               from unnest(@tables::text[]) t(name) join pg_class c on c.oid = to_regclass(t.name)
               cross join unnest(array['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) p
-              where c.oid <> '{Job}'::regclass and has_any_column_privilege(c.oid, p) and not has_table_privilege(c.oid, p)
+              where c.oid <> '{job}'::regclass and has_any_column_privilege(c.oid, p) and not has_table_privilege(c.oid, p)
               union all
-              select format('%s on %s.%s', p, '{Job}', a.attname)
+              select format('%s on %s.%s', p, '{job}', a.attname)
               from pg_attribute a cross join unnest(array['INSERT', 'UPDATE', 'REFERENCES']) p
-              where a.attrelid = '{Job}'::regclass and a.attnum > 0 and not a.attisdropped
+              where a.attrelid = '{job}'::regclass and a.attnum > 0 and not a.attisdropped
                 and has_column_privilege(a.attrelid, a.attnum, p) and not has_table_privilege(a.attrelid, p)
                 and not (p = 'UPDATE' and a.attname = 'kind') and not (p = 'INSERT' and a.attname = any (@columns::text[]))
               union all
@@ -113,7 +117,7 @@ internal static partial class JobsRoleChecks
                 and (0 = any(p.polroles) or exists (select 1 from unnest(p.polroles) r where pg_has_role(current_user, r, 'member')))
               union all
               select 'no levee_oxbow_enqueue policy names it' where not exists (select 1 from pg_policy p
-                where p.polrelid = '{Job}'::regclass and p.polname = 'levee_oxbow_enqueue'
+                where p.polrelid = '{job}'::regclass and p.polname = 'levee_oxbow_enqueue'
                   and exists (select 1 from unnest(p.polroles) r where r = (select oid from pg_roles where rolname = current_user)))
             ) held
             """, ct, ("tables", tables.ToArray()), ("columns", OxbowSql.InsertColumns));
@@ -128,16 +132,18 @@ internal static partial class JobsRoleChecks
         {
             return [JobsRoleChecks.GuardMissing.Format(missing)];
         }
+        var job = JobTableOf(options);
+        var workerGrants = WorkerGrants(options.TablePrefix);
         await using var command = new NpgsqlCommand($"""
             select current_user::text,
-              exists (select 1 from pg_policy p where p.polrelid = '{Job}'::regclass and p.polname = 'levee_oxbow_enqueue'
+              exists (select 1 from pg_policy p where p.polrelid = '{job}'::regclass and p.polname = 'levee_oxbow_enqueue'
                 and exists (select 1 from unnest(p.polroles) r where pg_has_role(current_user, r, 'member'))),
               concat_ws('; ',
                 (select case when r.rolsuper then 'it''s a superuser' when r.rolbypassrls then 'it bypasses row-level security' end
                  from pg_roles r where r.rolname = current_user),
-                case when pg_has_role(current_user, (select relowner from pg_class where oid = '{Job}'::regclass), 'member')
-                  then 'it owns ' || '{Job}' end,
-                case when not exists (select 1 from pg_policy p where p.polrelid = '{Job}'::regclass and p.polname = 'levee_oxbow_worker'
+                case when pg_has_role(current_user, (select relowner from pg_class where oid = '{job}'::regclass), 'member')
+                  then 'it owns ' || '{job}' end,
+                case when not exists (select 1 from pg_policy p where p.polrelid = '{job}'::regclass and p.polname = 'levee_oxbow_worker'
                   and exists (select 1 from unnest(p.polroles) r where r = (select oid from pg_roles where rolname = current_user)))
                   then 'no levee_oxbow_worker policy names it' end),
               (select string_agg(format('%s on %s', g.privilege, g.object), ', ' order by g.object, g.privilege)
@@ -157,9 +163,9 @@ internal static partial class JobsRoleChecks
                    or has_any_column_privilege(c.oid, 'insert') or has_any_column_privilege(c.oid, 'update')))
             """, connection);
         command.Parameters.AddWithValue("tables", tables.ToArray());
-        command.Parameters.AddWithValue("kinds", WorkerGrants.Select(g => g.Kind).ToArray());
-        command.Parameters.AddWithValue("objects", WorkerGrants.Select(g => g.Object).ToArray());
-        command.Parameters.AddWithValue("privileges", WorkerGrants.Select(g => g.Privilege).ToArray());
+        command.Parameters.AddWithValue("kinds", workerGrants.Select(g => g.Kind).ToArray());
+        command.Parameters.AddWithValue("objects", workerGrants.Select(g => g.Object).ToArray());
+        command.Parameters.AddWithValue("privileges", workerGrants.Select(g => g.Privilege).ToArray());
         await using var reader = await command.ExecuteReaderAsync(ct);
         await reader.ReadAsync(ct);
         var role = reader.GetString(0);
@@ -184,7 +190,7 @@ internal static partial class JobsRoleChecks
     /// What Oxbow's worker needs, read from Oxbow's own grants (<c>OxbowSchema.GetGrants</c>) rather than listed here, so a
     /// release of Oxbow that needs more is checked for it.
     /// </summary>
-    private static readonly (string Kind, string Object, string Privilege)[] WorkerGrants = [.. OxbowSchema.GetGrants("levee_jobs")
+    private static (string Kind, string Object, string Privilege)[] WorkerGrants(string prefix) => [.. OxbowSchema.GetGrants("levee_jobs", "public", prefix)
         .Split(';').Select(g => GrantStatement().Match(g)).Where(m => m.Success)
         .SelectMany(m => (m.Groups["kind"].Value.ToLowerInvariant() switch { "" => "table", var kind => kind }, m.Groups["objects"].Value) switch
         {
@@ -192,7 +198,7 @@ internal static partial class JobsRoleChecks
             (var kind, var objects) => objects.Split(',').SelectMany(o => m.Groups["privileges"].Value.Split(',').Select(p => (kind, o.Trim(), p.Trim()))),
         })
         // Only the owner migrates (Levee revokes these), whatever a release of Oxbow grants on its migration table.
-        .Where(g => !(g.Item2.EndsWith("oxbow_migration", StringComparison.Ordinal) && g.Item3 != "SELECT"))];
+        .Where(g => !(g.Item2.EndsWith(prefix + "migration", StringComparison.Ordinal) && g.Item3 != "SELECT"))];
 
     [System.Text.RegularExpressions.GeneratedRegex(@"GRANT\s+(?<privileges>.+?)\s+ON\s+(?:(?<kind>SCHEMA|SEQUENCE|FUNCTION)\s+)?(?<objects>.+?)\s+TO\s", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline)]
     private static partial System.Text.RegularExpressions.Regex GrantStatement();

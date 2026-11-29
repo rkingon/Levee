@@ -232,7 +232,8 @@ equal twin.
 - A job queued before the upgrade blocks its equal twin only once its row says it's the same caller's (its envelope, read
   under whatever naming its serializer used); a sealed one's can't be read, so its twin is queued once more. The
   envelope's own naming is unchanged, so Oxbow computes its key as before. A guard run again over an earlier revision
-  drops what that revision installed.
+  drops what that revision installed. Oxbow's tables are held at any table prefix (`OxbowOptions.TablePrefix`), in
+  `public`: `OxbowSql`'s guard and grants take the prefix, and the checks read it from Oxbow's options.
 - The worker cancels a job whose envelope names a subject, system flag or scope other than who its row says enqueued it
   (a sealed envelope Postgres couldn't read): `Jobs` › "Forged enqueuer" on the run-time checks page.
 - The Host's start refuses Oxbow on the app's role; on a role not granted as the jobs role (a superuser, one bypassing

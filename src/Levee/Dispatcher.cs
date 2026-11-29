@@ -541,6 +541,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// </summary>
     internal static void HoldToAttempt(Principal principal, ProcessRun run) => Runs.AddOrUpdate(principal, run);
 
+    // Levee's own platform work, which enqueues nothing: who its unit of work runs as.
+    private static readonly SystemPrincipal Sweeper = new("levee.process-keys");
+
     /// <summary>
     /// Removes the keys processes in <paramref name="jobs"/> kept for their steps' writes once each process's job's
     /// row is gone: Oxbow may run a job again in any state it keeps, completed included. Never from a run. Across every scope,
@@ -552,7 +555,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     {
         await using var services = OwnedScope.Of(scopes, log, "processes' keys");
         await using var unit = await services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
-            .BeginAsync(new WorkScope(null, ReadOnly: false), Unwitnessed.Instance, ct);
+            .BeginAsync(new WorkScope(null, ReadOnly: false), Sweeper, Unwitnessed.Instance, ct);
         await unit.SweepProcessKeysAsync(jobs, ct);
         await unit.CommitAsync(ct);
     }
