@@ -80,4 +80,90 @@ public sealed class TestingTests
         Assert.Equal(0L, await count.ExecuteScalarAsync(Ct));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => forge.ExecuteNonQueryAsync(Ct))).SqlState);
     }
+
+    [Fact]
+    public async Task An_app_that_runs_jobs_gets_Oxbows_tables_granted_as_db_grants_jobs_grants_them()
+    {
+        await using var postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
+        {
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
+            Jobs = true,
+        }, Ct);
+
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        await using var queued = new NpgsqlCommand("select count(*) from oxbow_job", app);
+        await using var migrate = new NpgsqlCommand("delete from oxbow_migration", app);
+
+        Assert.Equal(0L, await queued.ExecuteScalarAsync(Ct));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => migrate.ExecuteNonQueryAsync(Ct))).SqlState);
+    }
+
+    [Fact]
+    public async Task The_database_has_the_name_the_apps_owner_SQL_gives_it()
+    {
+        await using var postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
+        {
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
+            Database = "shop",
+            Grants = "grant connect on database shop to app;",
+        }, Ct);
+
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        await using var database = new NpgsqlCommand("select current_database()", app);
+        Assert.Equal("shop", await database.ExecuteScalarAsync(Ct));
+    }
+
+    private static readonly string OxbowTables = string.Join("\n", global::Oxbow.OxbowSchema.GetMigrations(0).Select(m => m.Sql));
+
+    /// <summary>The app's own migrations, or its Tool, run as the owner.</summary>
+    private static Func<string, CancellationToken, Task> Installs(string sql) => async (owner, ct) =>
+    {
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync(ct);
+    };
+
+    private static async Task AssertTheAppRunsJobsInLeveesScope(LeveePostgres postgres)
+    {
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        await using var reads = new NpgsqlCommand("select levee_scope(), (select count(*) from oxbow_job)", app);
+        await using var row = await reads.ExecuteReaderAsync(Ct);
+        Assert.True(await row.ReadAsync(Ct));
+        Assert.Equal(0L, row.GetInt64(1));
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task Levees_schema_and_Oxbows_each_come_from_the_fixture_or_the_apps_migrations(bool leveeSchema, bool jobsSchema)
+    {
+        await using var postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
+        {
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
+            LeveeSchema = leveeSchema,
+            Jobs = true,
+            JobsSchema = jobsSchema,
+            Migrate = Installs((leveeSchema ? "" : Levee.EntityFrameworkCore.LeveeSchema.Sql) + "\n" + (jobsSchema ? "" : OxbowTables)),
+        }, Ct);
+
+        await AssertTheAppRunsJobsInLeveesScope(postgres);
+    }
+
+    [Fact]
+    public async Task Jobs_with_Oxbows_tables_installed_by_nothing_says_so()
+    {
+        var failed = await Assert.ThrowsAsync<PostgresException>(() => LeveePostgres.StartAsync(new LeveePostgresOptions
+        {
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
+            Jobs = true,
+            JobsSchema = false,
+        }, Ct));
+
+        Assert.StartsWith("Jobs is set, but Oxbow's tables aren't there after Migrate. Fix:", failed.MessageText, StringComparison.Ordinal);
+    }
 }

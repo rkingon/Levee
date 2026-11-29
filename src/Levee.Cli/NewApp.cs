@@ -87,11 +87,13 @@ internal static partial class NewApp
                     <PackageVersion Include="Levee.EntityFrameworkCore" Version="{{version}}" />
                     <PackageVersion Include="Levee.Oxbow" Version="{{version}}" />
                     <PackageVersion Include="Levee.AspNetCore" Version="{{version}}" />
+                    <PackageVersion Include="Levee.Testing" Version="{{version}}" />
                     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
                     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
                     <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
                     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
 
+                    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
                     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
                     <PackageVersion Include="xunit.v3" Version="3.2.2" />
                     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" />
@@ -163,7 +165,8 @@ internal static partial class NewApp
                 one markdown file: {{Brief.Site}}llms-full.txt.
 
                 - **This app's own:** the access policy is `src/{{name}}.Host/AccessPolicy.cs`; the published catalog is
-                  `src/{{name}}.Host/catalog.json`, which `dotnet levee diff` (and `check`) holds the build to.
+                  `src/{{name}}.Host/catalog.json`, which `dotnet levee diff` (and `check`) holds the build to; the pipeline's
+                  tests share `tests/{{name}}.Tests/PipelineFixture.cs`, the Host on Postgres migrated as its owner migrates it.
                 - **Levee is pinned** at {{version}}, the tool (`.config/dotnet-tools.json`) and the packages
                   (`Directory.Packages.props`) alike: move them together, to a version named exactly
                   (`dotnet tool update Levee.Cli --version <version>`), and the brief moves with them. Just after a
@@ -264,6 +267,13 @@ internal static partial class NewApp
                 app.Run();
 
                 """,
+            [$"src/{name}.Host/Entry.cs"] = $$"""
+                namespace {{name}}.Host;
+
+                /// <summary>The Host, for a test's <c>WebApplicationFactory&lt;Entry&gt;</c>: every web app's top-level <c>Program</c> is public and unnamespaced, so a second Host's would be ambiguous.</summary>
+                public sealed class Entry;
+
+                """,
             [$"src/{name}.Host/AccessPolicy.cs"] = $$"""
                 using Levee;
 
@@ -310,8 +320,88 @@ internal static partial class NewApp
 
                 """,
 
-            [$"tests/{name}.Tests/{name}.Tests.csproj"] = Project("Test", references: [$"../../src/{name}.Application/{name}.Application.csproj"],
-                packages: ["Microsoft.NET.Test.Sdk", "xunit.v3", "xunit.runner.visualstudio"], test: true),
+            [$"tests/{name}.Tests/{name}.Tests.csproj"] = Project("Test", references: [$"../../src/{name}.Host/{name}.Host.csproj"],
+                packages: ["Levee.Testing", "Microsoft.AspNetCore.Mvc.Testing", "Microsoft.NET.Test.Sdk", "xunit.v3", "xunit.runner.visualstudio"], test: true),
+            [$"tests/{name}.Tests/PipelineFixture.cs"] = $$"""
+                using Levee.Testing;
+                using Microsoft.AspNetCore.Hosting;
+                using Microsoft.AspNetCore.Mvc.Testing;
+                using Microsoft.EntityFrameworkCore;
+                using {{name}}.Adapters;
+                using {{name}}.Host;
+
+                namespace {{name}}.Tests;
+
+                /// <summary>
+                /// The Host as production composes it, on Postgres as production has it: migrated by the owner, the way the app's
+                /// Tool migrates it, and connected as the app's own role, held to row-level security. One for every pipeline test
+                /// (<c>[Collection(PipelineFixture.Name)]</c>), so a run starts one container and one Host, not one per class: each
+                /// test keeps to a tenant of its own instead of a database of its own.
+                /// </summary>
+                public sealed class PipelineFixture : IAsyncLifetime
+                {
+                    public const string Name = "Pipeline";
+
+                    private readonly WebApplicationFactory<Entry> _app = new();
+                    private LeveePostgres? _postgres;
+
+                    public WebApplicationFactory<Entry> Host { get; private set; } = null!;
+
+                    public async ValueTask InitializeAsync()
+                    {
+                        _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
+                        {
+                            Migrate = async (owner, ct) =>
+                            {
+                                await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
+                                await db.Database.MigrateAsync(ct);
+                            },
+                            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.
+                            Jobs = true,
+                        }, TestContext.Current.CancellationToken);
+                        Host = _app.WithWebHostBuilder(host => host.UseSetting("ConnectionStrings:Postgres", _postgres.App));
+                    }
+
+                    public async ValueTask DisposeAsync()
+                    {
+                        // Host with it: a factory disposes the ones it made.
+                        await _app.DisposeAsync();
+                        if (_postgres is not null)
+                        {
+                            await _postgres.DisposeAsync();
+                        }
+                    }
+                }
+
+                [CollectionDefinition(PipelineFixture.Name)]
+                public sealed class Pipeline : ICollectionFixture<PipelineFixture>;
+
+                """,
+            [$"tests/{name}.Tests/Health/PingTests.cs"] = $$"""
+                using Levee;
+                using Microsoft.Extensions.DependencyInjection;
+                using {{name}}.Contracts.Health;
+
+                namespace {{name}}.Tests.Health;
+
+                [Collection(PipelineFixture.Name)]
+                public sealed class PingTests(PipelineFixture pipeline)
+                {
+                    [Fact]
+                    public async Task Ping_answers_with_the_platforms_time_through_the_pipeline_as_the_apps_role()
+                    {
+                        var dispatcher = pipeline.Host.Services.GetRequiredService<Dispatcher>();
+                        var before = DateTimeOffset.UtcNow;
+
+                        var pong = await dispatcher.SendAsync(new Ping(), new AnonymousPrincipal(), TestContext.Current.CancellationToken);
+
+                        Assert.True(pong.IsSuccess, pong.Error?.Message);
+                        // The operation's time is kept to Postgres's microseconds.
+                        Assert.InRange(pong.Value.At, before.AddMicroseconds(-1), DateTimeOffset.UtcNow);
+                    }
+                }
+
+                """,
             [$"tests/{name}.Tests/CatalogTests.cs"] = $$"""
                 using Levee.Generated;
 

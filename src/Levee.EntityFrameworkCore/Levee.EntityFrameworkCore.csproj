@@ -14,6 +14,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Levee.Cli" />
+    <InternalsVisibleTo Include="Levee.Testing" />
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
   </ItemGroup>
 </Project>

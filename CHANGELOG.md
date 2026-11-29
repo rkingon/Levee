@@ -58,6 +58,16 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   it, and the five-argument one was, since alpha.1): `Upgrade` revokes it, and `Grants` grants both to the runtime role.
   The audit's insert policies hold them when the schema's owner is an ordinary role.
 
+### Levee.Testing
+- `LeveePostgresOptions.Jobs`: Oxbow's grants after Levee's, and its tables unless `JobsSchema` is off, as
+  `dotnet levee db schema --jobs` and `db grants --jobs` print them, from one definition the tool shares. An app that
+  registers `AddLeveeOxbow` (every `new` scaffold) had to copy Oxbow's migrations and grants into its fixture, and its
+  Host didn't start without them. Levee's schema and Oxbow's are each the fixture's or the app's (`LeveeSchema`,
+  `JobsSchema`), so either may come from the app's migrations or its Tool; `Jobs` with neither installing Oxbow's tables
+  is refused with its fix before a grant fails on them.
+- `LeveePostgresOptions.Database`: the database's name, so the app's own owner SQL that names it
+  (`grant connect on database shop to app`) runs in a test as it does in production. It was always `postgres`.
+
 ### Generator and analyzers
 - LEVEE012 refuses Levee's own ports (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the `Dispatcher`,
   `ProcessContext`) in Kernel, Contracts and Domain, whether named, extended by an interface of anyone's, or called
@@ -126,6 +136,16 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 - The brief has a need for a vendor call that acts once per thing it's for: `[ProviderAction(..., Acts.ByKey)]`, whose
   key names each distinct send the app means, including what makes this send different (the version or the transition
   it's for) when the same thing can be sent again on purpose.
+- `dotnet levee new` scaffolds the pipeline test on `Levee.Testing`. Its Tests project references the Host, and
+  `tests/<Name>.Tests/PipelineFixture.cs` starts `LeveePostgres` migrated as the owner (the app's EF migrations, Levee's
+  and Oxbow's schema) and the Host's own composition on it, as the app's role (`WebApplicationFactory<Entry>`, the
+  Host's own type, since every web Host's `Program` is public and a second one's would be ambiguous). It's one for every
+  pipeline test, a collection fixture: a run starts one container and one Host, and each test keeps to a tenant of its
+  own. `Health/PingTests.cs` sends `health.ping` through the dispatcher there and checks the platform's time it answers.
+  Its `AGENTS.md` says where the fixture is. In
+  both alpha.5 trials the agent built a Testcontainers fixture of its own, roles, grants and all, since nothing in the
+  scaffold used `Levee.Testing`. A test packs Levee, scaffolds an app on the packages, builds it and runs its pipeline
+  test (Docker).
 
 ### Documentation
 - [What a key names](docs/providers.md#what-a-key-names): a key names each distinct send the app means. Keyed by an

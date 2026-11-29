@@ -85,21 +85,9 @@ public sealed class CliTests : IDisposable
         File.WriteAllText(Path.Combine(_dir, "Reconfigured", "Code.cs"), "internal static class Code { }");
         File.WriteAllText(Path.Combine(_dir, "Reconfigured", ".globalconfig"), "is_global = true\nglobal_level = 1000\nbuild_property.LeveeRole = Test\n");
 
-        static async Task<(int Code, string Output)> Build(string project)
-        {
-            var start = new System.Diagnostics.ProcessStartInfo("dotnet", ["build", project, "-nologo", "-v:q", "-nodeReuse:false"])
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            start.Environment["LEVEE_CHECK_TOKEN"] = Token;
-            using var process = System.Diagnostics.Process.Start(start)!;
-            // Its errors read too, or a build filling their pipe never finishes its output.
-            var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-            var errors = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-            await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-            return (process.ExitCode, await output + await errors);
-        }
+        static Task<(int Code, string Output)> Build(string project) =>
+            Processes.DotnetAsync(Path.GetDirectoryName(project)!, ["build", project, "-nologo", "-v:q", "-nodeReuse:false"], TimeSpan.FromMinutes(10),
+                TestContext.Current.CancellationToken, new Dictionary<string, string> { ["LEVEE_CHECK_TOKEN"] = Token });
 
         var vendors = await Build(Path.Combine(_dir, "Vendors", "Vendors.csproj"));
         var payments = await Build(Path.Combine(_dir, "Payments", "Payments.csproj"));
@@ -236,11 +224,17 @@ public sealed class CliTests : IDisposable
         Assert.Contains("""<PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />""", Read("Acme.Billing", "src", "Acme.Billing.Host", "Acme.Billing.Host.csproj"), StringComparison.Ordinal);
         // A pointer to the brief, which the pinned tool prints, so the app's guidance moves with the tool and not apart from it.
         var agents = Read("Acme.Billing", "AGENTS.md");
-        foreach (var said in new[] { "run `dotnet levee brief`", "llms-full.txt", "src/Acme.Billing.Host/AccessPolicy.cs", "src/Acme.Billing.Host/catalog.json" })
+        foreach (var said in new[] { "run `dotnet levee brief`", "llms-full.txt", "src/Acme.Billing.Host/AccessPolicy.cs", "src/Acme.Billing.Host/catalog.json",
+            "tests/Acme.Billing.Tests/PipelineFixture.cs" })
         {
             Assert.Contains(said, agents, StringComparison.Ordinal);
         }
         Assert.DoesNotContain("IJobs.EnqueueAsync", agents, StringComparison.Ordinal);
+        // The pipeline's tests are on Levee.Testing: with nothing scaffolded on it, alpha.5's trials built a container fixture of their own.
+        Assert.Contains("""<PackageReference Include="Levee.Testing" />""", Read("Acme.Billing", "tests", "Acme.Billing.Tests", "Acme.Billing.Tests.csproj"), StringComparison.Ordinal);
+        var fixture = Read("Acme.Billing", "tests", "Acme.Billing.Tests", "PipelineFixture.cs");
+        Assert.Contains("await LeveePostgres.StartAsync(", fixture, StringComparison.Ordinal);
+        Assert.DoesNotContain("PostgreSqlBuilder", fixture, StringComparison.Ordinal);
         // Published from the start (ScaffoldCatalogTests proves it's what the build serves).
         Assert.Equal("health.ping", Assert.Single(CatalogFile.Parse(Read("Acme.Billing", "src", "Acme.Billing.Host", "catalog.json"), "catalog.json")).Name);
     }
