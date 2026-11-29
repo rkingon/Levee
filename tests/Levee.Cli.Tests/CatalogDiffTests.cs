@@ -66,6 +66,9 @@ public sealed class CatalogDiffTests
         ["a value object, as the scalar it writes"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "tenant", M("tenant", "App.Tenant")))).And("App.Tenant", new ValueShape(S("string"), null, null)) },
         ["a record that holds itself, unchanged"] = o => o with { Types = With("App.Folder", R(M("name", "string"), M("parent", "App.Folder?", @default: "null"))) },
         ["a result member, new without a default"] = o => o with { Types = With("App.Placed", Placed(m => [.. m, M("eta", "DateOnly")])) },
+        ["a result member with a default, gone and its name retired"] = o => o with { Types = With("App.Placed", new RecordShape([.. Placed(m => m.Where(x => x.Name != "total")).Members], ["total"])) },
+        ["a result record, retiring a name it never had"] = o => o with { Types = With("App.Placed", new RecordShape(((RecordShape)Shapes["App.Placed"]).Members, ["score"])) },
+        ["an input member, gone and its name retired"] = o => o with { Types = With("App.Place", new RecordShape([.. Place(m => m.Where(x => x.Name != "note")).Members], ["note"])) },
         ["a result member, new with a default"] = o => o with { Types = With("App.Placed", Placed(m => [.. m, M("eta", "DateOnly?", @default: "null")])) },
         ["a result member without a default, gone"] = o => o with { Types = With("App.Placed", Placed(m => m.Where(x => x.Name != "id"))) },
         ["a result member with a default, gone"] = o => o with { Types = With("App.Placed", Placed(m => m.Where(x => x.Name != "total"))) },
@@ -113,9 +116,10 @@ public sealed class CatalogDiffTests
         { "an input choice, with a case", false, true, "input.pay has its cash case now." },
         { "a value object, held to another pattern", true, true, "input.zip's pattern is '^[0-9]{9}$', was '^[0-9]{5}$': a caller built on catalog.json carries values its converter may refuse" },
         { "a result member, new without a default", true, true, "result.eta is new and required: an answer kept under its key before (a retry's replay) is without it, and it's required" },
-        { "a result member, new with a default", false, false, "result.eta is new, with a default." },
-        { "a result member without a default, gone", true, true, "result.id is gone: a client built on catalog.json requires it, and it isn't answered." },
-        { "a result member with a default, gone", false, false, "result.total is gone." },
+        { "a result member, new with a default", false, true, "result.eta is new, with a default." },
+        { "a result member without a default, gone", true, true, "result.id is gone: a client built on catalog.json requires it, and it isn't answered; an answer kept under its key before (a retry's replay) holds it as Guid, and its name, not retired, may come back as another shape" },
+        { "a result record, retiring a name it never had", false, true, "result retires score." },
+        { "a result member with a default, gone", true, false, "result.total is gone: a client built on catalog.json reads it as int, and its name, not retired, may come back as another shape" },
         { "a result member, with another default", true, true, "result.total defaults to 5, was 0: an answer kept under its key before (a retry's replay), written without it, is read as 5, where it meant 0" },
         { "a result member, without its default now", true, false, "result.total no longer has a default: an answer kept under its key before (a retry's replay) may be without it, written before it was added, and that's refused now" },
         { "a result member, now maybe null", true, true, "result.id now takes null: a client built on catalog.json refuses the null it may be answered now." },
@@ -148,6 +152,34 @@ public sealed class CatalogDiffTests
         Assert.StartsWith(message, found.Message, StringComparison.Ordinal);
         Assert.Equal(forward, found.Message.Contains("Fix: ", StringComparison.Ordinal));
         Assert.Equal(backward, reversed.Message.Contains("Fix: ", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A name retired keeps the member's removal from stranding anyone it otherwise wouldn't, and taken again is two changes:
+    /// the retirement dropped, which strands what was kept, and the member new.
+    /// </summary>
+    [Fact]
+    public void A_removal_with_its_name_retired_strands_only_whom_the_removal_itself_does()
+    {
+        Assert.Equal(new CatalogChange("orders.place", false, "result.total is gone, its name retired."),
+            Assert.Single(CatalogDiff.Between([Op()], [Built["a result member with a default, gone and its name retired"](Op())])));
+        var input = Assert.Single(CatalogDiff.Between([Op()], [Built["an input member, gone and its name retired"](Op())]));
+        Assert.True(input.Breaking);
+        Assert.StartsWith("input.note is gone, its name retired: a caller built on catalog.json carries it, and a member the platform doesn't know is refused", input.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Fix: keep it, unused if need be, until nothing written or read with it is left.", input.Message, StringComparison.Ordinal);
+
+        var back = CatalogDiff.Between([Built["a result member with a default, gone and its name retired"](Op())], [Op()]);
+        Assert.Equal([("result.total is new, with a default.", false), ("result no longer retires total", true)], back.Select(c => (c.Message.Split(':')[0], c.Breaking)));
+    }
+
+    /// <summary>What nothing kept can't strand: an internal operation that keeps no answer has no one to hold a retired name for.</summary>
+    [Fact]
+    public void A_retirement_dropped_strands_only_what_was_kept()
+    {
+        var inside = Op() with { Internal = true, Idempotency = Idempotency.None, Replayable = false };
+
+        Assert.False(Assert.Single(CatalogDiff.Between([Built["a result record, retiring a name it never had"](inside)], [inside])).Breaking);
+        Assert.False(Assert.Single(CatalogDiff.Between([inside], [Built["a result member with a default, gone"](inside)])).Breaking);
     }
 
     [Theory]

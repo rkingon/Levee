@@ -232,6 +232,47 @@ public sealed class GeneratedDiffTests
         Assert.Contains("an answer kept under its key before (a retry's replay) may be without it, written before it was added", lost.Message, StringComparison.Ordinal);
     }
 
+    private static string Scored(string issued, string retired = "") => $$"""
+        using Levee;
+        namespace App;
+        {{retired}}
+        public sealed record Issued({{issued}});
+        [Operation("keys.issue", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+        public sealed record Issue(string Name) : IOperation<Issued>;
+        """;
+
+    /// <summary>
+    /// The alpha.4 audit's open item: a result member removed (it had a default) and added again with another type (it has
+    /// one) passed each step's diff, and an answer kept before both read the old shape under the new name. A removal now
+    /// retires its name on the record, which the build then refuses to take again, and dropping the retirement is a break.
+    /// </summary>
+    [Fact]
+    public void A_result_members_name_once_retired_never_comes_back_as_another_shape()
+    {
+        var first = Scored("string Key, int Score = 0");
+        var retired = Scored("string Key", "[Retired(\"score\")]");
+
+        var unretired = Assert.Single(Changes(first, Scored("string Key")));
+        Assert.True(unretired.Breaking);
+        Assert.Contains("an answer kept under its key before (a retry's replay) holds it as int, and its name, not retired, may come back as another shape", unretired.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Fix: retire its name, [Retired(\"score\")] on App.Issued, so nothing takes it again with another shape.", unretired.Message, StringComparison.Ordinal);
+        Assert.Equal(new CatalogChange("keys.issue", false, "result.score is gone, its name retired."), Assert.Single(Changes(first, retired)));
+
+        // The record carries its history: the catalog lists what it retired, read back as written.
+        var published = Generated.Catalog(retired);
+        Assert.Equal(["score"], ((RecordShape)Assert.Single(published).Types["App.Issued"]).Retired);
+        Assert.Contains("\"retired\": [\n", CatalogFile.Serialize(published), StringComparison.Ordinal);
+        Assert.Equal(CatalogFile.Serialize(published), CatalogFile.Serialize(CatalogFile.Parse(CatalogFile.Serialize(published), CatalogFile.Name)));
+        Assert.Empty(Changes(retired, retired));
+
+        Assert.Contains("LEVEE104", Generated.Refusals(Scored("string Key, string Score = \"\"", "[Retired(\"score\")]")));
+        var back = Changes(retired, Scored("string Key, string Score = \"\""));
+        Assert.Contains(back, c => c.Breaking && c.Message.StartsWith(
+            "result no longer retires score: an answer kept under its key before (a retry's replay) may hold score as the member it retired was, and another may take its name now", StringComparison.Ordinal)
+            && c.Message.EndsWith("Fix: keep [Retired(\"score\")] on App.Issued: a retired name stays retired.", StringComparison.Ordinal));
+        Assert.Contains(back, c => !c.Breaking && c.Message == "result.score is new, with a default.");
+    }
+
     private static string Expire(string members) => $$"""
         using Levee;
         namespace App;

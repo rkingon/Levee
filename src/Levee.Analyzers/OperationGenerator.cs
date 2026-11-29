@@ -829,6 +829,11 @@ public sealed class OperationGenerator : IIncrementalGenerator
         }
         if (named.IsAbstract)
         {
+            if (ContractShape.Retired(named).Any())
+            {
+                return (here, "retires a name, but a choice has no members to retire, and a case it no longer has is breaking already. "
+                    + "Fix: retire a member's name on the record that had it, [Retired(\"score\")]");
+            }
             if (named.BaseType?.SpecialType != SpecialType.System_Object || Declares(named) || subtypes.Count == 0
                 || named.GetMembers().OfType<IPropertySymbol>().Any(p => !p.IsStatic && Seen(p))
                 || subtypes.Any(d => d.ConstructorArguments.Length < 2 || !SymbolEqualityComparer.Default.Equals((d.ConstructorArguments[0].Value as INamedTypeSymbol)?.BaseType, named)))
@@ -867,6 +872,13 @@ public sealed class OperationGenerator : IIncrementalGenerator
         {
             return (here, $"writes {string.Join(" and ", collide.Select(p => p.Name))} under one name, {collide.Key}, which the wire reads whatever its case, so "
                 + "it can't tell them apart. Fix: give each member a wire name of its own ([property: JsonPropertyName(...)])");
+        }
+        var retired = new HashSet<string>(ContractShape.Retired(named), StringComparer.OrdinalIgnoreCase);
+        if (positional.FirstOrDefault(p => retired.Contains(ContractShape.WireName(named, p))) is { } reused)
+        {
+            var wire = ContractShape.WireName(named, reused);
+            return (here, $"writes {reused.Name} under {wire}, a name it retired ([Retired(\"{wire}\")]), so what was written with the member it retired (a job "
+                + $"queued, an answer a key or a step kept, a client not yet upgraded) is read as {reused.Name}. Fix: give {reused.Name} a name of its own; a retired name stays retired");
         }
         foreach (var parameter in positional)
         {

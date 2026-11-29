@@ -47,7 +47,8 @@ A type is named as the wire sees it:
 - a type of the app's by its full name (`Acme.Billing.Contracts.InvoiceView`; a nested one under its holder as it's
   closed, `Acme.Outer<int>.Row`; `global::Name` in the global namespace),
   described once in the entry's `types`: a record's members (each with its wire name, its type, and its `default`, the
-  JSON the wire reads it as when it's left out; a member with no `default` is required), an enum's values, a choice's
+  JSON the wire reads it as when it's left out; a member with no `default` is required) and the names it retired
+  (`retired`, [below](#a-retired-name)), an enum's values, a choice's
   cases by their `$type` (each case once, each subtype once), or a value object's scalar (only ever one of the scalars
   above, never null), format and pattern;
 - `?` where the wire takes null. A member and the result are held to their annotation; a list's items and a map's
@@ -132,7 +133,9 @@ carry is judged from each, so a new value in an enum both carry is breaking, fro
 | A member added, without a default | breaking | breaking | A caller and a job are without it; an answer kept before it is read back without it. |
 | A member added, with a default | no | no | A reader without it reads its default; a client skips an answer's member it doesn't know. |
 | A member removed, that had no default | breaking | breaking | A caller and a job carry it, refused once it's unknown; a client requires it, and it isn't answered. |
-| A member removed, that had a default | breaking | no | A caller and a job carry it; a client fills in its default, and an answer kept with it skips it. |
+| A member removed, that had a default | breaking | breaking, unless its name is retired | A caller and a job carry it; a client fills in its default, and an answer kept with it skips it, but each holds it as its type, so its name taken again by another shape strands them. |
+| A name retired | no | no | |
+| A name no longer retired | breaking | breaking | A job and an answer kept with the member it retired may still be read, and another member may take its name now. |
 | A member gains a default | no | no | No writer left it out while it had none. |
 | A member loses its default | breaking | breaking | A caller that left it out, as it could, is refused; so are a job and an answer kept from before the member was added. |
 | Its default changed | breaking | breaking | A caller that leaves it out is read as something else; so are a job and an answer kept from before the member was added. |
@@ -162,6 +165,36 @@ lifetime, a process's run.
 A client older than alpha.4 reads answers strictly, so a member added to an answer, with a default or not, is one it
 refuses. Its rollout runs in three steps: upgrade the client's Levee package, with the contracts unchanged; deploy the
 server that adds the member; then deploy the clients that need it.
+
+## A retired name
+
+A member removed from a record leaves its name behind: a job queued with it, an answer a key or a step kept, and a client
+built before it went each hold it as the type it had. Taken again by another shape, each step looks safe against the one
+before (removed with a default, added again with one), but what was written before both is read as the new one: a keyed
+retry answers `internal`, and a resumed process is stuck until its record is gone. So a member removed leaves its name
+retired on its record, as protobuf reserves a field:
+
+```csharp
+// Was PlayerView(Guid Id, string Name, int Score = 0)
+[Retired("score")]
+public sealed record PlayerView(Guid Id, string Name);
+```
+
+`diff` refuses a member removed without its name retired, with the retirement as its fix, and a name no longer retired
+where anything was kept. LEVEE104, and the start check, refuse a member written under a retired name, read whatever its
+case, by its wire name (a `[JsonPropertyName]` too). The record carries its own history: `catalog.json` lists its
+retired names (`"retired": ["score"]`) because the build writes them from the record, so the file stays exactly what the
+build writes, with no tombstone of its own. A retired name stays retired; a new shape is a member of its own, under a name
+of its own.
+
+It covers every record a contract carries, wherever: an input, which a job queued under it holds; a result, which a client
+and an answer kept hold; a subscription's item; a record nested in any of them; and a choice's case, which is a record. A
+record a process's job keeps is held by LEVEE115 the same way. A choice itself has no members to retire, so LEVEE104
+refuses `[Retired]` on one: a case it no longer has is breaking already.
+
+An input's member removed is breaking either way, since a caller and a job carry it and the platform reads them strictly.
+Retiring it doesn't make the platform skip it, which would lose a value sent with it unseen; it keeps the name from coming
+back once nothing is left that carries it.
 
 ## What it can't see
 

@@ -399,6 +399,10 @@ public sealed class OperationCatalog
             }
             if (type.IsAbstract)
             {
+                if (type.IsDefined(typeof(RetiredAttribute), inherit: false))
+                {
+                    return $"{type.Name} retires a name, but a choice has no members to retire. Fix: retire a member's name on the record that had it (LEVEE104).";
+                }
                 if (type.BaseType != typeof(object) || info.Properties.Count > 0 || info.PolymorphismOptions is not { DerivedTypes.Count: > 0 } choice
                     || choice.DerivedTypes.Any(d => d.TypeDiscriminator is null || d.DerivedType.BaseType != type))
                 {
@@ -432,6 +436,12 @@ public sealed class OperationCatalog
                 || type.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public).Length > 0)
             {
                 return $"{type.Name} has a member or constructor besides its parameters, or a JSON attribute on one." + Language;
+            }
+            var retired = type.GetCustomAttributes(typeof(RetiredAttribute), inherit: false).Cast<RetiredAttribute>().Select(r => r.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (info.Properties.FirstOrDefault(p => retired.Contains(p.Name)) is { } reused)
+            {
+                return $"{type.Name}.{reused.AssociatedParameter!.Name} is written under {reused.Name}, a name {type.Name} retired, so what was written with the member "
+                    + "it retired is read as this one. Fix: give it a name of its own; a retired name stays retired (LEVEE104).";
             }
             foreach (var member in info.Properties)
             {
