@@ -202,7 +202,8 @@ from.
 
 - **No rule:** the app writes nothing against Levee's telemetry that could compile wrong. The request span's allowlist
   and Levee's own attributes are held as the span stops, with nothing for the app to write or forget.
-- **No startup check:** none of the [startup checks](reference/startup-checks.md) is this area's.
+- **No startup or run-time check:** none of the [startup checks](reference/startup-checks.md) or
+  [run-time checks](reference/run-time-checks.md) is this area's.
 - **Tests:** `ServerSpanTests` exports through OpenTelemetry's SDK as the scaffold wires it, and as OpenTelemetry's
   replacement span, ASP.NET Core's native tags and a host with no `/ops`, and fails if any exported span holds a value the
   request carried or an attribute outside the allowlist. `TelemetryTests` in `Levee.Tests` holds each attribute, the
