@@ -89,7 +89,8 @@ public static class LeveeSchema
     /// <summary>
     /// What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2),
     /// idempotency keys (0.0.1-alpha.3), and the aggregates each audit record names, its result and how it came in, and the
-    /// transaction that wrote it, which product events are drained by (0.0.1-alpha.5). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
+    /// transaction that wrote it, which product events are drained by (0.0.1-alpha.5), and the page and element a web says a
+    /// write came from (0.0.1-alpha.6). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
     /// installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
@@ -177,6 +178,9 @@ public static class LeveeSchema
               add column if not exists events jsonb,
               add column if not exists http jsonb,
               add column if not exists txid xid8;
+            -- The page and element a web says a write came from (0.0.1-alpha.6): null in every record from before, and in one
+            -- no web sent. A column's definition alone, so no record is rewritten.
+            alter table {schema}.{AuditTable} add column if not exists ui jsonb;
             -- The transaction that wrote each record from here: a column's definition alone, so no record from before is rewritten.
             -- Those keep no txid, and a drain from the beginning reads them first, by time, every one committed before this ran.
             alter table {schema}.{AuditTable} alter column txid set default pg_current_xact_id();
@@ -215,9 +219,10 @@ public static class LeveeSchema
               p_facts jsonb)
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$
-                insert into {schema}.{AuditTable} (id, at, scope, subject, operation, input, result, subject_kind, entry, credential, trace_id, app_version, events, http)
+                insert into {schema}.{AuditTable} (id, at, scope, subject, operation, input, result, subject_kind, entry, credential, trace_id, app_version, events, http,
+                    ui)
                   values (p_id, now(), p_scope, p_subject, p_operation, p_input, p_facts->'result', p_facts->>'subject_kind', p_facts->>'entry',
-                    p_facts->>'credential', p_facts->>'trace_id', p_facts->>'app_version', p_facts->'events', p_facts->'http');
+                    p_facts->>'credential', p_facts->>'trace_id', p_facts->>'app_version', p_facts->'events', p_facts->'http', p_facts->'ui');
                 insert into {schema}.{AuditAggregateTable} (audit_id, scope, root_schema, root_table, root_id, version_from, version_to)
                   select p_id, p_scope, a.root_schema, a.root_table, a.root_id, a.version_from, a.version_to
                   from jsonb_to_recordset(p_aggregates) as a(root_schema text, root_table text, root_id text, version_from bigint, version_to bigint);

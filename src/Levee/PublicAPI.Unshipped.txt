@@ -79,7 +79,7 @@ Levee.ProductEvent.SubjectKind.get -> string?
 Levee.ProductEvent.SubjectKind.init -> void
 Levee.ProductEvent.TraceId.get -> string?
 Levee.ProductEvent.TraceId.init -> void
-Levee.ProductEvent.Ui.get -> System.Text.Json.JsonElement?
+Levee.ProductEvent.Ui.get -> Levee.ProductEventUi?
 Levee.ProductEvent.Ui.init -> void
 Levee.ProductEventAggregate
 Levee.ProductEventAggregate.<Clone>$() -> Levee.ProductEventAggregate!
@@ -107,6 +107,17 @@ Levee.ProductEventHttp.Route.get -> string!
 Levee.ProductEventHttp.Route.init -> void
 Levee.ProductEventHttp.Status.get -> int
 Levee.ProductEventHttp.Status.init -> void
+Levee.ProductEventUi
+Levee.ProductEventUi.<Clone>$() -> Levee.ProductEventUi!
+Levee.ProductEventUi.Deconstruct(out string! Route, out string? TriggerId, out string? TriggerName) -> void
+Levee.ProductEventUi.Equals(Levee.ProductEventUi? other) -> bool
+Levee.ProductEventUi.ProductEventUi(string! Route, string? TriggerId, string? TriggerName) -> void
+Levee.ProductEventUi.Route.get -> string!
+Levee.ProductEventUi.Route.init -> void
+Levee.ProductEventUi.TriggerId.get -> string?
+Levee.ProductEventUi.TriggerId.init -> void
+Levee.ProductEventUi.TriggerName.get -> string?
+Levee.ProductEventUi.TriggerName.init -> void
 Levee.SubjectKind
 Levee.SubjectKind.Anonymous = 1 -> Levee.SubjectKind
 Levee.SubjectKind.Operator = 3 -> Levee.SubjectKind
@@ -123,6 +134,9 @@ override Levee.ProductEventAggregate.ToString() -> string!
 override Levee.ProductEventHttp.Equals(object? obj) -> bool
 override Levee.ProductEventHttp.GetHashCode() -> int
 override Levee.ProductEventHttp.ToString() -> string!
+override Levee.ProductEventUi.Equals(object? obj) -> bool
+override Levee.ProductEventUi.GetHashCode() -> int
+override Levee.ProductEventUi.ToString() -> string!
 override Levee.SystemPrincipal.Kind.get -> Levee.SubjectKind
 static Levee.ProductEvent.operator !=(Levee.ProductEvent? left, Levee.ProductEvent? right) -> bool
 static Levee.ProductEvent.operator ==(Levee.ProductEvent? left, Levee.ProductEvent? right) -> bool
@@ -130,6 +144,8 @@ static Levee.ProductEventAggregate.operator !=(Levee.ProductEventAggregate? left
 static Levee.ProductEventAggregate.operator ==(Levee.ProductEventAggregate? left, Levee.ProductEventAggregate? right) -> bool
 static Levee.ProductEventHttp.operator !=(Levee.ProductEventHttp? left, Levee.ProductEventHttp? right) -> bool
 static Levee.ProductEventHttp.operator ==(Levee.ProductEventHttp? left, Levee.ProductEventHttp? right) -> bool
+static Levee.ProductEventUi.operator !=(Levee.ProductEventUi? left, Levee.ProductEventUi? right) -> bool
+static Levee.ProductEventUi.operator ==(Levee.ProductEventUi? left, Levee.ProductEventUi? right) -> bool
 virtual Levee.Principal.Kind.get -> Levee.SubjectKind
 Levee.DrainFilter
 Levee.DrainFilter.Committed() -> Levee.DrainFilter!
