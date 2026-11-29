@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.0.1-alpha.5 (unreleased)
+## 0.0.1-alpha.5 (2026-11-29)
 
 **Upgrading:** an installation from any earlier release runs `LeveeSchema.Upgrade` as the owner
 (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It makes the audit's select and insert policies

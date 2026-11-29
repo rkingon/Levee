@@ -1,19 +1,1 @@
 #nullable enable
-Levee.EntityFrameworkCore.LeveeAuditRecord.AppVersion.get -> string?
-Levee.EntityFrameworkCore.LeveeAuditRecord.AppVersion.init -> void
-Levee.EntityFrameworkCore.LeveeAuditRecord.Credential.get -> string?
-Levee.EntityFrameworkCore.LeveeAuditRecord.Credential.init -> void
-Levee.EntityFrameworkCore.LeveeAuditRecord.Entry.get -> string?
-Levee.EntityFrameworkCore.LeveeAuditRecord.Entry.init -> void
-Levee.EntityFrameworkCore.LeveeAuditRecord.Events.get -> string?
-Levee.EntityFrameworkCore.LeveeAuditRecord.Events.init -> void
-Levee.EntityFrameworkCore.LeveeAuditRecord.Result.get -> string?
-Levee.EntityFrameworkCore.LeveeAuditRecord.Result.init -> void
-Levee.EntityFrameworkCore.LeveeAuditRecord.SubjectKind.get -> string?
-Levee.EntityFrameworkCore.LeveeAuditRecord.SubjectKind.init -> void
-Levee.EntityFrameworkCore.LeveeAuditRecord.TraceId.get -> string?
-Levee.EntityFrameworkCore.LeveeAuditRecord.TraceId.init -> void
-static Levee.EntityFrameworkCore.LeveeSchema.DrainGrants(string! role, string! schema = "public") -> string!
-static Levee.EntityFrameworkCore.LeveeSchema.ChildOf(string! table, string! key, string! root, string! rootKey, string! column) -> string!
-static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.HoldChildToRoot(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! key, string! root, string! rootKey, string! column) -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
-static Levee.EntityFrameworkCore.LeveeSchema.ProcessJobTable(string! jobs = "public.oxbow_job", string! schema = "public") -> string!

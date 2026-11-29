@@ -21,10 +21,23 @@ Levee.AdapterLifetime
 Levee.AdapterLifetime.Scoped = 0 -> Levee.AdapterLifetime
 Levee.AdapterLifetime.Singleton = 1 -> Levee.AdapterLifetime
 Levee.AdapterLifetime.Transient = 2 -> Levee.AdapterLifetime
+Levee.AdapterSetupAttribute
+Levee.AdapterSetupAttribute.AdapterSetupAttribute() -> void
 Levee.Adapters<TPort>
 Levee.Adapters<TPort>.Adapters(System.IServiceProvider! services, System.Collections.Generic.IReadOnlyCollection<string!>! names) -> void
 Levee.Adapters<TPort>.Get(string! name) -> TPort!
 Levee.Adapters<TPort>.Names.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
+Levee.AggregateChange
+Levee.AggregateChange.<Clone>$() -> Levee.AggregateChange!
+Levee.AggregateChange.AggregateChange(System.DateTimeOffset At, string! Subject, string! Operation) -> void
+Levee.AggregateChange.At.get -> System.DateTimeOffset
+Levee.AggregateChange.At.init -> void
+Levee.AggregateChange.Deconstruct(out System.DateTimeOffset At, out string! Subject, out string! Operation) -> void
+Levee.AggregateChange.Equals(Levee.AggregateChange? other) -> bool
+Levee.AggregateChange.Operation.get -> string!
+Levee.AggregateChange.Operation.init -> void
+Levee.AggregateChange.Subject.get -> string!
+Levee.AggregateChange.Subject.init -> void
 Levee.AnonymousPrincipal
 Levee.AnonymousPrincipal.AnonymousPrincipal() -> void
 Levee.AnonymousPrincipal.Equals(Levee.AnonymousPrincipal? other) -> bool
@@ -39,12 +52,24 @@ Levee.ChangeSignal.Kind.get -> string!
 Levee.ChangeSignal.Kind.init -> void
 Levee.ChangeSignal.Scope.get -> string?
 Levee.ChangeSignal.Scope.init -> void
+Levee.CredentialKind
+Levee.CredentialKind.ApiKey = 2 -> Levee.CredentialKind
+Levee.CredentialKind.None = 0 -> Levee.CredentialKind
+Levee.CredentialKind.Session = 1 -> Levee.CredentialKind
+Levee.CredentialKind.Token = 3 -> Levee.CredentialKind
 Levee.Dispatcher
 Levee.Dispatcher.Catalog.get -> Levee.OperationCatalog!
 Levee.Dispatcher.Dispatcher(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory! scopes, Levee.OperationCatalog! catalog, Levee.IAccessPolicy! access, Levee.LeveeOptions! options, System.TimeProvider! time, Microsoft.Extensions.Logging.ILogger<Levee.Dispatcher!>! log) -> void
 Levee.Dispatcher.SendAsync<TResult>(Levee.IOperation<TResult>! operation, Levee.Principal! principal, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!
 Levee.Dispatcher.SendAsync<TResult>(Levee.IOperation<TResult>! operation, Levee.Principal! principal, string? idempotencyKey, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!
 Levee.Dispatcher.SubscribeAsync<TItem>(Levee.ISubscription<TItem>! subscription, Levee.Principal! principal, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<System.Collections.Generic.IAsyncEnumerable<TItem>!>>!
+Levee.DrainFilter
+Levee.DrainFilter.Committed() -> Levee.DrainFilter!
+Levee.DrainFilter.DrainFilter() -> void
+Levee.DrainFilter.Observed() -> Levee.DrainFilter!
+Levee.DrainFilter.On<T>() -> Levee.DrainFilter!
+Levee.DrainFilter.Outcomes(params Levee.ProductEventOutcome[]! outcomes) -> Levee.DrainFilter!
+Levee.DrainFilter.Where(System.Func<Levee.ProductEvent!, bool>! predicate) -> Levee.DrainFilter!
 Levee.Effects
 Levee.Effects.External = 4 -> Levee.Effects
 Levee.Effects.None = 0 -> Levee.Effects
@@ -81,6 +106,21 @@ Levee.ErrorKind.NotFound = 1 -> Levee.ErrorKind
 Levee.ErrorKind.Unauthenticated = 3 -> Levee.ErrorKind
 Levee.ErrorKind.Unavailable = 5 -> Levee.ErrorKind
 Levee.ErrorKind.Validation = 0 -> Levee.ErrorKind
+Levee.EventBatch
+Levee.EventBatch.<Clone>$() -> Levee.EventBatch!
+Levee.EventBatch.Deconstruct(out string! Drain, out Levee.ProductEventSource Source, out System.Collections.Generic.IReadOnlyList<Levee.ProductEvent!>! Events) -> void
+Levee.EventBatch.Drain.get -> string!
+Levee.EventBatch.Drain.init -> void
+Levee.EventBatch.Equals(Levee.EventBatch? other) -> bool
+Levee.EventBatch.EventBatch(string! Drain, Levee.ProductEventSource Source, System.Collections.Generic.IReadOnlyList<Levee.ProductEvent!>! Events) -> void
+Levee.EventBatch.Events.get -> System.Collections.Generic.IReadOnlyList<Levee.ProductEvent!>!
+Levee.EventBatch.Events.init -> void
+Levee.EventBatch.Id.get -> string!
+Levee.EventBatch.Source.get -> Levee.ProductEventSource
+Levee.EventBatch.Source.init -> void
+Levee.EventsFrom
+Levee.EventsFrom.Beginning = 0 -> Levee.EventsFrom
+Levee.EventsFrom.Now = 1 -> Levee.EventsFrom
 Levee.IAccessPolicy
 Levee.IAccessPolicy.AuthorizeAsync(Levee.AccessRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Levee.Error?>
 Levee.IAdapters<TPort>
@@ -88,11 +128,15 @@ Levee.IAdapters<TPort>.Get(string! name) -> TPort!
 Levee.IAdapters<TPort>.Names.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
 Levee.IAdmission
 Levee.IAdmission.AdmitAsync(Levee.IOperation! operation, Levee.OperationContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Error?>!
+Levee.IAggregateHistory
+Levee.IAggregateHistory.OfAsync<TId>(TId id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.AggregateChange!>!>!
 Levee.IAggregateRoot
 Levee.IChangeSignals
 Levee.IChangeSignals.RaiseAsync(string! kind, string? key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
 Levee.IChangeSignals.RaiseAsync(string! kind, string? key, string! scope, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
 Levee.IChangeSignals.WatchAsync(string! kind, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IAsyncEnumerable<Levee.ChangeSignal!>!>!
+Levee.IEventDrain
+Levee.IEventDrain.DeliverAsync(Levee.EventBatch! batch, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
 Levee.IFlush
 Levee.IFlush.FlushAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
 Levee.IJobPrincipals
@@ -146,6 +190,9 @@ Levee.JobPrincipal.Scope.get -> string?
 Levee.JobPrincipal.Scope.init -> void
 Levee.JobPrincipal.System.get -> bool
 Levee.JobPrincipal.System.init -> void
+Levee.JsonLinesEventDrain
+Levee.JsonLinesEventDrain.DeliverAsync(Levee.EventBatch! batch, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+Levee.JsonLinesEventDrain.JsonLinesEventDrain(string! directory) -> void
 Levee.LeveeAdaptsAttribute
 Levee.LeveeAdaptsAttribute.LeveeAdaptsAttribute(System.Type! port, string? name, Levee.AdapterLifetime lifetime) -> void
 Levee.LeveeAdaptsAttribute.Lifetime.get -> Levee.AdapterLifetime
@@ -156,6 +203,10 @@ Levee.LeveeContractAttribute.Contract.get -> string!
 Levee.LeveeContractAttribute.LeveeContractAttribute(System.Type! operation, string! contract) -> void
 Levee.LeveeContractAttribute.Operation.get -> System.Type!
 Levee.LeveeErrors
+Levee.LeveeEventAttribute
+Levee.LeveeEventAttribute.Contract.get -> string!
+Levee.LeveeEventAttribute.Event.get -> System.Type!
+Levee.LeveeEventAttribute.LeveeEventAttribute(System.Type! event, string! contract) -> void
 Levee.LeveeHandlesAttribute
 Levee.LeveeHandlesAttribute.LeveeHandlesAttribute(System.Type! operation) -> void
 Levee.LeveeHandlesAttribute.Operation.get -> System.Type!
@@ -167,6 +218,8 @@ Levee.LeveeHeldSecretAttribute.Whole.get -> string?
 Levee.LeveeHeldSecretAttribute.Wired.get -> string?
 Levee.LeveeJson
 Levee.LeveeOptions
+Levee.LeveeOptions.AppVersion.get -> string?
+Levee.LeveeOptions.AppVersion.set -> void
 Levee.LeveeOptions.IdempotencyKeyLifetime.get -> System.TimeSpan
 Levee.LeveeOptions.IdempotencyKeyLifetime.set -> void
 Levee.LeveeOptions.LeveeOptions() -> void
@@ -232,6 +285,7 @@ Levee.OperationContext.OperationContext(Levee.Principal! principal, Levee.Operat
 Levee.OperationContext.Principal.get -> Levee.Principal!
 Levee.OperationContext.PrincipalAs<TPrincipal>() -> TPrincipal!
 Levee.OperationContext.Scope.get -> Levee.WorkScope!
+Levee.OperationContext.Track<TEvent>(TEvent! productEvent) -> void
 Levee.OperationDescriptor
 Levee.OperationDescriptor.Access.get -> string!
 Levee.OperationDescriptor.Audited.get -> bool
@@ -270,6 +324,8 @@ Levee.OperationOutcome.Operation.init -> void
 Levee.OperationOutcome.OperationOutcome(Levee.OperationDescriptor! Operation, string! Input, Levee.WorkScope? Scope, Levee.Principal! Principal, Levee.Error? Error) -> void
 Levee.OperationOutcome.Principal.get -> Levee.Principal!
 Levee.OperationOutcome.Principal.init -> void
+Levee.OperationOutcome.Result.get -> string?
+Levee.OperationOutcome.Result.init -> void
 Levee.OperationOutcome.Scope.get -> Levee.WorkScope?
 Levee.OperationOutcome.Scope.init -> void
 Levee.PersonalAttribute
@@ -317,6 +373,100 @@ Levee.ProcessContext.Scope.get -> string?
 Levee.ProcessContext.SendAsync<TResult>(Levee.IOperation<TResult>! operation, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!
 Levee.ProcessContext.Snooze(System.TimeSpan delay) -> void
 Levee.ProcessContext.StepAsync<T>(string! name, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! run, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<T>>!
+Levee.ProductEvent
+Levee.ProductEvent.<Clone>$() -> Levee.ProductEvent!
+Levee.ProductEvent.Aggregates.get -> System.Collections.Generic.IReadOnlyList<Levee.ProductEventAggregate!>!
+Levee.ProductEvent.Aggregates.init -> void
+Levee.ProductEvent.AppVersion.get -> string?
+Levee.ProductEvent.AppVersion.init -> void
+Levee.ProductEvent.At.get -> System.DateTimeOffset
+Levee.ProductEvent.At.init -> void
+Levee.ProductEvent.Credential.get -> string?
+Levee.ProductEvent.Credential.init -> void
+Levee.ProductEvent.DurationMs.get -> double?
+Levee.ProductEvent.DurationMs.init -> void
+Levee.ProductEvent.Entry.get -> string?
+Levee.ProductEvent.Entry.init -> void
+Levee.ProductEvent.Equals(Levee.ProductEvent? other) -> bool
+Levee.ProductEvent.ErrorCode.get -> string?
+Levee.ProductEvent.ErrorCode.init -> void
+Levee.ProductEvent.ErrorKind.get -> string?
+Levee.ProductEvent.ErrorKind.init -> void
+Levee.ProductEvent.Event.get -> string!
+Levee.ProductEvent.Event.init -> void
+Levee.ProductEvent.EventId.get -> string!
+Levee.ProductEvent.EventId.init -> void
+Levee.ProductEvent.Http.get -> Levee.ProductEventHttp?
+Levee.ProductEvent.Http.init -> void
+Levee.ProductEvent.Input.get -> System.Text.Json.JsonElement?
+Levee.ProductEvent.Input.init -> void
+Levee.ProductEvent.Is<T>() -> bool
+Levee.ProductEvent.Kind.get -> string!
+Levee.ProductEvent.Kind.init -> void
+Levee.ProductEvent.Operation.get -> string?
+Levee.ProductEvent.Operation.init -> void
+Levee.ProductEvent.Outcome.get -> string?
+Levee.ProductEvent.Outcome.init -> void
+Levee.ProductEvent.ProductEvent() -> void
+Levee.ProductEvent.Properties.get -> System.Text.Json.JsonElement?
+Levee.ProductEvent.Properties.init -> void
+Levee.ProductEvent.Result.get -> System.Text.Json.JsonElement?
+Levee.ProductEvent.Result.init -> void
+Levee.ProductEvent.Scope.get -> string?
+Levee.ProductEvent.Scope.init -> void
+Levee.ProductEvent.Source.get -> string!
+Levee.ProductEvent.Source.init -> void
+Levee.ProductEvent.Subject.get -> string?
+Levee.ProductEvent.Subject.init -> void
+Levee.ProductEvent.SubjectKind.get -> string?
+Levee.ProductEvent.SubjectKind.init -> void
+Levee.ProductEvent.TraceId.get -> string?
+Levee.ProductEvent.TraceId.init -> void
+Levee.ProductEvent.Ui.get -> System.Text.Json.JsonElement?
+Levee.ProductEvent.Ui.init -> void
+Levee.ProductEventAggregate
+Levee.ProductEventAggregate.<Clone>$() -> Levee.ProductEventAggregate!
+Levee.ProductEventAggregate.Deconstruct(out string! Schema, out string! Table, out string! Id, out long? VersionFrom, out long? VersionTo) -> void
+Levee.ProductEventAggregate.Equals(Levee.ProductEventAggregate? other) -> bool
+Levee.ProductEventAggregate.Id.get -> string!
+Levee.ProductEventAggregate.Id.init -> void
+Levee.ProductEventAggregate.ProductEventAggregate(string! Schema, string! Table, string! Id, long? VersionFrom, long? VersionTo) -> void
+Levee.ProductEventAggregate.Schema.get -> string!
+Levee.ProductEventAggregate.Schema.init -> void
+Levee.ProductEventAggregate.Table.get -> string!
+Levee.ProductEventAggregate.Table.init -> void
+Levee.ProductEventAggregate.VersionFrom.get -> long?
+Levee.ProductEventAggregate.VersionFrom.init -> void
+Levee.ProductEventAggregate.VersionTo.get -> long?
+Levee.ProductEventAggregate.VersionTo.init -> void
+Levee.ProductEventAttribute
+Levee.ProductEventAttribute.Ignore.get -> bool
+Levee.ProductEventAttribute.Ignore.set -> void
+Levee.ProductEventAttribute.Name.get -> string?
+Levee.ProductEventAttribute.ProductEventAttribute() -> void
+Levee.ProductEventAttribute.ProductEventAttribute(string! name) -> void
+Levee.ProductEventHttp
+Levee.ProductEventHttp.<Clone>$() -> Levee.ProductEventHttp!
+Levee.ProductEventHttp.Deconstruct(out string! Route, out string! Method, out int Status) -> void
+Levee.ProductEventHttp.Equals(Levee.ProductEventHttp? other) -> bool
+Levee.ProductEventHttp.Method.get -> string!
+Levee.ProductEventHttp.Method.init -> void
+Levee.ProductEventHttp.ProductEventHttp(string! Route, string! Method, int Status) -> void
+Levee.ProductEventHttp.Route.get -> string!
+Levee.ProductEventHttp.Route.init -> void
+Levee.ProductEventHttp.Status.get -> int
+Levee.ProductEventHttp.Status.init -> void
+Levee.ProductEventOutcome
+Levee.ProductEventOutcome.Cancelled = 3 -> Levee.ProductEventOutcome
+Levee.ProductEventOutcome.Failed = 2 -> Levee.ProductEventOutcome
+Levee.ProductEventOutcome.Ok = 0 -> Levee.ProductEventOutcome
+Levee.ProductEventOutcome.Refused = 1 -> Levee.ProductEventOutcome
+Levee.ProductEventSource
+Levee.ProductEventSource.Committed = 0 -> Levee.ProductEventSource
+Levee.ProductEventSource.Observed = 1 -> Levee.ProductEventSource
+Levee.ProductEventsRejectedException
+Levee.ProductEventsRejectedException.EventIds.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
+Levee.ProductEventsRejectedException.ProductEventsRejectedException(System.Collections.Generic.IReadOnlyCollection<string!>! eventIds, string! reason) -> void
 Levee.RefusesAttribute
 Levee.RefusesAttribute.Codes.get -> System.Collections.Generic.IReadOnlyList<string!>!
 Levee.RefusesAttribute.RefusesAttribute(params string![]! codes) -> void
@@ -327,8 +477,16 @@ Levee.Result<T>.IsSuccess.get -> bool
 Levee.Result<T>.Map<TOut>(System.Func<T, TOut>! map) -> Levee.Result<TOut>
 Levee.Result<T>.Result() -> void
 Levee.Result<T>.Value.get -> T
+Levee.RetiredAttribute
+Levee.RetiredAttribute.Name.get -> string!
+Levee.RetiredAttribute.RetiredAttribute(string! name) -> void
 Levee.SecretAttribute
 Levee.SecretAttribute.SecretAttribute() -> void
+Levee.SubjectKind
+Levee.SubjectKind.Anonymous = 1 -> Levee.SubjectKind
+Levee.SubjectKind.Operator = 3 -> Levee.SubjectKind
+Levee.SubjectKind.System = 2 -> Levee.SubjectKind
+Levee.SubjectKind.User = 0 -> Levee.SubjectKind
 Levee.SubscriptionContext
 Levee.SubscriptionContext.Descriptor.get -> Levee.OperationDescriptor!
 Levee.SubscriptionContext.Principal.get -> Levee.Principal!
@@ -393,9 +551,14 @@ const Levee.LeveeTelemetry.MeterName = "Levee" -> string!
 override Levee.AccessRequest.Equals(object? obj) -> bool
 override Levee.AccessRequest.GetHashCode() -> int
 override Levee.AccessRequest.ToString() -> string!
+override Levee.AggregateChange.Equals(object? obj) -> bool
+override Levee.AggregateChange.GetHashCode() -> int
+override Levee.AggregateChange.ToString() -> string!
 override Levee.AnonymousPrincipal.<Clone>$() -> Levee.AnonymousPrincipal!
+override Levee.AnonymousPrincipal.Credential.get -> Levee.CredentialKind?
 override Levee.AnonymousPrincipal.Equals(object? obj) -> bool
 override Levee.AnonymousPrincipal.GetHashCode() -> int
+override Levee.AnonymousPrincipal.Kind.get -> Levee.SubjectKind
 override Levee.AnonymousPrincipal.ToString() -> string!
 override Levee.ChangeSignal.Equals(object? obj) -> bool
 override Levee.ChangeSignal.GetHashCode() -> int
@@ -404,12 +567,16 @@ override Levee.Enqueued.GetHashCode() -> int
 override Levee.Error.Equals(object? obj) -> bool
 override Levee.Error.GetHashCode() -> int
 override Levee.Error.ToString() -> string!
+override Levee.EventBatch.Equals(object? obj) -> bool
+override Levee.EventBatch.GetHashCode() -> int
+override Levee.EventBatch.ToString() -> string!
 override Levee.JobOptions.Equals(object? obj) -> bool
 override Levee.JobOptions.GetHashCode() -> int
 override Levee.JobOptions.ToString() -> string!
 override Levee.JobPrincipal.<Clone>$() -> Levee.JobPrincipal!
 override Levee.JobPrincipal.Equals(object? obj) -> bool
 override Levee.JobPrincipal.GetHashCode() -> int
+override Levee.JobPrincipal.Kind.get -> Levee.SubjectKind
 override Levee.JobPrincipal.ToString() -> string!
 override Levee.OperationOutcome.Equals(object? obj) -> bool
 override Levee.OperationOutcome.GetHashCode() -> int
@@ -420,9 +587,20 @@ override Levee.Principal.ToString() -> string!
 override Levee.ProblemView.Equals(object? obj) -> bool
 override Levee.ProblemView.GetHashCode() -> int
 override Levee.ProblemView.ToString() -> string!
+override Levee.ProductEvent.Equals(object? obj) -> bool
+override Levee.ProductEvent.GetHashCode() -> int
+override Levee.ProductEvent.ToString() -> string!
+override Levee.ProductEventAggregate.Equals(object? obj) -> bool
+override Levee.ProductEventAggregate.GetHashCode() -> int
+override Levee.ProductEventAggregate.ToString() -> string!
+override Levee.ProductEventHttp.Equals(object? obj) -> bool
+override Levee.ProductEventHttp.GetHashCode() -> int
+override Levee.ProductEventHttp.ToString() -> string!
 override Levee.SystemPrincipal.<Clone>$() -> Levee.SystemPrincipal!
+override Levee.SystemPrincipal.Credential.get -> Levee.CredentialKind?
 override Levee.SystemPrincipal.Equals(object? obj) -> bool
 override Levee.SystemPrincipal.GetHashCode() -> int
+override Levee.SystemPrincipal.Kind.get -> Levee.SubjectKind
 override Levee.SystemPrincipal.ToString() -> string!
 override Levee.Unit.GetHashCode() -> int
 override Levee.WorkScope.Equals(object? obj) -> bool
@@ -433,6 +611,8 @@ override sealed Levee.JobPrincipal.Equals(Levee.Principal? other) -> bool
 override sealed Levee.SystemPrincipal.Equals(Levee.Principal? other) -> bool
 static Levee.AccessRequest.operator !=(Levee.AccessRequest? left, Levee.AccessRequest? right) -> bool
 static Levee.AccessRequest.operator ==(Levee.AccessRequest? left, Levee.AccessRequest? right) -> bool
+static Levee.AggregateChange.operator !=(Levee.AggregateChange? left, Levee.AggregateChange? right) -> bool
+static Levee.AggregateChange.operator ==(Levee.AggregateChange? left, Levee.AggregateChange? right) -> bool
 static Levee.AnonymousPrincipal.operator !=(Levee.AnonymousPrincipal? left, Levee.AnonymousPrincipal? right) -> bool
 static Levee.AnonymousPrincipal.operator ==(Levee.AnonymousPrincipal? left, Levee.AnonymousPrincipal? right) -> bool
 static Levee.ChangeSignal.operator !=(Levee.ChangeSignal? left, Levee.ChangeSignal? right) -> bool
@@ -451,6 +631,8 @@ static Levee.Error.Validation(string! code, string! message) -> Levee.Error!
 static Levee.Error.Validation(string! code, string! message, System.Collections.Generic.IReadOnlyDictionary<string!, System.Collections.Generic.IReadOnlyList<string!>!>! fields) -> Levee.Error!
 static Levee.Error.operator !=(Levee.Error? left, Levee.Error? right) -> bool
 static Levee.Error.operator ==(Levee.Error? left, Levee.Error? right) -> bool
+static Levee.EventBatch.operator !=(Levee.EventBatch? left, Levee.EventBatch? right) -> bool
+static Levee.EventBatch.operator ==(Levee.EventBatch? left, Levee.EventBatch? right) -> bool
 static Levee.JobOptions.operator !=(Levee.JobOptions? left, Levee.JobOptions? right) -> bool
 static Levee.JobOptions.operator ==(Levee.JobOptions? left, Levee.JobOptions? right) -> bool
 static Levee.JobPrincipal.operator !=(Levee.JobPrincipal? left, Levee.JobPrincipal? right) -> bool
@@ -472,6 +654,12 @@ static Levee.ProblemView.From(Levee.Error! error, string! trace) -> Levee.Proble
 static Levee.ProblemView.StatusOf(Levee.ErrorKind kind) -> int
 static Levee.ProblemView.operator !=(Levee.ProblemView? left, Levee.ProblemView? right) -> bool
 static Levee.ProblemView.operator ==(Levee.ProblemView? left, Levee.ProblemView? right) -> bool
+static Levee.ProductEvent.operator !=(Levee.ProductEvent? left, Levee.ProductEvent? right) -> bool
+static Levee.ProductEvent.operator ==(Levee.ProductEvent? left, Levee.ProductEvent? right) -> bool
+static Levee.ProductEventAggregate.operator !=(Levee.ProductEventAggregate? left, Levee.ProductEventAggregate? right) -> bool
+static Levee.ProductEventAggregate.operator ==(Levee.ProductEventAggregate? left, Levee.ProductEventAggregate? right) -> bool
+static Levee.ProductEventHttp.operator !=(Levee.ProductEventHttp? left, Levee.ProductEventHttp? right) -> bool
+static Levee.ProductEventHttp.operator ==(Levee.ProductEventHttp? left, Levee.ProductEventHttp? right) -> bool
 static Levee.Result<T>.Failure(Levee.Error! error) -> Levee.Result<T>
 static Levee.Result<T>.Success(T value) -> Levee.Result<T>
 static Levee.Result<T>.implicit operator Levee.Result<T>(Levee.Error! error) -> Levee.Result<T>
@@ -484,8 +672,10 @@ static Levee.WorkScope.operator !=(Levee.WorkScope? left, Levee.WorkScope? right
 static Levee.WorkScope.operator ==(Levee.WorkScope? left, Levee.WorkScope? right) -> bool
 static readonly Levee.Dispatcher.Source -> System.Diagnostics.ActivitySource!
 static readonly Levee.Unit.Value -> Levee.Unit
+virtual Levee.Principal.Credential.get -> Levee.CredentialKind?
 virtual Levee.Principal.EqualityContract.get -> System.Type!
 virtual Levee.Principal.Equals(Levee.Principal? other) -> bool
+virtual Levee.Principal.Kind.get -> Levee.SubjectKind
 virtual Levee.Principal.PrintMembers(System.Text.StringBuilder! builder) -> bool
 ~override Levee.Enqueued.Equals(object obj) -> bool
 ~override Levee.Enqueued.ToString() -> string
