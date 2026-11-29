@@ -196,9 +196,7 @@ the root's id and scope, on top of the model's own key to the root:
 
 <!-- snippet: team-schema -->
 ```csharp
-public static string Sql { get; } = $"""
-    create table {NotesTable} (id uuid primary key, tenant text not null, text text not null, created_at timestamptz not null);
-    {LeveeSchema.Isolation(NotesTable, "tenant")}
+public static string TeamsSql { get; } = $"""
     create table {TeamsTable} (id uuid primary key, tenant text not null, name text not null);
     {LeveeSchema.Isolation(TeamsTable, "tenant")}
     create table {MembersTable} (id uuid primary key, team_id uuid not null references {TeamsTable} (id) on delete cascade, tenant text not null,
@@ -219,9 +217,9 @@ public sealed class AddTeams : Migration
     protected override void Up(MigrationBuilder migrationBuilder)
     {
         // The tables first, as `dotnet ef migrations add` writes them from the model; then each isolated, and the child held to its root's scope.
-        migrationBuilder.EnableScopeIsolation(AppDbContext.TeamsTable, "tenant");
-        migrationBuilder.EnableScopeIsolation(AppDbContext.MembersTable, "tenant");
-        migrationBuilder.HoldChildToRoot(AppDbContext.MembersTable, "team_id", AppDbContext.TeamsTable, "id", "tenant");
+        migrationBuilder.EnableScopeIsolation(TeamModel.TeamsTable, "tenant");
+        migrationBuilder.EnableScopeIsolation(TeamModel.MembersTable, "tenant");
+        migrationBuilder.HoldChildToRoot(TeamModel.MembersTable, "team_id", TeamModel.TeamsTable, "id", "tenant");
     }
 }
 ```

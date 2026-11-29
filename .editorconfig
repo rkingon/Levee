@@ -16,7 +16,7 @@ csharp_style_namespace_declarations = file_scoped:warning
 csharp_using_directive_placement = outside_namespace
 dotnet_sort_system_directives_first = true
 
-[tests/**.cs]
+[{tests/**.cs,docs/Examples/Examples.Tests/**.cs}]
 dotnet_diagnostic.CA1707.severity = none
 dotnet_diagnostic.CA1515.severity = none
 dotnet_diagnostic.CA1861.severity = none

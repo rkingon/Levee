@@ -134,7 +134,7 @@ public sealed class AggregatesPageTests
             .Select(m => (m.Groups[1].Value == "Isolation" ? "EnableScopeIsolation" : "HoldChildToRoot", m.Groups[2].Value))
             .Where(s => s.Item2.Contains("TeamsTable", StringComparison.Ordinal) || s.Item2.Contains("MembersTable", StringComparison.Ordinal));
         var migration = Regex.Matches(Region("team-migration"), @"migrationBuilder\.(EnableScopeIsolation|HoldChildToRoot)\(([^)]*)\)")
-            .Select(m => (m.Groups[1].Value, m.Groups[2].Value.Replace("AppDbContext.", "", StringComparison.Ordinal)));
+            .Select(m => (m.Groups[1].Value, m.Groups[2].Value.Replace("TeamModel.", "", StringComparison.Ordinal)));
 
         Assert.Equal(schema, migration);
         Assert.Contains("<!-- snippet: team-migration -->", Source, StringComparison.Ordinal);

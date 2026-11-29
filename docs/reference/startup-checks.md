@@ -180,3 +180,159 @@ write. "…" is what the check names from the app it found.
 ```text wrap
 …'s version, …, is mapped to the column "…", not xmin, Postgres's own row version, so no write moves it and two operations changing it at once would both commit. Fix: leave the version on xmin, where configurationBuilder.AddLeveeConventions() maps it: skip … in a naming pass, or map it ….HasColumnName("xmin").
 ```
+
+## Clients, catalog & MCP
+
+### Default changed
+
+```text wrap
+….… defaults to …, which the wire writes as … and reads back as something else. Fix: a default the wire writes as itself, or none (LEVEE104).
+```
+
+### Default null
+
+```text wrap
+….… defaults to null, which the member doesn't take, so what a caller that leaves it out is read as can't be written back. Fix: make it nullable, or default to a value (LEVEE104).
+```
+
+### Default unwritable
+
+```text wrap
+….… defaults to a value the wire can't write and read back (…). Fix: a default the wire writes as itself, or none (LEVEE104).
+```
+
+### Dictionary key
+
+```text wrap
+… is keyed by …. Fix: key it by a string, number, Guid, date or enum (LEVEE104).
+```
+
+### External unheld
+
+```text wrap
+… acts outside the platform (Effects.External) and declares Idempotency.…, but what it did there no rollback undoes, and a request is retried, a job and a process run at least once. Fix: declare Idempotency.Idempotent: through Levee.Http each act at a vendor is harmless to repeat by construction: an action that only reads, one idempotent by what it is, or one held by the vendor's idempotency key taken from this operation's input (LEVEE105).
+```
+
+### Json attribute
+
+```text wrap
+… carries […]. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
+```
+
+### Many dimensional array
+
+```text wrap
+… is a many-dimensional array. Fix: an array of arrays (LEVEE104).
+```
+
+### Not a choice
+
+```text wrap
+… isn't a choice of shapes the wire reads: no members, no base, each subtype deriving from it with a discriminator. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
+```
+
+### Not in language
+
+```text wrap
+… isn't in the contract language. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
+```
+
+### Not own record
+
+```text wrap
+… is …'s, not the contract's own. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
+```
+
+### Not positional
+
+```text wrap
+… has a member or constructor besides its parameters, or a JSON attribute on one. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
+```
+
+### Read answers secret
+
+```text wrap
+… only reads, but its …'s … is a [Secret], which is shown once: a read answers it every time. Fix: personal data is [property: Personal], kept out of the audit and outcomes but answered; a secret is answered only by the write that makes it, in a result no read answers (LEVEE116).
+```
+
+### Record base
+
+```text wrap
+… derives from …: a record's only base is the choice of shapes that names it. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
+```
+
+### Value object enum
+
+```text wrap
+… is a value object written as the enum …, whose names the catalog doesn't show through it. Fix: make the member's type … itself, or write the value object as a string, [ValueObject(typeof(string))] (LEVEE104).
+```
+
+## Postgres
+
+### Another context
+
+```text wrap
+… is a DbContext besides …, Levee's unit of work: it reaches the database outside every operation's transaction. Fix: map its entities in …; a Tool's owner work builds its own context; a separate bounded context the app doesn't model (identity) is marked [SeparateContext(library)] and registered with AddLeveeSeparateContext<T>, and nothing else.
+```
+
+### Internal service provider
+
+```text wrap
+… is configured with UseInternalServiceProvider, a provider of EF's services the app built: Levee's guard and aggregate interceptors can't be added to it, and what it holds runs unchecked. Fix: remove UseInternalServiceProvider and let EF build its own; an interceptor goes in the context's options (AddInterceptors), where Levee checks it.
+```
+
+### No guard
+
+```text wrap
+… doesn't carry Levee's guard, so it would run commands outside every operation. Fix: take DbContextOptions<…> in its constructor and configure it in AddDbContext, not OnConfiguring.
+```
+
+### Registered twice
+
+```text wrap
+… is registered more than once, so it resolves as more than one context and only one is checked. Fix: register it once, with …<…>, and nothing else.
+```
+
+### Retries on failure
+
+```text wrap
+… retries on failure (EnableRetryOnFailure), which can't run a transaction the caller began. Fix: remove it; a transient failure answers Unavailable, which a client may repeat and a job retries.
+```
+
+### Save interceptor after
+
+```text wrap
+… carries …, a save interceptor registered after Levee's, so what it changes as a save begins is written after the unit of work took what the save writes, and no aggregate's version is held to it. Fix: configure it in AddDbContext's options, before AddLeveePostgres<…>() adds Levee's, so the unit of work sees what it changes; work that follows a save is a job the operation enqueues.
+```
+
+### Separate as app role
+
+```text wrap
+… connects as …, the app's own role, so nothing in the database keeps the two apart. Fix: connect it as a role of its own, granted only its library's schema; the app's role is granted only the tables Levee's policies hold.
+```
+
+### Separate maps app entity
+
+```text wrap
+… is …'s store ([SeparateContext]), but maps …, the app's own (its assembly is built with Levee): that would be the app's data outside every operation. Fix: map it in …; a separate context holds a library's entities alone, and names that library, not the app.
+```
+
+### Separate maps foreign
+
+```text wrap
+… is …'s store ([SeparateContext]), but maps …, which isn't …'s: that would be the app's own data outside every operation. Fix: map it in …; a separate context holds its library's entities alone.
+```
+
+### Transaction interceptor
+
+```text wrap
+… carries …, an interceptor of EF's transactions: Levee's unit of work commits each operation's transaction on the connection itself, so it would never see a commit. Fix: remove it; what follows a commit is a job the operation enqueues, which commits with it.
+```
+
+## Vendor calls
+
+### Key header unkeyed
+
+```text wrap
+….… acts … and names a key header, …: a key is what an Acts.ByKey action is held by. Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.
+```
