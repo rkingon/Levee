@@ -61,6 +61,10 @@ internal static class Descriptors
         "LEVEE022", "Change signals go only through IChangeSignals",
         "This SQL names levee_signals, the channel IChangeSignals raises change signals on, whose watchers trust the scope its payload names: a pg_notify, NOTIFY or LISTEN of the app's own reaches, or hears, any tenant's. Fix: raise the signal with IChangeSignals.RaiseAsync in the operation, which sends it with the operation's transaction, in its scope; watch with IChangeSignals.WatchAsync in a subscription's handler");
 
+    public static readonly DiagnosticDescriptor OxbowChannel = Rule(
+        "LEVEE022", "Change signals go only through IChangeSignals",
+        "This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, oxbow_leadership, oxbow_sequence), which its workers act on as they read them: a control message cancels, pauses or resumes any tenant's jobs, and a listener hears every tenant's queue. Fix: enqueue through IJobs, which notifies Oxbow with the operation's transaction; what changed for a subscription is raised with IChangeSignals.RaiseAsync and watched with IChangeSignals.WatchAsync");
+
     public static readonly DiagnosticDescriptor ServiceLocation = Rule(
         "LEVEE005", "No service location outside hosts",
         "{0} locates services. Fix: take the dependency through the constructor; to choose an adapter by setting, declare [Port(SelectedBy = \"...\")]; to choose one at run time by name, take IAdapters<TPort>");

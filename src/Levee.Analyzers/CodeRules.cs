@@ -31,7 +31,7 @@ public sealed class CodeRules : DiagnosticAnalyzer
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.WallClock, Descriptors.Transaction, Descriptors.ScopeSetting, Descriptors.ServiceLocation, Descriptors.SideConnection, Descriptors.OperationConnection, Descriptors.HandlerClock, Descriptors.HelperClock,
             Descriptors.SeparateContextReach, Descriptors.ByName, Descriptors.Reflected, Descriptors.SignalByHand, Descriptors.ProcessSends, Descriptors.PrincipalMade, Descriptors.PrincipalHeld, Descriptors.ProjectionCaller,
-            Descriptors.OwnerRun, Descriptors.CatalogByHand, Descriptors.StoredShape, Descriptors.JobQueueReach);
+            Descriptors.OwnerRun, Descriptors.CatalogByHand, Descriptors.StoredShape, Descriptors.JobQueueReach, Descriptors.OxbowChannel);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -213,7 +213,14 @@ public sealed class CodeRules : DiagnosticAnalyzer
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.SignalByHand, operation.Syntax.GetLocation()));
         }
+        // Postgres holds no privilege on a channel: what keeps the app's SQL off Oxbow's is the build.
+        else if (OxbowChannels.Any(flat.Contains) && (flat.Contains("notify") || flat.Contains("listen")))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.OxbowChannel, operation.Syntax.GetLocation()));
+        }
     }
+
+    private static readonly string[] OxbowChannels = ["oxbow_control", "oxbow_insert", "oxbow_leadership", "oxbow_sequence"];
 
     private static bool InMigration(ISymbol? symbol)
     {

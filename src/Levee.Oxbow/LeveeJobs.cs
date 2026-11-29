@@ -17,17 +17,19 @@ public static partial class LeveeOxbowServiceCollectionExtensions
     /// <summary>
     /// Oxbow, enlisted in Levee's unit of work: every insert through Levee's <see cref="IJobs"/> joins the current operation's
     /// transaction, as the app's role, so a job commits or rolls back with the data it belongs to, and an insert outside an
-    /// operation is refused. Oxbow works the queue as the jobs role, on <paramref name="jobs"/>: the app's role only enqueues,
-    /// and sees only what its own transaction enqueued. <see cref="AddLeveeJobs"/> adds operations as jobs.
+    /// operation is refused. The app's role only enqueues, and sees only what its own transaction enqueued; Oxbow works the
+    /// queue as the jobs role, on <paramref name="jobs"/>. <see cref="AddLeveeJobs"/> adds operations as jobs.
     /// </summary>
     /// <param name="jobs">The jobs role's data source (<c>ConnectionStrings:Jobs</c>), never the app's: a login of its own,
-    /// granted by <c>dotnet levee db grants &lt;app_role&gt; --jobs-role &lt;jobs_role&gt;</c>.</param>
-    public static IOxbowBuilder AddLeveeOxbow(this IServiceCollection services, Func<IServiceProvider, NpgsqlDataSource> jobs,
+    /// granted by <c>dotnet levee db grants &lt;app_role&gt; --jobs-role &lt;jobs_role&gt;</c>. Null in a process that works
+    /// no queue and no periodic job, which then holds no credential that reaches the queue.</param>
+    public static IOxbowBuilder AddLeveeOxbow(this IServiceCollection services, Func<IServiceProvider, NpgsqlDataSource>? jobs,
         Action<OxbowOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(services);
-        ArgumentNullException.ThrowIfNull(jobs);
-        services.AddKeyedSingleton(LeveeOxbow.JobsDataSource, (sp, _) => jobs(sp));
+        // Enqueuing alone needs no jobs role: Oxbow reads its schema's version on the app's, and runs nothing.
+        services.AddKeyedSingleton(LeveeOxbow.JobsDataSource, (sp, _) => jobs is null ? sp.GetRequiredService<NpgsqlDataSource>() : jobs(sp));
+        services.AddSingleton(new LeveeOxbowRoles(Works: jobs is not null));
         services.AddSingleton(sp => OxbowTables(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value));
         // Before any hosted service starts, Oxbow's included, which would otherwise work the queue as whatever role it was handed.
         StartChecks.Add(services, new JobsRoleAtStart());
@@ -84,7 +86,6 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         }
         oxbow.Services.AddSingleton(new LeveeJobsOptions(sealSecrets));
         oxbow.Services.AddScoped<IJobs, OxbowJobs>();
-        oxbow.Services.AddScoped<AttemptLock>();
         return oxbow;
     }
 }
@@ -314,7 +315,7 @@ internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher d
 {
     public Task WorkAsync(Job<ProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, inputs, log, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
-            job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Attempt, new Attempt(job.StepAsync, job.LockAttemptAsync, Sealed: false),
+            job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Attempt, new Attempt(job.StepAsync, job.Id, job.Row.AttemptedAt!.Value, Sealed: false),
             EnqueuedBy.Read(job.Args.TraceParent),
             cancellationToken);
 }
@@ -324,15 +325,16 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
 {
     public Task WorkAsync(Job<SealedProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, inputs, log, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
-            job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Attempt, new Attempt(job.StepAsync, job.LockAttemptAsync, Sealed: true),
+            job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Attempt, new Attempt(job.StepAsync, job.Id, job.Row.AttemptedAt!.Value, Sealed: true),
             EnqueuedBy.Read(job.Args.TraceParent),
             cancellationToken);
 }
 
-/// <summary>A process's job attempt: its steps, recorded by Oxbow, and the lock that holds a write to it.</summary>
+/// <summary>A process's job attempt: its steps, recorded by Oxbow, and which attempt a write is held to.</summary>
 internal sealed record Attempt(
     Func<string, Func<CancellationToken, Task<string>>, CancellationToken, Task<string>> Step,
-    Func<System.Data.Common.DbTransaction, CancellationToken, Task> Lock,
+    long Job,
+    DateTimeOffset AttemptedAt,
     bool Sealed);
 
 /// <summary>
@@ -431,16 +433,24 @@ internal static class Run
                 // Each write the run sends, through its context or a helper it hands the principal to, is held to this attempt, so a
                 // run the rescuer has since taken over can't commit one. Held so, the principal is a process's run's: what it
                 // sends is held to what may run again (Sender.Process).
+                // The lock is taken in the write's own transaction, by a function of the owner's, so it lasts exactly as long as the
+                // write can still commit, whatever becomes of the worker's connections, and the app's role reads no job to take it.
                 async Task Lock(IServiceProvider sent, CancellationToken token)
                 {
-                    var transaction = await sent.GetRequiredService<AttemptLock>().BeginAsync(token);
+                    var (connection, transaction) = sent.GetRequiredService<IAmbientTransaction>().Current
+                        ?? throw new InvalidOperationException("A process's write has no transaction to hold to its attempt.");
+                    await using var hold = connection.CreateCommand();
+                    hold.Transaction = transaction;
+                    hold.CommandText = "select public.levee_oxbow_hold_attempt(@job, @attempted)";
+                    hold.Parameters.Add(new NpgsqlParameter<long>("job", current.Job));
+                    hold.Parameters.Add(new NpgsqlParameter<DateTimeOffset>("attempted", current.AttemptedAt));
                     try
                     {
-                        await current.Lock(transaction, token);
+                        await hold.ExecuteNonQueryAsync(token);
                     }
-                    catch (JobAttemptSupersededException superseded)
+                    catch (PostgresException superseded) when (superseded.SqlState == OxbowSql.Superseded)
                     {
-                        throw new AttemptSuperseded(superseded);
+                        throw new AttemptSuperseded(new JobAttemptSupersededException(current.Job));
                     }
                 }
                 Dispatcher.HoldToAttempt(principal, Lock);

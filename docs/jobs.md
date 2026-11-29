@@ -129,9 +129,9 @@ the run.
   null. A result whose type declares a `[Secret]` is refused before the step acts, unless jobs seal their inputs, which
   seals step results too.
 - **A superseded run can't write.** An attempt that outlives its timeout or heartbeat can be rescued while it still runs.
-  Every write a process sends takes Oxbow's attempt lock first, as the jobs role, held until the write's transaction has
-  ended, so a run the rescuer has taken over rolls back and ends there; its rescuer's run is the process now. A read
-  takes no lock.
+  Every write a process sends takes its attempt's lock first, in the write's own transaction (through a function of the
+  owner's, so the app's role reads no job), so a run the rescuer has taken over rolls back and ends there; its rescuer's
+  run is the process now. A read takes no lock.
 
 Needs Oxbow's schema version 3 (0.2.0-alpha.5 or later; Levee pins Oxbow 1.0.0-rc.1). A fresh installation gets it from `dotnet levee db schema --jobs`; one
 from before alpha.3 applies only Oxbow's pending migrations (`OxbowSchema.GetMigrations(fromVersion: 2)`), then runs
@@ -189,6 +189,12 @@ process that works no queue only enqueues, and may enqueue kinds other processes
 they wait until a process that works their queue picks them up. An app with one process works `default` (where a job
 without `JobOptions.Queue` goes) and every queue it names, or its jobs sit in `oxbow_job` and never run.
 
+A process that works no queue and no periodic job is given no jobs role: `AddLeveeOxbow(jobs: null)`, and no
+`ConnectionStrings:Jobs`. It enqueues as the app's role, and Oxbow reads its schema's version on the same; start
+refuses one that works a queue without the jobs role's data source. So the stronger split is a worker of its own: the
+Host that serves requests enqueues only, holding no credential that reaches the queue, and a Host that works the queues
+holds the jobs role's.
+
 ## The jobs role
 
 Oxbow works the queue as a role of its own, never the app's: the jobs role, a login on its own data source
@@ -207,10 +213,15 @@ dotnet levee db jobs-guard                              # for an install from be
 ```
 
 An app whose own migrations install Oxbow's tables (`OxbowSchema.GetMigrations`) runs what `dotnet levee db jobs-guard`
-prints after them, in the same migration. Every process that registers Oxbow has the jobs role's connection, the ones
-that work no queue too (Oxbow reads its schema's version as it starts). Start refuses Oxbow on the app's role, on a role
-not granted as the jobs role, or on one that reaches an app's table; the first operation refuses an app's role granted
-more than enqueuing, or a queue without the guard.
+prints after them, in the same migration. A process that works queues has the jobs role's connection; one that only
+enqueues needs none ([above](#which-process-works-which-queue)). The Host's start refuses Oxbow on the app's role, on a
+role not granted as the jobs role (one lacking any of Oxbow's grants included), on one that reaches an app's table, an
+app's role granted more than enqueuing or reached by a policy of anyone's but Levee's, and a queue without the guard or
+with row-level security forced on it.
+
+A unique key is partitioned by who enqueued the job, so a key one caller writes never meets another's job, and a
+duplicate the app is told of is its caller's own. A process's write takes its attempt's lock in its own transaction,
+through a function of the owner's, so the lock lasts exactly as long as the write can commit.
 
 App code reaches jobs only through `IJobs`: holding Oxbow's client (`IOxbowClient`), which reads and changes any
 tenant's jobs as the jobs role, fails the build in every role but a Tool (LEVEE018), and the app's role can't insert a

@@ -167,7 +167,7 @@ public sealed class LeveePostgres : IAsyncDisposable
         await using var connection = new NpgsqlConnection(owner);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await using DbCommand command = new NpgsqlCommand(
-            "select to_regclass('public.oxbow_job') is not null, to_regprocedure('public.levee_oxbow_live_job(bytea)') is not null", connection);
+            "select to_regclass('public.oxbow_job') is not null, to_regprocedure('public.levee_oxbow_enqueue()') is not null", connection);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         await reader.ReadAsync(ct).ConfigureAwait(false);
         return (reader.GetBoolean(0), reader.GetBoolean(1));

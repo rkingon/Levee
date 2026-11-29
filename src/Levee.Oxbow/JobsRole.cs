@@ -12,7 +12,7 @@ namespace Levee.Oxbow;
 /// What holds the app's role to enqueuing and the jobs role to working the queue, refused at start: each a setup that would
 /// let an operation's SQL reach another tenant's queued work, or a worker that can't work it.
 /// </summary>
-internal static class JobsRoleChecks
+internal static partial class JobsRoleChecks
 {
     private const string Area = "Jobs";
 
@@ -22,6 +22,11 @@ internal static class JobsRoleChecks
         "Oxbow works the queue as {0}, the app's role, which only enqueues: its worker can't claim or finish a job. Fix: give "
         + "AddLeveeOxbow a data source of the jobs role's own (AddLeveeOxbow(_ => NpgsqlDataSource.Create(builder.Configuration"
         + ".GetConnectionString(\"Jobs\")!), ...)), a login of its own granted by dotnet levee db grants <app_role> --jobs-role <jobs_role>.");
+
+    public static readonly StartupCheck WorksWithoutJobsRole = new(Area,
+        "This process works Oxbow's queue or periodic jobs ({0}) but was given no jobs role's data source: the app's role only "
+        + "enqueues. Fix: AddLeveeOxbow(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString(\"Jobs\")!), o => ...) "
+        + "where the process works queues; AddLeveeOxbow(jobs: null) only where it works none.");
 
     public static readonly StartupCheck NoJobsRole = new(Area,
         "Oxbow's data source connects as {0}, which isn't the jobs role: {1}. Fix: connect it as a login that is no superuser, "
@@ -62,6 +67,9 @@ internal static class JobsRoleChecks
                 then 'no row-level security on it' end,
               case when to_regclass('{Job}') is not null and not exists (select 1 from pg_trigger
                 where tgrelid = to_regclass('{Job}') and tgname = 'levee_oxbow_enqueue' and tgenabled <> 'D') then 'no levee_oxbow_enqueue trigger' end,
+              case when to_regclass('{Job}') is not null and (select relforcerowsecurity from pg_class where oid = to_regclass('{Job}'))
+                then 'row-level security on it is forced, so its owner, and the functions it owns, see no job' end,
+              case when to_regprocedure('public.levee_oxbow_hold_attempt(bigint, timestamptz)') is null then 'no levee_oxbow_hold_attempt function' end,
               case when to_regprocedure('public.levee_oxbow_enqueues(text, jsonb, jsonb)') is null then 'no levee_oxbow_enqueues function' end)
             """, ct);
         return string.IsNullOrEmpty(missing) ? null : missing;
@@ -76,14 +84,16 @@ internal static class JobsRoleChecks
             return [JobsRoleChecks.GuardMissing.Format(missing)];
         }
         var role = await ScalarAsync<string>(connection, transaction, "select current_user::text", ct);
-        // What enqueuing needs, by Oxbow's insert: the row, read back (RETURNING) as policy lets it, and its unique duplicate
-        // named by an update of its kind to itself. Anything else, on any of Oxbow's tables, reaches past it.
+        // What enqueuing needs, by Oxbow's insert: the columns it names, the row read back (RETURNING) as policy lets it, and its
+        // unique duplicate named by an update of its kind to itself; and Oxbow's schema version, read as it starts. Anything
+        // else, on any of Oxbow's tables, or a policy of anyone's but Levee's that lets it see more, reaches past it.
         var beyond = await ScalarAsync<string?>(connection, transaction, $"""
             select string_agg(what, '; ' order by what) from (
               select format('%s on %s', p, c.oid::regclass) as what
               from unnest(@tables::text[]) t(name) join pg_class c on c.oid = to_regclass(t.name)
               cross join unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p
-              where has_table_privilege(c.oid, p) and not (c.oid = '{Job}'::regclass and p in ('SELECT', 'INSERT'))
+              where has_table_privilege(c.oid, p)
+                and not (c.oid = '{Job}'::regclass and p = 'SELECT') and not (c.oid = to_regclass('public.oxbow_migration') and p = 'SELECT')
               union all
               select format('%s on columns of %s', p, c.oid::regclass)
               from unnest(@tables::text[]) t(name) join pg_class c on c.oid = to_regclass(t.name)
@@ -91,20 +101,21 @@ internal static class JobsRoleChecks
               where c.oid <> '{Job}'::regclass and has_any_column_privilege(c.oid, p) and not has_table_privilege(c.oid, p)
               union all
               select format('%s on %s.%s', p, '{Job}', a.attname)
-              from pg_attribute a cross join unnest(array['UPDATE', 'REFERENCES']) p
+              from pg_attribute a cross join unnest(array['INSERT', 'UPDATE', 'REFERENCES']) p
               where a.attrelid = '{Job}'::regclass and a.attnum > 0 and not a.attisdropped
-                and has_column_privilege(a.attrelid, a.attnum, p) and not (p = 'UPDATE' and a.attname = 'kind')
-                and not has_table_privilege(a.attrelid, p)
+                and has_column_privilege(a.attrelid, a.attnum, p) and not has_table_privilege(a.attrelid, p)
+                and not (p = 'UPDATE' and a.attname = 'kind') and not (p = 'INSERT' and a.attname = any (@columns::text[]))
               union all
-              select format('the policy %s names it', p.polname) from pg_policy p
-              where p.polrelid = '{Job}'::regclass and p.polname = 'levee_oxbow_worker'
+              select format('the policy %s on %s applies to it', p.polname, p.polrelid::regclass) from pg_policy p
+              where p.polrelid = any (select to_regclass(t) from unnest(@tables::text[]) t)
+                and p.polname not in ('levee_oxbow_enqueue', 'levee_oxbow_enqueued', 'levee_oxbow_enqueued_again')
                 and (0 = any(p.polroles) or exists (select 1 from unnest(p.polroles) r where pg_has_role(current_user, r, 'member')))
               union all
               select 'no levee_oxbow_enqueue policy names it' where not exists (select 1 from pg_policy p
                 where p.polrelid = '{Job}'::regclass and p.polname = 'levee_oxbow_enqueue'
                   and exists (select 1 from unnest(p.polroles) r where r = (select oid from pg_roles where rolname = current_user)))
             ) held
-            """, ct, ("tables", tables.ToArray()));
+            """, ct, ("tables", tables.ToArray()), ("columns", OxbowSql.InsertColumns));
         return beyond is null ? [] : [JobsRoleChecks.AppBeyondEnqueue.Format(role, beyond)];
     }
 
@@ -128,6 +139,13 @@ internal static class JobsRoleChecks
                 case when not exists (select 1 from pg_policy p where p.polrelid = '{Job}'::regclass and p.polname = 'levee_oxbow_worker'
                   and exists (select 1 from unnest(p.polroles) r where r = (select oid from pg_roles where rolname = current_user)))
                   then 'no levee_oxbow_worker policy names it' end),
+              (select string_agg(format('%s on %s', g.privilege, g.object), ', ' order by g.object, g.privilege)
+               from unnest(@kinds::text[], @objects::text[], @privileges::text[]) g(kind, object, privilege)
+               where not case g.kind
+                 when 'schema' then has_schema_privilege(g.object, g.privilege)
+                 when 'sequence' then has_sequence_privilege(g.object, g.privilege)
+                 when 'function' then has_function_privilege(g.object, g.privilege)
+                 else has_table_privilege(g.object, g.privilege) end),
               (select string_agg(c.oid::regclass::text, ', ' order by c.oid::regclass::text) from pg_class c
                join pg_namespace s on s.oid = c.relnamespace
                where c.relkind in ('r', 'p', 'v', 'm', 'f') and s.nspname <> 'information_schema' and s.nspname not like 'pg\_%'
@@ -138,6 +156,9 @@ internal static class JobsRoleChecks
                    or has_any_column_privilege(c.oid, 'insert') or has_any_column_privilege(c.oid, 'update')))
             """, connection);
         command.Parameters.AddWithValue("tables", tables.ToArray());
+        command.Parameters.AddWithValue("kinds", WorkerGrants.Select(g => g.Kind).ToArray());
+        command.Parameters.AddWithValue("objects", WorkerGrants.Select(g => g.Object).ToArray());
+        command.Parameters.AddWithValue("privileges", WorkerGrants.Select(g => g.Privilege).ToArray());
         await using var reader = await command.ExecuteReaderAsync(ct);
         await reader.ReadAsync(ct);
         var role = reader.GetString(0);
@@ -146,16 +167,34 @@ internal static class JobsRoleChecks
             return [JobsRoleChecks.WorkerIsApp.Format(role)];
         }
         var refusals = new List<string>();
-        if (reader.GetString(2) is { Length: > 0 } unfit)
+        var unfit = string.Join("; ", new[] { reader.GetString(2), reader.IsDBNull(3) ? "" : $"it lacks {reader.GetString(3)}" }.Where(u => u.Length > 0));
+        if (unfit.Length > 0)
         {
             refusals.Add(JobsRoleChecks.NoJobsRole.Format(role, unfit));
         }
-        if (!reader.IsDBNull(3))
+        if (!reader.IsDBNull(4))
         {
-            refusals.Add(JobsRoleChecks.JobsRoleReach.Format(role, reader.GetString(3)));
+            refusals.Add(JobsRoleChecks.JobsRoleReach.Format(role, reader.GetString(4)));
         }
         return refusals;
     }
+
+    /// <summary>
+    /// What Oxbow's worker needs, read from Oxbow's own grants (<c>OxbowSchema.GetGrants</c>) rather than listed here, so a
+    /// release of Oxbow that needs more is checked for it.
+    /// </summary>
+    private static readonly (string Kind, string Object, string Privilege)[] WorkerGrants = [.. OxbowSchema.GetGrants("levee_jobs")
+        .Split(';').Select(g => GrantStatement().Match(g)).Where(m => m.Success)
+        .SelectMany(m => (m.Groups["kind"].Value.ToLowerInvariant() switch { "" => "table", var kind => kind }, m.Groups["objects"].Value) switch
+        {
+            ("function", var function) => [("function", function.Trim(), m.Groups["privileges"].Value.Trim())],
+            (var kind, var objects) => objects.Split(',').SelectMany(o => m.Groups["privileges"].Value.Split(',').Select(p => (kind, o.Trim(), p.Trim()))),
+        })
+        // Only the owner migrates (Levee revokes these), whatever a release of Oxbow grants on its migration table.
+        .Where(g => !(g.Item2.EndsWith("oxbow_migration", StringComparison.Ordinal) && g.Item3 != "SELECT"))];
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"GRANT\s+(?<privileges>.+?)\s+ON\s+(?:(?<kind>SCHEMA|SEQUENCE|FUNCTION)\s+)?(?<objects>.+?)\s+TO\s", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline)]
+    private static partial System.Text.RegularExpressions.Regex GrantStatement();
 
     private static async Task<T> ScalarAsync<T>(DbConnection connection, DbTransaction? transaction, string sql, CancellationToken ct,
         params (string Name, object Value)[] parameters)
@@ -178,10 +217,23 @@ internal static class JobsRoleChecks
 /// </summary>
 internal sealed class JobsRoleAtStart : IStartCheck
 {
-    public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct) =>
-        JobsRoleChecks.JobsAsync(services.GetRequiredKeyedService<NpgsqlDataSource>(LeveeOxbow.JobsDataSource),
-            services.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value, services.GetRequiredService<OwnedRelations>().Names, ct);
+    public async Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
+    {
+        var options = services.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value;
+        if (!services.GetRequiredService<LeveeOxbowRoles>().Works)
+        {
+            // One that only enqueues holds no jobs role, and must work nothing on the app's.
+            return options.Queues.Count == 0 && options.PeriodicJobs.Count == 0
+                ? []
+                : [JobsRoleChecks.WorksWithoutJobsRole.Format(string.Join(", ", options.Queues.Keys.Concat(options.PeriodicJobs.Select(p => p.Name ?? "a periodic job")).Order(StringComparer.Ordinal)))];
+        }
+        return await JobsRoleChecks.JobsAsync(services.GetRequiredKeyedService<NpgsqlDataSource>(LeveeOxbow.JobsDataSource), options,
+            services.GetRequiredService<OwnedRelations>().Names, ct);
+    }
 }
+
+/// <summary>Whether this process was given the jobs role's data source: only one that works no queue goes without.</summary>
+internal sealed record LeveeOxbowRoles(bool Works);
 
 /// <summary>Where Levee keeps what Oxbow works the queue with.</summary>
 internal static class LeveeOxbow
@@ -288,39 +340,5 @@ internal sealed record JobCaller(string Subject, bool System, string? Scope, boo
             ? new JobCaller(Text(by, "subject") ?? "", Flag(by, "system"), Text(by, "scope"), Flag(by, "unscoped"))
             : new JobCaller("", false, null, false);
         return stored == new JobCaller(subject, system, scope, unscoped) ? null : $"{stored.Subject} (system: {stored.System}, scope: {stored.Scope ?? "none"})";
-    }
-}
-
-/// <summary>
-/// A process's attempt, held for its write: Oxbow's lock, taken as the jobs role on a transaction of its own and kept until the
-/// write's scope ends, after its commit. The rescuer and the completer wait on it, so a write commits only while its attempt
-/// is the one running, and the app's role needs no sight of the job's row.
-/// </summary>
-internal sealed class AttemptLock([FromKeyedServices(LeveeOxbow.JobsDataSource)] NpgsqlDataSource jobs) : IAsyncDisposable
-{
-    private NpgsqlConnection? _connection;
-    private NpgsqlTransaction? _transaction;
-
-    public async Task<DbTransaction> BeginAsync(CancellationToken ct)
-    {
-        if (_transaction is not null)
-        {
-            return _transaction;
-        }
-        _connection = await jobs.OpenConnectionAsync(ct);
-        _transaction = await _connection.BeginTransactionAsync(ct);
-        return _transaction;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        if (_transaction is not null)
-        {
-            await _transaction.DisposeAsync();
-        }
-        if (_connection is not null)
-        {
-            await _connection.DisposeAsync();
-        }
     }
 }

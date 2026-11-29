@@ -126,17 +126,37 @@ What someone who has each can and can't do:
 |---|---|---|
 | A caller's credentials | Run what the access policy grants that principal, in the scopes it grants | Reach a tenant the policy doesn't grant by naming it in an input; see a `[Secret]` again after the write that issued it |
 | A forged input (another tenant's key, a subject) | Nothing the policy didn't grant: the scope it names is what the policy judges | Choose its own principal: the Host made it from credentials |
-| Code of the app's that's wrong, not hostile | What the build doesn't refuse | Commit, open a connection, set the scope, make a principal, write the audit or skip the pipeline by any shape the build knows; reach a table of its own that has no policy; read, change or remove a queued job but its own transaction's, or enqueue one that runs as anyone but its caller, where its caller may run |
-| Code running as the app's role that means harm (reflection, a raw connection, SQL the build can't see), or a dependency the app trusts | Set the scope settings and read or write every tenant's rows the grants reach, unaudited; add a misleading audit record through `levee_audit_write`; with jobs, set the caller settings too and enqueue a job that runs as anyone, anywhere | Change, remove or backdate an audit record; reach a table the grants don't name; read, change or remove a queued job but its own transaction's; change the schema or the grants |
-| The jobs role's password (held by every process that works the queue) | Read and change every tenant's queued jobs: their inputs (a sealed one's excepted), steps and outcomes; enqueue a job that runs as anyone | Read or write the app's tables; write the audit |
+| Code of the app's that's wrong, not hostile | What the build doesn't refuse | Commit, open a connection, set the scope, make a principal, write the audit or skip the pipeline by any shape the build knows; reach a table of its own that has no policy; read, change or remove a queued job but its own transaction's, learn whether another caller's job is queued, enqueue one that runs as anyone but its caller, where its caller may run, or notify Oxbow's channels |
+| Code running as the app's role that means harm (reflection, a raw connection, SQL the build can't see), or a dependency the app trusts | Set the scope settings and read or write every tenant's rows the grants reach, unaudited; add a misleading audit record through `levee_audit_write`; with jobs, set the caller settings too and enqueue a job that runs as anyone, anywhere; send Oxbow's control messages (cancel, pause, resume), which Postgres grants no channel against; in a process that works the queue, reach the jobs role's data source it holds | Change, remove or backdate an audit record; reach a table the grants don't name; read, change or remove a queued job but its own transaction's; change the schema or the grants |
 | The runtime role's password | The same as the line above, from outside the app | The same |
+| The jobs role's password (held by each process that works the queue, never one that only enqueues) | Read and change every tenant's queued jobs: their inputs (a sealed one's excepted), steps and outcomes; send Oxbow's control messages; enqueue a job that runs as anyone | Read or write the app's tables; write the audit |
 | A separate context's role | What the owner granted it: its library's schema, when provisioned so | Connect as the app's role: start refuses the same user name. Levee checks nothing else of its grants |
 | The owner's password | Everything | (kept out of the app's process, so the app never holds it) |
 
 Every table the runtime role reaches is held by a policy, checked as the Host starts. With jobs (`--jobs`), that
-includes Oxbow's `oxbow_job`, which it may insert into, read, and update the `kind` of, held by Levee's policies to the
-rows its own transaction inserted, each one of Levee's jobs naming the caller its unit of work runs as; it reaches none
-of Oxbow's other tables. The jobs role reaches all of Oxbow's tables and none of the app's. Separating tenants against hostile code is the database's roles (a role per tenant, a
+includes Oxbow's `oxbow_job`: it inserts only the columns Oxbow's enqueue names, a job waiting to run in no batch,
+sequence or partition, one of Levee's naming the caller its unit of work runs as; it reads, and updates the `kind` of,
+only the rows its own transaction inserted. A unique key is partitioned by who enqueued it, so a duplicate it's told of
+is one of its caller's own jobs, and an enqueue the policy refuses is refused alike whatever is queued. A process's
+write is held to its attempt in its own transaction, by a function of the owner's. It reads Oxbow's schema version, and
+none of Oxbow's other tables. The jobs role reaches all of Oxbow's tables and none of the app's.
+
+Three limits, each the same trust the rest of this page rests on:
+
+- **A forged enqueue needs the settings.** A job naming another caller passes the insert policy only if the
+  transaction's `levee.subject`, `levee.system` and `levee.caller_scope` say so, and SQL that sets them fails the build
+  (LEVEE004), as SQL setting `levee.scope` does for every table a policy holds.
+- **The jobs role's credential is in the process that works the queue.** Hostile code in that process can reach it. The
+  stronger boundary is the worker as a process of its own: a Host that works the queues, given `ConnectionStrings:Jobs`,
+  and the Host that serves requests enqueuing only, `AddLeveeOxbow(jobs: null)`, with no jobs connection string at all
+  ([which process works which queue](jobs.md#which-process-works-which-queue)).
+- **A process's keys say whether its job is live.** Levee's sweep of a process's idempotency keys removes them once its
+  job completes or is deleted, so a key's surviving tells the tenant whose process it is that the job is still queued or
+  running: its own process, by its own keys.
+
+Postgres grants no privilege on a channel, so the app's role could notify Oxbow's (`oxbow_control` cancels, pauses and
+resumes jobs); SQL of the app's that does fails the build (LEVEE022), and Oxbow acting only on what its tables hold is
+[open](decisions/oxbow-control-messages-held-to-the-queue.md). Separating tenants against hostile code is the database's roles (a role per tenant, a
 database per service), not Levee's.
 
 The audit is the dispatcher's record of each write operation, not a log of the database: a write inside an operation

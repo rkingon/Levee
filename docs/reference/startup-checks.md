@@ -301,6 +301,12 @@ Oxbow's data source connects as …, which isn't the jobs role: …. Fix: connec
 Oxbow works the queue as …, the app's role, which only enqueues: its worker can't claim or finish a job. Fix: give AddLeveeOxbow a data source of the jobs role's own (AddLeveeOxbow(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Jobs")!), ...)), a login of its own granted by dotnet levee db grants <app_role> --jobs-role <jobs_role>.
 ```
 
+### Works without jobs role
+
+```text wrap
+This process works Oxbow's queue or periodic jobs (…) but was given no jobs role's data source: the app's role only enqueues. Fix: AddLeveeOxbow(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Jobs")!), o => ...) where the process works queues; AddLeveeOxbow(jobs: null) only where it works none.
+```
+
 ## Postgres
 
 ### Another context

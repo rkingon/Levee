@@ -789,6 +789,8 @@ public sealed class CliTests : IDisposable
         Assert.Contains("revoke insert, update, delete on public.oxbow_migration from jobs;", grants, StringComparison.Ordinal);
         Assert.Contains("create policy levee_oxbow_worker on public.oxbow_job to jobs using (true)", grants, StringComparison.Ordinal);
         Assert.DoesNotContain("on public.oxbow_job_step to app", grants, StringComparison.Ordinal);
+        Assert.Contains("grant insert (args, kind, max_attempts, metadata, priority, queue, scheduled_at, state, tags, unique_key, unique_states, batch_id, sequence_key, sequence_continue_on, partition_key) on public.oxbow_job to app;", grants, StringComparison.Ordinal);
+        Assert.DoesNotContain("levee_oxbow_live_job(bytea, bytea) to", grants, StringComparison.Ordinal);
         // Oxbow's tables stay in public whatever the app's schema is; the policy reads Levee's functions where they are.
         var elsewhere = (await Run(_dir, "db", "grants", "app", "--jobs-role", "jobs", "--schema", "elsewhere")).Output;
         Assert.Contains("on public.oxbow_migration from jobs;", elsewhere, StringComparison.Ordinal);

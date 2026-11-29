@@ -22,10 +22,12 @@ it's made.
 **Breaking, for an app on jobs:** Oxbow works the queue as a role of its own, and the app's role only enqueues. To
 migrate: create a login for the jobs role (no superuser, no `bypassrls`, owning nothing); as the owner, run what
 `dotnet levee db jobs-guard` prints, then `dotnet levee db grants <app_role> --jobs-role <jobs_role>` (an app whose own
-migrations install Oxbow's tables adds the guard to them); give every process that registers Oxbow the jobs role's
-connection string (`ConnectionStrings:Jobs`) and pass it, `AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs), o => ...)`;
-replace app code that holds `IOxbowClient` with `IJobs` (LEVEE018), and an app job kind enqueued from a handler with an
-operation enqueued as a job. Jobs queued before the upgrade run as they were.
+migrations install Oxbow's tables adds the guard to them); give every process that works a queue the jobs role's
+connection string (`ConnectionStrings:Jobs`) and pass it, `AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs), o => ...)`,
+and one that only enqueues `AddLeveeOxbow(jobs: null)`; replace app code that holds `IOxbowClient` with `IJobs`
+(LEVEE018), SQL that notifies Oxbow's channels with `IJobs` (LEVEE022), and an app job kind enqueued from a handler
+with an operation enqueued as a job. Jobs queued before the upgrade run as they were, and a unique one still blocks its
+equal twin.
 
 ### Levee
 - **Breaking:** a principal's subject is never blank. `Principal`'s constructor, and `with { Subject = ... }`, refuse a
@@ -179,21 +181,28 @@ operation enqueued as a job. Jobs queued before the upgrade run as they were.
   The audit's insert policies hold them when the schema's owner is an ordinary role.
 
 ### Levee.Oxbow
-- Oxbow works the queue as the jobs role: `AddLeveeOxbow(Func<IServiceProvider, NpgsqlDataSource> jobs, configure)`
-  takes its data source, never the app's, and Oxbow claims, heartbeats and finishes jobs, records a process's steps and
-  takes a process write's attempt lock on it (the lock held, as the jobs role, until the write's transaction has ended).
-  A job's operation still runs through the pipeline as the app's role, in its scope.
-- The app's role only enqueues: Levee's insert policy on `oxbow_job` admits one of Levee's jobs naming the caller the
+- Oxbow works the queue as the jobs role: `AddLeveeOxbow(Func<IServiceProvider, NpgsqlDataSource>? jobs, configure)`
+  takes its data source, never the app's, and Oxbow claims, heartbeats and finishes jobs and records a process's steps
+  on it. A job's operation still runs through the pipeline as the app's role, in its scope. A process that works no
+  queue and no periodic job passes `jobs: null` and holds no credential that reaches the queue.
+- The app's role only enqueues. Levee's insert policy on `oxbow_job` admits one of Levee's jobs naming the caller the
   transaction's unit of work runs as (`levee.subject`, `levee.system`, and a scope that caller may run in, any for a
-  platform operation), and the role reads and updates (only `kind`, as Oxbow's unique insert does) the rows its own
-  transaction inserted, nothing of Oxbow's other tables. A unique job's live duplicate the role can't see is answered by
-  its id alone (`Enqueued.Duplicate`), through a trigger and Levee's insert middleware; a concurrent duplicate waits for
-  the first and is named by it. Oxbow is unchanged.
+  platform operation), waiting to run in no batch, sequence or partition, through the columns Oxbow's insert names
+  alone; the role reads, and updates the `kind` of, only the rows its own transaction inserted, and reads Oxbow's schema
+  version, nothing else of Oxbow's. Oxbow is unchanged.
+- A unique key is partitioned by who enqueued the job, so one caller's key never meets another's job. A live duplicate
+  of the caller's own that its transaction can't see is answered by its id alone (`Enqueued.Duplicate`), by a trigger
+  of the owner's and Levee's insert middleware; a concurrent one waits for the first and is named by it. An enqueue the
+  policy refuses meets no job first, so it reads the same whatever is queued.
+- A process's write takes its attempt's lock in its own transaction, through `levee_oxbow_hold_attempt`, the owner's:
+  the lock lasts exactly as long as the write can commit, whatever becomes of the worker's connections.
 - The worker cancels a job whose envelope names a subject, system flag or scope other than who its row says enqueued it
   (a sealed envelope Postgres couldn't read): `Jobs` › "Forged enqueuer" on the run-time checks page.
-- Start refuses Oxbow on the app's role, on a role not granted as the jobs role (a superuser, one bypassing row-level
-  security or owning the queue, one no worker policy names), on a jobs role reaching an app's table, and a queue without
-  Levee's guard; the first operation refuses an app's role granted more than enqueuing. Each says the fix.
+- The Host's start refuses Oxbow on the app's role; on a role not granted as the jobs role (a superuser, one bypassing
+  row-level security or owning the queue, one no worker policy names, one lacking any grant Oxbow's own grants give); on
+  a jobs role reaching an app's table; a process that works queues with no jobs role; an app's role granted more than
+  enqueuing or reached by a policy of anyone's but Levee's on Oxbow's tables; and a queue without Levee's guard or with
+  row-level security forced on it. Each says the fix.
 
 - `AddLeveeEvents(name, from, drain, o => ...)` on Oxbow's builder: a drain whose committed side is an Oxbow periodic job,
   one run at a time across every process, reading past its own cursor below the oldest running transaction, retried with
@@ -227,6 +236,9 @@ operation enqueued as a job. Jobs queued before the upgrade run as they were.
   assembly (`LeveeEventAttribute`), which only generated code may.
 - LEVEE018 refuses Oxbow's client (`IOxbowClient`, `IOxbowNpgsqlClient`) held or resolved by app code in every role but
   a Tool: it reads, cancels and inserts any tenant's jobs as the jobs role. A job is enqueued through `IJobs`.
+- LEVEE022 refuses SQL that notifies or listens on Oxbow's channels (`oxbow_control`, `oxbow_insert`,
+  `oxbow_leadership`, `oxbow_sequence`): Postgres grants no privilege on a channel, and a control message cancels,
+  pauses or resumes any tenant's jobs. Oxbow acting only on durable state is [open](docs/decisions/oxbow-control-messages-held-to-the-queue.md).
 - LEVEE012 refuses Levee's own ports (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the `Dispatcher`,
   `ProcessContext`) in Kernel, Contracts and Domain, whether named, extended by an interface of anyone's, or called
   through one (an extension on one, a method a port's subtype inherits from elsewhere): they reach the database or the

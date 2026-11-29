@@ -665,6 +665,16 @@ Watch with `IChangeSignals.WatchAsync` in a subscription's handler. The analyzer
 constant, a concatenation or an interpolation; a name put together at run time by a call (`string.Join`, configuration)
 isn't seen, and is the trust model's to answer.
 
+Oxbow's channels (`oxbow_control`, `oxbow_insert`, `oxbow_leadership`, `oxbow_sequence`) are its workers': a control
+message cancels, pauses or resumes any tenant's jobs, and a listener hears every tenant's queue. Postgres holds no
+privilege on a channel, so SQL of the app's own that notifies or listens on one fails the build the same way; `IJobs`
+notifies Oxbow with the operation's transaction ([open](decisions/oxbow-control-messages-held-to-the-queue.md)).
+
+```csharp
+// Wrong: every tenant's queue paused, by hand
+await db.Database.ExecuteSqlAsync($"select pg_notify('public.oxbow_control', {pause})", ct);
+```
+
 ## LEVEE023: A vendor is called only through its typed provider client
 
 A vendor's call is where an app loses money and data the quiet way: a charge sent again after a timeout runs twice, a

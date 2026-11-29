@@ -48,8 +48,8 @@ public sealed class JobsRoleTests(PostgresFixture postgres) : IClassFixture<Post
         return (tenant, new Member($"ada@{tenant}", tenant));
     }
 
-    private static async Task<string> RunAsync(IHost host, string tenant, Principal caller, string sql) =>
-        (await host.Services.GetRequiredService<Dispatcher>().SendAsync(new RunSql(tenant, sql), caller, Ct)).Value;
+    private static async Task<string> RunAsync(IHost host, string tenant, Principal caller, string sql, bool verbose = false) =>
+        (await host.Services.GetRequiredService<Dispatcher>().SendAsync(new RunSql(tenant, sql, verbose), caller, Ct)).Value;
 
     [Fact]
     public async Task Inside_a_tenants_operation_the_apps_role_reads_no_queued_job_and_none_of_oxbows_other_tables()
@@ -65,7 +65,8 @@ public sealed class JobsRoleTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal("0", await RunAsync(host, acme, ada, "with changed as (update oxbow_job set kind = kind returning 1) select count(*) from changed"));
         Assert.Equal("refused: 42501", await RunAsync(host, acme, ada, "delete from oxbow_job"));
         Assert.Equal("refused: 42501", await RunAsync(host, acme, ada, "update oxbow_job set state = 'cancelled'"));
-        foreach (var table in new[] { "oxbow_job_step", "oxbow_queue", "oxbow_periodic_job", "oxbow_batch", "oxbow_leader", "oxbow_rate_limit", "oxbow_migration" })
+        // Oxbow's schema version alone is read, as Oxbow starts in a process that only enqueues.
+        foreach (var table in new[] { "oxbow_job_step", "oxbow_queue", "oxbow_periodic_job", "oxbow_batch", "oxbow_leader", "oxbow_rate_limit" })
         {
             Assert.Equal("refused: 42501", await RunAsync(host, acme, ada, $"select count(*) from {table}"));
         }
@@ -93,14 +94,15 @@ public sealed class JobsRoleTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     /// <summary>An envelope as raw SQL would write it, naming whoever it likes.</summary>
-    private static string Forge(string kind, string subject, bool system, string? scope, string? by = null, bool? bySystem = null, string? byScope = null)
+    private static string Forge(string kind, string subject, bool system, string? scope, string? by = null, bool? bySystem = null, string? byScope = null,
+        string columns = "", string values = "")
     {
         var args = JsonSerializer.Serialize(new { operation = "notes.create", input = new { }, subject, system, scope });
         var stamp = JsonSerializer.Serialize(new Dictionary<string, object?>
         {
             ["levee:by"] = new { subject = by ?? subject, system = bySystem ?? system, scope = byScope ?? scope, unscoped = false },
         });
-        return $"insert into oxbow_job (args, kind, metadata) values ('{args}'::jsonb, '{kind}', '{stamp}'::jsonb)";
+        return $"insert into oxbow_job (args, kind, metadata{columns}) values ('{args}'::jsonb, '{kind}', '{stamp}'::jsonb{values})";
     }
 
     [Fact]
@@ -124,6 +126,106 @@ public sealed class JobsRoleTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal("refused: 42501", await RunAsync(host, acme, ada,
             Forge("levee_process", ada.Subject, false, globex).Replace("\"operation\"", "\"process\"", StringComparison.Ordinal)));
         Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where args->>'subject' = $1", eve.Subject));
+    }
+
+    [Fact]
+    public async Task An_enqueue_writes_only_the_columns_Oxbows_insert_names_and_a_job_waiting_to_run_in_nothing_shared()
+    {
+        using var host = Build();
+        var (acme, ada) = NewTenant();
+        string Mine(string columns, string values) => Forge("levee_operation", ada.Subject, false, null, columns: columns, values: values);
+
+        Assert.Equal("ok", await RunAsync(host, acme, ada, Mine(", state, queue, priority", ", 'scheduled', 'default', 2") + " returning 'ok'"));
+        // The queue's own columns: never the app's to write.
+        foreach (var (column, value) in new[] { ("id", "424242"), ("attempt", "3"), ("finalized_at", "now()"), ("levee_enqueued_in", "'5'"), ("errors", "'{}'") })
+        {
+            Assert.Equal("refused: 42501", await RunAsync(host, acme, ada, Mine($", {column}", $", {value}")));
+        }
+        // What Oxbow shares across tenants: a batch's completion, a sequence's promotion, a partition's concurrency, a run.
+        foreach (var (column, value) in new[] { ("batch_id", "1"), ("sequence_key", "'s'"), ("partition_key", "'p'"), ("state", "'running'"),
+            ("state", "'completed'") })
+        {
+            Assert.Equal("refused: 42501", await RunAsync(host, acme, ada, Mine($", {column}", $", {value}")));
+        }
+    }
+
+    [Fact]
+    public async Task The_owners_live_job_lookup_is_no_one_elses_to_call()
+    {
+        using var host = Build();
+        var (acme, ada) = NewTenant();
+
+        Assert.Equal("refused: 42501", await RunAsync(host, acme, ada, "select public.levee_oxbow_live_job('\\x01', '\\x01')"));
+        Assert.Equal("refused: 42501", await RunAsync(host, acme, ada, "select count(*) from (select public.levee_oxbow_enqueue()) t"));
+    }
+
+    [Fact]
+    public async Task A_unique_key_one_tenant_writes_never_meets_anothers_job()
+    {
+        using var host = Build();
+        var (acme, ada) = NewTenant();
+        var (globex, eve) = NewTenant();
+        const string Key = ", unique_key, unique_states";
+        var raw = $"'\\x{Guid.NewGuid():N}'::bytea";
+
+        Assert.Equal("ok", await RunAsync(host, globex, eve, Forge("levee_operation", eve.Subject, false, null, columns: Key, values: $", {raw}, B'11111111'") + " returning 'ok'"));
+        // The same key, written in another tenant's operation: a job of its own, never globex's.
+        Assert.Equal("ok", await RunAsync(host, acme, ada, Forge("levee_operation", ada.Subject, false, null, columns: Key, values: $", {raw}, B'11111111'") + " returning 'ok'"));
+
+        Assert.Equal(2, await postgres.CountAsync("select count(distinct unique_key) from oxbow_job where args->>'subject' in ($1, $2)", ada.Subject, eve.Subject));
+    }
+
+    [Fact]
+    public async Task A_refused_enqueue_reads_the_same_whether_or_not_a_job_with_its_key_is_queued()
+    {
+        using var host = Build();
+        var (acme, ada) = NewTenant();
+        var (globex, eve) = NewTenant();
+        var raw = $"'\\x{Guid.NewGuid():N}'::bytea";
+        // As ada, in acme, a job stamped as eve's in globex, keyed as one of hers.
+        var forged = Forge("levee_operation", eve.Subject, false, null, columns: ", unique_key, unique_states", values: $", {raw}, B'11111111'");
+
+        var before = await RunAsync(host, acme, ada, forged, verbose: true);
+        Assert.Equal("ok", await RunAsync(host, globex, eve, Forge("levee_operation", eve.Subject, false, null, columns: ", unique_key, unique_states",
+            values: $", {raw}, B'11111111'") + " returning 'ok'"));
+        var after = await RunAsync(host, acme, ada, forged, verbose: true);
+
+        Assert.StartsWith("refused: 42501", before, StringComparison.Ordinal);
+        Assert.Equal(before, after);
+        Assert.Equal("", await RunAsync(host, acme, ada, "select coalesce(current_setting('levee.oxbow_skipped', true), '')"));
+    }
+
+    [Fact]
+    public async Task A_process_write_stays_held_to_its_attempt_when_the_jobs_roles_connections_are_lost()
+    {
+        using var host = Build(work: true);
+        await host.StartAsync(Ct);
+        var (acme, ada) = NewTenant();
+        var gate = acme;
+        try
+        {
+            Assert.True((await host.Services.GetRequiredService<Dispatcher>().SendAsync(new StartFenced(acme, gate), ada, Ct)).IsSuccess);
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while (!FencedWriteHandler.Entered.ContainsKey(gate) && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(50, Ct);
+            }
+            Assert.True(FencedWriteHandler.Entered.ContainsKey(gate), "The process's write never began.");
+            var job = await postgres.TextAsync("select id::text from oxbow_job where kind = 'levee_process' and state = 'running' and args->>'scope' = $1", acme);
+
+            // Every backend of the jobs role gone, as a worker's connections are when its node or pooler fails.
+            await postgres.ExecuteAsync("select pg_terminate_backend(pid) from pg_stat_activity where usename = 'jobs'");
+
+            // The rescuer, taking the attempt over, still waits on the write's own transaction.
+            var rescued = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(
+                $"set lock_timeout = '1s'; update oxbow_job set attempted_at = now() where id = {job};"));
+            Assert.Equal(PostgresErrorCodes.LockNotAvailable, rescued.SqlState);
+        }
+        finally
+        {
+            FencedWriteHandler.Gates.GetOrAdd(gate, _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+            await host.StopAsync(Ct);
+        }
     }
 
     [Fact]
@@ -194,8 +296,84 @@ public sealed class JobsRoleTests(PostgresFixture postgres) : IClassFixture<Post
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
 
-        Assert.Contains("Oxbow's data source connects as stranger, which isn't the jobs role: no levee_oxbow_worker policy names it.", refused.Message,
+        Assert.Contains("Oxbow's data source connects as stranger, which isn't the jobs role: no levee_oxbow_worker policy names it;", refused.Message,
             StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("revoke update on oxbow_job from jobs", "grant update on oxbow_job to jobs", "it lacks UPDATE on public.oxbow_job")]
+    [InlineData("revoke insert on oxbow_job_step from jobs", "grant insert on oxbow_job_step to jobs", "it lacks INSERT on public.oxbow_job_step")]
+    [InlineData("revoke usage on sequence oxbow_job_id_seq from jobs", "grant usage on sequence oxbow_job_id_seq to jobs", "it lacks USAGE on public.oxbow_job_id_seq")]
+    public async Task A_jobs_role_without_what_Oxbows_worker_needs_is_refused_at_start(string revoke, string grant, string lacks)
+    {
+        await postgres.ExecuteAsync(revoke);
+        try
+        {
+            using var host = Build(work: true);
+
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+            Assert.Contains("Oxbow's data source connects as jobs, which isn't the jobs role: " + lacks, refused.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await postgres.ExecuteAsync(grant);
+        }
+    }
+
+    [Fact]
+    public async Task Row_level_security_forced_on_the_queue_is_refused_at_start()
+    {
+        await postgres.ExecuteAsync("alter table oxbow_job force row level security;");
+        try
+        {
+            using var host = Build(work: true);
+
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+            Assert.Contains("row-level security on it is forced, so its owner, and the functions it owns, see no job", refused.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("alter table oxbow_job no force row level security;");
+        }
+    }
+
+    [Fact]
+    public async Task A_process_that_only_enqueues_needs_no_jobs_role_and_one_that_works_without_it_is_refused()
+    {
+        using (var enqueues = BuildEnqueueOnly(works: false))
+        {
+            await enqueues.StartAsync(Ct);
+            var (acme, ada) = NewTenant();
+            Assert.True((await enqueues.Services.GetRequiredService<Dispatcher>().SendAsync(new CreateNoteLater(acme, "later"), ada, Ct)).IsSuccess);
+            Assert.Equal(1, await postgres.CountAsync("select count(*) from oxbow_job where args->>'subject' = $1", ada.Subject));
+            await enqueues.StopAsync(Ct);
+        }
+
+        using var works = BuildEnqueueOnly(works: true);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => works.StartAsync(Ct));
+        Assert.StartsWith("This process works Oxbow's queue or periodic jobs (default) but was given no jobs role's data source", refused.Message, StringComparison.Ordinal);
+    }
+
+    private IHost BuildEnqueueOnly(bool works)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(jobs: null, o =>
+            {
+                if (works)
+                {
+                    o.Queues["default"] = new QueueOptions { MaxWorkers = 1 };
+                }
+            })
+            .AddLeveeJobs();
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        return builder.Build();
     }
 
     [Fact]
@@ -235,7 +413,12 @@ public sealed class JobsRoleTests(PostgresFixture postgres) : IClassFixture<Post
     [InlineData("grant select on oxbow_job_step to app", "revoke select on oxbow_job_step from app", "SELECT on oxbow_job_step")]
     [InlineData("grant update (state) on oxbow_job to app", "revoke update (state) on oxbow_job from app", "UPDATE on public.oxbow_job.state")]
     [InlineData("alter policy levee_oxbow_worker on oxbow_job to jobs, app", "alter policy levee_oxbow_worker on oxbow_job to jobs",
-        "the policy levee_oxbow_worker names it")]
+        "the policy levee_oxbow_worker on oxbow_job applies to it")]
+    [InlineData("create policy app_reads_all on oxbow_job for select to app using (true)", "drop policy app_reads_all on oxbow_job",
+        "the policy app_reads_all on oxbow_job applies to it")]
+    [InlineData("create policy everyone on oxbow_job for select using (true)", "drop policy everyone on oxbow_job",
+        "the policy everyone on oxbow_job applies to it")]
+    [InlineData("grant insert (attempt) on oxbow_job to app", "revoke insert (attempt) on oxbow_job from app", "INSERT on public.oxbow_job.attempt")]
     public async Task The_apps_role_holding_more_than_enqueuing_is_refused_before_its_first_operation(string grant, string revoke, string named)
     {
         await postgres.ExecuteAsync(grant);
@@ -325,7 +508,7 @@ public sealed class JobsRoleTests(PostgresFixture postgres) : IClassFixture<Post
 
 /// <summary>Raw SQL in an operation, as the app's role, in its transaction: what it answers, or the code Postgres refused it with.</summary>
 [Operation("probe.run_sql", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
-public sealed record RunSql(string Tenant, string Sql) : IOperation<string>, IScopedOperation
+public sealed record RunSql(string Tenant, string Sql, bool Verbose = false) : IOperation<string>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
@@ -355,7 +538,58 @@ internal sealed class RunSqlHandler(SampleDbContext db) : IOperationHandler<RunS
             back.Transaction = transaction;
             back.CommandText = "rollback to savepoint probe";
             await back.ExecuteNonQueryAsync(ct);
-            return $"refused: {refused.SqlState}";
+            return operation.Verbose ? $"refused: {refused.SqlState}: {refused.MessageText}" : $"refused: {refused.SqlState}";
         }
+    }
+}
+
+/// <summary>Starts a <see cref="FencedProcess"/>, whose one write waits inside its transaction until a test lets it go.</summary>
+[Operation("probe.start_fenced", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
+public sealed record StartFenced(string Tenant, string Gate) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class StartFencedHandler(IJobs jobs) : IOperationHandler<StartFenced, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(StartFenced operation, OperationContext context, CancellationToken ct)
+    {
+        await jobs.StartAsync(new FencedInput(operation.Tenant, operation.Gate), new JobOptions(MaxAttempts: 1), ct);
+        return Unit.Value;
+    }
+}
+
+public sealed record FencedInput(string Tenant, string Gate);
+
+internal sealed class FencedProcess(Dispatcher dispatcher) : IProcess<FencedInput>
+{
+    public async Task RunAsync(FencedInput input, ProcessContext context, CancellationToken ct)
+    {
+        var written = await dispatcher.SendAsync(new FencedWrite(input.Tenant, input.Gate), context.Principal, ct);
+        if (!written.IsSuccess)
+        {
+            throw new InvalidOperationException($"{written.Error.Code}: {written.Error.Message}");
+        }
+    }
+}
+
+/// <summary>A process's write that waits, its attempt already held in its transaction, until its gate opens.</summary>
+[Operation("probe.fenced_write", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record FencedWrite(string Tenant, string Gate) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class FencedWriteHandler : IOperationHandler<FencedWrite, Unit>
+{
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskCompletionSource> Gates = new();
+
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Entered = new();
+
+    public async Task<Result<Unit>> HandleAsync(FencedWrite operation, OperationContext context, CancellationToken ct)
+    {
+        Entered[operation.Gate] = true;
+        await Gates.GetOrAdd(operation.Gate, _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).Task.WaitAsync(ct);
+        return Unit.Value;
     }
 }
