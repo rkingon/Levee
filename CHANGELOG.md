@@ -105,10 +105,14 @@ equal twin.
   Composition or the Host calls.
 
 ### Levee.EntityFrameworkCore
-- `LeveeSchema.DrainGrants(role)` resets its role to exactly the drain's list, as `Grants` resets the runtime role: what
-  the role held from an earlier setup, in any schema, and the defaults that would grant it more, are revoked, and a role
-  that belongs to another, or holds what another role granted, is refused by name. It refuses the jobs role as it refuses
-  the runtime role. A role is one installation's drain: granted it for another schema, it's reset to that one's.
+- `LeveeSchema.DrainGrants(role)` resets its role to exactly the drain's list, as `Grants` resets the runtime role. It
+  refuses the jobs role as it refuses the runtime role. A role is one installation's drain: granted it for another
+  schema, it's reset to that one's.
+- **The reset covers every kind of object, for both roles.** `Grants` and `DrainGrants` revoke what the role was granted
+  on tables, columns, sequences, functions, schemas, the database, large objects, types and default privileges, not only
+  tables. What no revoke takes back is refused by name, each with its fix: what the role owns (reassign it to the
+  schema's owner), a grant another role made, a role it belongs to, and what PUBLIC holds beyond the list (a table,
+  sequence or large object, `create` in a schema or the database, a `security definer` function anyone may call).
 - **Breaking: the database is checked as the Host starts, not by its first operation.** Connected as the app's role
   through the context's own connection, before any hosted service starts, the start refuses a role row-level security
   doesn't bind, a table or view the role reaches that it doesn't hold, Oxbow's tables with no `AddLeveeOxbow()`, a child
