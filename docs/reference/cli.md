@@ -8,7 +8,8 @@
 Every process the tool starts runs within a time: 15 minutes for each restore or build, 2 minutes for
 each evaluation. One that doesn't finish is killed with everything it started, and the command fails naming it and
 everything it said. The limits are each process's, not the command's: `new`, `catalog`, `diff` and `generate adapter`
-build, and `check` builds the app once, then each project.
+build, `check` builds the app once, then each project, and `dev` builds it once. `dev`'s watches are the exception:
+they run until it's stopped.
 
 ## brief
 
@@ -21,11 +22,19 @@ What an agent reads before it designs anything: each need an app meets, the shap
 ## new
 
 ```sh
-dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [--tool] [--output DIR]
+dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [--tool] [--web NAME]... [--output DIR]
                        [--package-source SOURCE] [--no-build] [--ask | --defaults]
 ```
 
-An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project and a Tool project. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.
+An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project, a Tool project, and a web for each --web, each written as generate web writes it. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.
+
+## generate web
+
+```sh
+dotnet levee generate web <Name> [--public]
+```
+
+A web of the app, src/&lt;App>.&lt;Name>: a process serving pages that reaches the platform only through Levee.Client (its catalog, and a DelegatingHandler forwarding the caller's credentials; --public, none, for a site with no sign-in), Levee.Web, its Vite project with an element, a page sending health.ping, a form answering a 422, a live page when Contracts has a subscription, and a test of its pages against a stubbed platform. The first web also writes src/&lt;App>.Web, what the app's webs share: the theme, the handler forwarding credentials, the page-wide elements, and elements more than one web shows. Refuses a name that's taken, writing nothing.
 
 ## generate operation
 
@@ -60,6 +69,14 @@ dotnet levee diff [PROJECT] [--no-build] [--json]
 ```
 
 The project's build (by default, the app's one Host) against the catalog.json beside it: fails on every change it doesn't record, naming each that strands a client or a queued job, with its fix.
+
+## dev
+
+```sh
+dotnet levee dev [NAME...] [--no-build]
+```
+
+Every Host and web of the app (or those named, as Site or Acme.Billing.Site) under dotnet watch at once, after one build of the solution: each line prefixed with its project, each web's host running its own Vite on a port it picks, Ctrl+C stopping them all with everything they started. Node.js is checked first when a web runs. Its watches run until it's stopped.
 
 ## check
 

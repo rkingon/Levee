@@ -106,6 +106,40 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   the packages they may". LEVEE002's messages and LEVEE003's name what a Client or a Web does instead.
 - A web's key ring may also name the certificates rotated out that still read its keys: the certificate made in
   `UnprotectKeysWithAnyCertificate`'s arguments is the key ring's, as `ProtectKeysWith*`'s is (LEVEE012).
+- LEVEE027 holds an element across the app's shared Web project: a web's tag resolves against its own elements and those
+  of each project with `Levee.Web` it references, and a shared project's element counts as shown when its own markup or a
+  web's beside it shows it, refused where it's defined when none does. Its messages name the shared project.
+  ([The decision](docs/decisions/web-markup-checked-in-the-webs-own-razor.md), held until now.)
+
+### Levee.Cli
+- `dotnet levee generate web <Name> [--public]`: a web, `src/<App>.<Name>` (role `Web`, `Microsoft.NET.Sdk.Web`), added
+  to the `.slnx`, referencing Contracts, the shared Web project, `Levee.Client` and `Levee.Web`: `AddLeveeClient` with
+  the Contracts catalog and the shared `ForwardCredentials` handler (`--public`: none, and no idempotency keys, for a
+  site no one signs in to); a layout with `<ThemeVariables>`, `<ViteAssets />` and `<PageWide />`; its Vite project
+  (`levee()` and Tailwind, `src/main.ts`, `src/main.css`, an element, `ui/src/elements/<prefix>-count.ts`); a page
+  fetching `health.ping` through the typed client as a fragment, a form answered 422 by `LeveeResults.Invalid`, and,
+  when Contracts has a subscription whose members a route can carry, a live page streaming its items; its own port in
+  `launchSettings.json`; and a test of its pages in the app's test project, through `WebApplicationFactory` against a
+  stubbed platform. The first web also writes `src/<App>.Web`, a Razor library of the `Web` role: the theme
+  (`Brand.Theme`), the handler, the page-wide elements (`<PageWide />`) and a shared element
+  (`ui/src/elements/<prefix>-time.ts`). It refuses a name that's taken, `Web`, or a directory outside an app, with its
+  `Fix:`, writing nothing. It builds clean, its test passing; Node.js is needed to run it, not to build it.
+- `dotnet levee new --web Site --web Admin` writes each web through the same generator after the backend; the wizard
+  asks (`--web`). The scaffold's `AGENTS.md` names the webs and `dev`, and its "Next:" names `dev` (or `generate web`).
+- `dotnet levee dev [NAME...] [--no-build]`: every Host and web of the app (or those named) under `dotnet watch` at once,
+  after one build of the solution, each line prefixed with its project, each web's host running its own Vite on a port
+  it picks; Node.js checked first when a web runs, with its `Fix:`; Ctrl+C (or a terminal closing, or SIGTERM) stops
+  every process with everything it started.
+- A tool error that found no app at or above the directory says `Fix:` (run it inside a Levee app, where its `.slnx` is).
+
+### Levee.Web, shared Web projects
+- A web's build lists the projects with `Levee.Web` it references (each answers `LeveeWebProjectDirectory`) in
+  `ui/.levee/shared.json` and `ui/.levee/shared.css`. `levee()` loads their `ui/src/elements` by tag (a virtual module,
+  `virtual:levee/shared-elements`, the loader imports after Levee's and the web's own), holds their scripts to its
+  rules, and lets the dev server serve them; `theme.css` imports `shared.css`, so Tailwind scans their markup, C# and
+  scripts. A shared project's build copies the markup of the webs beside it into `obj/levee-webs.markup` for LEVEE027.
+- Levee.Web's sample swaps its live list inside the element that fetches it (`hx-swap="morph:innerHTML"`): an outer
+  morph replaced that element with the fragment, which has no `hx-get`, so the list stopped following the stream.
 
 ### Documentation
 - [Webs](docs/web.md): a guide in the template. The stack and why, several webs and the shared Web project, the dev

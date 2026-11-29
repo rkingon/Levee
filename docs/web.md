@@ -148,8 +148,13 @@ an element, and a test rendering them.
 What every web of the app shares (the handler that forwards the browser's credentials, the client's registration, a
 component they all render) goes in a Web project of the app's own, a library of the same role that each web references:
 a web references Kernel, Contracts, Client and other Web projects, and only a test or another web references it
-([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)). An element is a web's, built by the `ui/` of the
-web whose markup shows it; the shared project shares C# and components.
+([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)). The first web `generate web` writes also writes it,
+`src/<App>.Web`: the theme, the handler, the page-wide elements in a component (`<PageWide />`), and an element more than
+one web shows, in its own `ui/src/elements`. Each web's Vite loads the shared project's elements by tag beside its own and
+holds them to the same rules, and Tailwind scans its markup; a web's tag resolves against both, and a shared element no
+web shows is refused where it's defined
+([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)). An element one web shows
+stays that web's.
 
 Each web's calls say which web sent them: product events' `ui.web` is its application name
 (`IHostEnvironment.ApplicationName`, its assembly's unless it's set), beside the page's route template and the htmx

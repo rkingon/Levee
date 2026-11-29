@@ -294,11 +294,11 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ## LEVEE027: Every element's tag has its file, and every element file its tag
 
 ```text wrap
-<…> is an element's tag (its prefix, …-, is this web's elements'), but there's no ui/src/elements/….ts, so nothing ever defines it. Fix: add ui/src/elements/….ts, export default class … extends LeveeElement { protected connected(signal: AbortSignal): void { ... } }, or correct the tag
+<…> is an element's tag (its prefix, …-, is this web's elements'), but there's no ui/src/elements/….ts, in this web or a shared Web project it references, so nothing ever defines it. Fix: add ui/src/elements/….ts (in the app's shared Web project when more than one web shows it), export default class … extends LeveeElement { protected connected(signal: AbortSignal): void { ... } }, or correct the tag
 ```
 
 ```text wrap
-ui/src/elements/….ts is an element no markup in this web shows, so it never loads. Fix: put <…> around the markup it enhances, or delete the file
+ui/src/elements/….ts is an element no markup shows (this project's, or a shared Web project's webs beside it), so it never loads. Fix: put <…> around the markup it enhances, or delete the file
 ```
 
 ## LEVEE028: A web's module only declares
