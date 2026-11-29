@@ -789,8 +789,10 @@ public sealed class CliTests : IDisposable
         Assert.Contains("create policy levee_shared_read on \"public\".\"plans\" for select using (true);", (await Run(_dir, "db", "share", "plans")).Output, StringComparison.Ordinal);
         // The drains' own role: the audit, every scope's, through a policy of its own, and nothing of the app's.
         var drain = (await Run(_dir, "db", "drain", "levee_drain")).Output;
-        Assert.Contains("create policy levee_drain_levee_drain on public.levee_audit for select to levee_drain using (true);", drain, StringComparison.Ordinal);
-        Assert.Contains("grant select, insert, update on public.levee_event_cursor to levee_drain;", drain, StringComparison.Ordinal);
+        Assert.Contains("create policy levee_drain_levee_drain on public.levee_audit for select to levee_drain using (true)", drain, StringComparison.Ordinal);
+        Assert.Contains("grant select, insert, update on public.levee_event_cursor to levee_drain", drain, StringComparison.Ordinal);
+        // Reset to exactly that, as the runtime role's grants are.
+        Assert.Contains("revoke all on %s from levee_drain", drain, StringComparison.Ordinal);
         // EF's names, case kept.
         var pascal = (await Run(_dir, "db", "isolate", "Tickets", "TeamId", "--type", "uuid")).Output;
         Assert.Contains("create policy levee_scope on \"public\".\"Tickets\"", pascal, StringComparison.Ordinal);
