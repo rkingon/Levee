@@ -10,14 +10,24 @@ internal sealed record Operator(string Subject) : Principal(Subject);
 
 internal static class Authentication
 {
-    // Who the request runs as, from what the Host's authentication verified; null answers 401.
-    public static Principal? Principal(HttpContext http) => http.User switch
+    // Who the request runs as, from what the Host's authentication verified; null answers 401. The subject is kept in the
+    // audit as it is, so it's an opaque id (the token's sub), never an email or a name.
+    public static Principal? Principal(HttpContext http)
     {
-        { Identity.IsAuthenticated: false } => new AnonymousPrincipal(),
-        var user when user.IsInRole("operator") => new Operator(user.FindFirstValue("sub")!),
-        var user when user.FindFirstValue("tenant") is { } tenant => new Member(user.FindFirstValue("sub")!, tenant),
-        _ => null,
-    };
+        if (http.User.Identity?.IsAuthenticated != true)
+        {
+            return new AnonymousPrincipal();
+        }
+        if (http.User.FindFirstValue("sub") is not { } subject || string.IsNullOrWhiteSpace(subject))
+        {
+            return null;
+        }
+        if (http.User.IsInRole("operator"))
+        {
+            return new Operator(subject);
+        }
+        return http.User.FindFirstValue("tenant") is { } tenant && !string.IsNullOrWhiteSpace(tenant) ? new Member(subject, tenant) : null;
+    }
 }
 // end-snippet
 

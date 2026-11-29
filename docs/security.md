@@ -20,14 +20,24 @@ internal sealed record Operator(string Subject) : Principal(Subject);
 
 internal static class Authentication
 {
-    // Who the request runs as, from what the Host's authentication verified; null answers 401.
-    public static Principal? Principal(HttpContext http) => http.User switch
+    // Who the request runs as, from what the Host's authentication verified; null answers 401. The subject is kept in the
+    // audit as it is, so it's an opaque id (the token's sub), never an email or a name.
+    public static Principal? Principal(HttpContext http)
     {
-        { Identity.IsAuthenticated: false } => new AnonymousPrincipal(),
-        var user when user.IsInRole("operator") => new Operator(user.FindFirstValue("sub")!),
-        var user when user.FindFirstValue("tenant") is { } tenant => new Member(user.FindFirstValue("sub")!, tenant),
-        _ => null,
-    };
+        if (http.User.Identity?.IsAuthenticated != true)
+        {
+            return new AnonymousPrincipal();
+        }
+        if (http.User.FindFirstValue("sub") is not { } subject || string.IsNullOrWhiteSpace(subject))
+        {
+            return null;
+        }
+        if (http.User.IsInRole("operator"))
+        {
+            return new Operator(subject);
+        }
+        return http.User.FindFirstValue("tenant") is { } tenant && !string.IsNullOrWhiteSpace(tenant) ? new Member(subject, tenant) : null;
+    }
 }
 ```
 <!-- end-snippet -->
@@ -99,8 +109,8 @@ public Task<Result<IReadOnlyList<TenantView>>> EveryTenantAsync(CancellationToke
 | The principal | What the access policy decides on, and the audit's subject | Made only in Composition, a Host, a Tool or a test (LEVEE021); never read from the input |
 | The access policy | Whether this caller may run this operation in this scope | Asked once per operation, before the transaction opens; reads the scope's key (LEVEE113) |
 | The scope | Which rows the operation reaches | Set by the unit of work as transaction settings (`levee.scope`, `levee.platform`); row-level security holds every table to it |
-| The runtime role | Nothing beyond its grants | No superuser, owns nothing, doesn't bypass row-level security; reaches only tables a policy holds ([Postgres & RLS](postgres.md#the-runtime-role)) |
-| The audit | Who did what, when, to which aggregate | Appended only through `levee_audit_write`, at the database's time; never changed or removed by the runtime role |
+| The runtime role | Nothing beyond its grants | No superuser, owns nothing, doesn't bypass row-level security; granted Levee's tables a policy holds and, with jobs, Oxbow's queue ([Postgres & RLS](postgres.md#the-runtime-role)) |
+| The audit | Who ran which write operation, when, with what input, and the aggregates its saves wrote | Appended only through `levee_audit_write`, at the database's time; never changed or removed by the runtime role |
 | The owner | Everything | Runs migrations and grants from a Tool; never the app's connection |
 
 A job runs as a `JobPrincipal` for whoever enqueued it, and the access policy decides again when it runs; an
@@ -114,19 +124,29 @@ What someone who has each can and can't do:
 |---|---|---|
 | A caller's credentials | Run what the access policy grants that principal, in the scopes it grants | Reach a tenant the policy doesn't grant by naming it in an input; see a `[Secret]` again after the write that issued it |
 | A forged input (another tenant's key, a subject) | Nothing the policy didn't grant: the scope it names is what the policy judges | Choose its own principal: the Host made it from credentials |
-| Code of the app's that's wrong, not hostile | What the build doesn't refuse | Commit, open a connection, set the scope, make a principal, write the audit or skip the pipeline by any shape the build knows; reach a table with no policy |
-| Code running as the app's role that means harm (reflection, a raw connection, SQL the build can't see), or a dependency the app trusts | Set the scope settings and reach every tenant's rows the grants reach; add a misleading audit record through `levee_audit_write` | Change, remove or backdate an audit record; reach a table with no policy; change the schema or the grants |
+| Code of the app's that's wrong, not hostile | What the build doesn't refuse | Commit, open a connection, set the scope, make a principal, write the audit or skip the pipeline by any shape the build knows; reach a table of its own that has no policy |
+| Code running as the app's role that means harm (reflection, a raw connection, SQL the build can't see), or a dependency the app trusts | Set the scope settings and read or write every tenant's rows the grants reach, unaudited; add a misleading audit record through `levee_audit_write`; with jobs, read every queued job's input and add or change a job, whose row names the principal and scope it runs as | Change, remove or backdate an audit record; reach a table the grants don't name; change the schema or the grants |
 | The runtime role's password | The same as the line above, from outside the app | The same |
-| A separate context's role | That library's schema | Any table the app's policies hold |
+| A separate context's role | What the owner granted it: its library's schema, when provisioned so | Connect as the app's role: start refuses the same user name. Levee checks nothing else of its grants |
 | The owner's password | Everything | (kept out of the app's process, so the app never holds it) |
 
-Separating tenants against hostile code is the database's roles (a role per tenant, a database per service), not
-Levee's.
+Without row-level security, the runtime role reaches only Oxbow's tables, and only when jobs are installed (`--jobs`):
+`oxbow_job`, `oxbow_queue`, `oxbow_leader`, `oxbow_batch`, `oxbow_periodic_job` and `oxbow_rate_limit` to read and write,
+`oxbow_job_step` to read and add to, `oxbow_migration` to read. Every other table it reaches is held by a policy, checked
+before its first operation. Separating tenants against hostile code is the database's roles (a role per tenant, a
+database per service), not Levee's.
+
+The audit is the dispatcher's record of each write operation, not a log of the database: a write inside an operation
+(raw SQL and set-based writes included) is covered by its operation's record, which names the aggregates the unit of
+work's saves wrote but not the rows other SQL changed; a write outside the pipeline (hostile code, the role's password,
+the owner) has no record at all. Oxbow's own tables aren't audited; the operations a job runs are.
 
 ## Redaction
 
 `[Secret]` is shown once: a password, a token, an issued key. `[Personal]` is data about a person (a name, an email, a
-complaint), answered as it is but never kept where it can't be forgotten.
+complaint), answered as it is but never kept where it can't be forgotten. Both mark the operation's input as it's
+serialized; the audit keeps the principal's subject and the scope's key as they are, so each is an opaque id (a token's
+`sub`, a tenant's id), never an email or a name.
 
 | Where | `[Secret]` | `[Personal]` |
 |---|---|---|
@@ -142,8 +162,8 @@ A denial's log names the operation and the reason, never the caller.
 - **Property-only.** On a positional record it's `[property: Secret]`; a bare `[Secret]` there would land on the
   constructor's parameter and protect nothing, so it doesn't compile.
 - **Through the contract's shape.** A mark on an abstract or interface member holds for the property that implements it.
-  A mark only the value's own type carries is seen when the member is written through an interface or is virtual, and not
-  when the app's options set a `ReferenceHandler`: mark the member where the contract declares it.
+  A mark only the value's own type carries is seen when the member is written through an interface or is virtual: mark
+  the member where the contract declares it.
 - **Not a key.** The audit names every row it writes by its key, in the clear, so a marked key, a root's or a child's, is
   refused at start: key it by an id of its own and mark the value's column.
 
@@ -156,10 +176,12 @@ A denial's log names the operation and the reason, never the caller.
   declares (LEVEE111); a check decides and doesn't act (LEVEE117); a read answers no secret (LEVEE116). Turning the rules
   off is refused too (LEVEE006, LEVEE009): by property, by severity or a global config's `build_property.Levee*`, by a
   generated-file header, or by a Test role on a project with no test framework.
-- **Start** refuses a second context, a context the guard can't reach, a role row-level security doesn't bind, and a
-  table or view it doesn't hold, before the first operation ([startup checks](reference/startup-checks.md#postgres)).
-- **At run time** the app's context refuses any command outside an operation's transaction: a seeder, a hosted loop, a
-  context resolved by hand ([run-time checks](reference/run-time-checks.md#postgres)).
+- **The Host's start** refuses a second context, a context the guard can't reach and a separate context connecting as
+  the app's role: the Host doesn't start ([startup checks](reference/startup-checks.md#postgres)).
+- **The first operation** of each process against a database checks the role row-level security must bind and every
+  table and view it reaches, and fails with the fix, answered `internal`, until they hold: the Host starts, since the
+  check needs a connection. At run time, too, the app's context refuses any command outside an operation's transaction: a
+  seeder, a hosted loop, a context resolved by hand ([run-time checks](reference/run-time-checks.md#postgres)).
 - **The database** refuses an undeclared write (a read-only transaction), a row outside the scope (row-level security),
   and any change to an audit record (no grant of it).
 - **Where it stops:**

@@ -223,14 +223,15 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   each mark keeps a value out, and where the app decides. Their code is compiled: a migration, the context, the
   registration, a separate context, principals, an access policy, the marks, and LEVEE018's, LEVEE021's and LEVEE113's
   wrong shapes.
-- The Postgres refusals with a fix are declared once, as the aggregate ones are: start's (another context, one
-  registered twice, a separate context's mapping or role, `UseInternalServiceProvider`, `OnConfiguring`, a transaction
-  interceptor, a save interceptor after Levee's, `EnableRetryOnFailure`, a role row-level security doesn't bind, a table
-  or view it doesn't hold, Oxbow's tables unregistered, a child table not held as its root) on the
-  [startup checks](docs/reference/startup-checks.md), and run time's (a command outside an operation, a name Levee can't
-  write into SQL, history read by an id that names no one root, a platform operation's signal with no scope) on the new
-  [run-time checks](docs/reference/run-time-checks.md). A command outside an operation and a role or schema that isn't an
-  identifier now say their fix.
+- The Postgres refusals with a fix are declared once, as the aggregate ones are: the Host's start's (another context,
+  one registered twice, a separate context's mapping or user name, `UseInternalServiceProvider`, `OnConfiguring`, a
+  transaction interceptor, a save interceptor after Levee's, `EnableRetryOnFailure`) on the
+  [startup checks](docs/reference/startup-checks.md), and the rest on the new
+  [run-time checks](docs/reference/run-time-checks.md): what each process's first operation finds in the database (a role
+  row-level security doesn't bind, a table or view it doesn't hold, Oxbow's tables unregistered, a child table not held
+  as its root), a command outside an operation, a name Levee can't write into SQL, history read by an id that names no
+  one root, and a platform operation's signal with no scope. Three messages now say `Fix:` where they didn't: another
+  context ("Map its entities" before), a command outside an operation, and a role or schema that isn't an identifier.
 - [What a key names](docs/providers.md#what-a-key-names): a key names each distinct send the app means, so it's a send
   id the deciding operation makes and copies into the job's input. Keyed by a subscription alone, a recurring charge goes
   through once; a version the caller read keys two sends one edit decides as one. LEVEE023's section says the same, and

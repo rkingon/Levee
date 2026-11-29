@@ -4,8 +4,8 @@
 
 Every operation is one Postgres transaction, read-only unless the operation declares a write, held by row-level security
 to the operation's scope and audited before it commits. Isolation is the database's, not a filter each query must
-remember: the app connects as a role that owns nothing and reaches only tables a policy holds, so a query that forgets
-its tenant still sees only the operation's rows.
+remember: the app connects as a role that owns nothing and reaches only tables a policy holds (and, with jobs, Oxbow's
+queue), so a query that forgets its tenant still sees only the operation's rows.
 
 ## You write
 
@@ -46,17 +46,19 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.ToTable("notes");
             e.HasKey(n => n.Id);
         });
+        modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
     }
 }
 ```
 <!-- end-snippet -->
 
-Registered in the Host by its options, connecting as the runtime role, with `AddLeveePostgres<AppDbContext>()` making
-it the unit of work ([the Host](operations.md#you-write)):
+Registered in the Host by its options, over one data source connecting as the runtime role, which Oxbow takes from the
+container too, with `AddLeveePostgres<AppDbContext>()` making it the unit of work ([the Host](operations.md#you-write)):
 
 <!-- snippet: postgres-registration -->
 ```csharp
-builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(builder.Configuration.GetConnectionString("Postgres"))); // as the runtime role, never the owner
+builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Postgres")!)); // the runtime role, never the owner
+builder.Services.AddDbContext<AppDbContext>((services, options) => options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>()));
 ```
 <!-- end-snippet -->
 
@@ -120,7 +122,7 @@ The app connects as a role that is no superuser, owns nothing and doesn't bypass
 The grants are an allow-list:
 
 - **Exactly the tables row-level security holds**, each with a policy of this installation's (`Isolation` or `Shared`),
-  in whatever schema they are. A table without one isn't reachable at all: raw SQL that names it is denied by Postgres.
+  in whatever schema they are. A table without one isn't granted: raw SQL that names it is denied by Postgres.
   `Grants` resets the role to that list (anything granted it before, in any schema, is revoked) and records the role, so
   a table a later migration isolates is granted as its policy is made. It fails, naming them, on what it can't take back:
   a grant another role made, or a role the runtime role belongs to (a group, or a predefined one such as
@@ -135,8 +137,9 @@ The grants are an allow-list:
   on a schedule of the owner's.
 
 Levee's grants run first, then the app's own (Oxbow's; a table with a policy of the app's; a view), since `Grants`
-revokes what came before. A grant of the app's own is the app's to answer for, so before the first operation Levee checks
-what the role can reach: everything the context maps, however it's mapped, and everything in any schema the role may use
+revokes what came before. With jobs, Oxbow's grants reach its queue's tables without row-level security (every tenant's
+queued jobs: [Security](security.md#footholds)). A grant of the app's own is the app's to answer for, so each process's
+first operation checks what the role can reach: everything the context maps, however it's mapped, and everything in any schema the role may use
 that it may read or write, since schema-qualified SQL reaches past the search path. Each is judged by what it is in the
 database, every view by what it reads, down to the tables:
 
@@ -148,8 +151,10 @@ database, every view by what it reads, down to the tables:
 Oxbow's tables are Oxbow's once the app registers `AddLeveeOxbow()`. Installed without it, they're refused, and the fix is
 to register Oxbow or drop its tables, never to isolate or share its queue.
 
-The check runs once per process for each server (its address, port and start time), database, role and search path: a
-policy dropped, or a grant added, after it ran isn't seen until the process restarts.
+The check needs a connection, so it isn't the Host's start: the Host starts, and the first operation fails with the fix,
+answered `internal`, until the database holds. It runs once per process for each server (its address, port and start
+time), database, role and search path: a policy dropped, or a grant added, after it ran isn't seen until the process
+restarts.
 
 ## Per operation
 
@@ -171,8 +176,10 @@ policy dropped, or a grant added, after it ran isn't seen until the process rest
    (`[Secret]` and `[Personal]` values replaced, [Security](security.md#redaction)), and every aggregate its saves wrote,
    by table and key, with each child row's change. The caller's cancellation is heard up to here: everything before it
    rolls back.
-7. `commit`, never cancelled by the caller once sent, or a rollback on any failure. The commit is the connection's own,
-   not EF's, so whether it committed is the store's answer alone. Postgres answers COMMIT in a transaction it aborted (a
+7. `commit`, never cancelled by the caller once sent, or a rollback on a failure before it. The commit is the
+   connection's own, not EF's, so whether it committed is the store's answer alone; when that answer is lost (the
+   connection drops while COMMIT is in flight), the outcome is unknown, the caller is answered `store.unavailable`,
+   transient, and a retry under the same idempotency key answers what committed instead of writing again. Postgres answers COMMIT in a transaction it aborted (a
    statement failed and the handler caught it) with ROLLBACK and no error, so the commit asks first: refused, nothing
    committed, and the caller answered `internal`, the handler's bug. A statement that may fail and be recovered from runs
    inside a savepoint. What follows a commit is a job the operation enqueues, which commits with it.
@@ -230,7 +237,7 @@ public sealed class IdentityDb(DbContextOptions<IdentityDb> options) : DbContext
 ```
 <!-- end-snippet -->
 
-It's registered one way, connecting as a role of its own, granted only its schema:
+It's registered one way, connecting as a role of its own:
 
 <!-- snippet: separate-context-registration -->
 ```csharp
@@ -239,9 +246,10 @@ public static IServiceCollection AddIdentityStore(this IServiceCollection servic
 ```
 <!-- end-snippet -->
 
-The database keeps the two apart, not an inspection of what the context maps: the app's role reaches only the tables
-Levee's policies hold, and the store's role none of them. The host's start refuses it registered any other way (keyed,
-behind an interface, through a factory), connecting as the app's own role, or mapping an entity of the app's. The build
+The database keeps the two apart, as the owner provisions it: the store's role is granted only its library's schema,
+and the app's role isn't granted that schema. Levee doesn't inspect the store's grants: the host's start refuses it
+registered any other way (keyed, behind an interface, through a factory), connecting under the app's role's user name,
+or mapping an entity of the app's. The build
 refuses the app's own code holding it (LEVEE018), so only the library's registration names it; what the app needs of
 identity comes through an operation or a port.
 
@@ -250,11 +258,11 @@ identity comes through an operation or a port.
 - **The build:** only the dispatcher saves and commits, and SQL of the app's own is the context's (LEVEE004); nothing
   locates the context (LEVEE005); no connection, data source, context factory or `new` context of the app's own outside a
   Tool, and no separate context held (LEVEE018). [The rules](rules.md) have each one's why and shape.
-- **Start:** the contexts registered, how each is configured, and the role and tables it reaches, before the first
-  operation ([startup checks](reference/startup-checks.md#postgres)); an aggregate's mapping too
+- **The Host's start:** the contexts registered and how each is configured
+  ([startup checks](reference/startup-checks.md#postgres)); an aggregate's mapping too
   ([Aggregates](reference/startup-checks.md#aggregates)).
-- **Run time:** a command outside an operation, a name Levee can't write into SQL
-  ([run-time checks](reference/run-time-checks.md#postgres)).
+- **The first operation, and after:** the role and every table and view it reaches, a command outside an operation, a
+  name Levee can't write into SQL ([run-time checks](reference/run-time-checks.md#postgres)).
 - **The database:** a write in a read-only transaction, a row outside the scope, a table with no policy, and a change to
   an audit record are Postgres's refusals, whatever code asked. `tests/Levee.IntegrationTests` proves each as the
   runtime role, never the owner.
