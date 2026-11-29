@@ -11,6 +11,9 @@ public sealed class MessageTests
         .GetFields(BindingFlags.Public | BindingFlags.Static)
         .Select(f => f.GetValue(null)).OfType<DiagnosticDescriptor>()];
 
+    private static readonly string Docs = typeof(OperationGenerator).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        .Single(a => a.Key == "LeveeDocs").Value!;
+
     // Whose fix depends on what was found, supplied at the call site.
     private static readonly string[] FixFromCallSite = ["LEVEE008", "LEVEE011", "LEVEE104", "LEVEE108", "LEVEE115"];
 
@@ -24,8 +27,8 @@ public sealed class MessageTests
         foreach (var rule in Rules.Where(r => r.Id == id))
         {
             var message = rule.MessageFormat.ToString(CultureInfo.InvariantCulture);
-            // The site builds one page per section of docs/rules.md, slugged by the lowercased id.
-            Assert.Equal($"https://rkingon.github.io/Levee/rules/{id.ToLowerInvariant()}/", rule.HelpLinkUri);
+            // The site builds one page per section of docs/rules.md, slugged by the lowercased id, in the build's version's docs.
+            Assert.Equal($"{Docs}rules/{id.ToLowerInvariant()}/", rule.HelpLinkUri);
             Assert.EndsWith($"(dotnet levee explain {id})", message, StringComparison.Ordinal);
             Assert.True(FixFromCallSite.Contains(id) || message.Contains("Fix: ", StringComparison.Ordinal), message);
         }

@@ -10,6 +10,7 @@
     <Description>$(LeveeTagline) dotnet levee: print an agent's brief, scaffold a Levee app, generate operations, list and publish the catalog and hold the build to it, print the database's schema and grants.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <AssemblyMetadata Include="LeveeDocs" Value="$(LeveeDocs)" />
     <ProjectReference Include="../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
     <PackageReference Include="Oxbow" />
     <PackageReference Include="System.Reflection.MetadataLoadContext" />

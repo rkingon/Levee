@@ -5,7 +5,8 @@ can't see, Postgres refuses.
 
 A platform on Levee is a catalog of declared operations, and every call, from every client and every job, goes through one
 pipeline: authorize, scope, open the unit of work, run the handler, audit, commit. See [docs/principles.md](docs/principles.md) for why.
-The docs are at <https://rkingon.github.io/Levee/>; an agent reads all of them in one fetch, as markdown, from
+The docs are at <https://rkingon.github.io/Levee/>, and each release's at
+`https://rkingon.github.io/Levee/v/<version>/`; an agent reads all of them in one fetch, as markdown, from
 [llms-full.txt](https://rkingon.github.io/Levee/llms-full.txt).
 
 > **0.0.1-alpha.4.2.** Out for feedback from the apps migrating onto it. Everything may change.
