@@ -30,6 +30,7 @@ public sealed class ServerSpanTests
     private const string Host = "acme-server-spans";
     private const string Agent = "Mozilla/5.0 (ada-server-spans)";
     private const string Address = "203.0.113.7";
+    private const string Scheme = "acme-secret";
 
     // Bounded by the app's routes and types or by HTTP itself.
     private static readonly string[] Kept =
@@ -72,7 +73,7 @@ public sealed class ServerSpanTests
         {
             var (requests, levee) = await Exported(wiring, wiring == Wiring.ReplacedByOpenTelemetry ? elsewhere : null);
 
-            string[] callers = [Token, Host, Agent, Address, "ada"];
+            string[] callers = [Token, Host, Agent, Address, Scheme, "ada"];
             Assert.All(requests.Concat(levee), s => Assert.All(callers, c =>
             {
                 Assert.All(s.Tags, t => Assert.DoesNotContain(c, t.Value, StringComparison.Ordinal));
@@ -82,16 +83,18 @@ public sealed class ServerSpanTests
             Assert.All(requests, s => Assert.Empty(s.Tags.Keys.Except(Kept)));
             // What isn't the caller's stays. ASP.NET Core's own tags are only those it knows as a request starts.
             string[] always = wiring == Wiring.AspNetCoreNative
-                ? ["http.request.method", "url.scheme"]
-                : ["http.request.method", "http.response.status_code", "network.protocol.version", "url.scheme"];
+                ? ["http.request.method"]
+                : ["http.request.method", "http.response.status_code", "network.protocol.version"];
             Assert.All(requests, s => Assert.All(always, k => Assert.True(s.Tags.ContainsKey(k), k)));
+            // But the caller's own scheme.
+            Assert.Single(requests, s => !s.Tags.ContainsKey("url.scheme"));
             Assert.Equal(wiring != Wiring.AspNetCoreNative, requests.Any(s => s.Tags.ContainsKey("error.type")));
             string[] paths = wiring switch
             {
                 // ASP.NET Core names no route of its own: with nothing to name, there's no path.
                 Wiring.AspNetCoreNative => [],
-                Wiring.NoLeveeRoutes => ["/error", "/locked/{token}", "/status/{token}"],
-                _ => ["/error", "/locked/{token}", "/ops/{name}", "/ops/{name}/events", "/status/{token}"],
+                Wiring.NoLeveeRoutes => ["/error", "/locked/{token}", "/status/{token}", "/status/{token}"],
+                _ => ["/error", "/locked/{token}", "/ops/{name}", "/ops/{name}/events", "/status/{token}", "/status/{token}"],
             };
             Assert.Equal(paths, requests.Select(s => s.Tags.GetValueOrDefault("url.path")).OfType<string>().Order(StringComparer.Ordinal));
             if (wiring != Wiring.NoLeveeRoutes)
@@ -209,6 +212,8 @@ public sealed class ServerSpanTests
             new(HttpMethod.Get, $"/nowhere/{Token}"),
             // A method HTTP doesn't know is the caller's text: the instrumentation keeps it as http.request.method_original.
             new(new HttpMethod(Token), "/status/x"),
+            // A scheme of the caller's own, as Kestrel takes one over HTTP/2 with AllowAlternateSchemes.
+            new(HttpMethod.Get, new Uri($"{Scheme}://{Host}/status/x")),
         };
         if (wiring != Wiring.NoLeveeRoutes)
         {

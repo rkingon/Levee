@@ -68,6 +68,11 @@ internal static class RequestSpans
                 span.SetTag(key, null);
             }
         }
+        // Kestrel takes a caller's own scheme over HTTP/2 when AllowAlternateSchemes is on.
+        if (span.GetTagItem("url.scheme") is not ("http" or "https"))
+        {
+            span.SetTag("url.scheme", null);
+        }
         span.SetTag("url.path", span.GetTagItem("http.route") as string)
             .SetStatus(span.Status);
     }
