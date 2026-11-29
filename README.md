@@ -7,7 +7,8 @@ database, and leaves you the product.
 
 The decisions it makes, each held by a build error with its fix or refused by Postgres:
 
-- **One pipeline:** every call, from every client and job, is a declared operation: authorize, scope, run, audit, commit.
+- **One pipeline:** every call, from every client and every job a handler enqueues, is a declared operation: authorize,
+  scope, run, audit, commit.
 - **Roles:** each project declares its DDD role, and the build holds its references and its code to it.
 - **Aggregates with child rows,** changed only through their root and versioned as one.
 - **Postgres and row-level security:** a transaction per operation, read-only unless declared, held to its scope.

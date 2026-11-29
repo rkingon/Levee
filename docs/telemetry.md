@@ -4,10 +4,9 @@
 
 Levee emits a span for every operation sent, subscription opened, stream rechecked and process run, one histogram of how
 each call ended, and a log of each bug under its trace, through .NET's own `ActivitySource` and `Meter`, with nothing for
-the app to instrument. Levee's own spans and metric carry only what it decided (no body, input, subject, scope key or
-id), and every server span of ASP.NET Core's keeps only seven attribute names as it stops, whoever wrote them. A trace is
-shipped and kept under another store's retention, so what the app writes (a value under a kept name, its own spans, an
-exception's message in the log) is the app's to keep free of what a caller sent or who they are.
+the app to instrument. A trace is shipped and kept under another store's retention, so Levee's own spans and metric carry
+only what it decided (no body, input, subject, scope key or id), and ASP.NET Core's server spans keep only what can't
+name a caller ([A request's span](#a-requests-span)); what the app writes there itself is the app's to keep clean.
 
 ## You write
 

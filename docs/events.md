@@ -285,7 +285,7 @@ contract declares it.
 The drains: what each is (`IEventDrain`), where it starts (`EventsFrom`), what it takes (`o.Filter`), and how often and
 how much it's sent (`Interval`, `BatchSize`, `ObservedFlush`, the latency downstream sees). Which operations are events,
 and under what name (`[ProductEvent]`), and the events of the app's own. Who a caller is, as the events record them:
-`Principal.Kind` (an app's staff principal says `SubjectKind.Operator`) and `Principal.Credential` (one of Levee's
+`Principal.Kind` (an app's operator principal says `SubjectKind.Operator`) and `Principal.Credential` (one of Levee's
 `CredentialKind`s).
 
 ## Not here

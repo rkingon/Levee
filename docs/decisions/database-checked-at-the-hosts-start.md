@@ -4,7 +4,7 @@ release: 0.0.1-alpha.5
 from: an audit
 ---
 
-# The database's isolation checks run at the first operation, so a misconfigured Host starts healthy
+# Check the database's isolation as the Host starts, not at its first operation
 
 The Host's start runs them: connected as the app's role through the context's own connection, before any hosted service
 starts, it refuses a role row-level security doesn't bind, a table or view it doesn't hold, Oxbow's tables unregistered,

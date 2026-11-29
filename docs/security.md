@@ -2,10 +2,10 @@
 
 ## Levee decides
 
-Levee's guarantees are against mistakes, not against code that means harm: wrong code fails the build, and what the build
-can't see fails at start or in the database. Authorization is one decision per operation, isolation is Postgres's, and
-every write is audited in its own transaction, redacted and append-only, so an app's security rests on its access policy
-and its principals rather than on every handler remembering.
+Authorization is one decision per operation, isolation is Postgres's, and every committed write is audited in its own
+transaction, redacted and append-only, so an app's security rests on its access policy and its principals rather than on
+every handler remembering. Wrong code fails the build, and what the build can't see fails at start or in the database:
+the guarantees are against mistakes, not code that means harm ([Footholds](#footholds)).
 
 ## You write
 

@@ -84,51 +84,5 @@ leaves it ([Vendor calls](providers.md)).
 
 ## An operation, end to end
 
-A contract in Contracts, its handler in Application, and the Host composing what the generator wrote.
-[Operations & the pipeline](operations.md) has what the pipeline does with it.
-
-<!-- snippet: operation-contract -->
-```csharp
-[Operation("notes.create", "member", Summary = "Writes a note.", Effects = Effects.Write, Idempotency = Idempotency.Conflicts,
-    Errors = ["notes.too_long"])]
-public sealed record CreateNote(Guid Id, string Tenant, string Text) : IOperation<NoteView>, IScopedOperation
-{
-    string IScopedOperation.ScopeKey => Tenant;
-}
-
-[Operation("tenants.list", "platform-admin", Summary = "Every tenant.", Platform = true)]
-public sealed record ListTenants : IOperation<IReadOnlyList<TenantView>>;
-```
-<!-- end-snippet -->
-
-<!-- snippet: operation-handler -->
-```csharp
-internal sealed class CreateNoteHandler(INotes notes) : IOperationHandler<CreateNote, NoteView>
-{
-    public async Task<Result<NoteView>> HandleAsync(CreateNote operation, OperationContext context, CancellationToken ct)
-    {
-        if (operation.Text.Length > Note.MaxLength)
-        {
-            return Error.Validation("notes.too_long", $"A note holds at most {Note.MaxLength} characters.");
-        }
-        var note = Note.Create(operation.Id, operation.Tenant, operation.Text, context.Now);
-        await notes.AddAsync(note, ct);
-        return new NoteView(note.Id, note.Text, note.CreatedAt);
-    }
-}
-```
-<!-- end-snippet -->
-
-<!-- snippet: host -->
-```csharp
-builder.Services.AddLeveeOperations(builder.Configuration); // generated: the catalog, the dispatcher, every handler and adapter, ports bound
-builder.Services.AddLeveePostgres<AppDbContext>();          // the unit of work
-builder.Services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 }) // Oxbow in the operation's transaction;
-    .AddLeveeJobs()                                         // IJobs on top. A process that works no queue runs none of its jobs
-    .AddDrains(builder.Configuration);                      // product events, to the app's drains
-builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the app's authorization
-
-var app = builder.Build();
-app.MapLeveeOperations(Authentication.Principal);           // the caller, from the request: the app's authentication
-```
-<!-- end-snippet -->
+A contract in Contracts, its handler in Application, and the Host composing what the generator wrote: [Operations & the
+pipeline](operations.md#you-write) has the three, and what the pipeline does with them.

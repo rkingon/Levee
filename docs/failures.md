@@ -24,25 +24,9 @@ public sealed record ListTenants : IOperation<IReadOnlyList<TenantView>>;
 ```
 <!-- end-snippet -->
 
-Its handler returns one of them as an `Error`, and the dispatcher rolls back:
-
-<!-- snippet: operation-handler -->
-```csharp
-internal sealed class CreateNoteHandler(INotes notes) : IOperationHandler<CreateNote, NoteView>
-{
-    public async Task<Result<NoteView>> HandleAsync(CreateNote operation, OperationContext context, CancellationToken ct)
-    {
-        if (operation.Text.Length > Note.MaxLength)
-        {
-            return Error.Validation("notes.too_long", $"A note holds at most {Note.MaxLength} characters.");
-        }
-        var note = Note.Create(operation.Id, operation.Tenant, operation.Text, context.Now);
-        await notes.AddAsync(note, ct);
-        return new NoteView(note.Id, note.Text, note.CreatedAt);
-    }
-}
-```
-<!-- end-snippet -->
+Its handler ([Operations](operations.md#you-write)) returns one of them as an `Error`
+(`return Error.Validation("notes.too_long", ...)`), and the dispatcher rolls back everything the operation wrote: the
+caller gets the error, and nothing of the write commits.
 
 ## Every kind of failure
 

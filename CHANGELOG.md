@@ -31,12 +31,14 @@ it's made.
 - Product events (docs/events.md): every dispatched operation is an event, with nothing tracked by hand, delivered to the
   app's drains (`IEventDrain.DeliverAsync(EventBatch, ct)`) as `ProductEvent`s, redacted as the audit is. Committed ones
   are read from the audit, complete and replayable; observed ones (reads, refusals, failures, cancels, a stream's opening
-  and close, a stream failing mid-way) are buffered in the process, each drain's losses counted. `JsonLinesEventDrain`
+  and close, a stream failing mid-way) are buffered in the process, each drain's overflow counted while the process lives;
+  a crash loses the pending tail and its count. A product event's `outcome` is `failed` for every `internal`, a bug the
+  same call meets every time included, and `refused` only for what the platform said no to. `JsonLinesEventDrain`
   writes a file per batch, named by the batch's stable id, the reference for a drain that writes an object per batch.
 - `[ProductEvent]`: on a record in Contracts, an event of the app's own, tracked with `context.Track(...)`, committing
   with a write's audit record; on an operation, the name its events go by, or `Ignore = true` for none.
 - `Principal.Kind` (`SubjectKind`: user, anonymous, system, operator) and `Principal.Credential` (`CredentialKind`: none,
-  session, api key, token), which the audit and events record. An app's staff principal overrides `Kind` with
+  session, api key, token), which the audit and events record. An app's operator principal overrides `Kind` with
   `SubjectKind.Operator`. A job's credential is its enqueuer's, kept with the job as it's enqueued.
 - The audit records each write's result (redacted), subject kind, credential, entry point, trace, app version
   (`LeveeOptions.AppVersion`), the events it tracked, its transaction, and each aggregate's version before and after. Every
