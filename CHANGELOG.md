@@ -17,9 +17,17 @@ The same upgrade adds what product events read: the audit's `result`, `subject_k
 those keep none), the aggregates' `version_from` and `version_to`, `levee_event_cursor`, `levee_event_rejected`, and the
 seven-argument `levee_audit_write`; until it's run, alpha.5 audits through the writer the installation has. Principals
 have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists them. A drain's own role is granted
-`dotnet levee db drain <role>`.
+`dotnet levee db drain <role>`. A Host now checks its database as it starts, so it starts only once the database is reachable
+and migrated: migrate, then start it (a test's fixture included). A principal made with a blank subject is refused as
+it's made.
 
 ### Levee
+- **Breaking:** a principal's subject is never blank. `Principal`'s constructor, and `with { Subject = ... }`, refuse a
+  null, empty or whitespace subject with the fix (an opaque id that names no one, a token's `sub`; no subject is no one,
+  `null`, 401), so the audit never records an operation as no one's, and no two callers without one share a subject. The
+  HTTP and MCP projections answer a principal the Host made so `internal`, not transient, logged with the fix, so neither
+  a client nor a job retries it; a job queued by one before this is cancelled rather than run as no one.
+  `AnonymousPrincipal` ("anonymous") and a `SystemPrincipal` with a name are unchanged.
 - Product events (docs/events.md): every dispatched operation is an event, with nothing tracked by hand, delivered to the
   app's drains (`IEventDrain.DeliverAsync(EventBatch, ct)`) as `ProductEvent`s, redacted as the audit is. Committed ones
   are read from the audit, complete and replayable; observed ones (reads, refusals, failures, cancels, a stream's opening
@@ -83,6 +91,17 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   Composition or the Host calls.
 
 ### Levee.EntityFrameworkCore
+- **Breaking: the database is checked as the Host starts, not by its first operation.** Connected as the app's role
+  through the context's own connection, before any hosted service starts, the start refuses a role row-level security
+  doesn't bind, a table or view the role reaches that it doesn't hold, Oxbow's tables with no `AddLeveeOxbow()`, a child
+  table not held as its root, and a database it can't reach, each with its fix: the Host doesn't start, so it never
+  answers a health check, serves a request or works a queue against a database that doesn't hold. Before, the Host
+  started and its first operation was answered `internal`. A database start didn't reach (a connection the context
+  chooses per call, a server restarted since) and a Host built but never started (EF's design-time tools, a test that
+  resolves the dispatcher) are still checked by their first operation; a Tool, the owner's work, checks nothing at its
+  start. Levee doesn't retry a database that isn't up: the start fails, and the orchestrator's restart policy retries it.
+  What passed is the Host's own, per model and target (each of server, database, role and search path apart), never
+  another Host's in the same process, whose registrations (Oxbow's) may differ. The start's checks are a hook of Levee's own packages, so a check of what else a role reaches joins them.
 - `LeveeSchema.DrainGrants(role)`: the drains' own role, which reads every scope's audit and its cursors and nothing else.
 - `LeveeAuditRecord` maps the audit's new columns.
 - **An aggregate's parts in tables of their own.** A part that needs a table (a unique index, a foreign key of its own, a
@@ -94,14 +113,16 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   types stay, for a value with no constraint of its own; the guidance leads with child rows.
 - Any change to a child row is a write of its root's row, once per aggregate per save (each flush a save of its own):
   before EF writes, the unit of work locks each root holding children at the version it read (`select ... where id = @id
-  and xmin = @read for update`), in one order (table, then key as stored, text ordinally), so a stale aggregate writes none
+  and xmin = @read for update`), in one order (schema and table ordinally, then key as Postgres orders it), so a stale aggregate writes none
   of its rows, `store.stale`, and two saves over the same aggregates never deadlock. After EF writes, the store says
   whether EF's update wrote the root's row (its `ctid` moved since the lock); if not, the unit of work writes it (`update
   ... set name = name where id = @id and ctid = @locked`, a column of its own, never an identity key) and carries its new
   `xmin` back; a write a trigger drops fails the save. Nothing is predicted from EF's metadata. A root holding no
   children keeps the path it had before. Locks and writes go one statement per root type, checks one per child type. Across an
   operation's flushes, two operations taking the same aggregates in opposite orders can deadlock: Postgres refuses one,
-  `store.contention`, to be tried again. `xmin` is the transaction's, so two flushes in one operation leave one version.
+  `store.contention`, to be tried again. Each flush that changes an aggregate writes its root's row, and the `xmin`
+  Postgres returns is carried back so the next flush is held to it; it's opaque, and two flushes of one operation may
+  leave the same one.
   A versioned operation is held to its root through a child's change as through the root's own. A save another
   interceptor suppressed fails the operation.
 - A root written or deleted is checked as loaded whole against the store, under its lock, in one query per child type:
@@ -109,7 +130,8 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   `internal`, not transient, with its fix: a filtered or partial include fails the same way however often it's tried);
   each child tracked still in the table at the version the operation read, and what it holds of them read at the root's
   version it's held to (a root reloaded since, or children read before it), or it's `store.stale`, which a fresh call gets
-  past. Every child row's
+  past. Each root is judged on its own rows, so a root of the same save read otherwise doesn't make another's partial
+  load read as stale, which a retry would loop on. Every child row's
   version is its own `xmin`, a concurrency token as a root's is. A filtered or partial include (`Include(t => t.Members.Where(...))`, `Take`), a subset loaded by hand, or a
   child read apart and attached, updated, given a state by hand, or attached again after `ChangeTracker.Clear` is refused
   as it saves, with its fix; so is a root deleted without its children, whose rows the store's cascade would take unseen. A
@@ -123,14 +145,15 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   own cascade or set-null key, a navigation from a child to anything but its root, an optional or restricted key to the
   root, a composite child key, auto-include turned off, a single entity part, a child or root read from a view, SQL or a
   function, a JSON or optional complex type on a child (at any depth), a root with children keyed by more than one column,
-  by anything but a Guid, a number, text or a typed id over one (its children too), or with no column of its own to write
+  by anything but a Guid, a number, text or a typed id over one (its children too), by a column the audit can't name it
+  by (text, or a Guid kept as text: its children's history would be kept under no aggregate), or with no column of its own to write
   (a complex value's column counts), and an entity, owned or not, deleted with a root (a cascade key) that the root doesn't hold. A save interceptor registered after Levee's is refused at start: what it changed as a
   save began was written past the version.
 - A child table carries its root's scope, held to it by a key over the root's id and scope
   (`LeveeSchema.ChildOf("team_members", "team_id", "teams", "id", "tenant")`, `migrationBuilder.HoldChildToRoot(...)`,
   `dotnet levee db child`), under the same policy as its root (`EnableScopeIsolation("team_members", "tenant")`): no child
-  of one scope sits under a root of another, so a root that loads loads every child it holds. Before the first operation,
-  a child table without that key, or held by other policies than its root's, is refused with its fix.
+  of one scope sits under a root of another, so a root that loads loads every child it holds. The Host's start refuses a
+  child table without that key, or held by other policies than its root's, with its fix.
 - A child's change is its root's in the audit and in `IAggregateHistory`: the record names the root's aggregate, and
   `levee_audit_part` (added by `LeveeSchema.Upgrade`, filled by `levee_audit_write`) keeps each child row the write
   saved, by its table and key: added, changed or removed, and each column that write changed (a complex type's member by
@@ -138,7 +161,9 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   after EF wrote, each column as Postgres renders it (`to_jsonb`; a `json` column as its text), never through .NET or a
   converter, and changed when that rendering is; of a changed row, only what EF writes and what the store generates. A
   `[Secret]` or `[Personal]` property, or one inside a complex value so marked, is kept by its marker and its value never
-  selected; a marked key, a child's or a root's, is refused at start, since the audit names rows by their keys.
+  selected by the audit's queries, nor anything made of it: of a changed row, Postgres keeps its rendering for the
+  transaction under the root's lock and answers only whether it differs after EF writes, so an unchanged one isn't
+  recorded as changed; a marked key, a child's or a root's, is refused at start, since the audit names rows by their keys.
 - **Breaking:** what a save writes is fixed as EF begins writing it, after the context's `SavingChanges` callbacks: the
   roots then added, changed or deleted, each held by EF's row count. A versioned operation is held at that one point, a
   callback's change before it included. From then until the save ends, a callback that tracks a root or moves one's state
@@ -312,6 +337,35 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   `AddLeveeOperations` takes none a test can reach, and no setting reads them.
 
 ### Documentation
+- [Aggregates](docs/aggregates.md): one guide for an aggregate's child rows, which were spread across postgres.md,
+  rules.md and the README. Its code is compiled snippets of `docs/Examples` (the team and its members, the mapping, the
+  repository query, the owner's schema and its EF migration, the run and its job), and `AggregatesPageTests` holds each
+  to be a run of lines of the sample's or the job test's, which the integration tests run, and the migration to make
+  every policy and key the schema does; what a save does, as a sequence diagram; each
+  concurrency case with its answer, whether it's transient, and what a fresh call does; the history kept of an added,
+  changed and removed child, as a real record, and the SQL to read it; the bypasses; what it costs; and Spring Data JDBC,
+  plain EF Core and Hibernate beside it. Its refusals link the generated [startup checks](docs/reference/startup-checks.md#aggregates).
+  The concurrency table is shared data the integration tests assert and retry from (each case's answer, transient flag
+  and what a retry does), each case bound to the tests it names, so neither the page nor a test changes an answer alone.
+  The sample's `Team.Members`, and the example's, is a read-only view: the list behind it is no caller's to change. New tests prove raw SQL on a child
+  table as the app's role (committed first, it's loaded; landing between load and save, a delete is `store.stale` and an
+  insert `internal`), a child's version mapped off `xmin` refused, a rule across a team's members held without a lock on
+  every way a lead leaves, and one job per item issuing each once however often its run runs. The site's check parses
+  every Mermaid diagram, since one that doesn't parse builds clean and fails in the reader's browser.
+- A wrong shape no rule can judge is a file of `docs/Examples/Wrong` opening `// fires: nothing`, held to compiling clean
+  in its role ([contributing](docs/contributing.md)). Every wrong shape compiles as the solution builds, nullable on and
+  every warning an error.
+- [A rule across rows, without a row lock](docs/aggregates.md#a-rule-across-rows-without-a-row-lock): every alpha.5
+  trial agent wrote `FromSql(... for update)`, raw SQL a renamed column breaks only at run time. A rule across several
+  rows (a team keeps a lead) is a method on the one aggregate whose child rows they are (the sample's `Team.StepDown`, and
+  `Team.Remove`, which no longer takes the last lead off),
+  so a change to any of them writes the root's row and the second of two concurrent changes is `store.stale`; with each
+  row an aggregate of its own, both commit. Work split across workers is one job per item through `IJobs`, the run
+  returning any enqueue's refusal, and the job's handler checking what's persisted: `Unique` skips a job only while an
+  equal one is still to run, so a later run queues it again. A lock stays the answer for a hot row a decision of several
+  steps reads, where measured retries cost more than waiting, which is rare, and never for a counter. The brief indexes
+  the need on `IAggregateRoot` and `IJobs`, the raw-read example takes no lock, and a row-lock operator (`.ForUpdate()`)
+  is held ([decision](docs/decisions/row-lock-operator.md)).
 - docs/events.md, a guide: product events, their two sources, the cursor, drains, filters, order, rejections, lag,
   redaction and erasure. docs/reference/product-events.md, generated from `ProductEvent`: every field a drain is sent.
   docs/postgres.md: the drains' role. Decisions: product analytics built, with what it closes (an operation's result in
@@ -327,12 +381,12 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   wrong shapes.
 - The Postgres refusals with a fix are declared once, as the aggregate ones are: the Host's start's (another context,
   one registered twice, a separate context's mapping or user name, `UseInternalServiceProvider`, `OnConfiguring`, a
-  transaction interceptor, a save interceptor after Levee's, `EnableRetryOnFailure`) on the
-  [startup checks](docs/reference/startup-checks.md), and the rest on the new
-  [run-time checks](docs/reference/run-time-checks.md): what each process's first operation finds in the database (a role
-  row-level security doesn't bind, a table or view it doesn't hold, Oxbow's tables unregistered, a child table not held
-  as its root), a command outside an operation, a name Levee can't write into SQL, history read by an id that names no
-  one root, and a platform operation's signal with no scope. Three messages now say `Fix:` where they didn't: another
+  transaction interceptor, a save interceptor after Levee's, `EnableRetryOnFailure`, a role row-level security doesn't
+  bind, a table or view it doesn't hold, Oxbow's tables unregistered, a child table not held as its root, a database
+  start can't reach) on the [startup checks](docs/reference/startup-checks.md), and the rest on the new
+  [run-time checks](docs/reference/run-time-checks.md): a command outside an operation, a name Levee can't write into
+  SQL, history read by an id that names no one root, a platform operation's signal with no scope, and a principal made
+  with a blank subject. Three messages now say `Fix:` where they didn't: another
   context ("Map its entities" before), a command outside an operation, and a role or schema that isn't an identifier.
 - [What a key names](docs/providers.md#what-a-key-names): a key names each distinct send the app means, so it's a send
   id the deciding operation makes and copies into the job's input. Keyed by a subscription alone, a recurring charge goes
@@ -343,6 +397,8 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   section starts past it.
 - Examples no longer use the trial spec's words, in the docs or in Levee's messages (`EnableScopeIsolation("Invoices", "TenantId")`, `InvoiceId`,
   LEVEE021's `MapSharedNote` at `/shared/{token}`); a test holds README, `docs/` and `src/` to it.
+  It catches the trial's table as SQL spells it too (an underscore for the space): the raw read of a root that selects
+  `xmin` was still a row lock on it.
 - `llms.txt` names `dotnet levee brief`, the brief of an app's own version, rather than copying it.
 - Docs per version: the site keeps every release's pages at `/v/<version>/`, each built from its own tag with that tag's
   own site, back to alpha.2 (alpha.1 had no site), and its `llms*.txt` from alpha.3.1, the first release that had them.

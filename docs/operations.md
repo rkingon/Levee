@@ -88,7 +88,7 @@ stay the app's.
   dispatcher refuses a missing or blank scope key. A caller-scoped job runs in the scope its enqueuer was authorized in; an input-scoped job, in the scope its input names;
   an unscoped job, in no scope; a platform job, at platform scope. `ScopeKey` sets `levee.scope` for the
   transaction, and `LeveeSchema.Isolation(table, column)` is the RLS policy that holds a table to it (`Shared(table)` for one every scope
-  reads); a table the app's context maps without a policy, or a view it maps that reads one, fails before the first operation. Platform scope
+  reads); a table the app's context maps without a policy, or a view it maps that reads one, fails the Host's start. Platform scope
   (`levee.platform`) sees every row, so the access policy decides who may run a platform operation
   (`AccessRequest.Operation.Platform`).
 - Every write is audited in the operation's own transaction (`levee_audit`, append-only, `[Secret]` and `[Personal]`
