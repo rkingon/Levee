@@ -1,42 +1,70 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { base, mapProse, origin, ownTree, pages as published, read, repo, root, rules } from './source.mjs';
-import { tag } from './llms.mjs';
+import { base, decisions, mapProse, origin, ownTree, pages as published, read, repo, root, rules, statuses } from './source.mjs';
+import { expand, snippets } from './snippets.mjs';
+import { tag, versioned } from './llms.mjs';
 
 const out = path.join(root, 'site/src/content/docs');
 
-const pages = published();
+/** As github-slugger makes a heading's id, which is the site's (and Brief.Anchor's, in the tool). */
+export const anchor = (heading) =>
+	heading
+		.toLowerCase()
+		.replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, '')
+		.replace(/ /g, '-');
 
-// docs/README.md's one line per page is the curated summary; elsewhere the first sentence stands in.
-const summaries = new Map(
-	[...read('docs/README.md').matchAll(/^- \[[^\]]+\]\(([^)]+)\): (.+)$/gm)].map(([, file, line]) => [`docs/${file}`, line]),
-);
-
-function summary(source, body) {
-	const paragraph = body.trim().split(/\n\s*\n/)[0].replace(/\s*\n\s*/g, ' ');
-	const line = summaries.get(source) ?? /^.+?\.(?=\s|$)/.exec(paragraph)?.[0] ?? paragraph;
+// A page's own description is its first sentence of prose, past its headings, markers and code.
+function summary(body) {
+	let fenced = false;
+	const prose = body.split('\n').filter((line) => {
+		if (/^\s*(```|:::)/.test(line)) {
+			fenced = !fenced;
+			return false;
+		}
+		return !fenced && !/^(#|<!--|\||- |>)/.test(line.trim());
+	});
+	const paragraph = prose.join('\n').trim().split(/\n\s*\n/)[0].replace(/\s*\n\s*/g, ' ').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
+	const line = /^.+?\.(?=\s|$)/.exec(paragraph)?.[0] ?? paragraph;
 	return line[0].toUpperCase() + line.slice(1);
 }
-
-const slugOf = new Map([...pages.map((p) => [p.source, p.slug + '/']), ['docs/rules.md', 'rules/']]);
-
-const sources = [...pages.map((p) => p.source), 'docs/rules.md', 'src/Levee.Analyzers/Descriptors.cs'];
 
 // A release's pages link its own source, not main's.
 const ref = tag ?? 'main';
 
-// Repository links should keep readers on the rendered page when one exists, and a link to the site in this version's docs.
-function relink(markdown, source) {
-	return mapProse(markdown, (line) =>
-		ownTree(line, origin).replace(/\]\(([^)\s]+)\)/g, (whole, target) => {
-			if (/^(https?:|mailto:|#)/.test(target)) return whole;
-			const [file, hash = ''] = target.split(/(?=#)/);
-			const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(source), file));
-			const slug = slugOf.get(resolved);
-			return `](${slug ? base + slug : `${repo}/blob/${ref}/${resolved}`}${hash})`;
-		}),
-	);
+function linkTargets(pages, list) {
+	const targets = new Map(pages.map((p) => [p.source, `${p.slug}/`]));
+	targets.set('docs/rules.md', 'rules/');
+	targets.set('docs/decisions', 'decisions/');
+	for (const d of list) targets.set(`docs/decisions/${d.file}`, `decisions/#${anchor(d.title)}`);
+	return targets;
 }
+
+// Repository links keep readers on the rendered page when one exists: a rule's section on its own page, a decision at its
+// heading, anything else at its source in this version's tree.
+function relinker(targets) {
+	return (markdown, source) =>
+		mapProse(markdown, (line) =>
+			ownTree(line, origin).replace(/\]\(([^)\s]+)\)/g, (whole, target) => {
+				if (/^(https?:|mailto:|#)/.test(target)) return whole;
+				const [file, hash = ''] = target.split(/(?=#)/);
+				const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(source), file)).replace(/\/$/, '');
+				const rule = resolved === 'docs/rules.md' && /^#(levee\d{3})/.exec(hash);
+				if (rule) return `](${base}rules/${rule[1]}/)`;
+				const slug = targets.get(resolved);
+				if (!slug) return `](${repo}/blob/${ref}/${resolved}${hash})`;
+				return `](${base}${slug.includes('#') ? slug : slug + hash})`;
+			}),
+		);
+}
+
+// What only the repository's readers need: the markers a page's tooling reads.
+const unmarked = (markdown) => markdown.replace(/^<!-- (guide|generated|end-generated)[^>]*-->\n\n?/gm, '');
+
+const stub = `:::caution[Stub]
+This guide is outlined, not yet written: each section says what it will hold, and links what's documented elsewhere today.
+:::
+
+`;
 
 function frontmatter(fields) {
 	return '---\n' + Object.entries(fields).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n') + '\n---\n\n';
@@ -50,42 +78,75 @@ function write(slug, fields, body) {
 
 const edit = (source) => `${repo}/edit/main/${source}`;
 
+const label = { open: 'Open', built: 'Built', held: 'Held: the consumer changes', declined: 'Declined' };
+
+function decision(d, list) {
+	const superseded = d.supersedes && list.find((x) => x.slug === d.supersedes);
+	if (d.supersedes && !superseded) throw new Error(`docs/decisions/${d.file} supersedes ${d.supersedes}, which isn't a decision.`);
+	const meta = [`*${d.status}*`, d.release, d.from && `from ${d.from}`, superseded && `supersedes [${superseded.title}](#${anchor(superseded.title)})`];
+	return `### ${d.title}\n\n${meta.filter(Boolean).join(' · ')}\n\n${d.body}`;
+}
+
+function decisionPages(list, relink) {
+	const by = (status) => list.filter((d) => d.status === status);
+	for (const d of list) {
+		if (!statuses.includes(d.status)) throw new Error(`docs/decisions/${d.file} has status "${d.status}", not one of ${statuses.join(', ')}.`);
+	}
+	const sections = (wanted) =>
+		wanted
+			.filter((s) => by(s).length)
+			.map((s) => `## ${label[s]}\n\n` + by(s).map((d) => relink(decision(d, list), `docs/decisions/${d.file}`)).join('\n\n'))
+			.join('\n\n');
+	const counts = statuses.map((s) => `${by(s).length} ${s}`).join(', ');
+	write(
+		'decisions/index',
+		{ title: 'Decisions', description: 'Every request and fork Levee answered: built, held, declined or open, and why.', editUrl: false },
+		`What apps, audits and trials asked of Levee, and the forks in its design: what it does, and why. A request Levee doesn't take stays here, so the next app that asks reads the reason instead of rediscovering it. ${counts}; each is a file in [docs/decisions](${repo}/tree/${ref}/docs/decisions).\n\n` +
+			sections(statuses),
+	);
+	write(
+		'decisions/why-not',
+		{ title: "Why doesn't Levee…?", description: "What Levee declined, or holds while the consumer changes its side, and why.", editUrl: false },
+		"Levee is opinionated on purpose: these are the requests it answered by keeping its shape. Each says what to write instead, and why.\n\n" +
+			sections(['declined', 'held']),
+	);
+}
+
 function sync() {
 	fs.rmSync(out, { recursive: true, force: true });
+	const pages = published();
+	const list = decisions();
+	const relink = relinker(linkTargets(pages, list));
+	const all = snippets();
 
-	for (const { source, slug, title, description } of pages) {
-		const markdown = read(source);
+	for (const { source, slug } of pages) {
+		const markdown = versioned(expand(read(source), source, all, { strip: true }));
 		const h1 = /^# (.+)$/m.exec(markdown);
 		if (!h1) throw new Error(`${source} has no "# Title".`);
-		const body = markdown.replace(h1[0], '');
-		write(
-			slug,
-			{ title: title ?? h1[1], description: description ?? summary(source, body), editUrl: edit(source) },
-			relink(body, source),
-		);
+		const body = unmarked(markdown.replace(h1[0], ''));
+		const isStub = /^<!-- guide: stub -->$/m.test(markdown);
+		write(slug, { title: h1[1], description: summary(body), editUrl: edit(source) }, (isStub ? stub : '') + relink(body, source));
 	}
 
-	const { intro, list } = rules();
-	const table = ['| Rule | Title |', '|---|---|', ...list.map((r) => `| [${r.id}](${base}rules/${r.slug}/) | ${r.title} |`)];
+	const { intro, list: rulesList } = rules();
+	const table = ['| Rule | Title |', '|---|---|', ...rulesList.map((r) => `| [${r.id}](${base}rules/${r.slug}/) | ${r.title} |`)];
 	write(
 		'rules/index',
-		{
-			title: 'Rules',
-			description: summary('docs/rules.md', intro),
-			editUrl: edit('docs/rules.md'),
-			sidebar: { label: 'All rules', order: 0 },
-		},
-		relink(intro, 'docs/rules.md') + '\n\n' + table.join('\n'),
+		{ title: 'Rules', description: summary(intro), editUrl: edit('docs/rules.md'), sidebar: { label: 'All rules', order: 0 } },
+		relink(expand(intro, 'docs/rules.md', all, { strip: true }), 'docs/rules.md') + '\n\n' + table.join('\n'),
 	);
-
-	list.forEach((rule, i) => {
+	rulesList.forEach((rule, i) => {
 		write(
 			`rules/${rule.slug}`,
 			{ title: `${rule.id}: ${rule.title}`, editUrl: edit('docs/rules.md'), sidebar: { label: rule.id, order: i + 1 } },
-			relink(rule.body, 'docs/rules.md'),
+			`**The build says:**\n\n${rule.says}\n\n` + relink(expand(rule.body, 'docs/rules.md', all, { strip: true }), 'docs/rules.md'),
 		);
 	});
+
+	decisionPages(list, relink);
 }
+
+export const sources = ['docs', 'README.md', 'src/Levee.Analyzers/Descriptors.cs'];
 
 export function leveeDocs() {
 	return {

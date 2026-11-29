@@ -258,45 +258,45 @@ public sealed class CliTests : IDisposable
     [Fact]
     public async Task Generate_writes_the_contract_handler_and_test_as_declared()
     {
-        await Run(_dir, "new", "Shop", "--no-build");
-        var app = Path.Combine(_dir, "Shop", "src");
+        await Run(_dir, "new", "Acme", "--no-build");
+        var app = Path.Combine(_dir, "Acme", "src");
 
         var (code, _, error) = await Run(app, "generate", "operation", "order_lines.add", "AddOrderLine", "--access", "member", "--summary", "Adds a \"line\".",
             "--scoped-by", "Tenant", "--writes", "--idempotency", "conflicts", "--result", "OrderLineView", "--errors", "order_lines.closed, order_lines.too_many");
 
         Assert.Equal((0, ""), (code, error));
-        var contract = Read("Shop", "src", "Shop.Contracts", "OrderLines", "AddOrderLine.cs");
-        Assert.Contains("namespace Shop.Contracts.OrderLines;", contract, StringComparison.Ordinal);
+        var contract = Read("Acme", "src", "Acme.Contracts", "OrderLines", "AddOrderLine.cs");
+        Assert.Contains("namespace Acme.Contracts.OrderLines;", contract, StringComparison.Ordinal);
         Assert.Contains("public sealed record OrderLineView();", contract, StringComparison.Ordinal);
         Assert.Contains("""[Operation("order_lines.add", "member", Summary = "Adds a \"line\".", Effects = Effects.Write, Idempotency = Idempotency.Conflicts, Errors = ["order_lines.closed", "order_lines.too_many"])]""", contract, StringComparison.Ordinal);
         Assert.Contains("public sealed record AddOrderLine(string Tenant) : IOperation<OrderLineView>, IScopedOperation", contract, StringComparison.Ordinal);
         Assert.Contains("string IScopedOperation.ScopeKey => Tenant;", contract, StringComparison.Ordinal);
-        Assert.Contains("internal sealed class AddOrderLineHandler : IOperationHandler<AddOrderLine, OrderLineView>", Read("Shop", "src", "Shop.Application", "OrderLines", "AddOrderLineHandler.cs"), StringComparison.Ordinal);
-        Assert.Contains("""Assert.Equal(("member", Effects.Write, false, false, false), (operation.Access, operation.Effects, operation.Platform, operation.Unscoped, operation.CallerScoped))""", Read("Shop", "tests", "Shop.Tests", "OrderLines", "AddOrderLineTests.cs"), StringComparison.Ordinal);
+        Assert.Contains("internal sealed class AddOrderLineHandler : IOperationHandler<AddOrderLine, OrderLineView>", Read("Acme", "src", "Acme.Application", "OrderLines", "AddOrderLineHandler.cs"), StringComparison.Ordinal);
+        Assert.Contains("""Assert.Equal(("member", Effects.Write, false, false, false), (operation.Access, operation.Effects, operation.Platform, operation.Unscoped, operation.CallerScoped))""", Read("Acme", "tests", "Acme.Tests", "OrderLines", "AddOrderLineTests.cs"), StringComparison.Ordinal);
 
         // A second operation answering with the same view reuses it.
         var (again, _, _) = await Run(app, "generate", "operation", "order_lines.get", "GetOrderLine", "--access", "member", "--summary", "One line.",
             "--scoped-by", "Tenant", "--result", "OrderLineView");
         Assert.Equal(0, again);
-        Assert.DoesNotContain("record OrderLineView", Read("Shop", "src", "Shop.Contracts", "OrderLines", "GetOrderLine.cs"), StringComparison.Ordinal);
+        Assert.DoesNotContain("record OrderLineView", Read("Acme", "src", "Acme.Contracts", "OrderLines", "GetOrderLine.cs"), StringComparison.Ordinal);
         // From another area, it's named by its own.
         await Run(app, "generate", "operation", "orders.last_line", "LastLine", "--access", "member", "--summary", "The last line.",
             "--scoped-by", "Tenant", "--result", "OrderLineView");
-        Assert.Contains("using Shop.Contracts.OrderLines;", Read("Shop", "src", "Shop.Contracts", "Orders", "LastLine.cs"), StringComparison.Ordinal);
-        Assert.Contains("using Shop.Contracts.OrderLines;", Read("Shop", "src", "Shop.Application", "Orders", "LastLineHandler.cs"), StringComparison.Ordinal);
+        Assert.Contains("using Acme.Contracts.OrderLines;", Read("Acme", "src", "Acme.Contracts", "Orders", "LastLine.cs"), StringComparison.Ordinal);
+        Assert.Contains("using Acme.Contracts.OrderLines;", Read("Acme", "src", "Acme.Application", "Orders", "LastLineHandler.cs"), StringComparison.Ordinal);
         await Run(app, "generate", "operation", "orders.notes", "OrderNotes", "--access", "member", "--summary", "Two\nlines.", "--scoped-by", "Tenant");
-        Assert.Contains("Summary = \"Two\\nlines.\"", Read("Shop", "src", "Shop.Contracts", "Orders", "OrderNotes.cs"), StringComparison.Ordinal);
+        Assert.Contains("Summary = \"Two\\nlines.\"", Read("Acme", "src", "Acme.Contracts", "Orders", "OrderNotes.cs"), StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task Generate_a_platform_read()
     {
-        await Run(_dir, "new", "Shop", "--no-build");
+        await Run(_dir, "new", "Acme", "--no-build");
 
-        var (code, _, _) = await Run(Path.Combine(_dir, "Shop"), "generate", "operation", "tenants.list", "ListTenants", "--access", "admin", "--summary", "Every tenant.", "--platform");
+        var (code, _, _) = await Run(Path.Combine(_dir, "Acme"), "generate", "operation", "tenants.list", "ListTenants", "--access", "admin", "--summary", "Every tenant.", "--platform");
 
         Assert.Equal(0, code);
-        var contract = Read("Shop", "src", "Shop.Contracts", "Tenants", "ListTenants.cs");
+        var contract = Read("Acme", "src", "Acme.Contracts", "Tenants", "ListTenants.cs");
         Assert.Contains("""[Operation("tenants.list", "admin", Summary = "Every tenant.", Platform = true)]""", contract, StringComparison.Ordinal);
         Assert.Contains("public sealed record ListTenants() : IOperation<Unit>;", contract, StringComparison.Ordinal);
     }
@@ -306,12 +306,12 @@ public sealed class CliTests : IDisposable
     [InlineData("--caller-scoped", "CallerScoped = true")]
     public async Task Generate_in_no_scope_or_the_callers(string flag, string declared)
     {
-        await Run(_dir, "new", "Shop", "--no-build");
+        await Run(_dir, "new", "Acme", "--no-build");
 
-        var (code, _, error) = await Run(Path.Combine(_dir, "Shop"), "generate", "operation", "status.read", "ReadStatus", "--access", "anyone", "--summary", "The status.", flag);
+        var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), "generate", "operation", "status.read", "ReadStatus", "--access", "anyone", "--summary", "The status.", flag);
 
         Assert.True(code == 0, error);
-        Assert.Contains($"Summary = \"The status.\", {declared})]", Read("Shop", "src", "Shop.Contracts", "Status", "ReadStatus.cs"), StringComparison.Ordinal);
+        Assert.Contains($"Summary = \"The status.\", {declared})]", Read("Acme", "src", "Acme.Contracts", "Status", "ReadStatus.cs"), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -325,25 +325,25 @@ public sealed class CliTests : IDisposable
     [InlineData("--summary", "s", "--platform", "--errors", "Notes Closed")]
     public async Task Generate_asks_for_what_the_build_would_refuse(params string[] options)
     {
-        await Run(_dir, "new", "Shop", "--no-build");
+        await Run(_dir, "new", "Acme", "--no-build");
 
-        var (code, _, error) = await Run(Path.Combine(_dir, "Shop"), ["generate", "operation", "notes.create", "CreateNote", "--access", "member", .. options]);
+        var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), ["generate", "operation", "notes.create", "CreateNote", "--access", "member", .. options]);
 
         Assert.Equal(1, code);
         Assert.NotEmpty(error);
-        Assert.False(Directory.Exists(Path.Combine(_dir, "Shop", "src", "Shop.Contracts", "Notes")));
+        Assert.False(Directory.Exists(Path.Combine(_dir, "Acme", "src", "Acme.Contracts", "Notes")));
     }
 
     [Fact]
     public async Task Generate_never_overwrites()
     {
-        await Run(_dir, "new", "Shop", "--no-build");
+        await Run(_dir, "new", "Acme", "--no-build");
         string[] generate = ["generate", "operation", "notes.list", "ListNotes", "--access", "member", "--summary", "s", "--platform"];
-        await Run(Path.Combine(_dir, "Shop"), generate);
-        var handler = Path.Combine(_dir, "Shop", "src", "Shop.Application", "Notes", "ListNotesHandler.cs");
+        await Run(Path.Combine(_dir, "Acme"), generate);
+        var handler = Path.Combine(_dir, "Acme", "src", "Acme.Application", "Notes", "ListNotesHandler.cs");
         await File.WriteAllTextAsync(handler, "// written", TestContext.Current.CancellationToken);
 
-        var (code, _, error) = await Run(Path.Combine(_dir, "Shop"), generate);
+        var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), generate);
 
         Assert.Equal(1, code);
         Assert.Contains("already exists", error, StringComparison.Ordinal);
@@ -783,9 +783,9 @@ public sealed class CliTests : IDisposable
         Assert.Contains("on public.oxbow_migration from app;", (await Run(_dir, "db", "grants", "app", "--jobs", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
         Assert.Contains("create policy levee_shared_read on \"public\".\"plans\" for select using (true);", (await Run(_dir, "db", "share", "plans")).Output, StringComparison.Ordinal);
         // EF's names, case kept.
-        var pascal = (await Run(_dir, "db", "isolate", "WorkOrders", "ShopId", "--type", "uuid")).Output;
-        Assert.Contains("create policy levee_scope on \"public\".\"WorkOrders\"", pascal, StringComparison.Ordinal);
-        Assert.Contains("\"ShopId\" = nullif(public.levee_scope(), '')::uuid", pascal, StringComparison.Ordinal);
+        var pascal = (await Run(_dir, "db", "isolate", "Tickets", "TeamId", "--type", "uuid")).Output;
+        Assert.Contains("create policy levee_scope on \"public\".\"Tickets\"", pascal, StringComparison.Ordinal);
+        Assert.Contains("\"TeamId\" = nullif(public.levee_scope(), '')::uuid", pascal, StringComparison.Ordinal);
         // A table in a schema of its own, its policy calling Levee's functions where they are.
         var billing = (await Run(_dir, "db", "isolate", "billing.invoices", "tenant_id", "--schema", "levee")).Output;
         Assert.Contains("on \"billing\".\"invoices\"", billing, StringComparison.Ordinal);
@@ -797,9 +797,9 @@ public sealed class CliTests : IDisposable
     [InlineData("db", "isolate", "notes; drop table x", "tenant")]
     [InlineData("db", "isolate", "a.b.c", "tenant")]
     [InlineData("db", "share", "billing.\"plans\"")]
-    [InlineData("db", "isolate", "WorkOrders", "Shop Id")]
-    [InlineData("db", "isolate", "WorkOrders\n", "ShopId")]
-    [InlineData("db", "isolate", "WorkOrders", "ShopId", "--schema", "Levee")]
+    [InlineData("db", "isolate", "Tickets", "Team Id")]
+    [InlineData("db", "isolate", "Tickets\n", "TeamId")]
+    [InlineData("db", "isolate", "Tickets", "TeamId", "--schema", "Levee")]
     [InlineData("db", "grants", "App")]
     [InlineData("db", "nope")]
     [InlineData("nope")]

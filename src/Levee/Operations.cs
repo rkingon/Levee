@@ -98,7 +98,7 @@ public enum Idempotency
 [Brief("A capability: anything a caller, an agent or a job does",
     Shape = "An operation: a record in Contracts declared with [Operation(name, access)] and implementing IOperation<TResult>, handled by one internal IOperationHandler in Application. `dotnet levee generate operation` writes both, and its test.",
     Index = "an `[Operation(name, access)]` record and its handler: `dotnet levee generate operation`",
-    Doc = "README.md#An operation")]
+    Doc = "docs/operations.md#An operation")]
 public sealed class OperationAttribute(string name, string access) : Attribute
 {
     public string Name { get; } = name;
@@ -151,7 +151,7 @@ public sealed class OperationAttribute(string name, string access) : Attribute
 [Brief("The app's own facts about an operation (which agent may call it, a feature it belongs to)",
     Shape = "An attribute of the app's own, marked [OperationMetadata] and put on the operation: captured into the catalog (descriptor.Get<T>()), where the access policy and every projection read it.",
     Index = "an attribute of the app's own, marked `[OperationMetadata]`",
-    Doc = "README.md#An operation")]
+    Doc = "docs/operations.md#An operation")]
 public sealed class OperationMetadataAttribute : Attribute;
 
 /// <summary>
@@ -200,7 +200,7 @@ public sealed class ValueObjectAttribute(Type wire) : Attribute
 [Brief("A change to an operation clients or queued jobs were built against",
     Shape = "A member removed from a contract's record leaves its name retired on the record, [Retired(\"score\")], so nothing takes it again with another shape; a new shape is a member of its own, under a name of its own.",
     Index = "`[Retired(\"name\")]` on the record",
-    Doc = "docs/catalog.md#A retired name")]
+    Doc = "docs/clients.md#A retired name")]
 public sealed class RetiredAttribute(string name) : Attribute
 {
     public string Name { get; } = name;

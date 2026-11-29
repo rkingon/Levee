@@ -23,6 +23,12 @@ export const tagged = given !== undefined || describe('--exact-match') !== undef
 export const version = given?.slice(1).split('+')[0] ?? describe('--abbrev=0') ?? 'unreleased';
 export const tag = given ?? (tagged ? `v${version}` : undefined);
 
+/** The tool as `dotnet tool exec` runs it: this release's, pinned; a build no release is at, the newest prerelease. */
+export const tool = (pinned = tagged, at = version) => (pinned ? `levee.cli@${at}` : '--prerelease levee.cli');
+
+/** A page's `levee.cli@<version>` as the version these docs are. */
+export const versioned = (markdown, as = tool()) => markdown.replaceAll('levee.cli@<version>', as);
+
 const byOrder = (a, b) =>
 	(a.data.sidebar?.order ?? Infinity) - (b.data.sidebar?.order ?? Infinity) || a.id.localeCompare(b.id);
 
@@ -30,27 +36,35 @@ const byOrder = (a, b) =>
 const absolute = (markdown, url) =>
 	mapProse(markdown, (line) => line.replaceAll(`](${base}`, `](${origin}`).replaceAll('](#', `](${url}#`));
 
+/** The sidebar's groups as the llms files list them: a group inside a section (the rules) is a group of its own, in place. */
 export function groups(entries) {
 	const byId = new Map(entries.map((entry) => [entry.id, entry]));
 	const page = (entry) => {
 		const url = `${origin}${entry.id}/`;
 		return { title: entry.data.title, description: entry.data.description, url, markdown: absolute(entry.body.trim(), url) };
 	};
-	return sidebar.map(({ label, items }) => ({
-		label,
-		pages: items
-			.flatMap((item) => {
-				if (typeof item === 'string') {
-					const entry = byId.get(item);
-					if (!entry) throw new Error(`The sidebar names "${item}", which has no page.`);
-					return [entry];
-				}
-				const dir = item.autogenerate.directory;
-				return entries.filter((e) => e.id === dir || e.id.startsWith(dir + '/')).sort(byOrder);
-			})
-			.map(page),
-	}));
+	const named = (id) => {
+		const entry = byId.get(id);
+		if (!entry) throw new Error(`The sidebar names "${id}", which has no page.`);
+		return entry;
+	};
+	const generated = (dir) => entries.filter((e) => e.id === dir || e.id.startsWith(dir + '/')).sort(byOrder);
+	return sidebar.flatMap(({ label, items }) => {
+		const flat = [];
+		for (const item of items) {
+			if (typeof item === 'string') {
+				if (flat.at(-1)?.label !== label) flat.push({ label, pages: [] });
+				flat.at(-1).pages.push(named(item));
+			} else {
+				flat.push({ label: item.label, pages: item.items.flatMap((i) => generated(i.autogenerate.directory)) });
+			}
+		}
+		return flat.map(({ label, pages }) => ({ label, pages: pages.map(page) }));
+	});
 }
+
+/** What llms-small.txt leaves out: the reference pages and the decisions, keeping the rules. */
+export const smallWithout = ['Reference', 'Decisions'];
 
 const releases = `Each release's are at \`${versions}<version>/\`, built from its tag.`;
 
@@ -66,7 +80,7 @@ const header = (title) =>
 export function index(entries) {
 	const segments = [
 		header('Levee'),
-		`Every page below as one markdown file: [llms-full.txt](${origin}llms-full.txt). Without the reference pages: [llms-small.txt](${origin}llms-small.txt).`,
+		`Every page below as one markdown file: [llms-full.txt](${origin}llms-full.txt). Without the reference pages and the decisions, the rules kept: [llms-small.txt](${origin}llms-small.txt).`,
 		// The brief is the pinned tool's, so it's pointed at here rather than copied from whatever main says.
 		'Inside an app, `dotnet levee brief` prints what to read before designing anything: each need an app meets, the shape the app\'s own version of Levee has for it and its page, then every rule\'s fix.',
 	];

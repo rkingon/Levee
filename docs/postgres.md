@@ -1,4 +1,4 @@
-# Postgres
+# Postgres & RLS
 
 Levee's unit of work is a Postgres transaction per operation, held by row-level security to the operation's scope.
 
@@ -238,7 +238,7 @@ a root's table strands its history under the old name (the rows are append-only,
 under a name used before inherits that one's. History is what the unit of work's
 saves wrote through EF, as ABP's entity history and Hibernate Envers record their ORM's: a save callback or interceptor
 that stops EF's account and the database's agreeing (suppressing the save, accepting its changes itself, clearing the
-change tracker) is outside it ([trust model](decisions.md#trust-model)).
+change tracker) is outside it ([trust model](security.md#what-holds-it)).
 
 Postgres's refusals come back classified: a write in a read-only transaction is `effects.undeclared`, a row inserted or
 moved outside the scope is `scope.violation`, an update or delete EF tracked that finds no row to change (another write
@@ -294,4 +294,6 @@ The build refuses the other ways to a connection of the app's own outside a Tool
 source's connections, a context factory or a design-time factory's `CreateDbContext`, `new` on a context, the context's
 own connection (`GetDbConnection`: its SQL is `Database.SqlQuery` and `ExecuteSql`) or its internal services (`GetService<T>`),
 SQL that sets the scope settings or writes the audit by hand, and transaction control (LEVEE004, LEVEE005, LEVEE018).
-See the [trust model](decisions.md#trust-model) for where these guarantees stop.
+See the [trust model](security.md#what-holds-it) for where these guarantees stop.
+
+<!-- guide: pending -->

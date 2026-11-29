@@ -60,7 +60,7 @@ public sealed class ScaffoldMigrationTests
                 {
                     protected override void Up(MigrationBuilder migrationBuilder)
                     {
-                        migrationBuilder.CreateIndex(name: "IX_orders_shop_number", table: "orders", columns: new[] { "shop", "number" }, unique: true);
+                        migrationBuilder.CreateIndex(name: "IX_orders_tenant_number", table: "orders", columns: new[] { "tenant", "number" }, unique: true);
                         migrationBuilder.Sql("select levee_audit_write(null, null, 'x', 'y', '{}')");
                     }
 

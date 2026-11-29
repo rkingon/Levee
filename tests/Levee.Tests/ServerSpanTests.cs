@@ -93,8 +93,8 @@ public sealed class ServerSpanTests
             {
                 // ASP.NET Core names no route of its own: with nothing to name, there's no path.
                 Wiring.AspNetCoreNative => [],
-                Wiring.NoLeveeRoutes => ["/error", "/locked/{token}", "/status/{token}", "/status/{token}"],
-                _ => ["/error", "/locked/{token}", "/ops/{name}", "/ops/{name}/events", "/status/{token}", "/status/{token}"],
+                Wiring.NoLeveeRoutes => ["/error", "/locked/{token}", "/shared/{token}", "/shared/{token}"],
+                _ => ["/error", "/locked/{token}", "/ops/{name}", "/ops/{name}/events", "/shared/{token}", "/shared/{token}"],
             };
             Assert.Equal(paths, requests.Select(s => s.Tags.GetValueOrDefault("url.path")).OfType<string>().Order(StringComparer.Ordinal));
             if (wiring != Wiring.NoLeveeRoutes)
@@ -132,11 +132,11 @@ public sealed class ServerSpanTests
             .AddLeveeOperations(builder.Configuration);
         await using var app = builder.Build();
         Activity? during = new("unset");
-        app.MapGet("/status/{token}", (string token) => during = Activity.Current);
+        app.MapGet("/shared/{token}", (string token) => during = Activity.Current);
         await app.StartAsync(ct);
         using var http = app.GetTestClient();
 
-        (await http.GetAsync(new Uri($"/status/{Token}", UriKind.Relative), ct)).Dispose();
+        (await http.GetAsync(new Uri($"/shared/{Token}", UriKind.Relative), ct)).Dispose();
 
         Assert.Null(during);
         await app.StopAsync(ct);
@@ -189,7 +189,7 @@ public sealed class ServerSpanTests
             app.MapLeveeOperations(_ => new Member("ada", "acme", Admin: true));
         }
         // A Projection's link: the token is the caller's credential. The app's own tag on the request's span is held too.
-        app.MapGet("/status/{token}", (string token) =>
+        app.MapGet("/shared/{token}", (string token) =>
         {
             Activity.Current?.SetTag("enduser.id", "ada");
             return Results.Ok();
@@ -206,14 +206,14 @@ public sealed class ServerSpanTests
 
         var sent = new List<HttpRequestMessage>
         {
-            new(HttpMethod.Get, $"/status/{Token}?ref={Token}"),
+            new(HttpMethod.Get, $"/shared/{Token}?ref={Token}"),
             new(HttpMethod.Get, $"/locked/{Token}"),
             new(HttpMethod.Get, $"/fails/{Token}"),
             new(HttpMethod.Get, $"/nowhere/{Token}"),
             // A method HTTP doesn't know is the caller's text: the instrumentation keeps it as http.request.method_original.
-            new(new HttpMethod(Token), "/status/x"),
+            new(new HttpMethod(Token), "/shared/x"),
             // A scheme of the caller's own, as Kestrel takes one over HTTP/2 with AllowAlternateSchemes.
-            new(HttpMethod.Get, new Uri($"{Scheme}://{Host}/status/x")),
+            new(HttpMethod.Get, new Uri($"{Scheme}://{Host}/shared/x")),
         };
         if (wiring != Wiring.NoLeveeRoutes)
         {

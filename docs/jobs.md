@@ -1,4 +1,4 @@
-# Jobs
+# Jobs & processes
 
 Jobs are Oxbow's, enlisted in Levee's unit of work: a job commits or rolls back with the operation that enqueued it, so a
 post-commit side effect (an email, a vendor call, a handover) is a job, with no window to lose it.
@@ -190,3 +190,5 @@ without `JobOptions.Queue` goes) and every queue it names, or its jobs sit in `o
 The app's own Oxbow job kinds, through the scoped `IOxbowClient`, commit or roll back with the operation too, inserted
 from its handler alone, as `IJobs` enqueues: an insert while an access policy or an admission runs is refused, however the
 check came by the client, since a check decides and doesn't act.
+
+<!-- guide: pending -->

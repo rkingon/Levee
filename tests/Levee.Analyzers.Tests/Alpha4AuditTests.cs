@@ -125,7 +125,7 @@ public sealed class Alpha4AuditTests
             using Levee;
             using System.Text.Json;
             using System.Text.Json.Serialization;
-            namespace Shop;
+            namespace Acme;
             [JsonConverter(typeof(TokenJson))][ValueObject(typeof(string))]
             public sealed record Token(string Value)
             {
@@ -136,25 +136,25 @@ public sealed class Alpha4AuditTests
                 public override Token Read(ref Utf8JsonReader r, System.Type t, JsonSerializerOptions o) => new(r.GetString()!);
                 public override void Write(Utf8JsonWriter w, Token v, JsonSerializerOptions o) => w.WriteStringValue(v.Value);
             }
-            """, "Shop.Kernel", [GeneratorTests.Levee]);
+            """, "Acme.Kernel", [GeneratorTests.Levee]);
         var reference = kernel.Reference();
         var contracts = await Probe.CompileAsync("Contracts", """
             using Levee;
-            namespace Shop;
+            namespace Acme;
             public sealed record Issued(Token Token);
             [Operation("tokens.issue", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
             public sealed record Issue(string Name) : IOperation<Issued>;
-            """, "Shop.Contracts", [GeneratorTests.Levee, reference]);
+            """, "Acme.Contracts", [GeneratorTests.Levee, reference]);
         Assert.DoesNotContain(kernel.Errors.Concat(contracts.Errors), e => e.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
 
-        Assert.Contains("LeveeHeldSecret(typeof(global::Shop.Token), \"Seal\", \"Seal\")", kernel.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
+        Assert.Contains("LeveeHeldSecret(typeof(global::Acme.Token), \"Seal\", \"Seal\")", kernel.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
         Assert.Contains("\\\"replayable\\\":false", contracts.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
 
         // The dispatcher keeps a keyed write's answer only when this finds no secret in its result: the same answer.
         var images = new System.Runtime.Loader.AssemblyLoadContext("held", isCollectible: true);
         var kernelAssembly = images.LoadFromStream(Image(kernel));
-        images.Resolving += (_, name) => name.Name == "Shop.Kernel" ? kernelAssembly : null;
-        var issued = images.LoadFromStream(Image(contracts)).GetType("Shop.Issued", throwOnError: true)!;
+        images.Resolving += (_, name) => name.Name == "Acme.Kernel" ? kernelAssembly : null;
+        var issued = images.LoadFromStream(Image(contracts)).GetType("Acme.Issued", throwOnError: true)!;
         var find = typeof(OperationCatalog).Assembly.GetType("Levee.LeveeJson", throwOnError: true)!
             .GetMethod("FindSecret", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static, [typeof(System.Type), typeof(System.Text.Json.JsonSerializerOptions)])!;
         Assert.NotNull(find.Invoke(null, [issued, null]));
@@ -167,18 +167,18 @@ public sealed class Alpha4AuditTests
         var kernel = await Probe.CompileAsync("Kernel", """
             using Levee;
             using System.Text.Json.Serialization;
-            namespace Shop;
+            namespace Acme;
             public sealed record @event(string Name) { [JsonInclude, Secret] private string Seal { get; init; } = ""; }
             public sealed record Outer(int Id) { public sealed record Inner(int Id) { [JsonInclude, Secret] private string Seal { get; init; } = ""; } }
             public sealed record Box<T>(T Item) { [JsonInclude, Secret] private string Seal { get; init; } = ""; }
             file sealed record Local(int Id) { [JsonInclude, Secret] private string Seal { get; init; } = ""; }
-            """, "Shop.Kernel", [GeneratorTests.Levee]);
+            """, "Acme.Kernel", [GeneratorTests.Levee]);
 
         Assert.DoesNotContain(kernel.Errors, e => e.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
         var published = kernel.Generated("Levee.Assembly.g.cs");
-        Assert.Contains("LeveeHeldSecret(typeof(global::Shop.@event), \"Seal\", \"Seal\")", published, StringComparison.Ordinal);
-        Assert.Contains("LeveeHeldSecret(typeof(global::Shop.Outer.Inner), \"Seal\", \"Seal\")", published, StringComparison.Ordinal);
-        Assert.Contains("LeveeHeldSecret(typeof(global::Shop.Box<>), \"Seal\", \"Seal\")", published, StringComparison.Ordinal);
+        Assert.Contains("LeveeHeldSecret(typeof(global::Acme.@event), \"Seal\", \"Seal\")", published, StringComparison.Ordinal);
+        Assert.Contains("LeveeHeldSecret(typeof(global::Acme.Outer.Inner), \"Seal\", \"Seal\")", published, StringComparison.Ordinal);
+        Assert.Contains("LeveeHeldSecret(typeof(global::Acme.Box<>), \"Seal\", \"Seal\")", published, StringComparison.Ordinal);
         Assert.DoesNotContain("Local", published, StringComparison.Ordinal);
     }
 
@@ -190,7 +190,7 @@ public sealed class Alpha4AuditTests
             using Levee;
             using System.Text.Json;
             using System.Text.Json.Serialization;
-            namespace Shop;
+            namespace Acme;
             [JsonConverter(typeof(TokenJson))][ValueObject(typeof(string))]
             public sealed record Token(string Value) { [JsonInclude, Secret] private string Seal { get; init; } = ""; }
             public sealed class TokenJson : JsonConverter<Token>
@@ -198,27 +198,27 @@ public sealed class Alpha4AuditTests
                 public override Token Read(ref Utf8JsonReader r, System.Type t, JsonSerializerOptions o) => new(r.GetString()!);
                 public override void Write(Utf8JsonWriter w, Token v, JsonSerializerOptions o) => w.WriteStringValue(v.Value);
             }
-            """, "Shop.Kernel", [GeneratorTests.Levee]);
+            """, "Acme.Kernel", [GeneratorTests.Levee]);
         var reference = Unpublished(kernel);
         var contracts = await Probe.CompileAsync("Contracts", """
             using Levee;
-            namespace Shop;
+            namespace Acme;
             public sealed record Issued(Token Token);
             [Operation("tokens.issue", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
             public sealed record Issue(string Name) : IOperation<Issued>;
-            """, "Shop.Contracts", [GeneratorTests.Levee, reference]);
+            """, "Acme.Contracts", [GeneratorTests.Levee, reference]);
         var holder = await Probe.CompileAsync("Kernel", """
             using Levee;
             using System.Text.Json.Serialization;
-            namespace Shop.More;
-            public sealed record Wallet(int Id) { [JsonInclude] private Shop.Token Held { get; init; } = new(""); }
-            """, "Shop.More", [GeneratorTests.Levee, reference]);
+            namespace Acme.More;
+            public sealed record Wallet(int Id) { [JsonInclude] private Acme.Token Held { get; init; } = new(""); }
+            """, "Acme.More", [GeneratorTests.Levee, reference]);
 
         var refused = Assert.Single(contracts.Errors, e => e.Id == "LEVEE020");
-        Assert.Contains("Shop.Issue reaches types of Shop.Kernel", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.Contains("rebuild Shop.Kernel with Levee 0.0.1-alpha.4", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("Acme.Issue reaches types of Acme.Kernel", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("rebuild Acme.Kernel with Levee 0.0.1-alpha.4", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
         Assert.DoesNotContain("LeveeContract(", contracts.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
-        Assert.Contains(holder.Errors, e => e.Id == "LEVEE020" && e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).StartsWith("Shop.More.Wallet reaches types of Shop.Kernel", StringComparison.Ordinal));
+        Assert.Contains(holder.Errors, e => e.Id == "LEVEE020" && e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).StartsWith("Acme.More.Wallet reaches types of Acme.Kernel", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -232,7 +232,7 @@ public sealed class Alpha4AuditTests
             using Levee;
             using System.Text.Json;
             using System.Text.Json.Serialization;
-            namespace Shop;
+            namespace Acme;
             [JsonConverter(typeof(TokenJson))][ValueObject(typeof(string))]
             public sealed record Token(string Value);
             public sealed class TokenJson : JsonConverter<Token>
@@ -240,16 +240,16 @@ public sealed class Alpha4AuditTests
                 public override Token Read(ref Utf8JsonReader r, System.Type t, JsonSerializerOptions o) => new(r.GetString()!);
                 public override void Write(Utf8JsonWriter w, Token v, JsonSerializerOptions o) => w.WriteStringValue(v.Value);
             }
-            """, "Shop.Kernel", [GeneratorTests.Levee]);
+            """, "Acme.Kernel", [GeneratorTests.Levee]);
         var contracts = await Probe.CompileAsync("Contracts", """
             using Levee;
-            namespace Shop;
+            namespace Acme;
             [Operation("tokens.issue", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
             public sealed record Issue([property: Secret] string Password, Token Token) : IOperation<int>;
-            """, "Shop.Contracts", [GeneratorTests.Levee, Unpublished(kernel)]);
+            """, "Acme.Contracts", [GeneratorTests.Levee, Unpublished(kernel)]);
 
         var refused = Assert.Single(contracts.Errors, e => e.Id == "LEVEE020");
-        Assert.Contains("Shop.Issue reaches types of Shop.Kernel", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("Acme.Issue reaches types of Acme.Kernel", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -263,18 +263,18 @@ public sealed class Alpha4AuditTests
         var kernel = await Probe.CompileAsync("Kernel", """
             using Levee;
             using System.Text.Json.Serialization;
-            namespace Shop;
+            namespace Acme;
             public sealed record Password([property: Secret] string Value);
             public static class Outer<T>
             {
                 public sealed record Slot(int Id) { [JsonInclude] private T Held { get; init; } = default!; }
             }
-            """, "Shop.Kernel", [GeneratorTests.Levee]);
+            """, "Acme.Kernel", [GeneratorTests.Levee]);
         var contracts = await Probe.CompileAsync("Contracts", """
             using Levee;
             using System.Text.Json;
             using System.Text.Json.Serialization;
-            namespace Shop;
+            namespace Acme;
             [JsonConverter(typeof(TokenJson))][ValueObject(typeof(string))]
             public sealed record Token(string Value) { [JsonInclude] public Outer<Password>.Slot? Slot { get; init; } }
             public sealed class TokenJson : JsonConverter<Token>
@@ -285,16 +285,16 @@ public sealed class Alpha4AuditTests
             public sealed record Issued(Token Token);
             [Operation("tokens.issue", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
             public sealed record Issue(string Name) : IOperation<Issued>;
-            """, "Shop.Contracts", [GeneratorTests.Levee, kernel.Reference()]);
+            """, "Acme.Contracts", [GeneratorTests.Levee, kernel.Reference()]);
         Assert.DoesNotContain(kernel.Errors.Concat(contracts.Errors), e => e.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
 
-        Assert.Contains("LeveeHeldSecret(typeof(global::Shop.Outer<>.Slot), null, null, 0)", kernel.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
+        Assert.Contains("LeveeHeldSecret(typeof(global::Acme.Outer<>.Slot), null, null, 0)", kernel.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
         Assert.Contains("\\\"replayable\\\":false", contracts.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
 
         var images = new System.Runtime.Loader.AssemblyLoadContext("enclosing", isCollectible: true);
         var kernelAssembly = images.LoadFromStream(Image(kernel));
-        images.Resolving += (_, name) => name.Name == "Shop.Kernel" ? kernelAssembly : null;
-        var issued = images.LoadFromStream(Image(contracts)).GetType("Shop.Issued", throwOnError: true)!;
+        images.Resolving += (_, name) => name.Name == "Acme.Kernel" ? kernelAssembly : null;
+        var issued = images.LoadFromStream(Image(contracts)).GetType("Acme.Issued", throwOnError: true)!;
         var find = typeof(OperationCatalog).Assembly.GetType("Levee.LeveeJson", throwOnError: true)!
             .GetMethod("FindSecret", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static, [typeof(System.Type), typeof(System.Text.Json.JsonSerializerOptions)])!;
         Assert.NotNull(find.Invoke(null, [issued, null]));

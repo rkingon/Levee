@@ -15,7 +15,7 @@ namespace Levee.Cli;
 /// </summary>
 [Brief("Seeing what the platform serves (every operation, its input, result and errors)",
     Shape = "Builds the Host and lists every operation it serves; `--json` prints it as it's published.",
-    Doc = "docs/catalog.md#What's in it")]
+    Doc = "docs/clients.md#What's in it")]
 internal static partial class CatalogCommand
 {
     public const string Command = "catalog";
