@@ -24,15 +24,23 @@ export const read = (relative) => lf(fs.readFileSync(path.join(root, relative), 
 // Imported rather than read, so the bundled llms pages carry it.
 export const manifest = () => sidebarJson;
 
+// The files the docs are read from: this checkout, or a release's tag (scripts/moved.mjs reads each tag's as it published).
+export const checkout = {
+	manifest,
+	read,
+	exists: (relative) => fs.existsSync(path.join(root, relative)),
+	list: (dir) => fs.readdirSync(path.join(root, dir)),
+};
+
 /** Every page published from a file: `docs/<slug>.md`, in its section. Generated pages (rules, decisions) are the manifest's. */
-export function pages() {
-	const { sections, generated } = manifest();
+export function pages(tree = checkout) {
+	const { sections, generated } = tree.manifest();
 	return sections.flatMap(({ label, guides, pages }) =>
 		pages
 			.filter((slug) => !(slug in generated))
 			.map((slug) => {
 				const source = `docs/${slug}.md`;
-				if (!fs.existsSync(path.join(root, source))) throw new Error(`docs/sidebar.json lists ${slug}, but ${source} doesn't exist.`);
+				if (!tree.exists(source)) throw new Error(`docs/sidebar.json lists ${slug}, but ${source} doesn't exist.`);
 				return { source, slug, section: label, guide: guides === true };
 			}),
 	);
@@ -51,11 +59,11 @@ export function mapProse(markdown, map) {
 }
 
 /** docs/rules.md's sections, each with what the build says for it (docs/reference/rule-messages.md, generated). */
-export function rules() {
+export function rules(tree = checkout) {
 	const sections = [];
 	let current = { lines: [] };
 	let fenced = false;
-	for (const line of read('docs/rules.md').split(/\r?\n/)) {
+	for (const line of tree.read('docs/rules.md').split(/\r?\n/)) {
 		if (/^\s*```/.test(line)) fenced = !fenced;
 		if (!fenced && line.startsWith('## ')) {
 			const match = /^## (LEVEE\d{3}): (.+)$/.exec(line);
@@ -69,7 +77,8 @@ export function rules() {
 	sections.push(current);
 	const intro = sections.shift().lines.slice(1).join('\n').trim();
 	const messages = new Map(
-		read('docs/reference/rule-messages.md')
+		tree
+			.read('docs/reference/rule-messages.md')
 			.split(/^## /m)
 			.slice(1)
 			.map((section) => [/^(LEVEE\d{3})/.exec(section)[1], section.slice(section.indexOf('\n') + 1).trim()]),
@@ -92,12 +101,12 @@ export function parseDecision(file, text) {
 }
 
 /** docs/decisions/*.md: each file's front matter, title and body. */
-export function decisions() {
-	return fs
-		.readdirSync(path.join(root, 'docs/decisions'))
+export function decisions(tree = checkout) {
+	return tree
+		.list('docs/decisions')
 		.filter((f) => f.endsWith('.md'))
 		.sort()
-		.map((file) => parseDecision(file, read(`docs/decisions/${file}`)));
+		.map((file) => parseDecision(file, tree.read(`docs/decisions/${file}`)));
 }
 
 export const statuses = ['open', 'built', 'held', 'declined'];

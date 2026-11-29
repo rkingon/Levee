@@ -99,6 +99,37 @@ test('every fragment a release published lands on a page and heading, or where i
 	assert.deepEqual([...published(tags).keys()].filter((key) => !lands(key, site)), []);
 });
 
+// A tag's files in memory, read as moved.mjs's tagged() reads a tag's.
+const tree = (files) => ({
+	read: (f) => files[f],
+	exists: (f) => f in files,
+	list: (dir) => [...new Set(Object.keys(files).filter((f) => f.startsWith(`${dir}/`)).map((f) => f.slice(dir.length + 1).split('/')[0]))],
+	manifest: () => JSON.parse(files['docs/sidebar.json']),
+});
+const docs = {
+	'README.md': '# Levee\n\n## Install\n',
+	'docs/why.md': '# Why\n\n## Where you decide\n',
+	'docs/contributing.md': '# Contributing\n\n## A decision\n',
+	'docs/rules.md': '# Rules\n\nWhat holds.\n\n## LEVEE001: A rule\n\n### Why\n',
+	'docs/reference/rule-messages.md': '## LEVEE001\n\nFix: this.\n',
+	'docs/decisions/a.md': '---\nstatus: built\n---\n\n# A question\n\nAn answer.\n',
+};
+
+test("a sidebar tag published what its own manifest lists, and a tag before it every markdown file", () => {
+	const sidebar = {
+		sections: [{ label: 'Start', pages: ['why', 'rules', 'decisions'] }],
+		generated: { rules: '', decisions: '', 'decisions/why-not': '' },
+		moved: { overview: { to: 'why', fragments: { packages: 'why/' } } },
+	};
+	const trees = { sidebar: tree({ ...docs, 'docs/sidebar.json': JSON.stringify(sidebar) }), before: tree(docs) };
+	const keys = (tag) => [...published([tag], (t) => trees[t]).keys()].sort();
+	assert.deepEqual(keys('sidebar'), [
+		'decisions#', 'decisions#a-question', 'decisions#built', 'decisions/why-not#', 'overview#', 'overview#packages',
+		'rules#', 'rules/levee001#', 'rules/levee001#why', 'why#', 'why#where-you-decide',
+	]);
+	assert.deepEqual(keys('before'), ['contributing#', 'contributing#a-decision', 'overview#', 'overview#install', 'why#', 'why#where-you-decide']);
+});
+
 test("a moved page isn't published, a page that stayed is, and every moved fragment's target is somewhere", () => {
 	const site = siteAnchors();
 	for (const [slug, m] of Object.entries(manifest().moved)) {
