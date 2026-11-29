@@ -24,6 +24,7 @@ public sealed class ScaffoldPipelineTests : IDisposable
     private static readonly TimeSpan Pack = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan Build = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan Run = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan Rebuild = TimeSpan.FromMinutes(5);
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
@@ -50,8 +51,8 @@ public sealed class ScaffoldPipelineTests : IDisposable
         await File.WriteAllTextAsync(path, text, Ct);
     }
 
-    [Fact(Timeout = 25 * 60_000)]
-    public async Task The_scaffold_builds_on_Levees_packages_and_its_pipeline_test_passes()
+    [Fact(Timeout = 35 * 60_000)]
+    public async Task The_scaffold_builds_on_Levees_packages_and_its_pipeline_test_passes_and_fails_on_an_undeclared_code()
     {
         // A version no restore has seen, valid beside any release's, so no cache holds a stale build of it.
         var version = $"0.0.0-scaffold-{Guid.NewGuid():N}";
@@ -102,6 +103,33 @@ public sealed class ScaffoldPipelineTests : IDisposable
         var ran = Assert.Single(XDocument.Load(results).Descendants("test"));
         Assert.Equal(("Ping_answers_with_the_platforms_time_through_the_pipeline_as_the_apps_role", "Pass"),
             ((string?)ran.Attribute("method"), (string?)ran.Attribute("result")));
+
+        // A code health.ping doesn't declare, through a helper LEVEE110 doesn't follow: the build passes it, and the
+        // fixture's RefuseUndeclaredErrors fails the test, naming it, where production would only log it.
+        await Write(Path.Combine(app, "src", "Acme.Billing.Application", "Health", "PingHandler.cs"), """
+            using Levee;
+            using Acme.Billing.Contracts.Health;
+
+            namespace Acme.Billing.Application.Health;
+
+            internal static class Closed
+            {
+                public static Error Now() => Error.Conflict("health.closed", "Closed for the night.");
+            }
+
+            internal sealed class PingHandler : IOperationHandler<Ping, Pong>
+            {
+                public Task<Result<Pong>> HandleAsync(Ping operation, OperationContext context, CancellationToken ct) =>
+                    Task.FromResult<Result<Pong>>(Closed.Now());
+            }
+            """);
+        var rebuild = await Processes.DotnetAsync(app, ["build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], Rebuild, Ct,
+            new Dictionary<string, string> { ["NUGET_PACKAGES"] = restored });
+        Assert.True(rebuild.Code == 0, rebuild.Output);
+        var refused = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
+            "-class", "Acme.Billing.Tests.Health.PingTests"], Run, Ct);
+        Assert.NotEqual(0, refused.Code);
+        Assert.Contains("health.ping failed with 'health.closed', which it doesn't declare", refused.Output, StringComparison.Ordinal);
     }
 }
 

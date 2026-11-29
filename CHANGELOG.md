@@ -230,6 +230,10 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   says it all. It never asks without a terminal (an agent, CI) or with `--yes`, and an answer a flag gave isn't asked
   again. Plain lines read and written, no package. The flag is `--ask`, not `--interactive`: `dotnet tool exec` takes
   `--interactive` as its own, so through `dnx` it never reached `new`.
+- `dotnet levee new`'s `PipelineFixture` turns on `RefuseUndeclaredErrors`, so a handler failing with a code its operation
+  doesn't declare (through a helper LEVEE110 doesn't follow) fails the app's pipeline tests, naming the code, where
+  production only logs it. It's set on the options the Host registered, after the Host is built: the Host's own
+  `AddLeveeOperations` takes none a test can reach, and no setting reads them.
 
 ### Documentation
 - [What a key names](docs/providers.md#what-a-key-names): a key names each distinct send the app means, so it's a send

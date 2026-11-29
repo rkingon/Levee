@@ -316,10 +316,12 @@ internal static partial class NewApp
             [$"tests/{name}.Tests/{name}.Tests.csproj"] = Project("Test", references: [$"../../src/{name}.Host/{name}.Host.csproj"],
                 packages: ["Levee.Testing", "Microsoft.AspNetCore.Mvc.Testing", "Microsoft.NET.Test.Sdk", "xunit.v3", "xunit.runner.visualstudio"], test: true),
             [$"tests/{name}.Tests/PipelineFixture.cs"] = $$"""
+                using Levee;
                 using Levee.Testing;
                 using Microsoft.AspNetCore.Hosting;
                 using Microsoft.AspNetCore.Mvc.Testing;
                 using Microsoft.EntityFrameworkCore;
+                using Microsoft.Extensions.DependencyInjection;
                 using {{name}}.Adapters;
                 using {{name}}.Host;
 
@@ -351,6 +353,9 @@ internal static partial class NewApp
                             },{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
                         }, TestContext.Current.CancellationToken);
                         Host = _app.WithWebHostBuilder(host => host.UseSetting("ConnectionStrings:Postgres", _postgres.App));
+                        // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
+                        // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
+                        Host.Services.GetRequiredService<LeveeOptions>().RefuseUndeclaredErrors = true;
                     }
 
                     public async ValueTask DisposeAsync()
