@@ -105,14 +105,14 @@ public sealed class TestingTests
         await using var postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
         {
             Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
-            Database = "shop",
-            Grants = "grant connect on database shop to app;",
+            Database = "billing",
+            Grants = "grant connect on database billing to app;",
         }, Ct);
 
         await using var app = new NpgsqlConnection(postgres.App);
         await app.OpenAsync(Ct);
         await using var database = new NpgsqlCommand("select current_database()", app);
-        Assert.Equal("shop", await database.ExecuteScalarAsync(Ct));
+        Assert.Equal("billing", await database.ExecuteScalarAsync(Ct));
     }
 
     private static readonly string OxbowTables = string.Join("\n", global::Oxbow.OxbowSchema.GetMigrations(0).Select(m => m.Sql));

@@ -12,7 +12,7 @@ namespace Levee;
 [Brief("Something from outside the application (data, a vendor, a store)",
     Shape = "A port: an interface in Application marked [Port], named for the need, implemented in an Adapter project. Several, chosen by a setting: [Port(SelectedBy = \"Providers:Name\")], and [Adapter(\"name\")] on each.",
     Index = "`[Port]` on an interface in Application, `[Adapter(\"name\")]` on each implementation",
-    Doc = "README.md#Ports and adapters")]
+    Doc = "docs/shape.md#Ports and adapters")]
 public sealed class PortAttribute : Attribute
 {
     /// <summary>
@@ -76,7 +76,7 @@ public sealed class AdapterSetupAttribute : Attribute;
 [Brief("One of several adapters, chosen at run time by name (a launcher per workbench)",
     Shape = "[Port(Many = true)] with each adapter named ([Adapter(\"ecs\")]), taken as IAdapters<TPort> and asked for one by name: never a service locator.",
     Index = "`[Port(Many = true)]`, taken as `IAdapters<TPort>`",
-    Doc = "README.md#Ports and adapters")]
+    Doc = "docs/shape.md#Ports and adapters")]
 public interface IAdapters<TPort>
     where TPort : class
 {

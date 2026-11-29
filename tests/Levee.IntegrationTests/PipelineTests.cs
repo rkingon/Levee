@@ -1260,15 +1260,15 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     public async Task Isolation_holds_on_a_table_and_column_named_as_EF_maps_them()
     {
         await postgres.ExecuteAsync("""
-            create table "WorkOrders" ("Id" uuid primary key, "ShopId" text not null);
-            create schema "Repairs";
-            create table "Repairs"."WorkOrders" ("Id" uuid primary key, "ShopId" text not null);
-            create table work_orders (id uuid primary key, shop_id text not null);
-            """ + LeveeSchema.Isolation("WorkOrders", "ShopId") + LeveeSchema.Isolation("Repairs.WorkOrders", "ShopId")
-            + LeveeSchema.Isolation("work_orders", "shop_id"));
+            create table "Tickets" ("Id" uuid primary key, "TeamId" text not null);
+            create schema "Support";
+            create table "Support"."Tickets" ("Id" uuid primary key, "TeamId" text not null);
+            create table tickets (id uuid primary key, team_id text not null);
+            """ + LeveeSchema.Isolation("Tickets", "TeamId") + LeveeSchema.Isolation("Support.Tickets", "TeamId")
+            + LeveeSchema.Isolation("tickets", "team_id"));
         try
         {
-            foreach (var (table, column) in new[] { ("\"WorkOrders\"", "\"ShopId\""), ("\"Repairs\".\"WorkOrders\"", "\"ShopId\""), ("work_orders", "shop_id") })
+            foreach (var (table, column) in new[] { ("\"Tickets\"", "\"TeamId\""), ("\"Support\".\"Tickets\"", "\"TeamId\""), ("tickets", "team_id") })
             {
                 await AsAppAsync("acme", $"insert into {table} values (gen_random_uuid(), 'acme')");
                 var outside = await Assert.ThrowsAsync<PostgresException>(() => AsAppAsync("acme", $"insert into {table} values (gen_random_uuid(), 'globex')"));
@@ -1277,13 +1277,13 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
                 Assert.Equal(0L, await AsAppAsync("globex", $"select count(*) from {table}"));
             }
             // The start check finds each one's policy, however it's named.
-            Assert.Null(await RefusalOrNull<WorkOrdersDb>(postgres.App));
-            Assert.Null(await RefusalOrNull<RepairsWorkOrdersDb>(postgres.App));
-            Assert.Null(await RefusalOrNull<SnakeWorkOrdersDb>(postgres.App));
+            Assert.Null(await RefusalOrNull<TicketsDb>(postgres.App));
+            Assert.Null(await RefusalOrNull<SupportTicketsDb>(postgres.App));
+            Assert.Null(await RefusalOrNull<SnakeTicketsDb>(postgres.App));
         }
         finally
         {
-            await postgres.ExecuteAsync("""drop table "WorkOrders", work_orders; drop schema "Repairs" cascade;""");
+            await postgres.ExecuteAsync("""drop table "Tickets", tickets; drop schema "Support" cascade;""");
         }
     }
 
@@ -1307,19 +1307,19 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     [Theory]
-    [InlineData("work\"orders", "shop_id")]
-    [InlineData("a.b.c", "shop_id")]
-    [InlineData("work_orders; drop table x", "shop_id")]
-    [InlineData("work_orders", "shop id")]
-    [InlineData("work_orders", "\"ShopId\"")]
-    [InlineData("", "shop_id")]
-    [InlineData("WorkOrders\n", "shop_id")]
-    [InlineData("work_orders", "ShopId\n")]
+    [InlineData("tick\"ets", "team_id")]
+    [InlineData("a.b.c", "team_id")]
+    [InlineData("tickets; drop table x", "team_id")]
+    [InlineData("tickets", "team id")]
+    [InlineData("tickets", "\"TeamId\"")]
+    [InlineData("", "team_id")]
+    [InlineData("Tickets\n", "team_id")]
+    [InlineData("tickets", "TeamId\n")]
     public void A_name_Levee_cant_quote_is_refused(string table, string column)
     {
         var refused = Assert.Throws<ArgumentException>(() => LeveeSchema.Isolation(table, column));
         Assert.Contains("Fix: pass the name as the model maps it", refused.Message, StringComparison.Ordinal);
-        if (column == "shop_id")
+        if (column == "team_id")
         {
             Assert.Throws<ArgumentException>(() => LeveeSchema.Shared(table));
             Assert.Throws<ArgumentException>(() => LeveeSchema.AppendOnly(table));
@@ -1344,26 +1344,26 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         return result;
     }
 
-    private sealed record WorkOrder(Guid Id, string ShopId);
+    private sealed record Ticket(Guid Id, string TeamId);
 
-    private sealed class WorkOrdersDb(DbContextOptions<WorkOrdersDb> options) : DbContext(options)
+    private sealed class TicketsDb(DbContextOptions<TicketsDb> options) : DbContext(options)
     {
-        protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<WorkOrder>().ToTable("WorkOrders");
+        protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<Ticket>().ToTable("Tickets");
     }
 
-    private sealed class RepairsWorkOrdersDb(DbContextOptions<RepairsWorkOrdersDb> options) : DbContext(options)
+    private sealed class SupportTicketsDb(DbContextOptions<SupportTicketsDb> options) : DbContext(options)
     {
-        protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<WorkOrder>().ToTable("WorkOrders", "Repairs");
+        protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<Ticket>().ToTable("Tickets", "Support");
     }
 
-    private sealed class SnakeWorkOrdersDb(DbContextOptions<SnakeWorkOrdersDb> options) : DbContext(options)
+    private sealed class SnakeTicketsDb(DbContextOptions<SnakeTicketsDb> options) : DbContext(options)
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder) =>
-            modelBuilder.Entity<WorkOrder>(e =>
+            modelBuilder.Entity<Ticket>(e =>
             {
-                e.ToTable("work_orders");
+                e.ToTable("tickets");
                 e.Property(w => w.Id).HasColumnName("id");
-                e.Property(w => w.ShopId).HasColumnName("shop_id");
+                e.Property(w => w.TeamId).HasColumnName("team_id");
             });
     }
 

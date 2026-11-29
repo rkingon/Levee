@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The reference pages are read from the code they describe: each test renders one and holds the committed page to it. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Levee.Cli/Levee.Cli.csproj" />
+    <ProjectReference Include="../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Levee.Client/Levee.Client.csproj" />
+    <ProjectReference Include="../../src/Levee.Http/Levee.Http.csproj" />
+    <ProjectReference Include="../../src/Levee.Mcp/Levee.Mcp.csproj" />
+    <ProjectReference Include="../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
+    <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+  </ItemGroup>
+</Project>

@@ -219,3 +219,5 @@ The observation each span and the metric are written from (who refused, whether 
 outcome) is what alpha.5's product analytics reads too: one event per dispatched call. A subscription's close isn't
 observed or logged today; a stream's failure mid-way is logged under the request's trace. Both become observations with
 alpha.5.
+
+<!-- guide: pending -->

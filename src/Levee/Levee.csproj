@@ -20,6 +20,8 @@
     <InternalsVisibleTo Include="Levee.Testing" />
     <InternalsVisibleTo Include="Levee.Tests" />
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
+    <!-- The reference pages read the registries they are generated from. -->
+    <InternalsVisibleTo Include="Levee.Docs.Tests" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />

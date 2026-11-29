@@ -46,7 +46,11 @@
   <Target Name="_LeveePackedReadme" BeforeTargets="_GetPackageFiles" Condition="'$(IsPackable)' == 'true'">
     <PropertyGroup>
       <_LeveeReadme>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)README.md'))</_LeveeReadme>
-      <_LeveeReadme>$([System.Text.RegularExpressions.Regex]::Replace($(_LeveeReadme), '\]\(docs/([a-z0-9-]+)\.md', ']($(LeveeDocs)$1/'))</_LeveeReadme>
+      <_LeveeReadme>$([System.Text.RegularExpressions.Regex]::Replace($(_LeveeReadme), '\]\(docs/([a-z0-9/-]+)\.md', ']($(LeveeDocs)$1/'))</_LeveeReadme>
+      <_LeveeReadme>$(_LeveeReadme.Replace('](docs/decisions/)', ']($(LeveeDocs)decisions/)'))</_LeveeReadme>
+      <!-- The repository's README says it's a pre-release; the package's names the release it is. -->
+      <_LeveeReadme>$(_LeveeReadme.Replace('> **Pre-release.**', '> **$(_LeveeRelease).**'))</_LeveeReadme>
+      <_LeveeReadme>$(_LeveeReadme.Replace('levee.cli@&lt;version&gt;', 'levee.cli@$(_LeveeRelease)'))</_LeveeReadme>
       <_LeveeReadme>$(_LeveeReadme.Replace('](https://rkingon.github.io/Levee/llms-full.txt)', ']($(LeveeDocs)llms-full.txt)'))</_LeveeReadme>
     </PropertyGroup>
     <WriteLinesToFile File="$(IntermediateOutputPath)README.md" Lines="$([MSBuild]::Escape($(_LeveeReadme)))" Overwrite="true" WriteOnlyWhenDifferent="true" />

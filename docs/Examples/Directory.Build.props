@@ -1,0 +1,8 @@
+<Project>
+  <!-- The docs' examples compile as an app's projects do, each in its role, with Levee's generator and analyzers. -->
+  <Import Project="../../Directory.Build.props" />
+  <Import Project="../../src/Levee/build/Levee.props" />
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../../src/Levee.Analyzers/Levee.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

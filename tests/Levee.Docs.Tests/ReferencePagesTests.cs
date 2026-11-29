@@ -1,0 +1,121 @@
+using System.Text.RegularExpressions;
+
+namespace Levee.Docs.Tests;
+
+/// <summary>
+/// Each reference page is what the code says, so it can't drift: rendered here and held to the committed page, which
+/// <c>LEVEE_DOCS_WRITE=1</c> rewrites.
+/// </summary>
+public sealed partial class ReferencePagesTests
+{
+    [Fact]
+    public void What_the_build_says_is_the_descriptors() => Repo.Holds("docs/reference/rule-messages.md", ReferencePages.RuleMessages());
+
+    [Fact]
+    public void The_needs_are_the_briefs() => Repo.Holds("docs/reference/needs.md", ReferencePages.Needs());
+
+    [Fact]
+    public void The_cli_is_the_command_table() => Repo.Holds("docs/reference/cli.md", ReferencePages.CliPage());
+
+    [Fact]
+    public void The_roles_are_the_analyzers_role_graph() => Repo.Holds("docs/reference/roles.md", ReferencePages.Roles());
+
+    [Fact]
+    public void The_error_codes_are_LeveeErrors() => Repo.Holds("docs/reference/errors.md", ReferencePages.Errors());
+
+    [Fact]
+    public void The_startup_checks_are_the_registry() => Repo.Holds("docs/reference/startup-checks.md", ReferencePages.StartupChecks());
+
+    [Fact]
+    public void The_options_are_the_options_types() => Repo.Holds("docs/reference/options.md", ReferencePages.Options());
+
+    [Theory]
+    [InlineData("README.md")]
+    [InlineData("docs/quickstart.md")]
+    public void The_package_table_is_each_packages_description(string page) => Repo.HoldsBlock(page, "packages", ReferencePages.PackageTable());
+
+    [Fact]
+    public void Every_rule_explained_is_one_the_build_raises_under_the_same_title()
+    {
+        var explained = RuleHeading().Matches(Repo.Read("docs/rules.md")).ToDictionary(m => m.Groups["id"].Value, m => m.Groups["title"].Value, StringComparer.Ordinal);
+        var raised = ReferencePages.Descriptors.GroupBy(d => d.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Select(d => d.Title.ToString(System.Globalization.CultureInfo.InvariantCulture)).Distinct(StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
+
+        Assert.Equal(raised.Keys.Order(StringComparer.Ordinal), explained.Keys.Order(StringComparer.Ordinal));
+        Assert.All(raised, r => Assert.Equal([explained[r.Key]], r.Value));
+    }
+
+    [Fact]
+    public void Every_code_of_Levees_own_declares_its_kind_and_what_it_means()
+    {
+        var codes = ReferencePages.Codes();
+
+        Assert.All(codes, c => Assert.True(c.Kind is not null && !string.IsNullOrWhiteSpace(c.Means), $"{c.Name} needs [LeveeCode(kind)] and a <summary>."));
+        Assert.Equal(LeveeErrors.All.Order(StringComparer.Ordinal), codes.Select(c => c.Value).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void Every_startup_check_says_its_fix_and_is_raised_somewhere()
+    {
+        var checks = ReferencePages.Checks();
+        var source = string.Concat(Directory.GetFiles(Repo.Path("src"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Select(File.ReadAllText));
+
+        Assert.NotEmpty(checks);
+        Assert.All(checks, c => Assert.Contains(" Fix: ", c.Message, StringComparison.Ordinal));
+        Assert.All(checks, c => Assert.True(source.Contains($"{c.Declared}.{c.Name}.Format(", StringComparison.Ordinal), $"{c.Declared}.{c.Name} is declared but never refuses."));
+    }
+
+    [Fact]
+    public async Task Every_command_the_reference_lists_is_one_the_tool_runs_and_nothing_else_runs()
+    {
+        var dir = Directory.CreateTempSubdirectory("levee-docs-").FullName;
+        try
+        {
+            foreach (var command in Levee.Cli.Cli.Commands)
+            {
+                using var error = new StringWriter();
+                await Levee.Cli.Cli.RunAsync([.. command.Name], TextWriter.Null, error, dir);
+
+                Assert.DoesNotContain("There's no command", error.ToString(), StringComparison.Ordinal);
+                Assert.DoesNotContain(" is one of: ", error.ToString(), StringComparison.Ordinal);
+            }
+            using var unknown = new StringWriter();
+            Assert.Equal(1, await Levee.Cli.Cli.RunAsync(["publish"], TextWriter.Null, unknown, dir));
+            Assert.Contains("There's no command publish.", unknown.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task The_packed_README_names_the_release_it_is_and_the_tool_at_it()
+    {
+        // As Pack writes it into each package (nuget.org's page), for a release the build is given.
+        var dir = Directory.CreateTempSubdirectory("levee-readme-").FullName + Path.DirectorySeparatorChar;
+        try
+        {
+            using var build = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("dotnet",
+                ["msbuild", Repo.Path("src", "Levee", "Levee.csproj"), "-nologo", "-t:_LeveePackedReadme", "-p:Version=0.0.1-alpha.5", $"-p:IntermediateOutputPath={dir}"])
+            { RedirectStandardOutput = true, RedirectStandardError = true })!;
+            var log = await build.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            await build.WaitForExitAsync(TestContext.Current.CancellationToken);
+            Assert.True(build.ExitCode == 0, log);
+            var readme = await File.ReadAllTextAsync(Path.Combine(dir, "README.md"), TestContext.Current.CancellationToken);
+
+            Assert.Contains("> **0.0.1-alpha.5.**", readme, StringComparison.Ordinal);
+            Assert.Contains("dotnet tool exec levee.cli@0.0.1-alpha.5 new Acme.Billing", readme, StringComparison.Ordinal);
+            Assert.DoesNotContain("<version>", readme.Replace("Levee/v/<version>/", "", StringComparison.Ordinal), StringComparison.Ordinal);
+            Assert.Contains("](https://rkingon.github.io/Levee/v/0.0.1-alpha.5/quickstart/)", readme, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [GeneratedRegex(@"^## (?<id>LEVEE\d{3}): (?<title>.+)$", RegexOptions.Multiline)]
+    private static partial Regex RuleHeading();
+}

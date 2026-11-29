@@ -91,7 +91,7 @@ public sealed class BriefTests
 
         var problems = MissingDocs([
             Shape("docs/jobs.md#Scheduled work"),
-            // The site serves docs/README.md at /docs/, not /README/.
+            // docs/README.md is the repository's index, not a page the site serves.
             Shape("docs/README.md"),
             Shape("docs/jobs.md#Nightly work"),
             Shape("docs/cron.md"),
@@ -99,7 +99,8 @@ public sealed class BriefTests
             Shape("docs/rules.md#LEVEE001: Every Levee project declares its role"),
         ]);
 
-        Assert.Equal(4, problems.Count);
+        Assert.Equal(5, problems.Count);
+        Assert.Contains(problems, p => p.Contains($"{Brief.Site}README/ is no page the site serves", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.Contains($"{Brief.Site}jobs/#nightly-work: docs/jobs.md has no heading there", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.Contains($"{Brief.Site}cron/ is no page the site serves", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.Contains("LEVEE999 is no rule", StringComparison.Ordinal));
@@ -109,12 +110,12 @@ public sealed class BriefTests
     [Fact]
     public void The_site_names_its_pages_as_the_brief_reads_them()
     {
-        // The routes MissingDocs holds a brief's URL to are these, from the site's own pages().
+        // The routes MissingDocs holds a brief's URL to are docs/sidebar.json's, each docs/<slug>.md at <slug>/.
+        Assert.Contains("docs/operations.md", Routes.Values);
+        Assert.Equal("docs/reference/needs.md", Routes["reference/needs/"]);
+        Assert.Equal(Brief.Site + "reference/needs/#a-live-screen", Brief.Where("docs/reference/needs.md#A live screen"));
         var source = File.ReadAllText(Path.Combine(Repo, "site", "src", "lib", "source.mjs"));
-
-        Assert.Contains("{ source: 'README.md', slug: 'overview'", source, StringComparison.Ordinal);
-        Assert.Contains(".filter((file) => file.endsWith('.md') && file !== 'rules.md')", source, StringComparison.Ordinal);
-        Assert.Contains("slug: file === 'README.md' ? 'docs' : path.basename(file, '.md')", source, StringComparison.Ordinal);
+        Assert.Contains("const source = `docs/${slug}.md`;", source, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -128,7 +129,7 @@ public sealed class BriefTests
         Assert.Equal((0, ""), (code, error.ToString()));
         var brief = output.ToString();
         Assert.StartsWith($"# Levee {Levee.Cli.Cli.Version}: an agent's brief", brief, StringComparison.Ordinal);
-        // The alpha.3 repair shop trial's agent hand-built an outbox and a hosted loop: each of these has its shape.
+        // An alpha.3 trial's agent hand-built an outbox and a hosted loop: each of these has its shape.
         foreach (var (need, shape, doc) in new[]
         {
             ("### An edit two people may make at once", "- `IVersionedOperation<TId>`: ", "`dotnet levee explain LEVEE114`"),
@@ -140,8 +141,8 @@ public sealed class BriefTests
             ("### A vendor's API over HTTP", "- `dotnet levee generate adapter`: ", $"{Brief.Site}providers/#scaffolding-an-adapter"),
             ("### Who changed a record, and when", "- `IAggregateHistory`: ", $"{Brief.Site}postgres/#per-operation"),
             // A workflow's shape is briefed on its command: the old scaffold's AGENTS.md said it, and nothing else did.
-            ("### A change to an operation clients or queued jobs were built against", "- `dotnet levee diff`: Keep the old shape beside the new", $"{Brief.Site}catalog/#what-strands-whom"),
-            ("### Seeing what the platform serves", "- `dotnet levee catalog`: ", $"{Brief.Site}catalog/#whats-in-it"),
+            ("### A change to an operation clients or queued jobs were built against", "- `dotnet levee diff`: Keep the old shape beside the new", $"{Brief.Site}clients/#what-strands-whom"),
+            ("### Seeing what the platform serves", "- `dotnet levee catalog`: ", $"{Brief.Site}clients/#whats-in-it"),
         })
         {
             var at = brief.IndexOf(need, StringComparison.Ordinal);
@@ -218,7 +219,7 @@ public sealed class BriefTests
     [Fact]
     public void An_identifier_with_a_fixed_format_is_briefed_as_a_value_object_with_its_pattern()
     {
-        // In each alpha.5 Astra trial an identifier with a fixed format was a bare string checked in a handler: the need
+        // In each alpha.5 trial an identifier with a fixed format was a bare string checked in a handler: the need
         // named an email, a postcode and a typed id, none of which reads as one.
         var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[ValueObject]");
 
@@ -230,7 +231,7 @@ public sealed class BriefTests
     [Fact]
     public void A_keyed_vendor_send_is_briefed_as_keyed_by_a_send_id_the_job_carries()
     {
-        // Both alpha.5 Astra trials keyed a send by the id of what it was about, so a second send about it was answered as
+        // Both alpha.5 trials keyed a send by the id of what it was about, so a second send about it was answered as
         // the first; a version the caller read is shared by two sends one edit decides.
         var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[ProviderAction]" && s.Text.Contains("Acts.ByKey", StringComparison.Ordinal));
 
@@ -255,7 +256,7 @@ public sealed class BriefTests
     [Fact]
     public void A_keyed_vendor_sends_index_line_names_the_send_id_not_the_thing_its_about()
     {
-        // The third alpha.5 Astra trial read the index alone and keyed by the entity: "once per thing it's for" reads as
+        // The third alpha.5 trials read the index alone and keyed by the entity: "once per thing it's for" reads as
         // one key per entity, and nothing on the line said where the send id comes from.
         var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[ProviderAction]" && s.Text.Contains("Acts.ByKey", StringComparison.Ordinal));
 
@@ -294,15 +295,21 @@ public sealed class BriefTests
     public void Guidance_an_app_reads_names_none_of_the_trial_specs_own_words()
     {
         // Guidance tuned to the trial's spec would pass the trial and teach no other app: its examples are their own.
-        var words = new Regex(@"partshub|work ?orders?|\bshops?\b|\bmechanics?\b|\bvins?\b|repair shop|/status/|MapStatusPage", RegexOptions.IgnoreCase);
-        var shipped = new[] { Path.Combine(Repo, "README.md") }
-            .Concat(Directory.GetFiles(Path.Combine(Repo, "docs"), "*.md").Where(f => Path.GetFileName(f) != "decisions.md"))
+        var words = new Regex(@"partshub|work ?orders?|\bshops?\b|\bmechanics?\b|\bvins?\b|repair shop|/status/|MapStatusPage|\bastra\b", RegexOptions.IgnoreCase);
+        // The tests too: they're as public as the docs, and an example in one is copied as readily.
+        var shipped = new[] { Path.Combine(Repo, "README.md"), Path.Combine(Repo, "CHANGELOG.md") }
+            .Concat(Directory.GetFiles(Path.Combine(Repo, "tests"), "*.cs", SearchOption.AllDirectories))
+            // The decisions too: each names where it came from neutrally (a trial), never the trial's scenario.
+            .Concat(Directory.GetFiles(Path.Combine(Repo, "docs"), "*.md", SearchOption.AllDirectories))
             .Concat(Directory.GetFiles(Path.Combine(Repo, "src"), "*.cs", SearchOption.AllDirectories)
                 .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
                     && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)));
 
-        Assert.Empty(shipped.SelectMany(f => File.ReadLines(f).Select((line, n) => (f, n, line)))
-            .Where(l => words.IsMatch(l.line)).Select(l => $"{Path.GetRelativePath(Repo, l.f)}:{l.n + 1}: {l.line.Trim()}"));
+        Assert.Empty(shipped.Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .SelectMany(f => File.ReadLines(f).Select((line, n) => (f, n, line)))
+            // This test's own pattern names them.
+            .Where(l => words.IsMatch(l.line) && !l.line.Contains("new Regex(", StringComparison.Ordinal)).Select(l => $"{Path.GetRelativePath(Repo, l.f)}:{l.n + 1}: {l.line.Trim()}"));
     }
 
     [Fact]
@@ -312,12 +319,12 @@ public sealed class BriefTests
     }
 
     [Theory]
-    [InlineData("README.md#An operation", "overview/#an-operation")]
+    [InlineData("docs/operations.md#An operation", "operations/#an-operation")]
     [InlineData("docs/jobs.md#Long-running work", "jobs/#long-running-work")]
     [InlineData("docs/providers.md#Coming from SafeToRepeat or Repeats", "providers/#coming-from-safetorepeat-or-repeats")]
-    [InlineData("docs/catalog.md#What it can't see", "catalog/#what-it-cant-see")]
+    [InlineData("docs/clients.md#What it can't see", "clients/#what-it-cant-see")]
     [InlineData("docs/subscriptions.md", "subscriptions/")]
-    [InlineData("docs/README.md", "docs/")]
+    [InlineData("docs/reference/needs.md", "reference/needs/")]
     [InlineData("LEVEE021", "`dotnet levee explain LEVEE021`")]
     public void A_doc_is_read_where_the_site_puts_it(string doc, string where)
     {
@@ -429,7 +436,7 @@ public sealed class BriefTests
             var hash = route.IndexOf('#', StringComparison.Ordinal);
             if (!Routes.TryGetValue(hash < 0 ? route : route[..hash], out var page))
             {
-                problems.Add($"{at}{where} is no page the site serves (README.md or docs/*.md; a rule by its id).");
+                problems.Add($"{at}{where} is no page the site serves (one docs/sidebar.json lists; a rule by its id).");
             }
             else if (hash >= 0 && Headings(Path.Combine(Repo, page)).Count(h => Brief.Anchor(h) == route[(hash + 1)..]) != 1)
             {
@@ -458,14 +465,18 @@ public sealed class BriefTests
 
     internal static string Repo { get; } = FindRepo();
 
-    /// <summary>What the site serves at each page's route, as its pages() names them (held by a test of its own).</summary>
-    private static Dictionary<string, string> Routes { get; } = new(
-        Directory.GetFiles(Path.Combine(Repo, "docs"), "*.md")
-            .Select(f => Path.GetFileName(f))
-            .Where(f => f != "rules.md")
-            .Select(f => KeyValuePair.Create(f == "README.md" ? "docs/" : $"{Path.GetFileNameWithoutExtension(f)}/", $"docs/{f}"))
-            .Append(KeyValuePair.Create("overview/", "README.md")),
-        StringComparer.Ordinal);
+    /// <summary>What the site serves from a file at each page's route, as docs/sidebar.json lists them.</summary>
+    internal static Dictionary<string, string> Routes { get; } = SitePages().ToDictionary(slug => $"{slug}/", slug => $"docs/{slug}.md", StringComparer.Ordinal);
+
+    /// <summary>docs/sidebar.json's pages that are files, not generated (the rules, the decisions).</summary>
+    internal static IEnumerable<string> SitePages()
+    {
+        using var manifest = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Repo, "docs", "sidebar.json")));
+        var generated = manifest.RootElement.GetProperty("generated").EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+        return manifest.RootElement.GetProperty("sections").EnumerateArray()
+            .SelectMany(s => s.GetProperty("pages").EnumerateArray().Select(p => p.GetString()!))
+            .Where(slug => !generated.Contains(slug)).ToList();
+    }
 
     private static string FindRepo()
     {

@@ -62,7 +62,8 @@ internal static class Probe
             .WithSpecificDiagnosticOptions((settings.NoWarn ?? []).Select(id => KeyValuePair.Create(id, ReportDiagnostic.Suppress)));
         var parse = CSharpParseOptions.Default.WithDocumentationMode(settings.Documented ? DocumentationMode.Diagnose : DocumentationMode.Parse);
         var compilation = CSharpCompilation.Create(assembly, [CSharpSyntaxTree.ParseText(source, parse, path: settings.Path ?? $"{assembly}.cs")],
-            [.. Framework, .. references, .. references.Any(r => r.Display?.EndsWith("Levee.dll", StringComparison.Ordinal) == true) ? LeveeDependencies : []],
+            // One assembly per file name, the first given: a project's own references repeat the framework and Levee's dependencies.
+            DistinctFiles([.. Framework, .. references, .. references.Any(r => r.Display?.EndsWith("Levee.dll", StringComparison.Ordinal) == true) ? LeveeDependencies : []]),
             compilationOptions);
         var properties = new Dictionary<string, string>(settings.Properties ?? new Dictionary<string, string>());
         if (settings.Role.Length > 0)
@@ -75,6 +76,12 @@ internal static class Probe
         var analyzers = Analyzers;
         var analyzed = await generated.WithAnalyzers([.. analyzers], new AnalyzerOptions([], options)).GetAllDiagnosticsAsync();
         return new Output(generated, [.. generatorErrors.Concat(analyzed).Where(d => d.Severity == DiagnosticSeverity.Error)]);
+    }
+
+    private static IEnumerable<MetadataReference> DistinctFiles(IEnumerable<MetadataReference> references)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        return references.Where(r => r is not PortableExecutableReference { FilePath: { } path } || seen.Add(Path.GetFileName(path)));
     }
 
     private sealed class BuildOptions(IReadOnlyDictionary<string, string> properties, IReadOnlyDictionary<string, string> config) : AnalyzerConfigOptionsProvider
