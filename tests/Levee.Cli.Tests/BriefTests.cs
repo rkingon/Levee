@@ -49,7 +49,7 @@ public sealed class BriefTests
     public void An_unbriefed_shape_a_stale_reason_and_a_companion_its_brief_doesnt_name_all_fail()
     {
         Brief.PublicType Type(string name, bool briefed = false, string shape = "A shape.", string? display = null, string need = "A need") =>
-            new(name, display ?? name, IsInterface: true, IsAttribute: false, briefed ? [new(need, display ?? name, shape, "LEVEE001")] : []);
+            new(name, display ?? name, IsInterface: true, IsAttribute: false, briefed ? [new(need, display ?? name, shape, "LEVEE001", $"`{display ?? name}`")] : []);
         var types = new[]
         {
             Type("Levee.INew"),
@@ -87,7 +87,7 @@ public sealed class BriefTests
     [Fact]
     public void A_doc_naming_no_page_no_heading_or_no_rule_fails()
     {
-        Brief.Shape Shape(string doc) => new("A need", "IShape", "A shape.", doc);
+        Brief.Shape Shape(string doc) => new("A need", "IShape", "A shape.", doc, "`IShape`");
 
         var problems = MissingDocs([
             Shape("docs/jobs.md#Scheduled work"),
@@ -160,13 +160,107 @@ public sealed class BriefTests
         Assert.Contains("- Fix: change tracked state and return; take IFlush", brief, StringComparison.Ordinal);
         Assert.Contains("record the change with `dotnet levee catalog --write`, in the same change", brief, StringComparison.Ordinal);
         // A brace the descriptor escapes for formatting is one brace, as the build prints it: this is C# to paste.
-        Assert.Contains("\n- Fix: write the request, its key on it, as the request SendAsync is passed: vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey($\"order-{orderId}\"), ct)\n", brief, StringComparison.Ordinal);
+        Assert.Contains("\n- Fix: write the request, its key on it, as the request SendAsync is passed: vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey(sendId), ct)\n", brief, StringComparison.Ordinal);
+        Assert.Contains("\n- Fix: take the key as a parameter of the action, a send id naming the one send it's for (WithIdempotencyKey(sendId)), made by the operation that decides to send and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own;", brief, StringComparison.Ordinal);
         Assert.DoesNotContain("{{", brief, StringComparison.Ordinal);
         Assert.Contains("A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed.", brief, StringComparison.Ordinal);
         // What the build found is the finding's, never a placeholder in the brief.
         Assert.DoesNotContain("{0}", brief, StringComparison.Ordinal);
         Assert.Contains("a method on … that enforces its invariants", brief, StringComparison.Ordinal);
         Assert.DoesNotContain("(dotnet levee explain LEVEE", brief, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_brief_indexes_every_need_with_what_to_write_before_any_entry_and_within_its_first_hundred_lines()
+    {
+        // Both alpha.5 trial agents read the brief through `head -100` and `head -110`: the needs sorted past that (who
+        // may do what, work after a commit) went unread, and each was built by hand.
+        using var output = new StringWriter();
+        await Levee.Cli.Cli.RunAsync(["brief"], output, TextWriter.Null, Path.GetTempPath());
+        var lines = output.ToString().Split('\n');
+
+        var index = Array.IndexOf(lines, "## Index");
+        var entries = Array.IndexOf(lines, "## Needs");
+        var rules = Array.IndexOf(lines, "## Rules");
+        Assert.InRange(index, 0, entries);
+        Assert.InRange(entries, 0, 100);
+        Assert.InRange(rules, entries, lines.Length);
+        Assert.DoesNotContain(lines[..entries], l => l.StartsWith("### ", StringComparison.Ordinal));
+        var needs = Brief.Shapes(Types).GroupBy(s => s.Need, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
+        Assert.Equal(
+            needs.Select(n => $"- {n.Key} → {string.Join("; ", n.OrderBy(s => s.Type, StringComparer.Ordinal).Select(s => s.Index))}"),
+            lines[(index + 1)..entries].Where(l => l.Length > 0));
+        Assert.Equal(needs.Select(n => n.Key), lines[entries..rules].Where(l => l.StartsWith("### ", StringComparison.Ordinal)).Select(l => l[4..]));
+        // A row names what to write, so two needs with the same row (two of [ProviderAction]'s) say nothing apart.
+        var labels = needs.Select(n => string.Join("; ", n.Select(s => s.Index))).ToList();
+        Assert.Equal(labels.Count, labels.Distinct(StringComparer.Ordinal).Count());
+        foreach (var (need, writes) in new[]
+        {
+            ("A vendor call that acts once per thing it's for", "`[ProviderAction(\"name\", Acts.ByKey)]`"),
+            ("A vendor call that's billed per request", "`[ProviderAction(..., Billed = true)]`"),
+            ("Work after a commit", "`AddLeveeOxbow(o => ...).AddLeveeJobs()`"),
+            ("Agents calling the platform's operations as tools", "`.WithLeveeOperations()`"),
+            ("A record that outlives the operation's rollback", "an internal operation sent as the system by Composition"),
+        })
+        {
+            Assert.Contains(writes, Assert.Single(lines[index..entries], l => l.StartsWith($"- {need}", StringComparison.Ordinal)), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void The_index_is_each_needs_labels_in_its_entrys_order_and_a_label_defaults_to_the_type()
+    {
+        Brief.Shape Shape(string type, string? index = null) => new("A need", type, "A shape.", "LEVEE001", index ?? $"`{type}`");
+
+        Assert.Equal(["`IA`", "writes `IB`"], Brief.Index([Shape("IB", "writes `IB`"), Shape("IA")]));
+    }
+
+    [Fact]
+    public void An_identifier_with_a_fixed_format_is_briefed_as_a_value_object_with_its_pattern()
+    {
+        // In each alpha.5 Astra trial an identifier with a fixed format was a bare string checked in a handler: the need
+        // named an email, a postcode and a typed id, none of which reads as one.
+        var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[ValueObject]");
+
+        Assert.Contains("a code or identifier with a fixed format: a serial number, a registration", shape.Need, StringComparison.Ordinal);
+        Assert.Contains("[ValueObject(typeof(string), Pattern = ", shape.Text, StringComparison.Ordinal);
+        Assert.Contains("Pattern = ...", shape.Index, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_keyed_vendor_send_is_briefed_as_keyed_by_a_send_id_the_job_carries()
+    {
+        // Both alpha.5 Astra trials keyed a send by the id of what it was about, so a second send about it was answered as
+        // the first; a version the caller read is shared by two sends one edit decides.
+        var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[ProviderAction]" && s.Text.Contains("Acts.ByKey", StringComparison.Ordinal));
+
+        Assert.StartsWith("[ProviderAction(\"name\", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId).", shape.Text, StringComparison.Ordinal);
+        Assert.Contains("names each distinct send the app means", shape.Text, StringComparison.Ordinal);
+        Assert.Contains("copies it into the input of the job that sends, whose every run keys on it", shape.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("version", shape.Text, StringComparison.Ordinal);
+        Assert.Equal("docs/providers.md#What a key names", shape.Doc);
+        var page = File.ReadAllText(Path.Combine(Repo, "docs", "providers.md"));
+        var start = page.IndexOf("\n### What a key names\n", StringComparison.Ordinal);
+        var section = page[start..page.IndexOf("\n### ", start + 1, StringComparison.Ordinal)];
+        // The enqueue, what it copies into the job's input, and the send keyed on it.
+        Assert.Contains("jobs.EnqueueAsync(new ChargeSubscription(subscription.Id, period.Amount, SendId: context.NewId().ToString()), null, ct)", section, StringComparison.Ordinal);
+        Assert.Contains(".WithIdempotencyKey(sendId)", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("reopen", section, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Guidance_an_app_reads_names_none_of_the_trial_specs_own_words()
+    {
+        // Guidance tuned to the trial's spec would pass the trial and teach no other app: its examples are their own.
+        var words = new Regex(@"partshub|work ?orders?|\bshops?\b|\bmechanics?\b|\bvins?\b|repair shop|/status/|MapStatusPage", RegexOptions.IgnoreCase);
+        var shipped = new[] { Path.Combine(Repo, "README.md") }
+            .Concat(Directory.GetFiles(Path.Combine(Repo, "docs"), "*.md").Where(f => Path.GetFileName(f) != "decisions.md"))
+            .Concat(Directory.GetFiles(Path.Combine(Repo, "src"), "*.cs", SearchOption.AllDirectories)
+                .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                    && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)));
+
+        Assert.Empty(shipped.SelectMany(f => File.ReadLines(f).Select((line, n) => (f, n, line)))
+            .Where(l => words.IsMatch(l.line)).Select(l => $"{Path.GetRelativePath(Repo, l.f)}:{l.n + 1}: {l.line.Trim()}"));
     }
 
     [Fact]

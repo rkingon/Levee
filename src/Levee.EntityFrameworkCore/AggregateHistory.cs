@@ -47,7 +47,7 @@ internal sealed class PostgresAggregateHistory<TContext>(TContext db) : IAggrega
                 + $"{TypedId(composite.ClrType.Name)}, the rest of its key kept as values on its row."),
             _ => throw new InvalidOperationException(
                 $"No aggregate root in {db.GetType().Name} is keyed by a {idName}, so there's no history to read by one. Fix: read it by the type of the "
-                + $"root's key, {TypedId("WorkOrder")} when it has one: history.OfAsync(order.Id, ct)."),
+                + $"root's key, {TypedId("Invoice")} when it has one: history.OfAsync(invoice.Id, ct)."),
         };
     }
 }

@@ -185,7 +185,7 @@ internal static class VersionedRoots
                 + $"and name it: IVersionedOperation<{composite.ClrType.Name}Id>."),
             _ => (null, $"{name} names the root it edits by a {id.Name}, but no aggregate root in {context} is keyed by one, so there's no root to hold "
                 + "to the version its caller saw. Fix: TId is the type of the root's key, a typed id in Kernel when it has one "
-                + "(public readonly record struct WorkOrderId(Guid Value), its key mapped with HasConversion(id => id.Value, value => new WorkOrderId(value)))."),
+                + "(public readonly record struct InvoiceId(Guid Value), its key mapped with HasConversion(id => id.Value, value => new InvoiceId(value)))."),
         };
     }
 }

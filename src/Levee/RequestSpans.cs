@@ -5,7 +5,7 @@ namespace Levee;
 /// <summary>
 /// Every request's server span holds what Levee's own spans hold: what the platform decided, nothing the caller sent or
 /// that names them. As it stops, its attributes are cut to <see cref="Kept"/>, with <c>url.path</c> its <c>http.route</c>
-/// (the template, <c>/status/{token}</c>) or gone when no route matched, and its status says error or not, never why. A
+/// (the template, <c>/shared/{token}</c>) or gone when no route matched, and its status says error or not, never why. A
 /// path carries a link's token, a query a subscription's input, <c>client.address</c> the caller's IP,
 /// <c>user_agent.original</c> their text, <c>server.address</c> a Host header naming a tenant, and a trace is shipped and
 /// kept elsewhere. No ASP.NET Core type is needed: its spans are read by their source's name and OpenTelemetry's conventions.

@@ -118,7 +118,7 @@ public sealed class ProviderRequest
         (null, null) => null,
         ({ }, null) => throw new InvalidOperationException(
             $"{provider} {action.Name} is held to its key, and was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. "
-            + "Fix: send it WithIdempotencyKey(...), the key taken from what the operation was asked (an order's id), the same on every run."),
+            + "Fix: send it WithIdempotencyKey(sendId), the send id taken from what the operation was asked (its job's input), the same on every run."),
         (null, { }) => throw new InvalidOperationException(
             $"{provider} {action.Name} acts {action.Acts}, and was sent with an idempotency key, which it has no header for. "
             + "Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key."),

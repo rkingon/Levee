@@ -28,7 +28,7 @@ internal static partial class Brief
     /// <summary>A public type of one of Levee's packages, named as its <c>PublicAPI.*.txt</c> names it.</summary>
     internal sealed record PublicType(string Name, string Display, bool IsInterface, bool IsAttribute, IReadOnlyList<Shape> Briefs);
 
-    internal sealed record Shape(string Need, string Type, string Text, string Doc);
+    internal sealed record Shape(string Need, string Type, string Text, string Doc, string Index);
 
     internal sealed record Rule(string Id, string Title, IReadOnlyList<string> Fixes);
 
@@ -54,11 +54,11 @@ internal static partial class Brief
     public static IReadOnlyList<Shape> Shapes(IEnumerable<PublicType> types) => [.. types.SelectMany(t => t.Briefs), .. Commands()];
 
     private static IEnumerable<Shape> Commands() =>
-        typeof(Brief).Assembly.GetTypes().SelectMany(type => type.GetCustomAttributes<BriefAttribute>().Select(b => new Shape(
-            b.Need,
-            $"dotnet levee {type.GetField("Command")?.GetRawConstantValue() ?? throw new InvalidOperationException($"{type.Name} is briefed but names no Command.")}",
-            b.Shape,
-            b.Doc)));
+        typeof(Brief).Assembly.GetTypes().SelectMany(type => type.GetCustomAttributes<BriefAttribute>().Select(b =>
+        {
+            var command = $"dotnet levee {type.GetField("Command")?.GetRawConstantValue() ?? throw new InvalidOperationException($"{type.Name} is briefed but names no Command.")}";
+            return new Shape(b.Need, command, b.Shape, b.Doc, b.Index ?? $"`{command}`");
+        }));
 
     public static IReadOnlyList<Rule> Rules() =>
     [
@@ -96,15 +96,24 @@ internal static partial class Brief
         text.Append(CultureInfo.InvariantCulture, $"""
             # Levee {Cli.Version}: an agent's brief
 
-            Read this before designing anything. Each need an app meets is below, with the shape Levee has for it and where
-            it's documented, then every rule the build holds, with its fix. A need not listed has no shape in Levee yet:
-            name it as a gap rather than build one. This is the brief of the version the app pins, so it changes when the
-            tool does. Every page and rule, as one markdown file: {Site}llms-full.txt
+            Read this before designing anything. Every need an app meets is indexed first, with the shape Levee has for it;
+            each then has an entry with that shape in full and where it's documented, then every rule the build holds, with
+            its fix. A need not listed has no shape in Levee yet: name it as a gap rather than build one. This is the brief
+            of the version the app pins, so it changes when the tool does. Every page and rule, as one markdown file:
+            {Site}llms-full.txt
 
-            ## Needs
+            ## Index
 
             """);
-        foreach (var need in shapes.GroupBy(s => s.Need, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
+        var needs = shapes.GroupBy(s => s.Need, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
+        // One line each, so an agent reading only the brief's head (`head -100`) still sees every need.
+        text.Append('\n');
+        foreach (var need in needs)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"- {need.Key} → {string.Join("; ", Index(need))}\n");
+        }
+        text.Append("\n## Needs\n");
+        foreach (var need in needs)
         {
             text.Append(CultureInfo.InvariantCulture, $"\n### {need.Key}\n\n");
             foreach (var shape in need.OrderBy(s => s.Type, StringComparer.Ordinal))
@@ -134,6 +143,9 @@ internal static partial class Brief
         }
         return Files.Lf(text.ToString());
     }
+
+    /// <summary>A need's index row's labels, in the order its entry lists its shapes.</summary>
+    public static IEnumerable<string> Index(IEnumerable<Shape> need) => need.OrderBy(s => s.Type, StringComparer.Ordinal).Select(s => s.Index);
 
     /// <summary>
     /// Where a brief's <c>Doc</c> is read: a rule by <c>explain</c>, which is the pinned version's; a page and heading on the
@@ -188,11 +200,15 @@ internal static partial class Brief
                 (string)a.ConstructorArguments[0].Value!,
                 Display(type),
                 Named(a, "Shape"),
-                Named(a, "Doc"))),
+                Named(a, "Doc"),
+                Optional(a, "Index") ?? $"`{Display(type)}`")),
     ];
 
     private static string Named(CustomAttributeData attribute, string name) =>
         (string)attribute.NamedArguments.Single(n => n.MemberName == name).TypedValue.Value!;
+
+    private static string? Optional(CustomAttributeData attribute, string name) =>
+        attribute.NamedArguments.Where(n => n.MemberName == name).Select(n => (string?)n.TypedValue.Value).SingleOrDefault();
 
     /// <summary>As PublicAPI.*.txt writes it: <c>Levee.IOperationHandler&lt;TOperation, TResult&gt;</c>.</summary>
     private static string Name(Type type) =>

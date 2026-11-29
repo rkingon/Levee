@@ -14,7 +14,7 @@ public sealed record LeveePostgresOptions
     /// <summary>The role the app connects as: no superuser, no bypassing row-level security, owning nothing.</summary>
     public string Role { get; init; } = "app";
 
-    /// <summary>The database, by the name the app's own owner SQL uses for it (<c>grant connect on database shop</c>).</summary>
+    /// <summary>The database, by the name the app's own owner SQL uses for it (<c>grant connect on database app</c>).</summary>
     public string Database { get; init; } = "postgres";
 
     /// <summary>
@@ -55,6 +55,7 @@ public sealed record LeveePostgresOptions
 /// </summary>
 [Brief("A test of the pipeline as production runs it",
     Shape = "Levee.Testing in a Test project: LeveePostgres.StartAsync migrates as the owner and hands the app its own role, held to row-level security. An aggregate is tested in memory, a handler with fakes of its ports.",
+    Index = "`LeveePostgres.StartAsync` (Levee.Testing)",
     Doc = "README.md#Postgres")]
 public sealed class LeveePostgres : IAsyncDisposable
 {

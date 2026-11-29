@@ -270,6 +270,7 @@ public static class LeveeEndpointRouteBuilderExtensions
 /// </summary>
 [Brief("A public API of the app's own design (routes, versions)",
     Shape = "A Projection project: routes mapped onto operations sent through the Dispatcher, failing through LeveeProblems, the caller a delegate the Host or Composition supplies (MapX(http => ...)).",
+    Index = "a Projection project's routes onto the `Dispatcher`, failing through `LeveeProblems`",
     Doc = "README.md#Roles")]
 public static class LeveeProblems
 {
