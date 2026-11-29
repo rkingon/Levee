@@ -59,16 +59,19 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
 - **A process's step runs its writes once.** Each write a step sends (through its context, or a helper handed its
   principal) is kept under a key made of the process (its job and Oxbow's job table), the step's name and what the write
   is (its operation, its input, the scope it runs in, and the caller's own key when a helper passes one), so a rerun of
-  the step (its run died, failed, snoozed or was rescued after the write committed, before the step was recorded) is
-  answered what it committed, and its handler doesn't run again, whatever order the rerun sends in and whichever sends it
-  skips. Before, the rerun ran it again, and what it made fresh (`context.NewId()`, a send id) was made again: a second
-  job, a second charge. A rerun that sends other input sends another write. The same write sent twice in one run of a step
-  is refused before its handler runs, with its fix; one that failed may be sent again. A step's key holds until Oxbow has
-  written that the process's job completed, or the job is gone (a discarded or cancelled job may be retried, so its keys
-  stay as long as it does): a periodic job, `levee_process_keys`, sweeps them, never the run itself. A caller's key keeps
-  `IdempotencyKeyLifetime`. A sealed process keeps a step's answer sealed under the key, as it seals the step's record; an
-  unsealed one can't send a write answering a `[Secret]` from a step. A write sent outside a step, and a read, take no
-  key; `Idempotency.None` stays refused from a process. ([The decision](docs/decisions/process-step-run-again.md))
+  the step (its run died, failed, snoozed or was rescued after the write committed, before the step was recorded, or
+  Oxbow ran the job again) is answered what it committed, and its handler doesn't run again, whatever order the rerun
+  sends in and whichever sends it skips. Before, the rerun ran it again, and what it made fresh (`context.NewId()`, a
+  send id) was made again: a second job, a second charge. The input is hashed as it reads: a number by its value (`1.0`
+  is `1.00`, `-0` is `0`), an instant at UTC, a member holding its default left out, so a member a later release adds
+  with a default leaves a write in flight the same write; another value is another write. The same write sent twice in
+  one run of a step is refused before its handler runs, with its fix; one answered a failure may be sent again, and is
+  answered what committed under its key, if anything did. A step's key is kept while its job's row is in Oxbow's table,
+  in any state, completed included, and removed by a periodic job, `levee_process_keys`, once the row is gone; never by
+  the run. A caller's key keeps `IdempotencyKeyLifetime`. A sealed process keeps a step's answer sealed under the key, as
+  it seals the step's record; an unsealed one can't send a write answering a `[Secret]` from a step. A read takes no
+  key, and a write sent outside a step no step key (a helper's own key still holds it, for that key's lifetime);
+  `Idempotency.None` stays refused from a process. ([The decision](docs/decisions/process-step-run-again.md))
 
 - `[AdapterSetup]`: what an adapter needs beyond its ports (a provider's typed client, its options, a vendor's SDK), as
   an internal static method of its Adapter project taking `(IServiceCollection services, IConfiguration configuration)`,
@@ -157,10 +160,12 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   it, and the five-argument one was, since alpha.1): `Upgrade` revokes it, and `Grants` grants both to the runtime role.
   The audit's insert policies hold them when the schema's owner is an ordinary role.
 - A process's step's keys: `levee_idempotency_complete(subject, operation, key, result)`, with no lifetime, keeps one
-  until it's released; `levee_idempotency_sweep_processes(jobs)` releases those whose job, in Oxbow's job table `jobs`,
-  has completed or is gone, only a process's (no caller's key holds the control character theirs begin with), in the
-  transaction's scope or, for the platform, every scope's. It reads Oxbow's table as the schema's owner and answers
-  nothing, so the runtime role reads none of it; a table that isn't Oxbow's jobs (its id, its state type) is refused.
+  until it's released; `levee_idempotency_sweep_processes(jobs)` releases those whose job's row is gone from `jobs`,
+  only a process's (no caller's key holds the control character theirs begin with), in the transaction's scope or, for
+  the platform, every scope's. It reads the job table as the owner of Levee's functions and answers nothing, so the
+  runtime role reads none of it. It reads only a table the owner named with `LeveeSchema.ProcessJobTable(jobs)` (which
+  `dotnet levee db schema --jobs` and `LeveePostgres` with jobs run, after Oxbow's tables; an installation from before
+  runs it once), and is refused, deleting nothing, where row-level security would hide a job's row from that owner.
 
 ### Levee.Oxbow
 - `AddLeveeEvents(name, from, drain, o => ...)` on Oxbow's builder: a drain whose committed side is an Oxbow periodic job,

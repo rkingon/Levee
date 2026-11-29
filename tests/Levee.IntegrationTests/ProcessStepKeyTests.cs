@@ -266,7 +266,7 @@ public sealed class ProcessStepKeyTests(PostgresFixture postgres) : IClassFixtur
     }
 
     [Fact]
-    public async Task The_sweep_takes_a_processs_keys_once_its_job_completed_or_is_gone_and_no_sooner()
+    public async Task The_sweep_takes_a_processs_keys_once_its_jobs_row_is_gone_and_no_sooner()
     {
         using var host = Build();
         await host.StartAsync(Ct);
@@ -275,7 +275,7 @@ public sealed class ProcessStepKeyTests(PostgresFixture postgres) : IClassFixtur
         var (failed, bea) = StepHosts.NewTenant();
 
         await StepHosts.RunAsync(host, ada, StepWork.FailAfterCommit);
-        // One attempt, which commits a step's write and dies: discarded, and its key kept, since it may be retried.
+        // One attempt, which commits a step's write and dies: discarded.
         await StepHosts.RunAsync(host, bea, StepWork.FailAfterCommit, maxAttempts: 1);
         await StepHosts.EventuallyAsync(async () => await StepHosts.StateAsync(postgres, done) == "completed" && await StepHosts.StateAsync(postgres, failed) == "discarded");
         Assert.Equal((1, 1), (await KeysAsync(done), await KeysAsync(failed)));
@@ -285,6 +285,11 @@ public sealed class ProcessStepKeyTests(PostgresFixture postgres) : IClassFixtur
         await postgres.ExecuteAsync("revoke all on oxbow_job from app");
         try
         {
+            // Completed or discarded, Oxbow may run either again: both keep their keys while their rows are there.
+            await dispatcher.SweepProcessKeysAsync("public.oxbow_job", Ct);
+            Assert.Equal((1, 1), (await KeysAsync(done), await KeysAsync(failed)));
+
+            await postgres.ExecuteAsync($"delete from oxbow_job where args::text like '%{done}%'");
             await dispatcher.SweepProcessKeysAsync("public.oxbow_job", Ct);
             Assert.Equal((0, 1), (await KeysAsync(done), await KeysAsync(failed)));
 
@@ -299,7 +304,7 @@ public sealed class ProcessStepKeyTests(PostgresFixture postgres) : IClassFixtur
     }
 
     [Fact]
-    public async Task The_sweep_reads_no_table_but_oxbows_jobs()
+    public async Task The_sweep_refuses_a_table_the_owner_didnt_name_for_processes_keys()
     {
         using var host = Build();
         await host.StartAsync(Ct);
@@ -308,8 +313,48 @@ public sealed class ProcessStepKeyTests(PostgresFixture postgres) : IClassFixtur
 
         var swept = await Assert.ThrowsAnyAsync<Exception>(() => host.Services.GetRequiredService<Dispatcher>().SweepProcessKeysAsync("public.notes", Ct));
 
-        Assert.Contains("isn't a table of Oxbow's jobs", swept.ToString(), StringComparison.Ordinal);
+        Assert.Contains("isn't a job table the schema's owner named", swept.ToString(), StringComparison.Ordinal);
         Assert.Equal(1, await KeysAsync(tenant));
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_completed_process_that_oxbow_runs_again_is_answered_what_its_unrecorded_step_committed()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (tenant, ada) = StepHosts.NewTenant();
+        var run = StepRun.For(tenant);
+        run.Expect(1);
+
+        // Its step's write committed and the step failed, unrecorded; the process returned, completed, and was swept.
+        await StepHosts.StartAsync(host, ada, StepWork.StepFailsAfterCommit);
+        await StepHosts.EventuallyAsync(async () => await StepHosts.StateAsync(postgres, tenant) == "completed");
+        await host.Services.GetRequiredService<Dispatcher>().SweepProcessKeysAsync("public.oxbow_job", Ct);
+        // An operator runs it again.
+        var id = await postgres.CountAsync("select id from oxbow_job where args::text like '%' || $1 || '%'", tenant);
+        using (var scope = host.Services.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IOxbowClient>().RetryAsync(id, Ct);
+        }
+        await run.Done.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        Assert.Equal((2, 1), (run.Runs, run.Handled));
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from notes where tenant = $1", tenant));
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_rerun_that_writes_the_same_value_another_way_is_the_same_write()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (tenant, ada) = StepHosts.NewTenant();
+
+        // 1.0 on the first run, which died; 1.00 on the rerun.
+        var run = await StepHosts.RunAsync(host, ada, StepWork.AmountRewritten);
+
+        Assert.Equal((2, 1), (run.Runs, run.Handled));
         await host.StopAsync(Ct);
     }
 
@@ -322,6 +367,56 @@ public sealed class ProcessStepKeyTests(PostgresFixture postgres) : IClassFixtur
         await StepHosts.EventuallyAsync(async () =>
             await postgres.CountAsync("select count(*) from oxbow_periodic_job where name = 'levee_process_keys'") == 1);
         await host.StopAsync(Ct);
+    }
+}
+
+/// <summary>
+/// The sweep as an owner other than a superuser has it: refused, deleting nothing, wherever row-level security would hide a
+/// job from the owner of Levee's functions, which would otherwise read as gone.
+/// </summary>
+public sealed class ProcessStepKeySweepOwnerTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Theory]
+    [InlineData("alter table oxbow_job force row level security")]
+    [InlineData("alter table oxbow_job owner to jobs_owner; grant select on oxbow_job to schema_owner")]
+    public async Task The_sweep_deletes_nothing_where_row_security_would_hide_a_job_from_it(string hiding)
+    {
+        using var host = StepHosts.Build(postgres);
+        await host.StartAsync(Ct);
+        var (tenant, ada) = StepHosts.NewTenant();
+        await StepHosts.RunAsync(host, ada, StepWork.FailAfterCommit);
+        await host.StopAsync(Ct);
+        await postgres.ExecuteAsync($"""
+            do $$ begin
+              if not exists (select 1 from pg_roles where rolname = 'schema_owner') then
+                create role schema_owner nosuperuser nobypassrls;
+                create role jobs_owner nosuperuser nobypassrls;
+              end if;
+            end $$;
+            grant usage on schema public to schema_owner, jobs_owner;
+            alter table oxbow_job owner to schema_owner;
+            alter table oxbow_job no force row level security;
+            alter table levee_idempotency owner to schema_owner;
+            alter table levee_process_job_table owner to schema_owner;
+            alter function levee_idempotency_sweep_processes(regclass) owner to schema_owner;
+            grant execute on function levee_platform(), levee_scope() to schema_owner;
+            alter table oxbow_job enable row level security;
+            {hiding};
+            """);
+
+        try
+        {
+            var swept = await Assert.ThrowsAnyAsync<Exception>(() => host.Services.GetRequiredService<Dispatcher>().SweepProcessKeysAsync("public.oxbow_job", Ct));
+
+            Assert.Contains("Row-level security hides rows of public.oxbow_job", swept.ToString(), StringComparison.Ordinal);
+            Assert.Equal(1, await StepHosts.KeysAsync(postgres, tenant));
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("alter table oxbow_job owner to current_user; alter table oxbow_job no force row level security; alter table oxbow_job disable row level security");
+        }
     }
 }
 
@@ -351,6 +446,7 @@ public sealed class ProcessStepKeyTableTests(PostgresFixture postgres) : IClassF
                 sql.AppendLine(migration.Sql);
             }
             sql.AppendLine(OxbowSchema.GetGrants("app", "public", prefix));
+            sql.AppendLine(LeveeSchema.ProcessJobTable($"public.{prefix}job"));
             await postgres.ExecuteAsync(sql.ToString());
             using var host = StepHosts.Build(postgres, prefix: prefix);
             await host.StartAsync(Ct);
@@ -505,6 +601,23 @@ public enum StepWork
     IssueSecretUnsealed,
     IssueSecretUnsealedWithItsOwnKey,
     StepFailsAfterCommit,
+    AmountRewritten,
+}
+
+/// <summary>A write of an amount, which a handler run again would charge again.</summary>
+[Operation("probe.charge_amount", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ChargeAmount(string Tenant, decimal Amount) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class ChargeAmountHandler : IOperationHandler<ChargeAmount, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(ChargeAmount operation, OperationContext context, CancellationToken ct)
+    {
+        StepRun.For(operation.Tenant).Handle("charge");
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
 }
 
 /// <summary>A write that makes what it writes fresh each time its handler runs: what a rerun's second run would duplicate.</summary>
@@ -725,6 +838,13 @@ internal sealed class StepWorkProcess(Dispatcher dispatcher) : IProcess<StepWork
                 {
                     run.Refuse(issued.Error.Kind);
                 }
+                break;
+            case StepWork.AmountRewritten:
+                await context.StepAsync("charge it", async token =>
+                {
+                    var charged = await context.SendAsync(new ChargeAmount(input.Tenant, first ? 1.0m : 1.00m), token);
+                    return first ? throw Died() : charged;
+                }, ct);
                 break;
             case StepWork.StepFailsAfterCommit:
                 // The step's failure is left unrecorded, and the process returns: completed, once Oxbow writes it so.

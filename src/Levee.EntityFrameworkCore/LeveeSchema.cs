@@ -315,10 +315,13 @@ public static class LeveeSchema
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$ update {schema}.{IdempotencyTable} set result = p_result, expires_at = 'infinity'
                     where scope = {schema}.levee_scope() and subject = p_subject and operation = p_operation and key = p_key $$;
-            -- Processes' keys, released once their jobs have completed or are gone: a process's key begins 'process', a unit
-            -- separator (which no caller's key holds), its job table and its job's id. Read as the owner, so the runtime role
-            -- reads nothing of Oxbow's table and is told nothing; only a table of Oxbow's jobs (its id, its state type), in the
-            -- transaction's scope or every scope's for the platform.
+            -- The job tables whose processes' keys the sweep may release: the owner's to name (ProcessJobTable), as it installs
+            -- Oxbow's tables, so the sweep reads no table the owner didn't.
+            create table if not exists {schema}.levee_process_job_table (job_table regclass primary key);
+            -- A process's keys, released once its job's row is gone: Oxbow may run a job again in any state it keeps, completed
+            -- included. A process's key begins 'process', a unit separator (which no caller's key holds), its job table and its
+            -- job's id. Read as the owner, so the runtime role reads nothing of the job table and is told nothing; refused
+            -- rather than guessed when row-level security would hide a job from the owner, which would read as gone.
             create or replace function {schema}.levee_idempotency_sweep_processes(p_jobs regclass)
               returns void language plpgsql security definer set search_path = {schema}, pg_temp
               as $$
@@ -326,15 +329,16 @@ public static class LeveeSchema
               begin
                 select n.nspname || '.' || c.relname into v_table from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
                   where c.oid = p_jobs;
-                if not exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = p_jobs and a.attname = 'id' and not a.attisdropped
-                                 and a.atttypid = 'bigint'::regtype)
-                   or not exists (select 1 from pg_catalog.pg_attribute a join pg_catalog.pg_type t on t.oid = a.atttypid
-                                  where a.attrelid = p_jobs and a.attname = 'state' and not a.attisdropped and t.typname like '%job\_state') then
-                  raise exception '% isn''t a table of Oxbow''s jobs', v_table;
+                if not exists (select 1 from {schema}.levee_process_job_table t where t.job_table = p_jobs) then
+                  raise exception '% isn''t a job table the schema''s owner named for processes'' keys', v_table
+                    using hint = 'Run LeveeSchema.ProcessJobTable(''' || v_table || ''') as the owner, after Oxbow''s tables.';
+                end if;
+                if pg_catalog.row_security_active(p_jobs) then
+                  raise exception 'Row-level security hides rows of % from %, so a job it hides would read as gone', v_table, current_user
+                    using hint = 'Own the job table with the role that owns Levee''s functions, without forcing row-level security on it.';
                 end if;
                 execute format('delete from {schema}.{IdempotencyTable} i where ({schema}.levee_platform() or i.scope = {schema}.levee_scope()) '
-                  || 'and starts_with(i.key, $1) and not exists (select 1 from %s j where j.id = split_part(i.key, chr(31), 3)::bigint '
-                  || 'and j.state::text <> ''completed'')', p_jobs)
+                  || 'and starts_with(i.key, $1) and not exists (select 1 from %s j where j.id = split_part(i.key, chr(31), 3)::bigint)', p_jobs)
                   using 'process' || chr(31) || v_table || chr(31);
               end $$;
             revoke all on function {schema}.levee_idempotency_claim(text, text, text, bytea, boolean) from public;
@@ -353,9 +357,21 @@ public static class LeveeSchema
             """;
 
     /// <summary>
+    /// Names Oxbow's job table <paramref name="jobs"/> as one whose processes' keys Levee's sweep releases, once each job's
+    /// row is gone: run by the owner after Oxbow's tables (<c>dotnet levee db schema --jobs</c> does). The sweep reads no
+    /// other table, and refuses one not named here, so a process's keys stay until it is.
+    /// </summary>
+    public static string ProcessJobTable(string jobs = "public.oxbow_job", string schema = "public")
+    {
+        Identifier(schema, nameof(schema));
+        jobs = Relation(jobs, nameof(jobs));
+        return $"insert into {schema}.levee_process_job_table (job_table) values ('{jobs}'::regclass) on conflict do nothing;";
+    }
+
+    /// <summary>
     /// Removes the keys whose lifetime has passed, every scope's: run by the owner, on a schedule of the app's own. A key
     /// past its lifetime is claimed afresh whether or not this has run; this only keeps the table small. A process's step's
-    /// key has none: Levee's jobs sweep it once its process's job has completed.
+    /// key has none: Levee's jobs sweep it once its process's job is gone.
     /// </summary>
     public static string SweepExpiredKeys(string schema = "public")
     {

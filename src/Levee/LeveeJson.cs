@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -29,6 +30,55 @@ public static class LeveeJson
     /// Everything else holds: a member the reader requires, its nullability, a value it can't name (an enum's, a choice's case).
     /// </summary>
     internal static JsonSerializerOptions Answers { get; } = Tolerant();
+
+    /// <summary>
+    /// A value as what it is, not as it was written: what a process's step's write is keyed by, so a rerun that builds the same
+    /// input (in another release, with a member added since) is the same write. A number by its value (1.0 is 1, -0 is 0), an
+    /// instant at UTC, and a member holding its default (null, the type's, or its constructor parameter's) left out, so
+    /// leaving it out, null and the default are one. Written only to be hashed, never read.
+    /// </summary>
+    internal static JsonSerializerOptions Canonical { get; } = CreateCanonical();
+
+    private static JsonSerializerOptions CreateCanonical()
+    {
+        var canonical = new JsonSerializerOptions(Options)
+        {
+            TypeInfoResolver = Options.TypeInfoResolver!.WithAddedModifier(LeaveOutDefaults),
+        };
+        canonical.Converters.Insert(0, new CanonicalValue<decimal>(d => d == 0 ? "0" : d.ToString("G29", CultureInfo.InvariantCulture)));
+        canonical.Converters.Insert(0, new CanonicalValue<double>(d => d == 0 ? "0" : d.ToString("R", CultureInfo.InvariantCulture)));
+        canonical.Converters.Insert(0, new CanonicalValue<float>(f => f == 0 ? "0" : ((double)f).ToString("R", CultureInfo.InvariantCulture)));
+        canonical.Converters.Insert(0, new CanonicalValue<DateTimeOffset>(t => t.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)));
+        canonical.Converters.Insert(0, new CanonicalValue<DateTime>(t =>
+            (t.Kind == DateTimeKind.Local ? t.ToUniversalTime() : t).ToString("O", CultureInfo.InvariantCulture)));
+        canonical.MakeReadOnly();
+        return canonical;
+    }
+
+    private static void LeaveOutDefaults(JsonTypeInfo type)
+    {
+        if (type.Kind != JsonTypeInfoKind.Object)
+        {
+            return;
+        }
+        foreach (var property in type.Properties)
+        {
+            var declared = property.AssociatedParameter is { HasDefaultValue: true } parameter ? parameter.DefaultValue
+                : property.PropertyType.IsValueType && Nullable.GetUnderlyingType(property.PropertyType) is null ? Activator.CreateInstance(property.PropertyType)
+                : null;
+            var written = property.ShouldSerialize;
+            property.ShouldSerialize = (owner, value) => (written?.Invoke(owner, value) ?? true) && !Equals(value, declared);
+        }
+    }
+
+    /// <summary>A value written as one canonical string, for <see cref="Canonical"/> alone.</summary>
+    private sealed class CanonicalValue<T>(Func<T, string> write) : JsonConverter<T>
+    {
+        public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new NotSupportedException("The canonical form is written to be hashed, never read.");
+
+        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => writer.WriteStringValue(write(value));
+    }
 
     private static JsonSerializerOptions Tolerant()
     {

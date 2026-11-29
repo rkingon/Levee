@@ -62,7 +62,7 @@ public sealed class ProcessContext
     /// Sends <paramref name="operation"/> through the pipeline as the process's caller, in its scope, committed on its own. A
     /// write sent in a step runs once: it's keyed by the process, the step and what it is (its input, where it runs, the
     /// caller's key when one is passed), so a rerun of the step is answered what it committed; the same write sent twice in
-    /// one run of a step is a bug, refused before its handler runs. One sent outside a step runs again on every run. A
+    /// one run of a step is a bug, refused before its handler runs. One sent outside a step gets no step key: it runs again on every run. A
     /// process runs at least once, so it sends only what may run again: an operation declaring <see cref="Idempotency.None"/>
     /// is a bug, answered <c>internal</c> before its handler runs.
     /// </summary>
@@ -197,7 +197,7 @@ internal sealed class ProcessStep(ProcessRun run, string name)
             hash.AppendData(BitConverter.GetBytes(part.Length));
             hash.AppendData(part);
         }
-        return new StepKey(this, operation, scope.Key ?? "", $"{Run.KeyPrefix}{Convert.ToHexStringLower(hash.GetHashAndReset())}");
+        return new StepKey(this, operation, scope.Key ?? "", $"{Run.KeyPrefix}{Convert.ToHexStringLower(hash.GetHashAndReset())}", input);
     }
 
     /// <summary>
@@ -212,7 +212,10 @@ internal sealed class ProcessStep(ProcessRun run, string name)
         }
     }
 
-    /// <summary>Gives a key back once its send failed: nothing of it committed, so sending it again is trying it again.</summary>
+    /// <summary>
+    /// Gives a key back once its send answered a failure: sent again, it claims the same key, so it's answered what committed
+    /// under it, if anything did, or runs.
+    /// </summary>
     public void Release(StepKey key)
     {
         lock (_sent)

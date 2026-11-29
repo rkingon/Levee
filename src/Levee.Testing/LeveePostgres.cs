@@ -99,6 +99,7 @@ public sealed class LeveePostgres : IAsyncDisposable
                 do $$ begin execute format('revoke temporary on database %I from public', current_database()); end $$;
                 {(options.LeveeSchema ? $"create schema if not exists {Quote(options.Schema)};\n{EntityFrameworkCore.LeveeSchema.Create(options.Schema)}" : "")}
                 {(options.Jobs && options.JobsSchema ? OxbowSql.Sql : "")}
+                {(options.Jobs && options.JobsSchema && options.LeveeSchema ? EntityFrameworkCore.LeveeSchema.ProcessJobTable(schema: options.Schema) : "")}
                 """, ct).ConfigureAwait(false);
             if (options.Migrate is { } migrate)
             {

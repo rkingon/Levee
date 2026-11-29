@@ -542,10 +542,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     internal static void HoldToAttempt(Principal principal, ProcessRun run) => Runs.AddOrUpdate(principal, run);
 
     /// <summary>
-    /// Removes the keys processes in <paramref name="jobs"/> kept for their steps' writes once each process's job has
-    /// completed, or is gone: only then is it sure never to run a step again. Never from a run, whose completion isn't
-    /// durable until Oxbow writes it. Across every scope, where a platform process's writes may be. Oxbow's table is read
-    /// by the schema's owner, through Levee's function: the runtime role reads none of it.
+    /// Removes the keys processes in <paramref name="jobs"/> kept for their steps' writes once each process's job's
+    /// row is gone: Oxbow may run a job again in any state it keeps, completed included. Never from a run. Across every scope,
+    /// where a platform process's writes may be. Oxbow's table is read by the owner of Levee's functions, only one the owner
+    /// named (<c>LeveeSchema.ProcessJobTable</c>), and the sweep is refused, deleting nothing, where row-level security
+    /// would hide a job from it: the runtime role reads none of the table.
     /// </summary>
     internal async Task SweepProcessKeysAsync(string jobs, CancellationToken ct)
     {
@@ -614,16 +615,18 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     $"{descriptor.Name} was sent with an idempotency key by no one: a key is held by a caller who signs in.");
             }
         }
-        // A write the run sends in a step: kept under the step's key, the caller's own key, if any, part of what it is.
-        var step = refused is null && scoped.IsSuccess && !descriptor.ReadOnly && run is not null && ProcessStep.Current is { } current
-            && ReferenceEquals(current.Run, run)
-            ? current.KeyOf(descriptor.Name, scoped.Value, key, Hash(scoped.Value, sent))
-            : null;
+        StepKey? step = null;
         var taken = false;
         Result<object?> result = Error.Uninitialized;
         try
         {
             HoldToSender(descriptor, observed);
+            // A write the run sends in a step: kept under the step's key, of what it is, the caller's own key, if any, part of it.
+            if (refused is null && scoped.IsSuccess && !descriptor.ReadOnly && run is not null && ProcessStep.Current is { } current
+                && ReferenceEquals(current.Run, run))
+            {
+                step = current.KeyOf(descriptor.Name, scoped.Value, key, StepHash(scoped.Value, operation, descriptor.InputType));
+            }
             // Twice in one run of a step, the second would only be answered as the first: a loop that sends the same write is a bug.
             if (step is not null && !(taken = step.Step.Take(step)))
             {
@@ -658,7 +661,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
         finally
         {
-            // Failed, nothing of it committed (or it's unknown, which its key answers): sending it again is trying it again.
+            // Answered a failure: sent again, it claims the same key, which answers what committed under it, if anything did.
             if (taken && !result.IsSuccess)
             {
                 step!.Step.Release(step);
@@ -897,7 +900,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // After the admissions, so a refused caller learns nothing of what a key did; before the handler, so a repeat never runs it.
             // A step's key, the caller's own part of it, is kept until the process's job has completed, however long its reruns take.
             var claimed = step is not null
-                ? new IdempotencyKey(principal.Subject, descriptor.Name, step.Key, Hash(scope, sent), Lifetime: null, Replayable: true)
+                ? new IdempotencyKey(principal.Subject, descriptor.Name, step.Key, step.Input, Lifetime: null, Replayable: true)
                 : key is not null && !scope.ReadOnly
                     ? new IdempotencyKey(principal.Subject, descriptor.Name, key, Hash(scope, sent), options.IdempotencyKeyLifetime,
                         Replayable: Declared.KeptByKey(descriptor.Effects, descriptor.Streams, replayable: !DeclaresSecret(descriptor)))
@@ -1129,6 +1132,13 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         return System.Security.Cryptography.SHA256.HashData(buffer.WrittenSpan);
     }
 
+    /// <summary>
+    /// What a process's step's write is: its input read as it was read, written canonically (<see cref="LeveeJson.Canonical"/>),
+    /// so an equal value however it was written, and a member added since with its default, is the same write.
+    /// </summary>
+    internal static byte[] StepHash(WorkScope scope, object input, Type type) =>
+        Hash(scope, JsonSerializer.SerializeToElement(input, type, LeveeJson.Canonical));
+
     /// <summary>The input as the audit keeps it: every [Secret] and [Personal] value replaced, at any depth.</summary>
     private static string Redact(IOperation operation) => LeveeJson.Redact(operation, operation.GetType(), LeveeJson.Options);
 
@@ -1242,8 +1252,11 @@ public sealed class LeveeOptions
     public string? AppVersion { get; set; } = EventFacts.EntryVersion();
 }
 
-/// <summary>The key a process's step sends a write under, in the step that sent it, for the operation and the scope its row is under.</summary>
-internal sealed record StepKey(ProcessStep Step, string Operation, string Scope, string Key);
+/// <summary>
+/// The key a process's step sends a write under, in the step that sent it, for the operation and the scope its row is under,
+/// and the hash of the write's canonical input, which it's compared by.
+/// </summary>
+internal sealed record StepKey(ProcessStep Step, string Operation, string Scope, string Key, byte[] Input);
 
 /// <summary>A stream a projection opened: its items, and who it was opened for, where, for its rechecks.</summary>
 internal sealed record OpenedSubscription(IAsyncEnumerable<JsonElement> Items, OperationDescriptor Descriptor, IOperation Subscription, string Subject,
