@@ -24,6 +24,7 @@ Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-publ
   Levee's).
 
 ### Documentation
+- `docs/jobs.md`'s process example declares its input beside the process, in Application, where LEVEE115 wants it.
 - `docs/telemetry.md`: the scaffold's exporter, and what a request's span holds.
 
 ## 0.0.1-alpha.4 (2026-11-28)
