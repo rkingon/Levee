@@ -158,13 +158,8 @@ internal static partial class Brief
             return $"`dotnet levee explain {doc}`";
         }
         var (page, heading) = Page(doc);
-        // As the site's pages() names them (site/src/lib/source.mjs).
-        var slug = page switch
-        {
-            "README.md" => "overview",
-            "docs/README.md" => "docs",
-            _ => Path.GetFileNameWithoutExtension(page),
-        };
+        // The site serves docs/<slug>.md at <slug>/ (docs/sidebar.json).
+        var slug = page.StartsWith("docs/", StringComparison.Ordinal) && page.EndsWith(".md", StringComparison.Ordinal) ? page[5..^3] : page;
         return heading is null ? $"{Site}{slug}/" : $"{Site}{slug}/#{Anchor(heading)}";
     }
 

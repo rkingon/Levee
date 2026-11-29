@@ -1,4 +1,4 @@
-# Provider calls
+# Vendor calls
 
 `Levee.Http` is how an adapter calls a vendor over HTTP: a typed client per provider, built from .NET's own pieces
 (`IHttpClientFactory`, `Microsoft.Extensions.Http.Resilience`, System.Text.Json), with what .NET doesn't hold added on top:
@@ -161,7 +161,7 @@ is sent: a keyed action without a key, any other with one, or a key header set b
 before the wire, on every attempt, the key is held to the one value it was taken with: a handler that rewrites, adds to
 or drops it is a bug, thrown before it's sent, since each attempt it changed would be a new act at the vendor. A vendor
 that offers no key for an action that acts can't be called through `Levee.Http` as one: what it does would happen twice,
-and the platform can't prevent it (see [decisions.md](decisions.md#open)).
+and the platform can't prevent it (see [the open decisions](https://rkingon.github.io/Levee/decisions/#open)).
 
 ### What a key names
 
@@ -175,7 +175,7 @@ its billing period, the id of the event that calls for a message), kept where ev
 input of the job that sends, or on the aggregate when the send is recorded there. Made of what names the send, it's the
 same however often the send is run: a job's retry, a run after a crash, and the operation that decided it run again,
 as a process's step is when its run dies after the step committed but before it was recorded (the step's operation is
-sent again with no idempotency key, so its handler runs again; see [decisions.md](decisions.md#open)). The next send
+sent again with no idempotency key, so its handler runs again; see [the open decisions](https://rkingon.github.io/Levee/decisions/#open)). The next send
 the operation decides on gets its own:
 
 ```csharp
@@ -380,4 +380,6 @@ Everything above it (the typed client, its retries, its reading, the adapter's m
 A vendor's SDK that builds its own transport isn't seen, and has none of this; one that asks to be handed an
 `HttpClient` is refused, since the client would be one of the adapter's own. A vendor that takes its key in the body,
 not a header, can't be keyed by Levee yet, nor one that offers no key for an action that acts (see
-[decisions.md](decisions.md#open)).
+[the open decisions](https://rkingon.github.io/Levee/decisions/#open)).
+
+<!-- guide: pending -->

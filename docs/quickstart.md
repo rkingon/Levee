@@ -1,0 +1,75 @@
+# Quickstart
+
+Start with the .NET 10 SDK. Install the CLI into a tool manifest, pinned to the version these docs are, and scaffold an
+app: a project per role, one operation end to end, building clean.
+
+```sh
+dotnet new tool-manifest
+dotnet tool install Levee.Cli --version <version>
+dotnet levee new Acme.Billing
+cd Acme.Billing
+dotnet tool restore && dotnet build
+```
+
+Just after a release, `--prerelease` can still resolve the version before it, from NuGet's local cache of the package's
+versions; `dotnet nuget locals http-cache --clear` clears it.
+
+## The CLI
+
+```sh
+dotnet levee brief                                # what an agent reads before designing: each need, its shape and doc, every rule's fix
+dotnet levee new Acme.Billing                     # a project per role, one operation end to end, the tool pinned
+dotnet levee generate operation notes.create CreateNote --access member --summary "Writes a note." \
+    --scoped-by Tenant --writes --idempotency conflicts --result NoteView --errors notes.too_long
+dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads   # the diff; --write writes it
+dotnet levee catalog                              # builds the Host and lists what it serves (--json)
+dotnet levee catalog --write                      # publishes it: catalog.json beside the Host, committed with the code
+dotnet levee diff                                 # the build's catalog against catalog.json: fails on what it doesn't record
+dotnet levee check                                # every LEVEE rule the app breaks or suppresses, by rule and project (--json)
+dotnet levee explain LEVEE004                     # a rule's why, the shape it refuses, the shape to write
+dotnet levee db schema --jobs                     # the owner's DDL: Levee's functions and audit, Oxbow's tables
+dotnet levee db isolate notes tenant_id --type uuid
+dotnet levee db share plans                       # a table every scope reads, only platform operations write
+dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope
+dotnet levee db grants app_role --jobs            # what the runtime role needs
+```
+
+[The CLI reference](reference/cli.md) has every command and option.
+
+### The brief
+
+`brief` is read from the tool's own packages, not written beside them: each shape from the internal `[Brief]` on the type
+an app writes against, each rule's fix from its descriptor. So the pinned tool prints the brief of the version the app is
+on, and the scaffold's `AGENTS.md` points at it rather than copying it. A need it doesn't list has no shape in Levee yet.
+
+### Checking an app
+
+`dotnet levee check` runs every rule over an app, project by project (compiled once without analyzers, then each
+analyzed alone), so one project's errors never hide another's, except that a project failing the generator's rules
+(LEVEE101-112) stops those that reference it from compiling until it's fixed: how a consumer sees what adopting Levee
+asks of it. A suppressed rule is listed with its reason and still fails the check: a migration may build with one, but
+it's green only once none is left. A suppression builds at all only while the app declares it's migrating
+(`<LeveeAllowSuppressions>true</LeveeAllowSuppressions>`). Partway through a migration, projects that don't compile yet are named and the
+rest still checked. A project whose analyzed build fails on anything but a LEVEE rule (a CA rule its `.editorconfig` makes an
+error) is named with its errors and its analysis is incomplete: the check isn't green until it builds. `--json` lists each
+such project beside the findings, as an entry with `"incomplete": true` and no rule.
+
+## Packages
+
+<!-- generated: packages -->
+| Package | |
+|---|---|
+| `Levee` | The core: a catalog of declared operations, one pipeline, the contract wire, and the generator and analyzers that hold them. |
+| `Levee.EntityFrameworkCore` | Levee's unit of work on EF Core and Postgres: one transaction per operation, read-only when declared, scoped by row-level security, audited. |
+| `Levee.Oxbow` | Oxbow enlisted in Levee's unit of work: every job inserted in the operation's transaction, and operations themselves as jobs. |
+| `Levee.AspNetCore` | Levee's catalog over HTTP: every operation at POST /ops/{name}, no logic of its own. |
+| `Levee.Client` | A typed client for a Levee platform's /ops: send an operation, get its Result, over HTTP, typed by a Contracts project's catalog. |
+| `Levee.Http` | Outbound provider calls for a Levee platform's adapters: a typed client per vendor through IHttpClientFactory, each action safe to repeat by nature or by the vendor's idempotency key, so retries are Levee's, the vendor's failures as Levee's, and an event per attempt. |
+| `Levee.Mcp` | Levee's catalog over MCP: a tool per operation, through the dispatcher, no logic of its own. |
+| `Levee.Cli` | dotnet levee: print an agent's brief, scaffold a Levee app, generate operations and vendors' adapters, list and publish the catalog and hold the build to it, print the database's schema and grants. |
+| `Levee.Testing` | Postgres for an app's pipeline tests as production has it: Levee's schema run by the owner, the app connected as a role that owns nothing and doesn't bypass row-level security. |
+<!-- end-generated -->
+
+`MapLeveeOperations` (`/ops`) is the platform's own surface, for its own clients and agents, which reach it through
+`Levee.Client` ([Clients, catalog & MCP](clients.md)). A public API, with routes, versions and a contract outside customers
+rely on, is the app's to design, in a `Projection` project ([The shape of an app](shape.md#roles)).

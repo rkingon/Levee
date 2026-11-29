@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import sidebarJson from '../../../docs/sidebar.json' with { type: 'json' };
 
 export const repo = 'https://github.com/rkingon/Levee';
 export const site = 'https://rkingon.github.io';
@@ -15,20 +16,23 @@ export const description = 'The .NET framework that keeps your AI in check.';
 export const root = fileURLToPath(new URL('../../../', import.meta.url));
 export const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
 
-// Every page the site publishes from the repository, beside the rules: what's built, and what the llms check holds the
-// sidebar and the llms files to, so a page neither lists is caught rather than agreed on.
+// The site's pages, sections and old URLs, in the order the sidebar and the llms files list them: docs/sidebar.json, which
+// the C# tests read too, so a page a brief or a link names is one the site serves.
+// Imported rather than read, so the bundled llms pages carry it.
+export const manifest = () => sidebarJson;
+
+/** Every page published from a file: `docs/<slug>.md`, in its section. Generated pages (rules, decisions) are the manifest's. */
 export function pages() {
-	return [
-		{ source: 'README.md', slug: 'overview', title: 'Overview' },
-		...fs.readdirSync(path.join(root, 'docs'))
-			.filter((file) => file.endsWith('.md') && file !== 'rules.md')
-			.map((file) => ({
-				source: `docs/${file}`,
-				slug: file === 'README.md' ? 'docs' : path.basename(file, '.md'),
-				title: file === 'README.md' ? 'Documentation' : undefined,
-				description: file === 'README.md' ? 'The index of these pages.' : undefined,
-			})),
-	];
+	const { sections, generated } = manifest();
+	return sections.flatMap(({ label, guides, pages }) =>
+		pages
+			.filter((slug) => !(slug in generated))
+			.map((slug) => {
+				const source = `docs/${slug}.md`;
+				if (!fs.existsSync(path.join(root, source))) throw new Error(`docs/sidebar.json lists ${slug}, but ${source} doesn't exist.`);
+				return { source, slug, section: label, guide: guides === true };
+			}),
+	);
 }
 
 // Code samples keep their text as written; only prose is rewritten.
@@ -43,6 +47,7 @@ export function mapProse(markdown, map) {
 		.join('\n');
 }
 
+/** docs/rules.md's sections, each with what the build says for it (docs/reference/rule-messages.md, generated). */
 export function rules() {
 	const sections = [];
 	let current = { lines: [] };
@@ -60,8 +65,38 @@ export function rules() {
 	}
 	sections.push(current);
 	const intro = sections.shift().lines.slice(1).join('\n').trim();
-	return { intro, list: sections.map(({ lines, ...rule }) => ({ ...rule, body: lines.join('\n').trim() })) };
+	const messages = new Map(
+		read('docs/reference/rule-messages.md')
+			.split(/^## /m)
+			.slice(1)
+			.map((section) => [/^(LEVEE\d{3})/.exec(section)[1], section.slice(section.indexOf('\n') + 1).trim()]),
+	);
+	return {
+		intro,
+		list: sections.map(({ lines, ...rule }) => {
+			if (!messages.has(rule.id)) throw new Error(`${rule.id} has no messages in docs/reference/rule-messages.md: regenerate it.`);
+			return { ...rule, says: messages.get(rule.id), body: lines.join('\n').trim() };
+		}),
+	};
 }
+
+/** docs/decisions/*.md: each file's front matter, title and body. */
+export function decisions() {
+	const dir = path.join(root, 'docs/decisions');
+	return fs
+		.readdirSync(dir)
+		.filter((f) => f.endsWith('.md'))
+		.sort()
+		.map((file) => {
+			const text = read(`docs/decisions/${file}`);
+			const match = /^---\n([\s\S]*?)\n---\n\n# (.+)\n\n([\s\S]+)$/.exec(text);
+			if (!match) throw new Error(`docs/decisions/${file} isn't front matter, a "# " title, then its answer and why.`);
+			const fields = Object.fromEntries(match[1].split('\n').map((l) => /^(\w+): (.*)$/.exec(l)?.slice(1) ?? [l, undefined]));
+			return { file, slug: file.replace(/\.md$/, ''), ...fields, title: match[2], body: match[3].trim() };
+		});
+}
+
+export const statuses = ['open', 'built', 'held', 'declined'];
 
 // The landing example should change whenever the compiler's instructions do.
 export function saveChangesDiagnostic(source) {

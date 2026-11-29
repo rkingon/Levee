@@ -56,7 +56,7 @@ public sealed record LeveePostgresOptions
 [Brief("A test of the pipeline as production runs it",
     Shape = "Levee.Testing in a Test project: LeveePostgres.StartAsync migrates as the owner and hands the app its own role, held to row-level security. An aggregate is tested in memory, a handler with fakes of its ports.",
     Index = "`LeveePostgres.StartAsync` (Levee.Testing)",
-    Doc = "README.md#Postgres")]
+    Doc = "docs/postgres.md")]
 public sealed class LeveePostgres : IAsyncDisposable
 {
     private readonly PostgreSqlContainer _container;

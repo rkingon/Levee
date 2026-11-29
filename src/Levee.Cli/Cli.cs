@@ -4,38 +4,60 @@ namespace Levee.Cli;
 
 internal static class Cli
 {
-    public const string Usage = """
-        Usage:
-          dotnet levee brief
-              What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its
-              doc, then every rule's fix. This version's, from the tool itself.
-          dotnet levee new <Name> [--output DIR] [--package-source SOURCE]
-              An app with a project per role, wired to Levee, building clean.
-          dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)
-                                          [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...]
-              The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects.
-          dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads [--billed] [--write]
-                                        [--project ADAPTERS] [--tests TESTS] [--no-build]
-              A vendor's adapter of a port, read from its build: the typed client, the adapter, its setup and selection,
-              and a test over a fake of the vendor's wire. Previews the diff until --write; never overwrites.
-          dotnet levee catalog [PROJECT | ASSEMBLY | DIRECTORY] [--no-build] [--json | --write]
-              Every operation a Host (by default, the app's one Host) can see, read from its build. --json prints the
-              catalog as it's published; --write publishes it, to catalog.json beside the project.
-          dotnet levee diff [PROJECT] [--no-build] [--json]
-              The project's build (by default, the app's one Host) against the catalog.json beside it: fails on every change
-              it doesn't record, naming each that strands a client or a queued job, with its fix.
-          dotnet levee check [DIRECTORY] [--json]
-              Every LEVEE rule the app breaks, project by project: compiles everything once without the analyzers, then
-              analyzes each project alone, so one project's errors never hide another's.
-          dotnet levee explain [LEVEEnnn]
-              A rule's why, the shape it refuses and the shape to write instead; every rule, without an id.
-          dotnet levee db schema [--jobs] [--schema S]    The owner's DDL: Levee's functions and audit (and Oxbow's tables).
-          dotnet levee db isolate <table> <column> [--type TYPE] [--schema S]   A table's row-level security policy.
-          dotnet levee db share <table> [--schema S]      A table every scope reads and only platform operations write.
-          dotnet levee db child <table> <key> <root> <root-key> <column> [--schema S]   A child table held to its root's scope.
-          dotnet levee db grants <role> [--jobs] [--schema S]   What the app's runtime role needs.
-          dotnet levee version
-        """;
+    /// <summary>
+    /// Every command, as <c>help</c> prints it and the CLI reference lists it: its synopsis (a long one over several lines)
+    /// and what it does.
+    /// </summary>
+    internal sealed record Command(string[] Synopsis, string Summary);
+
+    public static IReadOnlyList<Command> Commands { get; } =
+    [
+        new(["dotnet levee brief"],
+            "What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule's fix. This version's, from the tool itself."),
+        new(["dotnet levee new <Name> [--output DIR] [--package-source SOURCE]"],
+            "An app with a project per role, wired to Levee, building clean."),
+        new(["dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)",
+             "                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...]"],
+            "The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects."),
+        new(["dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads [--billed] [--write]",
+             "                              [--project ADAPTERS] [--tests TESTS] [--no-build]"],
+            "A vendor's adapter of a port, read from its build: the typed client, the adapter, its setup and selection, and a test over a fake of the vendor's wire. Previews the diff until --write; never overwrites."),
+        new(["dotnet levee catalog [PROJECT | ASSEMBLY | DIRECTORY] [--no-build] [--json | --write]"],
+            "Every operation a Host (by default, the app's one Host) can see, read from its build. --json prints the catalog as it's published; --write publishes it, to catalog.json beside the project."),
+        new(["dotnet levee diff [PROJECT] [--no-build] [--json]"],
+            "The project's build (by default, the app's one Host) against the catalog.json beside it: fails on every change it doesn't record, naming each that strands a client or a queued job, with its fix."),
+        new(["dotnet levee check [DIRECTORY] [--json]"],
+            "Every LEVEE rule the app breaks, project by project: compiles everything once without the analyzers, then analyzes each project alone, so one project's errors never hide another's."),
+        new(["dotnet levee explain [LEVEEnnn]"],
+            "A rule's why, the shape it refuses and the shape to write instead; every rule, without an id."),
+        new(["dotnet levee db schema [--jobs] [--schema S]"], "The owner's DDL: Levee's functions and audit (and Oxbow's tables)."),
+        new(["dotnet levee db isolate <table> <column> [--type TYPE] [--schema S]"], "A table's row-level security policy."),
+        new(["dotnet levee db share <table> [--schema S]"], "A table every scope reads and only platform operations write."),
+        new(["dotnet levee db child <table> <key> <root> <root-key> <column> [--schema S]"], "A child table held to its root's scope."),
+        new(["dotnet levee db grants <role> [--jobs] [--schema S]"], "What the app's runtime role needs."),
+        new(["dotnet levee version"], "The tool's version."),
+    ];
+
+    public static string Usage { get; } = "Usage:\n" + string.Concat(Commands.Select(c =>
+        string.Concat(c.Synopsis.Select(line => $"  {line}\n")) + string.Concat(Wrap(c.Summary, 110).Select(line => $"      {line}\n"))));
+
+    private static IEnumerable<string> Wrap(string text, int width)
+    {
+        var line = "";
+        foreach (var word in text.Split(' '))
+        {
+            if (line.Length > 0 && line.Length + 1 + word.Length > width)
+            {
+                yield return line;
+                line = word;
+            }
+            else
+            {
+                line = line.Length == 0 ? word : $"{line} {word}";
+            }
+        }
+        yield return line;
+    }
 
     public static string Version { get; } =
         typeof(Cli).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";

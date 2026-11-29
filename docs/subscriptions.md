@@ -68,3 +68,5 @@ one scope's rows raises into that scope by name; a signal raised by a read-only 
 `GET /ops/{name}/events?input={json}` streams server-sent events: each item a `message` event, a `keepalive` event as it
 opens and every `SubscriptionKeepAlive` (15 seconds) while idle, and one last `error` event, holding the
 `application/problem+json` body, when it fails or its caller no longer holds.
+
+<!-- guide: pending -->

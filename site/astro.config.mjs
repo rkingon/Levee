@@ -3,7 +3,7 @@ import { defineConfig, fontProviders } from 'astro/config';
 import { unified } from '@astrojs/markdown-remark';
 import starlight from '@astrojs/starlight';
 import { base, description, repo, rules, site } from './src/lib/source.mjs';
-import { sidebar } from './src/lib/sidebar.mjs';
+import { redirects, sidebar } from './src/lib/sidebar.mjs';
 import { leveeDocs } from './src/lib/sync.mjs';
 import remarkRuleLinks from './src/plugins/remark-rule-links.mjs';
 
@@ -12,6 +12,8 @@ export default defineConfig({
 	base,
 	// Diagnostic help links need a stable canonical URL.
 	trailingSlash: 'always',
+	// Pages that moved keep their old URLs.
+	redirects: redirects(base),
 	fonts: [
 		{
 			name: 'DM Sans',

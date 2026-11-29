@@ -1,0 +1,27 @@
+{
+  "sections": [
+    { "label": "Start", "pages": ["why", "quickstart", "shape"] },
+    {
+      "label": "Guides",
+      "guides": true,
+      "pages": ["operations", "aggregates", "postgres", "jobs", "providers", "subscriptions", "clients", "failures", "security", "telemetry", "testing"]
+    },
+    {
+      "label": "Reference",
+      "pages": ["rules", "reference/needs", "reference/cli", "reference/roles", "reference/errors", "reference/startup-checks", "reference/options", "benchmarks"]
+    },
+    { "label": "Decisions", "pages": ["decisions", "decisions/why-not", "roadmap"] }
+  ],
+  "generated": {
+    "rules": "One page per section of docs/rules.md, each opening with what the build says (docs/reference/rule-messages.md).",
+    "decisions": "Every file in docs/decisions/, by status.",
+    "decisions/why-not": "The files in docs/decisions/ that are declined or held."
+  },
+  "redirects": {
+    "overview": "why",
+    "docs": "",
+    "principles": "why",
+    "catalog": "clients",
+    "mcp": "clients"
+  }
+}

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <LeveeRole>Application</LeveeRole>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Examples.Contracts/Examples.Contracts.csproj" />
+    <ProjectReference Include="../Examples.Domain/Examples.Domain.csproj" />
+  </ItemGroup>
+</Project>
