@@ -366,23 +366,24 @@ public sealed class CliTests : IDisposable
     {
         var (_, output, _) = await Run(_dir, "catalog", AppContext.BaseDirectory, "--json");
 
+        // Under "operations": the Sample declares product events, so its catalog is the operations and the events.
         Assert.Contains("""
-              {
-                "name": "notes.list",
-                "access": "member",
-                "effects": "read",
-                "idempotency": "safe",
-                "platform": false,
-                "scope": "input",
-                "internal": false,
-                "streams": false,
-                "handled": true,
-                "summary": "The tenant's notes, oldest first.",
-                "type": "Sample.Contracts.ListNotes",
-                "result": "list<Sample.Contracts.NoteView?>",
-                "replayable": true,
-                "errors": [],
-                "refusals": [],
+                {
+                  "name": "notes.list",
+                  "access": "member",
+                  "effects": "read",
+                  "idempotency": "safe",
+                  "platform": false,
+                  "scope": "input",
+                  "internal": false,
+                  "streams": false,
+                  "handled": true,
+                  "summary": "The tenant's notes, oldest first.",
+                  "type": "Sample.Contracts.ListNotes",
+                  "result": "list<Sample.Contracts.NoteView?>",
+                  "replayable": true,
+                  "errors": [],
+                  "refusals": [],
             """.ReplaceLineEndings("\n"), output, StringComparison.Ordinal);
     }
 
@@ -417,14 +418,16 @@ public sealed class CliTests : IDisposable
     /// <summary>The published catalog as it was before the build moved on: notes.edit not yet served, notes.create taking a priority since dropped.</summary>
     private static void Behind(string published)
     {
-        var views = CatalogFile.Parse(File.ReadAllText(published), published).Operations;
+        var catalog = CatalogFile.Parse(File.ReadAllText(published), published);
+        var views = catalog.Operations;
         var create = views.Single(o => o.Name == "notes.create");
         var input = (RecordShape)create.Types[create.Type];
         var dropped = create with
         {
             Types = new Dictionary<string, TypeShape>(create.Types) { [create.Type] = new RecordShape([.. input.Members, new("priority", TypeRef.Parse("int"), new WireValue("0"))]) },
         };
-        File.WriteAllText(published, CatalogFile.Serialize(new([.. views.Where(o => o.Name != "notes.edit").Select(o => o.Name == "notes.create" ? dropped : o)])));
+        File.WriteAllText(published, CatalogFile.Serialize(new([.. views.Where(o => o.Name != "notes.edit").Select(o => o.Name == "notes.create" ? dropped : o)],
+            catalog.Events)));
     }
 
     [Fact]

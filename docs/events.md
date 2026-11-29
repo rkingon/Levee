@@ -16,7 +16,8 @@ services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers 
 ```
 
 `IEventDrain.DeliverAsync(EventBatch batch, CancellationToken ct)` is the one hook. `JsonLinesEventDrain(directory)` is the
-reference implementation: a file per batch, for development and tests.
+reference implementation: a file per batch, for development and tests. A drain's committed and observed batches are delivered independently,
+so it may be called for both at once.
 
 ## Two sources, one shape
 

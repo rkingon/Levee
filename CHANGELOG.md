@@ -162,6 +162,11 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   (`grant connect on database shop to app`) runs in a test as it does in production. It was always `postgres`.
 
 ### Generator and analyzers
+- LEVEE119: a product event is declared, never improvised. `context.Track` takes only a `[ProductEvent]` record (never an
+  anonymous type, a dictionary or an operation); such a record is a public sealed record in Contracts, its members in the
+  contract language, never `Ignore = true`; and `ProductEvent.Operation` or `.Event` compared to a string literal is
+  refused for `e.Is<T>()` or the drain's `o.Filter.On<T>()`. The generator writes each declared event's shape into its
+  assembly (`LeveeEventAttribute`), which only generated code may.
 - LEVEE012 refuses Levee's own ports (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the `Dispatcher`,
   `ProcessContext`) in Kernel, Contracts and Domain, whether named, extended by an interface of anyone's, or called
   through one (an extension on one, a method a port's subtype inherits from elsewhere): they reach the database or the
@@ -186,6 +191,9 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   keyword (`@class`) is called as written.
 
 ### Levee.Cli
+- `catalog.json` lists product events: an operation's `event` where it's renamed or left out, and the events the app
+  declares under `events`. A catalog with neither is written as before. `dotnet levee diff` holds them as it holds a
+  result: a renamed, removed or newly ignored event is breaking, and a declared event's members are judged as a result's.
 - `dotnet levee db drain <role>`: what the product-event drains' own role needs.
 - `dotnet levee db child <table> <key> <root> <root-key> <column>`: the key that holds a child table to its root's scope
   (`LeveeSchema.ChildOf`).

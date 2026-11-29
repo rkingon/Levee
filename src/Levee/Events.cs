@@ -264,7 +264,8 @@ public sealed record EventBatch(string Drain, ProductEventSource Source, IReadOn
 /// Where product events go: an object store, a vendor's API, a file. Delivered in batches, at least once: a batch that
 /// throws is delivered again, so a receiver dedupes on <see cref="ProductEvent.EventId"/>, or keys what it writes by the
 /// batch's <see cref="EventBatch.Id"/>. Not in commit order (see docs/events.md): an aggregate's own events are ordered by
-/// their versions. Levee knows nothing downstream (funnels, identity, consent): a drain only carries the facts.
+/// their versions. Its committed and observed batches are delivered independently, so it may be called for both at once.
+/// Levee knows nothing downstream (funnels, identity, consent): a drain only carries the facts.
 /// </summary>
 [Brief("Product analytics: what every caller did, without instrumenting each screen",
     Shape = "AddLeveeEvents(drain, o => o.ConnectionString = <the drain role's>) and an IEventDrain: every operation is an event, nothing tracked by hand; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. Rename or leave one out with [ProductEvent] on the operation.",
