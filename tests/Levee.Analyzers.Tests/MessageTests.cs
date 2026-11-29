@@ -60,7 +60,8 @@ public sealed class MessageTests
         var messages = Rules.Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture)).ToList();
 
         Assert.Contains(messages, m => m.Contains("in a Projection project", StringComparison.Ordinal)
-            && m.Contains("Func<HttpContext, ValueTask<Principal>> caller", StringComparison.Ordinal) && m.Contains("LinkPrincipal", StringComparison.Ordinal));
+            && m.Contains("MapSharedNote(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller)", StringComparison.Ordinal)
+            && m.Contains("a LinkPrincipal for that one note", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("which a Tool may not use", StringComparison.Ordinal)
             && m.Contains("call the Composition's registration alone (AddX), never its mapping (MapX)", StringComparison.Ordinal));
     }

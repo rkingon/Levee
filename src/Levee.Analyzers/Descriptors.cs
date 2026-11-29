@@ -173,7 +173,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor ProjectionCaller = Rule(
         "LEVEE021", "Who an operation runs as is decided where the app composes",
-        "{0} in a Projection project, deciding there who its route's caller is, apart from where the app authenticates its callers. Fix: the Map extension takes the caller as a delegate the Host or Composition supplies, as MapLeveeOperations does: MapStatusPage(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller), each route sending dispatcher.SendAsync(op, await caller(http), ct). The delegate, in Composition, reads what the request carries (a bearer token, the route's own link token) and makes the principal scoped to what it opens: a LinkPrincipal for that one order, never an AnonymousPrincipal and a token in the input");
+        "{0} in a Projection project, deciding there who its route's caller is, apart from where the app authenticates its callers. Fix: the Map extension takes the caller as a delegate the Host or Composition supplies, as MapLeveeOperations does: MapSharedNote(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller), each route sending dispatcher.SendAsync(op, await caller(http), ct). The delegate, in Composition, reads what the request carries (a bearer token, the route's own link token) and makes the principal scoped to what it opens: a LinkPrincipal for that one note, never an AnonymousPrincipal and a token in the input");
 
     public static readonly DiagnosticDescriptor PrincipalHeld = Rule(
         "LEVEE021", "Who an operation runs as is decided where the app composes",

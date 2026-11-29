@@ -252,7 +252,7 @@ public sealed class BriefTests
     public void Guidance_an_app_reads_names_none_of_the_trial_specs_own_words()
     {
         // Guidance tuned to the trial's spec would pass the trial and teach no other app: its examples are their own.
-        var words = new Regex(@"partshub|work ?orders?|\bshops?\b|\bmechanics?\b|\bvins?\b|repair shop", RegexOptions.IgnoreCase);
+        var words = new Regex(@"partshub|work ?orders?|\bshops?\b|\bmechanics?\b|\bvins?\b|repair shop|/status/|MapStatusPage", RegexOptions.IgnoreCase);
         var shipped = new[] { Path.Combine(Repo, "README.md") }
             .Concat(Directory.GetFiles(Path.Combine(Repo, "docs"), "*.md").Where(f => Path.GetFileName(f) != "decisions.md"))
             .Concat(Directory.GetFiles(Path.Combine(Repo, "src"), "*.cs", SearchOption.AllDirectories)

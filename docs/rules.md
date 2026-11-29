@@ -576,36 +576,36 @@ once whichever node it's on, never a hosted service's loop, which runs on every 
 
 A Projection's routes act as the caller the app authenticates, where it authenticates them: its `Map` extension takes the
 caller as a delegate the Host or Composition supplies, as `MapLeveeOperations` does. A route whose credential is in its
-URL (a customer's status link) is no exception: its caller is the token, so the delegate reads the token and makes a
+URL (a note's share link) is no exception: its caller is the token, so the delegate reads the token and makes a
 principal scoped to what it opens, and the access policy grants that principal that one thing. An anonymous caller and a
 token in the input leave the operation to authenticate, which the policy never sees:
 
 ```csharp
 // Wrong: the Projection decides its caller is anyone, and the operation checks the token
-endpoints.MapGet("/status/{token}", (string token, Dispatcher dispatcher, CancellationToken ct) =>
-    dispatcher.SendAsync(new GetOrderStatus(token), new AnonymousPrincipal(), ct));
+endpoints.MapGet("/shared/{token}", (string token, Dispatcher dispatcher, CancellationToken ct) =>
+    dispatcher.SendAsync(new GetSharedNote(token), new AnonymousPrincipal(), ct));
 
-// Right. Kernel: the caller a link makes, scoped to its tenant and naming its one order
-public sealed record LinkPrincipal(Guid Tenant, Guid Order) : Principal($"link/{Order}"), IScopedPrincipal
+// Right. Kernel: the caller a link makes, scoped to its tenant and naming its one note
+public sealed record LinkPrincipal(Guid Tenant, Guid Note) : Principal($"link/{Note}"), IScopedPrincipal
 {
     string IScopedPrincipal.ScopeKey => Tenant.ToString();
 }
 
 // Projection: the caller is the delegate's to make; the route reads it
-public static IEndpointRouteBuilder MapStatusPage(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller)
+public static IEndpointRouteBuilder MapSharedNote(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller)
 {
-    endpoints.MapGet("/status/{token}", async (HttpContext http, Dispatcher dispatcher, CancellationToken ct) =>
+    endpoints.MapGet("/shared/{token}", async (HttpContext http, Dispatcher dispatcher, CancellationToken ct) =>
         await caller(http) is LinkPrincipal link
-            ? Page(await dispatcher.SendAsync(new GetOrderStatus(link.Order), link, ct), http)
+            ? Page(await dispatcher.SendAsync(new GetSharedNote(link.Note), link, ct), http)
             : Results.NotFound());
     return endpoints;
 }
 
-// Composition: verifies the route's token, a LinkPrincipal for that order or an AnonymousPrincipal
-endpoints.MapStatusPage(http => StatusLinks.PrincipalAsync(http));
+// Composition: verifies the route's token, a LinkPrincipal for that note or an AnonymousPrincipal
+endpoints.MapSharedNote(http => ShareLinks.PrincipalAsync(http));
 
-// Composition's access policy: a link opens its one order (GetOrderStatus is CallerScoped, in the link's tenant)
-LinkPrincipal link => request.Input is GetOrderStatus status && status.Order == link.Order ? null : Error.Forbidden(...),
+// Composition's access policy: a link opens its one note (GetSharedNote is CallerScoped, in the link's tenant)
+LinkPrincipal link => request.Input is GetSharedNote shared && shared.Note == link.Note ? null : Error.Forbidden(...),
 ```
 
 ## LEVEE022: Change signals go only through IChangeSignals

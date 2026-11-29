@@ -153,8 +153,9 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 - [What a key names](docs/providers.md#what-a-key-names): a key names each distinct send the app means, so it's a send
   id the deciding operation makes and copies into the job's input. Keyed by a subscription alone, a recurring charge goes
   through once; a version the caller read keys two sends one edit decides as one. LEVEE023's section says the same.
-- Examples no longer use the trial spec's words (PartsHub, work orders, shops, mechanics), in the docs or in Levee's
-  messages (`EnableScopeIsolation("Invoices", "TenantId")`, `InvoiceId`); a test holds README, `docs/` and `src/` to it.
+- Examples no longer use the trial spec's words (PartsHub, work orders, shops, mechanics, a status page at
+  `/status/{token}`), in the docs or in Levee's messages (`EnableScopeIsolation("Invoices", "TenantId")`, `InvoiceId`,
+  LEVEE021's `MapSharedNote` at `/shared/{token}`); a test holds README, `docs/` and `src/` to it.
 - `llms.txt` names `dotnet levee brief`, the brief of an app's own version, rather than copying it.
 - Docs per version: the site keeps every release's pages at `/v/<version>/`, each built from its own tag with that tag's
   own site, back to alpha.2 (alpha.1 had no site), and its `llms*.txt` from alpha.3.1, the first release that had them.

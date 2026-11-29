@@ -23,7 +23,7 @@ An app with Aspire's service defaults has this already, but for the two `Add*` c
 ## A request's span
 
 A request's span holds what Levee's own spans hold: what the platform decided, never a value the caller sent or who they
-are. A path holds what's the caller's (a link's token in a Projection's `GET /status/{token}`, an id), a query holds a
+are. A path holds what's the caller's (a link's token in a Projection's `GET /shared/{token}`, an id), a query holds a
 subscription's input, and OpenTelemetry's ASP.NET Core instrumentation (as ASP.NET Core does itself, with its
 `Microsoft.AspNetCore.Hosting.SuppressActivityOpenTelemetryData` switch off) records both, the user agent and the Host
 header too. So in a Levee app every server span of ASP.NET Core's source, on Levee's routes and the app's own alike, ends
@@ -31,7 +31,7 @@ with these attributes and no others:
 
 | Attribute | What it says |
 |---|---|
-| `http.route` | The route template that answered (`/status/{token}`); none when no route was named. |
+| `http.route` | The route template that answered (`/shared/{token}`); none when no route was named. |
 | `url.path` | The same template, for a backend that reads the path; none when no route was named. |
 | `http.request.method` | The method, or `_OTHER` for one HTTP doesn't know (the caller's text, `http.request.method_original`, goes). |
 | `http.response.status_code`, `error.type` | How it ended. |
