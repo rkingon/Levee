@@ -1257,6 +1257,117 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task Isolation_holds_on_a_table_and_column_named_as_EF_maps_them()
+    {
+        await postgres.ExecuteAsync("""
+            create table "WorkOrders" ("Id" uuid primary key, "ShopId" text not null);
+            create schema "Repairs";
+            create table "Repairs"."WorkOrders" ("Id" uuid primary key, "ShopId" text not null);
+            create table work_orders (id uuid primary key, shop_id text not null);
+            """ + LeveeSchema.Isolation("WorkOrders", "ShopId") + LeveeSchema.Isolation("Repairs.WorkOrders", "ShopId")
+            + LeveeSchema.Isolation("work_orders", "shop_id"));
+        try
+        {
+            foreach (var (table, column) in new[] { ("\"WorkOrders\"", "\"ShopId\""), ("\"Repairs\".\"WorkOrders\"", "\"ShopId\""), ("work_orders", "shop_id") })
+            {
+                await AsAppAsync("acme", $"insert into {table} values (gen_random_uuid(), 'acme')");
+                var outside = await Assert.ThrowsAsync<PostgresException>(() => AsAppAsync("acme", $"insert into {table} values (gen_random_uuid(), 'globex')"));
+                Assert.Contains("row-level security", outside.MessageText, StringComparison.Ordinal);
+                Assert.Equal(1L, await AsAppAsync("acme", $"select count(*) from {table} where {column} = 'acme'"));
+                Assert.Equal(0L, await AsAppAsync("globex", $"select count(*) from {table}"));
+            }
+            // The start check finds each one's policy, however it's named.
+            Assert.Null(await RefusalOrNull<WorkOrdersDb>(postgres.App));
+            Assert.Null(await RefusalOrNull<RepairsWorkOrdersDb>(postgres.App));
+            Assert.Null(await RefusalOrNull<SnakeWorkOrdersDb>(postgres.App));
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("""drop table "WorkOrders", work_orders; drop schema "Repairs" cascade;""");
+        }
+    }
+
+    [Fact]
+    public async Task A_shared_append_only_table_named_as_EF_maps_it_holds()
+    {
+        await postgres.ExecuteAsync("""create table "PriceLists" ("Id" uuid primary key, "Name" text not null);"""
+            + LeveeSchema.Shared("PriceLists") + LeveeSchema.AppendOnly("PriceLists"));
+        try
+        {
+            await AsAppAsync("", """insert into "PriceLists" values (gen_random_uuid(), 'standard')""", platform: true);
+            Assert.Equal(1L, await AsAppAsync("acme", """select count(*) from "PriceLists" """));
+            await Assert.ThrowsAsync<PostgresException>(() => AsAppAsync("acme", """insert into "PriceLists" values (gen_random_uuid(), 'mine')"""));
+            var changed = await Assert.ThrowsAsync<PostgresException>(() => AsAppAsync("", """update "PriceLists" set "Name" = 'other'""", platform: true));
+            Assert.Contains("PriceLists is append-only", changed.MessageText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("""drop table "PriceLists";""");
+        }
+    }
+
+    [Theory]
+    [InlineData("work\"orders", "shop_id")]
+    [InlineData("a.b.c", "shop_id")]
+    [InlineData("work_orders; drop table x", "shop_id")]
+    [InlineData("work_orders", "shop id")]
+    [InlineData("work_orders", "\"ShopId\"")]
+    [InlineData("", "shop_id")]
+    [InlineData("WorkOrders\n", "shop_id")]
+    [InlineData("work_orders", "ShopId\n")]
+    public void A_name_Levee_cant_quote_is_refused(string table, string column)
+    {
+        var refused = Assert.Throws<ArgumentException>(() => LeveeSchema.Isolation(table, column));
+        Assert.Contains("Fix: pass the name as the model maps it", refused.Message, StringComparison.Ordinal);
+        if (column == "shop_id")
+        {
+            Assert.Throws<ArgumentException>(() => LeveeSchema.Shared(table));
+            Assert.Throws<ArgumentException>(() => LeveeSchema.AppendOnly(table));
+        }
+    }
+
+    /// <summary>One statement as the app's role, in a transaction of the given scope.</summary>
+    private async Task<object?> AsAppAsync(string scope, string sql, bool platform = false)
+    {
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        await using var transaction = await app.BeginTransactionAsync(Ct);
+        await using (var set = new NpgsqlCommand("select set_config('levee.scope', $1, true), set_config('levee.platform', $2, true)", app, transaction))
+        {
+            set.Parameters.Add(new NpgsqlParameter { Value = scope });
+            set.Parameters.Add(new NpgsqlParameter { Value = platform ? "on" : "" });
+            await set.ExecuteNonQueryAsync(Ct);
+        }
+        await using var command = new NpgsqlCommand(sql, app, transaction);
+        var result = await command.ExecuteScalarAsync(Ct);
+        await transaction.CommitAsync(Ct);
+        return result;
+    }
+
+    private sealed record WorkOrder(Guid Id, string ShopId);
+
+    private sealed class WorkOrdersDb(DbContextOptions<WorkOrdersDb> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<WorkOrder>().ToTable("WorkOrders");
+    }
+
+    private sealed class RepairsWorkOrdersDb(DbContextOptions<RepairsWorkOrdersDb> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<WorkOrder>().ToTable("WorkOrders", "Repairs");
+    }
+
+    private sealed class SnakeWorkOrdersDb(DbContextOptions<SnakeWorkOrdersDb> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+            modelBuilder.Entity<WorkOrder>(e =>
+            {
+                e.ToTable("work_orders");
+                e.Property(w => w.Id).HasColumnName("id");
+                e.Property(w => w.ShopId).HasColumnName("shop_id");
+            });
+    }
+
+    [Fact]
     public async Task A_second_server_with_the_same_names_is_checked_on_its_own()
     {
         const string Table = "create table twin_things (id uuid primary key, tenant text not null);";
