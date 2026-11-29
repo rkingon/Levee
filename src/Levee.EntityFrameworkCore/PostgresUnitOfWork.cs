@@ -42,7 +42,7 @@ public static class LeveePostgresServiceCollectionExtensions
         // Beside the unit of work's own checks, since Levee's core holds no hosting: every port's setting, at a Host's start.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<PortSettings>, PortSettingsValidation>());
         services.AddOptions<PortSettings>().ValidateOnStart();
-        // The database as the app's role finds it, checked as the Host starts rather than by its first operation.
+        // The database as the app's role finds it, checked as the Host starts.
         StartChecks.Add(services, new IsolationAtStart<TContext>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, StartChecksHost>());
         return services;
@@ -778,7 +778,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 await IsolatedAsync(await ScopeAsync("", "off", ct), ct);
                 return [];
             }
-            catch (InvalidOperationException refused)
+            catch (InvalidOperationException refused) when (Npgsql(refused) is null)
             {
                 return [refused.Message];
             }
@@ -787,10 +787,12 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 LeveeTransactions.Remove(tx.GetDbTransaction());
             }
         }
-        catch (NpgsqlException unreachable) when (!ct.IsCancellationRequested)
+        // EF wraps a connection that failed in its own exception.
+        catch (Exception e) when (!ct.IsCancellationRequested && Npgsql(e) is { } unreachable)
         {
             return [PostgresChecks.Unreachable.Format(typeof(TContext).Name, unreachable.Message)];
         }
+        static NpgsqlException? Npgsql(Exception? e) => e switch { null => null, NpgsqlException n => n, _ => Npgsql(e.InnerException) };
     }
 
     public async Task<IUnitOfWork> BeginAsync(WorkScope scope, ITransactionWitness witness, CancellationToken ct)
