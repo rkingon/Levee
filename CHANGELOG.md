@@ -273,7 +273,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 - The reference is generated from code, each page held to it by `tests/Levee.Docs.Tests`: what the build says for each
   rule (from the descriptors), the needs (the brief), the CLI (its command table, which `help` prints and the tool dispatches from), the roles (the
   analyzer's role graph), the error codes (`LeveeErrors`, each now declaring its kind; whether it's transient is `Error.Transient`'s answer), the startup checks (each
-  declared once and raised from where it's declared: the aggregate refusals first) and the options types. The README's
+  declared once and raised from where it's declared: the aggregate refusals first), the run-time checks (each
+  `RunTimeCheck`, a refusal no check at start could make, declared the same way) and the options types. The README's
   package table is each package's description; its version is the package's, named as it's packed.
 - Every link, the brief's docs included, is checked against the pages and headings the site serves.
 - The decisions are a file each in `docs/decisions/` (status, release, where they came from, and why), from which the
@@ -282,6 +283,9 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   check reads them from `$LEVEE_TRIALS` when it's there, and fails on any eight words of theirs in a row, a quotation
   inside a line or across one included. Line ends are LF in the repository (`.gitattributes`), and the docs' tooling
   reads a CRLF checkout as LF.
+- [Telemetry](docs/telemetry.md) follows the template: what Levee emits with nothing instrumented and what it never
+  does, the exporter as a compiled snippet (`docs/Examples`' Host now wires it, as the scaffold does), and a section
+  for alpha.5's product events. `#spans` moved to `#operation-spans`, and `#whats-next` to `#product-events`.
 
 ## 0.0.1-alpha.4.2 (2026-11-28)
 

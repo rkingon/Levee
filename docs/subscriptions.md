@@ -19,7 +19,7 @@ internal sealed class WatchNotesHandler : ISubscriptionHandler<WatchNotes, NoteV
 - **A handler that throws**, or an item that can't be serialized, ends the stream with `OperationFailedException`, logged
   like any failed operation.
 - **A reader that stops** stops the handler: its cancellation reaches the handler, and its `finally` runs.
-- **Traced:** its opening and each recheck are spans, saying what refused them ([telemetry.md](telemetry.md#spans)).
+- **Traced:** its opening and each recheck are spans, saying what refused them ([telemetry.md](telemetry.md#operation-spans)).
 
 ## Following changes
 
