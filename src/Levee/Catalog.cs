@@ -259,9 +259,7 @@ public sealed class OperationCatalog
         if (refused.Count > 0)
         {
             throw new InvalidOperationException(string.Join(Environment.NewLine, refused.Select(o =>
-                $"{o.Name} only reads, but its {(o.Streams ? "item" : "result")}'s {o.Secret} is a [Secret], which is shown once: a read answers it every time. "
-                + "Fix: personal data is [property: Personal], kept out of the audit and outcomes but answered; a secret is answered only by the write "
-                + "that makes it, in a result no read answers (LEVEE116).")));
+                ContractChecks.ReadAnswersSecret.Format(o.Name, o.Streams ? "item" : "result", o.Secret))));
         }
     }
 
@@ -271,16 +269,9 @@ public sealed class OperationCatalog
         var refused = operations.Where(o => o.Effects.HasFlag(Effects.External) && o.Idempotency != Idempotency.Idempotent).ToList();
         if (refused.Count > 0)
         {
-            throw new InvalidOperationException(string.Join(Environment.NewLine, refused.Select(o => ExternalUnheld(o.Name, o.Idempotency.ToString()))));
+            throw new InvalidOperationException(string.Join(Environment.NewLine, refused.Select(o => ContractChecks.ExternalUnheld.Format(o.Name, o.Idempotency))));
         }
     }
-
-    /// <summary>LEVEE105's message for an operation acting outside the platform that doesn't declare a repeat harmless.</summary>
-    private static string ExternalUnheld(string operation, string idempotency) =>
-        $"{operation} acts outside the platform (Effects.External) and declares Idempotency.{idempotency}, but what it did there no rollback undoes, "
-        + "and a request is retried, a job and a process run at least once. Fix: declare Idempotency.Idempotent: through Levee.Http each act at a "
-        + "vendor is harmless to repeat by construction: an action that only reads, one idempotent by what it is, or one held by the vendor's "
-        + "idempotency key taken from this operation's input (LEVEE105).";
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, string?> Readable = new();
 
@@ -319,8 +310,6 @@ public sealed class OperationCatalog
     /// </summary>
     private static string? Outside(Type root, bool input, System.Reflection.Assembly? owner)
     {
-        const string Language = " Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an "
-            + "abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).";
         const System.Reflection.BindingFlags Instance = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public
             | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly;
         static bool Json(Attribute attribute) => attribute is System.Text.Json.Serialization.JsonAttribute;
@@ -367,7 +356,7 @@ public sealed class OperationCatalog
             {
                 if (type.GetArrayRank() != 1)
                 {
-                    return $"{type.Name} is a many-dimensional array. Fix: an array of arrays (LEVEE104).";
+                    return ContractChecks.ManyDimensionalArray.Format(type.Name);
                 }
                 next.Push(type.GetElementType()!);
                 continue;
@@ -377,7 +366,7 @@ public sealed class OperationCatalog
                 var arguments = type.GetGenericArguments();
                 if (arguments.Length == 2 && !(arguments[0].IsEnum || MetadataName(arguments[0]) is { } key && ContractLanguage.Key(key)))
                 {
-                    return $"{type.Name} is keyed by {arguments[0].Name}. Fix: key it by a string, number, Guid, date or enum (LEVEE104).";
+                    return ContractChecks.DictionaryKey.Format(type.Name, arguments[0].Name);
                 }
                 foreach (var argument in arguments)
                 {
@@ -388,16 +377,16 @@ public sealed class OperationCatalog
             // A record: the compiler gives each one <Clone>$.
             if (!type.IsClass || type.GetMethod("<Clone>$") is null || type.Namespace?.StartsWith("System", StringComparison.Ordinal) == true)
             {
-                return $"{type.Name} isn't in the contract language." + Language;
+                return ContractChecks.NotInLanguage.Format(type.Name);
             }
             if (owner is not null && type.Assembly != owner)
             {
-                return $"{type.Name} is {type.Assembly.GetName().Name}'s, not the contract's own." + Language;
+                return ContractChecks.NotOwnRecord.Format(type.Name, type.Assembly.GetName().Name);
             }
             var info = LeveeJson.Options.GetTypeInfo(type);
             if (type.GetCustomAttributes(inherit: false).OfType<Attribute>().FirstOrDefault(a => Json(a) && !(type.IsAbstract && a is System.Text.Json.Serialization.JsonDerivedTypeAttribute)) is { } attribute)
             {
-                return $"{type.Name} carries [{attribute.GetType().Name.Replace("Attribute", "", StringComparison.Ordinal)}]." + Language;
+                return ContractChecks.JsonAttribute.Format(type.Name, attribute.GetType().Name.Replace("Attribute", "", StringComparison.Ordinal));
             }
             if (type.IsAbstract)
             {
@@ -408,7 +397,7 @@ public sealed class OperationCatalog
                 if (type.BaseType != typeof(object) || info.Properties.Count > 0 || info.PolymorphismOptions is not { DerivedTypes.Count: > 0 } choice
                     || choice.DerivedTypes.Any(d => d.TypeDiscriminator is null || d.DerivedType.BaseType != type))
                 {
-                    return $"{type.Name} isn't a choice of shapes the wire reads: no members, no base, each subtype deriving from it with a discriminator." + Language;
+                    return ContractChecks.NotAChoice.Format(type.Name);
                 }
                 foreach (var derived in choice.DerivedTypes)
                 {
@@ -427,7 +416,7 @@ public sealed class OperationCatalog
             if (type.BaseType != typeof(object) && !(type.BaseType is { IsAbstract: true } choiceOf
                 && choiceOf.GetCustomAttributes(inherit: false).OfType<System.Text.Json.Serialization.JsonDerivedTypeAttribute>().Any(d => d.DerivedType == type)))
             {
-                return $"{type.Name} derives from {type.BaseType!.Name}: a record's only base is the choice of shapes that names it." + Language;
+                return ContractChecks.RecordBase.Format(type.Name, type.BaseType!.Name);
             }
             // Every member is a parameter of its one constructor (the compiler's copy constructor aside), a public one the wire
             // can call, and nothing else.
@@ -437,7 +426,7 @@ public sealed class OperationCatalog
                 || info.Properties.Any(p => p.AssociatedParameter is null || JsonMember(p.AttributeProvider))
                 || type.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public).Length > 0)
             {
-                return $"{type.Name} has a member or constructor besides its parameters, or a JSON attribute on one." + Language;
+                return ContractChecks.NotPositional.Format(type.Name);
             }
             if (ContractLanguage.RetiredProblem(choice: false, Retired(type), [.. info.Properties.Select(p => (p.AssociatedParameter!.Name, p.Name))]) is { } retired)
             {
@@ -445,9 +434,9 @@ public sealed class OperationCatalog
             }
             foreach (var member in info.Properties)
             {
-                if (Unwritable(member) is { } problem)
+                if (Unwritable(type, member) is { } problem)
                 {
-                    return $"{type.Name}.{member.AssociatedParameter!.Name} {problem} (LEVEE104).";
+                    return problem;
                 }
                 next.Push(member.PropertyType);
             }
@@ -459,7 +448,7 @@ public sealed class OperationCatalog
     /// Why a member's default isn't one the wire writes and reads back as itself, or null: what a caller who leaves the member
     /// out is read as must be a value the catalog can show and the wire can answer again.
     /// </summary>
-    private static string? Unwritable(System.Text.Json.Serialization.Metadata.JsonPropertyInfo member)
+    private static string? Unwritable(Type record, System.Text.Json.Serialization.Metadata.JsonPropertyInfo member)
     {
         if (member.AssociatedParameter is not { HasDefaultValue: true } parameter)
         {
@@ -473,18 +462,18 @@ public sealed class OperationCatalog
         }
         if (value is null)
         {
-            return parameter.IsNullable ? null : "defaults to null, which the member doesn't take, so what a caller that leaves it out is read as can't be written back. Fix: make it nullable, or default to a value";
+            return parameter.IsNullable ? null : ContractChecks.DefaultNull.Format(record.Name, parameter.Name);
         }
         try
         {
             var written = JsonSerializer.SerializeToElement(value, member.PropertyType, LeveeJson.Options);
             return Equals(written.Deserialize(member.PropertyType, LeveeJson.Options), value)
                 ? null
-                : $"defaults to {value}, which the wire writes as {written.GetRawText()} and reads back as something else. Fix: a default the wire writes as itself, or none";
+                : ContractChecks.DefaultChanged.Format(record.Name, parameter.Name, value, written.GetRawText());
         }
         catch (Exception e) when (e is JsonException or NotSupportedException or ArgumentException or InvalidOperationException)
         {
-            return $"defaults to a value the wire can't write and read back ({e.Message}). Fix: a default the wire writes as itself, or none";
+            return ContractChecks.DefaultUnwritable.Format(record.Name, parameter.Name, e.Message);
         }
     }
 

@@ -61,6 +61,14 @@ internal sealed record ProviderAction(string Name, Acts Acts, string? KeyHeader,
     public const string StandardKeyHeader = "Idempotency-Key";
 }
 
+/// <summary>What a typed client's registration refuses, before the app's first operation.</summary>
+internal static class ProviderChecks
+{
+    public static readonly StartupCheck KeyHeaderUnkeyed = new("Vendor calls",
+        "{0}.{1} acts {2} and names a key header, {3}: a key is what an Acts.ByKey action is held by. "
+        + "Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.");
+}
+
 /// <summary>A typed client's actions, by the name of the method that sends as each: what a send is told by its caller's name.</summary>
 internal static class ProviderActions<TClient>
 {
@@ -107,9 +115,7 @@ internal static class ProviderActions<TClient>
         }
         if (declared.Acts != Acts.ByKey && declared.KeyHeader is not null)
         {
-            throw new InvalidOperationException(
-                $"{typeof(TClient).Name}.{method} acts {declared.Acts} and names a key header, {declared.KeyHeader}: a key is what an Acts.ByKey action is held by. "
-                + "Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.");
+            throw new InvalidOperationException(ProviderChecks.KeyHeaderUnkeyed.Format(typeof(TClient).Name, method, declared.Acts, declared.KeyHeader));
         }
         if (declared.KeyHeader is { } header && string.IsNullOrWhiteSpace(header))
         {

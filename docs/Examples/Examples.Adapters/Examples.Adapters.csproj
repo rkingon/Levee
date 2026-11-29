@@ -5,5 +5,7 @@
   <ItemGroup>
     <ProjectReference Include="../Examples.Application/Examples.Application.csproj" />
     <ProjectReference Include="../../../src/Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../../src/Levee.Http/Levee.Http.csproj" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Binder" />
   </ItemGroup>
 </Project>
