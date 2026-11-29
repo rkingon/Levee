@@ -93,7 +93,7 @@ public sealed class Alpha2UpgradeReviewTests(PostgresFixture postgres) : IClassF
     }
 
     // Exact schema and grants emitted by the v0.0.1-alpha.1 CLI for review_legacy and legacy_app.
-    private const string Previous = """
+    internal const string Previous = """
         -- Levee: scope functions and the audit
         create function review_legacy.levee_scope() returns text language sql stable
           as $$ select coalesce(current_setting('levee.scope', true), '') $$;

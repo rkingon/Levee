@@ -28,6 +28,7 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IAmbientTransaction>(provider => provider.GetRequiredService<AmbientTransaction>());
         services.AddSingleton<SignalHub<TContext>>();
         services.AddScoped<IChangeSignals, PostgresSignals<TContext>>();
+        services.AddScoped<IAggregateHistory, PostgresAggregateHistory<TContext>>();
         services.ConfigureDbContext<TContext>(o => o.AddInterceptors(OutsideOperationGuard.Instance, Aggregates.Instance));
         // The guard is on TContext alone: a second context would reach the database around every operation.
         services.AddSingleton<IValidateOptions<OneContext>>(provider =>
@@ -701,19 +702,40 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     public void Keep(IdempotencyKey key, string? result) => _kept = (key, result);
 
-    /// <summary>Through <c>levee_audit_write</c>, the one way the runtime role may add to the audit, in this transaction, at its time.</summary>
-    public async Task AuditAsync(AuditEntry entry, CancellationToken ct)
+    private AuditEntry? _audit;
+
+    public void Audit(AuditEntry entry) => _audit = entry ?? throw new ArgumentNullException(nameof(entry));
+
+    /// <summary>
+    /// Through <c>levee_audit_write</c>, the one way the runtime role may add to the audit, in this transaction, at its time.
+    /// Each aggregate's table is resolved here, in the operation's own session, as EF's statements were. A write that named no
+    /// aggregate calls the writer as an installation from before alpha.5 has it, so one not yet upgraded still audits it.
+    /// </summary>
+    private async Task WriteAuditAsync(AuditEntry entry, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(entry);
         var schema = Schema;
-        await db.Database.ExecuteSqlAsync(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-            $"select {schema}.levee_audit_write({{0}}, {{1}}, {{2}}, {{3}}, {{4}}::jsonb)",
-            Guid.CreateVersion7(entry.At), entry.Scope, entry.Subject, entry.Operation, entry.Input), ct);
+        var id = Guid.CreateVersion7(entry.At);
+        var written = Aggregates.Written(db);
+        await db.Database.ExecuteSqlAsync(written.Count == 0
+            ? FormattableStringFactory.Create($"select {schema}.levee_audit_write({{0}}, {{1}}, {{2}}, {{3}}, {{4}}::jsonb)",
+                id, entry.Scope, entry.Subject, entry.Operation, entry.Input)
+            : FormattableStringFactory.Create($$"""
+                select {{schema}}.levee_audit_write({0}, {1}, {2}, {3}, {4}::jsonb, (
+                  select jsonb_agg(jsonb_build_object('root_schema', s.nspname, 'root_table', c.relname, 'root_id', w.id))
+                  from jsonb_to_recordset({5}::jsonb) as w(relation text, id text)
+                  join pg_catalog.pg_class c on c.oid = to_regclass(w.relation)
+                  join pg_catalog.pg_namespace s on s.oid = c.relnamespace))
+                """, id, entry.Scope, entry.Subject, entry.Operation, entry.Input, AuditedAggregate.Json(written)), ct);
     }
 
     public async Task CommitAsync(CancellationToken ct)
     {
         await Aggregates.SaveAsync(db, ct);
+        // After the last save, so it names every aggregate the operation wrote.
+        if (_audit is { } audit)
+        {
+            await WriteAuditAsync(audit, ct);
+        }
         // Last before COMMIT, so a key's lifetime starts as its write lands, not as its handler returned.
         if (_kept is var (key, result))
         {
@@ -721,7 +743,9 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
                 $"select {Schema}.levee_idempotency_complete({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
                 key.Subject, key.Operation, key.Key, new NpgsqlParameter<string?>("result", NpgsqlTypes.NpgsqlDbType.Text) { TypedValue = result }, key.Lifetime), ct);
         }
-        var answer = await CommitOnServerAsync(ct);
+        // The last point the caller's cancellation is heard: COMMIT, once sent, is waited for.
+        ct.ThrowIfCancellationRequested();
+        var answer = await CommitOnServerAsync();
         _committed = answer.Outcome == TransactionOutcome.Committed;
         witness.TransactionEnded(answer.Outcome);
         if (answer.Failure is { } failure)
@@ -736,7 +760,7 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
     /// transaction it's refused (25P02) and COMMIT never runs. It's the connection's own batch, not EF's transaction, since EF
     /// runs its interceptors and diagnostics after the server answered, inside the same call.
     /// </summary>
-    private async Task<(TransactionOutcome Outcome, Exception? Failure)> CommitOnServerAsync(CancellationToken ct)
+    private async Task<(TransactionOutcome Outcome, Exception? Failure)> CommitOnServerAsync()
     {
         var transaction = (NpgsqlTransaction)tx.GetDbTransaction();
         await using var commit = new NpgsqlBatch(transaction.Connection, transaction)
@@ -745,7 +769,7 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
         };
         try
         {
-            await commit.ExecuteNonQueryAsync(ct);
+            await commit.ExecuteNonQueryAsync(CancellationToken.None);
             return (TransactionOutcome.Committed, null);
         }
         catch (PostgresException aborted) when (aborted.SqlState == PostgresErrorCodes.InFailedSqlTransaction)

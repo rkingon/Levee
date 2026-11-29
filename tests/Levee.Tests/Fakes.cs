@@ -97,11 +97,7 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
         _claims[at] = _claims[at] with { Result = result };
     }
 
-    public Task AuditAsync(AuditEntry entry, CancellationToken ct)
-    {
-        _pending.Add(entry);
-        return Task.CompletedTask;
-    }
+    public void Audit(AuditEntry entry) => _pending.Add(entry);
 
     public Task CommitAsync(CancellationToken ct)
     {

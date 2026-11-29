@@ -297,6 +297,21 @@ var json = await File.ReadAllTextAsync("rates.json", ct);
 internal sealed class QuoteHandler(IRates rates) : IOperationHandler<Quote, QuoteView> { ... }
 ```
 
+Levee's own ports reach the database or the queue (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the
+`Dispatcher`, a process's `ProcessContext`), so they're Application's alone, whether named, extended by an interface of
+anyone's, or called through one: a Domain type that takes one decides an invariant from what its caller's scope happens
+to hold. The handler takes the port and hands the aggregate what it read; a process sends from its own `RunAsync`, which
+is handed its `ProcessContext`. A name read for its text (`nameof`) is none.
+
+```csharp
+// Wrong, in Domain
+public bool CanClose(IAggregateHistory history) { ... }
+
+// Right: the handler reads, the aggregate decides from a value
+var changes = await history.OfAsync(order.Id, ct);
+order.Close(changes.Count, context.Now);
+```
+
 Naming an exception or an enum from an I/O namespace isn't I/O, nor is a doc comment's `cref`, nor a value like
 `HttpMethod` or a header value. A reader, writer or document given a path (`new StreamReader("x")`, `XDocument.Load("x")`), a
 temporary file, and a member named without its type (`using static System.IO.File`) are.

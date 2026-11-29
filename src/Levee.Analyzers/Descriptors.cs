@@ -91,6 +91,16 @@ internal static class Descriptors
         "LEVEE012", "The core does I/O only through ports",
         "{0} does I/O in a {1} project. Fix: declare a port in Application named for what the application needs (not for the vendor or the transport), take it through the handler's constructor, and implement it in an Adapter project");
 
+    /// <summary>Levee's own ports do I/O (a job's insert, a flush, a signal, the audit), so they're the application's alone.</summary>
+    public static readonly DiagnosticDescriptor CoreIoPort = Rule(
+        "LEVEE012", "The core does I/O only through ports",
+        "{0} is Levee's port to the database or the queue, taken in a {1} project, which decides from what it's handed. Fix: take {0} in the Application handler, and hand the aggregate what it read (a value, a list) or decide there");
+
+    /// <summary>A process's context isn't a service: Oxbow makes one per attempt and hands it to the process's run.</summary>
+    public static readonly DiagnosticDescriptor CoreIoProcess = Rule(
+        "LEVEE012", "The core does I/O only through ports",
+        "ProcessContext sends a process's operations through the dispatcher, taken in a {0} project, which decides from what it's handed. Fix: send from the process's own RunAsync(input, context, ct) in Application, and hand the aggregate what it read (a value, a list)");
+
     public static readonly DiagnosticDescriptor HostReach = Rule(
         "LEVEE013", "The Host reaches the application only through the dispatcher",
         "{0} is {1}'s, and a Host names nothing of Application's or Domain's and drives nothing of theirs or an adapter's. Fix: send an operation through the Dispatcher; move wiring that needs {0} into Composition, and owner work (migrations) into a Tool");

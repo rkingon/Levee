@@ -800,10 +800,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             if (descriptor.Audited)
             {
-                await unit.AuditAsync(new AuditEntry(context.Now, scope.Key, principal.Subject, descriptor.Name, input ?? Redact(operation)), ct);
+                unit.Audit(new AuditEntry(context.Now, scope.Key, principal.Subject, descriptor.Name, input ?? Redact(operation)));
             }
-            // Once COMMIT is sent, a cancelled wait would leave the caller not knowing whether it happened.
-            await unit.CommitAsync(CancellationToken.None);
+            await unit.CommitAsync(ct);
             return result;
         }
         catch (Exception e) when (factory.Classify(e) is { } error)

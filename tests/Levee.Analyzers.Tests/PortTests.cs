@@ -203,6 +203,70 @@ public sealed class PortTests
     }
 
     [Theory]
+    [InlineData("public sealed class Probe(IStore store) { public object Store => store; }")]
+    [InlineData("public static class Probe { public static System.Threading.Tasks.Task Go() => Stores.Flush().FlushAsync(default); }")]
+    [InlineData("public static class Probe { public static void Go() => Stores.Flush().Touch(); }")]
+    [InlineData("public static class Probe { public static void Go() => Stores.Get().Other(); }")]
+    [InlineData("public static class Probe { public static void Go() => Stores.Get()?.Other(); }")]
+    public async Task A_port_of_Levees_reached_through_another_assembly_is_one_too(string source)
+    {
+        var kernel = await Compile("Kernel", """
+            namespace App.Kernel;
+            public interface IOther { void Other(); }
+            public interface IStore : IFlush, IOther;
+            public static class Stores { public static IFlush Flush() => null!; public static IStore Get() => null!; }
+            public static class Touching { public static void Touch(this IFlush flush) { } }
+            """, "App.Kernel");
+
+        var domain = await Compile("Domain", "using App.Kernel; " + source, "App.Domain", kernel.Reference());
+
+        Assert.Contains(domain.Errors.Select(e => e.GetMessage(System.Globalization.CultureInfo.InvariantCulture)),
+            m => m.Contains("IFlush is Levee's port to the database or the queue, taken in a Domain project", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_type_of_the_apps_that_shares_a_ports_name_is_none()
+    {
+        var output = await Compile("Domain", "namespace Levee { public sealed record Dispatcher(string Name); } public sealed record Probe(Levee.Dispatcher Desk);", "App");
+
+        Assert.DoesNotContain("LEVEE012", output.Ids);
+    }
+
+    [Fact]
+    public async Task A_ports_name_read_for_its_text_is_no_IO()
+    {
+        var output = await Compile("Domain", "public static class Probe { public const string Name = nameof(Dispatcher) + nameof(IJobs); }", "App");
+
+        Assert.DoesNotContain("LEVEE012", output.Ids);
+    }
+
+    [Theory]
+    [InlineData("Domain", "IAggregateHistory", true)]
+    [InlineData("Domain", "IJobs", true)]
+    [InlineData("Domain", "IFlush", true)]
+    [InlineData("Kernel", "IChangeSignals", true)]
+    [InlineData("Contracts", "IAggregateHistory", true)]
+    [InlineData("Application", "IAggregateHistory", false)]
+    [InlineData("Application", "IJobs", false)]
+    [InlineData("Domain", "ProcessContext", true)]
+    [InlineData("Application", "ProcessContext", false)]
+    public async Task Levees_own_ports_are_the_applications_to_take(string role, string port, bool refused)
+    {
+        var output = await Compile(role, $"public sealed class Probe({port} port) {{ public object Port => port; }}", "App");
+
+        Assert.Equal(refused, output.Ids.Contains("LEVEE012"));
+        if (refused)
+        {
+            var messages = output.Errors.Select(e => e.GetMessage(System.Globalization.CultureInfo.InvariantCulture));
+            Assert.Contains(messages, port == "ProcessContext"
+                ? m => m.Contains($"ProcessContext sends a process's operations through the dispatcher, taken in a {role} project", StringComparison.Ordinal)
+                    && m.Contains("Fix: send from the process's own RunAsync(input, context, ct) in Application", StringComparison.Ordinal)
+                : m => m.Contains($"{port} is Levee's port to the database or the queue, taken in a {role} project", StringComparison.Ordinal)
+                    && m.Contains($"Fix: take {port} in the Application handler", StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
     [InlineData("App.Contracts", "Contracts", false)]
     [InlineData("App.Application", "Application", true)]
     [InlineData("App.Domain", "Domain", true)]

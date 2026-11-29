@@ -193,8 +193,9 @@ public sealed class Alpha2FourthReviewTests(PostgresFixture postgres) : IClassFi
     public async Task An_unscoped_write_commits_its_audit_with_an_ordinary_function_owner()
     {
         await postgres.ExecuteAsync("create role review_audit_owner; grant usage on schema public to review_audit_owner;" +
-            "alter table public.levee_audit owner to review_audit_owner;" +
-            "alter function public.levee_audit_write(uuid,text,text,text,jsonb) owner to review_audit_owner;");
+            "alter table public.levee_audit owner to review_audit_owner; alter table public.levee_audit_aggregate owner to review_audit_owner;" +
+            "alter function public.levee_audit_write(uuid,text,text,text,jsonb) owner to review_audit_owner;" +
+            "alter function public.levee_audit_write(uuid,text,text,text,jsonb,jsonb) owner to review_audit_owner;");
         try
         {
             await using var pool = NpgsqlDataSource.Create(postgres.App);
@@ -208,8 +209,9 @@ public sealed class Alpha2FourthReviewTests(PostgresFixture postgres) : IClassFi
         }
         finally
         {
-            await postgres.ExecuteAsync("alter table public.levee_audit owner to current_user; " +
-                "alter function public.levee_audit_write(uuid,text,text,text,jsonb) owner to current_user;");
+            await postgres.ExecuteAsync("alter table public.levee_audit owner to current_user; alter table public.levee_audit_aggregate owner to current_user; " +
+                "alter function public.levee_audit_write(uuid,text,text,text,jsonb) owner to current_user;" +
+                "alter function public.levee_audit_write(uuid,text,text,text,jsonb,jsonb) owner to current_user;");
         }
     }
 

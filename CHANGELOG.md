@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.0.1-alpha.5 (unreleased)
+
+**Upgrading:** an installation from any earlier release runs `LeveeSchema.Upgrade` as the owner
+(`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It makes the audit's select and insert policies
+again (an installation from before alpha.2 gets them too), and adds `levee_audit_aggregate` and the `levee_audit_write`
+that fills it. Until then, a write that names no aggregate (it saved none, or only roots keyed otherwise than by one uuid
+or integer) is audited as before, and one that names an aggregate is answered `internal` and rolled back, its log naming
+the function it lacks. History is complete from when the installation is upgraded and every process writing to it runs
+alpha.5: records from before name no aggregate, and an earlier Levee keeps writing records that name none. A Domain,
+Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: take it in the Application handler.
+
+### Levee
+- `IAggregateHistory`: who changed an aggregate, and when. `history.OfAsync(order.Id, ct)` answers each committed write
+  of the root keyed by that id, oldest first (by time, then record), as `AggregateChange(At, Subject, Operation)`, read
+  in the operation's own transaction, so a tenant reads only its own history. The id's type names the root, as an
+  `IVersionedOperation<TId>`'s does. History is kept for a root keyed by one `uuid`, `smallint`, `integer` or `bigint`
+  column, a typed id over one included; the key is copied into the audit, so it's a surrogate, never a person's data.
+  Reading one keyed otherwise (text, a composite key), or by a type that keys no root or several, is refused with its fix.
+- An operation's audit record is written as its unit of work commits, after its last save, rather than after its handler
+  returns, so it names every aggregate the operation saved, a flush's included.
+- A caller's cancellation is heard up to COMMIT: the last save, the audit and the key's result roll back with it. Before,
+  the commit's last save ran on past it.
+
+### Levee.EntityFrameworkCore
+- **Breaking:** what a save writes is fixed as EF begins writing it, after the context's `SavingChanges` callbacks: the
+  roots then added, changed or deleted, each held by EF's row count. A versioned operation is held at that one point, a
+  callback's change before it included. From then until the save ends, a callback that tracks a root or moves one's state
+  (a `SavedChanges` handler attaching, removing or re-adding one) fails the operation, `internal`, as does a flush inside
+  the save. A versioned operation whose callback only reads another root before that point is no longer refused. A change
+  EF sends no UPDATE for (a property it doesn't write after an insert) names no aggregate. A context that turns off
+  `AutoDetectChangesEnabled` has its changes detected as EF would, not at all, so what's written is what EF writes. History is what the unit of
+  work's saves wrote through EF: a callback or interceptor that suppresses the save, accepts its changes itself or clears
+  the tracker is outside it, as it is for ABP's entity history and Envers.
+- `levee_audit_aggregate`: a row for each aggregate an audit record's write saved, by the schema and table its root's
+  table resolves to in the operation's session (as EF's statements did, whatever its `search_path`) and its key as
+  stored, so a typed id and the value it converts to are one aggregate. Append-only, scoped by row-level security like the
+  audit, and read through an index the runtime role's read can use. A root keyed otherwise than by one uuid or integer
+  column (`uuid`, `smallint`, `integer`, `bigint`, however the mapping spells them) is audited unnamed, and a set-based
+  `ExecuteUpdate` or `ExecuteDelete` runs past the unit of work, so it isn't named. History is kept by the stored schema
+  and table, so renaming a root's table strands it.
+- `levee_audit_write` takes the aggregates as a sixth argument; the five-argument form, which an app from before alpha.5
+  calls, still writes a record naming none. Neither is executable by `PUBLIC` any more (Postgres grants a new function to
+  it, and the five-argument one was, since alpha.1): `Upgrade` revokes it, and `Grants` grants both to the runtime role.
+  The audit's insert policies hold them when the schema's owner is an ordinary role.
+
+### Generator and analyzers
+- LEVEE012 refuses Levee's own ports (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the `Dispatcher`,
+  `ProcessContext`) in Kernel, Contracts and Domain, whether named, extended by an interface of anyone's, or called
+  through one (an extension on one, a method a port's subtype inherits from elsewhere): they reach the database or the
+  queue, so they're the application's to take. Levee's own, by its assembly: a type of the app's that shares a name isn't
+  one. A name read for its text (`nameof`) isn't I/O, for this rule's I/O types too.
+
 ## 0.0.1-alpha.4 (2026-11-28)
 
 **Upgrading:** rebuild every roled assembly on Levee 0.0.1-alpha.4 (Kernel, Contracts, Domain, Application, Adapters and

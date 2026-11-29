@@ -1,1 +1,19 @@
 #nullable enable
+Levee.AggregateChange
+Levee.AggregateChange.<Clone>$() -> Levee.AggregateChange!
+Levee.AggregateChange.AggregateChange(System.DateTimeOffset At, string! Subject, string! Operation) -> void
+Levee.AggregateChange.At.get -> System.DateTimeOffset
+Levee.AggregateChange.At.init -> void
+Levee.AggregateChange.Deconstruct(out System.DateTimeOffset At, out string! Subject, out string! Operation) -> void
+Levee.AggregateChange.Equals(Levee.AggregateChange? other) -> bool
+Levee.AggregateChange.Operation.get -> string!
+Levee.AggregateChange.Operation.init -> void
+Levee.AggregateChange.Subject.get -> string!
+Levee.AggregateChange.Subject.init -> void
+Levee.IAggregateHistory
+Levee.IAggregateHistory.OfAsync<TId>(TId id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.AggregateChange!>!>!
+override Levee.AggregateChange.Equals(object? obj) -> bool
+override Levee.AggregateChange.GetHashCode() -> int
+override Levee.AggregateChange.ToString() -> string!
+static Levee.AggregateChange.operator !=(Levee.AggregateChange? left, Levee.AggregateChange? right) -> bool
+static Levee.AggregateChange.operator ==(Levee.AggregateChange? left, Levee.AggregateChange? right) -> bool
