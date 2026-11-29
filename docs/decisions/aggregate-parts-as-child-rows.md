@@ -47,8 +47,9 @@ turned an enum into its CLR number, merged two intervals .NET reads as one span,
 saw an unchanged map as changed, and a converter needn't be its own inverse. It's jsonb, not text, so numbers stay
 numbers, arrays and composites structured, a SQL null null, and a map in any key order compares as one; `json` columns
 are kept as their text, since `to_jsonb` refuses an escaped NUL and folds a repeated key; a marked column's value is
-never selected (of a changed row, the `md5` Postgres makes of its rendering is compared in memory, so an unchanged one
-isn't recorded as changed), and a marked key is refused, since the audit names rows by their keys. A write of the root that takes no
+never selected by the audit's queries, nor anything made of it (of a changed row, Postgres keeps its rendering for the
+transaction under the root's lock and answers only whether it differs after EF writes: a digest would leave the database
+too, and a four-digit PIN has ten thousand), and a marked key is refused, since the audit names rows by their keys. A write of the root that takes no
 row while the row hasn't moved (a trigger dropping it) fails the save. A root holding no children runs none of this.
 Roots holding children and their children are keyed by a Guid, a number, text or a typed id over one, the keys every
 save orders, reads and compares alike; another is refused at start, and so is a root holding children whose key column

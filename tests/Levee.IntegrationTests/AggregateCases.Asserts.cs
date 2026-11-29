@@ -17,7 +17,7 @@ internal static partial class AggregateCases
         {
             Answer.Stale => (ErrorKind.Conflict, LeveeErrors.Stale),
             Answer.Contention => (ErrorKind.Unavailable, LeveeErrors.Contention),
-            _ => (ErrorKind.Internal, error.Code),
+            _ => (ErrorKind.Internal, LeveeErrors.Internal),
         }, (error.Kind, error.Code));
         Assert.Equal(Transient(expected), error.Transient);
     }

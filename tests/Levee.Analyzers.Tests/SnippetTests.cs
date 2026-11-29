@@ -24,7 +24,8 @@ public sealed partial class SnippetTests
         var (start, end) = Region(file, source);
 
         // As the project's ImplicitUsings has them, on a line of their own before the file's.
-        var output = await Probe.CompileAsync(new Probe.Settings(role, Path: file), ImplicitUsings + "\n" + source, "Wrong", ReferencesOf(role));
+        // As the solution builds its projects: nullable on, every warning an error.
+        var output = await Probe.CompileAsync(new Probe.Settings(role, Path: file, WarningsAsErrors: true), ImplicitUsings + "\n" + source, "Wrong", ReferencesOf(role));
 
         // A shape no rule can judge (where an invariant lives) compiles clean, so the page shows code that runs, wrong for the reason it gives.
         if (rule == Nothing)

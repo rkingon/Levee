@@ -38,7 +38,7 @@ public sealed class Team : IAggregateRoot
 
     public uint Version { get; private set; }
 
-    public IReadOnlyList<Member> Members => _members;
+    public IReadOnlyList<Member> Members => _members.AsReadOnly();
 
     public static Team Form(TeamId id, string tenant, string name) => new(id, tenant, name);
 
@@ -197,6 +197,8 @@ the root's id and scope, on top of the model's own key to the root:
 <!-- snippet: team-schema -->
 ```csharp
 public static string Sql { get; } = $"""
+    create table {NotesTable} (id uuid primary key, tenant text not null, text text not null, created_at timestamptz not null);
+    {LeveeSchema.Isolation(NotesTable, "tenant")}
     create table {TeamsTable} (id uuid primary key, tenant text not null, name text not null);
     {LeveeSchema.Isolation(TeamsTable, "tenant")}
     create table {MembersTable} (id uuid primary key, team_id uuid not null references {TeamsTable} (id) on delete cascade, tenant text not null,
@@ -207,18 +209,32 @@ public static string Sql { get; } = $"""
 ```
 <!-- end-snippet -->
 
-In a migration the same statements are `migrationBuilder.EnableScopeIsolation("team_members", "tenant")` and
-`migrationBuilder.HoldChildToRoot("team_members", "team_id", "teams", "id", "tenant")`, after the tables are created;
-`dotnet levee db child team_members team_id teams id tenant` prints the second. `ChildOf` adds a unique key over the
-team's id and scope, and a key from the member's team and scope to it, deleted with the team. So no member of one tenant
-sits under another tenant's team, for the app's role and the owner alike, and a team that loads loads every member it
-has. Before the first operation, a child table without that key (validated, over columns that can't be null), or held by
-other policies than its root's, is refused with its fix. A root and child table both shared across scopes
-(`ShareAcrossScopes`) need no such key: there's no scope for a row to be in another of.
+In an EF migration, the same statements follow the tables it creates: both tables isolated, then the child held to its
+root's scope (`dotnet levee db child team_members team_id teams id tenant` prints the last):
 
-The unique index is why members are rows. In a JSON column on the team's row, a member list can be indexed as a whole,
-but nothing makes one email unique per member within it, so "one membership per email" would be held only by the code
-that writes the list. As rows, the database holds it, whatever code wrote the row.
+<!-- snippet: team-migration -->
+```csharp
+public sealed class AddTeams : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        // The tables first, as `dotnet ef migrations add` writes them from the model; then each isolated, and the child held to its root's scope.
+        migrationBuilder.EnableScopeIsolation(AppDbContext.TeamsTable, "tenant");
+        migrationBuilder.EnableScopeIsolation(AppDbContext.MembersTable, "tenant");
+        migrationBuilder.HoldChildToRoot(AppDbContext.MembersTable, "team_id", AppDbContext.TeamsTable, "id", "tenant");
+    }
+}
+```
+<!-- end-snippet -->
+
+`ChildOf` adds a unique key over the team's id and scope, and a key from the member's team and scope to it, deleted with
+the team. So no member of one tenant sits under another tenant's team, for the app's role and the owner alike, and a
+team that loads loads every member it has. Before the first operation, a child table without that key (validated, over
+columns that can't be null), or held by other policies than its root's, is refused with its fix. A root and child table
+both shared across scopes (`ShareAcrossScopes`) need no such key: there's no scope for a row to be in another of.
+
+The unique index is why members are rows. In a JSON column on the team's row there's no ordinary per-member unique
+index inside the list, so "one membership per email" would be held only by the code that writes the list. As rows, the database holds it, whatever code wrote the row.
 
 A value with no constraint of its own is a complex type: on a child's row as its columns (`Standing`, its `Rank` column
 audited as it changes), or on the root's row, `ComplexProperty`, or `ComplexCollection(...).ToJson()` for a list of them
@@ -265,7 +281,7 @@ sequenceDiagram
 ```
 
 1. **Lock.** Roots are taken in one order within a save: by schema and table name (ordinally), then by key as Postgres
-   orders it (`order by` the key column, so a text key in its collation). Two saves over the same aggregates never wait
+   orders it (`order by` the key column). Two saves over the same aggregates never wait
    on each other in turn. Each must still be at the `xmin` it was read at (or the one a versioned operation names); if
    not, the save is `store.stale` and writes none of its rows.
 2. **Membership.** Under that lock, each child type's rows under the locked roots are read by key and `xmin`, and must be
@@ -281,9 +297,10 @@ sequenceDiagram
 5. **Read-back.** Each child added or changed is read back as the table now holds it: what the audit says it became.
 
 So a save writes each root it changes exactly once, whether the root changed, a child did, or both
-(`A_save_writes_its_teams_row_once_whether_or_not_the_team_changed_too`). Each flush is a save of its own and moves the
-root's `xmin` again, even within one operation: an `xmin` is opaque, compared for equality and never ordered, and Levee
-carries each new one back so the next flush is held to it. A root holding no children runs none of this: EF's own
+(`A_save_writes_its_teams_row_once_whether_or_not_the_team_changed_too`). Each flush is a save of its own: each that
+changes the aggregate writes the root's row, and Levee carries the `xmin` Postgres returns back to the tracker, so the next
+flush is held to it. An `xmin` is opaque, compared for equality and never ordered, and two flushes of one operation may
+leave the same one. A root whose type holds no child collection runs none of this (an empty team still does): EF's own
 concurrency check on its row is all it needs.
 
 ## Concurrency, case by case
@@ -307,8 +324,8 @@ it again.
 | A disconnected attach: a member read apart and `Attach`ed or `Update`d, given a state by hand, or the team attached again after `ChangeTracker.Clear()` | `internal`, not transient | A member's values are known to be the store's only as a query read them or the operation's own save wrote them | No: the same call answers the same |
 | A member changed or added apart from its team (the team not tracked), or moved to another team | `internal`, not transient | No version covers it; a move is a change of two aggregates: remove it from one and add a new one to the other, each through its root | No: the same call answers the same |
 | Raw SQL inserts or deletes a member and commits before the operation loads the team | Succeeds | It's just what the team loads | Nothing to retry |
-| Raw SQL inserts a member, committing after the operation loads the team and before it saves | `internal`, not transient | Raw SQL moves no version, so under the lock it looks exactly like a partial load; this is the one `internal` a fresh call gets past, and raw writes are outside the guarantee | Yes: a fresh call reads it again and succeeds |
-| Raw SQL deletes a member, committing after the operation loads the team and before it saves | `store.stale`, a 409, not transient | A member it tracks is gone | Yes: a fresh call reads it again and succeeds |
+| Raw SQL inserts a member, committing after the operation loads the team and before its save checks the members | `internal`, not transient | Raw SQL moves no version, so under the lock it looks exactly like a partial load; this is the one `internal` a fresh call gets past, and raw writes are outside the guarantee | Yes: a fresh call reads it again and succeeds |
+| Raw SQL deletes a member, committing after the operation loads the team and before its save checks the members | `store.stale`, a 409, not transient | A member it tracks is gone | Yes: a fresh call reads it again and succeeds |
 | One save changes two teams, another the same two in the opposite order | `store.stale`, a 409, not transient | Within a save, roots are locked in one order, so there's no deadlock: the second waits, then finds the first's commit | Yes: a fresh call reads it again and succeeds |
 | Two operations flush the same two teams in opposite orders, one team per flush | `store.contention`, transient | Locks from an earlier flush stay held to the commit; Postgres finds the deadlock and refuses one | Yes: it's transient, so a fresh call succeeds, and `LeveeClient` (a write with an idempotency key, within its budget) or a job (within its attempts) makes it |
 
@@ -415,12 +432,15 @@ another lead on the team), as the audit holds it:
   default is there. Of a changed row, only the columns EF writes and those the store generates are read.
 - **A complex value's member** is kept by its path (`Standing.Rank`).
 - **A `[Secret]` or `[Personal]` column**, or one inside a complex value so marked, is kept as its marker
-  (`[personal]`), and its value is never selected. Of a changed row, Postgres's `md5` of its rendering is read instead,
-  so a marked column is in the record only when it changed. A key can't be marked, a root's or a child's: the audit names
+  (`[personal]`). The audit's own queries never select its value, or anything made of it: of a changed row, Postgres
+  keeps its rendering for the transaction under the root's lock and, after EF writes, answers only whether it differs,
+  so a marked column is in the record only when it changed (`A_marked_column_is_told_changed_by_the_store_and_its_value_never_leaves_it`).
+  EF's own update returns a column the store generates to the tracker, as it does any; that's EF's, not the audit's. A key can't be marked, a root's or a child's: the audit names
   rows by their keys, in the clear and append-only, so start refuses one.
 
 `IAggregateHistory.OfAsync(id, ct)` reads who changed the aggregate, when, and through which operation, oldest first, in
-the operation's own transaction and scope. A child's change is one of those, since it's the team's. What changed on each
+the operation's own transaction and scope; the id's type names the root, so it keys that root alone (a typed id, here
+`TeamId`, where another root shares the key's type). A child's change is one of those, since it's the team's. What changed on each
 child isn't a typed answer yet: it's in `levee_audit_part`, which the app's role reads in its own scope, as SQL of the
 app's own, the team's id bound as text:
 
@@ -445,7 +465,8 @@ first time at 24,000 and 51 ms right after. Loading an aggregate that size whole
 of tens of thousands of rows is one every change contends on: what grows that far is usually an aggregate of its own,
 referring to the root by its id.
 
-A marked column's value is never selected by the membership read or the read-back; of a changed row, only its `md5` is.
+The audit's queries never select a marked column's value or anything made of it; of a changed row, Postgres compares
+it in the transaction and returns whether it changed.
 
 ## Coming from elsewhere
 
@@ -515,10 +536,9 @@ message, generated from the code that refuses; `ChildRowShapeTests` and `ChildRo
   isn't held to the version a caller saw, and the audit doesn't name it. **`ExecuteDelete` of a root's table** is allowed
   too, and the store's cascade takes its children with it: none of them is in the history.
 - **A save another interceptor suppressed** fails the operation: what it wrote instead isn't what was held and audited.
-- **Raw SQL** (`ExecuteSql`, `SqlQuery`) against a child table runs past the root's version, as LEVEE004 lets SQL of the
-  app's own run: a raw update moves only that member's own `xmin`, and a raw insert or delete moves none. Committed before
-  an operation loads the aggregate, it's just loaded; committed after the load and before the save, it's found at the
-  save's membership check, a raw delete `store.stale` and a raw insert `internal`
+- **Raw SQL** (`ExecuteSql`, `SqlQuery`) against a child table leaves the root's version alone, as LEVEE004 lets SQL of
+  the app's own run: a raw update moves only that member's own `xmin`. Committed before an operation loads the
+  aggregate, it's just loaded; committed after the load and before the save's membership check, it's found there, a raw delete `store.stale` and a raw insert `internal`
   ([concurrency](#concurrency-case-by-case)). Write aggregates through their roots.
 
 ## Your choice

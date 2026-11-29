@@ -87,7 +87,8 @@ and the role it's in:
 inside its snippet, against the references of its role's example project: the lines the page shows are the lines the
 build refuses, and nothing else. A wrong-shape file has exactly one snippet. A wrong shape no rule can judge (where an invariant
 lives, a lock where an aggregate would hold the rule) opens `// fires: nothing`: `SnippetTests` holds it to compiling
-clean in its role, so the page shows code that runs, and the page says why it's wrong. Code that isn't C# an app compiles (a shell
+clean in its role, nullable on and every warning an error as the solution builds, so the page shows code that runs, and
+the page says why it's wrong. Code that isn't C# an app compiles (a shell
 session, SQL, an `.editorconfig`) stays a plain fenced block; C# in a written guide, a start page or the README that
 isn't a snippet fails `npm test`, and so does a snippet in a file no project of the solution builds.
 

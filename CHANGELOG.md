@@ -56,8 +56,9 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   `xmin` back; a write a trigger drops fails the save. Nothing is predicted from EF's metadata. A root holding no
   children keeps the path it had before. Locks and writes go one statement per root type, checks one per child type. Across an
   operation's flushes, two operations taking the same aggregates in opposite orders can deadlock: Postgres refuses one,
-  `store.contention`, to be tried again. Each flush moves the root's `xmin` again, even within one operation; it's
-  opaque, and carried back so the next flush is held to it.
+  `store.contention`, to be tried again. Each flush that changes an aggregate writes its root's row, and the `xmin`
+  Postgres returns is carried back so the next flush is held to it; it's opaque, and two flushes of one operation may
+  leave the same one.
   A versioned operation is held to its root through a child's change as through the root's own. A save another
   interceptor suppressed fails the operation.
 - A root written or deleted is checked as loaded whole against the store, under its lock, in one query per child type:
@@ -96,7 +97,9 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   after EF wrote, each column as Postgres renders it (`to_jsonb`; a `json` column as its text), never through .NET or a
   converter, and changed when that rendering is; of a changed row, only what EF writes and what the store generates. A
   `[Secret]` or `[Personal]` property, or one inside a complex value so marked, is kept by its marker and its value never
-  selected; of a changed row, Postgres's `md5` of it is, so an unchanged one isn't recorded as changed; a marked key, a child's or a root's, is refused at start, since the audit names rows by their keys.
+  selected by the audit's queries, nor anything made of it: of a changed row, Postgres keeps its rendering for the
+  transaction under the root's lock and answers only whether it differs after EF writes, so an unchanged one isn't
+  recorded as changed; a marked key, a child's or a root's, is refused at start, since the audit names rows by their keys.
 - **Breaking:** what a save writes is fixed as EF begins writing it, after the context's `SavingChanges` callbacks: the
   roots then added, changed or deleted, each held by EF's row count. A versioned operation is held at that one point, a
   callback's change before it included. From then until the save ends, a callback that tracks a root or moves one's state
@@ -220,19 +223,22 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 ### Documentation
 - [Aggregates](docs/aggregates.md): one guide for an aggregate's child rows, which were spread across postgres.md,
   rules.md and the README. Its code is compiled snippets of `docs/Examples` (the team and its members, the mapping, the
-  repository query, the owner's schema, the run and its job), and `AggregatesPageTests` holds each to be line for line
-  the sample's or the job test's, which the integration tests run; what a save does, as a sequence diagram; each
+  repository query, the owner's schema and its EF migration, the run and its job), and `AggregatesPageTests` holds each
+  to be a run of lines of the sample's or the job test's, which the integration tests run, and the migration to make
+  every policy and key the schema does; what a save does, as a sequence diagram; each
   concurrency case with its answer, whether it's transient, and what a fresh call does; the history kept of an added,
   changed and removed child, as a real record, and the SQL to read it; the bypasses; what it costs; and Spring Data JDBC,
   plain EF Core and Hibernate beside it. Its refusals link the generated [startup checks](docs/reference/startup-checks.md#aggregates).
   The concurrency table is shared data the integration tests assert and retry from (each case's answer, transient flag
-  and what a retry does), so neither the page nor a test changes an answer alone. New tests prove raw SQL on a child
+  and what a retry does), each case bound to the tests it names, so neither the page nor a test changes an answer alone.
+  The sample's `Team.Members`, and the example's, is a read-only view: the list behind it is no caller's to change. New tests prove raw SQL on a child
   table as the app's role (committed first, it's loaded; landing between load and save, a delete is `store.stale` and an
   insert `internal`), a child's version mapped off `xmin` refused, a rule across a team's members held without a lock on
   every way a lead leaves, and one job per item issuing each once however often its run runs. The site's check parses
   every Mermaid diagram, since one that doesn't parse builds clean and fails in the reader's browser.
 - A wrong shape no rule can judge is a file of `docs/Examples/Wrong` opening `// fires: nothing`, held to compiling clean
-  in its role ([contributing](docs/contributing.md)).
+  in its role ([contributing](docs/contributing.md)). Every wrong shape compiles as the solution builds, nullable on and
+  every warning an error.
 - [A rule across rows, without a row lock](docs/aggregates.md#a-rule-across-rows-without-a-row-lock): every alpha.5
   trial agent wrote `FromSql(... for update)`, raw SQL a renamed column breaks only at run time. A rule across several
   rows (a team keeps a lead) is a method on the one aggregate whose child rows they are (the sample's `Team.StepDown`, and

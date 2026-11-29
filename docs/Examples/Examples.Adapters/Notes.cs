@@ -9,15 +9,19 @@ namespace Examples.Adapters;
 
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
+    public const string NotesTable = "notes";
+
     public const string TeamsTable = "teams";
 
     public const string MembersTable = "team_members";
 
     public DbSet<Note> Notes => Set<Note>();
 
-    /// <summary>What the schema's owner runs, as a migration's Sql would: each table isolated, the members held to their team's scope.</summary>
+    /// <summary>What the schema's owner runs: each table isolated, the members held to their team's scope.</summary>
     // begin-snippet: team-schema
     public static string Sql { get; } = $"""
+        create table {NotesTable} (id uuid primary key, tenant text not null, text text not null, created_at timestamptz not null);
+        {LeveeSchema.Isolation(NotesTable, "tenant")}
         create table {TeamsTable} (id uuid primary key, tenant text not null, name text not null);
         {LeveeSchema.Isolation(TeamsTable, "tenant")}
         create table {MembersTable} (id uuid primary key, team_id uuid not null references {TeamsTable} (id) on delete cascade, tenant text not null,
@@ -34,8 +38,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.AddLeveeAudit();
         modelBuilder.Entity<Note>(e =>
         {
-            e.ToTable("notes");
+            e.ToTable(NotesTable);
             e.HasKey(n => n.Id);
+            e.Property(n => n.Id).HasColumnName("id");
+            e.Property(n => n.Tenant).HasColumnName("tenant");
+            e.Property(n => n.Text).HasColumnName("text");
+            e.Property(n => n.CreatedAt).HasColumnName("created_at");
         });
         // begin-snippet: team-mapping
         modelBuilder.Entity<Team>(e =>

@@ -45,22 +45,44 @@ public sealed class AggregatesPageTests
         }
     }
 
-    [Fact]
-    public void Every_case_is_answered_and_retried_by_an_integration_test()
+    /// <summary>A test method's attributes and body, from its file: up to the next member at the class's indentation.</summary>
+    private static string Method(string source, string name)
     {
-        // Each case's answer is asserted from the shared data, never from a literal a test could change alone.
+        var start = source.IndexOf($" {name}(", StringComparison.Ordinal);
+        Assert.True(start >= 0, $"No test {name}.");
+        var attributes = source.LastIndexOf("\n\n", start, StringComparison.Ordinal);
+        var end = Regex.Match(source[start..], @"\n    \}\n").Index + start;
+        return source[attributes..end];
+    }
+
+    /// <summary>
+    /// Each case is asserted, and retried, in the tests it names: by its id, or in a theory by the variable its data names it
+    /// with. A case named only elsewhere in the file, or asserted by a literal, isn't bound.
+    /// </summary>
+    [Fact]
+    public void Every_case_is_answered_and_retried_by_the_tests_it_names()
+    {
         var sources = Directory.GetFiles(Path.Combine(BriefTests.Repo, "tests", "Levee.IntegrationTests"), "*.cs")
             .Where(f => !Path.GetFileName(f).StartsWith("AggregateCases", StringComparison.Ordinal))
             .Select(File.ReadAllText).ToList();
 
-        // By the case's id, or, in a theory, by a variable named for what its data answers.
-        bool Asserts(string source, string how, string id) =>
-            source.Contains($"AggregateCases.{how}(\"{id}\"", StringComparison.Ordinal)
-            || (source.Contains($"\"{id}\"", StringComparison.Ordinal) && source.Contains($"AggregateCases.{how}(answered,", StringComparison.Ordinal));
         foreach (var c in AggregateCases.All)
         {
-            Assert.True(sources.Any(s => Asserts(s, "Answered", c.Id)), $"No integration test asserts what {c.Id} is answered.");
-            Assert.True(c.Retry == AggregateCases.Retry.None || sources.Any(s => Asserts(s, "Retried", c.Id)), $"No integration test retries {c.Id}.");
+            Assert.NotEmpty(c.Tests);
+            foreach (var test in c.Tests)
+            {
+                var source = Assert.Single(sources, s => s.Contains($" {test}(", StringComparison.Ordinal));
+                var method = Method(source, test);
+                // A theory's cases are named in its data, which the method passes on as `answered`.
+                var data = Regex.Match(method, @"\[MemberData\(nameof\((\w+)\)\)\]") is { Success: true } named
+                    ? source[source.IndexOf($" {named.Groups[1].Value}()", StringComparison.Ordinal)..] is var rest ? rest[..rest.IndexOf(";\n", StringComparison.Ordinal)] : ""
+                    : "";
+                bool Asserts(string how) => method.Contains($"AggregateCases.{how}(\"{c.Id}\"", StringComparison.Ordinal)
+                    || (method.Contains($"AggregateCases.{how}(answered,", StringComparison.Ordinal)
+                        && (data.Contains($"\"{c.Id}\"", StringComparison.Ordinal) || method.Contains($"=> \"{c.Id}\"", StringComparison.Ordinal)));
+                Assert.True(Asserts("Answered"), $"{test} doesn't assert what {c.Id} is answered.");
+                Assert.True(c.Retry == AggregateCases.Retry.None || Asserts("Retried"), $"{test} doesn't retry {c.Id}.");
+            }
         }
         // The tests over the team's cases name no answer of their own.
         Assert.DoesNotMatch(@"LeveeErrors\.(Stale|Contention)", Tests(Rows));
@@ -93,13 +115,29 @@ public sealed class AggregatesPageTests
         // The one name the two apps spell their own way: each one's context.
         var file = File.ReadAllLines(Path.Combine(BriefTests.Repo, tested)).Select(l => l.Trim().Replace("SampleDbContext", "AppDbContext", StringComparison.Ordinal)).ToList();
 
-        var at = 0;
-        foreach (var line in region.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0))
-        {
-            var found = file.FindIndex(at, l => l == line);
-            Assert.True(found >= 0, $"{tested} has no \"{line}\" after line {at}, where {snippet} has it.");
-            at = found + 1;
-        }
+        // The whole region, line for line and in one run, so a line the tested code has beside it (a second mapping of a
+        // column) can't hide.
+        var lines = region.Split('\n').Select(l => l.Trim()).ToList();
+        var starts = Enumerable.Range(0, file.Count).Where(i => file[i] == lines[0]).ToList();
+        Assert.True(starts.Exists(start => start + lines.Count <= file.Count && file.Skip(start).Take(lines.Count).SequenceEqual(lines)),
+            $"{tested} has no run of lines that is {snippet}, as docs/Examples has it.");
+    }
+
+    /// <summary>The migration a page shows makes every policy and key the owner's schema does, for the same tables.</summary>
+    [Fact]
+    public void The_migration_holds_the_tables_the_schema_does()
+    {
+        string Region(string name) => Directory.GetFiles(Path.Combine(BriefTests.Repo, "docs", "Examples"), "*.cs", SearchOption.AllDirectories)
+            .Select(File.ReadAllText).Select(f => Regex.Match(f, $@"// begin-snippet: {name}\n(.*?)\n\s*// end-snippet", RegexOptions.Singleline))
+            .Single(m => m.Success).Groups[1].Value;
+        var schema = Regex.Matches(Region("team-schema"), @"LeveeSchema\.(Isolation|ChildOf)\(([^)]*)\)")
+            .Select(m => (m.Groups[1].Value == "Isolation" ? "EnableScopeIsolation" : "HoldChildToRoot", m.Groups[2].Value))
+            .Where(s => s.Item2.Contains("TeamsTable", StringComparison.Ordinal) || s.Item2.Contains("MembersTable", StringComparison.Ordinal));
+        var migration = Regex.Matches(Region("team-migration"), @"migrationBuilder\.(EnableScopeIsolation|HoldChildToRoot)\(([^)]*)\)")
+            .Select(m => (m.Groups[1].Value, m.Groups[2].Value.Replace("AppDbContext.", "", StringComparison.Ordinal)));
+
+        Assert.Equal(schema, migration);
+        Assert.Contains("<!-- snippet: team-migration -->", Source, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -121,7 +159,7 @@ public sealed class AggregatesPageTests
         // What a save does
         { "A write a trigger drops", Squads, "A_root_write_a_trigger_drops_fails_the_save", [] },
         { "So a save writes each root it changes exactly once", Rows, "A_save_writes_its_teams_row_once_whether_or_not_the_team_changed_too", [] },
-        { "A root holding no children runs none of this", Squads, "Two_roots_keyed_by_arrays_are_edited_in_one_save", [] },
+        { "A root whose type holds no child collection runs none of this", Squads, "Two_roots_keyed_by_arrays_are_edited_in_one_save", [] },
         // A rule across rows, without a row lock
         { "both step-downs commit (`Members_each_an_aggregate_of_their_own_both_commit_and_break_the_rule_between_them`)", Rules,
             "Members_each_an_aggregate_of_their_own_both_commit_and_break_the_rule_between_them", [] },

@@ -29,7 +29,7 @@ public sealed class Team : IAggregateRoot
 
     public uint Version { get; private set; }
 
-    public IReadOnlyList<Member> Members => _members;
+    public IReadOnlyList<Member> Members => _members.AsReadOnly();
 
     public static Team Form(TeamId id, string tenant, string name) => new(id, tenant, name);
 
