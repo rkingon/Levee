@@ -1,94 +1,36 @@
 using System.Diagnostics;
-using System.Text;
 
 namespace Levee.Cli.Tests;
 
 /// <summary>
-/// A child process run to its end within a time, or killed with everything it started: a hang fails the test with what the
-/// process said, never stalls the run.
+/// A test's child process, through the CLI's own runner: a hang fails the test with what the process said, never stalls the run.
 /// </summary>
 internal static class Processes
 {
-    // After a kill, how long its output may stay open: a process it started outside its tree (a build server) can hold it forever.
-    private static readonly TimeSpan Drain = TimeSpan.FromSeconds(5);
-
     public static async Task<(int Code, string Output)> RunAsync(ProcessStartInfo start, TimeSpan timeout, CancellationToken ct, Action<int>? started = null)
     {
-        start.RedirectStandardOutput = true;
-        start.RedirectStandardError = true;
-        var output = new StringBuilder();
-        void Said(object _, DataReceivedEventArgs e)
-        {
-            if (e.Data is not null)
-            {
-                lock (output)
-                {
-                    output.AppendLine(e.Data);
-                }
-            }
-        }
-        using var process = new Process { StartInfo = start };
-        process.OutputDataReceived += Said;
-        process.ErrorDataReceived += Said;
-        process.Start();
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        started?.Invoke(process.Id);
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(timeout);
         try
         {
-            // Read asynchronously, it also waits for the output to close: a process it started that holds it open is a hang too.
-            await process.WaitForExitAsync(limit.Token);
+            var ran = await Child.RunAsync(start, timeout, ct, started: started);
+            return (ran.Code, ran.Said);
         }
-        catch (OperationCanceledException)
+        catch (CliException e)
         {
-            var exited = process.HasExited;
-            process.Kill(entireProcessTree: true);
-            using var drained = new CancellationTokenSource(Drain);
-            try
-            {
-                await process.WaitForExitAsync(drained.Token);
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            ct.ThrowIfCancellationRequested();
-            string said;
-            lock (output)
-            {
-                said = output.ToString();
-            }
-            Assert.Fail($"{start.FileName} {string.Join(' ', start.ArgumentList)} didn't finish within {timeout} " +
-                $"({(exited ? "it exited, but something it started held its output open" : "it was still running")}), and was killed. What it said:\n{said}");
-        }
-        lock (output)
-        {
-            return (process.ExitCode, output.ToString());
+            Assert.Fail(e.Message);
+            throw;
         }
     }
 
     public static Task<(int Code, string Output)> DotnetAsync(string workingDirectory, IEnumerable<string> args, TimeSpan timeout, CancellationToken ct,
-        IReadOnlyDictionary<string, string>? environment = null)
-    {
-        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = workingDirectory };
-        foreach (var arg in args)
-        {
-            start.ArgumentList.Add(arg);
-        }
-        foreach (var (key, value) in environment ?? new Dictionary<string, string>())
-        {
-            start.Environment[key] = value;
-        }
-        return RunAsync(start, timeout, ct);
-    }
+        IReadOnlyDictionary<string, string>? environment = null) =>
+        RunAsync(Child.Dotnet(args, workingDirectory, environment), timeout, ct);
 }
 
 /// <summary>
-/// A test's child processes, each with its own time, in the order it runs them. Their times sum to no more than three
-/// quarters of the test's own, checked as the plan is made, so a stall fails with what the process said (and what ran
-/// before it) rather than at xUnit's timeout with nothing; the rest is setup, and the diagnostic. A process the plan
-/// doesn't name next fails the test, so every one is counted.
+/// A test's child processes and its calls of the CLI (whose own processes run under the call's deadline), each with its own
+/// time, in the order it runs them. Their times sum to no more than three quarters of the test's own, checked as the plan
+/// is made, so a stall fails with what the process said (and what ran before it) rather than at xUnit's timeout with
+/// nothing; the rest is setup, and the diagnostic. A process the plan doesn't name next fails the test, so every one is counted.
 /// </summary>
 internal sealed class Steps
 {

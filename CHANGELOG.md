@@ -311,6 +311,10 @@ it's made.
   doesn't declare (through a helper LEVEE110 doesn't follow) fails the app's pipeline tests, naming the code, where
   production only logs it. It's set on the options the Host registered, after the Host is built: the Host's own
   `AddLeveeOperations` takes none a test can reach, and no setting reads them.
+- Every process the CLI starts (`generate adapter`'s, `catalog`'s and `diff`'s builds, `check`'s, `new`'s restore and
+  build) runs within a time (15 minutes a build, 2 an evaluation), reusing no MSBuild node and, for `dotnet build`, no
+  compiler or Razor server; past it, it's killed with everything it started and the command fails naming it and what it
+  said, where it used to wait forever. `generate adapter`, `catalog` and `diff` used to build with both.
 
 ### Documentation
 - [Aggregates](docs/aggregates.md): one guide for an aggregate's child rows, which were spread across postgres.md,

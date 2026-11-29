@@ -51,22 +51,45 @@ public sealed class ScaffoldAdapterTests : IDisposable
 
     private string Read(string path) => File.ReadAllText(Path.Combine(_dir, path));
 
-    private async Task<(int Code, string Output)> Levee(params string[] args)
-    {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        var code = await global::Levee.Cli.Cli.RunAsync(args, output, error, _dir);
-        return (code, output.ToString() + error);
-    }
-
     internal const int Timeout = 30 * 60_000;
 
-    // Four red runs then the green one, each a build and a test run. The first build compiles what the rest reuse.
+    // The CLI's calls (each builds the Application and Adapter projects, Debug, and evaluates the Test project), four red
+    // runs then the green one (each a build and a test run). The first of each configuration compiles what the rest reuse.
     internal static Steps Plan() => new(Timeout,
-        ("build", TimeSpan.FromMinutes(5)), ("test", TimeSpan.FromMinutes(1.5)), ("build", TimeSpan.FromMinutes(2.5)), ("test", TimeSpan.FromMinutes(1.5)),
-        ("build", TimeSpan.FromMinutes(2.5)), ("test", TimeSpan.FromMinutes(1.5)), ("build", TimeSpan.FromMinutes(2.5)), ("test", TimeSpan.FromMinutes(1.5)));
+        ("levee", TimeSpan.FromMinutes(4)), ("levee", TimeSpan.FromMinutes(1.5)), ("levee", TimeSpan.FromMinutes(1.5)),
+        ("build", TimeSpan.FromMinutes(4)), ("test", TimeSpan.FromMinutes(1)), ("build", TimeSpan.FromMinutes(1.5)), ("test", TimeSpan.FromMinutes(1)),
+        ("build", TimeSpan.FromMinutes(1.5)), ("test", TimeSpan.FromMinutes(1)),
+        ("levee", TimeSpan.FromMinutes(1.5)), ("build", TimeSpan.FromMinutes(1.5)), ("test", TimeSpan.FromMinutes(1)));
 
     private readonly Steps _steps = Plan();
+
+    // In process, under a deadline its builds honour: a stalled one is killed, and the cancellation names it and what it said.
+    private async Task<(int Code, string Output)> Levee(params string[] args)
+    {
+        var limit = _steps.Next("levee");
+        var ct = TestContext.Current.CancellationToken;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(limit);
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var command = $"dotnet levee {string.Join(' ', args)}";
+        try
+        {
+            // The grace catches a stall in the CLI's own code, which no process's kill ends.
+            var code = await global::Levee.Cli.Cli.RunAsync(args, output, error, _dir, ct: deadline.Token).WaitAsync(limit + TimeSpan.FromSeconds(30), ct);
+            return (code, output.ToString() + error);
+        }
+        catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
+        {
+            Assert.Fail($"{command} didn't finish within {limit}: {e.Message}");
+            throw;
+        }
+        catch (TimeoutException)
+        {
+            Assert.Fail($"{command} didn't finish within {limit}, stalled in the CLI itself rather than a process it ran. What it said:\n{output}{error}");
+            throw;
+        }
+    }
 
     // Each build or test run within its own time, so a hang fails with what was said, not a stuck job.
     private Task<(int Code, string Output)> Dotnet(string step, params string[] args) => Processes.DotnetAsync(_dir, args, _steps.Next(step), TestContext.Current.CancellationToken);
