@@ -2,22 +2,13 @@ using Levee;
 
 namespace Examples.Contracts;
 
-[Operation("notes.list", "member", Summary = "A tenant's notes.")]
-public sealed record ListNotes(string Tenant) : IOperation<IReadOnlyList<NoteView>>, IScopedOperation
+[Operation("subscriptions.renew", "member", Summary = "Pays a subscription's billing period, named by its month (2026-11), and charges for it once.",
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["subscriptions.unknown", "subscriptions.period_ahead"])]
+public sealed record RenewSubscription(Guid Subscription, string Tenant, string Period) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
 
-[Operation("notes.get", "member", Summary = "One note.", Errors = ["notes.not_found"])]
-public sealed record GetNote(Guid Id, string Tenant) : IOperation<NoteView>, IScopedOperation
-{
-    string IScopedOperation.ScopeKey => Tenant;
-}
-
-// begin-snippet: subscription-contract
-[Operation("notes.watch", "member", Summary = "A tenant's notes, then each one as it changes.")]
-public sealed record WatchNotes(string Tenant) : ISubscription<NoteView>, IScopedOperation
-{
-    string IScopedOperation.ScopeKey => Tenant;
-}
-// end-snippet
+[Operation("subscriptions.charge", "system", Summary = "Charges a subscription for one billing period.", Effects = Effects.Write | Effects.External,
+    Idempotency = Idempotency.Idempotent, Internal = true, CallerScoped = true)]
+public sealed record ChargeSubscription(Guid Subscription, decimal Amount, string SendId) : IOperation<Unit>;
