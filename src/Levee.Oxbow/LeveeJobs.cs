@@ -29,8 +29,8 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(jobs);
         services.AddKeyedSingleton(LeveeOxbow.JobsDataSource, (sp, _) => jobs(sp));
         services.AddSingleton(sp => OxbowTables(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value));
-        // Before Oxbow's own service, which would otherwise start working the queue as whatever role it was handed.
-        services.AddHostedService<JobsRoleCheck>();
+        // Before any hosted service starts, Oxbow's included, which would otherwise work the queue as whatever role it was handed.
+        StartChecks.Add(services, new JobsRoleAtStart());
         return services.AddOxbow(o =>
             {
                 o.RequireAmbientTransaction = true;

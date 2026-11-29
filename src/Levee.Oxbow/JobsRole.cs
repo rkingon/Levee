@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Oxbow;
 
@@ -173,22 +172,15 @@ internal static class JobsRoleChecks
     }
 }
 
-/// <summary>Refuses, before Oxbow starts, a jobs data source that isn't the jobs role: Oxbow's own service starts after this one.</summary>
-internal sealed class JobsRoleCheck(IServiceProvider services, Microsoft.Extensions.Options.IOptions<OxbowOptions> options, OwnedRelations tables)
-    : IHostedService
+/// <summary>
+/// The jobs role, as the Host starts, on Levee's start checks (before any hosted service, Oxbow's included): a data source that
+/// isn't it never works the queue. The app's role is held on its own connection by the isolation check (OwnedRelations.Verify).
+/// </summary>
+internal sealed class JobsRoleAtStart : IStartCheck
 {
-    public async Task StartAsync(CancellationToken cancellationToken)
-    {
-        var jobs = services.GetRequiredKeyedService<NpgsqlDataSource>(LeveeOxbow.JobsDataSource);
-        // The app's role is held on its own connection by the isolation check (OwnedRelations.Verify), as the Host starts.
-        var refusals = await JobsRoleChecks.JobsAsync(jobs, options.Value, tables.Names, cancellationToken);
-        if (refusals.Count > 0)
-        {
-            throw new InvalidOperationException(string.Join(" ", refusals));
-        }
-    }
-
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct) =>
+        JobsRoleChecks.JobsAsync(services.GetRequiredKeyedService<NpgsqlDataSource>(LeveeOxbow.JobsDataSource),
+            services.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value, services.GetRequiredService<OwnedRelations>().Names, ct);
 }
 
 /// <summary>Where Levee keeps what Oxbow works the queue with.</summary>
