@@ -13,7 +13,7 @@ internal static partial class NewApp
 {
     public const string Command = "new";
 
-    public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, TextWriter error, TextReader? terminal)
+    public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, TextWriter error, TextReader? terminal, CancellationToken ct)
     {
         var given = NewAppChoices.From(args, workingDirectory);
         var choices = NewAppWizard.Wanted(args, given, terminal)
@@ -25,7 +25,7 @@ internal static partial class NewApp
         Files.WriteNew(files, output);
 
         var cd = Shell.Quote(Path.GetRelativePath(workingDirectory, root));
-        if (choices.Build != false && await FinishAsync(root, cd, output, error) is var code and not 0)
+        if (choices.Build != false && await FinishAsync(root, cd, output, error, ct) is var code and not 0)
         {
             return code;
         }
@@ -66,19 +66,17 @@ internal static partial class NewApp
         !File.Exists(directory) && (!Directory.Exists(directory) || !Directory.EnumerateFileSystemEntries(directory).Any());
 
     /// <summary>The pinned tool restored and the app built, as its first <c>cd</c> would; a failure leaves the scaffold for its rerun.</summary>
-    private static async Task<int> FinishAsync(string root, string cd, TextWriter output, TextWriter error)
+    private static async Task<int> FinishAsync(string root, string cd, TextWriter output, TextWriter error, CancellationToken ct)
     {
-        // No build server or reused node: one outlives this process holding its output open, and a caller reading it to
-        // the end (an agent's shell, CI) would wait on it.
         (string Step, string[] Args)[] steps =
         [
             ("dotnet tool restore", ["tool", "restore"]),
-            ("dotnet build", ["build", "-nologo", "-nodeReuse:false", "--disable-build-servers"]),
+            ("dotnet build", ["build", "-nologo", .. Child.NoBuildServers]),
         ];
         for (var i = 0; i < steps.Length; i++)
         {
             output.WriteLine($"\n  {steps[i].Step}");
-            var code = await Dotnet.RunAsync(root, steps[i].Args, output, error);
+            var code = (await Child.RunAsync(Child.Dotnet(steps[i].Args, root), Child.Build, ct, line => Said(output, line), line => Said(error, line))).Code;
             if (code != 0)
             {
                 error.WriteLine($"""
@@ -90,6 +88,14 @@ internal static partial class NewApp
             }
         }
         return 0;
+
+        static void Said(TextWriter writer, string line)
+        {
+            lock (writer)
+            {
+                writer.WriteLine($"    {line}");
+            }
+        }
     }
 
     [GeneratedRegex("^[A-Z][A-Za-z0-9]*(\\.[A-Z][A-Za-z0-9]*)*$")]

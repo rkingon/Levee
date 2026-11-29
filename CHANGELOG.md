@@ -194,6 +194,9 @@ it's made.
   `dotnet levee db schema --jobs` prints after Oxbow's tables; `Upgrade` names Oxbow's own `public.oxbow_job` where it's
   there, and `LeveePostgres` with jobs does, however its tables were made. It's refused, deleting nothing, where
   row-level security would hide a job's row from that owner.
+- A subscription's watch that falls behind is told to read again: it still keeps the newest 1,024 signals and loses the
+  older ones, and now gets a signal with no key before the next one it reads, as after a dropped listening connection.
+  Before, the lost signals' changes went unheard until something changed again.
 
 ### Levee.Oxbow
 - `AddLeveeEvents(name, from, drain, o => ...)` on Oxbow's builder: a drain whose committed side is an Oxbow periodic job,
@@ -338,6 +341,10 @@ it's made.
   doesn't declare (through a helper LEVEE110 doesn't follow) fails the app's pipeline tests, naming the code, where
   production only logs it. It's set on the options the Host registered, after the Host is built: the Host's own
   `AddLeveeOperations` takes none a test can reach, and no setting reads them.
+- Every process the CLI starts (`generate adapter`'s, `catalog`'s and `diff`'s builds, `check`'s, `new`'s restore and
+  build) runs within a time (15 minutes a build, 2 an evaluation), reusing no MSBuild node and, for `dotnet build`, no
+  compiler or Razor server; past it, it's killed with everything it started and the command fails naming it and what it
+  said, where it used to wait forever. `generate adapter`, `catalog` and `diff` used to build with both.
 
 ### Documentation
 - [Aggregates](docs/aggregates.md): one guide for an aggregate's child rows, which were spread across postgres.md,
@@ -458,6 +465,15 @@ it's made.
 - [Telemetry](docs/telemetry.md) follows the template: what Levee emits with nothing instrumented and what it never
   does, the exporter as a compiled snippet (`docs/Examples`' Host now wires it, as the scaffold does), and a section
   for alpha.5's product events. `#spans` moved to `#operation-spans`, and `#whats-next` to `#product-events`.
+- [Jobs & processes](docs/jobs.md) and [Subscriptions](docs/subscriptions.md) follow the guide template, their code
+  compiled (`docs/Examples`, with LEVEE115's and LEVEE022's wrong shapes). Jobs: committed together, an operation as a
+  job (a vendor's key taken from the input), work across workers (one job per item, on the aggregates guide), processes
+  and their steps, scheduled work, and which process works which queue. Subscriptions: opening and rechecking, following
+  changes, the wire, and how a stream fails mid-way. Oxbow's tables installed with no `AddLeveeOxbow` are refused with
+  the fix of registering Oxbow where the app composes, rather than in the Host alone. Their run-time refusals
+  (enqueuing or starting a process outside the running handler, an operation a job can't repeat, a secret in what a job
+  stores, a step's null or secret result, a process sending what may not run again, a signal raised or watched where it
+  can't be) are run-time checks, each with its fix.
 
 ## 0.0.1-alpha.4.2 (2026-11-28)
 

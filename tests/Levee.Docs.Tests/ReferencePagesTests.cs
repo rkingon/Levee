@@ -88,13 +88,13 @@ public sealed partial class ReferencePagesTests
             foreach (var command in Levee.Cli.Cli.Commands)
             {
                 using var error = new StringWriter();
-                await Levee.Cli.Cli.RunAsync([.. command.Name], TextWriter.Null, error, dir);
+                await Levee.Cli.Cli.RunAsync([.. command.Name], TextWriter.Null, error, dir, ct: TestContext.Current.CancellationToken);
 
                 Assert.DoesNotContain("There's no command", error.ToString(), StringComparison.Ordinal);
                 Assert.DoesNotContain(" is one of: ", error.ToString(), StringComparison.Ordinal);
             }
             using var unknown = new StringWriter();
-            Assert.Equal(1, await Levee.Cli.Cli.RunAsync(["publish"], TextWriter.Null, unknown, dir));
+            Assert.Equal(1, await Levee.Cli.Cli.RunAsync(["publish"], TextWriter.Null, unknown, dir, ct: TestContext.Current.CancellationToken));
             Assert.Contains("There's no command publish.", unknown.ToString(), StringComparison.Ordinal);
         }
         finally

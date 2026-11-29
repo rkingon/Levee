@@ -630,7 +630,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // Twice in one run of a step, the second would only be answered as the first: a loop that sends the same write is a bug.
             if (step is not null && !(taken = step.Step.Take(step)))
             {
-                throw new InvalidOperationException(StepKeyChecks.SentTwice.Format(step.Step.Name, descriptor.Name));
+                throw new InvalidOperationException(ProcessChecks.StepSentTwice.Format(step.Step.Name, descriptor.Name));
             }
             result = refused ?? (scoped.IsSuccess
                 ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire, sent, key, step, run?.Enlist, observed, ct)
@@ -895,7 +895,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // A step's write is answered again to its rerun, so a secret it answers is kept only as its steps' results are: sealed.
             if (step is not null && seal is null && LeveeJson.FindSecret(descriptor.ResultType, LeveeJson.Options) is { } secret)
             {
-                throw new InvalidOperationException(StepKeyChecks.SecretUnsealed.Format(descriptor.Name, step.Step.Name, secret));
+                throw new InvalidOperationException(ProcessChecks.StepWriteSecretUnsealed.Format(descriptor.Name, step.Step.Name, secret));
             }
             // After the admissions, so a refused caller learns nothing of what a key did; before the handler, so a repeat never runs it.
             // A step's key, the caller's own part of it, is kept until the process's job has completed, however long its reruns take.

@@ -90,7 +90,7 @@ public sealed class ProcessContext
         }
         if (!_sealed && LeveeJson.FindSecret(typeof(T), LeveeJson.Options) is { } declared)
         {
-            throw new InvalidOperationException(Unsealed(name, declared));
+            throw new InvalidOperationException(ProcessChecks.StepSecret.Format(name, declared));
         }
         try
         {
@@ -127,11 +127,7 @@ public sealed class ProcessContext
     private static T Read<T>(string step, byte[] wire)
         where T : notnull =>
         JsonSerializer.Deserialize<T>(wire, LeveeJson.Answers)
-            ?? throw new InvalidOperationException($"Step {step} answered null, which a step never does: its result is what every later run reads.");
-
-    private static string Unsealed(string step, string secret) =>
-        $"Step {step}'s result {secret} is a secret, and a step's result is stored. Return a reference to it, "
-        + "or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.";
+            ?? throw new InvalidOperationException(ProcessChecks.StepNull.Format(step));
 
     /// <summary>Ends this run and runs the process again after <paramref name="delay"/>, from the top.</summary>
     [DoesNotReturn]

@@ -1,194 +1,365 @@
 # Jobs & processes
 
-Jobs are Oxbow's, enlisted in Levee's unit of work: a job commits or rolls back with the operation that enqueued it, so a
-post-commit side effect (an email, a vendor call, a handover) is a job, with no window to lose it.
+## Levee decides
 
+Work that follows a write is a job, enqueued in the write's own transaction, so it's queued exactly when the write
+commits: an outbox with no window to lose it, and no table or loop of the app's own. A job is an operation run later,
+through the same pipeline as a request, and work that runs for minutes is a process whose every step is an operation that
+commits on its own.
+
+## You write
+
+The handler writes and enqueues, in one transaction:
+
+<!-- snippet: post-note -->
 ```csharp
-services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 })
-    .AddLeveeJobs(sealSecrets: true);   // with Oxbow's AddArgsEncryption, for inputs that carry secrets
+internal sealed class PostNoteHandler(INotes notes, IJobs jobs, IChangeSignals signals) : IOperationHandler<PostNote, NoteView>
+{
+    public async Task<Result<NoteView>> HandleAsync(PostNote operation, OperationContext context, CancellationToken ct)
+    {
+        var note = Note.Create(operation.Id, operation.Tenant, operation.Text, context.Now);
+        await notes.AddAsync(note, ct);
+        // Queued in this transaction: if the note rolls back, so does the job.
+        var queued = await jobs.EnqueueAsync(new NotifyFollowers(note.Id, note.Tenant), new JobOptions(Queue: "mail"), ct);
+        if (!queued.IsSuccess)
+        {
+            return queued.Error;
+        }
+        // Delivered to watchers when this commits, never if it rolls back.
+        await signals.RaiseAsync("notes.changed", note.Id.ToString(), ct);
+        return new NoteView(note.Id, note.Text, note.CreatedAt);
+    }
+}
 ```
+<!-- end-snippet -->
+
+The job is an operation like any other, declared for being run again:
+
+<!-- snippet: job-operation -->
+```csharp
+// Run as a job, at least once: what it does outside the platform is held to a key the vendor answers once.
+[Operation("notes.notify_followers", "member", Summary = "Mails a new note to the tenant's followers.", Internal = true,
+    Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record NotifyFollowers(Guid NoteId, string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+Where the app composes, Oxbow joins the operation's transaction and `IJobs` goes on top, and some process works every
+queue the app's jobs name (`mail` here):
+
+<!-- snippet: queues -->
+```csharp
+// The API: works no queue, so it only enqueues; its jobs run where a process works their queue.
+public static IOxbowBuilder AddApiJobs(this IServiceCollection services) =>
+    services.AddLeveeOxbow().AddLeveeJobs();
+
+// The worker: works every queue the app's jobs name, "default" for one that names none.
+public static IOxbowBuilder AddWorkerJobs(this IServiceCollection services) =>
+    services.AddLeveeOxbow(o =>
+        {
+            o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
+            o.Queues["mail"] = new QueueOptions { MaxWorkers = 2 };
+        })
+        .AddLeveeJobs();
+```
+<!-- end-snippet -->
 
 ## Committed together
 
-```csharp
-internal sealed class CreateAccountHandler(IAccounts accounts, IJobs jobs) : IOperationHandler<CreateAccount, AccountView>
-{
-    public async Task<Result<AccountView>> HandleAsync(CreateAccount operation, OperationContext context, CancellationToken ct)
-    {
-        var account = Account.Open(operation.Id, operation.Email, context.Now);
-        accounts.Add(account);
-        var queued = await jobs.EnqueueAsync(new SendWelcomeEmail(account.Id), new JobOptions { Queue = "mail" }, ct);
-        if (!queued.IsSuccess)
-        {
-            return queued.Error;   // refused: the account isn't created either
-        }
-        return AccountView.Of(account);
-    }
-}
-```
+The note and its job commit together. If the transaction rolls back, neither is saved; if the process dies right after
+the commit, the job is already in Postgres for a worker to take. The commit guarantees the job is durably queued; its run,
+its retries and the mail's delivery come after. Publishing an integration event is the same shape: the event is the job.
 
-The account and its welcome-email job commit together. If the transaction rolls back, neither is saved. If the process
-dies right after the commit, the job is already in Postgres for a worker to pick up. What the commit guarantees is that
-the job is **durably queued**; running it, its retries, and the email's delivery happen afterward. Publishing an
-integration event is the same shape: the event is the job.
+`JobOptions` says when and where: `RunAt`, `Queue` (`default` when none), `MaxAttempts`, and `Unique`, which skips the
+insert while an equal job is still to run (the same operation and input, enqueued by the same caller in the same scope).
+`Enqueued.Duplicate` says it was skipped. `Unique` says nothing once the equal job has run, so what must happen once is
+held by the state the job checks, not by the queue.
+
+The app's own Oxbow job kinds, through the scoped `IOxbowClient`, commit or roll back with the operation too, inserted
+from its running handler alone, as `IJobs` enqueues.
 
 ## An operation as a job
 
-- **Authorized as the caller**, now: the access policy decides at enqueue, and again when the job runs.
-- **Enqueued in the caller's transaction:** if the operation rolls back, the job was never enqueued.
-- **Run as a `JobPrincipal`** for whoever enqueued it, in the scope it was authorized in at enqueue (a caller-scoped
-  operation's). Register an `IJobPrincipals` to turn that subject back into the app's own principal; a principal it
-  restores as another subject, or a caller-scoped run whose caller is now scoped elsewhere, cancels the job rather than
-  moving it.
-- **At least once.** An operation declaring `Idempotency.None` can't be enqueued, nor a subscription (a job answers once). One carrying a `[Secret]` anywhere in its
-  input is refused unless jobs seal their inputs. A job is held to the same before it runs, on every delivery: one whose
-  operation has come to declare `Idempotency.None`, or to stream, since it was queued is cancelled, never run.
+- **Authorized as the caller, at enqueue:** the access policy decides then, and the scope it was authorized in is stored
+  with the job; a refusal is `EnqueueAsync`'s result. When the job runs, the dispatcher authorizes and admits it again,
+  as it does any call.
+- **Run for whoever enqueued it**, as a `JobPrincipal`, in the scope stored. An `IJobPrincipals` turns that subject back
+  into the app's own principal; one restored as another subject, or a caller-scoped job whose caller is now scoped
+  elsewhere, is cancelled rather than moved.
+- **At least once.** An operation declaring `Idempotency.None` can't be enqueued, nor a subscription (a job answers once),
+  and a job is held to the same on every delivery: one whose operation has since come to declare either is cancelled,
+  never run. An input carrying a `[Secret]` anywhere is refused unless jobs seal their inputs
+  (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption`).
 - **Failures:** a transient one (`Unavailable`, `internal`) is retried with Oxbow's backoff, or after the failure's own
-  `RetryAfter` when it has one (a vendor's rate limit); anything else cancels the job. Its writes in the platform rolled
-  back, and what it did outside is harmless to repeat: an operation that acts outside the platform (`Effects.External`)
-  declares `Idempotency.Idempotent` (LEVEE105), true through `Levee.Http` by construction. What a job's run decided (a
-  cancellation, a retry) is what Oxbow is told: the run's services are disposed first, and one that throws as it's
-  disposed is logged, never the job's outcome.
-- **What it sends, it does:** an operation its handler sends is held to what the job's operation declares: an effect it
-  doesn't declare, or one that may not run again sent from one that may, is a bug before the sent one's handler runs, so
-  a job retried by what it declares never sends again what may not be.
-- **Interrupted is not failed.** A job stopped mid-handler (a shutdown, a crash, a lost lease) is run again: that's
-  at-least-once delivery itself, and no rule of Levee's can tell whether a vendor call it had made went through. A
-  vendor's action through `Levee.Http` is harmless to send again, by what it does (a read, an idempotent change) or by the
-  idempotency key it carries, taken from the operation's input (never made per send), so a run again is a repeat the vendor answers once
-  ([providers.md](providers.md)); an effect of another kind (an email over SMTP) is the operation's to hold.
-- **Traced:** its span links to the operation that enqueued it, whose trace it carries beside its input
-  ([telemetry.md](telemetry.md#jobs-and-processes)).
-- **Read strictly by whichever worker runs it.** A job's input is read as an input is, so a member a worker doesn't know
-  is refused and the job cancelled. During a rolling deploy, an older worker can take a job a newer producer wrote: upgrade
-  every process that works a queue before any producer starts writing a new member into an operation's input, even one
-  with a default. The trace an alpha.4 producer adds sits beside the input, so an alpha.3 worker skips it.
+  `RetryAfter` (a vendor's rate limit); anything else cancels the job. Its writes in the platform rolled back, and what it
+  did outside is harmless to repeat: an operation that acts outside the platform (`Effects.External`) is `Idempotent`
+  (LEVEE105).
+- **A vendor's send carries a key from the input,** so every delivery sends the same one and the vendor answers it once
+  ([Vendor calls](providers.md#every-action-is-sent-again)):
+
+<!-- snippet: job-handler -->
+```csharp
+internal sealed class NotifyFollowersHandler(INoteViews views, IMailer mailer) : IOperationHandler<NotifyFollowers, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(NotifyFollowers operation, OperationContext context, CancellationToken ct)
+    {
+        if (await views.FindAsync(operation.NoteId, ct) is not { } note)
+        {
+            return Unit.Value;
+        }
+        // The key comes from the input, so every delivery of this job sends the same one.
+        return await mailer.SendAsync(new Mail(operation.Tenant, "A new note", note.Text), $"note-posted:{operation.NoteId}", ct);
+    }
+}
+```
+<!-- end-snippet -->
+
+- **Interrupted is not failed.** A job stopped mid-handler (a shutdown, a crash, a lost lease) runs again: that's
+  at-least-once delivery, and nothing can tell whether a vendor call it made went through. Through `Levee.Http` the
+  repeat is one the vendor answers once; an effect of another kind (mail over SMTP) is the operation's to hold.
+- **What it sends, it does:** an operation its handler sends declares no effect the job's operation doesn't, and nothing
+  that may not run again, so a job retried for what it declares never repeats what mustn't be.
+- **Traced:** its span links to the operation that enqueued it ([Telemetry](telemetry.md#jobs-and-processes)).
+- **Read strictly by whichever worker runs it:** a member a worker doesn't know is refused and the job cancelled. In a
+  rolling deploy, upgrade every process that works a queue before any producer writes a new member into an operation's
+  input, even one with a default.
+
+### Work across workers
+
+A batch is one job per item, never a worker claiming rows (`for update skip locked`): each item is its own operation and
+transaction, changing one aggregate, retried on its own, and the job's handler checks what's persisted before it acts,
+since `Unique` only skips a job still to run. [Aggregates](aggregates.md#a-rule-across-rows-without-a-row-lock) has the
+shape, with the test that holds it.
 
 ## Long-running work
 
-An operation is one transaction, so work that runs for minutes (an agent's turn, a backfill between pauses) isn't one
-operation. It's a process: an `IProcess<TInput>` in Application, started by an operation and run as a job, outside any
-transaction. Every step is an operation it sends, as the caller that started it and in the scope it was started in, so
-each commits on its own and nothing is held open while it waits. Its I/O goes through ports, as a handler's does.
+An operation is one transaction, so work that runs for minutes isn't one operation. It's a process: an
+`IProcess<TInput>` in Application, started by an operation and run as a job, outside any transaction. Each step is an
+operation it sends, as the caller that started it and in the scope it was started in, so each commits on its own and
+nothing is held open while it waits. Its I/O goes through ports, as a handler's does.
 
+<!-- snippet: process -->
 ```csharp
-// Application: its input is beside it, not in Contracts, where no operation carries it (LEVEE115)
-internal sealed record TurnStarted(Guid TurnId);
+// Its input is stored with the job and read back on every run: beside the process, in the contract language (LEVEE115).
+internal sealed record DigestDue(string Tenant, DateOnly Day);
 
-internal sealed class RunTurn(IAgentRunner runner) : IProcess<TurnStarted>
+internal sealed class SendDigest(IMailer mailer) : IProcess<DigestDue>
 {
-    public async Task RunAsync(TurnStarted turn, ProcessContext context, CancellationToken ct)
+    public async Task RunAsync(DigestDue due, ProcessContext context, CancellationToken ct)
     {
-        var state = (await context.SendAsync(new GetTurn(turn.TurnId), ct)).Value;
-        if (state.Finished) return;                                   // a retry or a snooze starts from the top
-        var reply = await runner.RunAsync(state.Prompt, ct);          // minutes, no transaction open
-        await context.SendAsync(new FinishTurn(turn.TurnId, reply), ct);
+        // The input carries its day, and what was done for it is recorded by tenant and day: a second run for a day already
+        // sent (an operator's rerun, a second nightly job) stops here.
+        var sent = await context.SendAsync(new DigestSent(due.Tenant, due.Day), ct);
+        if (!sent.IsSuccess)
+        {
+            Fail(sent.Error, context);
+        }
+        if (sent.Value)
+        {
+            return;
+        }
+        // Each step is recorded once it succeeds: a later run (a retry, a snooze, a rescue) gets it back, not done again.
+        var notes = await context.StepAsync("read the notes", t => context.SendAsync(new ListNotes(due.Tenant), t), ct);
+        if (!notes.IsSuccess)
+        {
+            Fail(notes.Error, context);
+        }
+        // Keyed by tenant and day, from the input: the vendor answers a repeat of this send once.
+        var digest = new Mail(due.Tenant, $"Notes for {due.Day}", string.Join("\n", notes.Value.Select(n => n.Text)));
+        var mailed = await context.StepAsync("mail the digest", t => mailer.SendAsync(digest, $"digest:{due.Tenant}:{due.Day}", t), ct);
+        if (!mailed.IsSuccess)
+        {
+            Fail(mailed.Error, context);
+        }
+        var recorded = await context.StepAsync("record the digest",
+            t => context.SendAsync(new RecordDigest(due.Tenant, due.Day, notes.Value.Count), t), ct);
+        if (!recorded.IsSuccess)
+        {
+            Fail(recorded.Error, context);
+        }
+    }
+
+    // A process that returns has completed, so a failure never falls through: an unavailable store or vendor comes back
+    // later (a snooze uses no attempt); anything else fails the run, retried until its attempts run out.
+    [DoesNotReturn]
+    private static void Fail(Error error, ProcessContext context)
+    {
+        if (error.Kind == ErrorKind.Unavailable)
+        {
+            context.Snooze(error.RetryAfter ?? TimeSpan.FromMinutes(5));
+        }
+        throw new InvalidOperationException($"{error.Code}: {error.Message}");
     }
 }
-
-// The operation that starts it: inserted with its transaction, run only if it commits
-await jobs.StartAsync(new TurnStarted(turn.Id), null, ct);
 ```
+<!-- end-snippet -->
 
-Its state is what its operations commit (a process manager's aggregate): a run that's retried, or one that snoozes
-(`context.Snooze(delay)`) to come back later, starts again from the top and reads where it was. A snooze isn't an
-attempt, so `context.Attempt` doesn't say where a process is: its state does.
+A run that's retried, or that snoozes (`context.Snooze(delay)`), starts again from the top. A process that returns has
+completed, so a failure never falls through: an unavailable store or vendor snoozes, and anything else (a refusal, a
+bug) throws, failing the run, which is retried until its attempts (`MaxAttempts`) run out. A snooze isn't an attempt, so
+snoozing on a failure that won't pass (a caller who lost access) would come back forever; and `context.Attempt` doesn't
+say where a process is: its steps and what its operations committed do.
 
 ### Steps
 
-Reading where it was needs an operation that knows; a step needs none. `context.StepAsync(name, run, ct)` records a
-step's result under its name once it succeeds, and every later run (after a failed attempt, a snooze, a rescue) gets the
-recorded result back instead of running it again, so a process written from the top resumes where it was:
+`context.StepAsync(name, run, ct)` records a step's result under its name once it succeeds; every later run (after a
+failed attempt, a snooze, a rescue) gets the recorded result back instead of running it again.
 
-```csharp
-var reply = await context.StepAsync("ask the model", ct => runner.RunAsync(state.Prompt, ct), ct);   // done once
-if (!reply.IsSuccess) context.Snooze(TimeSpan.FromSeconds(30));                                       // nothing recorded: asked again
-var finished = await context.StepAsync("finish", ct => context.SendAsync(new FinishTurn(turn.TurnId, reply.Value), ct), ct);
-if (!finished.IsSuccess)
-{
-    if (finished.Error.Transient) context.Snooze(TimeSpan.FromSeconds(30));           // the store was busy: finish later
-    throw new InvalidOperationException(finished.Error.Message);                      // refused: the run fails, and is retried
-}                                                                                     // until its attempts run out
-```
-
-A process that returns has completed, so a step's failure is never just dropped: snooze to come back, or throw to fail
-the run.
-
-- **A step answers a `Result`.** Only a success is recorded; a failure is answered as it is and the next run tries the
-  step again. A port's call and `SendAsync` both answer one.
-- **At least once.** A result is recorded after its step runs, so a run that dies in between runs it again: a vendor call
-  takes an idempotency key.
-- **It sends only what may run again.** A process runs at least once, from the top after a failure or a snooze, so an
-  operation it sends (from a step, from its context, or through a helper it hands the principal to) declares a repeat
-  safe, as a job's operation does: one declaring `Idempotency.None` is a bug, answered `internal` before its handler
-  runs. What the run decided (done, snoozed, retried, superseded) is what Oxbow is told, whatever its services' cleanup
-  does.
+- **A step answers a `Result`.** Only a success is recorded; a failure is answered as it is, and the next run tries the
+  step again.
+- **A step's writes run once.** Each write a step sends (through its context, or a helper handed its principal) is kept
+  under a key Levee makes of the process, the step and what the write is: its input, read as a value (`1.0` is `1.00`, an
+  instant at UTC, a null member left out), and the scope it runs in. A run that ends after the write committed but before
+  the step was recorded (a crash, a failure, a snooze, a rescue, or Oxbow running the job again) is answered what it
+  committed, and its handler doesn't run again, whatever order the rerun sends in. A rerun that sends another value sends
+  another write, so what a step sends is made of what's recorded (the input, earlier steps' results). The same write sent
+  twice in one run of a step is refused before its handler runs. The key is kept while the job's row is in Oxbow's
+  table, in any state, and swept once it's gone. A write sent outside a step gets no step key and runs on every run.
+- **Commands still carry their intent.** A command that names what it's for (a digest carries its day, a renewal its
+  period) is harmless to apply again, and the same intent arrives by other routes than a rerun: a second job, a
+  double-click, an operator's rerun.
+- **A port's call in a step takes a key** from the process's input, as a job's does, so the vendor answers a repeat
+  once: it isn't an operation, so no step key holds it.
+- **It sends only what may run again.** An operation a process sends (from a step, its context, or a helper it hands the
+  principal to) declaring `Idempotency.None` is a bug, answered `internal` before its handler runs.
 - **Names identify results.** Name a step for what it does, unique in the process; renaming it runs it again.
-- **Results travel on the contract wire** (`LeveeJson.Options`), kept with the job (Oxbow's `job_step`), and are never
-  null. A result whose type declares a `[Secret]` is refused before the step acts, unless jobs seal their inputs, which
-  seals step results too.
+- **Results travel on the contract wire**, kept with the job, and are never null (LEVEE115). A result whose type declares
+  a `[Secret]` is refused before the step acts, unless jobs seal their inputs, which seals step results too.
 - **A superseded run can't write.** An attempt that outlives its timeout or heartbeat can be rescued while it still runs.
   Every write a process sends takes Oxbow's attempt lock first, in the operation's own transaction, so a run the rescuer
-  has taken over rolls back and ends there; its rescuer's run is the process now. A read takes no lock.
+  has taken over rolls back and ends there. A read takes no lock.
 
-Needs Oxbow's schema version 3 (0.2.0-alpha.5 or later; Levee pins Oxbow 1.0.0-rc.1). A fresh installation gets it from `dotnet levee db schema --jobs`; one
-from before alpha.3 applies only Oxbow's pending migrations (`OxbowSchema.GetMigrations(fromVersion: 2)`), then runs
-`dotnet levee db grants <role> --jobs` again.
+A process started in a scope (or in none) stays there: every step runs in that scope, whatever the step declares, even
+where the access policy would let its caller elsewhere, and its principal handed to anything else that sends is held to
+it too. One the platform started may act in any scope. Its input is stored by its type's name, so renaming the type
+strands runs still queued; a stored name resolves only to the input of a registered process, and anything else is
+cancelled, never loaded.
 
-A process started in a scope (or in none) stays there: every step runs in that scope, whatever the step declares (its
-input's, its caller's, the platform's), even when the access policy would let its caller elsewhere. Its principal is
-held to that scope, not its context: handed to anything else that sends, it's refused outside the scope all the same. One the platform started may act
-in any scope, as the platform could. A stored process resolves only to an input type some registered process takes;
-anything else is cancelled, never loaded. The generated
-registration finds a process in Application; its input is stored, so renaming the input type strands runs still queued,
-and it carries no `[Secret]` unless jobs seal their inputs.
+Steps need Oxbow's schema version 3. A fresh installation gets it from `dotnet levee db schema --jobs`; an older one
+applies Oxbow's pending migrations (`OxbowSchema.GetMigrations(fromVersion: 2)`), then runs
+`dotnet levee db grants <role> --jobs` again. A step's keys need `LeveeSchema.Upgrade` from alpha.5, which names Oxbow's
+job table for their sweep ([Postgres](postgres.md)); until it's run, a step's write is refused before its handler runs.
 
 ## Scheduled work
 
-A nightly sweep is an Oxbow periodic job, never a `BackgroundService` loop: a loop runs on every node, and Oxbow's
-elected leader enqueues each run once, whichever node it's on, with its run times persisted so a failover neither skips
-nor repeats one. Its worker, in Composition, sends an operation as the system; that operation starts a process per
-tenant, so each tenant's run retries and resumes on its own.
+A nightly run is an Oxbow periodic job, never a `BackgroundService` loop: a loop runs on every node, and Oxbow's elected
+node enqueues each run once. Named, its run times are persisted, so a failover neither skips nor repeats one and its
+history survives a change of schedule.
 
+<!-- snippet: periodic-job -->
 ```csharp
-// Composition: registered once, enqueued by the leader
-services.AddLeveeOxbow(o => o.AddPeriodicJob("nightly-invoicing", PeriodicSchedule.Cron("0 2 * * *"), () => new NightlyInvoicing()))
-    .AddLeveeJobs()
-    .AddWorker<NightlyInvoicing, NightlyInvoicingWorker>();
+// Registered once, where the app composes; Oxbow's elected node enqueues each run, under the name it persists. The run's
+// day is taken as it's enqueued and stored with it, so a retry after midnight still works the same day.
+public static IOxbowBuilder AddNightlyDigests(this IServiceCollection services, TimeProvider time) =>
+    services.AddLeveeOxbow(o => o.AddPeriodicJob("nightly-digests", PeriodicSchedule.Cron("0 2 * * *"),
+            () => new NightlyDigests(DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime))))
+        .AddLeveeJobs()
+        .AddWorker<NightlyDigests, NightlyDigestsWorker>();
+```
+<!-- end-snippet -->
 
-[JobKind("nightly_invoicing")]
-internal sealed record NightlyInvoicing : IJobArgs;
+Its worker sends an operation as the system, where the app composes, which makes the principal (LEVEE021):
 
-internal sealed class NightlyInvoicingWorker(Dispatcher dispatcher) : IWorker<NightlyInvoicing>
+<!-- snippet: periodic-worker -->
+```csharp
+[JobKind("nightly_digests")]
+internal sealed record NightlyDigests(DateOnly Day) : IJobArgs;
+
+internal sealed class NightlyDigestsWorker(Dispatcher dispatcher) : IWorker<NightlyDigests>
 {
-    private static readonly SystemPrincipal Nightly = new("nightly-invoicing");
+    private static readonly SystemPrincipal Nightly = new("nightly-digests");
 
-    public async Task WorkAsync(Job<NightlyInvoicing> job, CancellationToken ct)
+    public async Task WorkAsync(Job<NightlyDigests> job, CancellationToken ct)
     {
-        var started = await dispatcher.SendAsync(new StartNightlyInvoicing(), Nightly, ct);
-        if (!started.IsSuccess) throw new InvalidOperationException(started.Error.Message);   // Oxbow retries it
+        var started = await dispatcher.SendAsync(new StartNightlyDigests(job.Args.Day), Nightly, ct);
+        if (!started.IsSuccess)
+        {
+            throw new InvalidOperationException(started.Error.Message); // Oxbow retries the run
+        }
     }
 }
+```
+<!-- end-snippet -->
 
-// Application: an internal, platform operation that starts a process per tenant
-foreach (var tenant in await tenants.ListAsync(ct))
+The run's day is in its job's input, taken as the run is enqueued, so a retry after midnight still works that day.
+The operation is `Internal`, so no client can send it, and `Platform`, to see every tenant. It starts a process per
+tenant and day, so each tenant's run retries and resumes on its own:
+
+<!-- snippet: process-start -->
+```csharp
+internal sealed class StartNightlyDigestsHandler(ITenants tenants, IJobs jobs) : IOperationHandler<StartNightlyDigests, int>
 {
-    await jobs.StartAsync(new InvoiceTenant(tenant.Id), new JobOptions(Unique: true), ct);
+    public async Task<Result<int>> HandleAsync(StartNightlyDigests operation, OperationContext context, CancellationToken ct)
+    {
+        var started = 0;
+        foreach (var tenant in await tenants.ListAsync(ct))
+        {
+            // One process per tenant and day, each retried and resumed on its own. Unique skips one still queued; one already
+            // done is stopped by its guard.
+            var digest = await jobs.StartAsync(new DigestDue(tenant.Key, operation.Day), new JobOptions(MaxAttempts: 5, Unique: true), ct);
+            started += digest.Duplicate ? 0 : 1;
+        }
+        return started;
+    }
 }
 ```
+<!-- end-snippet -->
 
-Name the periodic job (`"nightly-invoicing"`) so its history survives a change of schedule. The operation is
-`Internal = true`, so no client can send it, and `Platform = true`, to see every tenant.
+`Unique` skips a process still to run, and nothing once it has: another run for the same day (a retry of the nightly
+run after some of its processes finished, a run started by hand) starts it again. The guard each process checks first,
+its digest recorded for that tenant and day, stops it there.
 
 ## Which process works which queue
 
-Every process registers every worker through the shared composition; each chooses only which queues it works. A
-process that works no queue only enqueues, and may enqueue kinds other processes work: none of its jobs runs there, so
-they wait until a process that works their queue picks them up. An app with one process works `default` (where a job
-without `JobOptions.Queue` goes) and every queue it names, or its jobs sit in `oxbow_job` and never run.
+Every process registers every worker through the shared composition; each chooses only which queues it works. A process
+that works no queue only enqueues, and may enqueue kinds other processes work: its jobs run where a process works their
+queue, as the API's do above.
 
-The app's own Oxbow job kinds, through the scoped `IOxbowClient`, commit or roll back with the operation too, inserted
-from its handler alone, as `IJobs` enqueues: an insert while an access policy or an admission runs is refused, however the
-check came by the client, since a check decides and doesn't act.
+An app with one process works `default` and every queue it names, or its jobs sit in `oxbow_job` and never run.
 
-<!-- guide: pending -->
+## What holds it
+
+- **The build:** a write declares what a repeat does, and an operation that acts outside the platform is `Idempotent`
+  (LEVEE105); each process input has one process (LEVEE112); what a job keeps, a process's input and a step's result, is
+  in the contract language (LEVEE115); a check (an access policy, an admission) holds no `IJobs` (LEVEE117); and Oxbow's
+  transaction accessor is Levee's to read (LEVEE018). A process's input that wouldn't read back as written:
+
+<!-- snippet: levee115-wrong -->
+```csharp
+// Read back on every run, Cents is multiplied again: what's stored isn't what's read.
+internal sealed record ChargeDue(int Cents)
+{
+    public int Cents { get; init; } = Cents * 100;
+}
+
+internal sealed class Charge : IProcess<ChargeDue>
+{
+    public Task RunAsync(ChargeDue due, ProcessContext context, CancellationToken ct) => Task.CompletedTask;
+}
+```
+<!-- end-snippet -->
+
+- **Startup:** Oxbow's tables installed with no `AddLeveeOxbow` stop the Host as it starts
+  ([Startup checks](reference/startup-checks.md#postgres)).
+- **At run time,** each a bug, thrown with its fix ([Run-time checks](reference/run-time-checks.md#jobs)): enqueuing or starting a process anywhere but a running handler (a
+  check, a task left running after the handler returned); enqueuing an operation that declares `Idempotency.None` or
+  streams; a `[Secret]` in a stored input or step result while jobs don't seal; a process's input or a step's result that
+  doesn't read back as written, or a step answering null; starting a process from an operation that declares only reads;
+  a process sending what may not run again.
+- **The database:** the job's row is inserted in the operation's transaction, and a process's write commits only under
+  its attempt's lock.
+
+## Your choice
+
+Which queues each process works and how many workers each has, a job's `RunAt`, `MaxAttempts` and `Unique`, and whether
+jobs seal their inputs. `IJobPrincipals` turns the subject a job stores back into the app's own principal.
+
+## Not here
+
+- [Hand a secret to a vendor before the operation commits](decisions/secret-handover-as-a-job.md): enqueue the handover as
+  a job.
+- [Skip Oxbow's unknown-kind check where a process works some queues](decisions/every-worker-registered-in-every-process.md):
+  register every worker in every process; choose queues per process.
