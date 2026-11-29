@@ -5,7 +5,7 @@
 Every operation the dispatcher runs is a product event, with nothing tracked by hand. Committed writes are read from the
 audit their own transaction wrote, so none is lost, invented or sent for a rollback, and each drain reads them from its own
 durable cursor, at least once. The rest is observed in the process, best effort: what overflows is counted while the
-process lives, and a crash loses what was pending, uncounted. Every event is redacted before it leaves; Levee knows
+process lives, and a crash loses what was pending, uncounted; every event is redacted before it leaves, and Levee knows
 nothing downstream (funnels, destinations, identity, consent).
 
 ## You write
