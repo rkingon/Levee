@@ -55,7 +55,7 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
 }
 
 /// <summary>One of a typed client's actions, as its method declares it: <paramref name="KeyHeader"/> is the header a keyed one sends its key in.</summary>
-internal sealed record ProviderAction(string Name, Acts Acts, string? KeyHeader)
+internal sealed record ProviderAction(string Name, Acts Acts, string? KeyHeader, bool Billed)
 {
     /// <summary>The IETF's header for a request's idempotency key (draft-ietf-httpapi-idempotency-key-header), which most vendors take.</summary>
     public const string StandardKeyHeader = "Idempotency-Key";
@@ -111,10 +111,16 @@ internal static class ProviderActions<TClient>
                 $"{typeof(TClient).Name}.{method} acts {declared.Acts} and names a key header, {declared.KeyHeader}: a key is what an Acts.ByKey action is held by. "
                 + "Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.");
         }
+        if (declared.Acts == Acts.ByKey && declared.Billed)
+        {
+            throw new InvalidOperationException(
+                $"{typeof(TClient).Name}.{method} acts ByKey and is Billed: the vendor holds every send of a keyed action to one act, so every retry with its key is the one charge. "
+                + "Fix: take Billed off; or, if the vendor charges each send whatever its key, declare it by what it does (Acts.Reads, Acts.Idempotently) with Billed = true and send no key.");
+        }
         if (declared.KeyHeader is { } header && string.IsNullOrWhiteSpace(header))
         {
             throw new InvalidOperationException($"{typeof(TClient).Name}.{method}'s [ProviderAction] names an empty key header.");
         }
-        return new(declared.Name, declared.Acts, declared.Acts == Acts.ByKey ? declared.KeyHeader ?? ProviderAction.StandardKeyHeader : null);
+        return new(declared.Name, declared.Acts, declared.Acts == Acts.ByKey ? declared.KeyHeader ?? ProviderAction.StandardKeyHeader : null, declared.Billed);
     }
 }

@@ -36,6 +36,13 @@ public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute
     /// <c>Idempotency-Key</c>. Not for any other action, which sends none.
     /// </summary>
     public string? KeyHeader { get; set; }
+
+    /// <summary>
+    /// The vendor charges for every send it receives (a lookup billed per call), so Levee's retries send it again only when an
+    /// attempt never reached the vendor: each one that may have is a charge the app didn't see. Not for an
+    /// <see cref="Acts.ByKey"/> action, which the vendor holds to one act by its key.
+    /// </summary>
+    public bool Billed { get; set; }
 }
 
 /// <summary>

@@ -11,6 +11,10 @@ Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-publ
 ### Levee.EntityFrameworkCore
 
 ### Levee.Http
+- `[ProviderAction(..., Billed = true)]` for a send the vendor charges for (a lookup billed per call): Levee's retries
+  send it again only after an attempt that never reached the vendor (no connection made, a provider's handler failing
+  before the wire). One that may have reached it is answered `provider.unavailable`, transient, for its caller to decide.
+  `Acts.ByKey` with `Billed` is refused at registration ([docs/providers.md](docs/providers.md#a-send-the-vendor-bills-for)).
 
 ### Levee.Cli
 

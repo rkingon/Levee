@@ -21,6 +21,10 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
     public Task<Result<Quote>> LookupAsync(string part, CancellationToken ct) =>
         vendor.SendAsync<Quote>(ProviderRequest.Get($"parts/{Uri.EscapeDataString(part)}").WithQuery("currency", "usd & eur"), ct);
 
+    [ProviderAction("price", Acts.Reads, Billed = true)]
+    public Task<Result<Quote>> PriceAsync(string part, CancellationToken ct) =>
+        vendor.SendAsync<Quote>(ProviderRequest.Get($"prices/{Uri.EscapeDataString(part)}"), ct);
+
     [ProviderAction("order", Acts.ByKey)]
     public Task<Result<Order>> OrderAsync(OrderRequest request, string key, CancellationToken ct) =>
         vendor.SendAsync<Order>(ProviderRequest.Post("orders", request).WithIdempotencyKey(key), ct);
@@ -213,6 +217,13 @@ internal sealed class HeadedRead(ProviderClient<HeadedRead> client)
     public Task<Result<Unit>> ReadAsync(CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Get("a"), ct);
 }
 
+[Provider("billed")]
+internal sealed class BilledByKey(ProviderClient<BilledByKey> client)
+{
+    [ProviderAction("charge", Acts.ByKey, Billed = true)]
+    public Task<Result<Unit>> ChargeAsync(string key, CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Post("charges").WithIdempotencyKey(key), ct);
+}
+
 internal sealed class Unnamed;
 
 /// <summary>A vendor over the wire, answering in turn; the last answer repeats.</summary>
@@ -321,8 +332,13 @@ internal sealed class Unmeasurable : HttpContent
 
 internal sealed class KeyUnreadable : DelegatingHandler
 {
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-        Task.FromException<HttpResponseMessage>(new IOException("the key file couldn't be read"));
+    public int Attempts { get; private set; }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Attempts++;
+        return Task.FromException<HttpResponseMessage>(new IOException("the key file couldn't be read"));
+    }
 }
 
 /// <summary>An admission that orders from the vendor: a check runs as no operation, so it acts at no vendor.</summary>
@@ -752,6 +768,54 @@ public sealed class ProviderTests : IDisposable
         Assert.Equal(["k1", "k1", "k1"], _transport.Sent.Skip(tried).Select(s => s.Key));
     }
 
+    /// <summary>Each attempt that may have reached the vendor may have been charged: its failure is the caller's, never sent again within the call.</summary>
+    [Fact]
+    public async Task A_billed_action_that_may_have_reached_the_vendor_isnt_sent_again_within_its_call()
+    {
+        var vendor = Vendor(o => (o.AttemptTimeout, o.Retries) = (TimeSpan.FromMilliseconds(50), 3));
+        var outcomes = new List<Result<Quote>>();
+        foreach (var answer in new Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>[]
+        {
+            (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadGateway)),
+            (_, _) => Task.FromException<HttpResponseMessage>(new HttpRequestException(HttpRequestError.ResponseEnded)),
+            (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new BrokenBody(new HttpRequestException(HttpRequestError.ConnectionError)) }),
+            async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); return new HttpResponseMessage(HttpStatusCode.OK); },
+        })
+        {
+            _transport.Then(answer);
+            outcomes.Add(await vendor.PriceAsync("p", Ct));
+        }
+
+        Assert.All(outcomes, o => Assert.Equal((LeveeErrors.ProviderUnavailable, true), (o.Error!.Code, o.Error.Transient)));
+        Assert.Equal(4, _transport.Sent.Count);
+    }
+
+    [Theory]
+    [InlineData(HttpRequestError.ConnectionError)]
+    [InlineData(HttpRequestError.NameResolutionError)]
+    [InlineData(HttpRequestError.SecureConnectionError)]
+    public async Task A_billed_action_is_sent_again_after_an_attempt_that_never_reached_the_vendor(HttpRequestError error)
+    {
+        _transport.Throws(new HttpRequestException(error)).Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var quote = await Vendor().PriceAsync("p", Ct);
+
+        Assert.Equal(2m, quote.Value.Price);
+        Assert.Equal(2, _transport.Sent.Count);
+    }
+
+    [Fact]
+    public async Task A_billed_action_is_sent_again_after_its_authentication_failed_before_the_wire()
+    {
+        var unreadable = new KeyUnreadable();
+
+        var quote = await Vendor(o => o.Retries = 2, client: c => c.AddHttpMessageHandler(() => unreadable)).PriceAsync("p", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error!.Code);
+        Assert.Equal(3, unreadable.Attempts);
+        Assert.Empty(_transport.Sent);
+    }
+
     /// <summary>On a clock the test moves: the second attempt starts as the first times out, and the total ends it.</summary>
     [Fact]
     public async Task A_call_is_held_to_its_total_timeout_across_its_retries()
@@ -1089,6 +1153,7 @@ public sealed class ProviderTests : IDisposable
         var unnamed = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<Unnamed>(_ => { }));
         var overloaded = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<Overloaded>(_ => { }));
         var headed = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<HeadedRead>(_ => { }));
+        var billed = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<BilledByKey>(_ => { }));
         var services = new ServiceCollection();
         services.AddLeveeProvider<Vendor>(_ => { });
         var twice = Assert.Throws<InvalidOperationException>(() => services.AddLeveeProvider<Vendor>(_ => { }));
@@ -1096,6 +1161,7 @@ public sealed class ProviderTests : IDisposable
         Assert.Contains("[Provider(", unnamed.Message, StringComparison.Ordinal);
         Assert.Contains("GoAsync", overloaded.Message, StringComparison.Ordinal);
         Assert.Contains("HeadedRead.ReadAsync acts Reads and names a key header", headed.Message, StringComparison.Ordinal);
+        Assert.Contains("BilledByKey.ChargeAsync acts ByKey and is Billed", billed.Message, StringComparison.Ordinal);
         Assert.Contains("twice", twice.Message, StringComparison.Ordinal);
     }
 

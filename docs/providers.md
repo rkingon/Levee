@@ -101,6 +101,28 @@ or drops it is a bug, thrown before it's sent, since each attempt it changed wou
 that offers no key for an action that acts can't be called through `Levee.Http` as one: what it does would happen twice,
 and the platform can't prevent it (see [decisions.md](decisions.md#open)).
 
+### A send the vendor bills for
+
+A vendor that charges for each send it receives (a price lookup billed per call) isn't harmless to send again: the
+answer comes back the same, but each send is a charge. Declare the action by what it does, and `Billed = true`:
+
+```csharp
+[ProviderAction("price", Acts.Reads, Billed = true)]
+public Task<Result<PartsHubPrice>> PriceAsync(string partNumber, CancellationToken ct) =>
+    partsHub.SendAsync<PartsHubPrice>(ProviderRequest.Get($"prices/{Uri.EscapeDataString(partNumber)}"), ct);
+```
+
+Levee's retries are the one repeat the app can't see, so a billed action is sent again within its call only after an
+attempt that never reached the vendor (no connection made, a handler of the provider's failing before the wire). One
+that may have reached it (a 5xx, a timeout, an answer broken off) is answered `provider.unavailable`, transient, and
+its caller decides: a client's retry, a job's, a process's next run is a run of the operation's handler, which records
+the lookup as it records every one. `Retries` stays the deployment's, and isn't how a billed read is held: it would
+hold every action of the provider, and an operator who raises it bills twice again.
+
+A billed read is still `Acts.Reads`, sent from wherever a read is, whether or not the vendor takes an idempotency key:
+what it changes at the vendor is the bill, and the app keeps its own record of that. A keyed action is never `Billed`,
+since the vendor holds every send of it to one act; the registration refuses the pair.
+
 What changes the vendor's state, `Acts.Idempotently` or `Acts.ByKey`, is sent only from the handler of an operation that
 declares it acts outside the platform (`Effects = Effects.Write | Effects.External`): the catalog is what an operation is
 known by, and one that charges, messages or deletes says so there, however harmless its repeat. Such an operation
@@ -191,7 +213,8 @@ they're checked as the client is registered. The total timeout is the call's one
 `HttpClient.Timeout` (100 seconds unless set) is off, whatever its registration sets, so it can't cut a longer call short.
 
 Every action is retried, a keyed one with its one key on every attempt, held there by the last handler, for what may succeed if it's sent again now: a
-5xx or 408 that names no wait, a transport's failure, an attempt's timeout. A rate limit, or any answer that names its
+5xx or 408 that names no wait, a transport's failure, an attempt's timeout. A billed one is retried only after an attempt
+that never reached the vendor (above). A rate limit, or any answer that names its
 wait (`Retry-After`), isn't waited for inside the call: it's answered with the wait, so its caller (a job) comes back
 then (see [jobs.md](jobs.md)).
 

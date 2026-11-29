@@ -20,6 +20,7 @@ internal sealed partial class ProviderCall
     private readonly ILogger _log;
     private readonly TimeProvider _time;
     private int _attempts;
+    private int _reached;
 
     public ProviderCall(ProviderRegistration provider, ProviderAction action, ProviderSnapshot request, string? operation, Activity? activity, ILogger log,
         TimeProvider time)
@@ -56,7 +57,26 @@ internal sealed partial class ProviderCall
             : throw new InvalidOperationException("A provider's HttpClient sends only through its typed client's ProviderClient<T>: take the typed client instead.");
 
     /// <summary>An attempt starting through the provider's handlers, by its number.</summary>
-    public int Begin() => Interlocked.Increment(ref _attempts);
+    public int Begin()
+    {
+        Volatile.Write(ref _reached, 0);
+        return Interlocked.Increment(ref _attempts);
+    }
+
+    /// <summary>Whether the current attempt may have reached the vendor: it was handed to the wire, and no connection's failure says it never left.</summary>
+    public bool MayHaveReached => Volatile.Read(ref _reached) == 1;
+
+    public void Leaving() => Volatile.Write(ref _reached, 1);
+
+    /// <summary>The wire's own failure, with no answer: one before a connection was made means nothing of the request left.</summary>
+    public void FailedToLeave(Exception failure)
+    {
+        if (failure is HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError
+                or HttpRequestError.SecureConnectionError or HttpRequestError.ProxyTunnelError })
+        {
+            Volatile.Write(ref _reached, 0);
+        }
+    }
 
     public long Timestamp() => _time.GetTimestamp();
 
