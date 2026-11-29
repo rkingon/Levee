@@ -16,7 +16,7 @@ csharp_style_namespace_declarations = file_scoped:warning
 csharp_using_directive_placement = outside_namespace
 dotnet_sort_system_directives_first = true
 
-[tests/**.cs]
+[{tests/**.cs,docs/Examples/Examples.Tests/**.cs}]
 dotnet_diagnostic.CA1707.severity = none
 dotnet_diagnostic.CA1515.severity = none
 dotnet_diagnostic.CA1861.severity = none
@@ -32,8 +32,3 @@ dotnet_diagnostic.CA1716.severity = none
 [docs/Examples/**/Migrations/**.cs]
 # dotnet ef's style, as a scaffolded app's .editorconfig marks it. Levee's rules still hold here.
 generated_code = true
-
-[docs/Examples/Examples.Tests/**.cs]
-# Test names read as sentences, and xunit needs public classes.
-dotnet_diagnostic.CA1707.severity = none
-dotnet_diagnostic.CA1515.severity = none

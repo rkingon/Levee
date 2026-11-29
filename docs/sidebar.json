@@ -81,6 +81,18 @@
     "mcp": {
       "to": "clients"
     },
+    "providers": {
+      "fragments": {
+        "coming-from-safetorepeat-or-repeats": "providers/#every-action-is-sent-again",
+        "where-it-stops": "providers/#not-here"
+      }
+    },
+    "telemetry": {
+      "fragments": {
+        "spans": "telemetry/#operation-spans",
+        "whats-next": "telemetry/#product-events"
+      }
+    },
     "decisions": {
       "fragments": {
         "trust-model": "security/#what-holds-it",

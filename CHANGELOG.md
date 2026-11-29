@@ -221,7 +221,7 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   id the deciding operation makes and copies into the job's input. Keyed by a subscription alone, a recurring charge goes
   through once; a version the caller read keys two sends one edit decides as one. LEVEE023's section says the same, and
   its `Fix:` says to give each intended send its own stable key, the entity's id alone only for an action meant once per
-  entity, ever. [The typed client](docs/providers.md#the-typed-client)
+  entity, ever. [Vendor calls](docs/providers.md#you-write)
   states the rule where `Acts.ByKey` first appears, since the same trial read the page through `head -142` and the
   section starts past it.
 - Examples no longer use the trial spec's words, in the docs or in Levee's messages (`EnableScopeIsolation("Invoices", "TenantId")`, `InvoiceId`,
@@ -259,9 +259,9 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   package table is each package's description; its version is the package's, named as it's packed.
 - [Testing](docs/testing.md) is written: an operation is tested through the dispatcher of the Host's own composition, on
   `LeveePostgres` as the app's role, each test in a tenant of its own, undeclared errors refused, with what the database
-  holds read as the owner; adapters, jobs and processes the same way. Its fixture and test are `docs/Examples/Examples.Tests`,
-  run against Postgres in the suite, beside an Examples Host that now starts (its data source, settings, `Entry`, a
-  member's access) and an EF migration that isolates its table. The brief's need for a pipeline test points at it.
+  holds read as the owner; adapters, jobs and processes the same way. Its fixture and test are in `docs/Examples/Examples.Tests`,
+  which CI and publish now run against Postgres, beside an Examples Host that now starts (its data source, settings, `Entry`, a
+  member's access) and EF migrations that isolate its tables. The brief's need for a pipeline test points at it.
 - Every link, the brief's docs included, is checked against the pages and headings the site serves.
 - The decisions are a file each in `docs/decisions/` (status, release, where they came from, and why), from which the
   site generates their index and "Why doesn't Levee…?". The roadmap is `docs/roadmap.md`, how a release ships is
@@ -269,6 +269,18 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   check reads them from `$LEVEE_TRIALS` when it's there, and fails on any eight words of theirs in a row, a quotation
   inside a line or across one included. Line ends are LF in the repository (`.gitattributes`), and the docs' tooling
   reads a CRLF checkout as LF.
+- [Vendor calls](docs/providers.md) and [Clients, catalog & MCP](docs/clients.md) follow the guide template, their code
+  compiled (`docs/Examples`, with a Client project; a key made at send time is LEVEE023's wrong shape, a retired name
+  taken again LEVEE104's; `Examples.Tests` renews a subscription twice for one period and gets one charge key, and calls the guide's MCP server's `tools/call` against Postgres). Vendor calls drops its pre-alpha.4 migration (`SafeToRepeat`, `Repeats`; alpha.4's notes
+  below keep it) and links each open question it named to its decision. The catalog's start refusals (a contract outside
+  the language, a default the wire can't write back, a read answering a `[Secret]`, an External operation not declared
+  `Idempotent`, a value object written as an enum) and a typed client's key header on an unkeyed action are declared on
+  the [startup checks](docs/reference/startup-checks.md); a keyed send's key refusals, an action that acts sent outside an
+  External operation, and what a call may send from inside another, on the [run-time
+  checks](docs/reference/run-time-checks.md). Their messages are unchanged.
+- [Telemetry](docs/telemetry.md) follows the template: what Levee emits with nothing instrumented and what it never
+  does, the exporter as a compiled snippet (`docs/Examples`' Host now wires it, as the scaffold does), and a section
+  for alpha.5's product events. `#spans` moved to `#operation-spans`, and `#whats-next` to `#product-events`.
 
 ## 0.0.1-alpha.4.2 (2026-11-28)
 
@@ -431,8 +443,9 @@ worker of a queue before a producer writes a new input member.
   options)` registers it over `IHttpClientFactory`: the base address there, authentication a `DelegatingHandler` added
   to what it returns, run for every attempt; a client without `[Provider]`, registered twice, with two actions of one
   method's or one action's name, with a `KeyHeader` on an action that isn't keyed, or with timeouts out of bounds, fails
-  as it's registered. Coming from `SafeToRepeat`: [docs/providers.md](docs/providers.md) maps each action by what the
-  vendor does.
+  as it's registered. Coming from `SafeToRepeat` or `Repeats`: a lookup or a quote is `Acts.Reads`; an upsert by the
+  app's own id or a delete by id is `Acts.Idempotently`; anything the vendor holds to an idempotency key is `Acts.ByKey`;
+  an old `SafeToRepeat = false` whose vendor offers no key can't be called through `Levee.Http` yet.
 - Only `Acts.Reads` is sent outside the handler of an operation declaring `Effects.External`; from anywhere else (an
   admission, an access policy, outside any operation) any other action is a bug, thrown before anything is sent.
 - A keyed action sends `ProviderRequest.WithIdempotencyKey(key)` in `Idempotency-Key`, or the header its `KeyHeader`

@@ -50,6 +50,33 @@ namespace Examples.Adapters.Migrations
                     b.ToTable("notes", (string)null);
                 });
 
+            modelBuilder.Entity("Examples.Domain.Subscription", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Monthly")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateOnly>("PaidThrough")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Tenant")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("subscriptions", (string)null);
+                });
+
             modelBuilder.Entity("Levee.EntityFrameworkCore.LeveeAuditRecord", b =>
                 {
                     b.Property<Guid>("Id")

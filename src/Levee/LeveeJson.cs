@@ -184,9 +184,7 @@ public static class LeveeJson
         var w = Nullable.GetUnderlyingType(wire) ?? wire;
         if (w.IsEnum)
         {
-            throw new InvalidOperationException(
-                $"{value.Name} is a value object written as the enum {w.Name}, whose names the catalog doesn't show through it. Fix: make the member's "
-                + $"type {w.Name} itself, or write the value object as a string, [ValueObject(typeof(string))] (LEVEE104).");
+            throw new InvalidOperationException(ContractChecks.ValueObjectEnum.Format(value.Name, w.Name));
         }
         // Which wires a value object may write is the build's set (ContractLanguage.ValueWires): what follows only says how each is written.
         if (w.Assembly.IsDefined(typeof(LeveeRoleAttribute), inherit: false) || w.FullName is not { } name || !ContractLanguage.ValueWires.Contains(name))
