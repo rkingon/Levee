@@ -1,12 +1,17 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
+using System.Globalization;
+using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Levee.EntityFrameworkCore;
 
@@ -14,9 +19,10 @@ public static class LeveeConventionsExtensions
 {
     /// <summary>
     /// Levee's conventions for the app's context, from its <c>ConfigureConventions</c>: every aggregate root's version is
-    /// Postgres's <c>xmin</c>, a concurrency token, so two operations changing one aggregate at once can't both commit. A
-    /// root that declares <c>uint Version { get; private set; }</c> reads it there; otherwise it's a shadow property. In the
-    /// context itself, so every model of it (the host's, a Tool's, a migration's) is the same.
+    /// Postgres's <c>xmin</c>, a concurrency token, so two operations changing one aggregate at once can't both commit; and
+    /// every child row a root holds loads with it. A root that declares <c>uint Version { get; private set; }</c> reads its
+    /// version there; otherwise it's a shadow property. In the context itself, so every model of it (the host's, a Tool's, a
+    /// migration's) is the same.
     /// </summary>
     public static ModelConfigurationBuilder AddLeveeConventions(this ModelConfigurationBuilder configurationBuilder)
     {
@@ -27,9 +33,10 @@ public static class LeveeConventionsExtensions
 }
 
 /// <summary>
-/// Maps each root's version onto <c>xmin</c>, a system column migrations leave alone, beside any token of the app's own. At an
-/// attribute's precedence, so a naming convention (snake_case), whichever runs last, can't move it; a rename the app writes
-/// itself still can, and is refused at start naming the column.
+/// Maps each root's version onto <c>xmin</c>, a system column migrations leave alone, beside any token of the app's own;
+/// auto-includes each child collection, so a root is never loaded without its parts; and leaves a child's Guid id the app's. At an attribute's precedence, so a
+/// naming convention (snake_case), whichever runs last, can't move them; what the app writes itself still can, and is refused
+/// at start.
 /// </summary>
 internal sealed class AggregateVersionConvention : IModelFinalizingConvention
 {
@@ -37,6 +44,16 @@ internal sealed class AggregateVersionConvention : IModelFinalizingConvention
     {
         foreach (var root in modelBuilder.Metadata.GetEntityTypes().Where(e => Aggregates.IsRoot(e) && e.BaseType is null).ToList())
         {
+            foreach (var children in root.GetNavigations().Where(n => n.IsCollection && !n.TargetEntityType.IsOwned() && !Aggregates.IsRoot(n.TargetEntityType)))
+            {
+                children.Builder.AutoInclude(true, fromDataAnnotation: true);
+                // A child's id is the app's (context.NewId()): left to EF's convention for a Guid key, a new child with its id set
+                // would be taken for one already written.
+                if (children.TargetEntityType.FindPrimaryKey()?.Properties is [{ ClrType: var id } key] && (id == typeof(Guid) || key.GetTypeMapping().Converter?.ProviderClrType == typeof(Guid)))
+                {
+                    key.Builder.ValueGenerated(ValueGenerated.Never, fromDataAnnotation: true);
+                }
+            }
             if (root.GetProperties().Any(p => Aggregates.IsVersion(p, p.GetColumnName())))
             {
                 continue;
@@ -53,25 +70,54 @@ internal sealed class AggregateVersionConvention : IModelFinalizingConvention
     }
 }
 
-/// <summary>
-/// The shape an aggregate is mapped in: its root, a class of its own on one table with Postgres's <c>xmin</c> its version,
-/// and every part of it a complex type on the root's own entry (<c>ComplexProperty</c>, <c>ComplexCollection(...).ToJson()</c>).
-/// A change anywhere in the aggregate is then a change of the root's entry and a write of its one row, which EF holds to its
-/// version like any other. Inside an aggregate only the root has an identity the outside sees: a part that needs one holds
-/// it as a value (a line's id). An entity of its own is an aggregate of its own, referenced by its id: a key with no navigation,
-/// restricted, which still has a save insert what it refers to first. Anything else is
-/// refused where the model is first used, with its fix.
-/// </summary>
-internal static class AggregateLanguage
+/// <summary>A child row of an aggregate: its type, the root that holds it, the collection it's held in, and its key to the root.</summary>
+internal sealed record Part(IEntityType Type, IEntityType Root, INavigation Navigation, IForeignKey Parent)
 {
-    private static readonly ConditionalWeakTable<IModel, StrongBox<string?>> Problems = [];
+    public IProperty Key => Type.FindPrimaryKey()!.Properties[0];
+}
+
+/// <summary>
+/// The shape an aggregate is mapped in. Its root is a class of its own on one table, Postgres's <c>xmin</c> its version. A
+/// part that needs a table (a unique index, a key of its own to another aggregate) is a child row: an ordinary entity in a
+/// table of its own, in one collection of one root, its required key to the root deleted with it, navigating to nothing but
+/// its root and referred to by nothing. A value with no constraint of its own is a complex type on the root's row. Any change to a child is written as a
+/// write of its root's row (<see cref="Aggregates"/>), so the root's version covers the aggregate. An entity of its own is an
+/// aggregate of its own, referenced by its id: a key with no navigation, restricted, which still has a save insert what it
+/// refers to first. Everything else is refused where the model is first used, with its fix: one shape, so nothing about an
+/// aggregate is inferred from a freely mapped graph.
+/// </summary>
+internal sealed class AggregateLanguage
+{
+    private static readonly ConditionalWeakTable<IModel, AggregateLanguage> Languages = [];
+
+    private readonly Dictionary<IEntityType, Part> _parts = [];
+
+    private AggregateLanguage(IModel model) => Refusal = Find(model);
+
+    public static AggregateLanguage Of(IModel model) => Languages.GetValue(model, m => new(m));
 
     /// <summary>What in the model's aggregates one row's version can't cover, with the fix; null when it covers them all.</summary>
-    public static string? Problem(IModel model) => Problems.GetValue(model, m => new(Find(m))).Value;
+    public static string? Problem(IModel model) => Of(model).Refusal;
 
-    private static string? Find(IModel model) =>
-        model.GetEntityTypes().Where(Aggregates.IsRoot).OrderBy(e => e.Name, StringComparer.Ordinal)
-            .Select(root => Unsupported(root) ?? Navigates(root) ?? Reaching(root)).FirstOrDefault(p => p is not null);
+    public string? Refusal { get; }
+
+    /// <summary>The part an entity type is, or null for a root or an entity in no aggregate.</summary>
+    public Part? PartOf(IReadOnlyEntityType type) => type is IEntityType entity && _parts.TryGetValue(entity, out var part) ? part : null;
+
+    public IEnumerable<Part> PartsOf(IEntityType root) => _parts.Values.Where(p => p.Root == root).OrderBy(p => p.Navigation.Name, StringComparer.Ordinal);
+
+    private string? Find(IModel model)
+    {
+        foreach (var root in model.GetEntityTypes().Where(Aggregates.IsRoot).OrderBy(e => e.Name, StringComparer.Ordinal))
+        {
+            if ((Unsupported(root) ?? Navigates(root) ?? Reaching(root)) is { } problem)
+            {
+                return problem;
+            }
+        }
+        return _parts.Values.OrderBy(p => p.Type.Name, StringComparer.Ordinal).Select(p => Child(model, p)).FirstOrDefault(p => p is not null)
+            ?? Stray(model);
+    }
 
     private static string? Unsupported(IEntityType root)
     {
@@ -85,7 +131,7 @@ internal static class AggregateLanguage
         if (root.GetTableName() is null || root.GetMappingFragments().Any())
         {
             return $"{name} is an aggregate root mapped to no table, or split across several, where its version is one row's. "
-                + "Fix: map the root to one table of its own; what it holds is a complex type on its row.";
+                + "Fix: map the root to one table of its own; what it holds is a value on its row or a child row in a table of the child's own.";
         }
         var table = Aggregates.TableOf(root);
         if (root.GetProperties().Any(p => Aggregates.IsVersion(p, p.GetColumnName(table))))
@@ -108,29 +154,167 @@ internal static class AggregateLanguage
                 + "on the root to read it); a token of the app's own, or a version mapped to another column, isn't one.";
     }
 
-    /// <summary>A root that navigates to an entity (another, or an owned one of its own): a change there isn't one of the root's entry.</summary>
-    private static string? Navigates(IEntityType root) =>
-        root.GetNavigations().Cast<INavigationBase>().Concat(root.GetSkipNavigations()).FirstOrDefault() is { } navigation
-            ? $"{root.ClrType.Name}.{navigation.Name} navigates to {navigation.TargetEntityType.ClrType.Name}, an entity, from an aggregate root: a change "
-                + $"there isn't a change of {root.ClrType.Name}, so its version doesn't cover it. Fix: hold it as a value on the root's row "
-                + "(ComplexCollection(...).ToJson() for a collection, ComplexProperty for one; a part that needs an identity holds it as a value), "
-                + "or make it an aggregate of its own, referenced by its id: a key with no navigation, "
-                + $"HasOne<{navigation.TargetEntityType.ClrType.Name}>().WithMany().HasForeignKey(x => x.{navigation.TargetEntityType.ClrType.Name}Id).OnDelete(DeleteBehavior.Restrict), "
-                + "which also has one save insert the one it refers to first."
-            : null;
+    private const string ChildShape =
+        "HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired(), Members a read-only view of a private List<Member> _members, "
+        + "Member an entity of its own with one key (Guid Id, from context.NewId()) on a table of its own, and what's unique among a team's members "
+        + "a unique index on that table (HasIndex(m => new { m.TeamId, m.Email }).IsUnique())";
+
+    private static string ById(string target) =>
+        $"HasOne<{target}>().WithMany().HasForeignKey(x => x.{target}Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save "
+        + "insert the one it refers to first";
 
     /// <summary>
-    /// A key <paramref name="root"/> holds whose delete writes it (EF's default for a required one is a cascade), whatever it
-    /// refers to: deleting that (another aggregate, or a row a cascade reaches from one) would change this aggregate too,
-    /// unseen and unversioned.
+    /// What a root navigates to: only collections of child rows of its own, one collection per child type. Every navigation it
+    /// has becomes a part here, or the first that can't is refused.
     /// </summary>
-    private static string? Reaching(IEntityType root) =>
-        root.GetForeignKeys().FirstOrDefault(k => k.DeleteBehavior is DeleteBehavior.Cascade or DeleteBehavior.SetNull) is { } reaching
-            ? $"{root.ClrType.Name} refers to {reaching.PrincipalEntityType.ClrType.Name} by a key whose delete {(reaching.DeleteBehavior == DeleteBehavior.Cascade ? "deletes" : "changes")} "
-                + $"{root.ClrType.Name}: deleting it would write this aggregate, which no version covers. Fix: OnDelete(DeleteBehavior.Restrict) on that key, "
+    private string? Navigates(IEntityType root)
+    {
+        var name = root.ClrType.Name;
+        if (root.GetSkipNavigations().FirstOrDefault() is { } skip)
+        {
+            return $"{name}.{skip.Name} links {name} to {skip.TargetEntityType.ClrType.Name} many-to-many, through a join table whose rows no version covers. "
+                + $"Fix: the link is a child row of {name}, an entity of its own holding the other's id ({ChildShape}; the link's key to the other "
+                + $"aggregate {ById(skip.TargetEntityType.ClrType.Name)}).";
+        }
+        foreach (var navigation in root.GetNavigations().OrderBy(n => n.Name, StringComparer.Ordinal))
+        {
+            var target = navigation.TargetEntityType;
+            var to = target.ClrType.Name;
+            if (target.IsOwned())
+            {
+                return Owned($"{name}.{navigation.Name}", to);
+            }
+            if (Aggregates.IsRoot(target))
+            {
+                return $"{name}.{navigation.Name} navigates to {to}, another aggregate's root, from an aggregate root: a change there isn't a change of "
+                    + $"{name}, so its version doesn't cover it. Fix: refer to it by its id: a key with no navigation, {ById(to)}.";
+            }
+            if (!navigation.IsCollection)
+            {
+                return $"{name}.{navigation.Name} navigates to one {to}, an entity, from an aggregate root: a child row is one of a collection, and an "
+                    + $"entity {name} refers to is no part of it. Fix: hold parts as child rows ({ChildShape}), a single value as a complex type on "
+                    + $"the root's row (ComplexProperty); an aggregate of its own is referred to by its id, {ById(to)}.";
+            }
+            if (root.GetNavigations().FirstOrDefault(n => n != navigation && n.TargetEntityType == target) is { } twice)
+            {
+                return $"{name} holds {to} rows in two collections, {navigation.Name} and {twice.Name}, so which a row is in, and what removing it from "
+                    + $"one does, is two keys' to say. Fix: one collection per child type; what tells them apart is a value on {to} (a role, a kind), "
+                    + $"and the root shows each as a filter of the one collection.";
+            }
+            if (_parts.TryGetValue(target, out var other))
+            {
+                return $"{to} is held by both {other.Root.ClrType.Name}.{other.Navigation.Name} and {name}.{navigation.Name}, so no one root's version "
+                    + $"covers it. Fix: a child row belongs to one root type; what both hold is a child type of each ({to} for one, a type of its own "
+                    + $"for the other), or an aggregate of its own, referred to by its id.";
+            }
+            _parts[target] = new Part(target, root, navigation, navigation.ForeignKey);
+        }
+        return null;
+    }
+
+    private static string Owned(string navigation, string target) =>
+        $"{navigation} navigates to {target}, an owned type: an entity with a key of its own that EF keeps on the owner's row or a table of its own "
+        + $"by its own rules, which one shape can't hold. Fix: a part with rows of its own is a child row, an ordinary entity: {ChildShape}; a value "
+        + "with no constraint of its own is a complex type on the row (ComplexProperty, or ComplexCollection(...).ToJson() for a list).";
+
+    /// <summary>
+    /// A key <paramref name="dependent"/> holds whose delete writes it (EF's default for a required one is a cascade), whatever it
+    /// refers to: deleting that (another aggregate, or a row a cascade reaches from one) would change this aggregate too,
+    /// unseen and unversioned. A child's own key to its root is the one cascade an aggregate holds.
+    /// </summary>
+    private static string? Reaching(IEntityType dependent, IForeignKey? parent = null) =>
+        dependent.GetForeignKeys().FirstOrDefault(k => k != parent && k.DeleteBehavior is DeleteBehavior.Cascade or DeleteBehavior.SetNull) is { } reaching
+            ? $"{dependent.ClrType.Name} refers to {reaching.PrincipalEntityType.ClrType.Name} by a key whose delete {(reaching.DeleteBehavior == DeleteBehavior.Cascade ? "deletes" : "changes")} "
+                + $"{dependent.ClrType.Name}: deleting it would write this aggregate, which no version covers. Fix: OnDelete(DeleteBehavior.Restrict) on that key, "
                 + $"HasOne<{reaching.PrincipalEntityType.ClrType.Name}>().WithMany().HasForeignKey(...).OnDelete(DeleteBehavior.Restrict), with no navigation; "
                 + "what follows from the delete is an operation on this aggregate of its own."
             : null;
+
+    /// <summary>A child row in the one shape: a table of its own, one key, its root's alone, navigating nowhere but up.</summary>
+    private static string? Child(IModel model, Part part)
+    {
+        var (type, root, navigation, parent) = (part.Type, part.Root, part.Navigation, part.Parent);
+        var (name, held) = (type.ClrType.Name, $"{root.ClrType.Name}.{navigation.Name}");
+        if (type.BaseType is not null || type.GetDerivedTypes().Any())
+        {
+            return $"{name}, a child row of {held}, is in an inheritance hierarchy, whose rows span tables or types one shape doesn't hold. Fix: a child "
+                + $"is a class of its own on one table; a variation of it is a value on its row (a kind, a complex type).";
+        }
+        if (type.GetNavigations().FirstOrDefault(n => n.TargetEntityType.IsOwned()) is { } owned)
+        {
+            return Owned($"{name}.{owned.Name}", owned.TargetEntityType.ClrType.Name);
+        }
+        if (type.GetTableName() is not { } table || type.GetMappingFragments().Any()
+            || model.GetEntityTypes().Any(e => e != type && e.GetTableName() == table && e.GetSchema() == type.GetSchema()))
+        {
+            return $"{name}, a child row of {held}, is mapped to no table, split across several, or shares one with another type, where a child is "
+                + $"one row of a table of its own. Fix: map it to one table of its own (ToTable(\"{Snake(navigation.Name)}\")); a value of it is a "
+                + "complex type on that row.";
+        }
+        if (type.GetSkipNavigations().FirstOrDefault() is { } skip)
+        {
+            return $"{name}.{skip.Name} links {name}, a child row of {held}, to {skip.TargetEntityType.ClrType.Name} many-to-many, through a join table "
+                + $"no version covers. Fix: a child refers to another aggregate by its id, {ById(skip.TargetEntityType.ClrType.Name)}.";
+        }
+        if (type.GetNavigations().FirstOrDefault(n => n != navigation.Inverse) is { } away)
+        {
+            var to = away.TargetEntityType.ClrType.Name;
+            return $"{name}.{away.Name} navigates from {name}, a child row of {held}, to {to}: a child navigates to nothing but its root, so a row "
+                    + $"below a child (a grandchild) or beside it isn't part of what {root.ClrType.Name}'s version covers. Fix: a value of the child is a "
+                    + $"complex type on its row; a row of its own is a child of {root.ClrType.Name} ({ChildShape}); another aggregate is referred to "
+                    + $"by its id, {ById(to)}.";
+        }
+        if (model.GetEntityTypes().SelectMany(e => e.GetNavigations().Cast<INavigationBase>().Concat(e.GetSkipNavigations()))
+                .FirstOrDefault(n => n.TargetEntityType == type && n != navigation) is { } toward)
+        {
+            return $"{toward.DeclaringEntityType.ClrType.Name}.{toward.Name} navigates to {name}, a child row of {held}: a part is reached only through "
+                + $"its root, whose version covers it. Fix: refer to the aggregate by its root's id, {ById(root.ClrType.Name)}; a part others "
+                + $"must reach on its own is an aggregate of its own.";
+        }
+        if (model.GetEntityTypes().SelectMany(e => e.GetForeignKeys()).FirstOrDefault(k => k.PrincipalEntityType == type) is { } holding)
+        {
+            return $"{holding.DeclaringEntityType.ClrType.Name} holds a key to {name}, a child row of {held}: a part has no identity outside its "
+                + $"aggregate, and a row keyed below it (a grandchild) isn't one a version covers. Fix: refer to the aggregate by its root's id, "
+                + $"{ById(root.ClrType.Name)}; what's below a child is a value on its row, or a child of {root.ClrType.Name}.";
+        }
+        if (type.FindPrimaryKey()?.Properties is not [_])
+        {
+            return $"{name}, a child row of {held}, is keyed by more than one column, where a child's key is its identity within the aggregate, held by "
+                + $"one column. Fix: key it by one id (Guid Id, from context.NewId()); what's unique within the root is a unique index "
+                + $"(HasIndex(x => new {{ x.{root.ClrType.Name}Id, x.Name }}).IsUnique()).";
+        }
+        if (!parent.IsRequired || parent.DeleteBehavior != DeleteBehavior.Cascade || !parent.PrincipalKey.IsPrimaryKey())
+        {
+            return $"{name}, a child row of {held}, is held by a key to {root.ClrType.Name} that's optional, isn't deleted with it, or isn't its primary "
+                + $"key ({parent.DeleteBehavior}{(parent.IsRequired ? "" : ", optional")}), so a child could outlive its root or be taken out of "
+                + $"{navigation.Name} and left behind. Fix: a required key to the root's id, deleted with it (EF's default for a required key): "
+                + $"HasMany(x => x.{navigation.Name}).WithOne().HasForeignKey(c => c.{root.ClrType.Name}Id).IsRequired(), so a child taken out "
+                + "of the collection is deleted.";
+        }
+        if (!navigation.IsEagerLoaded)
+        {
+            return $"{held} isn't loaded with {root.ClrType.Name}, so a root could be changed over some of its children as if they were all of them. "
+                + $"Fix: leave it auto-included, as configurationBuilder.AddLeveeConventions() maps it (no AutoInclude(false)); an aggregate always "
+                + "loads whole.";
+        }
+        return Reaching(type, parent);
+    }
+
+    /// <summary>
+    /// An entity deleted with a root that the root doesn't hold: a child row written without the collection, so nothing holds
+    /// it to the root's version.
+    /// </summary>
+    private string? Stray(IModel model) =>
+        model.GetEntityTypes().Where(e => !Aggregates.IsRoot(e) && !e.IsOwned() && !_parts.ContainsKey(e)).OrderBy(e => e.Name, StringComparer.Ordinal)
+            .SelectMany(e => e.GetForeignKeys().Where(k => Aggregates.IsRoot(k.PrincipalEntityType) && k.DeleteBehavior == DeleteBehavior.Cascade))
+            .Select(k => $"{k.DeclaringEntityType.ClrType.Name} is deleted with {k.PrincipalEntityType.ClrType.Name} (a cascade key) but isn't one of "
+                + $"its child rows: {k.PrincipalEntityType.ClrType.Name} doesn't hold it in a collection, so a change to it is no change of the root "
+                + $"and no version covers it. Fix: if it's part of the aggregate, hold it from the root ({ChildShape}); if it's an aggregate of its own, "
+                + $"make it an IAggregateRoot and refer to the other by its id, {ById(k.PrincipalEntityType.ClrType.Name)}.")
+            .FirstOrDefault();
+
+    private static string Snake(string name) =>
+        string.Concat(name.Select((c, i) => char.IsUpper(c) && i > 0 ? $"_{char.ToLowerInvariant(c)}" : $"{char.ToLowerInvariant(c)}"));
 }
 
 /// <summary>
@@ -225,18 +409,20 @@ internal abstract record KeyedRoot
 }
 
 /// <summary>
-/// The unit of work's saves, held to the aggregates they write. EF holds each root's row to the version it was read at, and
-/// the whole aggregate is that row. An operation that names the root it edits and the version its caller saw
-/// (<see cref="IVersionedOperation{TId}"/>) is refused as stale when that root is loaded at any other, before its handler
-/// acts on it, and its writes are held to that version in their own <c>WHERE</c>: it changes that one aggregate, which it
-/// doesn't create, and no other. What a save writes is fixed as EF begins writing it (<see cref="Writes"/>): the roots then
-/// added, changed or deleted, each held by EF's row count, since a root's version is a concurrency token. A versioned
-/// operation is held there, and the audit names them. From then until the save ends, a callback that tracks a root or
-/// moves one's state fails the unit: what it wrote could no longer be told. Every save of a unit of work goes through
+/// The unit of work's saves, held to the aggregates they write. An aggregate's version is its root's row's: a change to a
+/// child row is written as a write of its root's row too, so the root's version covers the aggregate. An operation that
+/// names the root it edits and the version its caller saw (<see cref="IVersionedOperation{TId}"/>) is refused as stale when
+/// that root is loaded at any other, before its handler acts on it, and its writes are held to that version in their own
+/// <c>WHERE</c>: it changes that one aggregate, which it doesn't create, and no other. What a save writes is fixed as EF
+/// begins writing it (<see cref="WritesAsync"/>): the roots then added, changed or deleted, and the roots of the child rows
+/// then added, changed or deleted. Before EF writes anything, each root is written or locked at its version, in one order,
+/// and each child row it holds is checked as loaded; a versioned operation is held there, and the audit names them. From
+/// then until the save ends, a callback that tracks a root or a child, or moves one's state, fails the unit: what it wrote
+/// could no longer be told. Every save of a unit of work goes through
 /// <see cref="SaveAsync"/>, each with one ticket for EF's save, and the first that fails fails the unit: nothing it wrote,
 /// nor anything after it, commits; a load refused as stale fails it the same way.
 /// </summary>
-internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInterceptor
+internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInterceptor, IQueryExpressionInterceptor
 {
     public const string VersionName = "Version";
 
@@ -289,13 +475,21 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         public bool Ticket { get; set; }
 
         /// <summary>
-        /// What the save running now writes, as EF began writing it; null outside a save. While it's set, the tracker's roots
-        /// move only as EF accepts what it wrote.
+        /// What the save running now writes, as EF began writing it: its roots, and its child rows with what the save does to
+        /// each; null outside a save. While it's set, the tracker's roots and children move only as EF accepts what it wrote.
         /// </summary>
         public Dictionary<object, Seen>? Writing { get; set; }
 
+        public Dictionary<object, EntityState>? WritingParts { get; set; }
+
         /// <summary>Every aggregate this unit's saves wrote, once each: what its audit names.</summary>
         public HashSet<AuditedAggregate> Written { get; } = [];
+
+        /// <summary>The child rows the save running now writes, as it began writing them; null outside a save.</summary>
+        public List<PartWrite>? Saving { get; set; }
+
+        /// <summary>Every child row this unit's saves wrote, in order, each under its root: what its audit keeps of them.</summary>
+        public List<AuditedPart> PartsWritten { get; } = [];
     }
 
     /// <summary>An aggregate, by its root's type and key, compared as EF compares keys.</summary>
@@ -311,13 +505,75 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     /// <summary>
     /// A root as a save began writing it: which, what the save does to it, and from which version. A change EF sends as an
     /// UPDATE comes back with the row's new version; one it sends nothing for (a property it doesn't write after an insert)
-    /// doesn't, so it's no write.
+    /// doesn't, so it's no write. A root whose children alone changed is <paramref name="Touched"/>: written before EF writes,
+    /// and left unchanged in the tracker, so EF doesn't write it again.
     /// </summary>
-    private sealed record Seen(EntityEntry Entry, Identity Identity, EntityState State, uint Version)
+    private sealed record Seen(EntityEntry Entry, Identity Identity, EntityState State, uint Version, bool Touched)
     {
-        public static Seen Of(EntityEntry root) => new(root, Identity.Of(root), root.State, (uint)Token(root).OriginalValue!);
+        public bool Wrote => Touched || State is EntityState.Added or EntityState.Deleted || !Equals(Token(Entry).CurrentValue, Version);
+    }
 
-        public bool Wrote => State is EntityState.Added or EntityState.Deleted || !Equals(Token(Entry).CurrentValue, Version);
+    /// <summary>EF accepting what a save wrote: the one move a root or a child makes while the save writes.</summary>
+    private static bool Accepted(EntityState saved, EntityState from, EntityState to) =>
+        (saved, from, to) is (EntityState.Added, EntityState.Added, EntityState.Unchanged)
+            or (EntityState.Modified, EntityState.Modified, EntityState.Unchanged)
+            or (EntityState.Deleted, EntityState.Deleted, EntityState.Detached);
+
+    private static bool IsPart(EntityEntry entry) => AggregateLanguage.Of(entry.Context.Model).PartOf(entry.Metadata) is not null;
+
+    /// <summary>
+    /// A child row as a save began writing it: under which root, what the save does to it, and what it held before (each
+    /// property a change writes; every one of a row removed). What it holds after is read once the save is done.
+    /// </summary>
+    private sealed record PartWrite(EntityEntry Entry, Part Part, EntityEntry Root, EntityState State, IReadOnlyList<IProperty> Changed,
+        IReadOnlyDictionary<string, object?> Before);
+
+    private static PartWrite Writing(EntityEntry child, Part part, EntityEntry root)
+    {
+        var properties = child.State switch
+        {
+            EntityState.Modified => [.. child.Metadata.GetProperties().Where(p => child.Property(p.Name).IsModified)],
+            _ => child.Metadata.GetProperties().ToList(),
+        };
+        var before = child.State == EntityState.Added
+            ? new Dictionary<string, object?>()
+            : properties.ToDictionary(p => p.Name, p => Kept(p, child.Property(p.Name).OriginalValue));
+        return new(child, part, root, child.State, properties, before);
+    }
+
+    /// <summary>A value as the audit keeps it: as stored, or its marker when it's a secret or personal.</summary>
+    private static object? Kept(IProperty property, object? value) =>
+        LeveeJson.Redaction(property.PropertyInfo, property.DeclaringType.ClrType) is { } marker ? marker
+        : value is not null && property.GetTypeMapping().Converter is { } converter ? converter.ConvertToProvider(value)
+        : value;
+
+    private static AuditedPart? Audited(PartWrite write)
+    {
+        if (AuditedAggregate.Of(write.Root) is not { } root)
+        {
+            return null;
+        }
+        var changes = new System.Text.Json.Nodes.JsonObject();
+        foreach (var property in write.Changed)
+        {
+            var change = new System.Text.Json.Nodes.JsonObject();
+            if (write.State != EntityState.Added)
+            {
+                change["from"] = System.Text.Json.JsonSerializer.SerializeToNode(write.Before[property.Name]);
+            }
+            if (write.State != EntityState.Deleted)
+            {
+                change["to"] = System.Text.Json.JsonSerializer.SerializeToNode(Kept(property, write.Entry.Property(property.Name).CurrentValue));
+            }
+            changes[property.Name] = change;
+        }
+        var key = write.Part.Key;
+        var id = write.State == EntityState.Deleted ? write.Before[key.Name] : Kept(key, write.Entry.Property(key.Name).CurrentValue);
+        return new(root, AuditedAggregate.RelationOf(write.Part.Type), id switch
+        {
+            Guid guid => guid.ToString("D"),
+            _ => Convert.ToString(id, CultureInfo.InvariantCulture) ?? "",
+        }, write.State switch { EntityState.Added => "added", EntityState.Deleted => "removed", _ => "changed" }, changes.ToJsonString());
     }
 
     public static bool IsRoot(IReadOnlyEntityType type) => typeof(IAggregateRoot).IsAssignableFrom(type.ClrType) && !type.IsOwned();
@@ -335,7 +591,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         var unit = new Unit();
         unit.Tracked = (_, e) =>
         {
-            if (unit.Writing is not null && IsRoot(e.Entry.Metadata))
+            if (unit.Writing is not null && (IsRoot(e.Entry.Metadata) || IsPart(e.Entry)))
             {
                 Moved(unit, e.Entry, "began tracking");
             }
@@ -343,10 +599,11 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         };
         unit.StateChanged = (_, e) =>
         {
-            if (unit.Writing is { } writing && IsRoot(e.Entry.Metadata) && !(writing.TryGetValue(e.Entry.Entity, out var w)
-                    && (w.State, e.OldState, e.NewState) is (EntityState.Added, EntityState.Added, EntityState.Unchanged)
-                        or (EntityState.Modified, EntityState.Modified, EntityState.Unchanged)
-                        or (EntityState.Deleted, EntityState.Deleted, EntityState.Detached)))
+            if (unit.Writing is { } writing && IsRoot(e.Entry.Metadata) && !(writing.TryGetValue(e.Entry.Entity, out var w) && Accepted(w.State, e.OldState, e.NewState)))
+            {
+                Moved(unit, e.Entry, $"moved from {e.OldState} to {e.NewState}");
+            }
+            if (unit.WritingParts is { } parts && IsPart(e.Entry) && !(parts.TryGetValue(e.Entry.Entity, out var state) && Accepted(state, e.OldState, e.NewState)))
             {
                 Moved(unit, e.Entry, $"moved from {e.OldState} to {e.NewState}");
             }
@@ -499,8 +756,30 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         return entity;
     }
 
+    /// <summary>
+    /// A set-based write (<c>ExecuteUpdate</c>, <c>ExecuteDelete</c>) of a child table, refused as it's compiled: it writes rows
+    /// no root's row is written with, so it moves no version, where one of a root's table moves that root's.
+    /// </summary>
+    public Expression QueryCompilationStarting(Expression queryExpression, QueryExpressionEventData eventData)
+    {
+        ArgumentNullException.ThrowIfNull(eventData);
+        if (eventData.Context is { } db && queryExpression is MethodCallExpression { Method.Name: "ExecuteUpdate" or "ExecuteDelete" } call
+            && call.Arguments[0].Type.GetGenericArguments() is [var element]
+            && db.Model.FindEntityType(element) is { } type && AggregateLanguage.Of(db.Model).PartOf(type) is { } part)
+        {
+            throw new InvalidOperationException(
+                $"{call.Method.Name} writes {part.Type.ClrType.Name} rows of {part.Root.ClrType.Name}'s aggregate set-based, past the unit of work, so "
+                + $"{part.Root.ClrType.Name}'s version doesn't move and an edit held to it would commit over the change. Fix: load the "
+                + $"{part.Root.ClrType.Name} through its repository and change its {part.Navigation.Name} through its own methods.");
+        }
+        return queryExpression;
+    }
+
     /// <summary>Every aggregate the unit of work's saves have written so far.</summary>
     public static IReadOnlyCollection<AuditedAggregate> Written(DbContext db) => UnitOf(db).Written;
+
+    /// <summary>Every child row the unit of work's saves have written so far, each under its root.</summary>
+    public static IReadOnlyList<AuditedPart> PartsWritten(DbContext db) => UnitOf(db).PartsWritten;
 
     private static Unit UnitOf(DbContext db) =>
         Units.TryGetValue(db, out var unit) ? unit : throw new InvalidOperationException("Changes are saved only inside an operation's unit of work.");
@@ -523,17 +802,21 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
             }
             unit.Ticket = true;
             List<Seen> written;
+            List<PartWrite> parts;
             try
             {
                 await db.SaveChangesAsync(ct);
                 // A save a callback made inside this one, refused and caught there, fails this one too; so does a root a callback moved.
                 unit.Failure?.Throw();
                 written = [.. (unit.Writing ?? []).Values.Where(w => w.Wrote)];
+                parts = unit.Saving ?? [];
             }
             finally
             {
                 unit.Ticket = false;
                 unit.Writing = null;
+                unit.WritingParts = null;
+                unit.Saving = null;
             }
             foreach (var root in written)
             {
@@ -547,6 +830,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
                     unit.Written.Add(audited);
                 }
             }
+            unit.PartsWritten.AddRange(parts.Select(Audited).OfType<AuditedPart>());
         }
         catch (Exception e)
         {
@@ -558,23 +842,25 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
     {
         ArgumentNullException.ThrowIfNull(eventData);
-        Writes(eventData.Context);
+        WritesAsync(eventData.Context, async: false, CancellationToken.None).GetAwaiter().GetResult();
         return result;
     }
 
-    public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result,
+    public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(eventData);
-        Writes(eventData.Context);
-        return ValueTask.FromResult(result);
+        await WritesAsync(eventData.Context, async: true, cancellationToken);
+        return result;
     }
 
     /// <summary>
     /// As the unit of work's save begins writing, after the context's own <c>SavingChanges</c> callbacks: what it writes from
-    /// here is what it holds now, so the named root is judged and held, and the roots it writes are taken, at this one point.
+    /// here is what it holds now, so the named root is judged and held, and the roots it writes are taken, at this one point:
+    /// each root changed, and each root of a child row added, changed or deleted. Each is written or locked at its version
+    /// before EF writes anything (<see cref="LockAsync"/>), so a stale aggregate is refused before any of its rows is touched.
     /// </summary>
-    private static void Writes(DbContext? db)
+    private static async Task WritesAsync(DbContext? db, bool async, CancellationToken ct)
     {
         if (Admit(db) is not { } unit)
         {
@@ -584,13 +870,18 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         {
             // Changes detected once, as EF's save would (not at all when the app turned that off, so what's written is what EF
             // writes), and the roots taken once: what's held is what's written, and the guard is armed before EF detects again.
+            // A child taken out of its collection, or under a root deleted, is deleted now rather than as EF writes.
             var tracker = db!.ChangeTracker;
             var detects = tracker.AutoDetectChangesEnabled;
             if (detects)
             {
                 tracker.DetectChanges();
             }
+            tracker.CascadeChanges();
             List<EntityEntry> changed;
+            List<EntityEntry> parts;
+            HashSet<object> touched = new(ReferenceEqualityComparer.Instance);
+            List<PartWrite> saving = [];
             tracker.AutoDetectChangesEnabled = false;
             try
             {
@@ -598,7 +889,21 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
                 {
                     SawTaken(db, unit);
                 }
-                changed = [.. tracker.Entries().Where(e => IsRoot(e.Metadata) && e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)];
+                var language = AggregateLanguage.Of(db.Model);
+                var entries = tracker.Entries().ToList();
+                var roots = entries.Where(e => IsRoot(e.Metadata)).ToList();
+                parts = [.. entries.Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted && language.PartOf(e.Metadata) is not null)];
+                foreach (var child in parts)
+                {
+                    var part = language.PartOf(child.Metadata)!;
+                    var root = RootOf(child, part, roots);
+                    if (root.State == EntityState.Unchanged)
+                    {
+                        touched.Add(root.Entity);
+                    }
+                    saving.Add(Writing(child, part, root));
+                }
+                changed = [.. roots.Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted || touched.Contains(e.Entity))];
             }
             finally
             {
@@ -608,7 +913,11 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
             {
                 HoldWrites(unit, changed);
             }
-            unit.Writing = changed.Select(Seen.Of).ToDictionary(w => w.Entry.Entity, ReferenceEqualityComparer.Instance);
+            await LockAsync(db, changed, touched, async, ct);
+            unit.Writing = changed.Select(r => new Seen(r, Identity.Of(r), r.State, (uint)Token(r).OriginalValue!, touched.Contains(r.Entity)))
+                .ToDictionary(w => w.Entry.Entity, ReferenceEqualityComparer.Instance);
+            unit.WritingParts = parts.ToDictionary(p => p.Entity, p => p.State, ReferenceEqualityComparer.Instance);
+            unit.Saving = saving;
         }
         catch (Exception e)
         {
@@ -617,7 +926,166 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         }
     }
 
-    /// <summary>A root a callback tracked or moved while the save wrote: what it wrote can't be told, so the unit fails.</summary>
+    /// <summary>
+    /// The root a changed child row belongs to, which must be tracked, so it's written with its version: a child changed
+    /// apart from its root is refused, and so is one moved to another root, before anything is written.
+    /// </summary>
+    private static EntityEntry RootOf(EntityEntry child, Part part, List<EntityEntry> roots)
+    {
+        var principal = part.Parent.PrincipalKey.Properties;
+        var key = part.Parent.Properties.Select(p => child.State == EntityState.Deleted ? child.Property(p.Name).OriginalValue : child.Property(p.Name).CurrentValue).ToArray();
+        if (child.State == EntityState.Modified
+            && part.Parent.Properties.Select((p, i) => !principal[i].GetKeyValueComparer().Equals(child.Property(p.Name).OriginalValue, key[i])).Any(moved => moved))
+        {
+            var (name, root) = (part.Type.ClrType.Name, part.Root.ClrType.Name);
+            throw new InvalidOperationException(
+                $"A {name} was moved from one {root} to another (its key to {root} changed), but a child row belongs to the root it was made under: "
+                + $"each {root}'s version covers its own {part.Navigation.Name}, and a row that changes hands is a change of two aggregates no one rule "
+                + $"holds. Fix: remove it from the {root} it's in (which deletes it) and add a new {name} to the other, each through the root's own "
+                + "method; what the two have in common is a value copied into the new one.");
+        }
+        return roots.FirstOrDefault(r => r.Metadata == part.Root
+                && principal.Select((p, i) => p.GetKeyValueComparer().Equals(r.Property(p.Name).CurrentValue, key[i])).All(e => e))
+            ?? throw new InvalidOperationException(
+                $"A {part.Type.ClrType.Name} was {child.State switch { EntityState.Added => "added", EntityState.Deleted => "removed", _ => "changed" }} "
+                    + $"apart from its {part.Root.ClrType.Name}, which the unit of work doesn't hold, so no version covers the change. Fix: load the "
+                    + $"{part.Root.ClrType.Name} through its repository (its {part.Navigation.Name} load with it) and change the {part.Type.ClrType.Name} "
+                    + "through the root's own method.");
+    }
+
+    /// <summary>
+    /// Before EF writes: each root the save writes, in one order (its table, then its key) so two saves over the same
+    /// aggregates never wait on each other in turn, written or locked at the version it was read at (or the one a versioned
+    /// operation names). A root whose children alone changed is written here, once (<c>set</c> its key to itself: no column
+    /// changes, its version moves), and its new version carried back, so EF neither writes it again nor finds it moved; one EF
+    /// writes itself is locked, so its children are never written before it's held. Any root not at its version is stale, and
+    /// the save writes nothing. A root written as changed is then checked as loaded whole.
+    /// </summary>
+    private static async Task LockAsync(DbContext db, List<EntityEntry> roots, HashSet<object> touched, bool async, CancellationToken ct)
+    {
+        var language = AggregateLanguage.Of(db.Model);
+        foreach (var root in roots.Where(r => r.State != EntityState.Added).Order(Comparer<EntityEntry>.Create(Order)))
+        {
+            var touch = touched.Contains(root.Entity);
+            var table = TableOf(root.Metadata);
+            var sql = db.GetService<ISqlGenerationHelper>();
+            var keys = root.Metadata.FindPrimaryKey()!.Properties;
+            var where = string.Join(" and ", keys.Select((k, i) => $"{sql.DelimitIdentifier(k.GetColumnName(table)!)} = @k{i}"));
+            var first = sql.DelimitIdentifier(keys[0].GetColumnName(table)!);
+            var name = sql.DelimitIdentifier(table.Name, table.Schema);
+            var token = Token(root);
+            await using var command = Command(db, touch
+                ? $"update {name} set {first} = {first} where {where} and xmin = @version::xid returning xmin::text"
+                : $"select xmin::text from {name} where {where} and xmin = @version::xid for update",
+                keys.Select(k => (k, root.Property(k.Name).CurrentValue)));
+            var version = command.CreateParameter();
+            version.ParameterName = "version";
+            version.Value = ((uint)token.OriginalValue!).ToString(CultureInfo.InvariantCulture);
+            command.Parameters.Add(version);
+            if ((async ? await command.ExecuteScalarAsync(ct) : command.ExecuteScalar()) is not string written)
+            {
+                throw new DbUpdateConcurrencyException(
+                    $"{root.Metadata.ClrType.Name} changed since it was read, or isn't this scope's: its aggregate's change wasn't written.");
+            }
+            if (touch)
+            {
+                token.OriginalValue = token.CurrentValue = uint.Parse(written, CultureInfo.InvariantCulture);
+                token.IsModified = false;
+            }
+            if (touch || root.State == EntityState.Modified)
+            {
+                foreach (var part in language.PartsOf(root.Metadata))
+                {
+                    await WholeAsync(db, root, part, async, ct);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A root's children as the store holds them, under the root's lock, against the ones the context tracks under it: the
+    /// same rows, or the root was loaded without some of them (a filtered or partial include, a child loaded or attached on
+    /// its own) and what it decided over them wasn't decided over all of them.
+    /// </summary>
+    private static async Task WholeAsync(DbContext db, EntityEntry root, Part part, bool async, CancellationToken ct)
+    {
+        var table = TableOf(part.Type);
+        var sql = db.GetService<ISqlGenerationHelper>();
+        var keys = root.Metadata.FindPrimaryKey()!.Properties;
+        var where = string.Join(" and ", part.Parent.Properties.Select((k, i) => $"{sql.DelimitIdentifier(k.GetColumnName(table)!)} = @k{i}"));
+        await using var command = Command(db,
+            $"select {sql.DelimitIdentifier(part.Key.GetColumnName(table)!)} from {sql.DelimitIdentifier(table.Name, table.Schema)} where {where}",
+            keys.Select(k => (k, root.Property(k.Name).CurrentValue)));
+        var comparer = part.Key.GetKeyValueComparer();
+        var converter = part.Key.GetTypeMapping().Converter;
+        var stored = new List<object?>();
+        await using (var reader = async ? await command.ExecuteReaderAsync(ct) : command.ExecuteReader())
+        {
+            while (async ? await reader.ReadAsync(ct) : reader.Read())
+            {
+                var value = reader.GetValue(0);
+                stored.Add(converter is null ? value : converter.ConvertFromProvider(value));
+            }
+        }
+        var principal = part.Parent.PrincipalKey.Properties;
+        var tracked = db.ChangeTracker.Entries()
+            .Where(e => e.Metadata == part.Type && e.State != EntityState.Added
+                && part.Parent.Properties.Select((p, i) => principal[i].GetKeyValueComparer().Equals(e.Property(p.Name).OriginalValue, root.Property(principal[i].Name).CurrentValue)).All(m => m))
+            .Select(e => e.Property(part.Key.Name).OriginalValue)
+            .ToList();
+        var missing = stored.Count(s => !tracked.Any(t => comparer.Equals(s, t)));
+        var extra = tracked.Count(t => !stored.Any(s => comparer.Equals(s, t)));
+        if (missing > 0 || extra > 0)
+        {
+            var (name, child) = (root.Metadata.ClrType.Name, part.Type.ClrType.Name);
+            throw new InvalidOperationException(
+                $"{name}'s {part.Navigation.Name} weren't loaded whole ({missing} of its {child} rows not loaded, {extra} tracked that aren't its), so what "
+                + $"changed {name} wasn't decided over its own {part.Navigation.Name}. Fix: load the aggregate through its repository with its children as "
+                + $"Levee includes them (db.Set<{name}>().SingleAsync(x => x.Id == id, ct); no filtered or partial Include, no IgnoreAutoIncludes, no "
+                + $"{child} loaded or attached on its own), and change them through the root's own methods.");
+        }
+    }
+
+    private static DbCommand Command(DbContext db, string text, IEnumerable<(IProperty Key, object? Value)> keys)
+    {
+        var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction()
+            ?? throw new InvalidOperationException("An aggregate is written only inside an operation's unit of work.");
+        command.CommandText = text;
+        var i = 0;
+        foreach (var (key, value) in keys)
+        {
+            command.Parameters.Add(((RelationalTypeMapping)key.GetTypeMapping()).CreateParameter(command, $"k{i++}", value));
+        }
+        return command;
+    }
+
+    /// <summary>The order every save takes its roots in: by table, then by key as stored.</summary>
+    private static int Order(EntityEntry left, EntityEntry right)
+    {
+        var (l, r) = (TableOf(left.Metadata), TableOf(right.Metadata));
+        var table = string.CompareOrdinal(l.Schema, r.Schema) is var schema and not 0 ? schema : string.CompareOrdinal(l.Name, r.Name);
+        if (table != 0)
+        {
+            return table;
+        }
+        foreach (var key in left.Metadata.FindPrimaryKey()!.Properties)
+        {
+            static object? Stored(IProperty key, object? value) =>
+                value is not null && key.GetTypeMapping().Converter is { } converter ? converter.ConvertToProvider(value) : value;
+            var (a, b) = (Stored(key, left.Property(key.Name).CurrentValue), Stored(key, right.Property(key.Name).CurrentValue));
+            var order = a is IComparable comparable && b is not null && a.GetType() == b.GetType()
+                ? comparable.CompareTo(b)
+                : string.CompareOrdinal(Convert.ToString(a, CultureInfo.InvariantCulture), Convert.ToString(b, CultureInfo.InvariantCulture));
+            if (order != 0)
+            {
+                return order;
+            }
+        }
+        return 0;
+    }
+
+    /// <summary>A root or a child a callback tracked or moved while the save wrote: what it wrote can't be told, so the unit fails.</summary>
     [System.Diagnostics.CodeAnalysis.DoesNotReturn]
     private static void Moved(Unit unit, EntityEntry root, string how)
     {
@@ -651,8 +1119,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     }
 
     /// <summary>
-    /// Before a versioned operation's save: the root it names, if it changed it (its parts are values on its entry, so a
-    /// change to them is the root's), held to its version in the write's own <c>WHERE</c>, so a stale edit is refused as stale
+    /// Before a versioned operation's save: the root it names, if it changed it or a child row of it, held to its version in the write's own <c>WHERE</c>, so a stale edit is refused as stale
     /// before anything else the write would trip over. It creates no root, and changes no other.
     /// </summary>
     private static void HoldWrites(Unit unit, List<EntityEntry> changed)
@@ -711,12 +1178,18 @@ internal readonly record struct AuditedAggregate(string Relation, string Id)
 
     public static string StoreType(IProperty key) => key.GetRelationalTypeMapping().StoreType;
 
-    public static AuditedAggregate Of(IEntityType root, IProperty key, object? value)
+    /// <summary>A type's table as EF addresses it, which the database resolves to the relation it is.</summary>
+    public static string RelationOf(IEntityType type)
     {
         static string Quote(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
-        var table = root.GetRootType();
+        var table = type.GetRootType();
+        return table.GetSchema() is { } schema ? $"{Quote(schema)}.{Quote(table.GetTableName()!)}" : Quote(table.GetTableName()!);
+    }
+
+    public static AuditedAggregate Of(IEntityType root, IProperty key, object? value)
+    {
         var stored = value is not null && key.GetTypeMapping().Converter is { } converter ? converter.ConvertToProvider(value) : value;
-        return new(table.GetSchema() is { } schema ? $"{Quote(schema)}.{Quote(table.GetTableName()!)}" : Quote(table.GetTableName()!), stored switch
+        return new(RelationOf(root), stored switch
         {
             Guid guid => guid.ToString("D"),
             not null => Convert.ToInt64(stored, System.Globalization.CultureInfo.InvariantCulture).ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -724,7 +1197,25 @@ internal readonly record struct AuditedAggregate(string Relation, string Id)
         });
     }
 
-    public static string Json(IEnumerable<AuditedAggregate> aggregates) =>
-        new System.Text.Json.Nodes.JsonArray([.. aggregates.Select(a => new System.Text.Json.Nodes.JsonObject { ["relation"] = a.Relation, ["id"] = a.Id })])
-            .ToJsonString();
+    /// <summary>The aggregates a write saved, each with the child rows it wrote under it, in the order it wrote them.</summary>
+    public static string Json(IEnumerable<AuditedAggregate> aggregates, IReadOnlyList<AuditedPart> parts) =>
+        new System.Text.Json.Nodes.JsonArray([.. aggregates.Select(a => new System.Text.Json.Nodes.JsonObject
+        {
+            ["relation"] = a.Relation,
+            ["id"] = a.Id,
+            ["parts"] = new System.Text.Json.Nodes.JsonArray([.. parts.Select((p, i) => (p, i)).Where(x => x.p.Root == a).Select(x => new System.Text.Json.Nodes.JsonObject
+            {
+                ["seq"] = x.i,
+                ["relation"] = x.p.Relation,
+                ["id"] = x.p.Id,
+                ["change"] = x.p.Change,
+                ["changes"] = System.Text.Json.Nodes.JsonNode.Parse(x.p.Changes),
+            })]),
+        })]).ToJsonString();
 }
+
+/// <summary>
+/// A child row as the audit keeps it: under its root's aggregate, by its own table and key, what was done to it (added,
+/// changed, removed), and each property that write set, from what to what, as stored; a secret or personal one by its marker.
+/// </summary>
+internal sealed record AuditedPart(AuditedAggregate Root, string Relation, string Id, string Change, string Changes);

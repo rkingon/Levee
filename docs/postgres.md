@@ -20,16 +20,44 @@ underscores is refused.
 A scaffolded app builds a migration as `dotnet ef migrations add` writes it: its `.editorconfig` marks `Migrations/`
 generated code, which IDE0161, CA1861 and the other .NET rules that skip generated code skip; Levee's rules still hold it.
 
-An aggregate is its root's row: every part of it a complex type on the root, its lines in a JSON column. The root shows
-them read-only (LEVEE007), so EF maps the private list and ignores the view:
+An aggregate's parts that need a table are child rows: an ordinary entity on a table of its own, held in one collection
+of its root, its required key to the root deleted with it. A team's members are rows, so the database holds one
+membership per email; the root shows them read-only (LEVEE007), a view over a private list EF fills through its field:
 
 ```csharp
-modelBuilder.Entity<Order>(e =>
+modelBuilder.Entity<Team>(e =>
 {
-    e.Ignore(o => o.Lines);
-    e.ComplexCollection<List<Line>, Line>("_lines", l => l.ToJson("lines"));
+    e.HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired();
+});
+modelBuilder.Entity<Member>(e =>
+{
+    e.ToTable("team_members");
+    e.HasIndex(m => new { m.TeamId, m.Email }).IsUnique();
 });
 ```
+
+`AddLeveeConventions()` auto-includes the collection, so a team always loads with its members, and leaves a child's Guid
+id the app's (`context.NewId()`). Any change to a member (added, changed, removed) is a write of its team's row: before
+EF writes, the unit of work writes the root (`update teams set id = id where id = @id and xmin = @read`), or locks it
+when EF writes it itself (`for update`), each root in one order (table, then key), so the team's version moves once per
+save, a concurrent change to a different member is `store.stale`, and a stale save writes none of its rows. A root
+written as changed is checked against the table, under its lock, as loaded whole: its children's keys there are the ones
+tracked under it. Start refuses every other shape (a grandchild, a link table, a child split or shared, owned types, a
+child of two roots, a child's own cascade key, a navigation from a child to anything but its root), each with its fix.
+
+A child carries its root's scope, isolated as the root is and held to it by a key over the root's id and scope, so no
+member of one tenant sits under another's team, and a team that loads loads every member:
+
+```csharp
+migrationBuilder.EnableScopeIsolation("team_members", "tenant_id", "uuid");
+migrationBuilder.HoldChildToRoot("team_members", "team_id", "teams", "id", "tenant_id");
+```
+
+Before the first operation, a child table without that key, or held by other policies than its root's, is refused.
+
+A value with no constraint of its own (an address) is a complex type on the root's row, `ComplexProperty`, or
+`ComplexCollection(...).ToJson()` for a list of them: a change to it is a change of the root's row, but nothing in it can
+be unique, indexed or keyed.
 
 Another aggregate is referred to by its id, never navigated to: a key with no navigation, restricted, so deleting the one
 referred to never writes this one. The key is still a relationship EF knows, so a save that adds both inserts the one
@@ -42,7 +70,8 @@ modelBuilder.Entity<Invitation>().HasOne<Team>().WithMany().HasForeignKey(i => i
 A root's version is `xmin`, a system column `*` doesn't return, so a raw read of a root selects it too:
 `FromSql($"select o.*, o.xmin from work_orders o where ... for update skip locked")`. Without it EF answers
 `The required column 'xmin' was not present in the results of a 'FromSql' operation`, or, for a root with a JSON
-column (EF reads it from a query over the raw one), Postgres answers `column ... xmin does not exist`.
+column or child rows (EF reads it from a query over the raw one), Postgres answers `column ... xmin does not exist`. Raw
+SQL that writes a child table runs past its root's version, as raw SQL against a root's table runs past a caller's.
 
 An installation from an earlier release is brought up to date by `migrationBuilder.UpgradeLeveeSchema()`
 (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more: alpha.3 added idempotency keys, alpha.5
@@ -111,8 +140,9 @@ app has checked isn't seen until it restarts.
 2. `levee.scope` (the operation's scope key) and `levee.platform` (`on` for a platform operation), local to the transaction.
 3. With an idempotency key, for a write: the key claimed, or what its first request committed answered without running
    the handler again. An equal request still in flight is waited for, so equal requests at once make one write.
-4. The handler, with `IFlush` to make pending writes visible to a later query in the same transaction. An aggregate is
-   its root's row, parts included, and EF checks its version (`xmin`) as it writes it. A versioned operation
+4. The handler, with `IFlush` to make pending writes visible to a later query in the same transaction. An aggregate's
+   version is its root's row's (`xmin`): each flush writes or locks every root it changes, its children's or its own,
+   before anything else, held to the version it was read at. A versioned operation
    (`IVersionedOperation<TId>`) is held to the root it names: that root loaded, tracked or not, at any version but its caller's is refused
    as `store.stale` by the load itself, before the handler acts on it, and its writes are held to the version in their
    `where`; it changes that aggregate alone. It's held from after its admissions and its key's claim: a key's repeat
@@ -127,11 +157,16 @@ app has checked isn't seen until it restarts.
    the operation: every later flush, and the commit, throws the same failure, however the handler caught it. A save of
    the context's own (`SaveChanges`, which LEVEE004 refuses), a callback's inside the unit of work's own save included, is
    refused inside an operation and fails it the same way. What a save writes is fixed as EF begins writing it, after the
-   context's `SavingChanges` callbacks: a callback that tracks a root, or moves one's state, from then until the save
-   ends fails the operation too, since what the save wrote could no longer be told; so does a flush inside the save.
+   context's `SavingChanges` callbacks and any save interceptor registered before Levee's (one after is refused at start):
+   a callback that tracks a root or a child, or moves one's state, from then until the save ends fails the operation
+   too, since what the save wrote could no longer be told; so does a flush inside the save. A child changed apart from
+   its root (the root not tracked), or moved to another root, is refused before anything is written: moving one is
+   removing it from one root and adding a new one to the other.
 5. The audit record, for a write, through `levee_audit_write`, after the last save: it names every aggregate the
    operation's saves wrote (inserted, changed or deleted, a flush's included), by the relation its table resolves to in
-   the operation's session and its key as stored, a row each in `levee_audit_aggregate`. A root keyed otherwise than by
+   the operation's session and its key as stored, a row each in `levee_audit_aggregate`, and every child row it saved under
+   its root's, by its own table and key, with what was done to it and each property it set, from what to what
+   (`levee_audit_part`; a `[Secret]` or `[Personal]` property by its marker). A root keyed otherwise than by
    one uuid or integer column is audited unnamed, and a set-based `ExecuteUpdate` or `ExecuteDelete` runs past the unit of
    work, so it isn't named. The caller's cancellation is heard up to COMMIT: everything before it rolls back.
 6. `commit`, never cancelled by the caller once sent; or a rollback, on any failure. The commit is the connection's own,
@@ -175,7 +210,7 @@ moved outside the scope is `scope.violation`, an update or delete EF tracked tha
 changed it first, or row-level security hides it from this scope: EF's concurrency exception) is `store.stale`; a
 set-based `ExecuteUpdate` or `ExecuteDelete` returns how many rows it changed, and a handler that needs one checks the count
 (it runs as it's called, past the change tracker: an update of a root's table moves that root's `xmin` but isn't held to
-the version a caller saw), a duplicate is `conflict`, any other constraint
+the version a caller saw; one of a child table is refused, since it would move none), a duplicate is `conflict`, any other constraint
 or trigger refusal is `store.constraint`, a value its column's type refuses (a scope key that isn't the policy's uuid) is
 `store.invalid_value`, and contention or an unreachable database is `Unavailable` (so jobs retry it).
 

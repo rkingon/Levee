@@ -4,8 +4,8 @@
 
 **Upgrading:** an installation from any earlier release runs `LeveeSchema.Upgrade` as the owner
 (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It makes the audit's select and insert policies
-again (an installation from before alpha.2 gets them too), and adds `levee_audit_aggregate` and the `levee_audit_write`
-that fills it. Until then, a write that names no aggregate (it saved none, or only roots keyed otherwise than by one uuid
+again (an installation from before alpha.2 gets them too), and adds `levee_audit_aggregate`, `levee_audit_part` and the `levee_audit_write`
+that fills them. Until then, a write that names no aggregate (it saved none, or only roots keyed otherwise than by one uuid
 or integer) is audited as before, and one that names an aggregate is answered `internal` and rolled back, its log naming
 the function it lacks. History is complete from when the installation is upgraded and every process writing to it runs
 alpha.5: records from before name no aggregate, and an earlier Levee keeps writing records that name none. A Domain,
@@ -37,6 +37,42 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   Composition or the Host calls.
 
 ### Levee.EntityFrameworkCore
+- **An aggregate's parts in tables of their own.** A part that needs a table (a unique index, a foreign key of its own, a
+  query of its rows) is a child row: an ordinary entity on a table of its own, held in one collection of one root
+  (`HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()`), its required key to the root deleted
+  with it, keyed by one column, navigating to nothing but its root and referred to by nothing. `AddLeveeConventions()`
+  auto-includes each child collection, so a root always loads with its children, and leaves a child's Guid id the app's
+  (`context.NewId()`), where EF's convention would take a new child with its id set for one already written. JSON complex
+  types stay, for a value with no constraint of its own; the guidance leads with child rows.
+- Any change to a child row is a write of its root's row, once per aggregate per save (each flush a save of its own):
+  before EF writes, the unit of work writes each root whose children alone changed (`update ... set id = id where id =
+  @id and xmin = @read`, its new `xmin` carried back so EF neither writes it again nor finds it moved) and locks each root
+  EF writes itself (`select ... for update`, the same `where`), in one order (table, then key), so a stale aggregate writes
+  none of its rows, `store.stale`, and two saves over the same aggregates never deadlock. A versioned operation is held to
+  its root through a child's change as through the root's own.
+- A root written as changed is checked as loaded whole against the store, under its lock: its children's keys in the
+  table are the ones tracked under it. A filtered or partial include (`Include(t => t.Members.Where(...))`, `Take`), a
+  subset loaded by hand, or a child read apart and attached (`Attach`, `Update`) is refused as it saves, with its fix. A
+  child changed or added apart from its root (the root not tracked), or moved to another root (its key changed, or the
+  child taken from one collection into another), is refused before anything is written. `ExecuteUpdate` and
+  `ExecuteDelete` of a child table are refused as they're compiled: they'd move no version, where one of a root's table
+  moves that root's. Raw SQL against a child table runs past the version, as it does against a root's.
+- Start refuses every other shape a child could take, each with its fix: grandchildren (a child navigating to, or a row
+  keyed to, a child), many-to-many links, a child split across tables, sharing one, or on a view, inheritance, owned types
+  (`OwnsMany`, `OwnsOne`, on a root or a child), two collections of one child type, a child held by two roots, a child's
+  own cascade or set-null key, a navigation from a child to anything but its root, an optional or restricted key to the
+  root, a composite child key, auto-include turned off, a single entity part, and an entity deleted with a root (a cascade
+  key) that the root doesn't hold. A save interceptor registered after Levee's is refused at start: what it changed as a
+  save began was written past the version.
+- A child table carries its root's scope, held to it by a key over the root's id and scope
+  (`LeveeSchema.ChildOf("team_members", "team_id", "teams", "id", "tenant")`, `migrationBuilder.HoldChildToRoot(...)`,
+  `dotnet levee db child`), under the same policy as its root (`EnableScopeIsolation("team_members", "tenant")`): no child
+  of one scope sits under a root of another, so a root that loads loads every child it holds. Before the first operation,
+  a child table without that key, or held by other policies than its root's, is refused with its fix.
+- A child's change is its root's in the audit and in `IAggregateHistory`: the record names the root's aggregate, and
+  `levee_audit_part` (added by `LeveeSchema.Upgrade`, filled by `levee_audit_write`) keeps each child row the write
+  saved, by its table and key: added, changed or removed, and each property that write set, from what to what, as stored;
+  a `[Secret]` or `[Personal]` property by its marker.
 - **Breaking:** what a save writes is fixed as EF begins writing it, after the context's `SavingChanges` callbacks: the
   roots then added, changed or deleted, each held by EF's row count. A versioned operation is held at that one point, a
   callback's change before it included. From then until the save ends, a callback that tracks a root or moves one's state
@@ -93,6 +129,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   keyword (`@class`) is called as written.
 
 ### Levee.Cli
+- `dotnet levee db child <table> <key> <root> <root-key> <column>`: the key that holds a child table to its root's scope
+  (`LeveeSchema.ChildOf`).
 - `dotnet levee brief`: what an agent reads before it designs anything. Each need an app meets (an edit two people make,
   work after a commit, a nightly run over thousands of rows, a record that outlives a rollback, a live screen, and the
   rest) with the shape Levee has for it and its doc, then every rule's fix. Read from the code, never written beside it:

@@ -11,7 +11,7 @@ internal static partial class Db
     public static void Run(Args args, TextWriter output)
     {
         var schema = Identifier(args.Option("schema") ?? "public", "schema");
-        switch (args.Positional(0, "schema, isolate, share or grants"))
+        switch (args.Positional(0, "schema, isolate, share, child or grants"))
         {
             case "schema":
                 output.WriteLine("-- Levee: scope functions and the audit");
@@ -31,6 +31,14 @@ internal static partial class Db
             case "share":
                 output.WriteLine(LeveeSchema.Shared(Table(args.Positional(1, "the table"), schema), schema));
                 return;
+            case "child":
+                output.WriteLine(LeveeSchema.ChildOf(
+                    Table(args.Positional(1, "the child table"), schema),
+                    Name(args.Positional(2, "the child's key to its root"), "column"),
+                    Table(args.Positional(3, "the root's table"), schema),
+                    Name(args.Positional(4, "the root's key"), "column"),
+                    Name(args.Positional(5, "the scope column"), "column")));
+                return;
             case "grants":
                 var role = Identifier(args.Positional(1, "the app's role"), "role");
                 // One statement, so Levee's and Oxbow's grants hold together or not at all, standalone or in a caller's transaction.
@@ -38,7 +46,7 @@ internal static partial class Db
                 output.WriteLine(LeveeSchema.Grants(role, schema, args.Flag("jobs") ? OxbowSql.Grants(role) : null));
                 return;
             case var other:
-                throw new CliException($"There's no db command {other}: schema, isolate, share or grants.");
+                throw new CliException($"There's no db command {other}: schema, isolate, share, child or grants.");
         }
     }
 

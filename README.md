@@ -57,6 +57,7 @@ dotnet levee explain LEVEE004                     # a rule's why, the shape it r
 dotnet levee db schema --jobs                     # the owner's DDL: Levee's functions and audit, Oxbow's tables
 dotnet levee db isolate notes tenant_id --type uuid
 dotnet levee db share plans                       # a table every scope reads, only platform operations write
+dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope
 dotnet levee db grants app_role --jobs            # what the runtime role needs
 ```
 
@@ -239,9 +240,12 @@ app.MapLeveeOperations(http => MyAuth.PrincipalAsync(http)); // a lookup if need
 - `OperationContext.Now` is the handler's one time, at Postgres's microseconds. The audit's own time is the database's
   `now()`, so a caller can't backdate it.
 - Every aggregate root has a version, Postgres's `xmin`, mapped by `configurationBuilder.AddLeveeConventions()` in the
-  context's `ConfigureConventions`: two operations changing one aggregate at once can't both commit (409 `store.stale`),
-  and every part of an aggregate is a complex type on its root (`ComplexCollection(...).ToJson()`), so a change anywhere
-  in it is a change of the root. An edit held to what its caller saw is an `IVersionedOperation<TId>`, which names
+  context's `ConfigureConventions`: two operations changing one aggregate at once can't both commit (409 `store.stale`).
+  A part that needs a table is a child row of its own table in one collection of its root
+  (`HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()`, a unique index on it), loaded with the
+  root and held to its scope, and any change to one writes its root's row first, so a change anywhere in the aggregate
+  is a change of the root ([docs/postgres.md](docs/postgres.md)); a value with no constraint of its own is a complex type
+  on the root's row. An edit held to what its caller saw is an `IVersionedOperation<TId>`, which names
   the one root it changes (`RootId`, of the type that root alone is keyed by) and the version its caller saw
   (`ExpectedVersion`, a view's `Version`, read from `uint Version { get; private set; }` on the root): the root loaded
   at any other version is refused (409 `store.stale`) before the handler acts on it, and compared again as it's written.

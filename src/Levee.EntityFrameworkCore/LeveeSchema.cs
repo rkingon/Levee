@@ -26,6 +26,9 @@ public static class LeveeSchema
     /// <summary>The aggregates each audit record's write saved, one row each: what an aggregate's history is read by.</summary>
     internal const string AuditAggregateTable = "levee_audit_aggregate";
 
+    /// <summary>The child rows each audit record's write saved, under their root's aggregate: what was done to each, property by property.</summary>
+    internal const string AuditPartTable = "levee_audit_part";
+
     /// <summary>Levee's objects in <c>public</c>: <see cref="Create"/>.</summary>
     public static string Sql { get; } = Create();
 
@@ -107,6 +110,34 @@ public static class LeveeSchema
             create policy levee_audit_insert on {schema}.{AuditAggregateTable} for insert
               with check ({schema}.levee_platform() or scope is not distinct from nullif({schema}.levee_scope(), ''));
             {Admit($"{schema}.{AuditAggregateTable}", schema, "select")}
+            create table if not exists {schema}.{AuditPartTable} (
+              audit_id uuid not null,
+              seq integer not null,
+              scope text,
+              root_schema text not null,
+              root_table text not null,
+              root_id text not null,
+              part_schema text not null,
+              part_table text not null,
+              part_id text not null,
+              change text not null check (change in ('added', 'changed', 'removed')),
+              changes jsonb not null,
+              primary key (audit_id, seq),
+              foreign key (audit_id, root_schema, root_table, root_id)
+                references {schema}.{AuditAggregateTable} (audit_id, root_schema, root_table, root_id)
+            );
+            create index if not exists {AuditPartTable}_root on {schema}.{AuditPartTable} (root_id, root_table, root_schema);
+            drop trigger if exists {AuditPartTable}_append_only on {schema}.{AuditPartTable};
+            {AppendOnly($"{schema}.{AuditPartTable}", schema)}
+            alter table {schema}.{AuditPartTable} enable row level security;
+            alter table {schema}.{AuditPartTable} force row level security;
+            drop policy if exists levee_scope on {schema}.{AuditPartTable};
+            create policy levee_scope on {schema}.{AuditPartTable} for select
+              using ({schema}.levee_platform() or scope = nullif({schema}.levee_scope(), ''));
+            drop policy if exists levee_audit_insert on {schema}.{AuditPartTable};
+            create policy levee_audit_insert on {schema}.{AuditPartTable} for insert
+              with check ({schema}.levee_platform() or scope is not distinct from nullif({schema}.levee_scope(), ''));
+            {Admit($"{schema}.{AuditPartTable}", schema, "select")}
             create or replace function {schema}.levee_audit_write(p_id uuid, p_scope text, p_subject text, p_operation text, p_input jsonb, p_aggregates jsonb)
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$
@@ -115,6 +146,11 @@ public static class LeveeSchema
                 insert into {schema}.{AuditAggregateTable} (audit_id, scope, root_schema, root_table, root_id)
                   select p_id, p_scope, a.root_schema, a.root_table, a.root_id
                   from jsonb_to_recordset(p_aggregates) as a(root_schema text, root_table text, root_id text);
+                insert into {schema}.{AuditPartTable} (audit_id, seq, scope, root_schema, root_table, root_id, part_schema, part_table, part_id, change, changes)
+                  select p_id, p.seq, p_scope, a.root_schema, a.root_table, a.root_id, p.part_schema, p.part_table, p.part_id, p.change, p.changes
+                  from jsonb_to_recordset(p_aggregates) as a(root_schema text, root_table text, root_id text, parts jsonb)
+                  cross join lateral jsonb_to_recordset(coalesce(a.parts, '[]'::jsonb))
+                    as p(seq integer, part_schema text, part_table text, part_id text, change text, changes jsonb);
               $$;
             create or replace function {schema}.levee_audit_write(p_id uuid, p_scope text, p_subject text, p_operation text, p_input jsonb)
               returns void language sql security definer set search_path = {schema}, pg_temp
@@ -242,6 +278,32 @@ public static class LeveeSchema
               using ({schema}.levee_platform() or {column} = nullif({schema}.levee_scope(), '')::{columnType})
               with check ({schema}.levee_platform() or {column} = nullif({schema}.levee_scope(), '')::{columnType});
             {Admit(table, schema, privileges)}
+            """;
+    }
+
+    /// <summary>
+    /// Holds a child row's scope to its root's: a key from <paramref name="table"/>'s (<paramref name="key"/>,
+    /// <paramref name="column"/>) to <paramref name="root"/>'s (<paramref name="rootKey"/>, <paramref name="column"/>), deleted
+    /// with it, so a child under a root is always the root's scope and loads whenever it does. Beside the child table's own
+    /// <see cref="Isolation"/> on <paramref name="column"/>, the same policy as its root's; both are checked as the app starts.
+    /// The root gets the unique key it needs once, however many child tables it holds.
+    /// </summary>
+    public static string ChildOf(string table, string key, string root, string rootKey, string column)
+    {
+        var (child, parent) = (Relation(table, nameof(table)), Relation(root, nameof(root)));
+        var (own, of, scope) = (Quoted(key, nameof(key)), Quoted(rootKey, nameof(rootKey)), Quoted(column, nameof(column)));
+        var unique = $"{root[(root.LastIndexOf('.') + 1)..]}_levee_scope_key";
+        var held = $"{table[(table.LastIndexOf('.') + 1)..]}_levee_root";
+        Quoted(unique, nameof(root));
+        Quoted(held, nameof(table));
+        return $"""
+            do $levee$
+            begin
+              if not exists (select 1 from pg_catalog.pg_constraint where conrelid = '{parent}'::regclass and conname = '{unique}') then
+                alter table {parent} add constraint "{unique}" unique ({of}, {scope});
+              end if;
+            end $levee$;
+            alter table {child} add constraint "{held}" foreign key ({own}, {scope}) references {parent} ({of}, {scope}) on delete cascade;
             """;
     }
 
@@ -381,7 +443,7 @@ public static class LeveeSchema
                        where p.polname in ('levee_scope', 'levee_shared_read', 'levee_shared_write')
                          and d.refobjid in ('{schema}.levee_scope()'::regprocedure, '{schema}.levee_platform()'::regprocedure) loop
                 execute format('grant usage on schema %I to {role}', (select n.nspname from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.oid = t));
-                execute format(case when t in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}')) then 'grant select on %s to {role}'
+                execute format(case when t in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}'), to_regclass('{schema}.{AuditPartTable}')) then 'grant select on %s to {role}'
                                     else 'grant select, insert, update, delete on %s to {role}' end, t);
                 perform {schema}.levee_runtime_sequences(t);
               end loop;
@@ -407,7 +469,7 @@ public static class LeveeSchema
                     where h.oid = c.oid and (h.grantee = 0 or pg_has_role('{role}', h.grantee, 'member'))
                       and h.privilege_type <> all (case
                         -- Its audit: read, and added to through levee_audit_write alone.
-                        when c.oid in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}')) then array['SELECT']
+                        when c.oid in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}'), to_regclass('{schema}.{AuditPartTable}')) then array['SELECT']
                         -- Its own tables: what row-level security holds (truncate, say, empties every scope's rows).
                         when c.oid in (select oid from ours) then array['SELECT', 'INSERT', 'UPDATE', 'DELETE']
                         -- Another's: nothing.
@@ -501,6 +563,14 @@ public static class LeveeMigrationBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);
         migrationBuilder.Sql(LeveeSchema.Isolation(table, column, columnType, schema));
+        return migrationBuilder;
+    }
+
+    /// <summary>In the migration that creates a child table, after its isolation: see <see cref="LeveeSchema.ChildOf"/>.</summary>
+    public static MigrationBuilder HoldChildToRoot(this MigrationBuilder migrationBuilder, string table, string key, string root, string rootKey, string column)
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        migrationBuilder.Sql(LeveeSchema.ChildOf(table, key, root, rootKey, column));
         return migrationBuilder;
     }
 
