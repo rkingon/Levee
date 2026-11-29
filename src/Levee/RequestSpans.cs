@@ -3,14 +3,29 @@ using System.Diagnostics;
 namespace Levee;
 
 /// <summary>
-/// Every request's server span names its route and never its values: as it stops, <c>url.path</c> becomes its
-/// <c>http.route</c> (the template, <c>/status/{token}</c>), or goes when no route matched, and <c>url.query</c> and
-/// <c>url.full</c> go. A path carries a link's token or an id, a query a subscription's input, and a trace is shipped and
+/// Every request's server span holds what Levee's own spans hold: what the platform decided, nothing the caller sent or
+/// that names them. As it stops, its attributes are cut to <see cref="Kept"/>, with <c>url.path</c> its <c>http.route</c>
+/// (the template, <c>/status/{token}</c>) or gone when no route matched, and its status says error or not, never why. A
+/// path carries a link's token, a query a subscription's input, <c>client.address</c> the caller's IP,
+/// <c>user_agent.original</c> their text, <c>server.address</c> a Host header naming a tenant, and a trace is shipped and
 /// kept elsewhere. No ASP.NET Core type is needed: its spans are read by their source's name and OpenTelemetry's conventions.
 /// </summary>
 internal static class RequestSpans
 {
     private const string Source = "Microsoft.AspNetCore";
+
+    // An allowlist: each is bounded by the app's routes and types or by HTTP itself. A denylist would ship what the next
+    // instrumentation release, an enrichment callback or a handler's own tag adds.
+    private static readonly HashSet<string> Kept = new(StringComparer.Ordinal)
+    {
+        "http.request.method",
+        "http.route",
+        "http.response.status_code",
+        "url.path",
+        "url.scheme",
+        "network.protocol.version",
+        "error.type",
+    };
 
     // A listener of the process, made as Levee is registered: before the container exists, so before any exporter it
     // builds. Listeners are told a span stopped in the order they were registered, and an exporter reads the span as it's told,
@@ -34,11 +49,26 @@ internal static class RequestSpans
 
     internal static void Hold(Activity span)
     {
-        if (span.Kind == ActivityKind.Server && span.Source.Name == Source)
+        if (span.Kind != ActivityKind.Server || span.Source.Name != Source)
         {
-            span.SetTag("url.path", span.GetTagItem("http.route") as string)
-                .SetTag("url.query", null)
-                .SetTag("url.full", null);
+            return;
         }
+        List<string>? dropped = null;
+        foreach (var tag in span.TagObjects)
+        {
+            if (!Kept.Contains(tag.Key))
+            {
+                (dropped ??= []).Add(tag.Key);
+            }
+        }
+        if (dropped is not null)
+        {
+            foreach (var key in dropped)
+            {
+                span.SetTag(key, null);
+            }
+        }
+        span.SetTag("url.path", span.GetTagItem("http.route") as string)
+            .SetStatus(span.Status);
     }
 }

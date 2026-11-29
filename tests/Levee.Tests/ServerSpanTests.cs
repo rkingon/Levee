@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
 using Levee.AspNetCore;
 using Levee.Generated;
 using Microsoft.AspNetCore.Builder;
@@ -19,13 +20,20 @@ public sealed class ServerSpansAlone;
 
 /// <summary>
 /// What an exporter wired as the docs and the scaffold wire it (OpenTelemetry's SDK, and its ASP.NET Core instrumentation)
-/// ships for a Levee app: the route each request matched, never a value its path or query carried.
+/// ships for a Levee app: the route each request matched and how it ended, never a value it carried or who sent it.
 /// </summary>
 [Collection(nameof(ServerSpansAlone))]
 public sealed class ServerSpanTests
 {
     private const string Token = "tok_7f3a9c1e";
-    private const string Host = "server-spans";
+    // A tenant's own host name, its user's browser and address: each names who called.
+    private const string Host = "acme-server-spans";
+    private const string Agent = "Mozilla/5.0 (ada-server-spans)";
+    private const string Address = "203.0.113.7";
+
+    // Bounded by the app's routes and types or by HTTP itself.
+    private static readonly string[] Kept =
+        ["error.type", "http.request.method", "http.response.status_code", "http.route", "network.protocol.version", "url.path", "url.scheme"];
 
     public enum Wiring
     {
@@ -47,13 +55,14 @@ public sealed class ServerSpanTests
     [InlineData(Wiring.ReplacedByOpenTelemetry)]
     [InlineData(Wiring.AspNetCoreNative)]
     [InlineData(Wiring.NoLeveeRoutes)]
-    public async Task No_exported_span_holds_a_value_a_request_carried_in_its_path_or_query(Wiring wiring)
+    public async Task No_exported_span_holds_a_value_a_request_carried_or_names_its_caller(Wiring wiring)
     {
         var propagator = Propagators.DefaultTextMapPropagator;
+        var elsewhere = ActivityTraceId.CreateRandom();
         var native = AppContext.TryGetSwitch(NativeTags, out var suppressed) ? suppressed : (bool?)null;
         if (wiring == Wiring.ReplacedByOpenTelemetry)
         {
-            Sdk.SetDefaultTextMapPropagator(new ElsewhereParent());
+            Sdk.SetDefaultTextMapPropagator(new ElsewhereParent(elsewhere));
         }
         if (wiring == Wiring.AspNetCoreNative)
         {
@@ -61,13 +70,22 @@ public sealed class ServerSpanTests
         }
         try
         {
-            var (requests, levee) = await Exported(wiring);
+            var (requests, levee) = await Exported(wiring, wiring == Wiring.ReplacedByOpenTelemetry ? elsewhere : null);
 
-            Assert.All(requests.Concat(levee), s => Assert.All(s.Tags, t => Assert.DoesNotContain(Token, t.Value, StringComparison.Ordinal)));
-            Assert.All(requests.Concat(levee), s => Assert.DoesNotContain(Token, s.Name, StringComparison.Ordinal));
-            Assert.All(requests, s => Assert.False(s.Tags.ContainsKey("url.query") || s.Tags.ContainsKey("url.full")));
-            // What isn't the caller's stays.
-            Assert.All(requests, s => Assert.True(s.Tags.ContainsKey("http.request.method")));
+            string[] callers = [Token, Host, Agent, Address, "ada"];
+            Assert.All(requests.Concat(levee), s => Assert.All(callers, c =>
+            {
+                Assert.All(s.Tags, t => Assert.DoesNotContain(c, t.Value, StringComparison.Ordinal));
+                Assert.DoesNotContain(c, s.Name, StringComparison.Ordinal);
+                Assert.DoesNotContain(c, s.Status ?? "", StringComparison.Ordinal);
+            }));
+            Assert.All(requests, s => Assert.Empty(s.Tags.Keys.Except(Kept)));
+            // What isn't the caller's stays. ASP.NET Core's own tags are only those it knows as a request starts.
+            string[] always = wiring == Wiring.AspNetCoreNative
+                ? ["http.request.method", "url.scheme"]
+                : ["http.request.method", "http.response.status_code", "network.protocol.version", "url.scheme"];
+            Assert.All(requests, s => Assert.All(always, k => Assert.True(s.Tags.ContainsKey(k), k)));
+            Assert.Equal(wiring != Wiring.AspNetCoreNative, requests.Any(s => s.Tags.ContainsKey("error.type")));
             string[] paths = wiring switch
             {
                 // ASP.NET Core names no route of its own: with nothing to name, there's no path.
@@ -123,12 +141,14 @@ public sealed class ServerSpanTests
 
     private const string NativeTags = "Microsoft.AspNetCore.Hosting.SuppressActivityOpenTelemetryData";
 
-    private static async Task<(List<Span> Requests, List<Span> Levee)> Exported(Wiring wiring)
+    private static async Task<(List<Span> Requests, List<Span> Levee)> Exported(Wiring wiring, ActivityTraceId? replacedBy)
     {
+        // The source is the process's: the trace tells this host's requests from another test's still ending.
+        var trace = ActivityTraceId.CreateRandom();
+        var ours = replacedBy ?? trace;
         var ct = TestContext.Current.CancellationToken;
         var exported = new ConcurrentQueue<Span>();
         var builder = WebApplication.CreateBuilder();
-        // The source is the process's: the address tells this host's requests from another test's still ending.
         builder.WebHost.UseTestServer(o => o.BaseAddress = new Uri($"http://{Host}/"));
         builder.Configuration["Probe:Greeter"] = "en";
         builder.Services.AddSingleton(new Store())
@@ -138,10 +158,23 @@ public sealed class ServerSpanTests
         builder.Services.AddOpenTelemetry().WithTracing(t =>
         {
             t.AddSource(LeveeTelemetry.ActivitySourceName);
-            _ = wiring == Wiring.AspNetCoreNative ? t.AddSource("Microsoft.AspNetCore") : t.AddAspNetCoreInstrumentation();
+            // What the instrumentation records when asked, as an agent following its docs would ask.
+            _ = wiring == Wiring.AspNetCoreNative ? t.AddSource("Microsoft.AspNetCore") : t.AddAspNetCoreInstrumentation(o =>
+            {
+                o.EnrichWithHttpRequest = (span, request) => span.SetTag("http.request.header.user_agent", request.Headers.UserAgent.ToString());
+                o.EnrichWithHttpResponse = (span, response) => span
+                    .SetTag("client.address", response.HttpContext.Connection.RemoteIpAddress?.ToString())
+                    .SetTag("network.peer.address", response.HttpContext.Connection.RemoteIpAddress?.ToString());
+            });
             t.AddProcessor(new SimpleActivityExportProcessor(new Collected(exported)));
         });
         await using var app = builder.Build();
+        // A proxy's forwarded address, as UseForwardedHeaders sets it.
+        app.Use((http, next) =>
+        {
+            http.Connection.RemoteIpAddress = IPAddress.Parse(Address);
+            return next(http);
+        });
         // Answers before the route runs.
         app.Use((http, next) => http.Request.Path.StartsWithSegments("/locked", StringComparison.Ordinal)
             ? Task.FromResult(http.Response.StatusCode = StatusCodes.Status401Unauthorized)
@@ -152,10 +185,18 @@ public sealed class ServerSpanTests
         {
             app.MapLeveeOperations(_ => new Member("ada", "acme", Admin: true));
         }
-        // A Projection's link: the token is the caller's credential.
-        app.MapGet("/status/{token}", (string token) => Results.Ok());
+        // A Projection's link: the token is the caller's credential. The app's own tag on the request's span is held too.
+        app.MapGet("/status/{token}", (string token) =>
+        {
+            Activity.Current?.SetTag("enduser.id", "ada");
+            return Results.Ok();
+        });
         app.MapGet("/locked/{token}", (string token) => Results.Ok());
-        app.MapGet("/fails/{token}", string (string token) => throw new InvalidOperationException("A bug."));
+        app.MapGet("/fails/{token}", string (string token) =>
+        {
+            Activity.Current?.SetStatus(ActivityStatusCode.Error, $"A bug, on {token}.");
+            throw new InvalidOperationException($"A bug, on {token}.");
+        });
         app.MapGet("/error", () => Results.Problem());
         await app.StartAsync(ct);
         using var http = app.GetTestClient();
@@ -166,6 +207,8 @@ public sealed class ServerSpanTests
             new(HttpMethod.Get, $"/locked/{Token}"),
             new(HttpMethod.Get, $"/fails/{Token}"),
             new(HttpMethod.Get, $"/nowhere/{Token}"),
+            // A method HTTP doesn't know is the caller's text: the instrumentation keeps it as http.request.method_original.
+            new(new HttpMethod(Token), "/status/x"),
         };
         if (wiring != Wiring.NoLeveeRoutes)
         {
@@ -176,25 +219,25 @@ public sealed class ServerSpanTests
         {
             using (request)
             {
-                request.Headers.Add("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+                request.Headers.Add("traceparent", $"00-{trace}-00f067aa0ba902b7-01");
+                request.Headers.UserAgent.ParseAdd(Agent);
                 (await http.SendAsync(request, ct)).Dispose();
             }
         }
 
         var deadline = DateTime.UtcNow.AddSeconds(10);
         List<Span> requests;
-        while ((requests = [.. exported.Where(s => s.Source == "Microsoft.AspNetCore" && s.Tags.GetValueOrDefault("server.address") == Host)]).Count < sent.Count)
+        while ((requests = [.. exported.Where(s => s.Source == "Microsoft.AspNetCore" && s.Trace == ours)]).Count < sent.Count)
         {
             Assert.True(DateTime.UtcNow < deadline, $"{requests.Count} of {sent.Count} requests ended.");
             await Task.Delay(20, ct);
         }
         await app.StopAsync(ct);
-        var traces = requests.Select(r => r.Trace).ToHashSet();
-        return (requests, [.. exported.Where(s => s.Source == LeveeTelemetry.ActivitySourceName && traces.Contains(s.Trace))]);
+        return (requests, [.. exported.Where(s => s.Source == LeveeTelemetry.ActivitySourceName && s.Trace == ours)]);
     }
 
     /// <summary>A span as it was exported: what an exporter read then, whatever changed on the activity after.</summary>
-    private sealed record Span(string Source, string Name, ActivityTraceId Trace, Dictionary<string, string> Tags);
+    private sealed record Span(string Source, string Name, ActivityTraceId Trace, Dictionary<string, string> Tags, string? Status);
 
     private sealed class Collected(ConcurrentQueue<Span> into) : BaseExporter<Activity>
     {
@@ -203,18 +246,18 @@ public sealed class ServerSpanTests
             foreach (var span in batch)
             {
                 into.Enqueue(new Span(span.Source.Name, span.DisplayName, span.TraceId,
-                    span.TagObjects.ToDictionary(t => t.Key, t => t.Value?.ToString() ?? "", StringComparer.Ordinal)));
+                    span.TagObjects.ToDictionary(t => t.Key, t => t.Value?.ToString() ?? "", StringComparer.Ordinal), span.StatusDescription));
             }
             return ExportResult.Success;
         }
     }
 
-    private sealed class ElsewhereParent : TextMapPropagator
+    private sealed class ElsewhereParent(ActivityTraceId trace) : TextMapPropagator
     {
         public override ISet<string> Fields { get; } = new HashSet<string>();
 
         public override PropagationContext Extract<T>(PropagationContext context, T carrier, Func<T, string, IEnumerable<string>?> getter) =>
-            new(new ActivityContext(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded), default);
+            new(new ActivityContext(trace, ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded), default);
 
         public override void Inject<T>(PropagationContext context, T carrier, Action<T, string, string> setter)
         {
