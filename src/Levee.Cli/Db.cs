@@ -11,7 +11,7 @@ internal static partial class Db
     public static void Run(Args args, TextWriter output)
     {
         var schema = Identifier(args.Option("schema") ?? "public", "schema");
-        switch (args.Positional(0, "schema, isolate, share, child or grants"))
+        switch (args.Positional(0, "schema, isolate, share, child, grants or drain"))
         {
             case "schema":
                 output.WriteLine("-- Levee: scope functions and the audit");
@@ -45,8 +45,12 @@ internal static partial class Db
                 // Oxbow's tables are in public whatever the app's schema is.
                 output.WriteLine(LeveeSchema.Grants(role, schema, args.Flag("jobs") ? OxbowSql.Grants(role) : null));
                 return;
+            case "drain":
+                // After the app's grants: the audit, every scope's, and the drains' cursors, to a role of their own.
+                output.WriteLine(LeveeSchema.DrainGrants(Identifier(args.Positional(1, "the drains' role"), "role"), schema));
+                return;
             case var other:
-                throw new CliException($"There's no db command {other}: schema, isolate, share, child or grants.");
+                throw new CliException($"There's no db command {other}: schema, isolate, share, child, grants or drain.");
         }
     }
 

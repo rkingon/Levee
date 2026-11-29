@@ -1,17 +1,23 @@
+using System.Text.Json.Serialization;
+using Catalog = Levee.Cli.CatalogCommand.CatalogView;
+using EventView = Levee.Cli.CatalogCommand.EventView;
 using View = Levee.Cli.CatalogCommand.OperationView;
 
 namespace Levee.Cli;
 
 /// <summary>One difference between the published catalog and the build's.</summary>
-/// <param name="Operation">The operation it's in; null for what every operation shares (the refusals) or the file itself.</param>
+/// <param name="Operation">The operation it's in; null for what every operation shares (the refusals), an event's, or the file itself.</param>
 /// <param name="Breaking">Some reader can't read what some writer wrote: a client built on the published catalog, a job queued under it, or an answer the platform kept.</param>
 /// <param name="Message">What changed; when it's breaking, whom that strands, then <c>Fix:</c> and the shape that keeps them.</param>
-internal sealed record CatalogChange(string? Operation, bool Breaking, string Message);
+/// <param name="Event">The product event the app declares it's in, by name; null, and not written, for anything else.</param>
+internal sealed record CatalogChange(string? Operation, bool Breaking, string Message,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Event = null);
 
 /// <summary>
 /// The published catalog against the build's. An operation's name, access, scope and effects are what a caller and a job
 /// call it by; its input and result are what's written on one side of the deploy and read on the other, judged by
-/// <see cref="Exchange"/>.
+/// <see cref="Exchange"/>. A product event's name is what a report downstream is keyed by, and its members are written by
+/// the platform and read downstream, as an operation's result is.
 /// </summary>
 internal static class CatalogDiff
 {
@@ -20,7 +26,7 @@ internal static class CatalogDiff
     /// type's name), that too: the committed catalog is the published one only while it's exactly what the build writes.
     /// Against the scaffold's catalog, which no client or job was built on, the build's is one change, and strands no one.
     /// </summary>
-    public static IReadOnlyList<CatalogChange> Of(string publishedText, string source, IReadOnlyList<View> built)
+    public static IReadOnlyList<CatalogChange> Of(string publishedText, string source, Catalog built)
     {
         if (NewApp.Scaffolded(publishedText) && CatalogFile.Serialize(built) != Files.Lf(publishedText))
         {
@@ -33,7 +39,14 @@ internal static class CatalogDiff
             : changes;
     }
 
-    public static IReadOnlyList<CatalogChange> Between(IReadOnlyList<View> published, IReadOnlyList<View> built)
+    public static IReadOnlyList<CatalogChange> Between(Catalog published, Catalog built)
+    {
+        var changes = Between(published.Operations, built.Operations);
+        Events(published.Events, built.Events, changes);
+        return changes;
+    }
+
+    private static List<CatalogChange> Between(IReadOnlyList<View> published, IReadOnlyList<View> built)
     {
         var changes = new List<CatalogChange>();
         var was = published.ToDictionary(o => o.Name, StringComparer.Ordinal);
@@ -99,6 +112,18 @@ internal static class CatalogDiff
         {
             Change(false, "its summary changed.");
         }
+        if (was.EventName != now.EventName)
+        {
+            // Downstream was keyed by the old name; an event that was none stranded no one.
+            Change(was.EventName is not null, (was.EventName, now.EventName) switch
+            {
+                (null, var named) => $"is a product event now, '{named}'.",
+                (var named, null) => $"is no product event now (Ignore = true), was '{named}'. A report downstream keyed by it stops counting it, and a receiver acting "
+                    + $"on it is never sent it again. Fix: keep it an event, '{named}'; a drain that doesn't want it leaves it out of its filter.",
+                var (before, after) => $"its product event is '{after}' now, was '{before}'. A report downstream is keyed by the name, so it stops counting '{before}' "
+                    + $"and counts '{after}' as another event. Fix: keep its name, [ProductEvent(\"{before}\")] on {now.Type}.",
+            });
+        }
         // A subscription keeps nothing under a key, and one that became one or stopped being one is broken already, above.
         if (was.Streams == now.Streams)
         {
@@ -113,8 +138,39 @@ internal static class CatalogDiff
         {
             Change(false, $"declares {code}: a client reads a code it doesn't know by its kind.");
         }
-        new Shapes(was, now, Exchange.OfInput(was), changes).Compare(new NamedRef(was.Type, false), new NamedRef(now.Type, false), "input");
-        new Shapes(was, now, Exchange.OfResult(was), changes).Compare(was.Result, now.Result, "result");
+        new Shapes(was.Types, now.Types, Exchange.OfInput(was), Change).Compare(new NamedRef(was.Type, false), new NamedRef(now.Type, false), "input");
+        new Shapes(was.Types, now.Types, Exchange.OfResult(was), Change).Compare(was.Result, now.Result, "result");
+    }
+
+    /// <summary>
+    /// The app's own events, by name: what a report downstream is keyed by, so one gone or renamed strands it. The same record
+    /// under a new name is the event renamed. Its members are judged as an operation's result is (<see cref="Exchange.OfEvent"/>).
+    /// </summary>
+    private static void Events(IReadOnlyList<EventView> published, IReadOnlyList<EventView> built, List<CatalogChange> changes)
+    {
+        var was = published.ToDictionary(e => e.Name, StringComparer.Ordinal);
+        var now = built.ToDictionary(e => e.Name, StringComparer.Ordinal);
+        var successors = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var old in published)
+        {
+            void Change(bool breaking, string message) => changes.Add(new(null, breaking, message, old.Name));
+            if (now.TryGetValue(old.Name, out var current))
+            {
+                new Shapes(old.Types, current.Types, Exchange.OfEvent(), Change).Compare(new NamedRef(old.Type, false), new NamedRef(current.Type, false), "properties");
+            }
+            else if (built.FirstOrDefault(e => !was.ContainsKey(e.Name) && !successors.Contains(e.Name) && e.Type == old.Type) is { } successor)
+            {
+                successors.Add(successor.Name);
+                Change(true, $"renamed '{successor.Name}'. A report downstream is keyed by the name, so it stops counting '{old.Name}' and counts '{successor.Name}' "
+                    + $"as another event. Fix: keep its name, [ProductEvent(\"{old.Name}\")] on {old.Type}.");
+            }
+            else
+            {
+                Change(true, "removed. A report downstream keyed by it stops counting it, and a receiver acting on it is never sent it again. "
+                    + "Fix: keep declaring it, tracked where it was, until nothing downstream reads it.");
+            }
+        }
+        changes.AddRange(built.Where(e => !was.ContainsKey(e.Name) && !successors.Contains(e.Name)).Select(e => new CatalogChange(null, false, "added.", e.Name)));
     }
 
     /// <summary>
@@ -222,6 +278,17 @@ internal static class CatalogDiff
                 ? new Exchange("an answer a process's step recorded before", WrittenBefore: true, Tolerant: true, LeavesOut: true, Stored: true)
                 : null);
 
+        /// <summary>
+        /// A product event the app declares: written by the build's platform and read downstream by what was built on the
+        /// published catalog; and kept in the audit by the published platform, or any before, then delivered after the deploy
+        /// (a drain behind, or one reading from the beginning) to what reads it now. Each read tolerantly, as a client reads an answer.
+        /// </summary>
+        public static Exchange[] OfEvent() =>
+        [
+            new($"a reader downstream built on {CatalogFile.Name}", WrittenBefore: false, Tolerant: true, LeavesOut: false),
+            new("an event the audit kept before (delivered after the deploy)", WrittenBefore: true, Tolerant: true, LeavesOut: true, Stored: true),
+        ];
+
         private static Exchange[] Of(params Exchange?[] exchanges) => [.. exchanges.OfType<Exchange>()];
 
         /// <summary>The writer's side of a pair, the published side first.</summary>
@@ -234,10 +301,12 @@ internal static class CatalogDiff
     }
 
     /// <summary>
-    /// An operation's types on both sides, walked together from one place in its contract, each difference judged against
-    /// every exchange that carries that place. A type both input and result carry is walked from each.
+    /// A contract's types on both sides, an operation's or an event's, walked together from one place in it, each difference
+    /// judged against every exchange that carries that place. A type both input and result carry is walked from each.
     /// </summary>
-    private sealed class Shapes(View was, View now, IReadOnlyList<Exchange> exchanges, List<CatalogChange> changes)
+    /// <param name="change">Records a difference: whether it's breaking, and what it is.</param>
+    private sealed class Shapes(IReadOnlyDictionary<string, TypeShape> was, IReadOnlyDictionary<string, TypeShape> now, IReadOnlyList<Exchange> exchanges,
+        Action<bool, string> change)
     {
         private readonly HashSet<(string Was, string Now)> _compared = [];
 
@@ -247,7 +316,7 @@ internal static class CatalogDiff
         private void Judge(string what, Func<Exchange, string?> strands, string fix)
         {
             var why = exchanges.Select(strands).OfType<string>().ToList();
-            changes.Add(new(now.Name, why.Count > 0, why.Count == 0 ? $"{what}." : $"{what}: {string.Join("; ", why)}. Fix: {fix}"));
+            change(why.Count > 0, why.Count == 0 ? $"{what}." : $"{what}: {string.Join("; ", why)}. Fix: {fix}");
         }
 
         public void Compare(TypeRef a, TypeRef b, string path)
@@ -309,8 +378,8 @@ internal static class CatalogDiff
             }
         }
 
-        /// <summary>A named type is what its operation's types describe; anything else is itself.</summary>
-        private static object Resolve(TypeRef type, View operation) => type is NamedRef named ? operation.Types[named.Name] : type;
+        /// <summary>A named type is what its contract's types describe; anything else is itself.</summary>
+        private static object Resolve(TypeRef type, IReadOnlyDictionary<string, TypeShape> types) => type is NamedRef named ? types[named.Name] : type;
 
         /// <summary>Each pair of named types compared once from this place, so a record that holds itself ends.</summary>
         private bool First(TypeRef a, TypeRef b) => _compared.Add((((NamedRef)a).Name, ((NamedRef)b).Name));

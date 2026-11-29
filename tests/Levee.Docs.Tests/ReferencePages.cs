@@ -354,6 +354,38 @@ internal static partial class ReferencePages
 
     private static string? Summary(SyntaxNode node) => DocOf(node)?.Element("summary") is { } summary ? Xml(summary) : null;
 
+    // --- The product event, read from its record's source, where each field's comment is. ---
+
+    public static string ProductEvents()
+    {
+        var text = new StringBuilder($"""
+            # Product events
+
+            {Marker("src/Levee/Events.cs")}
+
+            What a drain is sent: each field of a `ProductEvent`, as `JsonLinesEventDrain` writes it (snake_cased), its type and
+            what it holds. [Product events](../events.md) has how they're made and drained.
+
+            """);
+        var types = CSharpSyntaxTree.ParseText(Repo.Read("src/Levee/Events.cs")).GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>()
+            .Where(t => IsPublic(t) && t.Identifier.Text.StartsWith("ProductEvent", StringComparison.Ordinal))
+            .ToList();
+        foreach (var type in types)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"\n## {type.Identifier.Text}\n\n");
+            if (Summary(type) is { } summary)
+            {
+                text.Append(CultureInfo.InvariantCulture, $"{Prose(summary)}\n\n");
+            }
+            text.Append("| Field | Type | What it holds |\n|---|---|---|\n");
+            foreach (var (name, fieldType, _, what) in Settings(type))
+            {
+                text.Append(CultureInfo.InvariantCulture, $"| `{System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(name)}` | `{fieldType}` | {Cell(what ?? "")} |\n");
+            }
+        }
+        return text.ToString();
+    }
+
     // --- Packages, for the README and the quickstart. ---
 
     public sealed record Package(string Project, string Id, string Description);

@@ -20,7 +20,7 @@ public sealed class McpTests
         var dispatcher = services.GetRequiredService<Dispatcher>();
         var tools = OperationTool.For(services.GetRequiredService<OperationCatalog>(),
             mcp ?? new LeveeMcpOptions { Principal = _ => ValueTask.FromResult<Principal?>(Ada) });
-        return ((name, input, ct) => dispatcher.SendFromClientAsync(name, input, caller ?? Ada, ct), tools);
+        return ((name, input, ct) => dispatcher.SendFromClientAsync(Entry.Http, name, input, caller ?? Ada, ct), tools);
     }
 
     [Fact]

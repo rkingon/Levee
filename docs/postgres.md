@@ -163,6 +163,31 @@ since) and a Host built but never started are checked by their first operation, 
 database, role and search path, each its own, never joined into one name: a policy dropped, or a grant added, after it
 ran isn't seen until the process restarts.
 
+## The drains' role
+
+Product events ([events.md](events.md)) are read from the audit by drains, which read every scope's records: what the
+runtime role, held to one scope at a time, must never do. So a drain connects as a role of its own, made by the owner and
+granted, after Levee's grants:
+
+```sh
+dotnet levee db drain levee_drain    # LeveeSchema.DrainGrants("levee_drain")
+```
+
+It reads `levee_audit` and `levee_audit_aggregate`, every scope's, through a policy of its own (`levee_drain_<role>`, for
+select, to that role alone), keeps its place in `levee_event_cursor` and what it rejected for good in
+`levee_event_rejected`, and reaches nothing else: none of the app's tables, no write to the audit. The grant refuses the
+runtime role itself. The runtime role's allow-list is untouched: the drain's policy names only the drain's role, and the
+drains' tables are granted to it alone.
+
+Each record written from alpha.5's upgrade carries the transaction that wrote it (`txid xid8 default
+pg_current_xact_id()`, from the writer's own transaction). A drain reads past its cursor in `(txid, id)` order and only below `pg_snapshot_xmin(pg_current_snapshot())`,
+the oldest transaction still running: one that took a lower id may still commit, and is read once it has, never skipped.
+The price is that a long-running transaction holds every drain back ([events.md](events.md#lag)).
+
+alpha.5's upgrade adds the audit's stamps (`result`, `subject_kind`, `entry`, `credential`, `trace_id`, `app_version`,
+`events`, `http`), `txid`, and the drains' tables. `txid` is a column's definition alone, its default set after: no record
+from before is rewritten, and those keep none ([events.md](events.md#where-a-drain-starts)).
+
 ## Per operation
 
 `AddLeveePostgres<TContext>()` makes each operation's unit of work the scoped context and one transaction on it:

@@ -1,13 +1,13 @@
 ---
-status: open
-release: 0.0.1-alpha.3.1
+status: built
+release: 0.0.1-alpha.5
 from: a trial
 ---
 
 # `[Personal]` on a result
 
-Open: refuse it (as [LEVEE116](a-read-answers-no-secret.md) refuses `[Secret]` on a read), or give it a meaning when
-results reach outcomes (alpha.5).
+It means what it says now: a result is kept (a write's audit record, a read's product event, `IOperationOutcome`), and a
+`[Personal]` value there is `"[personal]"`, as on an input ([product analytics](product-analytics-first-party.md)).
 
-**Why:** Both of a trial's agents marked view fields `[Personal]`. A result isn't audited or told to outcomes, so the
-mark does nothing there, and reads as protection.
+**Why:** Both of a trial's agents marked view fields `[Personal]`, when a result wasn't kept anywhere and the mark did
+nothing. Once results reach the audit and the drains, the mark is the protection it read as.

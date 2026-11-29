@@ -367,6 +367,38 @@ Row-level security doesn't hold what the app's role can read and write, so every
 …'s database couldn't be checked as the Host started (…), so what its role reaches is unknown, and the Host doesn't start. Fix: start the Host once its database is reachable and migrated, as the owner migrates it first (dotnet levee db schema, then the app's migrations and grants); a test migrates before it starts the Host (LeveePostgres.StartAsync).
 ```
 
+## Product events
+
+### Filter ignored
+
+```text wrap
+The drain … takes On<…>(), but … is [ProductEvent(Ignore = true)], so it's never an event. Fix: take it out of the drain's filter, or drop Ignore from …'s [ProductEvent].
+```
+
+### Filter names no event
+
+```text wrap
+The drain … takes On<…>(), which is neither an operation in the catalog nor a [ProductEvent] record, so it's never an event. Fix: name an operation's type or a declared event's ([ProductEvent] public sealed record …(...) in Contracts).
+```
+
+### Interval under a second
+
+```text wrap
+The drain … runs every …, and Oxbow schedules at most once a second. Fix: set o.Interval to a second or more.
+```
+
+### Name taken
+
+```text wrap
+A drain named … is registered already: each drain's cursor is its name's. Fix: name each drain apart.
+```
+
+### No connection
+
+```text wrap
+The drain … has no connection string, so it can't read the audit. Fix: set o.ConnectionString to the drain role's, a role of its own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).
+```
+
 ## Vendor calls
 
 ### Key header unkeyed
