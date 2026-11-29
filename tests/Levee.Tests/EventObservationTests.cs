@@ -1,0 +1,214 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Levee.AspNetCore;
+using Levee.Generated;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.Tests;
+
+/// <summary>An event of the app's own, as a read tracks it.</summary>
+[ProductEvent("Echo Heard")]
+public sealed record EchoHeard(string Said, [property: Personal] string By, [property: Secret] string Token);
+
+[Operation("probe.heard", "member", Platform = true)]
+public sealed record Heard(string Text) : IOperation<EchoView>;
+
+internal sealed class HeardHandler : IOperationHandler<Heard, EchoView>
+{
+    public Task<Result<EchoView>> HandleAsync(Heard operation, OperationContext context, CancellationToken ct)
+    {
+        context.Track(new EchoHeard(operation.Text, "Ada Lovelace", "t0k3n"));
+        return Task.FromResult<Result<EchoView>>(new EchoView(operation.Text));
+    }
+}
+
+[ProductEvent(Ignore = true)]
+[Operation("probe.polled", "member", Platform = true)]
+public sealed record Polled : IOperation<Unit>;
+
+internal sealed class PolledHandler : IOperationHandler<Polled, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(Polled operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+public sealed class EventObservationTests
+{
+    private static readonly Member Ada = new("ada", "acme");
+    private readonly Store _store = new();
+    private readonly ObservedBuffer _buffer = new("test", 100);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private Dispatcher Build() =>
+        DispatcherTests.Services(_store, new Outcomes(), more: s => s.AddSingleton(new ObservedEvents([_buffer], "9.9.9"))).GetRequiredService<Dispatcher>();
+
+    private List<ProductEvent> Observed()
+    {
+        var seen = new List<ProductEvent>();
+        while (_buffer.Reader.TryRead(out var each))
+        {
+            seen.Add(each);
+        }
+        return seen;
+    }
+
+    [Fact]
+    public async Task A_read_is_observed_with_its_result_and_what_it_tracked_redacted()
+    {
+        await Build().SendAsync(new Heard("hi"), Ada, Ct);
+
+        var observed = Observed();
+        var call = Assert.Single(observed, e => e.Kind == "operation");
+        Assert.Equal(("observed", "probe.heard", "ok", "app", "user", "9.9.9"), (call.Source, call.Event, call.Outcome, call.Entry, call.SubjectKind, call.AppVersion));
+        Assert.True(call.Is<Heard>());
+        Assert.Equal("hi", call.Result!.Value.GetProperty("said").GetString());
+        Assert.NotNull(call.DurationMs);
+        var heard = Assert.Single(observed, e => e.Kind == "custom");
+        Assert.Equal("Echo Heard", heard.Event);
+        Assert.True(heard.Is<EchoHeard>());
+        Assert.Equal("[personal]", heard.Properties!.Value.GetProperty("by").GetString());
+        Assert.Equal("[secret]", heard.Properties!.Value.GetProperty("token").GetString());
+    }
+
+    [Fact]
+    public async Task A_committed_write_isnt_observed_and_its_audit_record_carries_its_stamps()
+    {
+        await Build().SendAsync(new Remember("acme", "note", "1234"), Ada, Ct);
+
+        Assert.Empty(Observed());
+        var audited = Assert.Single(_store.Audited);
+        Assert.Equal((SubjectKind.User, Entry.App), (audited.SubjectKind, audited.Entry));
+        using var facts = JsonDocument.Parse(audited.Facts());
+        Assert.Equal(("user", "app"), (facts.RootElement.GetProperty("subject_kind").GetString(), facts.RootElement.GetProperty("entry").GetString()));
+        Assert.Contains("\"[secret]\"", audited.Input, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_refusal_and_a_failure_are_observed_by_what_ended_them_and_an_ignored_operation_isnt()
+    {
+        var dispatcher = Build();
+        await dispatcher.SendAsync(new Refuse(), Ada, Ct);
+        await dispatcher.SendAsync(new Crash(), Ada, Ct);
+        await dispatcher.SendAsync(new Polled(), Ada, Ct);
+
+        var observed = Observed();
+        var refused = Assert.Single(observed, e => e.Operation == "probe.refuse");
+        Assert.Equal(("refused", "probe.refused"), (refused.Outcome, refused.ErrorCode));
+        var crashed = Assert.Single(observed, e => e.Operation == "probe.crash");
+        Assert.Equal(("failed", "internal", "internal"), (crashed.Outcome, crashed.ErrorKind, crashed.ErrorCode));
+        Assert.DoesNotContain(observed, e => e.Operation == "probe.polled");
+    }
+
+    [Fact]
+    public async Task A_stream_is_observed_as_it_opens_and_as_it_closes_however_it_ends()
+    {
+        var dispatcher = Build();
+        var ticks = await dispatcher.SubscribeAsync(new Ticks(2), Ada, Ct);
+        await foreach (var _ in ticks.Value)
+        {
+        }
+        var crashing = await dispatcher.SubscribeAsync(new CrashingTicks(), Ada, Ct);
+        await Assert.ThrowsAsync<OperationFailedException>(async () =>
+        {
+            await foreach (var _ in crashing.Value)
+            {
+            }
+        });
+
+        var observed = Observed();
+        Assert.Equal(["subscription.open", "subscription.close"], observed.Where(e => e.Operation == "probe.ticks").Select(e => e.Kind));
+        Assert.Equal("ok", observed.Single(e => e.Operation == "probe.ticks" && e.Kind == "subscription.close").Outcome);
+        var failed = observed.Single(e => e.Operation == "probe.crashing_ticks" && e.Kind == "subscription.close");
+        Assert.Equal(("failed", "internal"), (failed.Outcome, failed.ErrorCode));
+    }
+
+    [Fact]
+    public async Task A_request_is_observed_by_its_route_template_and_the_call_by_its_entry()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration["Probe:Greeter"] = "en";
+        builder.Services.AddSingleton(new Store())
+            .AddSingleton<IAccessPolicy, TestAccess>()
+            .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
+            .AddSingleton(new ObservedEvents([_buffer], null))
+            .AddLeveeOperations(builder.Configuration);
+        await using var app = builder.Build();
+        app.MapLeveeOperations(_ => Ada);
+        await app.StartAsync(Ct);
+        using var http = app.GetTestClient();
+
+        using var sent = await http.PostAsync(new Uri("/ops/probe.echo", UriKind.Relative), new StringContent("""{"text":"hi"}""",
+            System.Text.Encoding.UTF8, "application/json"), Ct);
+        // The request's event is published once its response completes.
+        for (var i = 0; i < 100 && _buffer.Reader.Count < 2; i++)
+        {
+            await Task.Delay(10, Ct);
+        }
+
+        var observed = Observed();
+        Assert.Equal("http", Assert.Single(observed, e => e.Kind == "operation").Entry);
+        var request = Assert.Single(observed, e => e.Kind == "http");
+        Assert.Equal(new ProductEventHttp("/ops/{name}", "POST", 200), request.Http);
+        Assert.Equal(("POST /ops/{name}", "ada", "ok"), (request.Event, request.Subject, request.Outcome));
+    }
+
+    [Fact]
+    public async Task With_no_drain_nothing_is_observed_or_kept_for_one()
+    {
+        var dispatcher = DispatcherTests.Services(_store, new Outcomes()).GetRequiredService<Dispatcher>();
+
+        await dispatcher.SendAsync(new Heard("hi"), Ada, Ct);
+
+        Assert.Null(dispatcher.Events);
+    }
+
+    [Fact]
+    public void A_drains_filter_selects_by_type_source_and_outcome_and_always_keeps_what_it_lost()
+    {
+        var filter = new DrainFilter().On<Heard>().Outcomes(ProductEventOutcome.Ok).Where(e => e.Scope is null);
+        ProductEvent Of(Type type, string source = "observed", string outcome = "ok") =>
+            new() { EventId = "1", Source = source, Kind = "operation", Event = "x", At = default, Outcome = outcome, Declared = type };
+
+        Assert.True(filter.Takes(Of(typeof(Heard))));
+        Assert.False(filter.Takes(Of(typeof(Echo))));
+        Assert.False(filter.Takes(Of(typeof(Heard), outcome: "refused")));
+        Assert.True(filter.Takes(Of(typeof(Echo)) with { Kind = ObservedFacts.DroppedKind }));
+        Assert.False(new DrainFilter().Committed().Takes(Of(typeof(Heard))));
+        Assert.False(new DrainFilter().Committed().TakesObserved);
+    }
+
+    [Fact]
+    public void A_batch_is_named_by_its_drain_source_and_first_event_so_a_retry_overwrites_it()
+    {
+        ProductEvent Event(string id) => new() { EventId = id, Source = "committed", Kind = "operation", Event = "x", At = default };
+        var first = new EventBatch("warehouse", ProductEventSource.Committed, [Event("0197:1")]);
+        var retried = new EventBatch("warehouse", ProductEventSource.Committed, [Event("0197:1"), Event("0198")]);
+
+        Assert.Equal(first.Id, retried.Id);
+        Assert.Equal("warehouse.committed.0197-1", first.Id);
+    }
+
+    [Fact]
+    public async Task The_file_drain_writes_a_file_per_batch_and_a_retry_replaces_it_whole()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"levee-events-{Guid.NewGuid():N}");
+        var drain = new JsonLinesEventDrain(directory);
+        ProductEvent Event(string id) => new() { EventId = id, Source = "committed", Kind = "operation", Event = "x", At = default };
+        try
+        {
+            await drain.DeliverAsync(new EventBatch("d", ProductEventSource.Committed, [Event("a")]), Ct);
+            await drain.DeliverAsync(new EventBatch("d", ProductEventSource.Committed, [Event("a"), Event("b")]), Ct);
+
+            var file = Assert.Single(Directory.GetFiles(directory));
+            var lines = await File.ReadAllLinesAsync(file, Ct);
+            Assert.Equal(["a", "b"], lines.Select(l => JsonDocument.Parse(l).RootElement.GetProperty("event_id").GetString()));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+}
