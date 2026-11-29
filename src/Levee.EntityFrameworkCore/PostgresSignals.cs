@@ -79,8 +79,8 @@ internal sealed partial class PostgresSignals<TContext>(TContext db, SignalHub<T
 
 /// <summary>
 /// One LISTEN connection per process, opened with the first watcher and reopened after a drop, fanning each signal out to
-/// the watchers of its kind in its scope. A watcher that falls behind loses its oldest signals, not the newest: each is a
-/// hint to read again.
+/// the watchers of its kind in its scope. A watcher that falls behind loses its oldest signals, not the newest, and is told
+/// to read again (a signal with no key) before the next one it reads, so what the lost ones named isn't missed.
 /// </summary>
 internal sealed partial class SignalHub<TContext>(IServiceScopeFactory scopes, ILogger<SignalHub<TContext>> log) : IAsyncDisposable
     where TContext : DbContext
@@ -93,11 +93,12 @@ internal sealed partial class SignalHub<TContext>(IServiceScopeFactory scopes, I
     /// <summary>Registered at the call, returned once Levee listens: a caller that watches, then reads, misses nothing between.</summary>
     public async Task<IAsyncEnumerable<ChangeSignal>> WatchAsync(string kind, WorkScope scope, CancellationToken ct)
     {
-        var channel = System.Threading.Channels.Channel.CreateBounded<ChangeSignal>(new BoundedChannelOptions(1024)
+        var lost = new Lost();
+        var channel = System.Threading.Channels.Channel.CreateBounded<ChangeSignal>(new BoundedChannelOptions(Capacity)
         {
             FullMode = BoundedChannelFullMode.DropOldest,
             SingleReader = true,
-        });
+        }, _ => Volatile.Write(ref lost.Any, true));
         _watchers[channel] = (kind, scope);
         // A watch never read is still let go when its caller stops.
         var stopped = ct.Register(() => _watchers.TryRemove(channel, out _));
@@ -111,15 +112,29 @@ internal sealed partial class SignalHub<TContext>(IServiceScopeFactory scopes, I
             await stopped.DisposeAsync().ConfigureAwait(false);
             throw;
         }
-        return ReadAsync(channel, stopped, ct);
+        return ReadAsync(channel, lost, kind, scope, stopped, ct);
     }
 
-    private async IAsyncEnumerable<ChangeSignal> ReadAsync(Channel<ChangeSignal> channel, CancellationTokenRegistration stopped, [EnumeratorCancellation] CancellationToken ct)
+    internal const int Capacity = 1024;
+
+    /// <summary>Whether a watch has lost a signal since it last read one.</summary>
+    private sealed class Lost
+    {
+        public bool Any;
+    }
+
+    private async IAsyncEnumerable<ChangeSignal> ReadAsync(Channel<ChangeSignal> channel, Lost lost, string kind, WorkScope scope,
+        CancellationTokenRegistration stopped, [EnumeratorCancellation] CancellationToken ct)
     {
         try
         {
             await foreach (var signal in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
             {
+                // What was lost was older than what's read now, so a read from here covers it.
+                if (Interlocked.Exchange(ref lost.Any, false))
+                {
+                    yield return new ChangeSignal(kind, null, scope.Key);
+                }
                 yield return signal;
             }
         }

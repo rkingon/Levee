@@ -120,6 +120,34 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task A_watch_that_falls_behind_is_told_to_read_again_before_what_it_kept()
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (acme, ada) = NewTenant();
+        using var watching = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var watch = (await dispatcher.SubscribeAsync(new WatchSignals(acme), ada, watching.Token)).Value.GetAsyncEnumerator(watching.Token);
+        Assert.True(await watch.MoveNextAsync());
+        var sent = SignalHub<SampleDbContext>.Capacity + 100;
+
+        // Unread, the watch holds the newest it can and loses the oldest.
+        await postgres.ExecuteAsync(
+            $"select pg_notify('levee_signals', json_build_object('kind', 'notes.changed', 'key', i::text, 'scope', '{acme}')::text) from generate_series(1, {sent}) i");
+        await Task.Delay(TimeSpan.FromSeconds(2), Ct);
+
+        var heard = new List<string>();
+        while (!heard.Contains($"{sent}") && await watch.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), Ct))
+        {
+            heard.Add(watch.Current);
+        }
+        Assert.Equal("*", heard[0]);
+        Assert.Equal($"{sent - SignalHub<SampleDbContext>.Capacity + 1}", heard[1]);
+        Assert.DoesNotContain("1", heard);
+        Assert.Single(heard, h => h == "*");
+        await watching.CancelAsync();
+    }
+
+    [Fact]
     public async Task A_signal_with_no_key_commits_with_its_operation()
     {
         using var host = Build();

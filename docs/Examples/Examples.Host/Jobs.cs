@@ -23,9 +23,11 @@ internal static class Processes
     // end-snippet
 
     // begin-snippet: periodic-job
-    // Registered once, where the app composes; Oxbow's elected node enqueues each run, under the name it persists.
-    public static IOxbowBuilder AddNightlyDigests(this IServiceCollection services) =>
-        services.AddLeveeOxbow(o => o.AddPeriodicJob("nightly-digests", PeriodicSchedule.Cron("0 2 * * *"), () => new NightlyDigests()))
+    // Registered once, where the app composes; Oxbow's elected node enqueues each run, under the name it persists. The run's
+    // day is taken as it's enqueued and stored with it, so a retry after midnight still works the same day.
+    public static IOxbowBuilder AddNightlyDigests(this IServiceCollection services, TimeProvider time) =>
+        services.AddLeveeOxbow(o => o.AddPeriodicJob("nightly-digests", PeriodicSchedule.Cron("0 2 * * *"),
+                () => new NightlyDigests(DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime))))
             .AddLeveeJobs()
             .AddWorker<NightlyDigests, NightlyDigestsWorker>();
     // end-snippet
@@ -33,16 +35,15 @@ internal static class Processes
 
 // begin-snippet: periodic-worker
 [JobKind("nightly_digests")]
-internal sealed record NightlyDigests : IJobArgs;
+internal sealed record NightlyDigests(DateOnly Day) : IJobArgs;
 
-internal sealed class NightlyDigestsWorker(Dispatcher dispatcher, TimeProvider time) : IWorker<NightlyDigests>
+internal sealed class NightlyDigestsWorker(Dispatcher dispatcher) : IWorker<NightlyDigests>
 {
     private static readonly SystemPrincipal Nightly = new("nightly-digests");
 
     public async Task WorkAsync(Job<NightlyDigests> job, CancellationToken ct)
     {
-        var day = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
-        var started = await dispatcher.SendAsync(new StartNightlyDigests(day), Nightly, ct);
+        var started = await dispatcher.SendAsync(new StartNightlyDigests(job.Args.Day), Nightly, ct);
         if (!started.IsSuccess)
         {
             throw new InvalidOperationException(started.Error.Message); // Oxbow retries the run

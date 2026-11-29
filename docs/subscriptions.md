@@ -29,7 +29,7 @@ internal sealed class WatchNotesHandler(IChangeSignals signals, Dispatcher dispa
 {
     public async IAsyncEnumerable<NoteView> SubscribeAsync(WatchNotes watch, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
     {
-        // Watch first, then read, then follow: nothing that commits in between is missed.
+        // Watch first, then read, then follow: what commits between the read and the first signal isn't missed.
         var changes = await signals.WatchAsync("notes.changed", ct);
         foreach (var note in await ReadAllAsync(watch, context, ct))
         {
@@ -37,12 +37,8 @@ internal sealed class WatchNotesHandler(IChangeSignals signals, Dispatcher dispa
         }
         await foreach (var change in changes.WithCancellation(ct))
         {
-            // No key: what changed while nothing listened isn't known, so read it all again.
-            var read = change.Key is null
-                ? await ReadAllAsync(watch, context, ct)
-                : await dispatcher.SendAsync(new GetNote(Guid.Parse(change.Key), watch.Tenant), context.Principal, ct) is { IsSuccess: true } one
-                    ? [one.Value]
-                    : [];
+            // No key: what changed isn't known (signals were lost, or nothing listened for a while), so read it all again.
+            var read = change.Key is null ? await ReadAllAsync(watch, context, ct) : await ReadOneAsync(watch, Guid.Parse(change.Key), context, ct);
             foreach (var note in read)
             {
                 yield return note;
@@ -51,8 +47,21 @@ internal sealed class WatchNotesHandler(IChangeSignals signals, Dispatcher dispa
     }
 
     // As the subscription's caller, in its scope: a signal is a reason to read, never the data.
-    private async Task<IReadOnlyList<NoteView>> ReadAllAsync(WatchNotes watch, SubscriptionContext context, CancellationToken ct) =>
-        await dispatcher.SendAsync(new ListNotes(watch.Tenant), context.Principal, ct) is { IsSuccess: true } all ? all.Value : [];
+    private async Task<IReadOnlyList<NoteView>> ReadAllAsync(WatchNotes watch, SubscriptionContext context, CancellationToken ct)
+    {
+        var all = await dispatcher.SendAsync(new ListNotes(watch.Tenant), context.Principal, ct);
+        return all.IsSuccess ? all.Value : throw Ended(all.Error);
+    }
+
+    private async Task<IReadOnlyList<NoteView>> ReadOneAsync(WatchNotes watch, Guid id, SubscriptionContext context, CancellationToken ct)
+    {
+        var one = await dispatcher.SendAsync(new GetNote(id, watch.Tenant), context.Principal, ct);
+        return one.IsSuccess ? [one.Value] : one.Error.Kind == ErrorKind.NotFound ? [] : throw Ended(one.Error);
+    }
+
+    // A read that fails ends the stream rather than leave its reader with a screen that no longer follows the store: its
+    // last event is an error, and the client opens it again.
+    private static InvalidOperationException Ended(Error error) => new($"{error.Code}: {error.Message}");
 }
 ```
 <!-- end-snippet -->
@@ -103,10 +112,11 @@ internal sealed class PostNoteHandler(INotes notes, IJobs jobs, IChangeSignals s
   watchers. A signal raised outside an operation, or by one that declares only reads, is refused.
 - **Watched in the subscription's scope:** `WatchAsync` is called from a subscription's handler and scoped by what the
   dispatcher authorized; nothing the handler passes widens it. A platform subscription hears every scope's.
-- **Nothing is missed.** `WatchAsync` returns once Levee is listening, so watch, read, then follow. A watch opened while
-  the listening connection is down waits until it's back; when it comes back, every watcher gets a signal with a null
-  key, since what committed meanwhile isn't known: read everything again.
-- **A watcher that falls behind** loses its oldest signals past 1,024, not its newest; each is only a reason to read.
+- **Watch, then read, then follow.** `WatchAsync` returns once Levee is listening, so a change that commits between the
+  read and the first signal is still heard. A watch opened while the listening connection is down waits until it's back.
+- **A signal with no key means read everything again:** what changed isn't known. Every watcher gets one when the
+  listening connection comes back (what committed meanwhile wasn't heard), and a watcher that fell behind gets one before
+  the next signal it reads (it kept the newest 1,024 and lost the older ones).
 - **One listening connection per process,** Levee's: an app opens none of its own (LEVEE018) and names Levee's channel in
   no SQL (LEVEE022).
 
@@ -134,7 +144,8 @@ Every subscription's items are `message` events, one wire for all of them. `Leve
 The status went out as the stream opened, so a failure after that is the stream's last event, never a status code:
 
 - **The handler throws, or yields an item its contract can't write:** the stream ends with `internal`, logged once with
-  its trace, as any failed operation is. In process, that's an `OperationFailedException` from the enumerator; over HTTP,
+  its trace, as any failed operation is. A read the handler can't make (the store unavailable, a refusal) ends it this
+  way too, as the example does, rather than leave a screen that has stopped following the store. In process, that's an `OperationFailedException` from the enumerator; over HTTP,
   the last `error` event, sent after the items already queued, never dropped.
 - **A recheck refuses:** the `error` event holds the refusal (`unauthenticated`, or the access policy's or an admission's
   code). When the host's own identity lookup fails, it's `caller.unconfirmed`, transient: open the stream again.

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Examples.Contracts;
 using Examples.Domain;
 using Levee;
@@ -64,19 +65,48 @@ internal sealed class SendDigest(IMailer mailer) : IProcess<DigestDue>
 {
     public async Task RunAsync(DigestDue due, ProcessContext context, CancellationToken ct)
     {
+        // The input carries its day, and what was done for it is recorded by tenant and day: a second run for a day already
+        // sent (an operator's rerun, a second nightly job) stops here.
+        var sent = await context.SendAsync(new DigestSent(due.Tenant, due.Day), ct);
+        if (!sent.IsSuccess)
+        {
+            Fail(sent.Error, context);
+        }
+        if (sent.Value)
+        {
+            return;
+        }
         // Each step is recorded once it succeeds: a later run (a retry, a snooze, a rescue) gets it back, not done again.
         var notes = await context.StepAsync("read the notes", t => context.SendAsync(new ListNotes(due.Tenant), t), ct);
         if (!notes.IsSuccess)
         {
-            context.Snooze(TimeSpan.FromMinutes(5));
+            Fail(notes.Error, context);
         }
+        // Keyed by tenant and day, from the input: the vendor answers a repeat of this send once.
         var digest = new Mail(due.Tenant, $"Notes for {due.Day}", string.Join("\n", notes.Value.Select(n => n.Text)));
-        var sent = await context.StepAsync("mail the digest", t => mailer.SendAsync(digest, $"digest:{due.Tenant}:{due.Day}", t), ct);
-        if (!sent.IsSuccess)
+        var mailed = await context.StepAsync("mail the digest", t => mailer.SendAsync(digest, $"digest:{due.Tenant}:{due.Day}", t), ct);
+        if (!mailed.IsSuccess)
         {
-            // A process that returns has completed: a failure it doesn't snooze on is thrown, so the run is retried.
-            throw new InvalidOperationException(sent.Error.Message);
+            Fail(mailed.Error, context);
         }
+        var recorded = await context.StepAsync("record the digest",
+            t => context.SendAsync(new RecordDigest(due.Tenant, due.Day, notes.Value.Count), t), ct);
+        if (!recorded.IsSuccess)
+        {
+            Fail(recorded.Error, context);
+        }
+    }
+
+    // A process that returns has completed, so a failure never falls through: an unavailable store or vendor comes back
+    // later (a snooze uses no attempt); anything else fails the run, retried until its attempts run out.
+    [DoesNotReturn]
+    private static void Fail(Error error, ProcessContext context)
+    {
+        if (error.Kind == ErrorKind.Unavailable)
+        {
+            context.Snooze(error.RetryAfter ?? TimeSpan.FromMinutes(5));
+        }
+        throw new InvalidOperationException($"{error.Code}: {error.Message}");
     }
 }
 // end-snippet
@@ -89,11 +119,36 @@ internal sealed class StartNightlyDigestsHandler(ITenants tenants, IJobs jobs) :
         var started = 0;
         foreach (var tenant in await tenants.ListAsync(ct))
         {
-            // One process per tenant, each retried and resumed on its own; Unique skips one already queued.
-            var digest = await jobs.StartAsync(new DigestDue(tenant.Key, operation.Day), new JobOptions(Unique: true), ct);
+            // One process per tenant and day, each retried and resumed on its own. Unique skips one still queued; one already
+            // done is stopped by its guard.
+            var digest = await jobs.StartAsync(new DigestDue(tenant.Key, operation.Day), new JobOptions(MaxAttempts: 5, Unique: true), ct);
             started += digest.Duplicate ? 0 : 1;
         }
         return started;
     }
 }
 // end-snippet
+
+[Port]
+public interface IDigests
+{
+    Task<bool> SentAsync(string tenant, DateOnly day, CancellationToken ct);
+
+    /// <summary>Once per tenant and day: recorded again, it changes nothing.</summary>
+    Task RecordAsync(string tenant, DateOnly day, int notes, CancellationToken ct);
+}
+
+internal sealed class DigestSentHandler(IDigests digests) : IOperationHandler<DigestSent, bool>
+{
+    public async Task<Result<bool>> HandleAsync(DigestSent operation, OperationContext context, CancellationToken ct) =>
+        await digests.SentAsync(operation.Tenant, operation.Day, ct);
+}
+
+internal sealed class RecordDigestHandler(IDigests digests) : IOperationHandler<RecordDigest, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(RecordDigest operation, OperationContext context, CancellationToken ct)
+    {
+        await digests.RecordAsync(operation.Tenant, operation.Day, operation.Notes, ct);
+        return Unit.Value;
+    }
+}

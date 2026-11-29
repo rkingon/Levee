@@ -22,3 +22,16 @@ public sealed record NotifyFollowers(Guid NoteId, string Tenant) : IOperation<Un
 [Operation("digests.start_nightly", "system", Summary = "Starts each tenant's nightly digest.", Internal = true, Platform = true,
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record StartNightlyDigests(DateOnly Day) : IOperation<int>;
+
+[Operation("digests.sent", "member", Summary = "Whether a tenant's digest for a day went out.", Internal = true)]
+public sealed record DigestSent(string Tenant, DateOnly Day) : IOperation<bool>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+[Operation("digests.record", "member", Summary = "Records that a tenant's digest for a day went out.", Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RecordDigest(string Tenant, DateOnly Day, int Notes) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}

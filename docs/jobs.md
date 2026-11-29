@@ -47,18 +47,23 @@ public sealed record NotifyFollowers(Guid NoteId, string Tenant) : IOperation<Un
 ```
 <!-- end-snippet -->
 
-Where the app composes, Oxbow joins the operation's transaction and `IJobs` goes on top:
+Where the app composes, Oxbow joins the operation's transaction and `IJobs` goes on top, and some process works every
+queue the app's jobs name (`mail` here):
 
-<!-- snippet: host -->
+<!-- snippet: queues -->
 ```csharp
-builder.Services.AddLeveeOperations(builder.Configuration); // generated: the catalog, the dispatcher, every handler and adapter, ports bound
-builder.Services.AddLeveePostgres<AppDbContext>();          // the unit of work
-builder.Services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 }) // Oxbow in the operation's transaction;
-    .AddLeveeJobs();                                        // IJobs on top. A process that works no queue runs none of its jobs
-builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the app's authorization
+// The API: works no queue, so it only enqueues; its jobs run where a process works their queue.
+public static IOxbowBuilder AddApiJobs(this IServiceCollection services) =>
+    services.AddLeveeOxbow().AddLeveeJobs();
 
-var app = builder.Build();
-app.MapLeveeOperations(Authentication.Principal);           // the caller, from the request: the app's authentication
+// The worker: works every queue the app's jobs name, "default" for one that names none.
+public static IOxbowBuilder AddWorkerJobs(this IServiceCollection services) =>
+    services.AddLeveeOxbow(o =>
+        {
+            o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
+            o.Queues["mail"] = new QueueOptions { MaxWorkers = 2 };
+        })
+        .AddLeveeJobs();
 ```
 <!-- end-snippet -->
 
@@ -126,7 +131,7 @@ internal sealed class NotifyFollowersHandler(INoteViews views, IMailer mailer) :
 
 A batch is one job per item, never a worker claiming rows (`for update skip locked`): each item is its own operation and
 transaction, changing one aggregate, retried on its own, and the job's handler checks what's persisted before it acts,
-since `Unique` only skips a job still to run. [Aggregates](aggregates.md) has the shape, with the test that holds it.
+since `Unique` only skips a job still to run (the digest's guard below is the same shape).
 
 ## Long-running work
 
@@ -144,28 +149,58 @@ internal sealed class SendDigest(IMailer mailer) : IProcess<DigestDue>
 {
     public async Task RunAsync(DigestDue due, ProcessContext context, CancellationToken ct)
     {
+        // The input carries its day, and what was done for it is recorded by tenant and day: a second run for a day already
+        // sent (an operator's rerun, a second nightly job) stops here.
+        var sent = await context.SendAsync(new DigestSent(due.Tenant, due.Day), ct);
+        if (!sent.IsSuccess)
+        {
+            Fail(sent.Error, context);
+        }
+        if (sent.Value)
+        {
+            return;
+        }
         // Each step is recorded once it succeeds: a later run (a retry, a snooze, a rescue) gets it back, not done again.
         var notes = await context.StepAsync("read the notes", t => context.SendAsync(new ListNotes(due.Tenant), t), ct);
         if (!notes.IsSuccess)
         {
-            context.Snooze(TimeSpan.FromMinutes(5));
+            Fail(notes.Error, context);
         }
+        // Keyed by tenant and day, from the input: the vendor answers a repeat of this send once.
         var digest = new Mail(due.Tenant, $"Notes for {due.Day}", string.Join("\n", notes.Value.Select(n => n.Text)));
-        var sent = await context.StepAsync("mail the digest", t => mailer.SendAsync(digest, $"digest:{due.Tenant}:{due.Day}", t), ct);
-        if (!sent.IsSuccess)
+        var mailed = await context.StepAsync("mail the digest", t => mailer.SendAsync(digest, $"digest:{due.Tenant}:{due.Day}", t), ct);
+        if (!mailed.IsSuccess)
         {
-            // A process that returns has completed: a failure it doesn't snooze on is thrown, so the run is retried.
-            throw new InvalidOperationException(sent.Error.Message);
+            Fail(mailed.Error, context);
         }
+        var recorded = await context.StepAsync("record the digest",
+            t => context.SendAsync(new RecordDigest(due.Tenant, due.Day, notes.Value.Count), t), ct);
+        if (!recorded.IsSuccess)
+        {
+            Fail(recorded.Error, context);
+        }
+    }
+
+    // A process that returns has completed, so a failure never falls through: an unavailable store or vendor comes back
+    // later (a snooze uses no attempt); anything else fails the run, retried until its attempts run out.
+    [DoesNotReturn]
+    private static void Fail(Error error, ProcessContext context)
+    {
+        if (error.Kind == ErrorKind.Unavailable)
+        {
+            context.Snooze(error.RetryAfter ?? TimeSpan.FromMinutes(5));
+        }
+        throw new InvalidOperationException($"{error.Code}: {error.Message}");
     }
 }
 ```
 <!-- end-snippet -->
 
-A run that's retried, or that snoozes (`context.Snooze(delay)`), starts again from the top. A snooze isn't an attempt,
-so `context.Attempt` doesn't say where a process is: its steps and what its operations committed do. A process that
-returns has completed, so a step's failure is never dropped: snooze to come back, or throw to fail the run, which is
-retried until its attempts run out.
+A run that's retried, or that snoozes (`context.Snooze(delay)`), starts again from the top. A process that returns has
+completed, so a failure never falls through: an unavailable store or vendor snoozes, and anything else (a refusal, a
+bug) throws, failing the run, which is retried until its attempts (`MaxAttempts`) run out. A snooze isn't an attempt, so
+snoozing on a failure that won't pass (a caller who lost access) would come back forever; and `context.Attempt` doesn't
+say where a process is: its steps and what its operations committed do.
 
 ### Steps
 
@@ -174,8 +209,7 @@ failed attempt, a snooze, a rescue) gets the recorded result back instead of run
 
 - **A step answers a `Result`.** Only a success is recorded; a failure is answered as it is, and the next run tries the
   step again.
-- **At least once.** A result is recorded after its step runs, so a run that dies in between runs it again: a vendor call
-  takes a key, as a job's does.
+- **A vendor call in a step takes a key** from the process's input, as a job's does, so the vendor answers a repeat once.
 - **It sends only what may run again.** An operation a process sends (from a step, its context, or a helper it hands the
   principal to) declaring `Idempotency.None` is a bug, answered `internal` before its handler runs.
 - **Names identify results.** Name a step for what it does, unique in the process; renaming it runs it again.
@@ -203,9 +237,11 @@ history survives a change of schedule.
 
 <!-- snippet: periodic-job -->
 ```csharp
-// Registered once, where the app composes; Oxbow's elected node enqueues each run, under the name it persists.
-public static IOxbowBuilder AddNightlyDigests(this IServiceCollection services) =>
-    services.AddLeveeOxbow(o => o.AddPeriodicJob("nightly-digests", PeriodicSchedule.Cron("0 2 * * *"), () => new NightlyDigests()))
+// Registered once, where the app composes; Oxbow's elected node enqueues each run, under the name it persists. The run's
+// day is taken as it's enqueued and stored with it, so a retry after midnight still works the same day.
+public static IOxbowBuilder AddNightlyDigests(this IServiceCollection services, TimeProvider time) =>
+    services.AddLeveeOxbow(o => o.AddPeriodicJob("nightly-digests", PeriodicSchedule.Cron("0 2 * * *"),
+            () => new NightlyDigests(DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime))))
         .AddLeveeJobs()
         .AddWorker<NightlyDigests, NightlyDigestsWorker>();
 ```
@@ -216,16 +252,15 @@ Its worker sends an operation as the system, where the app composes, which makes
 <!-- snippet: periodic-worker -->
 ```csharp
 [JobKind("nightly_digests")]
-internal sealed record NightlyDigests : IJobArgs;
+internal sealed record NightlyDigests(DateOnly Day) : IJobArgs;
 
-internal sealed class NightlyDigestsWorker(Dispatcher dispatcher, TimeProvider time) : IWorker<NightlyDigests>
+internal sealed class NightlyDigestsWorker(Dispatcher dispatcher) : IWorker<NightlyDigests>
 {
     private static readonly SystemPrincipal Nightly = new("nightly-digests");
 
     public async Task WorkAsync(Job<NightlyDigests> job, CancellationToken ct)
     {
-        var day = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
-        var started = await dispatcher.SendAsync(new StartNightlyDigests(day), Nightly, ct);
+        var started = await dispatcher.SendAsync(new StartNightlyDigests(job.Args.Day), Nightly, ct);
         if (!started.IsSuccess)
         {
             throw new InvalidOperationException(started.Error.Message); // Oxbow retries the run
@@ -235,8 +270,9 @@ internal sealed class NightlyDigestsWorker(Dispatcher dispatcher, TimeProvider t
 ```
 <!-- end-snippet -->
 
-That operation is `Internal`, so no client can send it, and `Platform`, to see every tenant. It starts a process per
-tenant, so each tenant's run retries and resumes on its own:
+The run's day is in its job's input, taken as the run is enqueued, so a retry after midnight still works that day.
+The operation is `Internal`, so no client can send it, and `Platform`, to see every tenant. It starts a process per
+tenant and day, so each tenant's run retries and resumes on its own:
 
 <!-- snippet: process-start -->
 ```csharp
@@ -247,8 +283,9 @@ internal sealed class StartNightlyDigestsHandler(ITenants tenants, IJobs jobs) :
         var started = 0;
         foreach (var tenant in await tenants.ListAsync(ct))
         {
-            // One process per tenant, each retried and resumed on its own; Unique skips one already queued.
-            var digest = await jobs.StartAsync(new DigestDue(tenant.Key, operation.Day), new JobOptions(Unique: true), ct);
+            // One process per tenant and day, each retried and resumed on its own. Unique skips one still queued; one already
+            // done is stopped by its guard.
+            var digest = await jobs.StartAsync(new DigestDue(tenant.Key, operation.Day), new JobOptions(MaxAttempts: 5, Unique: true), ct);
             started += digest.Duplicate ? 0 : 1;
         }
         return started;
@@ -257,28 +294,15 @@ internal sealed class StartNightlyDigestsHandler(ITenants tenants, IJobs jobs) :
 ```
 <!-- end-snippet -->
 
+`Unique` skips a process still to run, and nothing once it has: another run for the same day (a retry of the nightly
+run after some of its processes finished, a run started by hand) starts it again. The guard each process checks first,
+its digest recorded for that tenant and day, stops it there.
+
 ## Which process works which queue
 
 Every process registers every worker through the shared composition; each chooses only which queues it works. A process
 that works no queue only enqueues, and may enqueue kinds other processes work: its jobs run where a process works their
-queue.
-
-<!-- snippet: queues -->
-```csharp
-// The API: works no queue, so it only enqueues; its jobs run where a process works their queue.
-public static IOxbowBuilder AddApiJobs(this IServiceCollection services) =>
-    services.AddLeveeOxbow().AddLeveeJobs();
-
-// The worker: works every queue the app's jobs name, "default" for one that names none.
-public static IOxbowBuilder AddWorkerJobs(this IServiceCollection services) =>
-    services.AddLeveeOxbow(o =>
-        {
-            o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
-            o.Queues["mail"] = new QueueOptions { MaxWorkers = 2 };
-        })
-        .AddLeveeJobs();
-```
-<!-- end-snippet -->
+queue, as the API's do above.
 
 An app with one process works `default` and every queue it names, or its jobs sit in `oxbow_job` and never run.
 

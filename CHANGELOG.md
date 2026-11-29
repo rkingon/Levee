@@ -114,6 +114,9 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   calls, still writes a record naming none. Neither is executable by `PUBLIC` any more (Postgres grants a new function to
   it, and the five-argument one was, since alpha.1): `Upgrade` revokes it, and `Grants` grants both to the runtime role.
   The audit's insert policies hold them when the schema's owner is an ordinary role.
+- A subscription's watch that falls behind is told to read again: it still keeps the newest 1,024 signals and loses the
+  older ones, and now gets a signal with no key before the next one it reads, as after a dropped listening connection.
+  Before, the lost signals' changes went unheard until something changed again.
 
 ### Levee.Testing
 - `LeveePostgresOptions.Jobs`: Oxbow's grants after Levee's, and its tables unless `JobsSchema` is off, as
