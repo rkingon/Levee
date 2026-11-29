@@ -126,7 +126,7 @@ public sealed class WebRulesTests
         var messages = Messages(output, "LEVEE027").ToList();
         Assert.Equal(2, messages.Count);
         Assert.Contains(messages, m => m.StartsWith("<x-mony> is an element's tag (its prefix, x-, is this web's elements')", StringComparison.Ordinal)
-            && m.Contains("add ui/src/elements/x-mony.ts, export default class XMony extends LeveeElement", StringComparison.Ordinal));
+            && m.Contains("add ui/src/elements/x-mony.ts (in the app's shared Web project when more than one web shows it), export default class XMony extends LeveeElement", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.StartsWith("<levee-toast> is an element's tag", StringComparison.Ordinal));
     }
 
@@ -155,8 +155,59 @@ public sealed class WebRulesTests
             ("ui/src/elements/x-chart.ts", "export default class XChart {}")));
 
         var error = Assert.Single(output.Errors, d => d.Id == "LEVEE027");
-        Assert.StartsWith("ui/src/elements/x-chart.ts is an element no markup in this web shows", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.StartsWith("ui/src/elements/x-chart.ts is an element no markup shows", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         Assert.Equal("/app/App.Web/ui/src/elements/x-chart.ts", error.Location.GetLineSpan().Path);
+    }
+
+    /// <summary>A web of the app at /app, referencing the app's shared Web project, whose element files its build adds.</summary>
+    private static Task<Probe.Output> SharedAppWeb(string project, params (string Path, string Text)[] files) =>
+        Web(files: files.ToDictionary(f => $"/app/{f.Path}", f => f.Text, StringComparer.Ordinal),
+            properties: new Dictionary<string, string> { ["ProjectDir"] = $"/app/{project}/" });
+
+    [Fact]
+    public async Task A_webs_tag_resolves_against_its_shared_projects_elements_and_its_own()
+    {
+        var output = await SharedAppWeb("App.Site",
+            ("App.Site/Components/Pages/Home.razor", "@page \"/\"\n<acme-time><time></time></acme-time>\n<acme-count><input /></acme-count>"),
+            ("App.Site/ui/src/elements/acme-count.ts", "export default class AcmeCount {}"),
+            ("App.Web/ui/src/elements/acme-time.ts", "export default class AcmeTime {}"),
+            ("App.Web/ui/src/elements/acme-chart.ts", "export default class AcmeChart {}"));
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task A_webs_misspelled_tag_with_its_shared_projects_prefix_is_refused()
+    {
+        var output = await SharedAppWeb("App.Site",
+            ("App.Site/Components/Pages/Home.razor", "@page \"/\"\n<acme-tme></acme-tme>"),
+            ("App.Web/ui/src/elements/acme-time.ts", "export default class AcmeTime {}"));
+
+        Assert.StartsWith("<acme-tme> is an element's tag (its prefix, acme-, is this web's elements')", Assert.Single(Messages(output, "LEVEE027")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_shared_projects_element_a_web_beside_it_shows_is_used()
+    {
+        var output = await SharedAppWeb("App.Web",
+            ("App.Web/Components/PageWide.razor", "<levee-toasts></levee-toasts>"),
+            ("App.Web/ui/src/elements/acme-time.ts", "export default class AcmeTime {}"),
+            ("App.Web/obj/Debug/net10.0/levee-webs.markup", "<p>Answered at <acme-time><time></time></acme-time></p>"));
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task A_shared_projects_element_no_web_shows_is_refused_where_its_defined()
+    {
+        var output = await SharedAppWeb("App.Web",
+            ("App.Web/Components/PageWide.razor", "<levee-toasts></levee-toasts>"),
+            ("App.Web/ui/src/elements/acme-time.ts", "export default class AcmeTime {}"),
+            ("App.Web/obj/Debug/net10.0/levee-webs.markup", "<p>@* <acme-time></acme-time> *@</p>"));
+
+        var error = Assert.Single(output.Errors, d => d.Id == "LEVEE027");
+        Assert.StartsWith("ui/src/elements/acme-time.ts is an element no markup shows", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal("/app/App.Web/ui/src/elements/acme-time.ts", error.Location.GetLineSpan().Path);
     }
 
     [Fact]

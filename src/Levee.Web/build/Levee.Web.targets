@@ -15,18 +15,69 @@
     has them before the host starts Vite; a publish). Nothing ships to npm: the web's vite.config.ts imports levee() from
     ./.levee/vite.js, which aliases 'levee' to the runtime. The folder ignores itself, so it's never committed.
   -->
-  <Target Name="LeveeWebUi" BeforeTargets="BeforeBuild" Condition="Exists('$(LeveeWebUi)/package.json')">
+  <Target Name="LeveeWebUi" BeforeTargets="BeforeBuild" DependsOnTargets="_LeveeWebShared" Condition="Exists('$(LeveeWebUi)/package.json')">
     <ItemGroup>
       <_LeveeWebFile Include="$(_LeveeWebPackageUi)vite.js;$(_LeveeWebPackageUi)vite.d.ts;$(_LeveeWebPackageUi)checks.js;$(_LeveeWebPackageUi)rules.json;$(_LeveeWebPackageUi)theme.css;$(_LeveeWebPackageUi)tsconfig.base.json" />
       <_LeveeWebRuntime Include="$(_LeveeWebPackageUi)runtime/**/*.ts" />
       <_LeveeWebCopied Include="@(_LeveeWebFile->'$(_LeveeWebLevee)%(Filename)%(Extension)')" />
       <_LeveeWebCopied Include="@(_LeveeWebRuntime->'$(_LeveeWebLevee)runtime/%(RecursiveDir)%(Filename)%(Extension)')" />
-      <_LeveeWebStale Include="$(_LeveeWebLevee)**/*" Exclude="@(_LeveeWebCopied);$(_LeveeWebLevee).gitignore" />
+      <_LeveeWebStale Include="$(_LeveeWebLevee)**/*" Exclude="@(_LeveeWebCopied);$(_LeveeWebLevee).gitignore;$(_LeveeWebLevee)shared.json;$(_LeveeWebLevee)shared.css" />
+      <_LeveeWebSharedSource Include="@(_LeveeWebSharedProject)" Condition="'@(_LeveeWebSharedProject)' != ''">
+        <FromLevee>$([MSBuild]::MakeRelative('$(_LeveeWebLevee)', '%(Identity)').Replace('\', '/'))</FromLevee>
+        <Absolute>$([System.String]::Copy('%(Identity)').Replace('\', '/'))</Absolute>
+      </_LeveeWebSharedSource>
     </ItemGroup>
     <Delete Files="@(_LeveeWebStale)" />
     <Copy SourceFiles="@(_LeveeWebFile)" DestinationFolder="$(_LeveeWebLevee)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_LeveeWebRuntime)" DestinationFiles="@(_LeveeWebRuntime->'$(_LeveeWebLevee)runtime/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <WriteLinesToFile File="$(_LeveeWebLevee).gitignore" Lines="# Levee.Web's, copied in by the build: never committed.;*" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <!-- The shared Web projects, for levee() (their elements loaded, their scripts held to the rules) and for Tailwind (theme.css imports shared.css). -->
+    <PropertyGroup>
+      <_LeveeWebSharedJson>@(_LeveeWebSharedSource->'&quot;%(Absolute)&quot;', ', ')</_LeveeWebSharedJson>
+      <_LeveeWebSharedCss>@(_LeveeWebSharedSource->'@source &quot;%(FromLevee)/**/*.razor&quot;%3B;@source &quot;%(FromLevee)/**/*.cs&quot;%3B;@source &quot;%(FromLevee)/ui/src&quot;%3B')</_LeveeWebSharedCss>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_LeveeWebLevee)shared.json" Lines="{ &quot;projects&quot;: [$(_LeveeWebSharedJson)] }" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile File="$(_LeveeWebLevee)shared.css" Lines="/* The app's shared Web projects this web references: their markup, C# class lists and elements. */;$(_LeveeWebSharedCss)"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <!-- A project with Levee.Web answers its directory to a web that references it: the web's shared Web project. -->
+  <Target Name="LeveeWebProjectDirectory" Returns="$(MSBuildProjectDirectory)" />
+
+  <!-- The shared Web projects this web references: each a project with Levee.Web, whose elements the web's pages may show. -->
+  <Target Name="_LeveeWebShared" Condition="Exists('$(LeveeWebUi)/package.json')">
+    <MSBuild Projects="@(ProjectReference)" Targets="LeveeWebProjectDirectory" SkipNonexistentTargets="true" BuildInParallel="$(BuildInParallel)"
+             RemoveProperties="TargetFramework;RuntimeIdentifier;SelfContained">
+      <Output TaskParameter="TargetOutputs" ItemName="_LeveeWebSharedProject" />
+    </MSBuild>
+  </Target>
+
+  <!-- A shared project's element files are this web's too, so LEVEE027 resolves a tag against both. -->
+  <Target Name="_LeveeWebSharedElements" BeforeTargets="CoreCompile" DependsOnTargets="_LeveeWebShared" Condition="Exists('$(LeveeWebUi)/package.json')">
+    <ItemGroup>
+      <AdditionalFiles Include="%(_LeveeWebSharedProject.Identity)/ui/src/elements/*.ts"
+                       Exclude="%(_LeveeWebSharedProject.Identity)/ui/src/elements/*.d.ts;%(_LeveeWebSharedProject.Identity)/ui/src/elements/*.test.ts" />
+    </ItemGroup>
+  </Target>
+
+  <!--
+    A shared Web project (elements of its own, no Vite project) is shown by the app's webs beside it: their markup, copied
+    into one file in obj, so LEVEE027 counts an element a web shows as used. A copy, since a .razor file given to a project's
+    analyzers is compiled by its Razor generator too.
+  -->
+  <Target Name="_LeveeWebBesideMarkup" BeforeTargets="CoreCompile" Condition="!Exists('$(LeveeWebUi)/package.json') and Exists('$(LeveeWebUi)/src/elements')">
+    <ItemGroup>
+      <_LeveeWebBeside Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..'))*/ui/package.json" />
+      <_LeveeWebBesideMarkup Include="$([System.IO.Path]::GetFullPath('%(_LeveeWebBeside.RootDir)%(_LeveeWebBeside.Directory)..'))/**/*.razor" />
+    </ItemGroup>
+    <ReadLinesFromFile File="%(_LeveeWebBesideMarkup.FullPath)" Condition="'@(_LeveeWebBesideMarkup)' != ''">
+      <Output TaskParameter="Lines" ItemName="_LeveeWebBesideLine" />
+    </ReadLinesFromFile>
+    <WriteLinesToFile File="$(IntermediateOutputPath)levee-webs.markup" Lines="@(_LeveeWebBesideLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <AdditionalFiles Include="$(IntermediateOutputPath)levee-webs.markup" />
+      <FileWrites Include="$(IntermediateOutputPath)levee-webs.markup" />
+    </ItemGroup>
   </Target>
 
   <!--

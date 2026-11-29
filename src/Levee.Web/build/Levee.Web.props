@@ -8,5 +8,7 @@
   <ItemGroup>
     <!-- A prefix the web's element tags share beyond the ones its element files name (x for <x-money>), read by LEVEE027. -->
     <CompilerVisibleProperty Include="LeveeElementPrefix" />
+    <!-- Which element files are the project's own, and which a shared Web project's it references (LEVEE027). -->
+    <CompilerVisibleProperty Include="ProjectDir" />
   </ItemGroup>
 </Project>

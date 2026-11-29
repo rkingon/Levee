@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,14 +11,22 @@ const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const outputs = [];
 after(() => outputs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
-async function built(fixture) {
+/** @param {string[]} [shared] the shared Web projects the web's build lists in .levee/shared.json, relative to the fixture */
+async function built(fixture, web = '.', shared = []) {
   const webRoot = mkdtempSync(join(tmpdir(), 'levee-vite-'));
   outputs.push(webRoot);
+  const root = join(fixtures, fixture, web, 'ui');
+  const levees = join(root, '.levee');
+  if (shared.length > 0) {
+    mkdirSync(levees, { recursive: true });
+    writeFileSync(join(levees, 'shared.json'), JSON.stringify({ projects: shared.map((project) => join(fixtures, fixture, project)) }));
+  }
   process.env.LEVEE_WEB_ROOT = webRoot;
   try {
-    await build({ root: join(fixtures, fixture, 'ui'), configFile: false, logLevel: 'silent', plugins: [levee()] });
+    await build({ root, configFile: false, logLevel: 'silent', plugins: [levee()] });
   } finally {
     delete process.env.LEVEE_WEB_ROOT;
+    rmSync(levees, { recursive: true, force: true });
   }
   return join(webRoot, 'dist');
 }
@@ -39,6 +47,21 @@ describe('levee()', () => {
       assert.match(error.message, /x-bad\.ts\(3,1\): error LEVEE028: /);
       assert.match(error.message, /x-bad\.ts\(3,1\): error LEVEE033: /);
       assert.match(error.message, /x-bad\.ts\(7,5\): error LEVEE031: /);
+      return true;
+    });
+  });
+
+  it("builds a shared Web project's element as a chunk of its own, loaded by its tag", async () => {
+    const dist = await built('shared', 'App.Site', ['App.Web']);
+    const manifest = JSON.parse(readFileSync(join(dist, '.vite', 'manifest.json'), 'utf8'));
+    const [key, element] = Object.entries(manifest).find(([name]) => name.endsWith('App.Web/ui/src/elements/acme-time.ts')) ?? [];
+    assert.ok(element?.isDynamicEntry, `the shared element is a chunk the loader imports, never the entry's: ${Object.keys(manifest).join(', ')}`);
+    assert.ok(!(manifest['src/main.ts'].imports ?? []).includes(key));
+  });
+
+  it("holds a shared Web project's elements to the rules", async () => {
+    await assert.rejects(built('shared-bad', 'App.Site', ['App.Web']), (error) => {
+      assert.match(error.message, /acme-bad\.ts\(3,1\): error LEVEE028: /);
       return true;
     });
   });

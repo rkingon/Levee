@@ -11,12 +11,22 @@ namespace Levee.Analyzers;
 /// A project that references Levee.Web is held to its stack. LEVEE025: pages render on the server, statically (no interactive
 /// render mode, no Blazor script, no Razor Pages or MVC views). LEVEE026: no scoped CSS, which Tailwind never sees. LEVEE027:
 /// a tag with the web's elements' prefix has its element file, and an element file is shown by some markup. Levee.Web's Vite
-/// plugin holds the scripts themselves; this reads the markup Razor gives the analyzers and the files Levee.Web's targets add.
+/// plugin holds the scripts themselves; this reads the markup Razor gives the analyzers and the files Levee.Web's targets add:
+/// a web's element files and those of the shared Web projects it references, and, in a shared project, the markup of the
+/// app's webs beside it (<see cref="WebsMarkup"/>).
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class WebAnalyzer : DiagnosticAnalyzer
 {
     private const string PrefixProperty = "build_property.LeveeElementPrefix";
+
+    private const string ProjectDirProperty = "build_property.ProjectDir";
+
+    /// <summary>
+    /// What Levee.Web's targets write in a shared Web project's obj: the markup of the app's webs beside it, which may show its
+    /// elements. A copy, since a .razor file given to a project's analyzers is compiled by its Razor generator too.
+    /// </summary>
+    internal const string WebsMarkup = "levee-webs.markup";
 
     /// <summary>The page-wide elements Levee.Web's runtime has (ui/runtime/elements): a layout shows them, no web writes them.</summary>
     internal static readonly ImmutableArray<string> LeveeTags = ImmutableArray.Create("levee-failure", "levee-focus", "levee-toasts");
@@ -103,7 +113,8 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
         if (Markup.IsElement(path))
         {
             var tag = Path.GetFileNameWithoutExtension(path);
-            if (!web.Shown.Contains(tag))
+            // A shared project's element is held where it's defined, against every web's markup, not in each web that may show it.
+            if (web.Owns(path) && !web.Shown.Contains(tag))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebElementUnused, Whole(path), tag));
             }
@@ -145,14 +156,19 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
         return Location.Create(path, span, text.Lines.GetLinePositionSpan(span));
     }
 
-    /// <summary>The web's element files and the tags its markup shows, read once for a compilation.</summary>
-    private sealed class Markup(ImmutableHashSet<string> elements, ImmutableHashSet<string> prefixes, ImmutableHashSet<string> shown)
+    /// <summary>The web's element files (its own and its shared projects'), and the tags its markup shows, read once for a compilation.</summary>
+    private sealed class Markup(ImmutableHashSet<string> elements, ImmutableHashSet<string> prefixes, ImmutableHashSet<string> shown, string? project)
     {
         public ImmutableHashSet<string> Elements { get; } = elements;
 
         public ImmutableHashSet<string> Prefixes { get; } = prefixes;
 
         public ImmutableHashSet<string> Shown { get; } = shown;
+
+        /// <summary>Whether a file is the project's own rather than a shared Web project's it references.</summary>
+        public bool Owns(string path) => project is null || Normalized(path).StartsWith(project, StringComparison.OrdinalIgnoreCase);
+
+        private static string Normalized(string path) => path.Replace('\\', '/');
 
         /// <summary>A web's element file: ui/src/elements/&lt;tag&gt;.ts.</summary>
         public static bool IsElement(string path)
@@ -173,10 +189,14 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
             {
                 prefixes = prefixes.Add(prefix);
             }
-            var shown = options.AdditionalFiles.Where(f => f.Path.EndsWith(".razor", StringComparison.OrdinalIgnoreCase))
+            var shown = options.AdditionalFiles
+                .Where(f => f.Path.EndsWith(".razor", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(f.Path) == WebsMarkup)
                 .SelectMany(f => f.GetText(ct) is { } text ? Tag.Matches(Uncommented(text.ToString())).Cast<Match>().Select(m => m.Groups[1].Value) : [])
                 .ToImmutableHashSet();
-            return new Markup(elements.Union(LeveeTags), prefixes, shown);
+            var project = options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(ProjectDirProperty, out var dir) && dir.Trim().Length > 0
+                ? Normalized(dir.Trim()).TrimEnd('/') + "/"
+                : null;
+            return new Markup(elements.Union(LeveeTags), prefixes, shown, project);
         }
     }
 }

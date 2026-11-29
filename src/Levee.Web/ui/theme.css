@@ -9,6 +9,8 @@
 
 @import "tailwindcss/preflight.css" layer(base);
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
+/* The app's shared Web projects this web references, its build writes: their markup, class lists and elements, scanned too. */
+@import "./shared.css";
 
 /* The web's markup: its components and pages, its C# class lists, and its elements' scripts. */
 @source "../../**/*.razor";

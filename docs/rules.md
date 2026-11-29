@@ -956,6 +956,11 @@ written), and the markup it wraps silently does nothing; an element file no mark
 web's `.razor` files and its element files; the prefixes are those of its element files, Levee's own (`levee-`), and
 `<LeveeElementPrefix>` when the web sets one before its first element.
 
+An element more than one web shows lives in the app's shared Web project (`src/<App>.Web/ui/src/elements`). A web's tag
+resolves against its own elements and those of every shared Web project it references; a shared project's element is
+held where it's defined, counted as shown when its own markup or a web's beside it shows it (its build reads the markup
+of each project next to it with a Vite project, `../*/ui/package.json`).
+
 ```razor
 @* Wrong: ui/src/elements/x-money.ts exists, but the tag is misspelled *@
 <x-mony><input name="amount" /></x-mony>
