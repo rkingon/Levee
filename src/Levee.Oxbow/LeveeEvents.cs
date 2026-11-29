@@ -136,6 +136,17 @@ internal sealed class Drains(IServiceProvider services, OperationCatalog catalog
 
     public OperationCatalog Catalog => catalog;
 
+    private readonly Lazy<IReadOnlySet<string>> _declared = new(() =>
+        catalog.All.Select(d => d.InputType.Assembly)
+            .Concat(services.GetServices<DrainRegistration>().SelectMany(r => r.Options.Filter.Types).Select(t => t.Assembly))
+            .Distinct()
+            .SelectMany(a => a.GetCustomAttributes(typeof(LeveeEventAttribute), inherit: false).OfType<LeveeEventAttribute>())
+            .Select(e => EventFacts.EventOf(e.Event))
+            .ToHashSet(StringComparer.Ordinal));
+
+    /// <summary>The names of the events the app declares, as the catalog lists them: what a declared event is known by.</summary>
+    public IReadOnlySet<string> Declared => _declared.Value;
+
     public async ValueTask DisposeAsync()
     {
         if (_drains.IsValueCreated)
@@ -162,39 +173,64 @@ internal sealed record Drain(DrainRegistration Registration, IEventDrain Sink, N
 /// </summary>
 internal static class DrainSql
 {
-    /// <summary>The drain's cursor the first time: the audit's beginning, or just below the oldest transaction running now, so whatever commits from now is read.</summary>
+    /// <summary>
+    /// The drain's cursor the first time. From the beginning: the audit's first record. From now: just below the oldest
+    /// transaction running, with the snapshot taken then, so a record that had committed (its transaction visible in it) is
+    /// skipped, and one still running then is read once it commits.
+    /// </summary>
     public static async Task StartAsync(NpgsqlConnection connection, string schema, string drain, EventsFrom from, CancellationToken ct)
     {
         await using var start = new NpgsqlCommand(from == EventsFrom.Beginning
             ? $"insert into {schema}.levee_event_cursor (drain) values ($1) on conflict do nothing"
             : $"""
-                insert into {schema}.levee_event_cursor (drain, txid, id)
-                  values ($1, ((pg_snapshot_xmin(pg_current_snapshot())::text::numeric - 1)::text)::xid8, 'ffffffff-ffff-ffff-ffff-ffffffffffff')
+                insert into {schema}.levee_event_cursor (drain, txid, id, since)
+                  select $1, ((pg_snapshot_xmin(s)::text::numeric - 1)::text)::xid8, 'ffffffff-ffff-ffff-ffff-ffffffffffff', s
+                  from pg_current_snapshot() s
                   on conflict do nothing
                 """, connection);
         start.Parameters.AddWithValue(drain);
         await start.ExecuteNonQueryAsync(ct);
     }
 
-    /// <summary>Whether this run holds the drain: one run at a time, whatever Oxbow's uniqueness lets through (a rescue, a manual run).</summary>
-    public static async Task<bool> HoldAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string drain, CancellationToken ct)
+    private static string Key(string drain) => $"hashtextextended('levee_event_cursor:' || {Literal(drain)}, 0)";
+
+    private static string Literal(string text) => "'" + text.Replace("'", "''", StringComparison.Ordinal) + "'";
+
+    /// <summary>
+    /// Whether this run holds the drain, for as long as its connection does: one run at a time, whatever Oxbow's uniqueness
+    /// lets through (a rescue, a manual run), across the transactions a run commits in.
+    /// </summary>
+    public static async Task<bool> HoldAsync(NpgsqlConnection connection, string drain, CancellationToken ct)
     {
-        await using var hold = new NpgsqlCommand("select pg_try_advisory_xact_lock(hashtextextended('levee_event_cursor:' || $1, 0))", connection, transaction);
-        hold.Parameters.AddWithValue(drain);
+        await using var hold = new NpgsqlCommand($"select pg_try_advisory_lock({Key(drain)})", connection);
         return (bool)(await hold.ExecuteScalarAsync(ct))!;
     }
 
-    public static async Task<(string Txid, Guid Id)?> CursorAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, string drain,
-        CancellationToken ct)
+    public static async Task ReleaseAsync(NpgsqlConnection connection, string drain)
     {
-        await using var read = new NpgsqlCommand($"select txid::text, id from {schema}.levee_event_cursor where drain = $1", connection, transaction);
-        read.Parameters.AddWithValue(drain);
-        await using var reader = await read.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? (reader.GetString(0), reader.GetGuid(1)) : null;
+        await using var release = new NpgsqlCommand($"select pg_advisory_unlock({Key(drain)})", connection);
+        await release.ExecuteScalarAsync(CancellationToken.None);
     }
 
-    public static async Task<List<AuditRow>> BatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, (string Txid, Guid Id) after,
-        int size, CancellationToken ct)
+    public static async Task<Cursor?> CursorAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, string drain, CancellationToken ct)
+    {
+        await using var read = new NpgsqlCommand($"""
+            select txid::text, id, since::text, pending_txid::text, pending_id from {schema}.levee_event_cursor where drain = $1
+            """, connection, transaction);
+        read.Parameters.AddWithValue(drain);
+        await using var reader = await read.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? new Cursor(reader.GetString(0), reader.GetGuid(1), reader.IsDBNull(2) ? null : reader.GetString(2),
+                reader.IsDBNull(3) ? null : (reader.GetString(3), reader.GetGuid(4)))
+            : null;
+    }
+
+    /// <summary>
+    /// The records past the cursor: the batch in flight, exactly, when one is (whatever the batch size is now), or a new batch
+    /// below the oldest running transaction. Neither includes what had committed before a drain from now started.
+    /// </summary>
+    public static async Task<List<AuditRow>> BatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, Cursor cursor, int size,
+        CancellationToken ct)
     {
         await using var read = new NpgsqlCommand($"""
             select a.id, a.txid::text, a.at, a.scope, a.subject, a.operation, a.input::text, a.result::text, a.subject_kind, a.entry, a.credential,
@@ -203,13 +239,24 @@ internal static class DrainSql
                  'version_from', g.version_from, 'version_to', g.version_to) order by g.root_schema, g.root_table, g.root_id)
                from {schema}.levee_audit_aggregate g where g.audit_id = a.id)::text
             from {schema}.levee_audit a
-            where (a.txid, a.id) > ($1::xid8, $2) and a.txid < pg_snapshot_xmin(pg_current_snapshot())
+            where (a.txid, a.id) > ($1::xid8, $2)
+              and ($3::text is null or not pg_visible_in_snapshot(a.txid, $3::text::pg_snapshot))
+              and ({(cursor.Pending is null ? "a.txid < pg_snapshot_xmin(pg_current_snapshot())" : "(a.txid, a.id) <= ($4::xid8, $5)")})
             order by a.txid, a.id
-            limit $3
+            {(cursor.Pending is null ? "limit $4" : "")}
             """, connection, transaction);
-        read.Parameters.AddWithValue(after.Txid);
-        read.Parameters.AddWithValue(after.Id);
-        read.Parameters.AddWithValue(size);
+        read.Parameters.AddWithValue(cursor.Txid);
+        read.Parameters.AddWithValue(cursor.Id);
+        read.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text, Value = (object?)cursor.Since ?? DBNull.Value });
+        if (cursor.Pending is var (pendingTxid, pendingId))
+        {
+            read.Parameters.AddWithValue(pendingTxid);
+            read.Parameters.AddWithValue(pendingId);
+        }
+        else
+        {
+            read.Parameters.AddWithValue(size);
+        }
         var rows = new List<AuditRow>();
         await using var reader = await read.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
@@ -221,16 +268,44 @@ internal static class DrainSql
         return rows;
     }
 
+    /// <summary>The batch about to be delivered, kept before it is: a retry after a lost answer delivers that range again, exactly.</summary>
+    public static async Task PendAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, string drain, AuditRow last, CancellationToken ct)
+    {
+        await using var pend = new NpgsqlCommand($"update {schema}.levee_event_cursor set pending_txid = $2::xid8, pending_id = $3 where drain = $1",
+            connection, transaction);
+        pend.Parameters.AddWithValue(drain);
+        pend.Parameters.AddWithValue(last.Txid);
+        pend.Parameters.AddWithValue(last.Id);
+        await pend.ExecuteNonQueryAsync(ct);
+    }
+
     public static async Task AdvanceAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, string drain, AuditRow last, CancellationToken ct)
     {
-        await using var advance = new NpgsqlCommand($"update {schema}.levee_event_cursor set txid = $2::xid8, id = $3 where drain = $1", connection, transaction);
+        await using var advance = new NpgsqlCommand($"""
+            update {schema}.levee_event_cursor set txid = $2::xid8, id = $3, pending_txid = null, pending_id = null where drain = $1
+            """, connection, transaction);
         advance.Parameters.AddWithValue(drain);
         advance.Parameters.AddWithValue(last.Txid);
         advance.Parameters.AddWithValue(last.Id);
         await advance.ExecuteNonQueryAsync(ct);
     }
 
-    /// <summary>Events the drain rejected for good, kept where they can be read and sent again by hand: the event as it was built.</summary>
+    /// <summary>Of <paramref name="ids"/>, those the drain rejected for good already: a range delivered again doesn't send them again.</summary>
+    public static async Task<HashSet<string>> RejectedAsync(NpgsqlConnection connection, string schema, string drain, IEnumerable<string> ids, CancellationToken ct)
+    {
+        await using var read = new NpgsqlCommand($"select event_id from {schema}.levee_event_rejected where drain = $1 and event_id = any($2)", connection);
+        read.Parameters.AddWithValue(drain);
+        read.Parameters.AddWithValue(ids.ToArray());
+        var rejected = new HashSet<string>(StringComparer.Ordinal);
+        await using var reader = await read.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            rejected.Add(reader.GetString(0));
+        }
+        return rejected;
+    }
+
+    /// <summary>Events the drain rejected for good, or that it can't tell apart, kept where they can be read and sent again by hand: each as it was built.</summary>
     public static async Task RejectAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string schema, string drain, IEnumerable<ProductEvent> rejected,
         string reason, CancellationToken ct)
     {
@@ -251,28 +326,39 @@ internal static class DrainSql
 
     /// <summary>
     /// How far behind the drain is: the age of the next record past its cursor (zero when there's none), and whether it's held
-    /// back by a transaction still running rather than waiting to be read.
+    /// back by a transaction still running rather than waiting to be read. Sampled before each delivery, so a drain whose
+    /// receiver fails shows the backlog it's failing on.
     /// </summary>
-    public static async Task<(double Seconds, bool Held)> LagAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, (string Txid, Guid Id) after,
+    public static async Task<(double Seconds, bool Held)> LagAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, Cursor cursor,
         CancellationToken ct)
     {
         await using var read = new NpgsqlCommand($"""
             select extract(epoch from clock_timestamp() - a.at)::float8, a.txid >= pg_snapshot_xmin(pg_current_snapshot())
-            from {schema}.levee_audit a where (a.txid, a.id) > ($1::xid8, $2) order by a.txid, a.id limit 1
+            from {schema}.levee_audit a
+            where (a.txid, a.id) > ($1::xid8, $2) and ($3::text is null or not pg_visible_in_snapshot(a.txid, $3::text::pg_snapshot))
+            order by a.txid, a.id limit 1
             """, connection, transaction);
-        read.Parameters.AddWithValue(after.Txid);
-        read.Parameters.AddWithValue(after.Id);
+        read.Parameters.AddWithValue(cursor.Txid);
+        read.Parameters.AddWithValue(cursor.Id);
+        read.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text, Value = (object?)cursor.Since ?? DBNull.Value });
         await using var reader = await read.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? (Math.Max(0, reader.GetDouble(0)), reader.GetBoolean(1)) : (0, false);
     }
 }
+
+/// <summary>
+/// A drain's place in the audit: the last record it delivered, the snapshot it started from (a drain from now), and the last
+/// record of the batch in flight, if one is.
+/// </summary>
+internal sealed record Cursor(string Txid, Guid Id, string? Since, (string Txid, Guid Id)? Pending);
 
 internal sealed record AuditRow(Guid Id, string Txid, DateTimeOffset At, string? Scope, string Subject, string Operation, string Input, string? Result,
     string? SubjectKind, string? Entry, string? Credential, string? TraceId, string? AppVersion, string? Events, string? Aggregates)
 {
     /// <summary>
     /// The record's events: the operation's, unless it declares it's none, then each it tracked, in order. A record from before
-    /// this release has no stamps, and an operation no longer in the catalog keeps the name it was written under.
+    /// this release has no stamps, and an operation no longer in the catalog keeps the name it was written under. A declared
+    /// event is known by its declared name alone.
     /// </summary>
     public IEnumerable<ProductEvent> ProductEvents(OperationCatalog catalog)
     {
@@ -320,18 +406,18 @@ internal sealed record AuditRow(Guid Id, string Txid, DateTimeOffset At, string?
                 Result = null,
                 Aggregates = [],
                 Properties = each.GetProperty("properties").Clone(),
-                Declared = each.TryGetProperty("type", out var type) && type.GetString() is { } name ? Type.GetType(name, throwOnError: false) : null,
+                Declared = null,
             };
         }
     }
 }
 
 /// <summary>
-/// One run of a drain's committed side, as Oxbow's job: batches past its cursor, each delivered then the cursor advanced in
-/// the same transaction of its own role's, until it's caught up or its time is up. A delivery that fails is thrown, so the
-/// transaction rolls back, the cursor stays, and Oxbow retries with its backoff: nothing is skipped for it. A drain that
-/// rejects events for good (<see cref="ProductEventsRejectedException"/>) has them recorded and counted, and the rest of the
-/// batch goes on.
+/// One run of a drain's committed side, as Oxbow's job: batches past its cursor, each kept on the cursor as in flight before
+/// it's delivered, and the cursor advanced past it once it was, until it's caught up or its time is up. A delivery that fails
+/// is thrown: the batch stays in flight, Oxbow retries with its backoff, and the retry delivers that range again, exactly, so
+/// nothing is skipped and an object written per batch is overwritten with the same events. A drain that rejects events for
+/// good (<see cref="ProductEventsRejectedException"/>) has them recorded and counted, and the rest of the batch goes on.
 /// </summary>
 internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time, ILogger<DrainEventsWorker> log) : IWorker<DrainEvents>
 {
@@ -346,36 +432,69 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
         var delivered = 0;
         await using var connection = await drain.Source.OpenConnectionAsync(ct);
         await DrainSql.StartAsync(connection, schema, name, drain.Registration.From, ct);
-        var lag = Telemetry.Lag(name, log);
-        while (true)
+        if (!await DrainSql.HoldAsync(connection, name, ct))
         {
-            await using var transaction = await connection.BeginTransactionAsync(ct);
-            if (!await DrainSql.HoldAsync(connection, transaction, name, ct))
+            return null;
+        }
+        var lag = Telemetry.Lag(name, log);
+        try
+        {
+            while (true)
             {
-                return null;
+                Cursor cursor;
+                List<AuditRow> rows;
+                await using (var reading = await connection.BeginTransactionAsync(ct))
+                {
+                    cursor = await DrainSql.CursorAsync(connection, reading, schema, name, ct)
+                        ?? throw new InvalidOperationException($"The drain {name} has no cursor row.");
+                    (lag.Seconds, lag.Held) = await DrainSql.LagAsync(connection, reading, schema, cursor, ct);
+                    rows = await DrainSql.BatchAsync(connection, reading, schema, cursor, drain.Options.BatchSize, ct);
+                    if (rows.Count > 0 && cursor.Pending is null)
+                    {
+                        await DrainSql.PendAsync(connection, reading, schema, name, rows[^1], ct);
+                    }
+                    await reading.CommitAsync(ct);
+                }
+                if (rows.Count == 0)
+                {
+                    return delivered;
+                }
+                delivered += await DeliverAsync(drain, connection, rows, ct);
+                await using (var advancing = await connection.BeginTransactionAsync(ct))
+                {
+                    await DrainSql.AdvanceAsync(connection, advancing, schema, name, rows[^1], ct);
+                    (lag.Seconds, lag.Held) = await DrainSql.LagAsync(connection, advancing, schema, cursor with { Txid = rows[^1].Txid, Id = rows[^1].Id }, ct);
+                    await advancing.CommitAsync(ct);
+                }
+                if ((cursor.Pending is null && rows.Count < drain.Options.BatchSize) || time.GetElapsedTime(started) >= drain.Options.RunFor)
+                {
+                    return delivered;
+                }
             }
-            var cursor = await DrainSql.CursorAsync(connection, transaction, schema, name, ct)
-                ?? throw new InvalidOperationException($"The drain {name} has no cursor row.");
-            var rows = await DrainSql.BatchAsync(connection, transaction, schema, cursor, drain.Options.BatchSize, ct);
-            if (rows.Count > 0)
-            {
-                var events = rows.SelectMany(r => r.ProductEvents(drains.Catalog)).Where(drain.Options.Filter.Takes).ToList();
-                delivered += await DeliverAsync(drain, connection, transaction, events, ct);
-                await DrainSql.AdvanceAsync(connection, transaction, schema, name, rows[^1], ct);
-                cursor = (rows[^1].Txid, rows[^1].Id);
-            }
-            (lag.Seconds, lag.Held) = await DrainSql.LagAsync(connection, transaction, schema, cursor, ct);
-            await transaction.CommitAsync(ct);
-            if (rows.Count < drain.Options.BatchSize || time.GetElapsedTime(started) >= drain.Options.RunFor)
-            {
-                return delivered;
-            }
+        }
+        finally
+        {
+            await DrainSql.ReleaseAsync(connection, name);
         }
     }
 
-    /// <summary>The batch, less what the drain rejects for good, which is recorded in this transaction and counted.</summary>
-    private async Task<int> DeliverAsync(Drain drain, NpgsqlConnection connection, NpgsqlTransaction transaction, List<ProductEvent> events, CancellationToken ct)
+    /// <summary>
+    /// The batch's events the drain takes, less what it rejected for good before: those it can't tell apart (a type-filtered
+    /// drain's record of an operation no longer in the catalog, or of an event the app no longer declares) are recorded and
+    /// counted as it would reject them, never left out unseen; what it rejects now is recorded and counted too.
+    /// </summary>
+    private async Task<int> DeliverAsync(Drain drain, NpgsqlConnection connection, List<AuditRow> rows, CancellationToken ct)
     {
+        var all = rows.SelectMany(r => r.ProductEvents(drains.Catalog)).ToList();
+        var filter = drain.Options.Filter;
+        var unresolved = filter.Types.Count == 0 ? [] : all.Where(e => e.Kind == "custom" ? !drains.Declared.Contains(e.Event) : e.Declared is null).ToList();
+        if (unresolved.Count > 0)
+        {
+            await RejectAsync(drain, connection, unresolved,
+                "Its operation or declared event isn't one this app knows any more (renamed or removed), so the drain's filter by type can't place it.", ct);
+        }
+        var before = await DrainSql.RejectedAsync(connection, drain.Options.Schema, drain.Name, all.Select(e => e.EventId), ct);
+        var events = all.Except(unresolved).Where(filter.Takes).Where(e => !before.Contains(e.EventId)).ToList();
         while (events.Count > 0)
         {
             try
@@ -386,13 +505,18 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
             catch (ProductEventsRejectedException rejected) when (events.Any(e => rejected.EventIds.Contains(e.EventId)))
             {
                 var refused = events.Where(e => rejected.EventIds.Contains(e.EventId)).ToList();
-                LogRejected(log, drain.Name, refused.Count, rejected.Message);
-                await DrainSql.RejectAsync(connection, transaction, drain.Options.Schema, drain.Name, refused, rejected.Message, ct);
-                Telemetry.Rejected(drain.Name, refused.Count, log);
+                await RejectAsync(drain, connection, refused, rejected.Message, ct);
                 events = [.. events.Except(refused)];
             }
         }
         return 0;
+    }
+
+    private async Task RejectAsync(Drain drain, NpgsqlConnection connection, List<ProductEvent> refused, string reason, CancellationToken ct)
+    {
+        LogRejected(log, drain.Name, refused.Count, reason);
+        await DrainSql.RejectAsync(connection, null, drain.Options.Schema, drain.Name, refused, reason, ct);
+        Telemetry.Rejected(drain.Name, refused.Count, log);
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The drain {Drain} rejected {Count} events for good, recorded in levee_event_rejected: {Reason}")]
@@ -510,14 +634,20 @@ internal sealed partial class ObservedDelivery(DrainRegistration registration, D
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         await base.StopAsync(cancellationToken);
-        // What's still buffered, once, as the process stops: best effort, as everything observed is.
+        // What's still buffered, batch by batch, as the process stops, for as long as it may take: best effort, as everything
+        // observed is.
         if (registration.Options.Filter.TakesObserved)
         {
             try
             {
                 using var last = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 last.CancelAfter(TimeSpan.FromSeconds(5));
-                await PassAsync(observed.Of(registration.Name), last.Token);
+                var buffer = observed.Of(registration.Name);
+                do
+                {
+                    await PassAsync(buffer, last.Token);
+                }
+                while (_held.Count == 0 && buffer.Reader.Count > 0);
             }
             catch (Exception e)
             {

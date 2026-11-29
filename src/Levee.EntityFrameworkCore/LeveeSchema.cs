@@ -187,6 +187,11 @@ public static class LeveeSchema
               txid xid8 not null default '0',
               id uuid not null default '00000000-0000-0000-0000-000000000000'
             );
+            -- A drain from now skips what its starting snapshot saw committed; a batch in flight is delivered again, exactly, after a lost answer.
+            alter table {schema}.{EventCursorTable}
+              add column if not exists since pg_snapshot,
+              add column if not exists pending_txid xid8,
+              add column if not exists pending_id uuid;
             -- What a drain rejected for good (a payload its receiver refuses whatever it's sent): skipped, kept here to read and send again by hand.
             create table if not exists {schema}.{EventRejectedTable} (
               drain text not null,

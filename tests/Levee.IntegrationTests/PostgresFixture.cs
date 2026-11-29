@@ -14,7 +14,9 @@ namespace Levee.IntegrationTests;
 public sealed class PostgresFixture : IAsyncLifetime
 {
     private readonly PostgreSqlContainer _postgres =
-        new PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
+        new PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine")
+            // A prepared transaction holds back a drain as a running one does: the events tests prepare one.
+            .WithCommand("-c", "max_prepared_transactions=10").Build();
 
     public string Owner => _postgres.GetConnectionString();
 

@@ -288,7 +288,6 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
                 {
                     writer.WriteStartObject();
                     writer.WriteString("event", each.Name);
-                    writer.WriteString("type", EventFacts.TypeName(each.Type));
                     writer.WritePropertyName("properties");
                     writer.WriteRawValue(Storable(each.Properties));
                     writer.WriteEndObject();

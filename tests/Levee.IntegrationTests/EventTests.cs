@@ -441,5 +441,180 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
         Assert.Contains("runtime role", runtime.MessageText, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_drain_from_now_skips_what_had_committed_as_it_started_and_is_sent_what_was_still_running()
+    {
+        var (tenant, ada) = NewTenant();
+        // A transaction older than what commits next, holding an audit record, still running as the drain starts.
+        await using var owner = new NpgsqlConnection(postgres.Owner);
+        await owner.OpenAsync(Ct);
+        await using var running = await owner.BeginTransactionAsync(Ct);
+        await using (var write = new NpgsqlCommand($"""
+            select set_config('levee.scope', '{tenant}', true);
+            select levee_audit_write('{Guid.CreateVersion7()}', '{tenant}', 'slow@{tenant}', 'probe.running', '{"{}"}'::jsonb);
+            """, owner, running))
+        {
+            await write.ExecuteNonQueryAsync(Ct);
+        }
+        using (var before = Build())
+        {
+            Assert.True((await before.Services.GetRequiredService<Dispatcher>().SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "history"), ada, Ct)).IsSuccess);
+        }
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+
+        await RunAsync(host, name);
+        await running.CommitAsync(Ct);
+        await RunAsync(host, name);
+
+        Assert.Equal(["probe.running"], drain.Events.Where(e => e.Scope == tenant).Select(e => e.Operation));
+    }
+
+    [Fact]
+    public async Task A_batch_whose_answer_was_lost_is_delivered_again_whole_whatever_the_batch_size_is_now()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"levee-events-{Name()}");
+        var name = Name();
+        var files = new JsonLinesEventDrain(directory);
+        var lost = new RecordingDrain
+        {
+            Before = async (batch, ct) =>
+            {
+                await files.DeliverAsync(batch, ct);
+                throw new TimeoutException("written, and its answer lost");
+            },
+        };
+        try
+        {
+            using var host = Build((name, EventsFrom.Now, lost, o => o.BatchSize = 2));
+            await RunAsync(host, name);
+            var (tenant, ada) = NewTenant();
+            var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+            await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "one"), ada, Ct);
+            await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "two"), ada, Ct);
+            await Assert.ThrowsAsync<TimeoutException>(() => RunAsync(host, name));
+            var file = Assert.Single(Directory.GetFiles(directory));
+            var written = await File.ReadAllLinesAsync(file, Ct);
+
+            using var retry = Build((name, EventsFrom.Now, new JsonLinesEventDrain(directory), o => o.BatchSize = 1));
+            await RunAsync(retry, name);
+
+            Assert.Equal(written, await File.ReadAllLinesAsync(file, Ct));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_drain_whose_receiver_fails_shows_the_backlog_it_fails_on()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+        await RunAsync(host, name);
+        var (tenant, ada) = NewTenant();
+        await host.Services.GetRequiredService<Dispatcher>().SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "one"), ada, Ct);
+        drain.Before = (_, _) => throw new TimeoutException("the receiver is down");
+
+        await Assert.ThrowsAsync<TimeoutException>(() => RunAsync(host, name));
+
+        Assert.True(Telemetry.Lag(name, NullLogger()).Seconds > 0);
+    }
+
+    [Fact]
+    public async Task A_declared_event_is_known_by_its_name_whatever_its_record_was_called_and_one_no_longer_declared_is_recorded_not_dropped()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, o => o.Filter.Committed().On<NoteWritten>()));
+        await RunAsync(host, name);
+        var (tenant, _) = NewTenant();
+        // As a release before wrote them: one under a record since moved and renamed, its event name kept; one the app no longer declares.
+        var facts = """
+            {"events":[{"event":"Note Written","type":"Sample.Contracts.Old.NoteWrote, Sample.Contracts","properties":{"words":1}},
+                       {"event":"Note Scribbled","properties":{"words":2}}]}
+            """;
+        await postgres.ExecuteAsync($"""
+            begin;
+            select set_config('levee.scope', '{tenant}', true);
+            select levee_audit_write('{Guid.CreateVersion7()}', '{tenant}', 'x', 'notes.create', '{"{}"}'::jsonb, '[]'::jsonb, '{facts}'::jsonb);
+            commit;
+            """);
+
+        await RunAsync(host, name);
+
+        var written = Assert.Single(drain.Events, e => e.Scope == tenant);
+        Assert.True(written.Is<NoteWritten>());
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_event_rejected where drain = $1 and event->>'event' = 'Note Scribbled'", name));
+    }
+
+    [Fact]
+    public async Task A_drain_that_cant_reach_its_database_as_it_starts_still_starts_and_places_its_cursor_on_its_first_run()
+    {
+        var name = Name();
+        using var host = Build((name, EventsFrom.Now, new RecordingDrain(),
+            o => o.ConnectionString = new NpgsqlConnectionStringBuilder(postgres.Drain) { Port = 1, Timeout = 1 }.ConnectionString));
+        var delivery = host.Services.GetServices<IHostedService>().OfType<ObservedDelivery>().Single();
+
+        await delivery.StartAsync(Ct);
+        await delivery.StopAsync(Ct);
+
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_event_cursor where drain = $1", name));
+    }
+
+    [Fact]
+    public async Task A_process_stopping_sends_every_batch_it_still_holds()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, o => o.BatchSize = 2));
+        var (tenant, ada) = NewTenant();
+        for (var i = 0; i < 5; i++)
+        {
+            await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ListNotes(tenant), ada, Ct);
+        }
+
+        await host.Services.GetServices<IHostedService>().OfType<ObservedDelivery>().Single().StopAsync(Ct);
+
+        Assert.Equal(5, drain.Events.Count(e => e.Operation == "notes.list" && e.Scope == tenant));
+        Assert.Equal(3, drain.Batches.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_subtransactions_or_a_prepared_transactions_record_is_waited_for_not_skipped(bool prepared)
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+        await RunAsync(host, name);
+        var (tenant, _) = NewTenant();
+        var gid = $"levee_{Name()}";
+        await using var connection = new NpgsqlConnection(postgres.Owner);
+        await connection.OpenAsync(Ct);
+        async Task Exec(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, connection);
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+        await Exec($"begin; savepoint sub; select set_config('levee.scope', '{tenant}', true); select levee_audit_write('{Guid.CreateVersion7()}', '{tenant}', 'x', 'probe.slow', '{{}}'::jsonb)");
+        if (prepared)
+        {
+            await Exec($"prepare transaction '{gid}'");
+        }
+        try
+        {
+            await postgres.ExecuteAsync($"begin; select set_config('levee.scope', '{tenant}', true); select levee_audit_write('{Guid.CreateVersion7()}', '{tenant}', 'x', 'probe.fast', '{{}}'::jsonb); commit;");
+            await RunAsync(host, name);
+            Assert.DoesNotContain(drain.Events, e => e.Scope == tenant);
+        }
+        finally
+        {
+            await Exec(prepared ? $"commit prepared '{gid}'" : "commit");
+        }
+        await RunAsync(host, name);
+
+        Assert.Equal(["probe.slow", "probe.fast"], drain.Events.Where(e => e.Scope == tenant).Select(e => e.Operation));
+    }
+
     private static Microsoft.Extensions.Logging.Abstractions.NullLogger NullLogger() => Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
 }

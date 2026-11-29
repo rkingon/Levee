@@ -33,6 +33,43 @@ internal sealed class PolledHandler : IOperationHandler<Polled, Unit>
     public Task<Result<Unit>> HandleAsync(Polled operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
 }
 
+/// <summary>A read whose answer can be enumerated once: what a caller gets is what's kept of it, not what was left.</summary>
+[Operation("probe.read_once", "member", Platform = true)]
+public sealed record ReadOnce : IOperation<IEnumerable<int>>;
+
+internal sealed class ReadOnceHandler : IOperationHandler<ReadOnce, IEnumerable<int>>
+{
+    public Task<Result<IEnumerable<int>>> HandleAsync(ReadOnce operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult(Result<IEnumerable<int>>.Success(new Once([1, 2])));
+}
+
+/// <summary>A stream whose handler's cleanup throws as it's disposed.</summary>
+[Operation("probe.cleanup_fails", "member", Platform = true)]
+public sealed record CleanupFails : ISubscription<Tick>;
+
+internal sealed class CleanupFailsHandler : ISubscriptionHandler<CleanupFails, Tick>
+{
+    public IAsyncEnumerable<Tick> SubscribeAsync(CleanupFails subscription, SubscriptionContext context, CancellationToken ct) => new Failing();
+
+    private sealed class Failing : IAsyncEnumerable<Tick>, IAsyncEnumerator<Tick>
+    {
+        private bool _given;
+
+        public Tick Current => new(1);
+
+        public IAsyncEnumerator<Tick> GetAsyncEnumerator(CancellationToken cancellationToken = default) => this;
+
+        public ValueTask<bool> MoveNextAsync()
+        {
+            var more = !_given;
+            _given = true;
+            return ValueTask.FromResult(more);
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.FromException(new InvalidOperationException("the stream's cleanup failed"));
+    }
+}
+
 public sealed class EventObservationTests
 {
     private static readonly Member Ada = new("ada", "acme");
@@ -70,6 +107,49 @@ public sealed class EventObservationTests
         Assert.True(heard.Is<EchoHeard>());
         Assert.Equal("[personal]", heard.Properties!.Value.GetProperty("by").GetString());
         Assert.Equal("[secret]", heard.Properties!.Value.GetProperty("token").GetString());
+    }
+
+    [Fact]
+    public async Task A_read_whose_answer_enumerates_once_answers_it_whole_and_its_event_holds_the_same()
+    {
+        var answer = await Build().SendAsync(new ReadOnce(), Ada, Ct);
+
+        Assert.Equal([1, 2], answer.Value);
+        Assert.Equal("[1,2]", Assert.Single(Observed()).Result!.Value.GetRawText());
+    }
+
+    [Fact]
+    public async Task A_writes_audit_record_holds_the_answer_its_caller_got()
+    {
+        var answer = await Build().SendAsync(new Mint("acme"), Ada, Ct);
+
+        Assert.Equal(answer.Value.ToArray(), JsonSerializer.Deserialize<Guid[]>(Assert.Single(_store.Audited).Result!));
+    }
+
+    [Fact]
+    public async Task A_stream_whose_item_cant_be_written_or_whose_cleanup_throws_closes_failed()
+    {
+        var dispatcher = Build();
+        var halts = await dispatcher.SubscribeJsonAsync(Entry.App, "probe.halts", JsonDocument.Parse("{}").RootElement, Ada, Ct);
+        await Assert.ThrowsAsync<OperationFailedException>(async () =>
+        {
+            await foreach (var _ in halts.Value.WithCancellation(Ct))
+            {
+            }
+        });
+        // Its reader stops after the first item, so the handler's cleanup runs as the stream is disposed.
+        var cleanup = await dispatcher.SubscribeAsync(new CleanupFails(), Ada, Ct);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await foreach (var _ in cleanup.Value.WithCancellation(Ct))
+            {
+                break;
+            }
+        });
+
+        var closed = Observed().Where(e => e.Kind == "subscription.close").ToDictionary(e => e.Operation!, e => (e.Outcome, e.ErrorCode));
+        Assert.Equal(("failed", "internal"), closed["probe.halts"]);
+        Assert.Equal(("failed", "internal"), closed["probe.cleanup_fails"]);
     }
 
     [Fact]

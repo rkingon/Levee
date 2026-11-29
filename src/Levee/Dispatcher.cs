@@ -278,7 +278,12 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 // An item that can't be written ends the stream as a handler's bug would: logged, and told as one last error. The
                 // write is synchronous, so a cancellation thrown here is the converter's own, not the reader's.
-                throw new OperationFailedException(Unexpected(e, descriptor), e);
+                var failed = Unexpected(e, descriptor);
+                if (Ends.TryGetValue(items, out var end))
+                {
+                    end.Error ??= failed;
+                }
+                throw new OperationFailedException(failed, e);
             }
             yield return json;
         }
@@ -332,8 +337,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         await RecordOutcomeAsync(new OperationOutcome(descriptor, SafeRedact(subscription), scoped.IsSuccess ? scoped.Value : null, principal, denied), ct);
         observed.End(denied);
         return denied is null
-            ? Result<IAsyncEnumerable<object?>>.Success(Stream(descriptor, subscription, new SubscriptionContext(principal, descriptor, scoped.Value),
-                observed.Entry, observed.TraceId, CancellationToken.None))
+            ? Result<IAsyncEnumerable<object?>>.Success(Streaming(descriptor, subscription, new SubscriptionContext(principal, descriptor, scoped.Value),
+                observed.Entry, observed.TraceId))
             : denied;
     }
 
@@ -341,12 +346,36 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// A handler that throws mid-stream ends it with <see cref="OperationFailedException"/>, logged like a failed operation. However
     /// it ends, its close is observed.
     /// </summary>
+    private IAsyncEnumerable<object?> Streaming(OperationDescriptor descriptor, IOperation subscription, SubscriptionContext context, Entry entry,
+        string? traceId)
+    {
+        var end = new StreamEnd();
+        var items = Stream(descriptor, subscription, context, entry, traceId, end, CancellationToken.None);
+        Ends.AddOrUpdate(items, end);
+        return items;
+    }
+
+    // How each stream ended, as its reader's wrapper saw it too: an item it couldn't write ends the stream there, past the
+    // stream's own code.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IAsyncEnumerable<object?>, StreamEnd> Ends = [];
+
+    private sealed class StreamEnd
+    {
+        public Error? Error { get; set; }
+
+        /// <summary>Takes the failure unless the stream had one already; never catches it.</summary>
+        public bool Failed(Func<Error> failure)
+        {
+            Error ??= failure();
+            return false;
+        }
+    }
+
     private async IAsyncEnumerable<object?> Stream(OperationDescriptor descriptor, IOperation subscription, SubscriptionContext context, Entry entry,
-        string? traceId, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+        string? traceId, StreamEnd end, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
         var opened = time.GetTimestamp();
-        Error? ended = null;
-        await using var closed = new Closing(() => Close(context, entry, traceId, opened, ended));
+        await using var closed = new Closing(() => Close(context, entry, traceId, opened, end.Error));
         await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
         services.ServiceProvider.GetRequiredService<CurrentSubscription>().Context = context;
         // The subscription is current wherever its handler's code runs (built, each pull, disposed) and only there: between
@@ -370,13 +399,13 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
-                    ended = Error.Unavailable(LeveeErrors.Cancelled, $"{descriptor.Name} was cancelled by its reader.");
+                    end.Error = Error.Unavailable(LeveeErrors.Cancelled, $"{descriptor.Name} was cancelled by its reader.");
                     throw;
                 }
                 catch (Exception e)
                 {
-                    ended = Unexpected(e, descriptor);
-                    throw new OperationFailedException(ended, e);
+                    end.Error = Unexpected(e, descriptor);
+                    throw new OperationFailedException(end.Error, e);
                 }
                 if (!more)
                 {
@@ -389,8 +418,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 }
                 catch (InvalidOperationException e)
                 {
-                    ended = Unexpected(e, descriptor);
-                    throw new OperationFailedException(ended, e);
+                    end.Error = Unexpected(e, descriptor);
+                    throw new OperationFailedException(end.Error, e);
                 }
                 yield return item;
             }
@@ -399,7 +428,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             using (AmbientOperation.Enter(context))
             {
-                await items.DisposeAsync();
+                try
+                {
+                    await items.DisposeAsync();
+                }
+                // A handler whose cleanup throws is a bug of its stream's, however the stream had ended until then: told so, and
+                // left to propagate.
+                catch (Exception e) when (end.Failed(() => Unexpected(e, descriptor)))
+                {
+                }
             }
         }
     }
@@ -857,10 +894,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             // Written once and read back, before the commit: a result its own contract can't read is a bug the write rolls back
             // with. A keyed write's first answer and every replay are that one wire, however the handler's result enumerates or
-            // its converters write.
+            // its converters write; so is the answer whose facts are kept (its audit record, its event, its outcome), so what's
+            // kept is what the caller got, a sequence that enumerates once included.
             var typed = result.Value;
             string? unmarked = null;
-            if (wire is null && claimed is null)
+            if (wire is null && claimed is null && !(descriptor.Audited || observed.Drained || KeepsResults))
             {
                 ContractWire.Check(descriptor, result.Value);
             }

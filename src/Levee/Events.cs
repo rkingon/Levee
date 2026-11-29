@@ -91,7 +91,7 @@ public sealed record ProductEvent
     /// <summary>Reserved for the page and the element a request came from, once Levee serves pages; null until then.</summary>
     public JsonElement? Ui { get; init; }
 
-    /// <summary>The operation's input type, or the declared event's type: what <see cref="Is{T}"/> compares, never a name.</summary>
+    /// <summary>The operation's input type, found by its catalog name: what <see cref="Is{T}"/> compares an operation's event by.</summary>
     internal Type? Declared { get; init; }
 
     /// <summary>
@@ -100,7 +100,7 @@ public sealed record ProductEvent
     /// a name, which would compile with a typo and miss a rename.
     /// </summary>
     public bool Is<T>()
-        where T : class => Declared == typeof(T);
+        where T : class => EventFacts.Is(this, typeof(T));
 }
 
 /// <summary>Where a product event was read from.</summary>
@@ -194,7 +194,7 @@ public sealed class DrainFilter
     internal bool Takes(ProductEvent product) =>
         product.Kind == ObservedFacts.DroppedKind
         || ((_source is null || (_source == ProductEventSource.Committed) == (product.Source == EventFacts.Committed))
-            && (_types.Count == 0 || (product.Declared is { } declared && _types.Contains(declared)))
+            && (_types.Count == 0 || _types.Any(t => EventFacts.Is(product, t)))
             && (_outcomes.Count == 0 || _outcomes.Any(o => EventFacts.Name(o) == product.Outcome))
             && _where.All(w => w(product)));
 
@@ -268,8 +268,8 @@ public sealed record EventBatch(string Drain, ProductEventSource Source, IReadOn
 /// Levee knows nothing downstream (funnels, identity, consent): a drain only carries the facts.
 /// </summary>
 [Brief("Product analytics: what every caller did, without instrumenting each screen",
-    Shape = "AddLeveeEvents(drain, o => o.ConnectionString = <the drain role's>) and an IEventDrain: every operation is an event, nothing tracked by hand; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. Rename or leave one out with [ProductEvent] on the operation.",
-    Index = "`AddLeveeEvents(drain, ...)` with an `IEventDrain`",
+    Shape = "AddLeveeOxbow(...).AddLeveeJobs().AddLeveeEvents(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), o => o.ConnectionString = <the drain role's>) and an IEventDrain: every operation is an event, nothing tracked by hand; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. Rename or leave one out with [ProductEvent] on the operation.",
+    Index = "`AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` with an `IEventDrain`",
     Doc = "docs/events.md")]
 public interface IEventDrain
 {
@@ -353,9 +353,6 @@ internal static class EventFacts
         _ => "ok",
     };
 
-    /// <summary>A type as the audit names a declared event's: what the drain finds it by again, in the same app.</summary>
-    public static string TypeName(Type type) => $"{type.FullName}, {type.Assembly.GetName().Name}";
-
     /// <summary>A refusal is the platform saying no; only a bug or an unavailable store failed, and a caller that stopped waiting cancelled.</summary>
     public static string Outcome(Error? error) => error switch
     {
@@ -372,6 +369,14 @@ internal static class EventFacts
     /// <summary>A declared event's name: its attribute's, or its type's.</summary>
     public static string EventOf(Type declared) =>
         (declared.GetCustomAttributes(typeof(ProductEventAttribute), inherit: false).FirstOrDefault() as ProductEventAttribute)?.Name ?? declared.Name;
+
+    /// <summary>
+    /// Whether <paramref name="product"/> is <paramref name="type"/>'s: an operation's by its catalog name, a declared event's by
+    /// its declared name, the one the catalog holds steady. A declared record's CLR name is free to move (a namespace, a type's
+    /// own name), so it's never what an event is known by.
+    /// </summary>
+    public static bool Is(ProductEvent product, Type type) =>
+        product.Kind == "custom" ? Declared(type) && product.Event == EventOf(type) : product.Declared is { } declared && declared == type;
 
     public static bool Declared(Type type) =>
         type.IsDefined(typeof(ProductEventAttribute), inherit: false) && !type.GetInterfaces().Any(i => i == typeof(IOperation));
