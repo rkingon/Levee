@@ -22,13 +22,38 @@ An app with Aspire's service defaults has this already, but for the two `Add*` c
 
 ## A request's span
 
-A request's span names its route, never a value it carried. A path holds what's the caller's (a link's token in a
-Projection's `GET /status/{token}`, an id) and a query holds a subscription's input, and OpenTelemetry's ASP.NET Core
-instrumentation records the path as `url.path` (as ASP.NET Core does itself, with its
-`Microsoft.AspNetCore.Hosting.SuppressActivityOpenTelemetryData` switch off). So in a Levee app every server span of ASP.NET
-Core's source, on Levee's routes and the app's own alike, ends with `url.path` its `http.route` (`/status/{token}`), no
-`url.path` at all when no route was named, and no `url.query` or `url.full`. The app writes nothing for it: no processor
-stripping tags, no enrichment callback. ASP.NET Core's metric, `http.server.request.duration`, is by route already.
+A request's span holds what Levee's own spans hold: what the platform decided, never a value the caller sent or who they
+are. A path holds what's the caller's (a link's token in a Projection's `GET /status/{token}`, an id), a query holds a
+subscription's input, and OpenTelemetry's ASP.NET Core instrumentation (as ASP.NET Core does itself, with its
+`Microsoft.AspNetCore.Hosting.SuppressActivityOpenTelemetryData` switch off) records both, the user agent and the Host
+header too. So in a Levee app every server span of ASP.NET Core's source, on Levee's routes and the app's own alike, ends
+with these attributes and no others:
+
+| Attribute | What it says |
+|---|---|
+| `http.route` | The route template that answered (`/status/{token}`); none when no route was named. |
+| `url.path` | The same template, for a backend that reads the path; none when no route was named. |
+| `http.request.method` | The method, or `_OTHER` for one HTTP doesn't know (the caller's text, `http.request.method_original`, goes). |
+| `http.response.status_code`, `error.type` | How it ended. |
+| `url.scheme`, `network.protocol.version` | `http` or `https`, and the HTTP version (`2`). Another scheme, one a caller chose over HTTP/2 when Kestrel's `AllowAlternateSchemes` is on, goes. |
+
+Everything else goes as the span stops, whoever wrote it: `url.query` and `url.full`, `client.address` and
+`network.peer.address` (the caller's IP), `user_agent.original` (the caller's text), `server.address` and `server.port`
+(the Host header, which can name a tenant), a header the instrumentation was asked to record, an enrichment callback's
+tag, and a handler's own tag on the request's span, under any other name. Its status still says whether it failed, never why: a description goes.
+It's an allowlist, so what a later release of the instrumentation records goes too. The app writes nothing for it: no
+processor stripping tags, no enrichment callback. ASP.NET Core's metric, `http.server.request.duration`, is by route already.
+
+The allowlist is of names: a value the app writes under one of them (an enrichment callback setting `error.type` to an
+exception's message) is kept as written, so leave them to the instrumentation. What the app wants said about a request
+goes on a span of its own, a child of the request's, held to Levee's rule by the app: no subject, id or input. A client's address for abuse or rate limiting is the proxy's and the access log's to keep,
+under their own retention, not a trace's. What the listener doesn't take back: an exception event (the
+instrumentation's `RecordException`, off unless asked for), whose message can quote input, since .NET has no way to
+remove an event (the exception is already in the log under the trace); baggage, which no exporter ships unless told to;
+and the caller's `tracestate`, which OTLP exports with every span of the trace, the request's and Levee's alike: it's
+the trace's propagation context, which a vendor's own tracing reads, not an attribute. ASP.NET Core's
+request logs name the path at `Information` (`Microsoft.AspNetCore.Hosting`); the scaffold keeps `Microsoft.AspNetCore` at
+`Warning`.
 
 It's a listener of the process, made as `AddLeveeOperations` registers Levee: a span stopping is told to listeners in the
 order they were registered, and an exporter reads the span as it's told, so this one is registered before the container that
@@ -37,10 +62,6 @@ OpenTelemetry's own replacement span too (a propagator that chose another parent
 registered is told first and ships what it read: a `TracerProvider` built by hand at the top of `Program.cs`, automatic
 instrumentation loaded before the app starts, or an earlier host's exporter in the same process. Build it from the
 container, as `AddOpenTelemetry()` does, in a process that has none before.
-
-What the app adds is its own to keep clean: a header it asks the instrumentation to record, a tag of its own. ASP.NET
-Core's request logs name the path at `Information` (`Microsoft.AspNetCore.Hosting`); the scaffold keeps
-`Microsoft.AspNetCore` at `Warning`.
 
 ## Spans
 
