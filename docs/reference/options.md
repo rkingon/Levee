@@ -99,7 +99,8 @@ What `StartAsync` sets up, beyond Levee's own schema and grants.
 | `Role` | `string` | `"app"` | The role the app connects as: no superuser, no bypassing row-level security, owning nothing. |
 | `Database` | `string` | `"postgres"` | The database, by the name the app's own owner SQL uses for it (`grant connect on database app`). |
 | `LeveeSchema` | `bool` | `true` | Whether Levee's schema is run before `Migrate`, as `dotnet levee db schema` prints it. Off when the app's own migrations add it (`migrationBuilder.AddLeveeSchema()`), as they do in production. |
-| `Jobs` | `bool` |  | For an app that registers `AddLeveeOxbow`: Oxbow's grants after Levee's, as `dotnet levee db grants --jobs` prints them, and its tables unless `JobsSchema` is off. |
+| `Jobs` | `bool` |  | For an app that registers `AddLeveeOxbow`: Oxbow's tables unless `JobsSchema` is off, and the grants `dotnet levee db grants <role> --jobs-role <jobs_role>` prints: the app's role enqueues, and `JobsRole`, a login of its own (`Jobs`), works the queue. |
+| `JobsRole` | `string` | `"jobs"` | With `Jobs`, the role Oxbow's worker connects as: no superuser, owning nothing, reaching none of the app's tables. |
 | `JobsSchema` | `bool` | `true` | With `Jobs`, whether Oxbow's tables are run before `Migrate`, as `dotnet levee db schema --jobs` prints them. Off when the app's own migrations or Tool install them, whichever installs Levee's. |
 | `Schema` | `string` | `"public"` | The schema Levee's objects are in, as production has them (`LeveeSchema.Create(schema)`): its grants follow. |
 | `Migrate` | `Func<string, CancellationToken, Task>?` |  | The app's schema, run as the owner after Levee's: its migrations (`Database.MigrateAsync`), given the owner's connection string. |

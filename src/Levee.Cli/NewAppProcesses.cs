@@ -161,14 +161,19 @@ internal static partial class NewApp
         [
             $"var postgres = {configuration}.GetConnectionString(\"Postgres\")",
             "    ?? throw new InvalidOperationException(\"ConnectionStrings:Postgres is required: the app's role, which owns nothing and doesn't bypass row-level security.\");",
+            .. shape.Jobs
+                ? [$"var jobs = {configuration}.GetConnectionString(\"Jobs\")",
+                   "    ?? throw new InvalidOperationException(\"ConnectionStrings:Jobs is required: the jobs role, which works Oxbow's queue and reaches none of the app's tables.\");"]
+                : Array.Empty<string>(),
             "",
             $"{services}.AddSingleton(_ => NpgsqlDataSource.Create(postgres));",
             $"{services}.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));",
             $"{services}.AddLeveeOperations({configuration});",
             $"{services}.AddLeveePostgres<AppDbContext>();",
             .. shape.Jobs
-                ? ["// Works the default queue: a process that works none only enqueues, and runs none of its jobs.",
-                   $"{services}.AddLeveeOxbow(o => o.Queues[\"default\"] = new QueueOptions {{ MaxWorkers = 10 }}).AddLeveeJobs();"]
+                ? ["// Enqueues as the app's role, in the operation's transaction; works the default queue as the jobs role. A process that",
+                   "// works no queue only enqueues, and runs none of its jobs.",
+                   $"{services}.AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs), o => o.Queues[\"default\"] = new QueueOptions {{ MaxWorkers = 10 }}).AddLeveeJobs();"]
                 : Array.Empty<string>(),
             $"{services}.AddSingleton<IAccessPolicy, AccessPolicy>();",
         ]).Select(line => line.Length == 0 ? "" : indent + line)));

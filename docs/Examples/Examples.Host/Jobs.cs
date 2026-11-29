@@ -1,6 +1,7 @@
 using Examples.Contracts;
 using Levee;
 using Levee.Oxbow;
+using Npgsql;
 using Oxbow;
 
 namespace Examples.Host;
@@ -8,13 +9,13 @@ namespace Examples.Host;
 internal static class Processes
 {
     // begin-snippet: queues
-    // The API: works no queue, so it only enqueues; its jobs run where a process works their queue.
+    // The API: works no queue, so it only enqueues, as the app's role; it holds no jobs role at all.
     public static IOxbowBuilder AddApiJobs(this IServiceCollection services) =>
-        services.AddLeveeOxbow().AddLeveeJobs();
+        services.AddLeveeOxbow(jobs: null).AddLeveeJobs();
 
-    // The worker: works every queue the app's jobs name, "default" for one that names none.
-    public static IOxbowBuilder AddWorkerJobs(this IServiceCollection services) =>
-        services.AddLeveeOxbow(o =>
+    // The worker: works every queue the app's jobs name, "default" for one that names none, as the jobs role.
+    public static IOxbowBuilder AddWorkerJobs(this IServiceCollection services, IConfiguration configuration) =>
+        services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(configuration.GetConnectionString("Jobs")!), o =>
             {
                 o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
                 o.Queues["mail"] = new QueueOptions { MaxWorkers = 2 };
@@ -23,11 +24,11 @@ internal static class Processes
     // end-snippet
 
     // begin-snippet: periodic-job
-    // Composed where the worker works its queue: Oxbow's elected node enqueues each run under the name it persists, onto
+    // Composed where the worker works its queue, as the jobs role: Oxbow's elected node enqueues each run under the name it persists, onto
     // "default", which this process works. The run's day is taken as it's enqueued and stored with it, so a retry after
     // midnight still works the same day.
-    public static IOxbowBuilder AddNightlyDigests(this IServiceCollection services, TimeProvider time) =>
-        services.AddLeveeOxbow(o =>
+    public static IOxbowBuilder AddNightlyDigests(this IServiceCollection services, IConfiguration configuration, TimeProvider time) =>
+        services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(configuration.GetConnectionString("Jobs")!), o =>
             {
                 o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
                 o.AddPeriodicJob("nightly-digests", PeriodicSchedule.Cron("0 2 * * *"),

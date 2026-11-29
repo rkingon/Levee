@@ -42,7 +42,7 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         });
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         more?.Invoke(builder.Services);
         builder.Logging.AddProvider(_logs);
@@ -768,7 +768,7 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
                 Use<UnvalidatedCrewsDb>();
                 break;
         }
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         using var host = builder.Build();
 
         var failure = await Record.ExceptionAsync(() => host.StartAsync(Ct));

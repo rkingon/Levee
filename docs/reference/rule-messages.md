@@ -46,7 +46,7 @@ A … project may not reference Levee.Http, the provider client: a vendor is rea
 ```
 
 ```text wrap
-This SQL sets what row-level security trusts (levee.scope, levee.platform), or writes the audit or an idempotency key, all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped or Platform) and let the dispatcher set it; read it with current_setting; every write is audited, and a retried one keyed, by the dispatcher
+This SQL sets what row-level security trusts (levee.scope, levee.platform, and the caller a job names: levee.subject, levee.system, levee.caller_scope), or writes the audit or an idempotency key, all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped or Platform) and let the dispatcher set it; read it with current_setting; every write is audited, and a retried one keyed, by the dispatcher
 ```
 
 ## LEVEE005: No service location outside hosts
@@ -142,11 +142,15 @@ This Tool project builds a library, but a Tool is a process, run as the database
 ```
 
 ```text wrap
-… takes the operation's connection past the context the unit of work holds: SQL on it skips the aggregate rules and the versions the context holds its writes to. Fix: use the DbContext the unit of work holds, and its SqlQuery or ExecuteSql for SQL; a job is enqueued through IJobs or IOxbowClient, which join the operation's transaction themselves
+… takes the operation's connection past the context the unit of work holds: SQL on it skips the aggregate rules and the versions the context holds its writes to. Fix: use the DbContext the unit of work holds, and its SqlQuery or ExecuteSql for SQL; a job is enqueued through IJobs, which joins the operation's transaction itself
 ```
 
 ```text wrap
 … reaches …, a separate bounded context's store ([SeparateContext]), from the app's own code: its data is outside every operation, unscoped and unaudited. Fix: leave … to the library it serves, and name it only as a registration's type argument in Composition or the Host (AddDbContext<…>, UseDbContext<…>), never as a parameter, field, property or local, nor resolved from the container; what the app needs of that context is an operation of its own, or a port the context's adapter serves through the unit of work
+```
+
+```text wrap
+… reaches Oxbow's client (…), which reads, cancels and inserts any tenant's jobs as the jobs role, outside the operation's transaction and scope. Fix: enqueue through IJobs from the handler (EnqueueAsync an operation, StartAsync a process), in the operation's transaction; what a job does is an operation, run through the pipeline as whoever enqueued it; the queue's own administration is a Tool's
 ```
 
 ```text wrap
@@ -199,6 +203,10 @@ LeveeOwner.Run steps around the guard that keeps the app's context inside operat
 
 ```text wrap
 This SQL names levee_signals, the channel IChangeSignals raises change signals on, whose watchers trust the scope its payload names: a pg_notify, NOTIFY or LISTEN of the app's own reaches, or hears, any tenant's. Fix: raise the signal with IChangeSignals.RaiseAsync in the operation, which sends it with the operation's transaction, in its scope; watch with IChangeSignals.WatchAsync in a subscription's handler
+```
+
+```text wrap
+This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, oxbow_leadership, oxbow_sequence), which its workers act on as they read them: a control message cancels, pauses or resumes any tenant's jobs, and a listener hears every tenant's queue. Fix: enqueue through IJobs, which notifies Oxbow with the operation's transaction; what changed for a subscription is raised with IChangeSignals.RaiseAsync and watched with IChangeSignals.WatchAsync
 ```
 
 ## LEVEE023: A vendor is called only through its typed provider client

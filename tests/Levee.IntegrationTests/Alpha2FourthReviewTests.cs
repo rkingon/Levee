@@ -22,7 +22,7 @@ public sealed class Alpha2FourthReviewTests(PostgresFixture postgres) : IClassFi
         builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(pool));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
-        builder.Services.AddLeveeOxbow(o =>
+        builder.Services.AddLeveeOxbow(postgres.JobsSource, o =>
         {
             if (restored is not null)
             {
@@ -175,7 +175,9 @@ public sealed class Alpha2FourthReviewTests(PostgresFixture postgres) : IClassFi
             Assert.True(start.IsSuccess, start.Error?.Message);
             using var timer = CancellationTokenSource.CreateLinkedTokenSource(Ct);
             timer.CancelAfter(TimeSpan.FromSeconds(15));
-            await using var job = pool.CreateCommand("select state::text from oxbow_job where kind = 'levee_process' and args->>'scope' = 'review-tenant'");
+            // The queue is the jobs role's to read: the app's sees only what its own transaction enqueued.
+            await using var queue = NpgsqlDataSource.Create(postgres.Jobs);
+            await using var job = queue.CreateCommand("select state::text from oxbow_job where kind = 'levee_process' and args->>'scope' = 'review-tenant'");
             while (!Equals(await job.ExecuteScalarAsync(timer.Token), "completed"))
             {
                 await Task.Delay(50, timer.Token);
@@ -258,7 +260,9 @@ public sealed class Alpha2FourthReviewTests(PostgresFixture postgres) : IClassFi
                 await Task.Delay(25, ct);
             }
             Assert.True((await dispatcher.SendAsync(new StartHandedProcess(second, second), identity, ct)).IsSuccess);
-            await using var job = pool.CreateCommand("select state::text from oxbow_job where kind = 'levee_process' and args->>'scope' = $1");
+            // The queue is the jobs role's to read: the app's sees only what its own transaction enqueued.
+            await using var queue = NpgsqlDataSource.Create(postgres.Jobs);
+            await using var job = queue.CreateCommand("select state::text from oxbow_job where kind = 'levee_process' and args->>'scope' = $1");
             var tenant = job.Parameters.AddWithValue(second);
             foreach (var scope in new[] { second, first })
             {

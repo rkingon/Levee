@@ -36,7 +36,9 @@ public sealed class PipelineFixture : IAsyncLifetime
             // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.
             Jobs = true,
         }, TestContext.Current.CancellationToken);
-        Host = _app.WithWebHostBuilder(host => host.UseSetting("ConnectionStrings:Postgres", _postgres.App));
+        Host = _app.WithWebHostBuilder(host => host
+            .UseSetting("ConnectionStrings:Postgres", _postgres.App)
+            .UseSetting("ConnectionStrings:Jobs", _postgres.Jobs));
         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
         // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
         Host.Services.GetRequiredService<LeveeOptions>().RefuseUndeclaredErrors = true;

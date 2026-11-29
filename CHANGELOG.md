@@ -21,6 +21,16 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
 and migrated: migrate, then start it (a test's fixture included). A principal made with a blank subject is refused as
 it's made.
 
+**Breaking, for an app on jobs:** Oxbow works the queue as a role of its own, and the app's role only enqueues. To
+migrate: create a login for the jobs role (no superuser, no `bypassrls`, owning nothing); as the owner, run what
+`dotnet levee db jobs-guard` prints, then `dotnet levee db grants <app_role> --jobs-role <jobs_role>` (an app whose own
+migrations install Oxbow's tables adds the guard to them); give every process that works a queue the jobs role's
+connection string (`ConnectionStrings:Jobs`) and pass it, `AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs), o => ...)`,
+and one that only enqueues `AddLeveeOxbow(jobs: null)`; replace app code that holds `IOxbowClient` with `IJobs`
+(LEVEE018), SQL that notifies Oxbow's channels with `IJobs` (LEVEE022), and an app job kind enqueued from a handler
+with an operation enqueued as a job. Jobs queued before the upgrade run as they were, and a unique one still blocks its
+equal twin.
+
 ### Levee
 - **Breaking:** a principal's subject is never blank. `Principal`'s constructor, and `with { Subject = ... }`, refuse a
   null, empty or whitespace subject with the fix (an opaque id that names no one, a token's `sub`; no subject is no one,
@@ -112,6 +122,9 @@ it's made.
   another Host's in the same process, whose registrations (Oxbow's) may differ. The start's checks are a hook of Levee's own packages, so a check of what else a role reaches joins them.
 - `LeveeSchema.DrainGrants(role)`: the drains' own role, which reads every scope's audit and its cursors and nothing else.
 - `LeveeAuditRecord` maps the audit's new columns.
+- The unit of work sets who it runs as beside the scope: `levee.subject`, `levee.system` and `levee.caller_scope`,
+  local to the transaction, which the insert policy on Oxbow's queue holds a job to. LEVEE004 refuses SQL that sets them,
+  as it does the scope's.
 - **An aggregate's parts in tables of their own.** A part that needs a table (a unique index, a foreign key of its own, a
   query of its rows) is a child row: an ordinary entity on a table of its own, held in one collection of one root
   (`HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()`), its required key to the root deleted
@@ -205,6 +218,37 @@ it's made.
   Before, the lost signals' changes went unheard until something changed again.
 
 ### Levee.Oxbow
+- Oxbow works the queue as the jobs role: `AddLeveeOxbow(Func<IServiceProvider, NpgsqlDataSource>? jobs, configure)`
+  takes its data source, never the app's, and Oxbow claims, heartbeats and finishes jobs and records a process's steps
+  on it. A job's operation still runs through the pipeline as the app's role, in its scope. A process that works no
+  queue and no periodic job passes `jobs: null` and holds no credential that reaches the queue.
+- The app's role only enqueues. Levee's insert policy on `oxbow_job` admits one of Levee's jobs naming the caller the
+  transaction's unit of work runs as (`levee.subject`, `levee.system`, and a scope that caller may run in, any for a
+  platform operation), waiting to run in no batch, sequence or partition, through the columns Oxbow's insert names
+  alone; the role reads, and updates the `kind` of, only the rows its own transaction inserted, and reads Oxbow's schema
+  version, nothing else of Oxbow's. Oxbow is unchanged.
+- A unique key is partitioned by who enqueued the job, so one caller's key never meets another's job. A live duplicate
+  of the caller's own that its transaction can't see is answered by its id alone (`Enqueued.Duplicate`), by a trigger
+  of the owner's and Levee's insert middleware; a concurrent one waits for the first and is named by it. An enqueue the
+  policy refuses meets no job first, so it reads the same whatever is queued.
+- A process's write takes its attempt's lock in its own transaction, through `levee_oxbow_hold_attempt`, the owner's:
+  the lock lasts exactly as long as the write can commit, whatever becomes of the worker's connections. It holds only for
+  the process's own caller, in its scope (any, for a process the platform started, and never from a platform
+  transaction for one a tenant's operation started); any other call is refused alike, and locks nothing. An envelope
+  that names a caller field twice, under two namings, is refused. A process queued before the upgrade is stamped with its caller as it next runs.
+- A job queued before the upgrade blocks its equal twin only once its row says it's the same caller's (its envelope, read
+  under whatever naming its serializer used); a sealed one's can't be read, so its twin is queued once more. The
+  envelope's own naming is unchanged, so Oxbow computes its key as before. A guard run again over an earlier revision
+  drops what that revision installed. Oxbow's tables are held at any table prefix (`OxbowOptions.TablePrefix`), in
+  `public`: `OxbowSql`'s guard and grants take the prefix, and the checks read it from Oxbow's options.
+- The worker cancels a job whose envelope names a subject, system flag or scope other than who its row says enqueued it
+  (a sealed envelope Postgres couldn't read): `Jobs` › "Forged enqueuer" on the run-time checks page.
+- The Host's start refuses Oxbow on the app's role; on a role not granted as the jobs role (a superuser, one bypassing
+  row-level security or owning the queue, one no worker policy names, one lacking any grant Oxbow's own grants give); on
+  a jobs role reaching an app's table; a process that works queues with no jobs role; an app's role granted more than
+  enqueuing or reached by a policy of anyone's but Levee's on Oxbow's tables; and a queue without Levee's guard or with
+  row-level security forced on it. Each says the fix.
+
 - `AddLeveeEvents(name, from, drain, o => ...)` on Oxbow's builder: a drain whose committed side is an Oxbow periodic job,
   one run at a time across every process, reading past its own cursor below the oldest running transaction, retried with
   Oxbow's backoff; its observed side a buffer of its own in each process. Drains are independent of one another.
@@ -215,6 +259,9 @@ it's made.
 
 ### Levee.Testing
 - `LeveePostgresOptions.DrainRole`, and `LeveePostgres.Drain`, its connection string: a drain's own role, granted.
+- `LeveePostgresOptions.Jobs` provisions the jobs role too (`JobsRole`, `jobs` by default), granted as
+  `dotnet levee db grants <role> --jobs-role <jobs_role>` grants it; `LeveePostgres.Jobs` is its connection string, for
+  `ConnectionStrings:Jobs`. Migrations that install Oxbow's tables without Levee's guard are refused with the fix.
 - `LeveePostgresOptions.Jobs`: Oxbow's grants after Levee's, and its tables unless `JobsSchema` is off, as
   `dotnet levee db schema --jobs` and `db grants --jobs` print them, from one definition the tool shares. An app that
   registers `AddLeveeOxbow` (every `new` scaffold) had to copy Oxbow's migrations and grants into its fixture, and its
@@ -234,6 +281,11 @@ it's made.
   contract language, never `Ignore = true`; and `ProductEvent.Operation` or `.Event` compared to a string literal is
   refused for `e.Is<T>()` or the drain's `o.Filter.On<T>()`. The generator writes each declared event's shape into its
   assembly (`LeveeEventAttribute`), which only generated code may.
+- LEVEE018 refuses Oxbow's client (`IOxbowClient`, `IOxbowNpgsqlClient`) held or resolved by app code in every role but
+  a Tool: it reads, cancels and inserts any tenant's jobs as the jobs role. A job is enqueued through `IJobs`.
+- LEVEE022 refuses SQL that notifies or listens on Oxbow's channels (`oxbow_control`, `oxbow_insert`,
+  `oxbow_leadership`, `oxbow_sequence`): Postgres grants no privilege on a channel, and a control message cancels,
+  pauses or resumes any tenant's jobs. Oxbow acting only on durable state is [open](docs/decisions/oxbow-control-messages-held-to-the-queue.md).
 - LEVEE012 refuses Levee's own ports (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the `Dispatcher`,
   `ProcessContext`) in Kernel, Contracts and Domain, whether named, extended by an interface of anyone's, or called
   through one (an extension on one, a method a port's subtype inherits from elsewhere): they reach the database or the
@@ -262,6 +314,11 @@ it's made.
   declares under `events`. A catalog with neither is written as before. `dotnet levee diff` holds them as it holds a
   result: a renamed, removed or newly ignored event is breaking, and a declared event's members are judged as a result's.
 - `dotnet levee db drain <role>`: what the product-event drains' own role needs.
+- `dotnet levee db grants <role> --jobs-role <jobs_role>` grants the app's role enqueuing alone and the jobs role Oxbow's
+  queue (`--jobs` without `--jobs-role` is refused); `dotnet levee db schema --jobs` installs Levee's guard after Oxbow's
+  tables, and `dotnet levee db jobs-guard` prints it alone, for an install from before.
+- `dotnet levee new` with jobs wires two data sources: `ConnectionStrings:Postgres` for the app's role and
+  `ConnectionStrings:Jobs` for the jobs role, which its pipeline test provisions.
 - `dotnet levee db child <table> <key> <root> <root-key> <column>`: the key that holds a child table to its root's scope
   (`LeveeSchema.ChildOf`).
 - `dotnet levee brief`: what an agent reads before it designs anything. Each need an app meets (an edit two people make,
@@ -402,6 +459,8 @@ it's made.
   docs/postgres.md: the drains' role. Decisions: product analytics built, with what it closes (an operation's result in
   `IOperationOutcome`, `[Personal]` on a result) and what it declines, holds and leaves open (a drain per vendor, a
   string-named `Track`, an event per HTTP request, the page's events, an S3 drain).
+- [Jobs](docs/jobs.md#the-jobs-role): the jobs role. [Postgres & RLS](docs/postgres.md) and
+  [Security](docs/security.md#who-trusts-what) say what each role reaches; a [decision](docs/decisions/jobs-worked-by-a-role-of-their-own.md) records why.
 - [Postgres & RLS](docs/postgres.md) and [Security](docs/security.md) are guides in the template. Postgres: the owner's
   setup, the runtime role's allow-list, an operation's transaction step by step (the admissions before the key's claim,
   as the dispatcher runs them), Postgres's refusals as a table, and what runs outside an operation; an aggregate's save

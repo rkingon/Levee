@@ -29,7 +29,7 @@ public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixtur
         });
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         if (admissionReadsTheNote is { } read)
         {

@@ -83,7 +83,15 @@ A rule's why, the shape it refuses and the shape to write instead; every rule, w
 dotnet levee db schema [--jobs] [--schema S]
 ```
 
-The owner's DDL: Levee's functions and audit (and Oxbow's tables).
+The owner's DDL: Levee's functions and audit (and Oxbow's tables, held to who enqueues).
+
+## db jobs-guard
+
+```sh
+dotnet levee db jobs-guard [--schema S]
+```
+
+What holds Oxbow's queue to who enqueues, for an install from before 0.0.1-alpha.5.
 
 ## db isolate
 
@@ -112,10 +120,10 @@ A child table held to its root's scope.
 ## db grants
 
 ```sh
-dotnet levee db grants <role> [--jobs] [--schema S]
+dotnet levee db grants <role> [--jobs-role JOBS] [--schema S]
 ```
 
-What the app's runtime role needs.
+What the app's runtime role needs (and, with jobs, enqueuing alone; the jobs role, Oxbow's worker).
 
 ## db drain
 

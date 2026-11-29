@@ -148,7 +148,7 @@ internal sealed class WithSecretHandler : IOperationHandler<WithSecret, Unit>
     public Task<Result<Unit>> HandleAsync(WithSecret operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
 }
 
-/// <summary>The app's own job kind, beside operations as jobs: Oxbow enlisted in the unit of work, whatever it inserts.</summary>
+/// <summary>A job kind of the app's own, inserted by hand: the app's role enqueues only Levee's envelopes, so Postgres refuses it.</summary>
 [JobKind("probe_ping")]
 public sealed record Ping(string Tenant) : IJobArgs;
 
@@ -186,25 +186,6 @@ internal sealed class FlushThenReadHandler(INotes notes, IFlush flush) : IOperat
         notes.Add(Note.Create(Guid.CreateVersion7(), operation.Tenant, Sample.Domain.NoteText.From("flushed").Value, context.Now));
         await flush.FlushAsync(ct);
         return (await notes.ListAsync(ct)).Count;
-    }
-}
-
-/// <summary>A kind another process works: this one only enqueues it.</summary>
-[JobKind("probe_elsewhere")]
-public sealed record Elsewhere(string Tenant) : IJobArgs;
-
-[Operation("probe.enqueue_elsewhere_kind", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
-public sealed record EnqueueElsewhereKind(string Tenant) : IOperation<Unit>, IScopedOperation
-{
-    string IScopedOperation.ScopeKey => Tenant;
-}
-
-internal sealed class EnqueueElsewhereKindHandler(IOxbowClient oxbow) : IOperationHandler<EnqueueElsewhereKind, Unit>
-{
-    public async Task<Result<Unit>> HandleAsync(EnqueueElsewhereKind operation, OperationContext context, CancellationToken ct)
-    {
-        await oxbow.InsertAsync(new Elsewhere(operation.Tenant), cancellationToken: ct);
-        return Unit.Value;
     }
 }
 

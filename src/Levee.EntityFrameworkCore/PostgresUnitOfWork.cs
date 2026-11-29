@@ -594,6 +594,11 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             refusals.AddRange(await ChildScopesAsync(ct));
         }
+        // What a package holds the role to on its own tables, asked on the role's own connection, in this transaction.
+        foreach (var verify in owned.Select(o => o.Verify).OfType<Func<System.Data.Common.DbConnection, System.Data.Common.DbTransaction?, CancellationToken, Task<IReadOnlyList<string>>>>())
+        {
+            refusals.AddRange(await verify(db.Database.GetDbConnection(), db.Database.CurrentTransaction?.GetDbTransaction(), ct));
+        }
         if (refusals.Count > 0)
         {
             throw new InvalidOperationException(string.Join(" ", refusals));
@@ -755,11 +760,16 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         return null;
     }
 
-    /// <summary>Sets the transaction's scope, and in the same round trip says where it resolves names.</summary>
-    private Task<IsolationTarget> ScopeAsync(string key, string platform, CancellationToken ct) => db.Database.SqlQuery<IsolationTarget>($"""
+    /// <summary>
+    /// Sets the transaction's scope, and who it runs as (the caller a job it enqueues may name: Levee.Oxbow's insert policy),
+    /// and in the same round trip says where it resolves names.
+    /// </summary>
+    private Task<IsolationTarget> ScopeAsync(string key, string platform, Enqueuer caller, CancellationToken ct) => db.Database.SqlQuery<IsolationTarget>($"""
         select inet_server_addr()::text as "Address", inet_server_port()::text as "Port", pg_postmaster_start_time()::text as "Started",
           current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath"
-        from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true)) as scoped
+        from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true),
+          set_config('levee.subject', {caller.Subject}, true), set_config('levee.system', {(caller.System ? "on" : "off")}, true),
+          set_config('levee.caller_scope', {caller.Scope ?? ""}, true)) as scoped
         """).SingleAsync(ct);
 
     private async Task IsolatedAsync(IsolationTarget target, CancellationToken ct)
@@ -785,7 +795,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             try
             {
                 await db.Database.ExecuteSqlRawAsync("set transaction read only", ct);
-                await IsolatedAsync(await ScopeAsync("", "off", ct), ct);
+                await IsolatedAsync(await ScopeAsync("", "off", new Enqueuer("", System: false, Scope: null), ct), ct);
                 return [];
             }
             catch (InvalidOperationException refused) when (Npgsql(refused) is null)
@@ -805,8 +815,9 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         static NpgsqlException? Npgsql(Exception? e) => e switch { null => null, NpgsqlException n => n, _ => Npgsql(e.InnerException) };
     }
 
-    public async Task<IUnitOfWork> BeginAsync(WorkScope scope, ITransactionWitness witness, CancellationToken ct)
+    public async Task<IUnitOfWork> BeginAsync(WorkScope scope, Principal principal, ITransactionWitness witness, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(principal);
         ArgumentNullException.ThrowIfNull(witness);
         Verify();
         if (db.Database.CurrentTransaction is not null)
@@ -823,7 +834,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 await db.Database.ExecuteSqlRawAsync("set transaction read only", ct);
             }
             // A target the Host's start didn't reach (a connection chosen per call, a server restarted since) is checked here.
-            var target = await ScopeAsync(scope.Key ?? "", scope.Platform ? "on" : "off", ct);
+            var target = await ScopeAsync(scope.Key ?? "", scope.Platform ? "on" : "off", Enqueuer.Of(principal), ct);
             await IsolatedAsync(target, ct);
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
             Aggregates.Begin(db);

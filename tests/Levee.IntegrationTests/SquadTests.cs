@@ -58,7 +58,7 @@ public sealed class SquadTests(PostgresFixture postgres) : IClassFixture<Postgre
             .AddInterceptors(new RenamesOriginAfterSaving()));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SquadsDb>();
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         builder.Logging.AddProvider(_logs);
         return builder.Build();
@@ -335,14 +335,14 @@ public sealed class ChildlessRootTests(PostgresFixture postgres) : IClassFixture
         builder.Services.AddDbContext<ArrayRootDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<ArrayRootDb>();
-        builder.Services.AddLeveeOxbow();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
         using var host = builder.Build();
         const string tenant = "grids";
         var (first, second) = (Grid.At([1, 2], tenant), Grid.At([3, 4], tenant));
 
         await using (var scope = host.Services.CreateAsyncScope())
         {
-            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope(tenant, ReadOnly: false), Unwitnessed.Instance, Ct);
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(new WorkScope(tenant, ReadOnly: false), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
             var db = scope.ServiceProvider.GetRequiredService<ArrayRootDb>();
             db.AddRange(first, second);
             await scope.ServiceProvider.GetRequiredService<IFlush>().FlushAsync(Ct);

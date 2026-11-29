@@ -57,7 +57,7 @@ public sealed class ProductEventTests(EventsDatabase database) : IClassFixture<E
         builder.Services.AddDbContext<SampleDbContext>((s, o) => o.UseNpgsql(s.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
-        builder.Services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 2 })
+        builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(database.Postgres.Jobs!), o => o.Queues["default"] = new QueueOptions { MaxWorkers = 2 })
             .AddLeveeJobs()
             .AddLeveeEvents("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain(_directory), o =>
             {
