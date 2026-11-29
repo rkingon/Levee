@@ -119,8 +119,15 @@ internal sealed class ContractShape
             var fallback = p.HasExplicitDefaultValue ? $",\"default\":{Default(p)}" : "";
             return $"{{\"name\":{Json(WireName(type, p))},\"type\":{Json(Member(p))}{fallback}}}";
         });
-        return $"{{\"kind\":\"record\",\"members\":[{string.Join(",", members)}]}}";
+        var retired = Retired(type).OfType<string>().OrderBy(n => n, StringComparer.Ordinal).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var history = retired.Count == 0 ? "" : $",\"retired\":[{string.Join(",", retired.Select(Json))}]";
+        return $"{{\"kind\":\"record\",\"members\":[{string.Join(",", members)}]{history}}}";
     }
+
+    /// <summary>The wire names a record retired (<c>[Retired]</c>), which no member of it takes again; null as written, for LEVEE104 to refuse.</summary>
+    internal static IReadOnlyList<string?> Retired(INamedTypeSymbol record) =>
+        [.. record.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "Levee.RetiredAttribute")
+            .Select(a => a.ConstructorArguments.FirstOrDefault().Value as string)];
 
     /// <summary>A plain positional record's members: its constructor's parameters, the compiler's copy constructor aside.</summary>
     internal static IEnumerable<IParameterSymbol> Positional(INamedTypeSymbol record) =>

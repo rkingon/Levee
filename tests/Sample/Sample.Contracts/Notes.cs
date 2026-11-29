@@ -2,6 +2,8 @@ using Levee;
 
 namespace Sample.Contracts;
 
+/// <summary>A note's title went when a note became its text alone; an answer kept with it may still be read, so its name stays retired.</summary>
+[Retired("title")]
 public sealed record NoteView(Guid Id, string Text, DateTimeOffset CreatedAt, uint Version);
 
 /// <summary>The caller picks the id, so a repeat (a retried request, a job run twice) conflicts instead of writing a second note.</summary>

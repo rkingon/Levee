@@ -183,6 +183,21 @@ public sealed class ValueObjectAttribute(Type wire) : Attribute
 }
 
 /// <summary>
+/// A member's wire name its record no longer carries, kept from coming back as another shape (as protobuf reserves a field):
+/// what was written with it (a job queued, an answer a key or a step kept, a client not yet upgraded) outlives the release
+/// that removed it. <c>dotnet levee diff</c> refuses a member removed without it, and LEVEE104 a member written under it again.
+/// </summary>
+/// <param name="name">The name as the wire wrote it (<c>score</c>, or its <c>[JsonPropertyName]</c>), read whatever its case.</param>
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
+[Brief("A change to an operation clients or queued jobs were built against",
+    Shape = "A member removed from a contract's record leaves its name retired on the record, [Retired(\"score\")], so nothing takes it again with another shape; a new shape is a member of its own, under a name of its own.",
+    Doc = "docs/catalog.md#A retired name")]
+public sealed class RetiredAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+}
+
+/// <summary>
 /// Personal data (a name, an address, an email): the handler and the result see it, but the audit and
 /// <see cref="IOperationOutcome"/> keep <c>[personal]</c> in its place, since an append-only record can never forget it.
 /// Property-only, like <see cref="SecretAttribute"/>: <c>[property: Personal]</c> on a positional record.

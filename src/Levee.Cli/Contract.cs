@@ -145,7 +145,11 @@ internal sealed record MapRef(TypeRef Key, TypeRef Value, bool Nullable) : TypeR
 internal abstract record TypeShape;
 
 /// <summary>A plain positional record: its members are its parameters, in their order.</summary>
-internal sealed record RecordShape(IReadOnlyList<MemberShape> Members) : TypeShape;
+/// <param name="Retired">The wire names it retired (<c>[Retired]</c>), ordered; none when it retired none, so a catalog from before them reads the same.</param>
+internal sealed record RecordShape(IReadOnlyList<MemberShape> Members, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Retired = null) : TypeShape
+{
+    public bool Retires(string name) => Retired?.Contains(name, StringComparer.OrdinalIgnoreCase) == true;
+}
 
 /// <param name="Name">As the wire writes it: camel case, or its <c>[JsonPropertyName]</c>. Read whatever its case.</param>
 /// <param name="Default">What the wire reads it as when it's left out; none when it's required, so leaving it out is refused.</param>
@@ -419,6 +423,17 @@ internal static class CatalogFile
                 {
                     return $"{operation.Name}: its type {name} names {repeated} twice";
                 }
+                if (shape is RecordShape { Retired: { } retired } kept)
+                {
+                    if (Repeated(retired, StringComparer.OrdinalIgnoreCase) is { } twice)
+                    {
+                        return $"{operation.Name}: its type {name} retires {twice} twice";
+                    }
+                    if (kept.Members.FirstOrDefault(m => kept.Retires(m.Name)) is { } reused)
+                    {
+                        return $"{operation.Name}: its type {name} has a member under {reused.Name}, a name it retired";
+                    }
+                }
             }
         }
         return null;
@@ -438,7 +453,7 @@ internal static class CatalogFile
                 : operation.Types.FirstOrDefault(t => t.Value is null) is { Key: { } empty } ? $"its type {empty} is null"
                 : operation.Types.FirstOrDefault(t => t.Value switch
                     {
-                        RecordShape record => record.Members.Any(m => m is null),
+                        RecordShape record => record.Members.Any(m => m is null) || record.Retired?.Any(r => r is null) == true,
                         EnumShape values => values.Values.Any(v => v is null),
                         ChoiceShape choice => choice.Cases.Any(c => c is null),
                         _ => false,

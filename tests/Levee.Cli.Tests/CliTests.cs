@@ -402,6 +402,7 @@ public sealed class CliTests : IDisposable
         Assert.Equal("Sample.Contracts.NoteView", create.Result.ToString());
         Assert.Equal([new("id", TypeRef.Parse("Guid")), new("tenant", TypeRef.Parse("string")), new MemberShape("text", TypeRef.Parse("string"))],
             ((RecordShape)create.Types["Sample.Contracts.CreateNote"]).Members);
+        Assert.Equal(["title"], ((RecordShape)create.Types["Sample.Contracts.NoteView"]).Retired);
     }
 
     /// <summary>A project whose build is the Sample beside these tests, for what reads a project's build with --no-build.</summary>
@@ -452,7 +453,7 @@ public sealed class CliTests : IDisposable
         Assert.Equal([
             "Host/catalog.json doesn't record 2 changes the build makes, 1 of them breaking.",
             "Breaking: each strands a client built on Host/catalog.json, a job queued before this deploys, or an answer the platform kept.",
-            "  notes.create: input.priority is gone: a caller built on catalog.json carries it, and a member the platform doesn't know is refused; a job queued under catalog.json carries it, and a member the platform doesn't know is refused. Fix: keep it, unused if need be, until nothing written or read with it is left.",
+            "  notes.create: input.priority is gone: a caller built on catalog.json carries it, and a member the platform doesn't know is refused; a job queued under catalog.json carries it, and a member the platform doesn't know is refused. Fix: keep it, unused if need be, until nothing written or read with it is left; then remove it with its name retired, [Retired(\"priority\")] on Sample.Contracts.CreateNote.",
             "Not breaking:",
             "  notes.edit: added.",
             "Fix: keep what each breaking change strands, as its Fix says. To strand it on purpose, and for the rest, dotnet levee catalog Host/Host.csproj --write records the build's catalog, committed with the change, where its diff is reviewed.",
