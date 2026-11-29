@@ -4,45 +4,109 @@ namespace Levee.Cli;
 
 /// <summary>
 /// <c>dotnet levee new</c>: an app with one project per role, every one referencing Levee (so its rules run everywhere),
-/// one platform operation end to end, an access policy that refuses what it doesn't know, the tool pinned, and its catalog
-/// written from the start as a placeholder, so its first contract change is already one <c>check</c> asks it to publish.
+/// one platform operation end to end, an access policy that refuses what it doesn't know, the tool pinned at the version
+/// that ran, and its catalog written from the start as a placeholder, so its first contract change is already one
+/// <c>check</c> asks it to publish. Then restored and built, as its first <c>cd</c> would.
 /// </summary>
 internal static partial class NewApp
 {
     public const string Command = "new";
 
-    public static void Write(Args args, string workingDirectory, TextWriter output)
+    public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, TextWriter error, TextReader? terminal)
     {
-        var name = args.Positional(0, "the app's name");
-        if (!AppName().IsMatch(name))
-        {
-            throw new CliException($"'{name}' isn't an app name: PascalCase, dotted if you like (Acme.Billing).");
-        }
-        var root = Path.GetFullPath(args.Option("output") ?? Path.Combine(workingDirectory, name));
-        if (Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
-        {
-            throw new CliException($"{root} isn't empty.");
-        }
-
-        var files = Templates(name, Cli.Version, args.Option("package-source"))
+        var given = NewAppChoices.From(args);
+        var choices = NewAppWizard.Wanted(args, given, terminal)
+            ? NewAppWizard.Ask(given, terminal!, output, workingDirectory)
+            : given.WithDefaults();
+        var root = Root(choices, workingDirectory);
+        var files = Templates(choices.Name!, Cli.Version, PackageSource(choices.PackageSource, workingDirectory), choices.Shape)
             .ToDictionary(f => Path.Combine(root, f.Key.Replace('/', Path.DirectorySeparatorChar)), f => f.Value);
         Files.WriteNew(files, output);
+
+        var cd = Path.GetRelativePath(workingDirectory, root);
+        if (choices.Build != false && await FinishAsync(root, cd, output, error) is var code and not 0)
+        {
+            return code;
+        }
+        var name = choices.Name!;
+        var jobs = choices.Shape.Jobs ? " --jobs" : "";
         output.WriteLine($"""
 
-            {name} is ready. Next:
-              cd {Path.GetRelativePath(workingDirectory, root)}
-              dotnet tool restore && dotnet build
+            {name} is ready{(choices.Build == false ? ", not yet restored or built (--no-build)" : ", built, its tool pinned at " + Cli.Version)}. Next:
+              cd {cd}{(choices.Build == false ? "\n  dotnet tool restore && dotnet build" : "")}
+              dotnet levee brief                 # read before designing anything: each need, Levee's shape for it, every rule's fix
+              dotnet test                        # the pipeline test, on Postgres in Docker
+              dotnet run --project src/{name}.Host   # with ConnectionStrings__Postgres set to the app's role
               dotnet levee check                 # Levee's rules, and the build's catalog against the published src/{name}.Host/catalog.json
-              dotnet levee db schema --jobs      # the owner's DDL; then each table's: dotnet levee db isolate <table> <column> (or share <table>)
-              dotnet levee db grants <app_role> --jobs
+              dotnet levee db schema{jobs,-7}     # the owner's DDL; then each table's: dotnet levee db isolate <table> <column> (or share <table>)
+              dotnet levee db grants <app_role>{jobs}
             """);
+        return 0;
+    }
+
+    /// <summary>Where the app goes: refused before anything is written if something's already there.</summary>
+    private static string Root(NewAppChoices choices, string workingDirectory)
+    {
+        if (!AppName().IsMatch(choices.Name!))
+        {
+            throw new CliException($"'{choices.Name}' isn't an app name. Fix: PascalCase, dotted if you like (Acme.Billing).");
+        }
+        var root = Path.GetFullPath(choices.Output ?? choices.Name!, workingDirectory);
+        if (!Free(root))
+        {
+            throw new CliException($"{root} isn't empty; nothing was written. Fix: name another app, or pass --output with a new or empty directory.");
+        }
+        return root;
+    }
+
+    internal static bool IsAppName(string name) => AppName().IsMatch(name);
+
+    internal static bool Free(string directory) =>
+        !File.Exists(directory) && (!Directory.Exists(directory) || !Directory.EnumerateFileSystemEntries(directory).Any());
+
+    /// <summary>
+    /// A local feed as an absolute path: the app's nuget.config reads a relative one from its own directory, not from where
+    /// <c>new</c> ran.
+    /// </summary>
+    private static string? PackageSource(string? source, string workingDirectory) =>
+        source is not null && !source.Contains("://", StringComparison.Ordinal) && Directory.Exists(Path.Combine(workingDirectory, source))
+            ? Path.GetFullPath(source, workingDirectory)
+            : source;
+
+    /// <summary>The pinned tool restored and the app built, as its first <c>cd</c> would; a failure leaves the scaffold for its rerun.</summary>
+    private static async Task<int> FinishAsync(string root, string cd, TextWriter output, TextWriter error)
+    {
+        // No build server or reused node: one outlives this process holding its output open, and a caller reading it to
+        // the end (an agent's shell, CI) would wait on it.
+        (string Step, string[] Args)[] steps =
+        [
+            ("dotnet tool restore", ["tool", "restore"]),
+            ("dotnet build", ["build", "-nologo", "-nodeReuse:false", "--disable-build-servers"]),
+        ];
+        for (var i = 0; i < steps.Length; i++)
+        {
+            output.WriteLine($"\n  {steps[i].Step}");
+            var code = await Dotnet.RunAsync(root, steps[i].Args, output, error);
+            if (code != 0)
+            {
+                error.WriteLine($"""
+
+                    {steps[i].Step} failed (exit {code}): what it said is above. The app is written and left in place.
+                    Fix: correct what it names (a package source it couldn't reach, a version it couldn't find), then rerun: cd {cd} && {string.Join(" && ", steps[i..].Select(s => s.Step))}
+                    """);
+                return code;
+            }
+        }
+        return 0;
     }
 
     [GeneratedRegex("^[A-Z][A-Za-z0-9]*(\\.[A-Z][A-Za-z0-9]*)*$")]
     private static partial Regex AppName();
 
-    internal static Dictionary<string, string> Templates(string name, string version, string? packageSource)
+    internal static Dictionary<string, string> Templates(string name, string version, string? packageSource, NewAppShape? shape = null)
     {
+        shape ??= new NewAppShape();
+        var policy = $"src/{name}.{(shape.Composition ? "Composition" : "Host")}/AccessPolicy.cs";
         var files = new Dictionary<string, string>
         {
             [$"{name}.slnx"] = $$"""
@@ -52,8 +116,8 @@ internal static partial class NewApp
                     <Project Path="src/{{name}}.Domain/{{name}}.Domain.csproj" />
                     <Project Path="src/{{name}}.Application/{{name}}.Application.csproj" />
                     <Project Path="src/{{name}}.Adapters/{{name}}.Adapters.csproj" />
-                    <Project Path="src/{{name}}.Host/{{name}}.Host.csproj" />
-                  </Folder>
+                {{(shape.Composition ? $"    <Project Path=\"src/{name}.Composition/{name}.Composition.csproj\" />\n" : "")}}    <Project Path="src/{{name}}.Host/{{name}}.Host.csproj" />
+                {{(shape.Tool ? $"    <Project Path=\"src/{name}.Tool/{name}.Tool.csproj\" />\n" : "")}}  </Folder>
                   <Folder Name="/tests/">
                     <Project Path="tests/{{name}}.Tests/{{name}}.Tests.csproj" />
                   </Folder>
@@ -87,11 +151,13 @@ internal static partial class NewApp
                     <PackageVersion Include="Levee.EntityFrameworkCore" Version="{{version}}" />
                     <PackageVersion Include="Levee.Oxbow" Version="{{version}}" />
                     <PackageVersion Include="Levee.AspNetCore" Version="{{version}}" />
+                    <PackageVersion Include="Levee.Mcp" Version="{{version}}" />
                     <PackageVersion Include="Levee.Testing" Version="{{version}}" />
                     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
                     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
                     <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
                     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
+                    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
 
                     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
                     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
@@ -164,7 +230,7 @@ internal static partial class NewApp
                 it doesn't list has no shape in Levee, so name it as a gap rather than build one. Levee {{version}}'s docs, as
                 one markdown file: {{Brief.Site}}llms-full.txt.
 
-                - **This app's own:** the access policy is `src/{{name}}.Host/AccessPolicy.cs`; the published catalog is
+                - **This app's own:** the access policy is `{{policy}}`; the published catalog is
                   `src/{{name}}.Host/catalog.json`, which `dotnet levee diff` (and `check`) holds the build to; the pipeline's
                   tests share `tests/{{name}}.Tests/PipelineFixture.cs`, the Host on Postgres migrated as its owner migrates it.
                 - **Levee is pinned** at {{version}}, the tool (`.config/dotnet-tools.json`) and the packages
@@ -224,84 +290,11 @@ internal static partial class NewApp
 
                 """,
 
-            [$"src/{name}.Host/{name}.Host.csproj"] = Project("Host", sdk: "Microsoft.NET.Sdk.Web", references: [$"../{name}.Adapters/{name}.Adapters.csproj"],
-                packages: ["Levee.Oxbow", "Levee.AspNetCore", "OpenTelemetry.Extensions.Hosting", "OpenTelemetry.Instrumentation.AspNetCore", "OpenTelemetry.Exporter.OpenTelemetryProtocol"]),
-            [$"src/{name}.Host/Program.cs"] = $$"""
-                using Levee;
-                using Levee.AspNetCore;
-                using Levee.EntityFrameworkCore;
-                using Levee.Generated;
-                using Levee.Oxbow;
-                using Microsoft.EntityFrameworkCore;
-                using Npgsql;
-                using OpenTelemetry;
-                using OpenTelemetry.Metrics;
-                using OpenTelemetry.Trace;
-                using Oxbow;
-                using {{name}}.Adapters;
-                using {{name}}.Host;
-
-                var builder = WebApplication.CreateBuilder(args);
-                var postgres = builder.Configuration.GetConnectionString("Postgres")
-                    ?? throw new InvalidOperationException("ConnectionStrings:Postgres is required: the app's role, which owns nothing and doesn't bypass row-level security.");
-
-                builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres));
-                builder.Services.AddDbContext<AppDbContext>((services, options) => options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>()));
-                builder.Services.AddLeveeOperations(builder.Configuration);
-                builder.Services.AddLeveePostgres<AppDbContext>();
-                // Works the default queue: a process that works none only enqueues, and runs none of its jobs.
-                builder.Services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 }).AddLeveeJobs();
-                builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>();
-                // Levee's spans and metric, Oxbow's and ASP.NET Core's; exported over OTLP to OTEL_EXPORTER_OTLP_ENDPOINT (Aspire's
-                // dashboard, the product's collector) when it's set. A request's span names its route, never a value in its path.
-                var telemetry = builder.Services.AddOpenTelemetry()
-                    .WithTracing(t => t.AddSource(LeveeTelemetry.ActivitySourceName, "Oxbow").AddAspNetCoreInstrumentation())
-                    .WithMetrics(m => m.AddMeter(LeveeTelemetry.MeterName, "Oxbow").AddAspNetCoreInstrumentation());
-                if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
-                {
-                    telemetry.UseOtlpExporter();
-                }
-
-                var app = builder.Build();
-                app.MapLeveeOperations(Authentication.Principal);
-                app.Run();
-
-                """,
             [$"src/{name}.Host/Entry.cs"] = $$"""
                 namespace {{name}}.Host;
 
                 /// <summary>The Host, for a test's <c>WebApplicationFactory&lt;Entry&gt;</c>: every web app's top-level <c>Program</c> is public and unnamespaced, so a second Host's would be ambiguous.</summary>
                 public sealed class Entry;
-
-                """,
-            [$"src/{name}.Host/AccessPolicy.cs"] = $$"""
-                using Levee;
-
-                namespace {{name}}.Host;
-
-                /// <summary>Who a request runs as. Replace with the app's authentication; until then, everyone is anonymous.</summary>
-                internal static class Authentication
-                {
-                    // Levee's own: the dispatcher answers it 401 for what needs a caller (its own scope, every tenant's).
-                    public static Principal? Principal(HttpContext http) => new AnonymousPrincipal();
-                }
-
-                /// <summary>
-                /// The app's authorization: who may act, and in which scope. Refuses every access it doesn't know, so a new one is
-                /// closed until it's written here. A tenant's operation grants a caller whose own tenant is request.Scope.Key.
-                /// </summary>
-                [Refuses("access.unconfigured")]
-                internal sealed class AccessPolicy : IAccessPolicy
-                {
-                    public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
-                        ValueTask.FromResult(request.Operation.Access switch
-                        {
-                            // Anyone may call what's in no one's scope: it sees no tenant's rows. The platform's scope (every tenant's)
-                            // is an operator's, and no caller here belongs to a tenant yet.
-                            "anyone" when request.Scope is { Unscoped: true, Key: null } => null,
-                            var access => Error.Forbidden("access.unconfigured", $"Nothing grants '{access}' here yet: write it in AccessPolicy."),
-                        });
-                }
 
                 """,
             [$"src/{name}.Host/{CatalogFile.Name}"] = Placeholders[^1](name),
@@ -355,9 +348,7 @@ internal static partial class NewApp
                             {
                                 await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
                                 await db.Database.MigrateAsync(ct);
-                            },
-                            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.
-                            Jobs = true,
+                            },{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
                         }, TestContext.Current.CancellationToken);
                         Host = _app.WithWebHostBuilder(host => host.UseSetting("ConnectionStrings:Postgres", _postgres.App));
                     }
@@ -416,6 +407,7 @@ internal static partial class NewApp
 
                 """,
         };
+        Processes(files, name, shape);
         if (packageSource is not null)
         {
             files["nuget.config"] = $$"""
@@ -494,12 +486,12 @@ internal static partial class NewApp
         """)]
     private static partial Regex PingType();
 
-    private static string Project(string role, string sdk = "Microsoft.NET.Sdk", string[]? references = null, string[]? packages = null, bool test = false)
+    private static string Project(string role, string sdk = "Microsoft.NET.Sdk", string[]? references = null, string[]? packages = null, bool test = false, bool exe = false)
     {
         var items = (references ?? []).Select(r => $"""    <ProjectReference Include="{r}" />""")
             .Concat((packages ?? []).Select(p => $"""    <PackageReference Include="{p}" />"""))
             .ToList();
-        var properties = test ? $"""
+        var properties = test || exe ? $"""
                 <LeveeRole>{role}</LeveeRole>
                 <OutputType>Exe</OutputType>
             """ : $"""

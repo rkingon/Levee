@@ -39,13 +39,31 @@ project.
 
 ## The CLI
 
-Install the version at the top of this page into a tool manifest, pinned: `dotnet new tool-manifest`, then
-`dotnet tool install Levee.Cli --version <version>`. Just after a release, `--prerelease` can still resolve the version
-before it, from NuGet's local cache of the package's versions; `dotnet nuget locals http-cache --clear` clears it.
+An app starts in one line, on the .NET 10 SDK:
+
+```sh
+dnx levee.cli --prerelease new Acme.Billing
+cd Acme.Billing
+```
+
+`dnx` is the SDK's shorthand for `dotnet tool exec`: it runs the tool without installing it. The line above takes the
+newest release (`--prerelease` while Levee has no stable one); pinned, it's `dotnet tool exec Levee.Cli@<version> new
+Acme.Billing` (`dnx levee.cli@<version> new Acme.Billing`). Either way, `new` pins the version that ran, in the app's tool
+manifest and its packages alike, then restores and builds it, so in the app `dotnet levee` is the tool that wrote it. Just
+after a release, the newest can still resolve the version before it, from NuGet's local cache of the package's versions;
+`dotnet nuget locals http-cache --clear` clears it.
+
+`new` writes a project per role, one operation end to end and its pipeline test. What it's made of beyond that is a flag:
+`--surface http|mcp|both` (the catalog at `/ops`, as MCP tools at `/mcp`, or both; `http` by default), `--no-jobs`
+(no Oxbow), `--composition` (a Composition project the Host takes its registration from), `--tool` (a Tool project
+that migrates as the database's owner), `--output DIR`, `--package-source SOURCE` (a feed beside nuget.org, written to
+the app's `nuget.config`) and `--no-build`. On a terminal, with no name (or `--ask`), it asks each, naming its flag, and
+prints the command that says it all; it never asks without a terminal, or with `--yes`. A directory in use is refused
+before anything is written; a restore or build that fails leaves the app in place and says what to rerun.
 
 ```sh
 dotnet levee brief                                # what an agent reads before designing: each need, its shape and doc, every rule's fix
-dotnet levee new Acme.Billing                     # a project per role, one operation end to end, the tool pinned
+dotnet levee new Acme.Billing --surface both      # another app, by the tool already pinned; written, restored and built
 dotnet levee generate operation notes.create CreateNote --access member --summary "Writes a note." \
     --scoped-by Tenant --writes --idempotency conflicts --result NoteView --errors notes.too_long
 dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads   # the diff; --write writes it

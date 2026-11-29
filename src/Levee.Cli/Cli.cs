@@ -9,8 +9,10 @@ internal static class Cli
           dotnet levee brief
               What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its
               doc, then every rule's fix. This version's, from the tool itself.
-          dotnet levee new <Name> [--output DIR] [--package-source SOURCE]
-              An app with a project per role, wired to Levee, building clean.
+          dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [--tool] [--output DIR]
+                               [--package-source SOURCE] [--no-build] [--ask | --yes]
+              An app with a project per role, wired to Levee, its tool pinned at this version, restored and built. On a
+              terminal, a missing name (or --ask) asks each choice, naming its flag; never without one, or with --yes.
           dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)
                                           [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...]
               The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects.
@@ -40,7 +42,8 @@ internal static class Cli
     public static string Version { get; } =
         typeof(Cli).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 
-    public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, string workingDirectory)
+    /// <param name="terminal">What a person types, when there's one at a terminal: only then does a command ask.</param>
+    public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, string workingDirectory, TextReader? terminal = null)
     {
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(output);
@@ -59,8 +62,7 @@ internal static class Cli
                     Brief.Run(output);
                     return 0;
                 case NewApp.Command:
-                    NewApp.Write(a, workingDirectory, output);
-                    return 0;
+                    return await NewApp.RunAsync(a, workingDirectory, output, error, terminal);
                 case GenerateOperation.Command when a.Positional(0, "what to generate") == "operation":
                     GenerateOperation.Write(a, workingDirectory, output);
                     return 0;
@@ -102,7 +104,8 @@ internal sealed class CliException(string message) : Exception(message);
 /// <summary>Positional arguments, <c>--name value</c> options and the known <c>--flags</c>.</summary>
 internal sealed class Args
 {
-    private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "json", "no-build", "write", "billed"];
+    private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "json", "no-build", "write", "billed",
+        "no-jobs", "composition", "tool", "ask", "yes"];
     private readonly List<string> _positionals = [];
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);

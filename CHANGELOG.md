@@ -213,6 +213,23 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   both alpha.5 trials the agent built a Testcontainers fixture of its own, roles, grants and all, since nothing in the
   scaffold used `Levee.Testing`. A test packs Levee, scaffolds an app on the packages, builds it and runs its pipeline
   test (Docker).
+- An app starts in one line: `dnx levee.cli --prerelease new Acme.Billing`, then `cd` (`dnx` is the .NET 10 SDK's
+  `dotnet tool exec`, which runs the tool without installing it; pinned, `dotnet tool exec Levee.Cli@<version> new ...`).
+  `dotnet levee new` pins the version that ran in the app's tool manifest and packages, then runs `dotnet tool restore`
+  and `dotnet build` and prints the next steps; `--no-build` skips both. The build runs with no build server or reused
+  node, so nothing it starts holds the caller's output open (an agent's shell, CI). A restore or build that fails leaves
+  the app in place, naming the step and the command to rerun. A directory in use is refused before anything is written,
+  with its fix. `--package-source` takes a relative local feed as an absolute path, so the app's `nuget.config` finds it.
+  It was five lines: a tool manifest, an install, `new`, `cd`, then a restore and build.
+- `dotnet levee new`'s shape, each a flag: `--surface http|mcp|both` (the catalog at `/ops`, as MCP tools at `/mcp`
+  through `Levee.Mcp`, or both), `--no-jobs` (no Oxbow: no `Levee.Oxbow`, no queue, the fixture without Oxbow's tables),
+  `--composition` (a Composition project whose `Add<Name>(services, configuration)` the Host calls, the access policy
+  in it) and `--tool` (a Tool project that migrates as the database's owner). Each builds clean, holds to its published
+  catalog and passes its pipeline test.
+- On a terminal, `new` without a name (or with `--ask`) asks each choice, naming its flag, then prints the command that
+  says it all. It never asks without a terminal (an agent, CI) or with `--yes`, and an answer a flag gave isn't asked
+  again. Plain lines read and written, no package. The flag is `--ask`, not `--interactive`: `dotnet tool exec` takes
+  `--interactive` as its own, so through `dnx` it never reached `new`.
 
 ### Documentation
 - [What a key names](docs/providers.md#what-a-key-names): a key names each distinct send the app means, so it's a send

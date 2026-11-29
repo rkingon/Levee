@@ -26,6 +26,7 @@ hole in a rule, or a capability two apps need; a consumer whose convention is lo
 
 | What | From | Why |
 |---|---|---|
+| An app in one line: `dnx levee.cli --prerelease new Acme.Billing`, then `cd` | the maintainer | Every app starts the same way, and five lines (a manifest, an install, `new`, `cd`, a restore and build) were five places for an agent to slip. `new` pins the version that ran, restores and builds, so the app's `dotnet levee` is the tool that wrote it whether it ran pinned (`@<version>`) or newest. Its shape (HTTP, MCP or both; jobs; a Composition project; a Tool project) is a flag each, asked on a terminal and never elsewhere, so agents and CI keep passing flags. The questions are plain lines, not a prompt library: eight questions don't need one, and a dependency in the tool is one more thing to pin. `--ask`, not `--interactive`, which `dotnet tool exec` keeps for itself. The docs lead with `--prerelease` until Levee's first stable release, then drop it. |
 | Failures: `internal` for a bug, declared codes, problem+json, transient retries | all three | A failure contract every projection and job reads the same way, with the bug's detail in the log, not the response. |
 | `RefuseUndeclaredErrors` | A | A built a log guard to find 21 undeclared codes; every app would. |
 | A Contracts project's `LeveeCatalog` | A | A CLI, an MCP server and an app's access checks read the contract offline, without the application. A reflected over Levee's internals to get it. |
