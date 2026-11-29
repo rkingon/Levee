@@ -52,6 +52,11 @@ internal static class ContractChecks
     public static readonly StartupCheck DefaultUnwritable = new(Area,
         "{0}.{1} defaults to a value the wire can't write and read back ({2}). Fix: a default the wire writes as itself, or none (LEVEE104).");
 
+    public static readonly RunTimeCheck UnsetValueObject = new("Value objects",
+        "A {0} written to the wire is default({0}), never made by its own parse, and its converter wrote {1}, not the {2} its "
+        + "[ValueObject] says it's written as. Fix: make every {0} through its parse (TryParse), never default or new {0}(); a member "
+        + "that may have none is a {0}? left null.");
+
     public static readonly StartupCheck ValueObjectEnum = new(Area,
         "{0} is a value object written as the enum {1}, whose names the catalog doesn't show through it. Fix: make the member's "
         + "type {1} itself, or write the value object as a string, [ValueObject(typeof(string))] (LEVEE104).");

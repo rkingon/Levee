@@ -212,14 +212,55 @@ public static class LeveeJson
                     ? inner.Read(ref reader, typeToConvert, options)
                     : throw new JsonException($"{typeof(T).Name} is written as {declared.Wire.Name}, not {reader.TokenType}.");
 
-            public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => inner.Write(writer, value, options);
+            public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
+            {
+                if (!IsUnset(value))
+                {
+                    inner.Write(writer, value, options);
+                    return;
+                }
+                // A struct's default was never made by its parse, but may still be a value (a quantity of 0): written aside
+                // first, it's let through only as the scalar its schema promises, never a null its converter writes for it.
+                var written = new System.Buffers.ArrayBufferWriter<byte>();
+                using (var probe = new Utf8JsonWriter(written, new JsonWriterOptions { Encoder = options.Encoder }))
+                {
+                    try
+                    {
+                        inner.Write(probe, value, options);
+                    }
+                    catch (Exception e)
+                    {
+                        throw Unset(e.GetType().Name, e);
+                    }
+                }
+                var reader = new Utf8JsonReader(written.WrittenSpan);
+                if (!reader.Read() || !accepts.Contains(reader.TokenType))
+                {
+                    throw Unset(written.WrittenCount == 0 ? "nothing" : reader.TokenType.ToString().ToLowerInvariant(), null);
+                }
+                writer.WriteRawValue(written.WrittenSpan, skipInputValidation: true);
+            }
 
             // A dictionary keyed by the value object: its key is the converter's own, as System.Text.Json would ask it.
             public override T ReadAsPropertyName(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
                 inner.ReadAsPropertyName(ref reader, typeToConvert, options);
 
-            public override void WriteAsPropertyName(Utf8JsonWriter writer, T value, JsonSerializerOptions options) =>
-                inner.WriteAsPropertyName(writer, value!, options);
+            public override void WriteAsPropertyName(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
+            {
+                try
+                {
+                    inner.WriteAsPropertyName(writer, value!, options);
+                }
+                catch (Exception e) when (IsUnset(value))
+                {
+                    throw Unset(e.GetType().Name, e);
+                }
+            }
+
+            private static bool IsUnset(T value) => typeof(T).IsValueType && EqualityComparer<T>.Default.Equals(value, default!);
+
+            private UnsetValueObjectException Unset(string wrote, Exception? inner) =>
+                new(ContractChecks.UnsetValueObject.Format(typeof(T).Name, wrote, declared.Wire.Name), inner);
         }
     }
 

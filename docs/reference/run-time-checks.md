@@ -255,6 +255,14 @@ Jobs is set, but Oxbow's tables aren't held to who enqueues after Migrate. Fix: 
 Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchema on, or install them in the app's migrations (OxbowSchema.GetMigrations, then what dotnet levee db jobs-guard prints).
 ```
 
+## Value objects
+
+### Unset value object
+
+```text wrap
+A … written to the wire is default(…), never made by its own parse, and its converter wrote …, not the … its [ValueObject] says it's written as. Fix: make every … through its parse (TryParse), never default or new …(); a member that may have none is a …? left null.
+```
+
 ## Vendor calls
 
 ### Acts outside external

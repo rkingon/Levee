@@ -154,7 +154,7 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   data, calls no vendor from the server and hosts no dispatcher; why the role's allowlist, key ring and references are
   what they are, and why Polly isn't on it.
 
-## 0.0.1-alpha.5 (unreleased)
+## 0.0.1-alpha.5 (2026-11-29)
 
 **Upgrading:** an installation from any earlier release runs `LeveeSchema.Upgrade` as the owner
 (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It makes the audit's select and insert policies
@@ -192,6 +192,11 @@ equal twin.
   HTTP and MCP projections answer a principal the Host made so `internal`, not transient, logged with the fix, so neither
   a client nor a job retries it; a job queued by one before this is cancelled rather than run as no one.
   `AnonymousPrincipal` ("anonymous") and a `SystemPrincipal` with a name are unchanged.
+- A struct value object's `default`, never made by its parse, is refused as it's written to the wire when its converter
+  writes it as anything its `[ValueObject]` doesn't say (`null` for a string) or throws on it: `internal`, with the
+  run-time check [Unset value object](docs/reference/run-time-checks.md#unset-value-object). A result carrying one rolls
+  back; an input sent typed with one runs nothing. A default written as its scalar (a count of 0) is unchanged
+  ([the decision](docs/decisions/unset-value-object-refused.md)).
 - Product events (docs/events.md): every dispatched operation is an event, with nothing tracked by hand, delivered to the
   app's drains (`IEventDrain.DeliverAsync(EventBatch, ct)`) as `ProductEvent`s, redacted as the audit is. Committed ones
   are read from the audit, complete and replayable; observed ones (reads, refusals, failures, cancels, a stream's opening
@@ -714,6 +719,13 @@ equal twin.
   (enqueuing or starting a process outside the running handler, an operation a job can't repeat, a secret in what a job
   stores, a step's null or secret result, a process sending what may not run again, a signal raised or watched where it
   can't be) are run-time checks, each with its fix.
+- [Value objects](docs/value-objects.md), a guide: a value with rules of its own (an email address, a code with a fixed
+  format) as a type in Kernel, its converter the check; a `Pattern` declared from the constant its converter matches
+  against, held to the whole string, and a `Format` the parse holds to only what it names; where a value with several
+  members lives (a contract's own record, mapped from the domain's); what `catalog.json` and every schema show for one,
+  and what's breaking; and what each layer holds. Its code is compiled (`docs/Examples` has a Kernel project now, with
+  LEVEE104's undeclared converter as a wrong shape), and `Examples.Tests` holds each converter to what it declares. The
+  brief's `[ValueObject]` links the guide rather than only `explain LEVEE104`.
 
 ## 0.0.1-alpha.4.2 (2026-11-28)
 

@@ -2,15 +2,27 @@
 Levee.Testing.LeveePostgres
 Levee.Testing.LeveePostgres.App.get -> string!
 Levee.Testing.LeveePostgres.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Levee.Testing.LeveePostgres.Drain.get -> string?
 Levee.Testing.LeveePostgres.ExecuteAsync(string! sql, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Levee.Testing.LeveePostgres.Jobs.get -> string?
 Levee.Testing.LeveePostgres.Owner.get -> string!
 Levee.Testing.LeveePostgresOptions
 Levee.Testing.LeveePostgresOptions.<Clone>$() -> Levee.Testing.LeveePostgresOptions!
+Levee.Testing.LeveePostgresOptions.Database.get -> string!
+Levee.Testing.LeveePostgresOptions.Database.init -> void
+Levee.Testing.LeveePostgresOptions.DrainRole.get -> string?
+Levee.Testing.LeveePostgresOptions.DrainRole.init -> void
 Levee.Testing.LeveePostgresOptions.Equals(Levee.Testing.LeveePostgresOptions? other) -> bool
 Levee.Testing.LeveePostgresOptions.Grants.get -> string?
 Levee.Testing.LeveePostgresOptions.Grants.init -> void
 Levee.Testing.LeveePostgresOptions.Image.get -> string!
 Levee.Testing.LeveePostgresOptions.Image.init -> void
+Levee.Testing.LeveePostgresOptions.Jobs.get -> bool
+Levee.Testing.LeveePostgresOptions.Jobs.init -> void
+Levee.Testing.LeveePostgresOptions.JobsRole.get -> string!
+Levee.Testing.LeveePostgresOptions.JobsRole.init -> void
+Levee.Testing.LeveePostgresOptions.JobsSchema.get -> bool
+Levee.Testing.LeveePostgresOptions.JobsSchema.init -> void
 Levee.Testing.LeveePostgresOptions.LeveePostgresOptions() -> void
 Levee.Testing.LeveePostgresOptions.LeveeSchema.get -> bool
 Levee.Testing.LeveePostgresOptions.LeveeSchema.init -> void
