@@ -1139,7 +1139,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
 
         Assert.Contains("Oxbow's tables are installed but the app doesn't register Oxbow", refused, StringComparison.Ordinal);
         Assert.Contains("oxbow_job: no forced row-level security", refused, StringComparison.Ordinal);
-        Assert.Contains("Fix: register it in the Host, services.AddLeveeOxbow() (Levee.Oxbow), or drop Oxbow's tables", refused, StringComparison.Ordinal);
+        Assert.Contains("Fix: register it where the app composes, services.AddLeveeOxbow() (Levee.Oxbow), or drop Oxbow's tables", refused, StringComparison.Ordinal);
         Assert.DoesNotContain("EnableScopeIsolation", refused, StringComparison.Ordinal);
     }
 

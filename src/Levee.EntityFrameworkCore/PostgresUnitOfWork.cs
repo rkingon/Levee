@@ -573,9 +573,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         }
         if (oxbows.Length > 0)
         {
-            refusals.Add($"Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches "
-                + $"a queue no one holds: {List(oxbows)}. Fix: register it in the Host, services.AddLeveeOxbow() (Levee.Oxbow), or drop "
-                + "Oxbow's tables if the app runs no jobs; never isolate or share them.");
+            refusals.Add(JobsChecks.OxbowUnregistered.Format(List(oxbows)));
         }
         if (apps.Length == 0)
         {

@@ -174,3 +174,11 @@ write. "…" is what the check names from the app it found.
 ```text wrap
 …'s version, …, is mapped to the column "…", not xmin, Postgres's own row version, so no write moves it and two operations changing it at once would both commit. Fix: leave the version on xmin, where configurationBuilder.AddLeveeConventions() maps it: skip … in a naming pass, or map it ….HasColumnName("xmin").
 ```
+
+## Jobs
+
+### Oxbow unregistered
+
+```text wrap
+Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches a queue no one holds: …. Fix: register it where the app composes, services.AddLeveeOxbow() (Levee.Oxbow), or drop Oxbow's tables if the app runs no jobs; never isolate or share them.
+```

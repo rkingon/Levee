@@ -1,0 +1,99 @@
+using Examples.Contracts;
+using Examples.Domain;
+using Levee;
+
+namespace Examples.Application;
+
+[Port]
+public interface INoteViews
+{
+    Task<IReadOnlyList<NoteView>> ListAsync(string tenant, CancellationToken ct);
+
+    Task<NoteView?> FindAsync(Guid id, CancellationToken ct);
+}
+
+public sealed record Mail(string Tenant, string Subject, string Body);
+
+[Port]
+public interface IMailer
+{
+    /// <param name="key">What the vendor answers once: a repeat with the same key sends nothing again.</param>
+    Task<Result<Unit>> SendAsync(Mail mail, string key, CancellationToken ct);
+}
+
+// begin-snippet: post-note
+internal sealed class PostNoteHandler(INotes notes, IJobs jobs, IChangeSignals signals) : IOperationHandler<PostNote, NoteView>
+{
+    public async Task<Result<NoteView>> HandleAsync(PostNote operation, OperationContext context, CancellationToken ct)
+    {
+        var note = Note.Create(operation.Id, operation.Tenant, operation.Text, context.Now);
+        await notes.AddAsync(note, ct);
+        // Queued in this transaction: if the note rolls back, so does the job.
+        var queued = await jobs.EnqueueAsync(new NotifyFollowers(note.Id, note.Tenant), new JobOptions(Queue: "mail"), ct);
+        if (!queued.IsSuccess)
+        {
+            return queued.Error;
+        }
+        // Delivered to watchers when this commits, never if it rolls back.
+        await signals.RaiseAsync("notes.changed", note.Id.ToString(), ct);
+        return new NoteView(note.Id, note.Text, note.CreatedAt);
+    }
+}
+// end-snippet
+
+// begin-snippet: job-handler
+internal sealed class NotifyFollowersHandler(INoteViews views, IMailer mailer) : IOperationHandler<NotifyFollowers, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(NotifyFollowers operation, OperationContext context, CancellationToken ct)
+    {
+        if (await views.FindAsync(operation.NoteId, ct) is not { } note)
+        {
+            return Unit.Value;
+        }
+        // The key comes from the input, so every delivery of this job sends the same one.
+        return await mailer.SendAsync(new Mail(operation.Tenant, "A new note", note.Text), $"note-posted:{operation.NoteId}", ct);
+    }
+}
+// end-snippet
+
+// begin-snippet: process
+// Its input is stored with the job and read back on every run: beside the process, in the contract language (LEVEE115).
+internal sealed record DigestDue(string Tenant, DateOnly Day);
+
+internal sealed class SendDigest(IMailer mailer) : IProcess<DigestDue>
+{
+    public async Task RunAsync(DigestDue due, ProcessContext context, CancellationToken ct)
+    {
+        // Each step is recorded once it succeeds: a later run (a retry, a snooze, a rescue) gets it back, not done again.
+        var notes = await context.StepAsync("read the notes", t => context.SendAsync(new ListNotes(due.Tenant), t), ct);
+        if (!notes.IsSuccess)
+        {
+            context.Snooze(TimeSpan.FromMinutes(5));
+        }
+        var digest = new Mail(due.Tenant, $"Notes for {due.Day}", string.Join("\n", notes.Value.Select(n => n.Text)));
+        var sent = await context.StepAsync("mail the digest", t => mailer.SendAsync(digest, $"digest:{due.Tenant}:{due.Day}", t), ct);
+        if (!sent.IsSuccess)
+        {
+            // A process that returns has completed: a failure it doesn't snooze on is thrown, so the run is retried.
+            throw new InvalidOperationException(sent.Error.Message);
+        }
+    }
+}
+// end-snippet
+
+// begin-snippet: process-start
+internal sealed class StartNightlyDigestsHandler(ITenants tenants, IJobs jobs) : IOperationHandler<StartNightlyDigests, int>
+{
+    public async Task<Result<int>> HandleAsync(StartNightlyDigests operation, OperationContext context, CancellationToken ct)
+    {
+        var started = 0;
+        foreach (var tenant in await tenants.ListAsync(ct))
+        {
+            // One process per tenant, each retried and resumed on its own; Unique skips one already queued.
+            var digest = await jobs.StartAsync(new DigestDue(tenant.Key, operation.Day), new JobOptions(Unique: true), ct);
+            started += digest.Duplicate ? 0 : 1;
+        }
+        return started;
+    }
+}
+// end-snippet

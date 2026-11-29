@@ -1,0 +1,24 @@
+using Levee;
+
+namespace Examples.Contracts;
+
+[Operation("notes.post", "member", Summary = "Writes a note and tells the tenant's followers.", Effects = Effects.Write,
+    Idempotency = Idempotency.Conflicts)]
+public sealed record PostNote(Guid Id, string Tenant, string Text) : IOperation<NoteView>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+// begin-snippet: job-operation
+// Run as a job, at least once: what it does outside the platform is held to a key the vendor answers once.
+[Operation("notes.notify_followers", "member", Summary = "Mails a new note to the tenant's followers.", Internal = true,
+    Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record NotifyFollowers(Guid NoteId, string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+// end-snippet
+
+[Operation("digests.start_nightly", "system", Summary = "Starts each tenant's nightly digest.", Internal = true, Platform = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record StartNightlyDigests(DateOnly Day) : IOperation<int>;

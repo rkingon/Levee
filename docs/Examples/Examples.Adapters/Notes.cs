@@ -56,3 +56,17 @@ internal sealed class FixedHomePrices : IHomePrices
         Task.FromResult<Result<HomePrice>>(Error.NotFound("prices.unknown", $"No prices for {area.Value}."));
 }
 // end-snippet
+
+internal sealed class EfNoteViews(AppDbContext db) : INoteViews
+{
+    public async Task<IReadOnlyList<NoteView>> ListAsync(string tenant, CancellationToken ct) =>
+        await db.Notes.Where(n => n.Tenant == tenant).OrderBy(n => n.CreatedAt).Select(n => new NoteView(n.Id, n.Text, n.CreatedAt)).ToListAsync(ct);
+
+    public Task<NoteView?> FindAsync(Guid id, CancellationToken ct) =>
+        db.Notes.Where(n => n.Id == id).Select(n => new NoteView(n.Id, n.Text, n.CreatedAt)).FirstOrDefaultAsync(ct);
+}
+
+internal sealed class OutboxMailer : IMailer
+{
+    public Task<Result<Unit>> SendAsync(Mail mail, string key, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}

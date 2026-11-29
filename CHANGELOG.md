@@ -261,6 +261,12 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   check reads them from `$LEVEE_TRIALS` when it's there, and fails on any eight words of theirs in a row, a quotation
   inside a line or across one included. Line ends are LF in the repository (`.gitattributes`), and the docs' tooling
   reads a CRLF checkout as LF.
+- [Jobs & processes](docs/jobs.md) and [Subscriptions](docs/subscriptions.md) follow the guide template, their code
+  compiled (`docs/Examples`, with LEVEE115's and LEVEE022's wrong shapes). Jobs: committed together, an operation as a
+  job (a vendor's key taken from the input), work across workers (one job per item, on the aggregates guide), processes
+  and their steps, scheduled work, and which process works which queue. Subscriptions: opening and rechecking, following
+  changes, the wire, and how a stream fails mid-way. Oxbow's tables installed with no `AddLeveeOxbow` is a startup check
+  (Jobs), its fix to register Oxbow where the app composes rather than in the Host alone.
 
 ## 0.0.1-alpha.4.2 (2026-11-28)
 
