@@ -277,6 +277,75 @@ public sealed class JobsRoleTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task An_envelope_naming_its_caller_twice_under_two_namings_is_refused()
+    {
+        using var host = Build();
+        var (acme, ada) = NewTenant();
+        var (_, eve) = NewTenant();
+        var stamp = JsonSerializer.Serialize(new Dictionary<string, object?> { ["levee:by"] = new { subject = ada.Subject, system = false, scope = (string?)null, unscoped = false } });
+        string Envelope(string first, string second) =>
+            $$"""insert into oxbow_job (args, kind, metadata) values ('{"operation": "notes.create", "input": {}, {{first}}, {{second}}, "system": false, "scope": null}'::jsonb, 'levee_operation', '{{stamp}}'::jsonb)""";
+
+        Assert.Equal("refused: 42501", await RunAsync(host, acme, ada, Envelope($"\"Subject\": \"{eve.Subject}\"", $"\"subject\": \"{ada.Subject}\"")));
+        Assert.Equal("refused: 42501", await RunAsync(host, acme, ada, Envelope($"\"subject\": \"{ada.Subject}\"", $"\"SUBJECT\": \"{ada.Subject}\"")));
+        Assert.Equal("ok", await RunAsync(host, acme, ada, Envelope($"\"subject\": \"{ada.Subject}\"", "\"note\": 1") + " returning 'ok'"));
+    }
+
+    /// <summary>The running attempt of the process gated at <paramref name="gate"/>, as <c>id|attempted_at</c>.</summary>
+    private async Task<(string Job, string Attempted)> RunningAsync(string gate)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!FencedWriteHandler.Entered.ContainsKey(gate) && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(50, Ct);
+        }
+        var running = await postgres.TextAsync(
+            "select id::text || '|' || to_char(attempted_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') from oxbow_job where kind = 'levee_process' and state = 'running' and args->'input'->>'gate' = $1",
+            gate);
+        return (running.Split('|')[0], running.Split('|')[1]);
+    }
+
+    [Fact]
+    public async Task A_tenants_process_is_held_only_in_its_scope_and_a_platform_process_in_any()
+    {
+        using var host = Build(work: true);
+        await host.StartAsync(Ct);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (acme, _) = NewTenant();
+        var ops = new SystemPrincipal($"ops-{Guid.NewGuid():N}");
+        var (confined, platform) = ($"c{Guid.NewGuid():N}", $"p{Guid.NewGuid():N}");
+        try
+        {
+            // Started in acme: its attempt is held in acme, never from a platform transaction, its own caller's included.
+            Assert.True((await dispatcher.SendAsync(new StartFenced(acme, confined), ops, Ct)).IsSuccess);
+            var (job, attempted) = await RunningAsync(confined);
+            var hold = $"select public.levee_oxbow_hold_attempt({job}, '{attempted}')";
+            Assert.Equal("refused: LVJ01", (await dispatcher.SendAsync(new RunPlatformSql(hold), ops, Ct)).Value);
+            Assert.Equal("", (await dispatcher.SendAsync(new RunSql(acme, hold), ops, Ct)).Value);
+
+            // Started by the platform: its writes into a tenant hold it.
+            Assert.True((await dispatcher.SendAsync(new StartFencedFromPlatform(acme, platform), ops, Ct)).IsSuccess);
+            (job, attempted) = await RunningAsync(platform);
+            Assert.Equal("", (await dispatcher.SendAsync(new RunSql(acme, $"select public.levee_oxbow_hold_attempt({job}, '{attempted}')"), ops, Ct)).Value);
+        }
+        finally
+        {
+            foreach (var gate in new[] { confined, platform })
+            {
+                FencedWriteHandler.Gates.GetOrAdd(gate, _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+            }
+        }
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (await postgres.CountAsync("select count(*) from oxbow_job where kind = 'levee_process' and state = 'completed' and args->'input'->>'gate' = $1", platform) == 0
+            && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100, Ct);
+        }
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from oxbow_job where kind = 'levee_process' and state = 'completed' and args->'input'->>'gate' = $1", platform));
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
     public async Task A_job_whose_envelope_names_someone_its_row_doesnt_is_cancelled_by_the_worker_not_run()
     {
         using var host = Build(work: true);
@@ -561,9 +630,22 @@ public sealed record RunSql(string Tenant, string Sql, bool Verbose = false) : I
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+/// <summary>The same, across every scope: a platform operation's transaction.</summary>
+[Operation("probe.run_platform_sql", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.None)]
+public sealed record RunPlatformSql(string Sql) : IOperation<string>;
+
+internal sealed class RunPlatformSqlHandler(SampleDbContext db) : IOperationHandler<RunPlatformSql, string>
+{
+    public Task<Result<string>> HandleAsync(RunPlatformSql operation, OperationContext context, CancellationToken ct) =>
+        RunSqlHandler.RunAsync(db, operation.Sql, verbose: false, ct);
+}
+
 internal sealed class RunSqlHandler(SampleDbContext db) : IOperationHandler<RunSql, string>
 {
-    public async Task<Result<string>> HandleAsync(RunSql operation, OperationContext context, CancellationToken ct)
+    public Task<Result<string>> HandleAsync(RunSql operation, OperationContext context, CancellationToken ct) =>
+        RunAsync(db, operation.Sql, operation.Verbose, ct);
+
+    public static async Task<Result<string>> RunAsync(SampleDbContext db, string sql, bool verbose, CancellationToken ct)
     {
         var connection = db.Database.GetDbConnection();
         var transaction = db.Database.CurrentTransaction!.GetDbTransaction();
@@ -575,7 +657,7 @@ internal sealed class RunSqlHandler(SampleDbContext db) : IOperationHandler<RunS
         }
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = operation.Sql;
+        command.CommandText = sql;
         try
         {
             return (await command.ExecuteScalarAsync(ct))?.ToString() ?? "";
@@ -586,7 +668,7 @@ internal sealed class RunSqlHandler(SampleDbContext db) : IOperationHandler<RunS
             back.Transaction = transaction;
             back.CommandText = "rollback to savepoint probe";
             await back.ExecuteNonQueryAsync(ct);
-            return operation.Verbose ? $"refused: {refused.SqlState}: {refused.MessageText}" : $"refused: {refused.SqlState}";
+            return verbose ? $"refused: {refused.SqlState}: {refused.MessageText}" : $"refused: {refused.SqlState}";
         }
     }
 }
@@ -601,6 +683,19 @@ public sealed record StartFenced(string Tenant, string Gate) : IOperation<Unit>,
 internal sealed class StartFencedHandler(IJobs jobs) : IOperationHandler<StartFenced, Unit>
 {
     public async Task<Result<Unit>> HandleAsync(StartFenced operation, OperationContext context, CancellationToken ct)
+    {
+        await jobs.StartAsync(new FencedInput(operation.Tenant, operation.Gate), new JobOptions(MaxAttempts: 1), ct);
+        return Unit.Value;
+    }
+}
+
+/// <summary>The same, started by the platform: across every scope, its writes into a tenant's.</summary>
+[Operation("probe.start_fenced_from_platform", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.None)]
+public sealed record StartFencedFromPlatform(string Tenant, string Gate) : IOperation<Unit>;
+
+internal sealed class StartFencedFromPlatformHandler(IJobs jobs) : IOperationHandler<StartFencedFromPlatform, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(StartFencedFromPlatform operation, OperationContext context, CancellationToken ct)
     {
         await jobs.StartAsync(new FencedInput(operation.Tenant, operation.Gate), new JobOptions(MaxAttempts: 1), ct);
         return Unit.Value;
@@ -639,5 +734,69 @@ internal sealed class FencedWriteHandler : IOperationHandler<FencedWrite, Unit>
         Entered[operation.Gate] = true;
         await Gates.GetOrAdd(operation.Gate, _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).Task.WaitAsync(ct);
         return Unit.Value;
+    }
+}
+
+/// <summary>Oxbow's queue at a table prefix of its own, the only one its roles reach while its app runs.</summary>
+public sealed class JobsRolePrefixTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private const string Prefix = "k9_";
+
+    [Fact]
+    public async Task A_process_queued_before_stamps_on_a_queue_of_its_own_prefix_is_stamped_there_and_runs()
+    {
+        var sql = new System.Text.StringBuilder("""
+            do $$ declare t text; begin
+              for t in select tablename from pg_tables where schemaname = 'public' and starts_with(tablename, 'oxbow_') loop
+                execute format('revoke all on public.%I from app, jobs', t);
+              end loop;
+            end $$;
+            """);
+        foreach (var migration in OxbowSchema.GetMigrations(0, OxbowSchema.LatestVersion, "public", Prefix))
+        {
+            sql.AppendLine(migration.Sql);
+        }
+        sql.AppendLine(OxbowSql.Guard(Prefix)).AppendLine(OxbowSql.Grants("app", "jobs", "public", Prefix)).AppendLine(LeveeSchema.ProcessJobTable($"public.{Prefix}job"));
+        await postgres.ExecuteAsync(sql.ToString());
+        var tenant = $"t{Guid.CreateVersion7():N}";
+        var ada = $"ada@{tenant}";
+
+        // As a process an earlier Levee started: no stamp, on this prefix's queue.
+        var queuer = Host.CreateApplicationBuilder();
+        queuer.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.Jobs));
+        queuer.Services.AddOxbow(o => o.TablePrefix = Prefix);
+        using (var earlier = queuer.Build())
+        {
+            await earlier.Services.GetRequiredService<IOxbowClient>().InsertAsync(new ProcessJob(ProcessInputs.NameOf(typeof(HandedInput)),
+                JsonSerializer.SerializeToElement(new HandedInput(tenant), LeveeJson.Options), ada, false, tenant), cancellationToken: Ct);
+        }
+
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource, o =>
+            {
+                o.TablePrefix = Prefix;
+                o.Queues["default"] = new QueueOptions { MaxWorkers = 2 };
+            })
+            .AddLeveeJobs();
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        builder.Services.AddScoped<IJobPrincipals, RestoreMembers>();
+        using var host = builder.Build();
+        await host.StartAsync(Ct);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (await postgres.CountAsync("select count(*) from notes where tenant = $1 and text = 'handed'", tenant) == 0 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100, Ct);
+        }
+        await host.StopAsync(Ct);
+
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from notes where tenant = $1 and text = 'handed'", tenant));
+        Assert.Equal(1, await postgres.CountAsync($"select count(*) from {Prefix}job where kind = 'levee_process' and metadata->'levee:by'->>'subject' = $1", ada));
     }
 }

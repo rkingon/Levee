@@ -446,7 +446,7 @@ internal static class Run
         }
         // A process started before stamps names its caller to Postgres from here, as its envelope (read here, sealed or not)
         // does, so its writes hold its attempt as any other's.
-        await JobCaller.StampAsync(jobs, id, metadata, new JobCaller(subject, system, scope, unscoped), ct);
+        await JobCaller.StampAsync(jobs, current.Jobs, id, metadata, new JobCaller(subject, system, scope, unscoped), ct);
         var type = inputs.Find(process) ?? throw new JobCancelException($"No process takes {process}: renamed or removed since it was started.");
         await DecideAsync(scopes, log, type.Name, async services =>
         {

@@ -331,15 +331,18 @@ internal sealed record JobCaller(string Subject, bool System, string? Scope, boo
 {
     public JsonObject ToNode() => new() { ["subject"] = Subject, ["system"] = System, ["scope"] = Scope, ["unscoped"] = Unscoped };
 
-    /// <summary>Stamps a job queued before stamps with who its envelope names, as the jobs role; one stamped already is left as it is.</summary>
-    public static async Task StampAsync(NpgsqlDataSource jobs, long id, JsonElement metadata, JobCaller caller, CancellationToken ct)
+    /// <summary>
+    /// Stamps a job queued before stamps with who its envelope names, as the jobs role, in <paramref name="table"/>, the job
+    /// table it's in; one stamped already is left as it is.
+    /// </summary>
+    public static async Task StampAsync(NpgsqlDataSource jobs, string table, long id, JsonElement metadata, JobCaller caller, CancellationToken ct)
     {
         if (metadata.ValueKind == JsonValueKind.Object && metadata.TryGetProperty(OxbowSql.EnqueuedBy, out _))
         {
             return;
         }
         await using var stamp = jobs.CreateCommand(
-            $"update public.oxbow_job set metadata = metadata || jsonb_build_object('{OxbowSql.EnqueuedBy}', @by::jsonb) where id = @id and not metadata ? '{OxbowSql.EnqueuedBy}'");
+            $"update {table} set metadata = metadata || jsonb_build_object('{OxbowSql.EnqueuedBy}', @by::jsonb) where id = @id and not metadata ? '{OxbowSql.EnqueuedBy}'");
         stamp.Parameters.AddWithValue("by", caller.ToNode().ToJsonString());
         stamp.Parameters.AddWithValue("id", id);
         await stamp.ExecuteNonQueryAsync(ct);

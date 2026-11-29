@@ -50,11 +50,12 @@ internal static class OxbowSql
         alter table public.{prefix}job no force row level security;
 
         -- Who enqueued a job, as [subject, system, scope, unscoped]: what its stamp says, or, for one of Levee's envelopes queued
-        -- before stamps, what the envelope Postgres can read says, under whatever naming its serializer used. A sealed one
-        -- queued before stamps names no one Postgres can tell.
+        -- before stamps, what the envelope Postgres can read says, under whatever naming its serializer used. A field written
+        -- twice under two namings names no one, and neither does a sealed envelope queued before stamps.
         create or replace function public.levee_oxbow_field(args jsonb, name text) returns jsonb
           language sql immutable set search_path = pg_catalog as $$
-          select case when jsonb_typeof(args) = 'object' then (select value from jsonb_each(args) where lower(key) = name limit 1) end
+          select case when jsonb_typeof(args) = 'object'
+            then (select case when count(*) = 1 then (array_agg(value))[1] end from jsonb_each(args) where lower(key) = name) end
           $$;
         create or replace function public.levee_oxbow_caller(kind text, args jsonb, metadata jsonb) returns jsonb
           language sql immutable set search_path = pg_catalog, public as $$
@@ -160,15 +161,16 @@ internal static class OxbowSql
     /// <remarks><paramref name="schema"/> is where Levee's functions are, which the insert policy reads.</remarks>
     public static string Grants(string app, string jobs, string schema = "public", string prefix = "oxbow_") => Prefixed(prefix, $"""
         -- Whether the caller this transaction's unit of work runs as is the one a job names, where it may act: a job enqueued
-        -- in a scope that caller may run in (any, for a platform operation); a process's write in its own scope (any, for a
-        -- process the platform started).
+        -- in a scope that caller may run in (any, for a platform operation); a process's write in its own scope, whatever the
+        -- writing transaction's own flag (any scope only for a process the platform started).
         create or replace function public.levee_oxbow_runs_as(kind text, caller jsonb, holding boolean) returns boolean
           language sql stable set search_path = pg_catalog, public as $$
           select caller ->> 0 = current_setting('{SubjectSetting}', true)
             and caller -> 1 = to_jsonb(coalesce(current_setting('{SystemSetting}', true), '') = 'on')
             and case
-              when holding then (caller -> 2 = 'null' and caller -> 3 = 'false') or {schema}.levee_platform()
-                or (coalesce(caller ->> 2, '') = {schema}.levee_scope() and caller -> 3 = to_jsonb({schema}.levee_scope() = ''))
+              when holding then kind in ('levee_process', 'levee_process_sealed')
+                and ((caller -> 2 = 'null' and caller -> 3 = 'false')
+                  or (coalesce(caller ->> 2, '') = {schema}.levee_scope() and caller -> 3 = to_jsonb({schema}.levee_scope() = '')))
               when kind in ('levee_process', 'levee_process_sealed') then {schema}.levee_platform()
                 or (coalesce(caller ->> 2, '') = {schema}.levee_scope() and caller -> 3 = to_jsonb({schema}.levee_scope() = ''))
               else {schema}.levee_platform() or caller -> 2 = 'null'
