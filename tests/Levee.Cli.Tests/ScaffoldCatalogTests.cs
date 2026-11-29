@@ -23,6 +23,18 @@ public sealed class ScaffoldCatalogTests
         build.Compile("Host", "Acme.Billing.Host", [.. framework, .. Generated.Framework(web), levee[0], MetadataReference.CreateFromFile(contracts),
             MetadataReference.CreateFromFile(application)], Generated.Usings + " global using Microsoft.AspNetCore.Http;", files["src/Acme.Billing.Host/AccessPolicy.cs"]);
 
+        // Failing, the scaffold's catalog changed: add what its build serves now to NewApp.Placeholders, keeping the ones before.
         Assert.Equal(files["src/Acme.Billing.Host/catalog.json"], CatalogFile.Serialize(CatalogCommand.Read(build.Directory)));
+    }
+
+    [Fact]
+    public void Every_catalog_a_releases_scaffold_wrote_is_known_as_a_placeholder_and_nothing_else_is()
+    {
+        Assert.All(NewApp.Placeholders, p => Assert.True(NewApp.Scaffolded(p("Acme.Billing"))));
+        Assert.True(NewApp.Scaffolded(NewApp.Placeholders[0]("Acme").ReplaceLineEndings("\r\n")));
+
+        var scaffold = NewApp.Placeholders[^1]("Acme.Billing");
+        Assert.False(NewApp.Scaffolded(scaffold.Replace("platform's time", "platform's clock", StringComparison.Ordinal)));
+        Assert.False(NewApp.Scaffolded(scaffold.Replace("\"type\": \"Acme.Billing.Contracts.Health.Ping\"", "\"type\": \"Acme.Other.Contracts.Health.Ping\"", StringComparison.Ordinal)));
     }
 }

@@ -22,18 +22,13 @@ internal static class CatalogDiff
     /// </summary>
     public static IReadOnlyList<CatalogChange> Of(string publishedText, string source, IReadOnlyList<View> built)
     {
-        var published = CatalogFile.Parse(publishedText, source);
-        if (CatalogFile.Serialize(built) == Files.Lf(publishedText))
-        {
-            return [];
-        }
-        if (NewApp.Scaffolded(published, publishedText))
+        if (NewApp.Scaffolded(publishedText) && CatalogFile.Serialize(built) != Files.Lf(publishedText))
         {
             return [new CatalogChange(null, false, $"{CatalogFile.Name} is the one dotnet levee new wrote, which no client or job was built on, so nothing the build changes "
                 + "from it strands anyone: the build's catalog is the first published.")];
         }
-        var changes = Between(published, built);
-        return changes.Count == 0
+        var changes = Between(CatalogFile.Parse(publishedText, source), built);
+        return changes.Count == 0 && CatalogFile.Serialize(built) != Files.Lf(publishedText)
             ? [new CatalogChange(null, false, $"{CatalogFile.Name} isn't what the build writes, though nothing a client or a job reads changed (an order, a type's name).")]
             : changes;
     }

@@ -421,9 +421,11 @@ internal static partial class CatalogCommand
         start.ArgumentList.Add("-getProperty:ProjectAssetsFile");
         start.ArgumentList.Add("-nologo");
         using var process = Process.Start(start) ?? throw new CliException("Couldn't start dotnet.");
-        var stdout = await process.StandardOutput.ReadToEndAsync();
-        var stderr = await process.StandardError.ReadToEndAsync();
+        // Both at once: a build filling one pipe while the other is read to its end would wait on us forever.
+        var output = process.StandardOutput.ReadToEndAsync();
+        var errors = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
+        var (stdout, stderr) = (await output, await errors);
         var (path, assets) = process.ExitCode == 0 ? Properties(stdout) : (null, null);
         if (path is null || !File.Exists(path))
         {

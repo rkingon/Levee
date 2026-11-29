@@ -94,9 +94,11 @@ public sealed class CliTests : IDisposable
             };
             start.Environment["LEVEE_CHECK_TOKEN"] = Token;
             using var process = System.Diagnostics.Process.Start(start)!;
-            var output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            // Its errors read too, or a build filling their pipe never finishes its output.
+            var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            var errors = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
             await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-            return (process.ExitCode, output);
+            return (process.ExitCode, await output + await errors);
         }
 
         var vendors = await Build(Path.Combine(_dir, "Vendors", "Vendors.csproj"));
