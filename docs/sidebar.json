@@ -34,6 +34,7 @@
         "reference/roles",
         "reference/errors",
         "reference/startup-checks",
+        "reference/run-time-checks",
         "reference/options",
         "benchmarks"
       ]
@@ -79,6 +80,12 @@
     },
     "mcp": {
       "to": "clients"
+    },
+    "telemetry": {
+      "fragments": {
+        "spans": "telemetry/#operation-spans",
+        "whats-next": "telemetry/#product-events"
+      }
     },
     "decisions": {
       "fragments": {
