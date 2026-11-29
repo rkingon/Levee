@@ -1,4 +1,6 @@
 #nullable enable
+*REMOVED*static Levee.Oxbow.LeveeOxbowServiceCollectionExtensions.AddLeveeOxbow(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Oxbow.OxbowOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!
+static Levee.Oxbow.LeveeOxbowServiceCollectionExtensions.AddLeveeOxbow(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>? jobs, System.Action<Oxbow.OxbowOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!
 Levee.Oxbow.LeveeEventOptions
 Levee.Oxbow.LeveeEventOptions.BatchSize.get -> int
 Levee.Oxbow.LeveeEventOptions.BatchSize.set -> void

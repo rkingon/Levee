@@ -33,6 +33,12 @@ A … keys … in …, so whose history to read can't be told. Fix: key each roo
 
 ## Jobs
 
+### Forged enqueuer
+
+```text wrap
+Job … runs as …, but was enqueued by …, so it isn't run. Fix: enqueue through IJobs, which stores who enqueues as the transaction's unit of work runs; a job's row is never written by hand.
+```
+
 ### No process
 
 ```text wrap
@@ -237,10 +243,16 @@ A signal's key is at most 200 characters: it names what changed, not what it is.
 
 ## Testing
 
+### Jobs without guard
+
+```text wrap
+Jobs is set, but Oxbow's tables aren't held to who enqueues after Migrate. Fix: in the migration that installs them, after OxbowSchema.GetMigrations, what dotnet levee db jobs-guard prints.
+```
+
 ### Jobs without tables
 
 ```text wrap
-Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchema on, or install them in the app's migrations (OxbowSchema.GetMigrations).
+Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchema on, or install them in the app's migrations (OxbowSchema.GetMigrations, then what dotnet levee db jobs-guard prints).
 ```
 
 ## Vendor calls

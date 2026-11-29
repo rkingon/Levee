@@ -37,7 +37,7 @@ public sealed class TelemetryTests(PostgresFixture postgres) : IClassFixture<Pos
         services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         services.AddLeveeOperations(builder.Configuration);
         services.AddLeveePostgres<SampleDbContext>();
-        services.AddLeveeOxbow(o =>
+        services.AddLeveeOxbow(postgres.JobsSource, o =>
             {
                 if (work)
                 {

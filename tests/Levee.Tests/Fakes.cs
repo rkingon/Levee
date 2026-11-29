@@ -57,7 +57,7 @@ internal sealed class FakeUnitOfWorkFactory(Store store) : IUnitOfWorkFactory
         _ => null,
     };
 
-    public Task<IUnitOfWork> BeginAsync(WorkScope scope, ITransactionWitness witness, CancellationToken ct)
+    public Task<IUnitOfWork> BeginAsync(WorkScope scope, Principal principal, ITransactionWitness witness, CancellationToken ct)
     {
         store.Begun.Add(scope);
         witness.TransactionOpened();

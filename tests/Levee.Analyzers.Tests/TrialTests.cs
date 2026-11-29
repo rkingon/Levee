@@ -144,6 +144,7 @@ public sealed class TrialTests
         {
             public interface IOxbowTransactionAccessor { object? Current { get; } }
             public interface IOxbowClient { }
+            public interface IOxbowNpgsqlClient : IOxbowClient { }
         }
         public interface ICursor { object? Current { get; } }
 
@@ -154,7 +155,6 @@ public sealed class TrialTests
     [InlineData("Application", "public sealed class Sql(Oxbow.IOxbowTransactionAccessor tx) { public object? Connection => tx.Current; }", true)]
     [InlineData("Host", "public static class Program { public static void Main() { } public static object? Run(Oxbow.IOxbowTransactionAccessor tx) => tx.Current; }", true)]
     [InlineData("Tool", "public static class Program { public static void Main() { } public static object? Run(Oxbow.IOxbowTransactionAccessor tx) => tx.Current; }", false)]
-    [InlineData("Adapter", "public sealed class Enqueue(Oxbow.IOxbowClient client) { public object Client => client; }", false)]
     [InlineData("Adapter", "public sealed class Reader(ICursor cursor) { public object? Row => cursor.Current; }", false)]
     public async Task Oxbows_transaction_accessor_is_Oxbows_not_the_apps(string role, string declaration, bool refused)
     {
@@ -162,6 +162,22 @@ public sealed class TrialTests
 
         Assert.Empty(output.Errors.Where(e => e.Id.StartsWith("CS", StringComparison.Ordinal)));
         Assert.Equal(refused, output.Ids.Contains("LEVEE018"));
+    }
+
+    [Theory]
+    [InlineData("Adapter", "public sealed class Enqueue(Oxbow.IOxbowClient client) { public object Client => client; }", true)]
+    [InlineData("Application", "public sealed class Ledger { private readonly System.Lazy<Oxbow.IOxbowClient>? _client; public object? Client => _client; }", true)]
+    [InlineData("Application", "public sealed class Ledger { public object? Count(System.Func<Oxbow.IOxbowNpgsqlClient> client) => client(); }", true)]
+    [InlineData("Composition", "public static class Wiring { public static object Client(System.IServiceProvider services) => Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Oxbow.IOxbowClient>(services); }", true)]
+    [InlineData("Host", "public static class Program { public static void Main() { object? client = null; System.Func<Oxbow.IOxbowClient?> get = () => (Oxbow.IOxbowClient?)client; _ = get; } }", true)]
+    [InlineData("Tool", "public static class Program { public static void Main() { } public static object Run(Oxbow.IOxbowClient client) => client; }", false)]
+    [InlineData("Application", "public sealed class Later(Levee.IJobs jobs) { public object Jobs => jobs; }", false)]
+    public async Task Oxbows_client_is_reached_only_by_a_Tool_the_app_enqueues_through_IJobs(string role, string declaration, bool refused)
+    {
+        var output = await Probe.CompileAsync(new Probe.Settings(role, Exe: role is "Host" or "Tool"), Oxbow + declaration, "App." + role, GeneratorTests.Levee, GeneratorTests.Di);
+
+        Assert.Empty(output.Errors.Where(e => e.Id.StartsWith("CS", StringComparison.Ordinal)));
+        Assert.Equal(refused, output.Errors.Any(d => d.Id == "LEVEE018" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("reaches Oxbow's client", StringComparison.Ordinal)));
     }
 
     [Fact]

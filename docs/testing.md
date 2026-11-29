@@ -41,7 +41,9 @@ public sealed class PipelineFixture : IAsyncLifetime
             // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.
             Jobs = true,
         }, TestContext.Current.CancellationToken);
-        Host = _app.WithWebHostBuilder(host => host.UseSetting("ConnectionStrings:Postgres", _postgres.App));
+        Host = _app.WithWebHostBuilder(host => host
+            .UseSetting("ConnectionStrings:Postgres", _postgres.App)
+            .UseSetting("ConnectionStrings:Jobs", _postgres.Jobs));
         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
         // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
         Host.Services.GetRequiredService<LeveeOptions>().RefuseUndeclaredErrors = true;
@@ -159,8 +161,11 @@ says how it's made, in the order it's made:
 
 - `LeveeSchema` (on) runs Levee's schema first, as `dotnet levee db schema` prints it, in `Schema`. Off when the app's
   migrations add it (`migrationBuilder.AddLeveeSchema()`).
-- `Jobs` installs Oxbow's tables (unless `JobsSchema` is off, for migrations that install them) and grants them. A Host
-  that works a queue (the scaffold's, unless it's made without jobs) doesn't start without them.
+- `Jobs` installs Oxbow's tables (unless `JobsSchema` is off, for migrations that install them, and Levee's guard after
+  them), makes the jobs role (`JobsRole`), and grants both roles as `dotnet levee db grants <role> --jobs-role <jobs_role>`
+  does: the app's enqueues, the jobs role works the queue. `LeveePostgres.Jobs` is its connection string, the Host's
+  `ConnectionStrings:Jobs`. A Host that works a queue (the scaffold's, unless it's made without jobs) doesn't start
+  without them.
 - `Migrate` is the app's schema, run with the owner's connection string as the app's Tool runs it: EF's migrations,
   or the app's SQL files.
 - `Sql` runs as the owner after `Migrate`: seed rows, or isolation a migration doesn't add.

@@ -52,13 +52,13 @@ queue the app's jobs name (`mail` here):
 
 <!-- snippet: queues -->
 ```csharp
-// The API: works no queue, so it only enqueues; its jobs run where a process works their queue.
+// The API: works no queue, so it only enqueues, as the app's role; it holds no jobs role at all.
 public static IOxbowBuilder AddApiJobs(this IServiceCollection services) =>
-    services.AddLeveeOxbow().AddLeveeJobs();
+    services.AddLeveeOxbow(jobs: null).AddLeveeJobs();
 
-// The worker: works every queue the app's jobs name, "default" for one that names none.
-public static IOxbowBuilder AddWorkerJobs(this IServiceCollection services) =>
-    services.AddLeveeOxbow(o =>
+// The worker: works every queue the app's jobs name, "default" for one that names none, as the jobs role.
+public static IOxbowBuilder AddWorkerJobs(this IServiceCollection services, IConfiguration configuration) =>
+    services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(configuration.GetConnectionString("Jobs")!), o =>
         {
             o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
             o.Queues["mail"] = new QueueOptions { MaxWorkers = 2 };
@@ -78,10 +78,11 @@ insert while an equal job is still to run (the same operation and input, enqueue
 `Enqueued.Duplicate` says it was skipped. `Unique` says nothing once the equal job has run, so what must happen once is
 held by the state the job checks, not by the queue.
 
-Write a job as an operation enqueued through `IJobs`. An app's own Oxbow job kind, inserted through the scoped
-`IOxbowClient` from a running handler, commits or rolls back with the operation too, but its worker is Oxbow's, not an
-operation: running it gets no authorization, scope or audit, and it reaches the app only by sending an operation as a
-principal it makes, as [the nightly run's worker](#scheduled-work) does.
+Write a job as an operation enqueued through `IJobs`, the only way app code reaches the queue: Oxbow's client reads and
+changes any tenant's jobs as the jobs role, so holding it fails the build (LEVEE018), and the app's role inserts none of
+the app's own job kinds. An app's own Oxbow job kind is a periodic one Oxbow's elected node enqueues, and its worker is
+Oxbow's, not an operation: running it gets no authorization, scope or audit, and it reaches the app only by sending an
+operation as a principal it makes, as [the nightly run's worker](#scheduled-work) does.
 
 ## An operation as a job
 
@@ -251,7 +252,8 @@ failed attempt, a snooze, a rescue) gets the recorded result back instead of run
 - **Results travel on the contract wire**, kept with the job, and are never null (LEVEE115). A result whose type declares
   a `[Secret]` is refused before the step acts, unless jobs seal their inputs, which seals step results too.
 - **A superseded run can't write.** An attempt that outlives its timeout or heartbeat can be rescued while it still runs.
-  Every write a process sends takes Oxbow's attempt lock first, in the operation's own transaction, so a run the rescuer
+  Every write a process sends takes its attempt's lock first, in the write's own transaction (through a function of the
+  owner's, which holds it to the process's own caller and scope, so the app's role reads no job), so a run the rescuer
   has taken over rolls back and ends there. A read takes no lock.
 
 A process started in a scope (or in none) stays there: every step runs in that scope, whatever the step declares, even
@@ -262,7 +264,7 @@ cancelled, never loaded.
 
 Steps need Oxbow's schema version 3. A fresh installation gets it from `dotnet levee db schema --jobs`; an older one
 applies Oxbow's pending migrations (`OxbowSchema.GetMigrations(fromVersion: 2)`), then runs
-`dotnet levee db grants <role> --jobs` again. A step's keys need `LeveeSchema.Upgrade` from alpha.5, which names Oxbow's
+`dotnet levee db grants <role> --jobs-role <jobs_role>` again. A step's keys need `LeveeSchema.Upgrade` from alpha.5, which names Oxbow's
 job table for their sweep ([Postgres](postgres.md)); until it's run, a step's write is refused before its handler runs.
 
 ## Scheduled work
@@ -273,11 +275,11 @@ history survives a change of schedule.
 
 <!-- snippet: periodic-job -->
 ```csharp
-// Composed where the worker works its queue: Oxbow's elected node enqueues each run under the name it persists, onto
+// Composed where the worker works its queue, as the jobs role: Oxbow's elected node enqueues each run under the name it persists, onto
 // "default", which this process works. The run's day is taken as it's enqueued and stored with it, so a retry after
 // midnight still works the same day.
-public static IOxbowBuilder AddNightlyDigests(this IServiceCollection services, TimeProvider time) =>
-    services.AddLeveeOxbow(o =>
+public static IOxbowBuilder AddNightlyDigests(this IServiceCollection services, IConfiguration configuration, TimeProvider time) =>
+    services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(configuration.GetConnectionString("Jobs")!), o =>
         {
             o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
             o.AddPeriodicJob("nightly-digests", PeriodicSchedule.Cron("0 2 * * *"),
@@ -348,12 +350,45 @@ queue, as the API's do above.
 
 An app with one process works `default` and every queue it names, or its jobs sit in `oxbow_job` and never run.
 
+A process that works no queue and no periodic job holds no jobs role: `AddLeveeOxbow(jobs: null)`, and no
+`ConnectionStrings:Jobs`. It enqueues as the app's role, and Oxbow reads its schema's version on the same. So the
+stronger split is a worker of its own: the Host that serves requests enqueues only, holding no credential that reaches
+the queue, and the Host that works the queues holds the jobs role's.
+
+## The jobs role
+
+Oxbow works the queue as a role of its own, never the app's: the jobs role, a login on its own data source
+(`ConnectionStrings:Jobs`), handed to `AddLeveeOxbow`. It claims, runs and finishes jobs and records a process's steps,
+and reaches none of the app's tables: the operation a job runs goes through the pipeline as the app's role, in its scope,
+as any operation does. The app's role only enqueues, in its operation's transaction: it inserts one of Levee's jobs,
+which names the caller that operation runs as (subject, whether it's the system, and its scope), through the columns
+Oxbow's insert names, waiting to run in no batch, sequence or partition, and sees only the jobs its own transaction
+inserted. So an operation's SQL reads no other tenant's queued work, and queues none that runs as someone else; a sealed
+job, whose envelope Postgres can't read, is held to the same by the worker, which cancels one naming anyone but who its
+row says enqueued it.
+
+A unique key is partitioned by who enqueued the job, so a key one caller writes never meets another's job, and a
+duplicate the app is told of is its caller's own, named by its id alone. A job queued before the upgrade still blocks its
+equal twin when its row says it's the same caller's, under whatever naming its serializer used; a sealed one's can't be
+read, so its twin is queued once more. A process queued before the upgrade is stamped with its caller as it next runs.
+
+```sh
+dotnet levee db schema --jobs                           # Oxbow's tables, and what holds the app's role to enqueuing
+dotnet levee db grants app_role --jobs-role jobs_role   # the app's role enqueues; the jobs role works the queue
+dotnet levee db jobs-guard                              # for an install from before 0.0.1-alpha.5, then the grants again
+```
+
+An app whose own migrations install Oxbow's tables (`OxbowSchema.GetMigrations`) runs what `dotnet levee db jobs-guard`
+prints after them, in the same migration.
+
 ## What holds it
 
 - **The build:** a write declares what a repeat does, and an operation that acts outside the platform is `Idempotent`
   (LEVEE105); each process input has one process (LEVEE112); what a job keeps, a process's input and a step's result, is
   in the contract language (LEVEE115); a check (an access policy, an admission) holds no `IJobs` (LEVEE117); and Oxbow's
-  transaction accessor is Levee's to read (LEVEE018). A process's input that wouldn't read back as written:
+  transaction accessor is Levee's to read, and Oxbow's client no app code's (LEVEE018); SQL that notifies or listens on
+  Oxbow's channels is refused (LEVEE022), since Postgres grants no channel. A process's input that wouldn't read back as
+  written:
 
 <!-- snippet: levee115-wrong -->
 ```csharp
@@ -371,14 +406,19 @@ internal sealed class Charge : IProcess<ChargeDue>
 <!-- end-snippet -->
 
 - **Startup:** Oxbow's tables installed with no `AddLeveeOxbow` stop the Host as it starts
-  ([Startup checks](reference/startup-checks.md#postgres)).
+  ([Startup checks](reference/startup-checks.md#postgres)), and so do Oxbow on the app's role or on a role not granted as
+  the jobs role (one lacking any of Oxbow's grants included), a jobs role that reaches an app's table, a process that
+  works queues with no jobs role, an app's role granted more than enqueuing or reached by a policy of anyone's but
+  Levee's on Oxbow's tables, and a queue without Levee's guard or with row-level security forced on it
+  ([Startup checks](reference/startup-checks.md#jobs)).
 - **At run time,** each a bug, thrown with its fix ([Run-time checks](reference/run-time-checks.md#jobs)): enqueuing or starting a process anywhere but a running handler (a
   check, a task left running after the handler returned); enqueuing an operation that declares `Idempotency.None` or
   streams; a `[Secret]` in a stored input or step result while jobs don't seal; a process's input or a step's result that
   doesn't read back as written, or a step answering null; starting a process from an operation that declares only reads;
   a process sending what may not run again.
-- **The database:** the job's row is inserted in the operation's transaction, and a process's write commits only under
-  its attempt's lock.
+- **The database:** the job's row is inserted in the operation's transaction, held by Levee's policies to the caller and
+  scope the unit of work set (whose settings SQL of the app's can't set, LEVEE004), and a process's write commits only
+  under its attempt's lock, taken in its own transaction.
 
 ## Your choice
 

@@ -28,7 +28,7 @@ public sealed class RuleAcrossRowsTests(PostgresFixture postgres) : IClassFixtur
         builder.Services.AddDbContext<TContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<TContext>();
-        var oxbow = builder.Services.AddLeveeOxbow(o => o.Queues["default"] = new QueueOptions { MaxWorkers = 2 });
+        var oxbow = builder.Services.AddLeveeOxbow(postgres.JobsSource, o => o.Queues["default"] = new QueueOptions { MaxWorkers = 2 });
         if (jobs)
         {
             oxbow.AddLeveeJobs();

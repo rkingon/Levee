@@ -299,7 +299,7 @@ public sealed class ProcessStepKeyTests(PostgresFixture postgres) : IClassFixtur
         }
         finally
         {
-            await postgres.ExecuteAsync(OxbowSchema.GetGrants("app"));
+            await postgres.ExecuteAsync(PostgresFixture.Grants);
         }
     }
 
@@ -415,7 +415,7 @@ public sealed class ProcessStepKeySweepOwnerTests(PostgresFixture postgres) : IC
         }
         finally
         {
-            await postgres.ExecuteAsync("alter table oxbow_job owner to current_user; alter table oxbow_job no force row level security; alter table oxbow_job disable row level security");
+            await postgres.ExecuteAsync("alter table oxbow_job owner to current_user; alter table oxbow_job no force row level security; alter table oxbow_job enable row level security");
         }
     }
 }
@@ -437,7 +437,7 @@ public sealed class ProcessStepKeyTableTests(PostgresFixture postgres) : IClassF
             var sql = new System.Text.StringBuilder($$"""
                 do $$ declare t text; begin
                   for t in select tablename from pg_tables where schemaname = 'public' and starts_with(tablename, '{{before}}') loop
-                    execute format('revoke all on public.%I from app', t);
+                    execute format('revoke all on public.%I from app, jobs', t);
                   end loop;
                 end $$;
                 """);
@@ -445,7 +445,8 @@ public sealed class ProcessStepKeyTableTests(PostgresFixture postgres) : IClassF
             {
                 sql.AppendLine(migration.Sql);
             }
-            sql.AppendLine(OxbowSchema.GetGrants("app", "public", prefix));
+            sql.AppendLine(OxbowSql.Guard(prefix));
+            sql.AppendLine(OxbowSql.Grants("app", "jobs", "public", prefix));
             sql.AppendLine(LeveeSchema.ProcessJobTable($"public.{prefix}job"));
             await postgres.ExecuteAsync(sql.ToString());
             using var host = StepHosts.Build(postgres, prefix: prefix);
@@ -495,7 +496,7 @@ internal static class StepHosts
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
         builder.Services.AddDataProtection();
-        var oxbow = builder.Services.AddLeveeOxbow(o =>
+        var oxbow = builder.Services.AddLeveeOxbow(postgres.JobsSource, o =>
         {
             o.Queues["default"] = new QueueOptions { MaxWorkers = 4 };
             if (prefix is not null)
@@ -977,11 +978,12 @@ public sealed class ProcessStepKeyUpgradeFromAlpha42Tests
             await command.ExecuteNonQueryAsync(ct);
         }
         var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "alpha.4.2");
-        await AsOwner("create role app login password 'app' nosuperuser nobypassrls nocreatedb nocreaterole; revoke create on schema public from public;");
+        await AsOwner("create role app login password 'app' nosuperuser nobypassrls nocreatedb nocreaterole; create role jobs login password 'jobs' nosuperuser nobypassrls nocreatedb nocreaterole; revoke create on schema public from public;");
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), ct));
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), ct));
 
         await AsOwner(LeveeSchema.Upgrade());
+        await AsOwner(OxbowSql.Guard());
         await AsOwner(PostgresFixture.Grants);
 
         // A key a process whose job is gone kept, swept by the app's role through Levee's function.
