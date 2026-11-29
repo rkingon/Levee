@@ -31,6 +31,62 @@ A … keys … in …, so whose history to read can't be told. Fix: key each roo
 … is keyed by a … stored as …, not a uuid or an integer, so its changes aren't named in the audit and its history isn't kept. Fix: key it by a typed id in Kernel over a Guid (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))), minted by context.NewId(), and read it by that.
 ```
 
+## Jobs
+
+### No process
+
+```text wrap
+No IProcess<…> is registered to run what this starts. Fix: implement it in Application, where the generated registration finds it.
+```
+
+### Not from handler
+
+```text wrap
+… only from an operation's handler, as it runs, in its transaction: …. Fix: call it from the handler, awaited before it returns.
+```
+
+### Not repeatable
+
+```text wrap
+… can't run as a job: jobs run at least once, and it declares that repeating it isn't safe (Idempotency.None). Fix: declare what a repeat does, Idempotent (it leaves the same state) or Conflicts (it's refused), as LEVEE105 says.
+```
+
+### Secret input
+
+```text wrap
+… can't run as a job: its input … is a secret, and job inputs are stored. Fix: pass a reference to it, or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.
+```
+
+### Secret process input
+
+```text wrap
+… can't start a process: its input … is a secret, and a process's input is stored. Fix: pass a reference to it, or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.
+```
+
+### Started from read
+
+```text wrap
+… declares only reads, and starting a process is an effect. Fix: start it from an operation that declares Effects.Write.
+```
+
+### Step null
+
+```text wrap
+Step … answered null, which a step never does: its result is what every later run reads. Fix: answer a value (Unit.Value for a step that only acts).
+```
+
+### Step secret
+
+```text wrap
+Step …'s result … is a secret, and a step's result is stored. Fix: return a reference to it, or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.
+```
+
+### Streams
+
+```text wrap
+… streams, and a job runs an operation that answers once. Fix: enqueue an operation that does the work; the subscription reads what it wrote.
+```
+
 ## Operations & the pipeline
 
 ### Check sends effects
@@ -119,10 +175,46 @@ A principal was made with the subject …, so the audit would record what it wro
 
 ## Subscriptions
 
+### From read
+
+```text wrap
+… was raised by …, which declares only reads: raising a signal is an effect. Fix: raise it from the operation that writes the change, which declares Effects.Write.
+```
+
+### Into another scope
+
+```text wrap
+… raised … into another scope: only a platform operation names one. Fix: raise it with no scope, RaiseAsync(kind, key, ct), into the operation's own.
+```
+
+### Key too long
+
+```text wrap
+A signal's key is at most 200 characters: it names what changed, not what it is. Fix: key it by the row's id, and read the row again.
+```
+
+### Kind
+
+```text wrap
+'…' isn't a signal kind. Fix: lowercase segments joined by dots, as notes.changed.
+```
+
+### Outside operation
+
+```text wrap
+… was raised outside an operation, and a signal is sent with the operation's transaction. Fix: raise it from the handler of the operation that changed what it names.
+```
+
 ### Platform without scope
 
 ```text wrap
 … is a platform operation raising … with no scope, which would reach every unscoped watcher and none of the scope whose rows changed. Fix: name it: RaiseAsync(kind, key, scope, ct), once for each scope it changed.
+```
+
+### Watch outside subscription
+
+```text wrap
+… is watched from a subscription's handler, which the dispatcher scopes: there's none streaming here. Fix: call WatchAsync from the ISubscriptionHandler's SubscribeAsync.
 ```
 
 ## Testing

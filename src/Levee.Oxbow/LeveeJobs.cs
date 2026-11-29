@@ -145,11 +145,11 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         var context = Running(current, "A process is started");
         if (services.GetService(typeof(IServiceProviderIsService)) is IServiceProviderIsService known && !known.IsService(typeof(IProcess<TInput>)))
         {
-            throw new InvalidOperationException($"No IProcess<{typeof(TInput).Name}> is registered: implement it in Application, where the generated registration finds it.");
+            throw new InvalidOperationException(JobChecks.NoProcess.Format(typeof(TInput).Name));
         }
         if (context.Scope.ReadOnly)
         {
-            throw new InvalidOperationException($"{context.Descriptor.Name} declares only reads, and starting a process is an effect.");
+            throw new InvalidOperationException(JobChecks.StartedFromRead.Format(context.Descriptor.Name));
         }
         // Stored and read back on every run: held to the contract language, as a step's result is, so what's read is what was stored.
         if (OperationCatalog.Unreadable(typeof(TInput)) is { } unreadable)
@@ -161,9 +161,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         var secret = LeveeJson.FindSecretIn(stored.Deserialize<TInput>(LeveeJson.Options)!, typeof(TInput), LeveeJson.Options);
         if (secret is not null && !jobs.SealSecrets)
         {
-            throw new InvalidOperationException(
-                $"{typeof(TInput).Name} can't start a process: its input {secret} is a secret, and a process's input is stored. Pass a reference to it, "
-                + "or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.");
+            throw new InvalidOperationException(JobChecks.SecretProcessInput.Format(typeof(TInput).Name, secret));
         }
         var (subject, system) = context.Principal switch
         {
@@ -197,12 +195,9 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
     internal static OperationContext Running(CurrentOperation current, string what) =>
         AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
             ? running
-            : throw new InvalidOperationException(
-                $"{what} only from an operation's handler, as it runs, in its transaction: "
-                + (current.Context is { } context
-                    ? $"{context.Descriptor.Name}'s handler isn't what's running (an access policy or an admission decides, and doesn't act; a task left running after it ended acts for no call)."
-                    : "there's no operation in this scope.")
-                + " Fix: enqueue from the handler, awaited before it returns.");
+            : throw new InvalidOperationException(JobChecks.NotFromHandler.Format(what, current.Context is { } context
+                ? $"{context.Descriptor.Name}'s handler isn't what's running (an access policy or an admission decides, and doesn't act; a task left running after it ended acts for no call)"
+                : "there's no operation in this scope"));
 
     /// <summary>A finished job doesn't block an equal new one: only one still to run does.</summary>
     private static readonly IReadOnlyList<JobState> LiveStates =
@@ -214,9 +209,9 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         var caller = Running(current, "A job is enqueued").Principal;
         var descriptor = dispatcher.Catalog.Find(operation.GetType())
             ?? throw new ArgumentException($"{operation.GetType().Name} isn't in the catalog.", nameof(operation));
-        if (Queued.Refusal(descriptor.Name, descriptor.Idempotency, descriptor.Streams) is { } unqueued)
+        if (Queued.Refusal(descriptor.Name, descriptor.Idempotency, descriptor.Streams) is not null)
         {
-            throw new InvalidOperationException(unqueued);
+            throw new InvalidOperationException(descriptor.Streams ? JobChecks.Streams.Format(descriptor.Name) : JobChecks.NotRepeatable.Format(descriptor.Name));
         }
         // Taken once, as a typed send's input is: what's judged, authorized and stored is the same input.
         var snapshot = ContractWire.Snapshot(descriptor, operation);
@@ -229,9 +224,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         var secret = LeveeJson.FindSecretIn(read, descriptor.InputType, LeveeJson.Options);
         if (secret is not null && !jobs.SealSecrets)
         {
-            throw new InvalidOperationException(
-                $"{descriptor.Name} can't run as a job: its input {secret} is a secret, and job inputs are stored. Pass a reference to it, "
-                + "or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.");
+            throw new InvalidOperationException(JobChecks.SecretInput.Format(descriptor.Name, secret));
         }
         // The scope it's authorized in is the one stored: the caller's credentials read once, not again after.
         var authorized = await dispatcher.AuthorizeScopeAsync(read, caller, ct);
