@@ -25,6 +25,10 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
     public Task<Result<Quote>> PriceAsync(string part, CancellationToken ct) =>
         vendor.SendAsync<Quote>(ProviderRequest.Get($"prices/{Uri.EscapeDataString(part)}"), ct);
 
+    [ProviderAction("reserve", Acts.ByKey, Billed = true)]
+    public Task<Result<Order>> ReserveAsync(OrderRequest request, string key, CancellationToken ct) =>
+        vendor.SendAsync<Order>(ProviderRequest.Post("reservations", request).WithIdempotencyKey(key), ct);
+
     [ProviderAction("order", Acts.ByKey)]
     public Task<Result<Order>> OrderAsync(OrderRequest request, string key, CancellationToken ct) =>
         vendor.SendAsync<Order>(ProviderRequest.Post("orders", request).WithIdempotencyKey(key), ct);
@@ -215,13 +219,6 @@ internal sealed class HeadedRead(ProviderClient<HeadedRead> client)
 {
     [ProviderAction("read", Acts.Reads, KeyHeader = "X-Key")]
     public Task<Result<Unit>> ReadAsync(CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Get("a"), ct);
-}
-
-[Provider("billed")]
-internal sealed class BilledByKey(ProviderClient<BilledByKey> client)
-{
-    [ProviderAction("charge", Acts.ByKey, Billed = true)]
-    public Task<Result<Unit>> ChargeAsync(string key, CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Post("charges").WithIdempotencyKey(key), ct);
 }
 
 internal sealed class Unnamed;
@@ -790,17 +787,43 @@ public sealed class ProviderTests : IDisposable
         Assert.Equal(4, _transport.Sent.Count);
     }
 
+    [Fact]
+    public async Task A_keyed_action_the_vendor_bills_each_request_of_isnt_sent_again_once_it_may_have_reached_it()
+    {
+        _transport.Then(HttpStatusCode.BadGateway).Then(HttpStatusCode.OK, """{"id":"o-1","email":"ada@example.com","eta":null}""");
+
+        var reserved = await Charging(() => Vendor().ReserveAsync(Ordered, "k1", Ct));
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, reserved.Error!.Code);
+        Assert.Equal(["k1"], _transport.Sent.Select(s => s.Key));
+    }
+
+    /// <summary>A connection's failure may follow a send .NET's own handler made on a pooled connection that closed under it.</summary>
     [Theory]
     [InlineData(HttpRequestError.ConnectionError)]
     [InlineData(HttpRequestError.NameResolutionError)]
     [InlineData(HttpRequestError.SecureConnectionError)]
-    public async Task A_billed_action_is_sent_again_after_an_attempt_that_never_reached_the_vendor(HttpRequestError error)
+    [InlineData(HttpRequestError.ProxyTunnelError)]
+    public async Task A_billed_actions_connection_failure_isnt_sent_again_within_its_call(HttpRequestError error)
     {
         _transport.Throws(new HttpRequestException(error)).Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
 
         var quote = await Vendor().PriceAsync("p", Ct);
 
-        Assert.Equal(2m, quote.Value.Price);
+        Assert.Equal((LeveeErrors.ProviderUnavailable, true), (quote.Error!.Code, quote.Error.Transient));
+        Assert.Single(_transport.Sent);
+    }
+
+    /// <summary>A handler of the app's that resends: what reached the wire once in an attempt stays reached, whatever its resend ends in.</summary>
+    [Fact]
+    public async Task A_billed_action_resent_by_a_handler_of_the_apps_isnt_sent_again_after_its_resends_connection_failure()
+    {
+        _transport.Then(HttpStatusCode.BadGateway).Throws(new HttpRequestException(HttpRequestError.ConnectionError))
+            .Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var quote = await Vendor(more: s => s.ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Resend()))).PriceAsync("p", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error!.Code);
         Assert.Equal(2, _transport.Sent.Count);
     }
 
@@ -1153,7 +1176,6 @@ public sealed class ProviderTests : IDisposable
         var unnamed = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<Unnamed>(_ => { }));
         var overloaded = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<Overloaded>(_ => { }));
         var headed = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<HeadedRead>(_ => { }));
-        var billed = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<BilledByKey>(_ => { }));
         var services = new ServiceCollection();
         services.AddLeveeProvider<Vendor>(_ => { });
         var twice = Assert.Throws<InvalidOperationException>(() => services.AddLeveeProvider<Vendor>(_ => { }));
@@ -1161,7 +1183,6 @@ public sealed class ProviderTests : IDisposable
         Assert.Contains("[Provider(", unnamed.Message, StringComparison.Ordinal);
         Assert.Contains("GoAsync", overloaded.Message, StringComparison.Ordinal);
         Assert.Contains("HeadedRead.ReadAsync acts Reads and names a key header", headed.Message, StringComparison.Ordinal);
-        Assert.Contains("BilledByKey.ChargeAsync acts ByKey and is Billed", billed.Message, StringComparison.Ordinal);
         Assert.Contains("twice", twice.Message, StringComparison.Ordinal);
     }
 

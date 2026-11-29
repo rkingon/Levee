@@ -12,7 +12,7 @@ public sealed class ProviderOptions
     /// <summary>
     /// How many times an action is sent again within its call after a transient failure that names no wait: every action, since
     /// each is harmless to repeat by what it does (<see cref="Acts"/>), a keyed one with its one key; a billed one
-    /// (<see cref="ProviderActionAttribute.Billed"/>) only after an attempt that never reached the vendor.
+    /// (<see cref="ProviderActionAttribute.Billed"/>) only after an attempt that failed before the wire.
     /// </summary>
     public int Retries { get; set; } = 3;
 

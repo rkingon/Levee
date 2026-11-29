@@ -113,15 +113,16 @@ public Task<Result<PartsHubPrice>> PriceAsync(string partNumber, CancellationTok
 ```
 
 Levee's retries are the one repeat the app can't see, so a billed action is sent again within its call only after an
-attempt that never reached the vendor (no connection made, a handler of the provider's failing before the wire). One
-that may have reached it (a 5xx, a timeout, an answer broken off) is answered `provider.unavailable`, transient, and
-its caller decides: a client's retry, a job's, a process's next run is a run of the operation's handler, which records
+attempt that failed before the wire (a handler of the provider's, its authentication). An attempt handed to the wire
+may have reached the vendor whatever it ended in (a 5xx, a timeout, a connection's failure, which may follow a send
+.NET's own handler made on a pooled connection that closed under it), so its failure is answered as it is otherwise,
+transient, and its caller decides: a client's retry, a job's, a process's next run is a run of the operation's handler, which records
 the lookup as it records every one. `Retries` stays the deployment's, and isn't how a billed read is held: it would
 hold every action of the provider, and an operator who raises it bills twice again.
 
-A billed read is still `Acts.Reads`, sent from wherever a read is, whether or not the vendor takes an idempotency key:
-what it changes at the vendor is the bill, and the app keeps its own record of that. A keyed action is never `Billed`,
-since the vendor holds every send of it to one act; the registration refuses the pair.
+A billed read is still `Acts.Reads`, sent from wherever a read is: what it changes at the vendor is the bill, and the
+app keeps its own record of that. `Billed` says what a send costs, apart from what it does, so it goes on any kind: a
+keyed charge whose every request the vendor bills is `Acts.ByKey` with `Billed = true`.
 
 What changes the vendor's state, `Acts.Idempotently` or `Acts.ByKey`, is sent only from the handler of an operation that
 declares it acts outside the platform (`Effects = Effects.Write | Effects.External`): the catalog is what an operation is
@@ -214,7 +215,7 @@ they're checked as the client is registered. The total timeout is the call's one
 
 Every action is retried, a keyed one with its one key on every attempt, held there by the last handler, for what may succeed if it's sent again now: a
 5xx or 408 that names no wait, a transport's failure, an attempt's timeout. A billed one is retried only after an attempt
-that never reached the vendor (above). A rate limit, or any answer that names its
+that failed before the wire (above). A rate limit, or any answer that names its
 wait (`Retry-After`), isn't waited for inside the call: it's answered with the wait, so its caller (a job) comes back
 then (see [jobs.md](jobs.md)).
 

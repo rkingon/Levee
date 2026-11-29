@@ -63,20 +63,14 @@ internal sealed partial class ProviderCall
         return Interlocked.Increment(ref _attempts);
     }
 
-    /// <summary>Whether the current attempt may have reached the vendor: it was handed to the wire, and no connection's failure says it never left.</summary>
+    /// <summary>
+    /// Whether the current attempt was handed to the wire. Once it was, no failure proves it never reached the vendor: .NET's
+    /// own handler resends on a new connection after a pooled one closed under it, so a connection's failure may follow a
+    /// send the vendor received.
+    /// </summary>
     public bool MayHaveReached => Volatile.Read(ref _reached) == 1;
 
     public void Leaving() => Volatile.Write(ref _reached, 1);
-
-    /// <summary>The wire's own failure, with no answer: one before a connection was made means nothing of the request left.</summary>
-    public void FailedToLeave(Exception failure)
-    {
-        if (failure is HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError
-                or HttpRequestError.SecureConnectionError or HttpRequestError.ProxyTunnelError })
-        {
-            Volatile.Write(ref _reached, 0);
-        }
-    }
 
     public long Timestamp() => _time.GetTimestamp();
 

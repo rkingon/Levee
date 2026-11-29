@@ -38,9 +38,9 @@ public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute
     public string? KeyHeader { get; set; }
 
     /// <summary>
-    /// The vendor charges for every send it receives (a lookup billed per call), so Levee's retries send it again only when an
-    /// attempt never reached the vendor: each one that may have is a charge the app didn't see. Not for an
-    /// <see cref="Acts.ByKey"/> action, which the vendor holds to one act by its key.
+    /// The vendor charges for every send it receives (a lookup billed per call), whatever the action does, so Levee's retries
+    /// send it again only after an attempt that failed before the wire (a provider's handler): each one handed to the wire
+    /// may have been a charge the app didn't see.
     /// </summary>
     public bool Billed { get; set; }
 }

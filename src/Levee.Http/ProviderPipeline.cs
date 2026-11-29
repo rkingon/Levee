@@ -185,12 +185,8 @@ internal sealed class ProviderWire : DelegatingHandler
             }
             return response;
         }
-        catch (Exception e)
+        catch
         {
-            if (response is null)
-            {
-                call.FailedToLeave(e);
-            }
             response?.Dispose();
             throw;
         }
