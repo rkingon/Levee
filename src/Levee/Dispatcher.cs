@@ -417,7 +417,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// <summary>
     /// Removes the keys processes in <paramref name="jobs"/> kept for their steps' writes once each process's job has
     /// completed, or is gone: only then is it sure never to run a step again. Never from a run, whose completion isn't
-    /// durable until Oxbow writes it. Across every scope, where a platform process's writes may be.
+    /// durable until Oxbow writes it. Across every scope, where a platform process's writes may be. Oxbow's table is read
+    /// by the schema's owner, through Levee's function: the runtime role reads none of it.
     /// </summary>
     internal async Task SweepProcessKeysAsync(string jobs, CancellationToken ct)
     {

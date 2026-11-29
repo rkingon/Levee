@@ -280,12 +280,36 @@ public sealed class ProcessStepKeyTests(PostgresFixture postgres) : IClassFixtur
         await StepHosts.EventuallyAsync(async () => await StepHosts.StateAsync(postgres, done) == "completed" && await StepHosts.StateAsync(postgres, failed) == "discarded");
         Assert.Equal((1, 1), (await KeysAsync(done), await KeysAsync(failed)));
 
-        await dispatcher.SweepProcessKeysAsync("public.oxbow_job", Ct);
-        Assert.Equal((0, 1), (await KeysAsync(done), await KeysAsync(failed)));
+        await host.StopAsync(Ct);
+        // The app's role reads none of Oxbow's table: the schema's owner does, in the sweep.
+        await postgres.ExecuteAsync("revoke all on oxbow_job from app");
+        try
+        {
+            await dispatcher.SweepProcessKeysAsync("public.oxbow_job", Ct);
+            Assert.Equal((0, 1), (await KeysAsync(done), await KeysAsync(failed)));
 
-        await postgres.ExecuteAsync($"delete from oxbow_job where args::text like '%{failed}%'");
-        await dispatcher.SweepProcessKeysAsync("public.oxbow_job", Ct);
-        Assert.Equal(0, await KeysAsync(failed));
+            await postgres.ExecuteAsync($"delete from oxbow_job where args::text like '%{failed}%'");
+            await dispatcher.SweepProcessKeysAsync("public.oxbow_job", Ct);
+            Assert.Equal(0, await KeysAsync(failed));
+        }
+        finally
+        {
+            await postgres.ExecuteAsync(OxbowSchema.GetGrants("app"));
+        }
+    }
+
+    [Fact]
+    public async Task The_sweep_reads_no_table_but_oxbows_jobs()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (tenant, ada) = StepHosts.NewTenant();
+        await StepHosts.RunAsync(host, ada, StepWork.FailAfterCommit, maxAttempts: 1);
+
+        var swept = await Assert.ThrowsAnyAsync<Exception>(() => host.Services.GetRequiredService<Dispatcher>().SweepProcessKeysAsync("public.notes", Ct));
+
+        Assert.Contains("isn't a table of Oxbow's jobs", swept.ToString(), StringComparison.Ordinal);
+        Assert.Equal(1, await KeysAsync(tenant));
         await host.StopAsync(Ct);
     }
 

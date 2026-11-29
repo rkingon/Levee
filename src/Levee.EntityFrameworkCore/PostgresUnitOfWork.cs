@@ -839,17 +839,9 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     public void Keep(IdempotencyKey key, string? result) => _kept = (key, result);
 
-    public async Task SweepProcessKeysAsync(string jobs, CancellationToken ct)
-    {
-        // Which jobs have ended is read here, as the runtime role reads Oxbow's table; the keys only through Levee's functions.
-        var table = string.Join('.', jobs.Split('.').Select(part => System.Text.RegularExpressions.Regex.IsMatch(part, "^[a-z_][a-z0-9_]{0,62}$")
-            ? $"\"{part}\"" : throw new ArgumentException($"\"{jobs}\" isn't a job table Levee can name.", nameof(jobs))));
-        await db.Database.ExecuteSqlAsync(System.Runtime.CompilerServices.FormattableStringFactory.Create($$"""
-            select {{Schema}}.levee_idempotency_release_jobs({0}, array(
-              select k from {{Schema}}.levee_idempotency_process_jobs({0}) k
-              where not exists (select 1 from {{table}} j where j.id = k and j.state <> 'completed')))
-            """, jobs), ct);
-    }
+    public async Task SweepProcessKeysAsync(string jobs, CancellationToken ct) =>
+        await db.Database.ExecuteSqlAsync(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+            $"select {Schema}.levee_idempotency_sweep_processes({{0}}::regclass)", jobs), ct);
 
     private AuditEntry? _audit;
 

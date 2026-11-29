@@ -25,8 +25,9 @@ write committed, and its handler doesn't run again.
 - **Retention.** A step's key has no lifetime. A periodic job of Levee's (`levee_process_keys`, every ten minutes, on the
   first queue the app works) removes a process's keys once Oxbow has written that its job completed, or the job is gone.
   Never the run itself: its completion isn't durable until Oxbow writes it, and a rescue in between reruns any step left
-  unrecorded. A discarded or cancelled job keeps its keys while it's there to be retried. A caller's key keeps its
-  `IdempotencyKeyLifetime`.
+  unrecorded. A discarded or cancelled job keeps its keys while it's there to be retried. Oxbow's table is read by the
+  schema's owner, in a function that answers nothing, so the app's role, which sees only the jobs its own transaction
+  enqueued, reads none of it. A caller's key keeps its `IdempotencyKeyLifetime`.
 - **Secrets.** A sealed process keeps a step's answer sealed under the key, with Oxbow's protector under a purpose of its
   own, as it seals the step's record. An unsealed one can't send a write answering a `[Secret]` from a step, however it
   sends it: a key that couldn't keep the answer would answer the rerun with nothing.

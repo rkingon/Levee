@@ -130,10 +130,10 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   it, and the five-argument one was, since alpha.1): `Upgrade` revokes it, and `Grants` grants both to the runtime role.
   The audit's insert policies hold them when the schema's owner is an ordinary role.
 - A process's step's keys: `levee_idempotency_complete(subject, operation, key, result)`, with no lifetime, keeps one
-  until it's released; `levee_idempotency_process_jobs(jobs)` names the jobs of a job table that kept some, and
-  `levee_idempotency_release_jobs(jobs, ids)` releases theirs, only a process's (no caller's key holds the control
-  character theirs begin with), in the transaction's scope or, for the platform, every scope's. Which jobs have ended is
-  the runtime role's to read, from Oxbow's table, so the schema's owner needs no grant on it.
+  until it's released; `levee_idempotency_sweep_processes(jobs)` releases those whose job, in Oxbow's job table `jobs`,
+  has completed or is gone, only a process's (no caller's key holds the control character theirs begin with), in the
+  transaction's scope or, for the platform, every scope's. It reads Oxbow's table as the schema's owner and answers
+  nothing, so the runtime role reads none of it; a table that isn't Oxbow's jobs (its id, its state type) is refused.
 
 ### Levee.Testing
 - `LeveePostgresOptions.Jobs`: Oxbow's grants after Levee's, and its tables unless `JobsSchema` is off, as

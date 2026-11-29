@@ -235,30 +235,39 @@ public static class LeveeSchema
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$ update {schema}.{IdempotencyTable} set result = p_result, expires_at = 'infinity'
                     where scope = {schema}.levee_scope() and subject = p_subject and operation = p_operation and key = p_key $$;
-            -- Processes' keys, by their job table: a process's begin 'process', a unit separator (which no caller's key holds),
-            -- the table and the job's id. The jobs that kept some, and the release of those whose job has ended, in the
-            -- transaction's scope or every scope's for the platform: which have ended is the caller's to read, from the table.
-            create or replace function {schema}.levee_idempotency_process_jobs(p_jobs text)
-              returns setof bigint language sql stable security definer set search_path = {schema}, pg_temp
-              as $$ select distinct split_part(key, chr(31), 3)::bigint from {schema}.{IdempotencyTable}
-                    where ({schema}.levee_platform() or scope = {schema}.levee_scope()) and position(chr(31) in p_jobs) = 0
-                      and starts_with(key, 'process' || chr(31) || p_jobs || chr(31)) $$;
-            create or replace function {schema}.levee_idempotency_release_jobs(p_jobs text, p_ids bigint[])
-              returns void language sql security definer set search_path = {schema}, pg_temp
-              as $$ delete from {schema}.{IdempotencyTable}
-                    where ({schema}.levee_platform() or scope = {schema}.levee_scope()) and position(chr(31) in p_jobs) = 0
-                      and starts_with(key, 'process' || chr(31) || p_jobs || chr(31)) and split_part(key, chr(31), 3)::bigint = any(p_ids) $$;
+            -- Processes' keys, released once their jobs have completed or are gone: a process's key begins 'process', a unit
+            -- separator (which no caller's key holds), its job table and its job's id. Read as the owner, so the runtime role
+            -- reads nothing of Oxbow's table and is told nothing; only a table of Oxbow's jobs (its id, its state type), in the
+            -- transaction's scope or every scope's for the platform.
+            create or replace function {schema}.levee_idempotency_sweep_processes(p_jobs regclass)
+              returns void language plpgsql security definer set search_path = {schema}, pg_temp
+              as $$
+              declare v_table text;
+              begin
+                select n.nspname || '.' || c.relname into v_table from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                  where c.oid = p_jobs;
+                if not exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = p_jobs and a.attname = 'id' and not a.attisdropped
+                                 and a.atttypid = 'bigint'::regtype)
+                   or not exists (select 1 from pg_catalog.pg_attribute a join pg_catalog.pg_type t on t.oid = a.atttypid
+                                  where a.attrelid = p_jobs and a.attname = 'state' and not a.attisdropped and t.typname like '%job\_state') then
+                  raise exception '% isn''t a table of Oxbow''s jobs', v_table;
+                end if;
+                execute format('delete from {schema}.{IdempotencyTable} i where ({schema}.levee_platform() or i.scope = {schema}.levee_scope()) '
+                  || 'and starts_with(i.key, $1) and not exists (select 1 from %s j where j.id = split_part(i.key, chr(31), 3)::bigint '
+                  || 'and j.state::text <> ''completed'')', p_jobs)
+                  using 'process' || chr(31) || v_table || chr(31);
+              end $$;
             revoke all on function {schema}.levee_idempotency_claim(text, text, text, bytea, boolean) from public;
             revoke all on function {schema}.levee_idempotency_complete(text, text, text, text, interval) from public;
             revoke all on function {schema}.levee_idempotency_complete(text, text, text, text) from public;
-            revoke all on function {schema}.levee_idempotency_process_jobs(text), {schema}.levee_idempotency_release_jobs(text, bigint[]) from public;
+            revoke all on function {schema}.levee_idempotency_sweep_processes(regclass) from public;
             do $levee$
             begin
               if to_regprocedure('{schema}.levee_runtime()') is not null then
                 execute format('grant execute on function {schema}.levee_idempotency_claim(text, text, text, bytea, boolean), '
                   || '{schema}.levee_idempotency_complete(text, text, text, text, interval), '
                   || '{schema}.levee_idempotency_complete(text, text, text, text), '
-                  || '{schema}.levee_idempotency_process_jobs(text), {schema}.levee_idempotency_release_jobs(text, bigint[]) to %I', {schema}.levee_runtime());
+                  || '{schema}.levee_idempotency_sweep_processes(regclass) to %I', {schema}.levee_runtime());
               end if;
             end $levee$;
             """;
@@ -450,9 +459,9 @@ public static class LeveeSchema
                   || '{schema}.levee_idempotency_complete(text, text, text, text, interval) to {role}';
               end if;
               -- An installation from before alpha.5 keeps no process's keys until the owner upgrades it.
-              if to_regprocedure('{schema}.levee_idempotency_release_jobs(text, bigint[])') is not null then
+              if to_regprocedure('{schema}.levee_idempotency_sweep_processes(regclass)') is not null then
                 execute 'grant execute on function {schema}.levee_idempotency_complete(text, text, text, text), '
-                  || '{schema}.levee_idempotency_process_jobs(text), {schema}.levee_idempotency_release_jobs(text, bigint[]) to {role}';
+                  || '{schema}.levee_idempotency_sweep_processes(regclass) to {role}';
               end if;
               execute $ddl$create or replace function {schema}.levee_runtime() returns text language sql immutable as $body$ select '{role}' $body$$ddl$;
               execute $ddl$create or replace function {schema}.levee_runtime_sequences(t regclass) returns void language plpgsql as $body$
