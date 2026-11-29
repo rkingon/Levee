@@ -249,10 +249,12 @@ What gets around an aggregate's version, and what's refused:
   loaded without all of it as the store holds it (a filtered or partial `Include`, a subset loaded by hand, a child read
   apart and attached, updated or given a state, the tracker cleared and the graph attached again): refused as it saves,
   with nothing written.
-- `ExecuteUpdate` or `ExecuteDelete` of a child table, or through a projection whose setters name a child or name no
-  entity at all: refused as it's compiled, since it would move no version. A projection whose setters name the root's own
-  columns (`s.SetProperty(x => x.Team.Name, ...)`) is allowed, as is any set-based write in a model whose roots hold no
-  children. Of a root's table: allowed, and it moves that root's `xmin`,
+- `ExecuteUpdate` or `ExecuteDelete` of a child table, through a projection whose setters write a child or name no
+  entity at all, or one that sets a root from a child's value (`s.SetProperty(x => x.Team.Name, x => x.Member.Email)`):
+  refused as it's compiled, since it would move no child's version, or decide from a row no version holds. A projection
+  that sets a root's own columns from the root or from what's counted over its children
+  (`s.SetProperty(x => x.Team.Name, x => x.Staffed > 0 ? "staffed" : "empty")`) is allowed, as is any set-based write
+  in a model whose roots hold no children. Of a root's table: allowed, and it moves that root's `xmin`,
   so a concurrent edit is stale, though it isn't held to the version a caller saw.
 - A save interceptor registered after Levee's: refused at start. One before it is seen like the handler's change; one
   that suppresses the save fails the operation, since what it wrote instead isn't what was held and audited.

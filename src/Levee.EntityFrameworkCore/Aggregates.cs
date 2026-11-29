@@ -42,8 +42,10 @@ internal sealed class AggregateVersionConvention : IModelFinalizingConvention
 {
     public void ProcessModelFinalizing(IConventionModelBuilder modelBuilder, IConventionContext<IConventionModelBuilder> context)
     {
+        var versioned = new List<IConventionEntityType>();
         foreach (var root in modelBuilder.Metadata.GetEntityTypes().Where(e => Aggregates.IsRoot(e) && e.BaseType is null).ToList())
         {
+            versioned.Add(root);
             foreach (var children in root.GetNavigations().Where(n => n.IsCollection && !n.TargetEntityType.IsOwned() && !Aggregates.IsRoot(n.TargetEntityType)))
             {
                 children.Builder.AutoInclude(true, fromDataAnnotation: true);
@@ -53,15 +55,20 @@ internal sealed class AggregateVersionConvention : IModelFinalizingConvention
                 {
                     key.Builder.ValueGenerated(ValueGenerated.Never, fromDataAnnotation: true);
                 }
+                versioned.Add(children.TargetEntityType);
             }
-            if (root.GetProperties().Any(p => Aggregates.IsVersion(p, p.GetColumnName())))
+        }
+        // A child row's version is its own row's xmin too: what says, under its root's lock, whether it's the one this operation read.
+        foreach (var type in versioned.Distinct())
+        {
+            if (type.GetProperties().Any(p => Aggregates.IsVersion(p, p.GetColumnName())))
             {
                 continue;
             }
-            var declared = root.ClrType.GetProperty(Aggregates.VersionName);
+            var declared = type.ClrType.GetProperty(Aggregates.VersionName);
             var version = declared?.PropertyType == typeof(uint)
-                ? root.Builder.Property(declared)
-                : root.Builder.Property(typeof(uint), "xmin");
+                ? type.Builder.Property(declared)
+                : type.Builder.Property(typeof(uint), "xmin");
             version?.HasColumnName("xmin", fromDataAnnotation: true);
             version?.HasColumnType("xid", fromDataAnnotation: true);
             version?.IsConcurrencyToken(true, fromDataAnnotation: true);
@@ -342,6 +349,12 @@ internal sealed class AggregateLanguage
                 + $"one column. Fix: key it by one id (Guid Id, from context.NewId()); what's unique within the root is a unique index "
                 + $"(HasIndex(x => new {{ x.{root.ClrType.Name}Id, x.Name }}).IsUnique()).";
         }
+        if (!type.GetProperties().Any(p => Aggregates.IsVersion(p, p.GetColumnName(Aggregates.TableOf(type)))))
+        {
+            return $"{name}, a child row of {held}, has no version, Postgres's xmin, which says under its root's lock whether it's the row this "
+                + "operation read. Fix: leave it to configurationBuilder.AddLeveeConventions(), which maps it as every root's is (declare "
+                + "uint Version { get; private set; } on it to read it), and rename no column to xmin.";
+        }
         if (!Keyed(part.Key))
         {
             return $"{name}, a child row of {held}, is keyed by {part.Key.ClrType.Name}, where a child is keyed as every save reads and compares it "
@@ -604,13 +617,14 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     /// </summary>
     private sealed record PartWrite(EntityEntry Entry, Part Part, EntityEntry Root, EntityState State)
     {
-        public IReadOnlyDictionary<IProperty, object?>? Before { get; set; }
+        /// <summary>The row's columns as stored, before EF wrote (a row changed or removed) and after (one added or changed).</summary>
+        public IReadOnlyDictionary<Column, object?>? Before { get; set; }
 
-        public IReadOnlyDictionary<IProperty, object?>? After { get; set; }
+        public IReadOnlyDictionary<Column, object?>? After { get; set; }
     }
 
-    /// <summary>A value as the audit keeps it: as stored, or its marker when it, or a complex value it's part of, is a secret or personal.</summary>
-    private static object? Kept(Column column, object? value)
+    /// <summary>A stored value as the audit keeps it: as the column holds it, or its marker when it, or a complex value it's part of, is a secret or personal.</summary>
+    private static System.Text.Json.Nodes.JsonNode? Kept(Column column, object? stored)
     {
         foreach (var (member, owner) in column.Marks)
         {
@@ -619,8 +633,22 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
                 return marker;
             }
         }
-        return value is not null && column.Property.GetTypeMapping().Converter is { } converter ? converter.ConvertToProvider(value) : value;
+        try
+        {
+            return System.Text.Json.JsonSerializer.SerializeToNode(stored, AsStored);
+        }
+        catch (Exception e) when (e is NotSupportedException or ArgumentException or InvalidOperationException)
+        {
+            // A value of a type JSON has no shape for (a range, an interval): its text, as Postgres would print it.
+            return Convert.ToString(stored, CultureInfo.InvariantCulture);
+        }
     }
+
+    /// <summary>How a stored value is written into the audit: NaN and the infinities as their names, as Postgres prints them.</summary>
+    private static readonly System.Text.Json.JsonSerializerOptions AsStored = new()
+    {
+        NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals,
+    };
 
     private static AuditedPart? Audited(PartWrite write)
     {
@@ -628,23 +656,22 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         {
             return null;
         }
-        var columns = Column.Of(write.Part.Type);
         var changes = new System.Text.Json.Nodes.JsonObject();
-        foreach (var column in columns)
+        foreach (var column in Column.Of(write.Part.Type))
         {
-            var (before, after) = (write.Before?.GetValueOrDefault(column.Property), write.After?.GetValueOrDefault(column.Property));
-            if (write.State == EntityState.Modified && column.Property.GetValueComparer().Equals(before, after))
+            var (before, after) = (write.Before?.GetValueOrDefault(column), write.After?.GetValueOrDefault(column));
+            if (write.State == EntityState.Modified && System.Collections.StructuralComparisons.StructuralEqualityComparer.Equals(before, after))
             {
                 continue;
             }
             var change = new System.Text.Json.Nodes.JsonObject();
             if (write.State != EntityState.Added)
             {
-                change["from"] = System.Text.Json.JsonSerializer.SerializeToNode(Kept(column, before));
+                change["from"] = Kept(column, before);
             }
             if (write.State != EntityState.Deleted)
             {
-                change["to"] = System.Text.Json.JsonSerializer.SerializeToNode(Kept(column, after));
+                change["to"] = Kept(column, after);
             }
             changes[column.Path] = change;
         }
@@ -652,9 +679,8 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         {
             return null;
         }
-        var id = (write.State == EntityState.Deleted ? write.Before : write.After)?.GetValueOrDefault(write.Part.Key);
-        var stored = id is not null && write.Part.Key.GetTypeMapping().Converter is { } converter ? converter.ConvertToProvider(id) : id;
-        return new(root, AuditedAggregate.RelationOf(write.Part.Type), stored switch
+        var key = Column.Of(write.Part.Type).Single(c => c.Property == write.Part.Key);
+        return new(root, AuditedAggregate.RelationOf(write.Part.Type), (write.State == EntityState.Deleted ? write.Before : write.After)![key] switch
         {
             Guid guid => guid.ToString("D"),
             var other => Convert.ToString(other, CultureInfo.InvariantCulture) ?? "",
@@ -873,16 +899,27 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         {
             return queryExpression;
         }
-        // What it writes: the entity the query yields, or through a projection, the entities its setters name.
+        // What it writes: the entity the query yields, or through a projection, the entity each setter's destination names;
+        // and every entity its setters read.
+        var (written, read) = Named.In(call.Arguments.Skip(1));
         var targets = call.Arguments[0].Type.GetGenericArguments() is [var element] && db.Model.FindEntityType(element) is { } yielded
             ? [yielded]
-            : Named.In(call.Arguments.Skip(1)).Select(db.Model.FindEntityType).OfType<IEntityType>().Distinct().ToList();
+            : written.Select(db.Model.FindEntityType).OfType<IEntityType>().Distinct().ToList();
         if (targets.Select(language.PartOf).FirstOrDefault(p => p is not null) is { } part)
         {
             throw new InvalidOperationException(
                 $"{call.Method.Name} writes {part.Type.ClrType.Name} rows of {part.Root.ClrType.Name}'s aggregate set-based, past the unit of work, so "
                 + $"{part.Root.ClrType.Name}'s version doesn't move and an edit held to it would commit over the change. Fix: load the "
                 + $"{part.Root.ClrType.Name} through its repository and change its {part.Navigation.Name} through its own methods.");
+        }
+        if (read.Select(db.Model.FindEntityType).OfType<IEntityType>().Select(language.PartOf).FirstOrDefault(p => p is not null) is { } source)
+        {
+            throw new InvalidOperationException(
+                $"{call.Method.Name} sets {string.Join(", ", targets.Select(t => t.ClrType.Name))} from {source.Type.ClrType.Name} rows of "
+                + $"{source.Root.ClrType.Name}'s aggregate set-based, so what it decides from them isn't held to the version they were read at. Fix: load "
+                + $"the {source.Root.ClrType.Name} through its repository and set it from its {source.Navigation.Name} in its own method; a value counted "
+                + $"or summed over them (x => x.{source.Root.ClrType.Name}.{source.Navigation.Name}.Count) reads no row's values, and a root's own columns "
+                + "are set through the projection by naming them (s.SetProperty(x => x.Team.Name, ...)).");
         }
         if (targets is [])
         {
@@ -895,42 +932,38 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         return queryExpression;
     }
 
-    /// <summary>The types a projection's setters name a member of: <c>x => x.Team.Name</c> names <c>Team</c>.</summary>
+    /// <summary>
+    /// What a set-based update's setters name: the type each destination's member is on (<c>x => x.Team.Name</c>: <c>Team</c>),
+    /// and every type a value reads a member of. EF hands them over as (destination, value) pairs.
+    /// </summary>
     private sealed class Named : ExpressionVisitor
     {
-        private readonly HashSet<Type> _types = [];
+        private readonly HashSet<Type> _read = [];
 
-        public static HashSet<Type> In(IEnumerable<Expression> setters)
+        public static (HashSet<Type> Written, HashSet<Type> Read) In(IEnumerable<Expression> setters)
         {
-            var named = new Named();
-            foreach (var setter in setters)
+            var (written, named) = (new HashSet<Type>(), new Named());
+            foreach (var pair in setters.OfType<NewArrayExpression>().SelectMany(a => a.Expressions).OfType<NewExpression>().Where(n => n.Arguments.Count == 2))
             {
-                named.Visit(setter);
-            }
-            return named._types;
-        }
-
-        protected override Expression VisitLambda<T>(Expression<T> node)
-        {
-            ArgumentNullException.ThrowIfNull(node);
-            if (node.Body is MemberExpression { Expression: { } owner })
-            {
-                _types.Add(owner.Type);
-            }
-            return base.VisitLambda(node);
-        }
-
-        protected override Expression VisitConstant(ConstantExpression node)
-        {
-            ArgumentNullException.ThrowIfNull(node);
-            if (node.Value is IEnumerable<Expression> inner)
-            {
-                foreach (var expression in inner)
+                if (Unquote(pair.Arguments[0]) is LambdaExpression { Body: MemberExpression { Expression: { } owner } })
                 {
-                    Visit(expression);
+                    written.Add(owner.Type);
                 }
+                named.Visit(pair.Arguments[1]);
             }
-            return base.VisitConstant(node);
+            return (written, named._read);
+        }
+
+        private static Expression Unquote(Expression expression) => expression is UnaryExpression { NodeType: ExpressionType.Quote } quote ? quote.Operand : expression;
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            ArgumentNullException.ThrowIfNull(node);
+            if (node.Expression is { } owner)
+            {
+                _read.Add(owner.Type);
+            }
+            return base.VisitMember(node);
         }
     }
 
@@ -1011,44 +1044,74 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     /// <summary>
     /// After EF wrote: each root whose children changed is written once by the save. The store says whether EF's own update
     /// already wrote it, by whether its row's physical version moved since it was locked; if not, its touch column is set to
-    /// itself, and its new version carried back. Locked, it can't have moved by anyone else's write.
+    /// itself, and its new version carried back. Locked, it can't have moved by anyone else's write. A touch that writes no
+    /// row where the row hasn't moved either (a trigger that drops the update) leaves the aggregate's version where it was,
+    /// so it fails the save. One statement per root type.
     /// </summary>
     private static async Task TouchAsync(DbContext db, List<Locked> holding, CancellationToken ct)
     {
         var language = AggregateLanguage.Of(db.Model);
         var sql = db.GetService<ISqlGenerationHelper>();
-        foreach (var (root, ctid, _) in holding.Where(h => h.Children && h.Root.State != EntityState.Detached))
+        foreach (var group in holding.Where(h => h.Children && h.Root.State != EntityState.Detached).GroupBy(h => h.Root.Metadata))
         {
-            var table = TableOf(root.Metadata);
-            var key = root.Metadata.FindPrimaryKey()!.Properties[0];
-            var column = sql.DelimitIdentifier(language.TouchOf(root.Metadata));
-            await using var command = Command(db,
-                $"update {sql.DelimitIdentifier(table.Name, table.Schema)} set {column} = {column} "
-                + $"where {sql.DelimitIdentifier(key.GetColumnName(table)!)} = @k0 and ctid = @ctid::tid returning xmin::text",
-                [(key, root.Property(key.Name).CurrentValue)]);
-            var at = command.CreateParameter();
-            at.ParameterName = "ctid";
-            at.Value = ctid;
-            command.Parameters.Add(at);
-            if (await command.ExecuteScalarAsync(ct) is string written)
+            var table = TableOf(group.Key);
+            var key = group.Key.FindPrimaryKey()!.Properties[0];
+            var (name, id, column) = (sql.DelimitIdentifier(table.Name, table.Schema), sql.DelimitIdentifier(key.GetColumnName(table)!),
+                sql.DelimitIdentifier(language.TouchOf(group.Key)));
+            await using var command = Command(db, $"""
+                with touched as (
+                  update {name} set {column} = {column}
+                  where ({id}, ctid) in (select * from unnest(@ids, @ctids::text[]::tid[])) returning {id} as id, xmin::text as xmin)
+                select r.{id}, t.xmin, r.ctid::text from {name} r left join touched t on t.id = r.{id} where r.{id} = any(@ids)
+                """, []);
+            command.Parameters.Add(new Npgsql.NpgsqlParameter("ids", Stored(key, group.Select(h => h.Root.Property(key.Name).CurrentValue))));
+            command.Parameters.Add(new Npgsql.NpgsqlParameter("ctids", group.Select(h => h.Ctid).ToArray()));
+            var rows = new Dictionary<object, (string? Version, string Ctid)>();
+            await using (var reader = await command.ExecuteReaderAsync(ct))
             {
-                var token = Token(root);
-                token.OriginalValue = token.CurrentValue = uint.Parse(written, CultureInfo.InvariantCulture);
-                token.IsModified = false;
+                while (await reader.ReadAsync(ct))
+                {
+                    rows[Normal(key, reader.GetValue(0))] = (reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetString(2));
+                }
+            }
+            foreach (var (root, ctid, _) in group)
+            {
+                var (version, now) = rows[Normal(key, Stored(key, root.Property(key.Name).CurrentValue))];
+                if (version is null && now == ctid)
+                {
+                    throw new InvalidOperationException(
+                        $"{root.Metadata.ClrType.Name}'s row was written as its children changed, but no write of it took (a trigger on {table.Name} dropped "
+                        + "the update, as suppress_redundant_updates_trigger does a write that changes no value), so its version didn't move and a "
+                        + $"change to its {string.Join(", ", language.PartsOf(root.Metadata).Select(p => p.Navigation.Name))} could commit over another. "
+                        + $"Fix: drop that trigger from {table.Name}, or have it pass on an update of {language.TouchOf(root.Metadata)}; an aggregate's "
+                        + "version is its root's row, and every change to the aggregate writes it.");
+                }
+                if (version is not null)
+                {
+                    var token = Token(root);
+                    token.OriginalValue = token.CurrentValue = uint.Parse(version, CultureInfo.InvariantCulture);
+                    token.IsModified = false;
+                }
             }
         }
     }
 
-    /// <summary>What each child row the save added or changed is, as the store holds it after EF wrote: one query per child type.</summary>
+    /// <summary>
+    /// What each child row the save added or changed is, as the store holds it after EF wrote, column by column as stored:
+    /// one query per child type. A row that should be there and isn't fails the save.
+    /// </summary>
     private static async Task ReadBackAsync(DbContext db, List<PartWrite> parts, CancellationToken ct)
     {
         foreach (var group in parts.Where(p => p.State != EntityState.Deleted).GroupBy(p => p.Part))
         {
             var part = group.Key;
-            var rows = await RowsAsync(db, part, part.Key, group.Select(p => p.Entry.Property(part.Key.Name).CurrentValue), async: true, ct);
+            var rows = await StoredAsync(db, part, part.Key, group.Select(p => p.Entry.Property(part.Key.Name).CurrentValue), null, async: true, ct);
             foreach (var write in group)
             {
-                write.After = rows.GetValueOrDefault(write.Entry.Property(part.Key.Name).CurrentValue!);
+                write.After = (rows.TryGetValue(Normal(part.Key, Stored(part.Key, write.Entry.Property(part.Key.Name).CurrentValue)), out var row) ? row.Columns : null)
+                    ?? throw new InvalidOperationException(
+                        $"A {part.Type.ClrType.Name} the save wrote isn't in {part.Type.GetTableName()} as it ends, so what it is can't be kept in "
+                        + $"{part.Root.ClrType.Name}'s history. Fix: let the row stay as written (no trigger or rule removing it), and change it through the root.");
             }
         }
     }
@@ -1190,47 +1253,57 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     }
 
     /// <summary>
-    /// Before EF writes: each root holding children the save writes, in one order (its table, then its key), so two saves
-    /// over the same aggregates never wait on each other in turn; across a transaction's saves, roots an earlier one took stay
-    /// taken, and a wait the store finds circular is answered as contention, to be tried again. Each is locked at the version
-    /// it was read at (or the one a versioned operation names), or it's stale and the save writes nothing; the lock reads the
-    /// row's physical version, which says after EF writes whether EF wrote it (<see cref="TouchAsync"/>). Then its children,
-    /// as the store holds them under that lock, are checked against the ones tracked under it.
+    /// Before EF writes: each root holding children the save writes, root type by root type in the order of their tables, and
+    /// within one by key as Postgres orders it, so two saves over the same aggregates never wait on each other in turn; across
+    /// a transaction's saves, roots an earlier one took stay taken, and a wait the store finds circular is answered as
+    /// contention, to be tried again. Each must be at the version it was read at (or the one a versioned operation names), or
+    /// it's stale and the save writes nothing. The lock reads each row's physical version, which says after EF writes whether
+    /// EF wrote it (<see cref="TouchAsync"/>). Then its children, as the store holds them under that lock, are checked against
+    /// the ones tracked under it. One statement per root type.
     /// </summary>
     private static async Task<List<Locked>> LockAsync(DbContext db, Unit unit, List<EntityEntry> roots, HashSet<object> held, List<EntityEntry> children,
         List<PartWrite> saving, bool async, CancellationToken ct)
     {
         var sql = db.GetService<ISqlGenerationHelper>();
         var locked = new List<Locked>();
-        foreach (var root in roots.Order(Comparer<EntityEntry>.Create(Order)))
+        foreach (var group in roots.GroupBy(r => r.Metadata).OrderBy(g => TableOf(g.Key).Schema, StringComparer.Ordinal).ThenBy(g => TableOf(g.Key).Name, StringComparer.Ordinal))
         {
-            var table = TableOf(root.Metadata);
-            var key = root.Metadata.FindPrimaryKey()!.Properties[0];
+            var table = TableOf(group.Key);
+            var key = group.Key.FindPrimaryKey()!.Properties[0];
+            var id = sql.DelimitIdentifier(key.GetColumnName(table)!);
             await using var command = Command(db,
-                $"select xmin::text || ' ' || ctid::text from {sql.DelimitIdentifier(table.Name, table.Schema)} "
-                + $"where {sql.DelimitIdentifier(key.GetColumnName(table)!)} = @k0 and xmin = @version::xid for update",
-                [(key, root.Property(key.Name).CurrentValue)]);
-            var version = command.CreateParameter();
-            version.ParameterName = "version";
-            version.Value = ((uint)Token(root).OriginalValue!).ToString(CultureInfo.InvariantCulture);
-            command.Parameters.Add(version);
-            if ((async ? await command.ExecuteScalarAsync(ct) : command.ExecuteScalar()) is not string at)
+                $"select {id}, xmin::text, ctid::text from {sql.DelimitIdentifier(table.Name, table.Schema)} where {id} = any(@ids) order by {id} for update", []);
+            command.Parameters.Add(new Npgsql.NpgsqlParameter("ids", Stored(key, group.Select(r => r.Property(key.Name).CurrentValue))));
+            var rows = new Dictionary<object, (string Version, string Ctid)>();
+            await using (var reader = async ? await command.ExecuteReaderAsync(ct) : command.ExecuteReader())
             {
-                throw new DbUpdateConcurrencyException(
-                    $"{root.Metadata.ClrType.Name} changed since it was read, or isn't this scope's: its aggregate's change wasn't written.");
+                while (async ? await reader.ReadAsync(ct) : reader.Read())
+                {
+                    rows[Normal(key, reader.GetValue(0))] = (reader.GetString(1), reader.GetString(2));
+                }
             }
-            locked.Add(new Locked(root, at[(at.IndexOf(' ', StringComparison.Ordinal) + 1)..], held.Contains(root.Entity)));
+            foreach (var root in group)
+            {
+                var read = ((uint)Token(root).OriginalValue!).ToString(CultureInfo.InvariantCulture);
+                if (!rows.TryGetValue(Normal(key, Stored(key, root.Property(key.Name).CurrentValue)), out var row) || row.Version != read)
+                {
+                    throw new DbUpdateConcurrencyException(
+                        $"{root.Metadata.ClrType.Name} changed since it was read, or isn't this scope's: its aggregate's change wasn't written.");
+                }
+                locked.Add(new Locked(root, row.Ctid, held.Contains(root.Entity)));
+            }
         }
         await WholeAsync(db, unit, roots, children, saving, async, ct);
         return locked;
     }
 
     /// <summary>
-    /// The children of each locked root as the store holds them, against the ones the context tracks under it: the same rows,
-    /// each tracked as a query read it (or as this unit wrote it), and each still what the store holds. Otherwise the root was
-    /// loaded without some of them (a filtered or partial include, a child read apart and attached, a state given by hand),
-    /// and what it decided wasn't decided over its own children; or a child was read before another operation changed it,
-    /// which is stale. What the store holds is what the audit says each child was. One query per child type.
+    /// The children of each locked root as the store holds them, against the ones the context tracks under it, by each one's
+    /// key and version (<c>xmin</c>, a child's concurrency token as a root's is). A child the store holds that isn't tracked,
+    /// or one tracked that it doesn't (a filtered or partial include, a child read apart and attached, a state given by hand),
+    /// means the root was loaded without its own children: a bug in how it was loaded, answered as one. A child the store
+    /// holds at another version was changed since this operation read it: stale. Each child the save changes or removes is
+    /// read in the same statement, column by column as stored: what the audit says it was. One statement per child type.
     /// </summary>
     private static async Task WholeAsync(DbContext db, Unit unit, List<EntityEntry> roots, List<EntityEntry> children, List<PartWrite> saving,
         bool async, CancellationToken ct)
@@ -1239,15 +1312,17 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         foreach (var group in roots.GroupBy(r => r.Metadata))
         {
             var rootKey = group.Key.FindPrimaryKey()!.Properties[0];
-            var ids = new HashSet<object>(group.Select(r => r.Property(rootKey.Name).CurrentValue!), rootKey.GetKeyValueComparer());
+            var ids = group.Select(r => Normal(rootKey, Stored(rootKey, r.Property(rootKey.Name).CurrentValue))).ToHashSet();
             foreach (var part in language.PartsOf(group.Key))
             {
                 var (key, parent) = (part.Key, part.Parent.Properties[0]);
-                var stored = await RowsAsync(db, part, parent, ids, async, ct);
-                var tracked = new Dictionary<object, List<EntityEntry>>(rootKey.GetKeyValueComparer());
+                var changing = saving.Where(w => w.Part == part && w.State != EntityState.Added).ToList();
+                var stored = await StoredAsync(db, part, parent, group.Select(r => r.Property(rootKey.Name).CurrentValue),
+                    changing.Select(w => w.Entry.Property(key.Name).OriginalValue), async, ct);
+                var tracked = new Dictionary<object, (EntityEntry Child, object Under)>();
                 foreach (var child in children.Where(c => c.Metadata == part.Type && c.State != EntityState.Added))
                 {
-                    var under = child.Property(parent.Name).OriginalValue!;
+                    var under = Normal(rootKey, Stored(parent, child.Property(parent.Name).OriginalValue));
                     if (!ids.Contains(under))
                     {
                         continue;
@@ -1256,89 +1331,91 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
                     {
                         throw Unloaded(group.Key, part, "a child read apart and attached, or given a state by hand");
                     }
-                    (tracked.TryGetValue(under, out var list) ? list : tracked[under] = []).Add(child);
+                    tracked[Normal(key, Stored(key, child.Property(key.Name).OriginalValue))] = (child, under);
                 }
-                var held = new Dictionary<object, HashSet<object>>(rootKey.GetKeyValueComparer());
-                foreach (var (child, row) in stored)
+                var missing = stored.Count(r => !tracked.ContainsKey(r.Key));
+                var extra = tracked.Count(t => !stored.ContainsKey(t.Key));
+                if (missing > 0 || extra > 0)
                 {
-                    (held.TryGetValue(row[parent]!, out var set) ? set : held[row[parent]!] = new(key.GetKeyValueComparer())).Add(child);
+                    throw Unloaded(group.Key, part, $"{missing} of its rows not loaded, {extra} tracked that aren't its");
                 }
-                var columns = Column.Of(part.Type);
-                foreach (var root in group)
+                foreach (var (id, (child, _)) in tracked)
                 {
-                    var id = root.Property(rootKey.Name).CurrentValue!;
-                    var mine = tracked.GetValueOrDefault(id) ?? [];
-                    var theirs = held.GetValueOrDefault(id) ?? new HashSet<object>(key.GetKeyValueComparer());
-                    var have = mine.Select(c => c.Property(key.Name).OriginalValue!).ToHashSet(key.GetKeyValueComparer());
-                    if (!have.SetEquals(theirs))
+                    if (stored[id].Version != ((uint)Token(child).OriginalValue!).ToString(CultureInfo.InvariantCulture))
                     {
-                        throw Unloaded(group.Key, part, $"{theirs.Count(w => !have.Contains(w))} of its rows not loaded, {have.Count(h => !theirs.Contains(h))} tracked that aren't its");
-                    }
-                    foreach (var child in mine)
-                    {
-                        var row = stored[child.Property(key.Name).OriginalValue!];
-                        if (columns.FirstOrDefault(c => !c.Property.GetValueComparer().Equals(c.Original(child), row[c.Property])) is { } moved)
-                        {
-                            throw new DbUpdateConcurrencyException(
-                                $"A {part.Type.ClrType.Name} of {group.Key.ClrType.Name}'s {part.Navigation.Name} isn't as this operation read it ({moved.Path} changed "
-                                + "since): another operation changed it first.");
-                        }
+                        throw new DbUpdateConcurrencyException(
+                            $"A {part.Type.ClrType.Name} of {group.Key.ClrType.Name}'s {part.Navigation.Name} isn't at the version this operation read it at: "
+                            + "another operation changed it first.");
                     }
                 }
-                foreach (var write in saving.Where(w => w.Part == part && w.State != EntityState.Added))
+                foreach (var write in changing)
                 {
-                    write.Before = stored.GetValueOrDefault(write.Entry.Property(key.Name).OriginalValue!);
+                    write.Before = stored[Normal(key, Stored(key, write.Entry.Property(key.Name).OriginalValue))].Columns;
                 }
             }
         }
     }
 
     /// <summary>
-    /// A child type's rows as the store holds them, every column read as EF's mapping reads it, where <paramref name="by"/>
-    /// (its key, or its key to the root) is one of <paramref name="values"/>; keyed by the child's key.
+    /// A child type's rows where <paramref name="by"/> (its key, or its key to the root) is one of <paramref name="values"/>:
+    /// each one's key and version, and the columns of those among <paramref name="read"/> (every row when it's null), as the
+    /// table holds them, keyed by the child's key as stored.
     /// </summary>
-    private static async Task<Dictionary<object, Dictionary<IProperty, object?>>> RowsAsync(DbContext db, Part part, IProperty by, IEnumerable<object?> values,
-        bool async, CancellationToken ct)
+    private static async Task<Dictionary<object, (string Version, IReadOnlyDictionary<Column, object?>? Columns)>> StoredAsync(DbContext db, Part part, IProperty by,
+        IEnumerable<object?> values, IEnumerable<object?>? read, bool async, CancellationToken ct)
     {
         var sql = db.GetService<ISqlGenerationHelper>();
         var table = TableOf(part.Type);
         var columns = Column.Of(part.Type);
-        var mapping = (RelationalTypeMapping)by.GetTypeMapping();
-        var stored = values.Select(v => v is not null && mapping.Converter is { } c ? c.ConvertToProvider(v) : v).ToList();
-        var array = Array.CreateInstance(mapping.Converter?.ProviderClrType ?? Nullable.GetUnderlyingType(by.ClrType) ?? by.ClrType, stored.Count);
-        for (var i = 0; i < stored.Count; i++)
-        {
-            array.SetValue(stored[i], i);
-        }
+        var key = sql.DelimitIdentifier(part.Key.GetColumnName(table)!);
+        var wanted = read is null ? "true" : $"{key} = any(@read)";
         await using var command = Command(db,
-            $"select {string.Join(", ", columns.Select(c => sql.DelimitIdentifier(c.Property.GetColumnName(table)!)))} "
+            $"select {key}, xmin::text, {wanted}, {string.Join(", ", columns.Select(c => $"case when {wanted} then {sql.DelimitIdentifier(c.Property.GetColumnName(table)!)} end"))} "
             + $"from {sql.DelimitIdentifier(table.Name, table.Schema)} where {sql.DelimitIdentifier(by.GetColumnName(table)!)} = any(@values)", []);
-        command.Parameters.Add(new Npgsql.NpgsqlParameter("values", array));
-        var rows = new Dictionary<object, Dictionary<IProperty, object?>>(part.Key.GetKeyValueComparer());
+        command.Parameters.Add(new Npgsql.NpgsqlParameter("values", Stored(by, values)));
+        if (read is not null)
+        {
+            command.Parameters.Add(new Npgsql.NpgsqlParameter("read", Stored(part.Key, read)));
+        }
+        var rows = new Dictionary<object, (string, IReadOnlyDictionary<Column, object?>?)>();
         await using var reader = async ? await command.ExecuteReaderAsync(ct) : command.ExecuteReader();
         while (async ? await reader.ReadAsync(ct) : reader.Read())
         {
-            var row = new Dictionary<IProperty, object?>();
-            for (var i = 0; i < columns.Count; i++)
+            Dictionary<Column, object?>? row = null;
+            if (reader.GetBoolean(2))
             {
-                row[columns[i].Property] = Read(reader, i, columns[i].Property);
+                row = [];
+                for (var i = 0; i < columns.Count; i++)
+                {
+                    row[columns[i]] = reader.IsDBNull(i + 3) ? null : reader.GetValue(i + 3);
+                }
             }
-            rows[row[part.Key]!] = row;
+            rows[Normal(part.Key, reader.GetValue(0))] = (reader.GetString(1), row);
         }
         return rows;
     }
 
-    /// <summary>A column as EF's own mapping reads it: its reader method, then its converter.</summary>
-    private static object? Read(DbDataReader reader, int ordinal, IProperty property)
+    /// <summary>Values of a key-like column as the store holds them: an array of what it's stored as (a Guid, a number, text).</summary>
+    private static Array Stored(IProperty property, IEnumerable<object?> values)
     {
-        if (reader.IsDBNull(ordinal))
+        var converter = property.GetTypeMapping().Converter;
+        var stored = values.Select(v => v is not null && converter is not null ? converter.ConvertToProvider(v) : v).ToList();
+        var array = Array.CreateInstance(converter?.ProviderClrType ?? Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType, stored.Count);
+        for (var i = 0; i < stored.Count; i++)
         {
-            return null;
+            array.SetValue(stored[i], i);
         }
-        var mapping = (RelationalTypeMapping)property.GetTypeMapping();
-        var value = mapping.GetDataReaderMethod().Invoke(reader, [ordinal]);
-        return mapping.Converter is { } converter ? converter.ConvertFromProvider(value) : value;
+        return array;
     }
+
+    private static object? Stored(IProperty property, object? value) =>
+        value is not null && property.GetTypeMapping().Converter is { } converter ? converter.ConvertToProvider(value) : value;
+
+    /// <summary>A stored key as one value compares with another: its stored type's, whatever width the column reads back at.</summary>
+    private static object Normal(IProperty key, object? stored) =>
+        (key.GetTypeMapping().Converter?.ProviderClrType ?? Nullable.GetUnderlyingType(key.ClrType) ?? key.ClrType) is var type && stored is IConvertible && type != typeof(string)
+            ? Convert.ChangeType(stored, type, CultureInfo.InvariantCulture)
+            : stored!;
 
     private static InvalidOperationException Unloaded(IEntityType root, Part part, string how)
     {
@@ -1362,28 +1439,6 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
             command.Parameters.Add(((RelationalTypeMapping)key.GetTypeMapping()).CreateParameter(command, $"k{i++}", value));
         }
         return command;
-    }
-
-    /// <summary>The order every save takes roots holding children in: by table, then by key as stored (a Guid, a number, text ordinally).</summary>
-    private static int Order(EntityEntry left, EntityEntry right)
-    {
-        var (l, r) = (TableOf(left.Metadata), TableOf(right.Metadata));
-        var table = string.CompareOrdinal(l.Schema, r.Schema) is var schema and not 0 ? schema : string.CompareOrdinal(l.Name, r.Name);
-        if (table != 0)
-        {
-            return table;
-        }
-        var key = left.Metadata.FindPrimaryKey()!.Properties[0];
-        object? Stored(EntityEntry entry) => entry.Property(key.Name).CurrentValue is { } value && key.GetTypeMapping().Converter is { } converter
-            ? converter.ConvertToProvider(value) : entry.Property(key.Name).CurrentValue;
-        return (Stored(left), Stored(right)) switch
-        {
-            (string a, string b) => string.CompareOrdinal(a, b),
-            (Guid a, Guid b) => a.CompareTo(b),
-            (int a, int b) => a.CompareTo(b),
-            (long a, long b) => a.CompareTo(b),
-            var (a, _) => throw new InvalidOperationException($"{left.Metadata.ClrType.Name}'s key is stored as {a?.GetType().Name}, which a root holding children isn't keyed by."),
-        };
     }
 
     /// <summary>A root or a child a callback tracked or moved while the save wrote: what it wrote can't be told, so the unit fails.</summary>
@@ -1470,7 +1525,8 @@ internal sealed record Column(string Path, IProperty Property, IReadOnlyList<ICo
         var columns = new List<Column>();
         void Walk(ITypeBase owner, string prefix, IReadOnlyList<IComplexProperty> through)
         {
-            columns.AddRange(owner.GetProperties().Select(p => new Column(prefix + p.Name, p, through)));
+            columns.AddRange(owner.GetProperties().Where(p => !(p.IsConcurrencyToken && p.ClrType == typeof(uint) && p.ValueGenerated == ValueGenerated.OnAddOrUpdate))
+                .Select(p => new Column(prefix + p.Name, p, through)));
             foreach (var complex in owner.GetComplexProperties())
             {
                 Walk(complex.ComplexType, $"{prefix}{complex.Name}.", [.. through, complex]);
@@ -1484,20 +1540,6 @@ internal sealed record Column(string Path, IProperty Property, IReadOnlyList<ICo
     public IEnumerable<(System.Reflection.PropertyInfo? Member, Type Owner)> Marks =>
         Through.Select(c => (c.PropertyInfo, c.DeclaringType.ClrType)).Append((Property.PropertyInfo, Property.DeclaringType.ClrType));
 
-    /// <summary>What the tracker holds this column was, as it was read.</summary>
-    public object? Original(EntityEntry entry)
-    {
-        if (Through is [])
-        {
-            return entry.Property(Property.Name).OriginalValue;
-        }
-        var complex = entry.ComplexProperty(Through[0]);
-        foreach (var inner in Through.Skip(1))
-        {
-            complex = complex.ComplexProperty(inner);
-        }
-        return complex.Property(Property).OriginalValue;
-    }
 }
 
 /// <summary>

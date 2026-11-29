@@ -42,18 +42,31 @@ real update per save (each flush is a save of its own). Before EF writes, the un
 read (`select ... where id = @id and xmin = @read for update`), so a concurrent change to a different member is
 `store.stale` and a stale save writes none of its rows. After EF writes, the store says whether EF's own update wrote the
 team's row (its physical version, `ctid`, moved since the lock); if not, the unit of work writes it
-(`update teams set name = name where id = @id and ctid = @locked`: a column of the root's own, never an identity key).
-Nothing about it is predicted from EF's metadata. `xmin` is the writing transaction's id, so two saves in one
+(`update teams set name = name where id = @id and ctid = @locked`: a column of the root's own, never an identity key). A
+write that takes no row while the row hasn't moved (a trigger dropping it, as `suppress_redundant_updates_trigger` drops
+a write that changes no value) fails the save rather than leave the version where it was. Nothing about it is predicted
+from EF's metadata. `xmin` is the writing transaction's id, so two saves in one
 operation leave the same version; a later transaction's write is what reads as a new one. Roots are taken in one order
 within a save (table, then key as stored, text ordinally), so two saves never deadlock over them; across an operation's
 flushes the roots an earlier one took stay taken, so two operations flushing the same aggregates in opposite orders can
 deadlock, and Postgres's refusal of one is `store.contention`, which a client or job tries again. A root written or
-deleted is checked against the table, under its lock, as loaded whole: its children there are the ones tracked under it,
-each tracked as a query read it (or as this operation wrote it), never attached, updated or given a state by hand; and
-each still holds what this operation read, or it's `store.stale` (a child read on its own before another operation
-changed it, then kept by EF as its team loaded). What the audit says each child was is that row, and what it is the row
-read back after EF wrote, so a generated key, a key EF passed on from its root, or a store default is what was stored.
-A root holding no children keeps the path every root had before: none of this runs for it. A root holding children, and
+deleted is checked against the table, under its lock, as loaded whole, by each child's key and version: every child row
+has its own `xmin` as its concurrency token, as a root has, mapped by `AddLeveeConventions()`. A child the table holds
+that isn't tracked, one tracked that it doesn't hold, or one tracked other than as a query read it (attached, updated,
+given a state by hand) is a bug in how the aggregate was loaded, answered `internal` with its fix; a child at another
+version than this operation read (read on its own before another operation changed it, then kept by EF as its team
+loaded) is `store.stale`. What the audit says each child was is its row as the table held it under the lock, and what it
+is, its row read back after EF wrote, column by column as stored (never through a converter), so a generated key, a key
+EF passed on from its root, a store default or a rounded value is what the table holds.
+A root holding no children keeps the path every root had before: none of this runs for it.
+
+What it costs, per save: one statement per root type locked, one per child type of those roots (each child's key and
+version, and the columns of the ones the save changes or removes), one per root type whose children changed (the
+conditional write of its root), and one per child type added to or changed (the read-back). Locked roots stay locked to
+the commit, as any written row is. Measured locally on Postgres 17, a team's lock and the check of its members took
+about 9 ms with 1,200 members, 49 ms with 12,000 and 57 ms with 24,000; loading an aggregate that size whole takes longer
+than either. An aggregate of tens of thousands of rows is one whose version every change contends on: what grows that far
+is usually an aggregate of its own, referring to the root by its id. A root holding children, and
 its children, are keyed by a Guid, an `int`, a `long`, text, or a typed id over one; start refuses another key with its fix. Start refuses every other shape (a grandchild, a link
 table, a child split, shared or read from a view, owned types, a JSON or optional complex type on a child, a child of two
 roots, a child's own cascade key, a navigation from a child to anything but its root, a root with children keyed by more
