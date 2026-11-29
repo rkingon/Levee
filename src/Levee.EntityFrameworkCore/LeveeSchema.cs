@@ -23,6 +23,9 @@ public static class LeveeSchema
 {
     public const string AuditTable = "levee_audit";
 
+    /// <summary>The aggregates each audit record's write saved, one row each: what an aggregate's history is read by.</summary>
+    internal const string AuditAggregateTable = "levee_audit_aggregate";
+
     /// <summary>Levee's objects in <c>public</c>: <see cref="Create"/>.</summary>
     public static string Sql { get; } = Create();
 
@@ -50,42 +53,69 @@ public static class LeveeSchema
             {AppendOnly($"{schema}.{AuditTable}", schema)}
             alter table {schema}.{AuditTable} enable row level security;
             alter table {schema}.{AuditTable} force row level security;
-            -- Read as any isolated table is. Added to with the transaction's own scope, or none for an unscoped operation's
-            -- record, which no tenant reads: forced, so the writer function's owner is held to it too.
-            create policy levee_scope on {schema}.{AuditTable} for select
-              using ({schema}.levee_platform() or scope = nullif({schema}.levee_scope(), ''));
-            create policy levee_audit_insert on {schema}.{AuditTable} for insert
-              with check ({schema}.levee_platform() or scope is not distinct from nullif({schema}.levee_scope(), ''));
             {Admit($"{schema}.{AuditTable}", schema, "select")}
             {Upgrade(schema)}
             """;
     }
 
     /// <summary>
-    /// What later releases add to an installation from before them: idempotency keys (0.0.1-alpha.3) and the aggregates each
-    /// audit record names (0.0.1-alpha.5). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
+    /// What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2),
+    /// idempotency keys (0.0.1-alpha.3) and the aggregates each audit record names (0.0.1-alpha.5). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
     /// installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
     public static string Upgrade(string schema = "public")
     {
         Identifier(schema, nameof(schema));
-        return Idempotency(schema) + "\n" + AuditWrite(schema);
+        return Idempotency(schema) + "\n" + Audit(schema);
     }
 
     /// <summary>
-    /// How the runtime role adds to the audit: only through <c>levee_audit_write</c>, as the owner, stamped with the
-    /// transaction's own time. It holds no insert, update or delete of its own, so it can neither backdate a record nor change
-    /// or remove one. A record names the aggregates its write saved, which an aggregate's history is read by; the five-argument
-    /// form is the one an app from before 0.0.1-alpha.5 calls, so it keeps auditing while its installation is upgraded.
+    /// The audit's policies and how the runtime role adds to it: only through <c>levee_audit_write</c>, as the owner, stamped
+    /// with the transaction's own time. It holds no insert, update or delete of its own, so it can neither backdate a record
+    /// nor change or remove one. Each record names the aggregates its write saved, a row each, keyed for a lookup by one
+    /// aggregate: text equality is leakproof, so row-level security lets the runtime role's read use the index. The
+    /// five-argument writer is the one an app from before 0.0.1-alpha.5 calls, so it keeps auditing while its installation is
+    /// upgraded. Each policy is made again, so an installation from before 0.0.1-alpha.2 gets the select and insert ones too.
     /// </summary>
-    private static string AuditWrite(string schema) => $"""
-            alter table {schema}.{AuditTable} add column if not exists aggregates jsonb not null default '[]';
-            create index if not exists {AuditTable}_aggregates on {schema}.{AuditTable} using gin (aggregates jsonb_path_ops);
+    private static string Audit(string schema) => $"""
+            -- Read as any isolated table is. Added to with the transaction's own scope, or none for an unscoped operation's
+            -- record, which no tenant reads: forced, so the writer function's owner is held to it too.
+            drop policy if exists levee_scope on {schema}.{AuditTable};
+            create policy levee_scope on {schema}.{AuditTable} for select
+              using ({schema}.levee_platform() or scope = nullif({schema}.levee_scope(), ''));
+            drop policy if exists levee_audit_insert on {schema}.{AuditTable};
+            create policy levee_audit_insert on {schema}.{AuditTable} for insert
+              with check ({schema}.levee_platform() or scope is not distinct from nullif({schema}.levee_scope(), ''));
+            create table if not exists {schema}.{AuditAggregateTable} (
+              audit_id uuid not null references {schema}.{AuditTable} (id),
+              scope text,
+              root_schema text not null,
+              root_table text not null,
+              root_id text not null,
+              primary key (audit_id, root_schema, root_table, root_id)
+            );
+            create index if not exists {AuditAggregateTable}_root on {schema}.{AuditAggregateTable} (root_id, root_table, root_schema);
+            drop trigger if exists {AuditAggregateTable}_append_only on {schema}.{AuditAggregateTable};
+            {AppendOnly($"{schema}.{AuditAggregateTable}", schema)}
+            alter table {schema}.{AuditAggregateTable} enable row level security;
+            alter table {schema}.{AuditAggregateTable} force row level security;
+            drop policy if exists levee_scope on {schema}.{AuditAggregateTable};
+            create policy levee_scope on {schema}.{AuditAggregateTable} for select
+              using ({schema}.levee_platform() or scope = nullif({schema}.levee_scope(), ''));
+            drop policy if exists levee_audit_insert on {schema}.{AuditAggregateTable};
+            create policy levee_audit_insert on {schema}.{AuditAggregateTable} for insert
+              with check ({schema}.levee_platform() or scope is not distinct from nullif({schema}.levee_scope(), ''));
+            {Admit($"{schema}.{AuditAggregateTable}", schema, "select")}
             create or replace function {schema}.levee_audit_write(p_id uuid, p_scope text, p_subject text, p_operation text, p_input jsonb, p_aggregates jsonb)
               returns void language sql security definer set search_path = {schema}, pg_temp
-              as $$ insert into {schema}.{AuditTable} (id, at, scope, subject, operation, input, aggregates)
-                    values (p_id, now(), p_scope, p_subject, p_operation, p_input, p_aggregates) $$;
+              as $$
+                insert into {schema}.{AuditTable} (id, at, scope, subject, operation, input)
+                  values (p_id, now(), p_scope, p_subject, p_operation, p_input);
+                insert into {schema}.{AuditAggregateTable} (audit_id, scope, root_schema, root_table, root_id)
+                  select p_id, p_scope, a.root_schema, a.root_table, a.root_id
+                  from jsonb_to_recordset(p_aggregates) as a(root_schema text, root_table text, root_id text);
+              $$;
             create or replace function {schema}.levee_audit_write(p_id uuid, p_scope text, p_subject text, p_operation text, p_input jsonb)
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$ select {schema}.levee_audit_write(p_id, p_scope, p_subject, p_operation, p_input, '[]'::jsonb) $$;
@@ -347,7 +377,7 @@ public static class LeveeSchema
                        where p.polname in ('levee_scope', 'levee_shared_read', 'levee_shared_write')
                          and d.refobjid in ('{schema}.levee_scope()'::regprocedure, '{schema}.levee_platform()'::regprocedure) loop
                 execute format('grant usage on schema %I to {role}', (select n.nspname from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.oid = t));
-                execute format(case when t = '{schema}.{AuditTable}'::regclass then 'grant select on %s to {role}'
+                execute format(case when t in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}')) then 'grant select on %s to {role}'
                                     else 'grant select, insert, update, delete on %s to {role}' end, t);
                 perform {schema}.levee_runtime_sequences(t);
               end loop;
@@ -373,7 +403,7 @@ public static class LeveeSchema
                     where h.oid = c.oid and (h.grantee = 0 or pg_has_role('{role}', h.grantee, 'member'))
                       and h.privilege_type <> all (case
                         -- Its audit: read, and added to through levee_audit_write alone.
-                        when c.oid = '{schema}.{AuditTable}'::regclass then array['SELECT']
+                        when c.oid in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}')) then array['SELECT']
                         -- Its own tables: what row-level security holds (truncate, say, empties every scope's rows).
                         when c.oid in (select oid from ours) then array['SELECT', 'INSERT', 'UPDATE', 'DELETE']
                         -- Another's: nothing.

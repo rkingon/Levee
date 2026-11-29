@@ -708,8 +708,8 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     /// <summary>
     /// Through <c>levee_audit_write</c>, the one way the runtime role may add to the audit, in this transaction, at its time.
-    /// A write that saved no aggregate calls it as an installation from before alpha.5 has it, so one not yet upgraded still
-    /// audits it.
+    /// Each aggregate's table is resolved here, in the operation's own session, as EF's statements were. A write that named no
+    /// aggregate calls the writer as an installation from before alpha.5 has it, so one not yet upgraded still audits it.
     /// </summary>
     private async Task WriteAuditAsync(AuditEntry entry, CancellationToken ct)
     {
@@ -719,8 +719,13 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
         await db.Database.ExecuteSqlAsync(written.Count == 0
             ? FormattableStringFactory.Create($"select {schema}.levee_audit_write({{0}}, {{1}}, {{2}}, {{3}}, {{4}}::jsonb)",
                 id, entry.Scope, entry.Subject, entry.Operation, entry.Input)
-            : FormattableStringFactory.Create($"select {schema}.levee_audit_write({{0}}, {{1}}, {{2}}, {{3}}, {{4}}::jsonb, {{5}}::jsonb)",
-                id, entry.Scope, entry.Subject, entry.Operation, entry.Input, AuditedAggregate.Json(written)), ct);
+            : FormattableStringFactory.Create($$"""
+                select {{schema}}.levee_audit_write({0}, {1}, {2}, {3}, {4}::jsonb, (
+                  select jsonb_agg(jsonb_build_object('root_schema', s.nspname, 'root_table', c.relname, 'root_id', w.id))
+                  from jsonb_to_recordset({5}::jsonb) as w(relation text, id text)
+                  join pg_catalog.pg_class c on c.oid = to_regclass(w.relation)
+                  join pg_catalog.pg_namespace s on s.oid = c.relnamespace))
+                """, id, entry.Scope, entry.Subject, entry.Operation, entry.Input, AuditedAggregate.Json(written)), ct);
     }
 
     public async Task CommitAsync(CancellationToken ct)
@@ -738,6 +743,8 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
                 $"select {Schema}.levee_idempotency_complete({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
                 key.Subject, key.Operation, key.Key, new NpgsqlParameter<string?>("result", NpgsqlTypes.NpgsqlDbType.Text) { TypedValue = result }, key.Lifetime), ct);
         }
+        // The last point the caller's cancellation is heard: COMMIT, once sent, is waited for.
+        ct.ThrowIfCancellationRequested();
         var answer = await CommitOnServerAsync();
         _committed = answer.Outcome == TransactionOutcome.Committed;
         witness.TransactionEnded(answer.Outcome);

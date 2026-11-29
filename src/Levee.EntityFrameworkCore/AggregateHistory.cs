@@ -17,10 +17,17 @@ internal sealed class PostgresAggregateHistory<TContext>(TContext db) : IAggrega
         ArgumentNullException.ThrowIfNull(id);
         var (root, key) = Root(typeof(TId).Name);
         var schema = db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
-        var named = AuditedAggregate.Json([AuditedAggregate.Of(root, key, id)]);
-        var rows = await db.Database.SqlQuery<Row>(FormattableStringFactory.Create(
-            $$"""select at as "At", subject as "Subject", operation as "Operation" from {{schema}}.{{LeveeSchema.AuditTable}} where aggregates @> {0}::jsonb order by at, id""",
-            named)).ToListAsync(ct);
+        var named = AuditedAggregate.Of(root, key, id);
+        // Its table resolved as the writes' were; the aggregate's rows found by text equality, which row-level security lets the index serve.
+        var rows = await db.Database.SqlQuery<Row>(FormattableStringFactory.Create($$"""
+            select a.at as "At", a.subject as "Subject", a.operation as "Operation"
+            from {{schema}}.{{LeveeSchema.AuditAggregateTable}} g
+            join {{schema}}.{{LeveeSchema.AuditTable}} a on a.id = g.audit_id
+            where g.root_id = {1} and (g.root_schema, g.root_table) = (
+              select s.nspname::text, c.relname::text from pg_catalog.pg_class c join pg_catalog.pg_namespace s on s.oid = c.relnamespace
+              where c.oid = to_regclass({0}))
+            order by a.at, a.id
+            """, named.Relation, named.Id)).ToListAsync(ct);
         return [.. rows.Select(r => new AggregateChange(r.At, r.Subject, r.Operation))];
 
         (IEntityType Root, IProperty Key) Root(string idName) => KeyedRoot.Of(db.Model, typeof(TId)) switch
@@ -28,8 +35,8 @@ internal sealed class PostgresAggregateHistory<TContext>(TContext db) : IAggrega
             KeyedRoot.One { Root: var one } => AuditedAggregate.Keyed(one) is { } keyed
                 ? (one, keyed)
                 : throw new InvalidOperationException(
-                    $"{one.ClrType.Name} is keyed by a {idName} that isn't a uuid or an integer as stored, so its changes aren't named in the audit and its "
-                    + $"history isn't kept. Fix: key it by {TypedId(one.ClrType.Name)}, "
+                    $"{one.ClrType.Name} is keyed by a {idName} stored as {AuditedAggregate.StoreType(one.FindPrimaryKey()!.Properties[0])}, not a uuid or an integer, so its "
+                    + $"changes aren't named in the audit and its history isn't kept. Fix: key it by {TypedId(one.ClrType.Name)}, "
                     + "minted by context.NewId(), and read it by that."),
             KeyedRoot.Several { Roots: var several } => throw new InvalidOperationException(
                 $"A {idName} keys {string.Join(" and ", several.Select(k => k.ClrType.Name))} in {db.GetType().Name}, so whose history to read can't be "

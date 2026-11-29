@@ -2,6 +2,7 @@ using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
@@ -16,13 +17,20 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private IHost Build<TContext>(Action<IServiceCollection>? more = null)
+    private IHost Build<TContext>(Action<IServiceCollection>? more = null, Func<IServiceProvider, IInterceptor>? interceptor = null)
         where TContext : DbContext
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "list";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
-        builder.Services.AddDbContext<TContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddDbContext<TContext>((sp, o) =>
+        {
+            o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>());
+            if (interceptor is not null)
+            {
+                o.AddInterceptors(interceptor(sp));
+            }
+        });
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<TContext>();
         builder.Services.AddLeveeOxbow();
@@ -37,7 +45,10 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
         return (tenant, new Member($"ada@{tenant}", tenant));
     }
 
-    private static string Named(string table, object id) => $$"""[{"schema":"public","table":"{{table}}","id":"{{id}}"}]""";
+    /// <summary>The audit records that name the aggregate in <paramref name="table"/> keyed by <paramref name="id"/>.</summary>
+    private Task<long> NamingAsync(string table, object id, string? operation = null) => postgres.CountAsync(
+        "select count(*) from levee_audit_aggregate g join levee_audit a on a.id = g.audit_id "
+        + "where g.root_schema = 'public' and g.root_table = $1 and g.root_id = $2 and a.operation like $3", table, id.ToString()!, operation ?? "%");
 
     private async Task TableAsync(string name, string columns)
     {
@@ -78,18 +89,48 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
         var note = Guid.CreateVersion7();
         // Two versions made in one millisecond aren't ordered, so the tie is broken by ids written out.
         var (first, second) = (Guid.Parse("00000000-0000-7000-8000-000000000001"), Guid.Parse("00000000-0000-7000-8000-000000000002"));
+        var (early, late) = (DateTimeOffset.Parse("2030-01-01T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture),
+            DateTimeOffset.Parse("2030-01-02T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
         // Kept in the reverse of the order they're read in, so a read in the table's own order answers them backwards.
-        foreach (var (id, at, operation) in new[] { (Guid.CreateVersion7(), "2030-01-02", "op.third"), (second, "2030-01-01", "op.second"), (first, "2030-01-01", "op.first") })
+        foreach (var (id, at, operation) in new[] { (Guid.CreateVersion7(), late, "op.third"), (second, early, "op.second"), (first, early, "op.first") })
         {
             await postgres.ExecuteAsync($"""
-                insert into levee_audit (id, at, scope, subject, operation, input, aggregates)
-                values ('{id}', '{at}', '{tenant}', '{ada.Subject}', '{operation}', '{"{}"}', '{Named("notes", note)}')
+                insert into levee_audit (id, at, scope, subject, operation, input) values ('{id}', '{at:O}', '{tenant}', '{ada.Subject}', '{operation}', '{"{}"}');
+                insert into levee_audit_aggregate (audit_id, scope, root_schema, root_table, root_id) values ('{id}', '{tenant}', 'public', 'notes', '{note}');
                 """);
         }
 
         var history = await dispatcher.SendAsync(new NoteHistory(note, tenant), ada, Ct);
 
-        Assert.Equal(["op.first", "op.second", "op.third"], history.Value.Select(c => c.Operation));
+        Assert.Equal([("op.first", early), ("op.second", early), ("op.third", late)], history.Value.Select(c => (c.Operation, c.At)));
+    }
+
+    [Fact]
+    public async Task The_runtime_roles_read_of_one_aggregate_is_served_by_its_index()
+    {
+        var (tenant, _) = NewTenant();
+        var note = Guid.CreateVersion7();
+        await postgres.ExecuteAsync($"""
+            insert into levee_audit (id, at, scope, subject, operation, input)
+              select gen_random_uuid(), now(), '{tenant}', 'ada', 'notes.edit', '{"{}"}' from generate_series(1, 20000);
+            insert into levee_audit_aggregate (audit_id, scope, root_schema, root_table, root_id)
+              select id, scope, 'public', 'notes', gen_random_uuid()::text from levee_audit where scope = '{tenant}';
+            analyze levee_audit; analyze levee_audit_aggregate;
+            """);
+        await using var connection = new NpgsqlConnection(postgres.App);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        await using var scoped = new NpgsqlCommand($"select set_config('levee.scope', '{tenant}', true)", connection, tx);
+        await scoped.ExecuteNonQueryAsync(Ct);
+        await using var explain = new NpgsqlCommand($"""
+            explain (format json) select a.at from levee_audit_aggregate g join levee_audit a on a.id = g.audit_id
+            where g.root_id = '{note}' and g.root_schema = 'public' and g.root_table = 'notes'
+            """, connection, tx);
+
+        var plan = (string)(await explain.ExecuteScalarAsync(Ct))!;
+
+        Assert.Contains("levee_audit_aggregate_root", plan, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"Seq Scan\"", plan, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -109,7 +150,7 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
     }
 
     [Fact]
-    public async Task A_table_named_with_its_schema_and_without_is_one_aggregate()
+    public async Task A_table_is_the_relation_it_resolves_to_whatever_the_mapping_names()
     {
         var (tenant, ada) = NewTenant();
         Guid note;
@@ -122,6 +163,44 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
         var history = await qualified.Services.GetRequiredService<Dispatcher>().SendAsync(new NoteHistory(note, tenant), ada, Ct);
 
         Assert.Equal(["notes.create"], history.Value.Select(c => c.Operation));
+    }
+
+    [Fact]
+    public async Task An_unqualified_table_the_search_path_resolves_elsewhere_is_that_table()
+    {
+        await postgres.ExecuteAsync($"""
+            create schema if not exists alternate;
+            grant usage on schema alternate to app;
+            create table if not exists alternate.notes (id uuid primary key, tenant text not null, text text not null, created_at timestamptz not null);
+            {LeveeSchema.Isolation("alternate.notes", "tenant")}
+            """);
+        var (tenant, ada) = NewTenant();
+        var alternate = new NpgsqlConnectionStringBuilder(postgres.App) { SearchPath = "alternate,public" }.ConnectionString;
+        Guid note;
+        using (var elsewhere = BuildOn<SampleDbContext>(alternate))
+        {
+            note = (await elsewhere.Services.GetRequiredService<Dispatcher>().SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "first"), ada, Ct)).Value.Id;
+        }
+        using var qualified = Build<QualifiedNotesDb>();
+
+        var history = await qualified.Services.GetRequiredService<Dispatcher>().SendAsync(new NoteHistory(note, tenant), ada, Ct);
+
+        Assert.Empty(history.Value);
+        Assert.Equal(1, await postgres.CountAsync(
+            "select count(*) from levee_audit_aggregate where root_schema = 'alternate' and root_table = 'notes' and root_id = $1", note.ToString()));
+    }
+
+    private IHost BuildOn<TContext>(string connection)
+        where TContext : DbContext
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "list";
+        builder.Services.AddDbContext<TContext>(o => o.UseNpgsql(connection));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<TContext>();
+        builder.Services.AddLeveeOxbow();
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        return builder.Build();
     }
 
     [Fact]
@@ -143,8 +222,7 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
         Assert.True(history.IsSuccess, history.Error?.Message);
         Assert.Equal(["probe.shelf_put", "probe.shelf_label", "probe.shelf_remove"], history.Value);
         // As stored: the typed id's own value, under its root's table.
-        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_audit where aggregates @> $1::jsonb and operation = 'probe.shelf_label'",
-            Named("shelves", shelf)));
+        Assert.Equal(1, await NamingAsync("shelves", shelf, "probe.shelf_label"));
     }
 
     [Fact]
@@ -159,27 +237,41 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
 
         Assert.True((await dispatcher.SendAsync(new OpenYard(tenant, yard, pallet), ada, Ct)).IsSuccess);
 
-        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_audit where scope = $1 and aggregates @> $2::jsonb and aggregates @> $3::jsonb",
-            tenant, Named("yards", yard), Named("pallets", pallet)));
+        Assert.Equal(1, await NamingAsync("yards", yard, "probe.yard_open"));
+        Assert.Equal(1, await NamingAsync("pallets", pallet, "probe.yard_open"));
     }
 
     [Fact]
-    public async Task What_a_save_wrote_is_the_stores_to_say_a_callbacks_included()
+    public async Task A_root_a_callback_adds_before_the_save_writes_is_written_and_named()
+    {
+        using var host = Build<CallbackNotesDb>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (note, companion) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+
+        var written = await dispatcher.SendAsync(new NoteWithCallbacks(tenant, note, companion, Phantom: null), ada, Ct);
+
+        Assert.True(written.IsSuccess, written.Error?.Message);
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from notes where id = $1", companion));
+        Assert.Equal(1, await NamingAsync("notes", note));
+        Assert.Equal(1, await NamingAsync("notes", companion));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task A_callback_that_tracks_or_moves_a_root_once_the_save_writes_fails_the_operation(bool track, bool remove)
     {
         using var host = Build<CallbackNotesDb>();
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var (tenant, ada) = NewTenant();
         var (note, companion, phantom) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
 
-        var written = await dispatcher.SendAsync(new NoteWithCallbacks(tenant, note, companion, phantom), ada, Ct);
+        var written = await dispatcher.SendAsync(new NoteWithCallbacks(tenant, note, companion, track ? phantom : null, remove), ada, Ct);
 
-        Assert.True(written.IsSuccess, written.Error?.Message);
-        // The companion a callback added as the save began is written; the phantom one added and let go after it isn't.
-        Assert.Equal(1, await postgres.CountAsync("select count(*) from notes where id = $1", companion));
-        Assert.Equal(0, await postgres.CountAsync("select count(*) from notes where id = $1", phantom));
-        Assert.Equal(2, await postgres.CountAsync("select jsonb_array_length(aggregates)::bigint from levee_audit where scope = $1", tenant));
-        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_audit where scope = $1 and aggregates @> $2::jsonb and aggregates @> $3::jsonb",
-            tenant, Named("notes", note), Named("notes", companion)));
+        Assert.Equal(ErrorKind.Internal, written.Error?.Kind);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from notes where id = any($1)", new[] { note, companion, phantom }));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_audit where scope = $1", tenant));
     }
 
     [Fact]
@@ -198,6 +290,21 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
     }
 
     [Fact]
+    public async Task A_caller_who_stops_waiting_once_the_audit_is_written_leaves_nothing_written()
+    {
+        var stop = new CancellationTokenSource();
+        using var host = Build<SampleDbContext>(interceptor: _ => new StopAfterAudit(stop));
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var note = Guid.CreateVersion7();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => dispatcher.SendAsync(new CreateNote(note, tenant, "first"), ada, stop.Token));
+
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from notes where id = $1", note));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_audit where scope = $1", tenant));
+    }
+
+    [Fact]
     public async Task A_root_keyed_by_text_is_audited_unnamed_and_its_history_refused()
     {
         await TableAsync("labels", "name text primary key, tenant text not null");
@@ -208,8 +315,9 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
         Assert.True((await dispatcher.SendAsync(new PutLabel(tenant, $"ada@{tenant}"), ada, Ct)).IsSuccess);
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Resolve(host).OfAsync($"ada@{tenant}", Ct));
 
-        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_audit where scope = $1 and aggregates = '[]'", tenant));
-        Assert.StartsWith("Label is keyed by a String that isn't a uuid or an integer as stored, so its changes aren't named in the audit and its history isn't kept. "
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_audit where scope = $1", tenant));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_audit_aggregate where scope = $1", tenant));
+        Assert.StartsWith("Label is keyed by a String stored as text, not a uuid or an integer, so its changes aren't named in the audit and its history isn't kept. "
             + "Fix: key it by a typed id in Kernel over a Guid", refused.Message, StringComparison.Ordinal);
     }
 
@@ -258,6 +366,35 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
             Assert.Equal("False", await postgres.TextAsync("select has_function_privilege('audit_bystander', $1, 'execute')", writer));
             Assert.Equal("True", await postgres.TextAsync("select has_function_privilege('app', $1, 'execute')", writer));
         }
+        Assert.Equal("False", await postgres.TextAsync("select has_table_privilege('app', 'public.levee_audit_aggregate', 'insert')"));
+        Assert.Equal("True", await postgres.TextAsync("select has_table_privilege('app', 'public.levee_audit_aggregate', 'select')"));
+    }
+
+    [Fact]
+    public async Task An_ordinary_owners_writer_is_held_to_the_transactions_scope()
+    {
+        const string objects = "table public.levee_audit, table public.levee_audit_aggregate, function public.levee_audit_write(uuid,text,text,text,jsonb), "
+            + "function public.levee_audit_write(uuid,text,text,text,jsonb,jsonb)";
+        await postgres.ExecuteAsync("create role audit_definer nosuperuser nobypassrls; grant usage on schema public to audit_definer;");
+        await postgres.ExecuteAsync(string.Join(" ", objects.Split(", ").Select(o => $"alter {o} owner to audit_definer;")));
+        try
+        {
+            await using var connection = new NpgsqlConnection(postgres.App);
+            await connection.OpenAsync(Ct);
+            await using var tx = await connection.BeginTransactionAsync(Ct);
+            await using var command = new NpgsqlCommand("""
+                select set_config('levee.scope', 'acme', true);
+                select levee_audit_write(gen_random_uuid(), 'globex', 'ada', 'notes.create', '{}', '[{"root_schema":"public","root_table":"notes","root_id":"1"}]');
+                """, connection, tx);
+
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync(Ct));
+
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+        }
+        finally
+        {
+            await postgres.ExecuteAsync(string.Join(" ", objects.Split(", ").Select(o => $"alter {o} owner to current_user;")));
+        }
     }
 
     [Fact]
@@ -268,8 +405,8 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
             create role history_upgrade_app login password 'audit';
             create schema {schema};
             {LeveeSchema.Create(schema)}
-            alter table {schema}.levee_audit drop column aggregates;
             drop function {schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb);
+            drop table {schema}.levee_audit_aggregate;
             create or replace function {schema}.levee_audit_write(p_id uuid, p_scope text, p_subject text, p_operation text, p_input jsonb)
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$ insert into {schema}.levee_audit (id, at, scope, subject, operation, input)
@@ -279,29 +416,73 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
         var app = new NpgsqlConnectionStringBuilder(postgres.App) { Username = "history_upgrade_app", Password = "audit" }.ConnectionString;
         var principal = new SystemPrincipal("upgrade-history");
 
-        async Task<Result<Unit>> SendAsync()
-        {
-            var builder = Host.CreateApplicationBuilder();
-            builder.Configuration["Sample:BannedWords"] = "none";
-            builder.Services.AddDbContext<UpgradingAuditDb>(o => o.UseNpgsql(app));
-            builder.Services.AddLeveeOperations(builder.Configuration);
-            builder.Services.AddLeveePostgres<UpgradingAuditDb>();
-            builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
-            using var host = builder.Build();
-            return await host.Services.GetRequiredService<Dispatcher>().SendAsync(new EmitPlatformReview(), principal, Ct);
-        }
-
         // A write of no aggregate audits through the five-argument writer, which an installation not yet upgraded has.
-        var before = await SendAsync();
+        var before = await SendAsync<UpgradingAuditDb>(app, new EmitPlatformReview(), principal);
         await postgres.ExecuteAsync(LeveeSchema.Upgrade(schema) + LeveeSchema.Upgrade(schema) + LeveeSchema.Grants("history_upgrade_app", schema));
-        var after = await SendAsync();
+        var after = await SendAsync<UpgradingAuditDb>(app, new EmitPlatformReview(), principal);
 
         Assert.True(before.IsSuccess, before.Error?.Message);
         Assert.True(after.IsSuccess, after.Error?.Message);
-        Assert.Equal(2, await postgres.CountAsync($"select count(*) from {schema}.levee_audit where subject = $1 and aggregates = '[]'", principal.Subject));
+        Assert.Equal(2, await postgres.CountAsync($"select count(*) from {schema}.levee_audit where subject = $1", principal.Subject));
         Assert.Equal("True", await postgres.TextAsync(
             $"select has_function_privilege('history_upgrade_app', '{schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb)', 'execute')"));
     }
+
+    [Fact]
+    public async Task An_installation_from_alpha1_audits_an_unscoped_write_once_upgraded()
+    {
+        await postgres.ExecuteAsync("create role legacy_owner login password 'audit'; create role legacy_app login password 'audit'; " +
+            "create schema review_legacy authorization legacy_owner;");
+        await using var owner = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(postgres.App) { Username = "legacy_owner", Password = "audit" }.ConnectionString);
+        await using (var install = owner.CreateCommand(Alpha2UpgradeReviewTests.Previous))
+        {
+            await install.ExecuteNonQueryAsync(Ct);
+        }
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Username = "legacy_app", Password = "audit" }.ConnectionString;
+        var principal = new SystemPrincipal("upgrade-alpha1");
+        Assert.Equal(LeveeErrors.ScopeViolation, (await SendAsync<LegacyAuditDb>(app, new EmitUnscopedReview(), principal)).Error?.Code);
+
+        await using (var upgrade = owner.CreateCommand(LeveeSchema.Upgrade("review_legacy") + LeveeSchema.Grants("legacy_app", "review_legacy")))
+        {
+            await upgrade.ExecuteNonQueryAsync(Ct);
+        }
+        var unscoped = await SendAsync<LegacyAuditDb>(app, new EmitUnscopedReview(), principal);
+
+        Assert.True(unscoped.IsSuccess, unscoped.Error?.Message);
+    }
+
+    private static async Task<Result<Unit>> SendAsync<TContext>(string connection, IOperation<Unit> operation, Principal principal)
+        where TContext : DbContext
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddDbContext<TContext>(o => o.UseNpgsql(connection));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<TContext>();
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        using var host = builder.Build();
+        return await host.Services.GetRequiredService<Dispatcher>().SendAsync(operation, principal, Ct);
+    }
+}
+
+/// <summary>Stops its caller's wait once the audit's writer has answered: after the last statement but before COMMIT.</summary>
+internal sealed class StopAfterAudit(CancellationTokenSource caller) : DbCommandInterceptor
+{
+    public override async ValueTask<int> NonQueryExecutedAsync(System.Data.Common.DbCommand command, CommandExecutedEventData eventData, int result,
+        CancellationToken cancellationToken = default)
+    {
+        if (command.CommandText.Contains("levee_audit_write", StringComparison.Ordinal))
+        {
+            await caller.CancelAsync();
+        }
+        return result;
+    }
+}
+
+/// <summary>The audit, in the schema the alpha.1 installation test installs Levee in.</summary>
+internal sealed class LegacyAuditDb(DbContextOptions<LegacyAuditDb> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.AddLeveeAudit("review_legacy");
 }
 
 /// <summary>The audit, in the schema an upgrade test installs Levee in.</summary>
@@ -330,8 +511,8 @@ internal sealed class QualifiedNotesDb(DbContextOptions<QualifiedNotesDb> option
 }
 
 /// <summary>
-/// Notes whose callbacks track roots inside the unit of work's save: one added as the save begins, which it writes, and one
-/// added and let go once it's written, which it never does.
+/// Notes whose callbacks track roots inside the unit of work's save: one added as the save begins, before it writes; and,
+/// once it has written, one attached as if read, or the written one removed.
 /// </summary>
 internal sealed class CallbackNotesDb : DbContext
 {
@@ -351,8 +532,12 @@ internal sealed class CallbackNotesDb : DbContext
             if (Phantom is { } phantom)
             {
                 Phantom = null;
-                Add(phantom);
-                Entry(phantom).State = EntityState.Detached;
+                Attach(phantom);
+            }
+            if (Removing is { } removing)
+            {
+                Removing = null;
+                Remove(removing);
             }
         };
     }
@@ -360,6 +545,8 @@ internal sealed class CallbackNotesDb : DbContext
     public Note? Companion { get; set; }
 
     public Note? Phantom { get; set; }
+
+    public Note? Removing { get; set; }
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
 
@@ -378,25 +565,26 @@ internal sealed class CallbackNotesDb : DbContext
 }
 
 [Operation("probe.note_with_callbacks", "member", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
-public sealed record NoteWithCallbacks(string Tenant, Guid Note, Guid Companion, Guid Phantom) : IOperation<Unit>, IScopedOperation
+public sealed record NoteWithCallbacks(string Tenant, Guid Note, Guid Companion, Guid? Phantom, bool RemoveOnceWritten = false) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
 
 public interface ICallbackNotes : IRepository<Note>
 {
-    /// <summary>Adds <paramref name="note"/>, and has the context's callbacks track the other two as it's saved.</summary>
-    void Add(Note note, Note companion, Note phantom);
+    /// <summary>Adds <paramref name="note"/>, and has the context's callbacks track the others as it's saved.</summary>
+    void Add(Note note, Note companion, Note? phantom, bool removeOnceWritten);
 }
 
 [Adapter]
 internal sealed class EfCallbackNotes(CallbackNotesDb db) : ICallbackNotes
 {
-    public void Add(Note note, Note companion, Note phantom)
+    public void Add(Note note, Note companion, Note? phantom, bool removeOnceWritten)
     {
         db.Add(note);
         db.Companion = companion;
         db.Phantom = phantom;
+        db.Removing = removeOnceWritten ? note : null;
     }
 }
 
@@ -406,7 +594,7 @@ internal sealed class NoteWithCallbacksHandler(ICallbackNotes notes) : IOperatio
     {
         var text = NoteText.From("callback").Value;
         notes.Add(Note.Create(operation.Note, operation.Tenant, text, context.Now), Note.Create(operation.Companion, operation.Tenant, text, context.Now),
-            Note.Create(operation.Phantom, operation.Tenant, text, context.Now));
+            operation.Phantom is { } phantom ? Note.Create(phantom, operation.Tenant, text, context.Now) : null, operation.RemoveOnceWritten);
         return Task.FromResult<Result<Unit>>(Unit.Value);
     }
 }

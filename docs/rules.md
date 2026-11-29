@@ -298,8 +298,9 @@ internal sealed class QuoteHandler(IRates rates) : IOperationHandler<Quote, Quot
 ```
 
 Levee's own ports reach the database or the queue (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the
-`Dispatcher`), so they're Application's alone: a Domain type that takes one decides an invariant from what its caller's
-scope happens to hold. The handler takes the port and hands the aggregate what it read.
+`Dispatcher`, a process's `ProcessContext`), so they're Application's alone, whether named, extended by an interface of
+anyone's, or called through one: a Domain type that takes one decides an invariant from what its caller's scope happens
+to hold. The handler takes the port and hands the aggregate what it read. A name read for its text (`nameof`) is none.
 
 ```csharp
 // Wrong, in Domain

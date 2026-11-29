@@ -122,13 +122,14 @@ app has checked isn't seen until it restarts.
    refuses one that keys none, or several: give the root a typed id in Kernel). A flush that fails fails
    the operation: every later flush, and the commit, throws the same failure, however the handler caught it. A save of
    the context's own (`SaveChanges`, which LEVEE004 refuses), a callback's inside the unit of work's own save included, is
-   refused inside an operation and fails it the same way.
+   refused inside an operation and fails it the same way. What a save writes is fixed as EF begins writing it, after the
+   context's `SavingChanges` callbacks: a callback that tracks a root, or moves one's state, from then until the save
+   ends fails the operation too, since what the save wrote could no longer be told.
 5. The audit record, for a write, through `levee_audit_write`, after the last save: it names every aggregate the
-   operation's saves wrote, by its root's schema and table and its key as stored. What a save wrote is the store's to
-   say: a root whose version it moved (inserted or changed) or whose delete it accepted, a flush's and a callback's
-   included. A root keyed otherwise than by one uuid or integer column is audited unnamed, and a set-based
-   `ExecuteUpdate` or `ExecuteDelete` runs past the unit of work, so it isn't named. The caller's cancellation stops
-   everything up to COMMIT.
+   operation's saves wrote (inserted, changed or deleted, a flush's included), by the relation its table resolves to in
+   the operation's session and its key as stored, a row each in `levee_audit_aggregate`. A root keyed otherwise than by
+   one uuid or integer column is audited unnamed, and a set-based `ExecuteUpdate` or `ExecuteDelete` runs past the unit of
+   work, so it isn't named. The caller's cancellation is heard up to COMMIT: everything before it rolls back.
 6. `commit`, never cancelled by the caller once sent; or a rollback, on any failure. The commit is the connection's own,
    not EF's around it, so whether it committed is the store's answer alone, never what an EF callback after it did; a
    context carrying an interceptor of EF's transactions (`IDbTransactionInterceptor`), in its options or in EF's own
@@ -151,10 +152,14 @@ internal sealed class OrderHistoryHandler(IAggregateHistory history) : IOperatio
 ```
 
 The id's type names the root, as an `IVersionedOperation<TId>`'s does: one that keys no root, or more than one (two roots
-keyed by `Guid`), is refused with the fix, a typed id in Kernel. History is kept for a root keyed by one uuid or integer
-column, whose stored value compares exactly and is never a person's data; reading a root keyed by text or a composite
-key is refused the same way. Each change is a committed write, oldest first: a refusal, a stale edit or a rollback
-leaves none, and records from before an installation's alpha.5 upgrade name no aggregate.
+keyed by `Guid`), is refused with the fix, a typed id in Kernel. History is kept for a root keyed by one `uuid`,
+`smallint`, `integer` or `bigint` column, whose stored value compares exactly as text; reading a root keyed by text or a
+composite key is refused the same way. The key is copied into the append-only audit, so it's a surrogate (an id Levee
+mints, a sequence), never a person's data such as a phone number. Each change is a committed write, oldest first: a
+refusal, a stale edit or a rollback leaves none. A read is one index lookup for the runtime role too: row-level security
+applies the scope first, and the lookup is text equality, which it lets through. History is complete from when the
+installation is upgraded and every process writing to it runs alpha.5: records from before name no aggregate, and an
+earlier Levee keeps writing records that name none.
 
 Postgres's refusals come back classified: a write in a read-only transaction is `effects.undeclared`, a row inserted or
 moved outside the scope is `scope.violation`, an update or delete EF tracked that finds no row to change (another write

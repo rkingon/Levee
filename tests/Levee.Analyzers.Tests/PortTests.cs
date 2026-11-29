@@ -203,6 +203,28 @@ public sealed class PortTests
     }
 
     [Theory]
+    [InlineData("public sealed class Probe(IStore store) { public object Store => store; }")]
+    [InlineData("public static class Probe { public static System.Threading.Tasks.Task Go() => Stores.Flush().FlushAsync(default); }")]
+    public async Task A_port_of_Levees_reached_through_another_assembly_is_one_too(string source)
+    {
+        var kernel = await Compile("Kernel", "namespace App.Kernel; public interface IStore : IFlush; public static class Stores { public static IFlush Flush() => null!; }",
+            "App.Kernel");
+
+        var domain = await Compile("Domain", "using App.Kernel; " + source, "App.Domain", kernel.Reference());
+
+        Assert.Contains(domain.Errors.Select(e => e.GetMessage(System.Globalization.CultureInfo.InvariantCulture)),
+            m => m.Contains("IFlush is Levee's port to the database or the queue, taken in a Domain project", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_ports_name_read_for_its_text_is_no_IO()
+    {
+        var output = await Compile("Domain", "public static class Probe { public const string Name = nameof(Dispatcher) + nameof(IJobs); }", "App");
+
+        Assert.DoesNotContain("LEVEE012", output.Ids);
+    }
+
+    [Theory]
     [InlineData("Domain", "IAggregateHistory", true)]
     [InlineData("Domain", "IJobs", true)]
     [InlineData("Domain", "IFlush", true)]
@@ -210,6 +232,8 @@ public sealed class PortTests
     [InlineData("Contracts", "IAggregateHistory", true)]
     [InlineData("Application", "IAggregateHistory", false)]
     [InlineData("Application", "IJobs", false)]
+    [InlineData("Domain", "ProcessContext", true)]
+    [InlineData("Application", "ProcessContext", false)]
     public async Task Levees_own_ports_are_the_applications_to_take(string role, string port, bool refused)
     {
         var output = await Compile(role, $"public sealed class Probe({port} port) {{ public object Port => port; }}", "App");

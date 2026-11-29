@@ -41,7 +41,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
 
     // Levee's ports to the database and the queue: Application's to take, never Kernel's, Contracts' or Domain's.
     private static readonly ImmutableHashSet<string> LeveeIoPorts = ImmutableHashSet.Create(
-        "Levee.Dispatcher", "Levee.IJobs", "Levee.IFlush", "Levee.IChangeSignals", "Levee.IAggregateHistory");
+        "Levee.Dispatcher", "Levee.IJobs", "Levee.IFlush", "Levee.IChangeSignals", "Levee.IAggregateHistory", "Levee.ProcessContext");
 
     // Values a contract may carry, though their namespace is the network's.
     private static readonly ImmutableHashSet<string> IoValues = ImmutableHashSet.Create("System.Net.Http.HttpMethod", "System.Net.Http.HttpVersionPolicy");
@@ -201,14 +201,34 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
             }
             return;
         }
+        // A name read for its text (nameof) does nothing.
+        if (context.Node.Ancestors().OfType<InvocationExpressionSyntax>().Any(i => i.Expression is IdentifierNameSyntax { Identifier.ValueText: "nameof" }
+                && context.SemanticModel.GetSymbolInfo(i, context.CancellationToken).Symbol is null))
+        {
+            return;
+        }
         if (Io(symbol) is { } io)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.CoreIo, context.Node.GetLocation(), io, role));
         }
-        else if (role != Role.Application && symbol is INamedTypeSymbol port && LeveeIoPorts.Contains(port.OriginalDefinition.ToDisplayString()))
+        else if (role != Role.Application && LeveePort(symbol) is { } port)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.CoreIoPort, context.Node.GetLocation(), port.Name, role));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.CoreIoPort, context.Node.GetLocation(), port, role));
         }
+    }
+
+    /// <summary>
+    /// The port of Levee's a name reaches: the port itself, a type of anyone's that is one (an interface extending it), or a
+    /// member called through one.
+    /// </summary>
+    private static string? LeveePort(ISymbol symbol)
+    {
+        static bool Is(INamedTypeSymbol type) => LeveeIoPorts.Contains(type.OriginalDefinition.ToDisplayString());
+        var type = symbol as INamedTypeSymbol ?? (symbol is IMethodSymbol or IPropertySymbol or IEventSymbol ? symbol.ContainingType : null);
+        return type is null ? null
+            : Is(type) ? type.Name
+            : type.AllInterfaces.FirstOrDefault(Is) is { } inherited ? inherited.Name
+            : null;
     }
 
     private static void OnHostValue(OperationAnalysisContext context, Role role, Func<IAssemblySymbol, Role> roleOf)
