@@ -52,7 +52,10 @@ public sealed record Error
     public string? Trace { get; init; }
 
     /// <summary>The same call, unchanged, may succeed later: a client may retry it, and a job is retried.</summary>
-    public bool Transient => Kind is ErrorKind.Unavailable or ErrorKind.Internal;
+    public bool Transient => Kind is ErrorKind.Unavailable || (Kind is ErrorKind.Internal && !_repeats);
+
+    /// <summary>A bug the same call meets every time (<see cref="RepeatedBugException"/>): internal, and never worth trying again.</summary>
+    private bool _repeats;
 
     /// <summary>A failure of <paramref name="kind"/>, chosen at run time (mapping a vendor's status, say). Never <see cref="ErrorKind.Internal"/>.</summary>
     public static Error Of(ErrorKind kind, string code, string message) => kind == ErrorKind.Internal
@@ -73,12 +76,15 @@ public sealed record Error
     public static Error Unavailable(string code, string message, TimeSpan retryAfter) =>
         new(ErrorKind.Unavailable, code, message) { RetryAfter = retryAfter };
 
-    internal static Error Internal(string trace) =>
-        new(ErrorKind.Internal, LeveeErrors.Internal, $"Something went wrong on our side. Quote {trace} to find it.") { Trace = trace };
+    internal static Error Internal(string trace, bool repeats = false) =>
+        new(ErrorKind.Internal, LeveeErrors.Internal, $"Something went wrong on our side. Quote {trace} to find it.") { Trace = trace, _repeats = repeats };
 
     /// <summary>The failure a projection answered, as the client reads it back: the same kind, code, fields and trace.</summary>
     internal static Error FromProblem(ProblemView problem, TimeSpan? retryAfter) =>
-        new(problem.Kind, problem.Code, problem.Detail) { Fields = problem.Errors, RetryAfter = retryAfter, Trace = problem.Trace };
+        new(problem.Kind, problem.Code, problem.Detail)
+        {
+            Fields = problem.Errors, RetryAfter = retryAfter, Trace = problem.Trace, _repeats = problem.Kind == ErrorKind.Internal && !problem.Transient,
+        };
 
     internal static Error Uninitialized { get; } =
         new(ErrorKind.Internal, LeveeErrors.Internal, "A Result was used without being given a value or an error.");
@@ -236,5 +242,24 @@ public readonly struct Result<T>
     {
         ArgumentNullException.ThrowIfNull(next);
         return IsSuccess ? next(Value) : Error;
+    }
+}
+
+/// <summary>
+/// A bug the same call meets every time it's made (an aggregate loaded in part, a child attached by hand): answered
+/// <see cref="ErrorKind.Internal"/> and not transient, so no client or job tries it again unchanged.
+/// </summary>
+internal sealed class RepeatedBugException(string message) : InvalidOperationException(message)
+{
+    public static bool In(Exception? exception)
+    {
+        for (var e = exception; e is not null; e = e.InnerException)
+        {
+            if (e is RepeatedBugException)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 }

@@ -43,6 +43,8 @@ public sealed class ChildRowShapeTests
         { nameof(ComplexOnlyRootDb), null },
         { nameof(TimedPagesDb), "Page`1, a child row of Book`1.Pages, is keyed by DateTimeOffset" },
         { nameof(ArrayRootDb), null },
+        { nameof(MarkedChildKeyDb), "WardBadge's key Id is marked secret or personal" },
+        { nameof(MarkedRootKeyDb), "Patient's key Id is marked secret or personal" },
         { nameof(IdentityOnlyRootDb), "Scorecard holds child rows (Marks), so a change to one is written as a write of Scorecard's row, but it has no column it may set to itself" },
     };
 
@@ -620,4 +622,46 @@ public sealed class TypedPagesDb(DbContextOptions options) : PagesDb<PageId>(opt
 {
     protected override void Keyed(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<Page<PageId>> page) =>
         page.Property(p => p.Id).HasConversion(id => id.Value, value => new PageId(value));
+}
+
+public sealed class Ward : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public string Name { get; private set; } = "";
+
+    public List<WardBadge> Badges { get; private set; } = [];
+}
+
+/// <summary>A child keyed by a value marked personal: its key is what the audit names it by.</summary>
+public sealed class WardBadge
+{
+    [Personal]
+    public Guid Id { get; private set; }
+
+    public Guid WardId { get; private set; }
+}
+
+public sealed class MarkedChildKeyDb(DbContextOptions options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<Ward>().HasMany(w => w.Badges).WithOne().HasForeignKey(b => b.WardId).IsRequired();
+}
+
+/// <summary>A root keyed by a value marked personal: the audit names the aggregate by it.</summary>
+public sealed class Patient : IAggregateRoot
+{
+    [Personal]
+    public Guid Id { get; private set; }
+
+    public string Name { get; private set; } = "";
+}
+
+public sealed class MarkedRootKeyDb(DbContextOptions options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<Patient>();
 }

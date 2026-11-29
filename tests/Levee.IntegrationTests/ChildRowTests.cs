@@ -280,6 +280,8 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         var refused = await dispatcher.SendAsync(new TeamProbe(tenant, team, act, members[1], Guid.CreateVersion7()), ada, Ct);
 
         Assert.Equal(kind, refused.Error!.Kind);
+        // The same call loads it the same way: nothing is gained trying it again.
+        Assert.False(refused.Error.Transient);
         if (kind == ErrorKind.Conflict)
         {
             Assert.Equal(LeveeErrors.Stale, refused.Error.Code);
@@ -503,6 +505,36 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal(LeveeErrors.Stale, stale.Error?.Code);
         Assert.True(fresh.IsSuccess, Logged);
         Assert.Equal([added], (await dispatcher.SendAsync(new GetTeam(team, tenant), ada, Ct)).Value.Members.Select(m => m.Id));
+    }
+
+    public static TheoryData<string> ReadAtAnotherVersion() => ["reload-then-add", "members-then-team"];
+
+    /// <summary>
+    /// A member added by another operation while this one holds the team's members as read at an earlier version of the
+    /// team (the team reloaded since, or its members read before it): the team's lock holds, but what's held of its members
+    /// wasn't read at that version. That's the aggregate changing under the operation: stale, and a fresh call succeeds.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ReadAtAnotherVersion))]
+    public async Task Members_read_at_another_version_of_the_team_are_stale_and_a_fresh_call_succeeds(string act)
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (team, members) = await TeamAsync(dispatcher, tenant, ada, 1);
+        var added = Guid.CreateVersion7();
+
+        var adding = dispatcher.SendAsync(new TeamProbe(tenant, team, act, members[0], added), ada, Ct);
+        await Interleave.Read(members[0]).Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        var theirs = await dispatcher.SendAsync(new AddMember(team, tenant, Guid.CreateVersion7(), "theirs@example.com"), ada, Ct);
+        Interleave.Committed(members[0]).SetResult();
+        var stale = await adding;
+        var fresh = await dispatcher.SendAsync(new TeamProbe(tenant, team, "add", null, added), ada, Ct);
+
+        Assert.True(theirs.IsSuccess, Logged);
+        Assert.Equal(LeveeErrors.Stale, stale.Error?.Code);
+        Assert.True(fresh.IsSuccess, Logged);
+        Assert.Equal(3, (await dispatcher.SendAsync(new GetTeam(team, tenant), ada, Ct)).Value.Members.Count);
     }
 
     [Fact]
@@ -945,6 +977,23 @@ internal sealed class EfTeamProbe(SampleDbContext db) : ITeamProbe
                 Interleave.Read(member!.Value).SetResult();
                 await Interleave.Committed(member.Value).Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
                 (await FindAsync(team, ct)).Remove(member.Value);
+                break;
+            }
+            case "reload-then-add":
+            {
+                var found = await FindAsync(team, ct);
+                Interleave.Read(member!.Value).SetResult();
+                await Interleave.Committed(member.Value).Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                await db.Entry(found).ReloadAsync(ct);
+                found.Add(other!.Value, "late@example.com");
+                break;
+            }
+            case "members-then-team":
+            {
+                await db.Set<Sample.Domain.Member>().Where(m => m.TeamId == team).ToListAsync(ct);
+                Interleave.Read(member!.Value).SetResult();
+                await Interleave.Committed(member.Value).Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                (await db.Set<Team>().IgnoreAutoIncludes().SingleAsync(t => t.Id == team, ct)).Add(other!.Value, "late@example.com");
                 break;
             }
             case "read-then-add":

@@ -98,7 +98,7 @@ internal static class ContractWire
         ArgumentNullException.ThrowIfNull(problem);
         ArgumentNullException.ThrowIfNull(unread);
         var agrees = Enum.IsDefined(problem.Kind) && problem.Status == status && problem.Status == ProblemView.StatusOf(problem.Kind)
-            && problem.Transient == (problem.Kind is ErrorKind.Unavailable or ErrorKind.Internal);
+            && (problem.Kind is ErrorKind.Internal || problem.Transient == (problem.Kind is ErrorKind.Unavailable));
         return agrees
             ? Error.FromProblem(problem, retryAfter)
             : unread($"A problem said {problem.Kind} ({problem.Status}, {(problem.Transient ? "transient" : "not transient")}) but came as {status}.");

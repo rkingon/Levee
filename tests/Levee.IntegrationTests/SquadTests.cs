@@ -39,7 +39,8 @@ public sealed class SquadTests(PostgresFixture postgres) : IClassFixture<Postgre
                   amount numeric(9,2) not null default 0, seen timestamptz not null default now(), code text not null default '', label text not null default '',
                   ratio double precision not null default 0, marks integer[], status hand_status not null default 'pending',
                   labels hstore not null default '', calendar boolean not null default true,
-                  span interval generated always as (case when calendar then interval '1 day' else interval '24 hours' end) stored);
+                  span interval generated always as (case when calendar then interval '1 day' else interval '24 hours' end) stored,
+                  doc json not null, meta jsonb not null);
                 {LeveeSchema.Isolation("squad_hands", "tenant")}
                 {LeveeSchema.ChildOf("squad_hands", "squad_id", "squads", "id", "tenant")}
                 create table squad_writes (squad bigint not null);
@@ -146,6 +147,38 @@ public sealed class SquadTests(PostgresFixture postgres) : IClassFixture<Postgre
             () => Assert.Equal("\"1 day\"", span),
             () => Assert.Equal("\"24:00:00\"", spanChanged),
             () => Assert.Equal("", labelsChanged));
+    }
+
+    /// <summary>
+    /// A <c>json</c> column is kept as its text, which <c>jsonb</c> would refuse (an escaped NUL) or rewrite (a repeated key):
+    /// so a write of either commits, and an edit that only drops a repeated key is in the history. A <c>jsonb</c> column is
+    /// kept as Postgres renders it.
+    /// </summary>
+    [Fact]
+    public async Task A_json_columns_history_is_its_text_as_kept()
+    {
+        using var host = await BuildAsync();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var squad = long.Parse((await dispatcher.SendAsync(new SquadProbe(tenant, "form", null), ada, Ct)).Value, System.Globalization.CultureInfo.InvariantCulture);
+
+        var nul = await dispatcher.SendAsync(new SquadProbe(tenant, "add-doc", squad, "{\"v\":\"\\u0000\"}"), ada, Ct);
+        var twice = await dispatcher.SendAsync(new SquadProbe(tenant, "add-doc", squad, "{\"v\":1,\"v\":2}"), ada, Ct);
+        var once = await dispatcher.SendAsync(new SquadProbe(tenant, "edit-doc", squad, "{\"v\":2}"), ada, Ct);
+
+        Assert.True(nul.IsSuccess, Logged);
+        Assert.True(twice.IsSuccess, Logged);
+        Assert.True(once.IsSuccess, Logged);
+        Task<string> Kept(string change, string path, string doc) => postgres.TextAsync(
+            $"select p.changes #>> '{{{path}}}' from levee_audit_part p join squad_hands h on h.id::text = p.part_id "
+            + "where p.part_table = 'squad_hands' and p.change = $1 and h.call = $2", change, doc);
+        var (escaped, from, to, meta) = (await Kept("added", "Doc,to", "doc {\"v\":\"\\u0000\"}"), await Kept("changed", "Doc,from", "doc {\"v\":1,\"v\":2}"),
+            await Kept("changed", "Doc,to", "doc {\"v\":1,\"v\":2}"), await Kept("added", "Meta,to", "doc {\"v\":1,\"v\":2}"));
+        Assert.Multiple(
+            () => Assert.Equal("{\"v\":\"\\u0000\"}", escaped),
+            () => Assert.Equal("{\"v\":1,\"v\":2}", from),
+            () => Assert.Equal("{\"v\":2}", to),
+            () => Assert.Equal("{\"a\": 2, \"b\": 1}", meta));
     }
 
     public static TheoryData<string> Acts() => ["add", "restart-and-add", "reform-and-add"];
@@ -368,6 +401,21 @@ public sealed class Hand2
 
     public void Elapse() => Calendar = false;
 
+    /// <summary>JSON kept as written, in a <c>json</c> column.</summary>
+    public string Doc { get; private set; } = "{}";
+
+    /// <summary>JSON Postgres keeps its own way, in a <c>jsonb</c> column.</summary>
+    public string Meta { get; private set; } = "{}";
+
+    public void Write(string doc)
+    {
+        Call = $"doc {doc}";
+        Doc = doc;
+        Meta = "{\"b\":1,\"a\":2}";
+    }
+
+    public void Rewrite(string doc) => Doc = doc;
+
     /// <summary>Values the store keeps otherwise than written: cents, microseconds, and a code its converter uppercases.</summary>
     public void Inexact()
     {
@@ -411,6 +459,8 @@ internal sealed class SquadsDb(DbContextOptions<SquadsDb> options) : DbContext(o
             e.Property(h => h.Label).HasColumnName("label").HasConversion(v => v, v => v.ToUpperInvariant());
             e.Property(h => h.Ratio).HasColumnName("ratio");
             e.Property(h => h.Marks).HasColumnName("marks");
+            e.Property(h => h.Doc).HasColumnName("doc").HasColumnType("json");
+            e.Property(h => h.Meta).HasColumnName("meta").HasColumnType("jsonb");
             e.Property(h => h.Status).HasColumnName("status");
             e.Property(h => h.Labels).HasColumnName("labels");
             e.Property(h => h.Calendar).HasColumnName("calendar");
@@ -420,7 +470,7 @@ internal sealed class SquadsDb(DbContextOptions<SquadsDb> options) : DbContext(o
 }
 
 [Operation("probe.squad", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
-public sealed record SquadProbe(string Tenant, string Act, long? Squad) : IOperation<string>, IScopedOperation
+public sealed record SquadProbe(string Tenant, string Act, long? Squad, string? Text = null) : IOperation<string>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
@@ -439,6 +489,16 @@ internal sealed class SquadProbeHandler(ISquads squads, IFlush flush) : IOperati
                 await flush.FlushAsync(ct);
                 return squad.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
+            case "add-doc":
+            {
+                var squad = await squads.FindAsync(operation.Squad!.Value, ct);
+                squad.Add("doc");
+                squad.Hands[^1].Write(operation.Text!);
+                break;
+            }
+            case "edit-doc":
+                (await squads.FindAsync(operation.Squad!.Value, ct)).Hands.Single(h => h.Call == "doc {\"v\":1,\"v\":2}").Rewrite(operation.Text!);
+                break;
             case "add-shaped":
             {
                 var squad = await squads.FindAsync(operation.Squad!.Value, ct);

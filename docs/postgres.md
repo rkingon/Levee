@@ -53,14 +53,19 @@ deadlock, and Postgres's refusal of one is `store.contention`, which a client or
 deleted is checked against the table, under its lock, as loaded whole, by each child's key and version: every child row
 has its own `xmin` as its concurrency token, as a root has, mapped by `AddLeveeConventions()`. A child tracked other
 than as a query read it (attached, updated, given a state by hand), or one the table holds that the context never loaded
-(a filtered or partial `Include`, a subset loaded by hand), is a bug in how the aggregate was loaded, answered `internal`
-with its fix, since a fresh call would load it the same way; a concurrent insert through a unit of work moves the root's
-version and fails at its lock first. A child tracked that the table no longer holds, or one at another version than this
-operation read, is `store.stale`: another write removed or changed it since, and a fresh call decides over the
-aggregate as it is. What the audit says each child was is its row as the table held it under the lock, and what it is, its row read
+(a filtered or partial `Include`, a subset loaded by hand) while what it holds of the children was read at the root's
+version it's held to, is a bug in how the aggregate was loaded, answered `internal` and not transient, with its fix, since
+a fresh call would load it the same way. A child tracked that the table no longer holds, one at another version than this
+operation read, or one the context never loaded while what it holds was read at another version of the root (the root
+reloaded since, or its children read before it) is `store.stale`: the aggregate changed under the operation, and a fresh
+call decides over it as it is. Each child is noted with the root's version as it was read, and each root with the version
+it was taken at. What the audit says each child was is its row as the table held it under the lock, and what it is, its row read
 back after EF wrote, each column as Postgres renders it (`to_jsonb`: an enum's label, an interval's own fields, an
-array's nulls, a map's pairs, a number at its scale), and a column is changed when that rendering is, so a generated key,
-a key EF passed on from its root, a store default or a rounded value is what the table holds.
+array's nulls, a map's pairs, a number at its scale; a `json` column's text as it's kept, which `jsonb` would refuse or
+rewrite), and a column is changed when that rendering is, so a generated key, a key EF passed on from its root, a store
+default or a rounded value is what the table holds. Of a changed child only the columns EF writes and those the store
+generates are read; a `[Secret]` or `[Personal]` column's value is never selected at all, and is kept by its marker. A
+child's or a root's key may not be marked: the audit names a row by its key.
 A root holding no children keeps the path every root had before: none of this runs for it.
 
 What it costs, per save: one statement per root type locked, one per child type of those roots (each child's key and

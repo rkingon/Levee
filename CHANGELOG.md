@@ -12,6 +12,9 @@ alpha.5: records from before name no aggregate, and an earlier Levee keeps writi
 Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: take it in the Application handler.
 
 ### Levee
+- An `internal` failure says whether the same call may succeed later: one Levee knows the same call meets every time (an
+  aggregate loaded in part, a child attached by hand, a save another interceptor suppressed) is answered not transient, so
+  `LeveeClient` and jobs don't try it again; the problem carries it, and a client reads it as answered.
 - `IAggregateHistory`: who changed an aggregate, and when. `history.OfAsync(order.Id, ct)` answers each committed write
   of the root keyed by that id, oldest first (by time, then record), as `AggregateChange(At, Subject, Operation)`, read
   in the operation's own transaction, so a tenant reads only its own history. The id's type names the root, as an
@@ -58,8 +61,10 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   interceptor suppressed fails the operation.
 - A root written or deleted is checked as loaded whole against the store, under its lock, in one query per child type:
   each child tracked as a query read it or as the operation wrote it, and every child in the table tracked (otherwise
-  `internal`, with its fix: a filtered or partial include fails the same way however often it's tried); each child tracked
-  still in the table at the version the operation read, or it's `store.stale`, which a fresh call gets past. Every child row's
+  `internal`, not transient, with its fix: a filtered or partial include fails the same way however often it's tried);
+  each child tracked still in the table at the version the operation read, and what it holds of them read at the root's
+  version it's held to (a root reloaded since, or children read before it), or it's `store.stale`, which a fresh call gets
+  past. Every child row's
   version is its own `xmin`, a concurrency token as a root's is. A filtered or partial include (`Include(t => t.Members.Where(...))`, `Take`), a subset loaded by hand, or a
   child read apart and attached, updated, given a state by hand, or attached again after `ChangeTracker.Clear` is refused
   as it saves, with its fix; so is a root deleted without its children, whose rows the store's cascade would take unseen. A
@@ -85,8 +90,10 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   `levee_audit_part` (added by `LeveeSchema.Upgrade`, filled by `levee_audit_write`) keeps each child row the write
   saved, by its table and key: added, changed or removed, and each column that write changed (a complex type's member by
   its path, `Standing.Rank`), from what to what: the row as the table held it under the root's lock, and as it reads back
-  after EF wrote, each column as Postgres renders it (`to_jsonb`), never through .NET or a converter, and changed when
-  that rendering is; a `[Secret]` or `[Personal]` property, or one inside a complex value so marked, by its marker.
+  after EF wrote, each column as Postgres renders it (`to_jsonb`; a `json` column as its text), never through .NET or a
+  converter, and changed when that rendering is; of a changed row, only what EF writes and what the store generates. A
+  `[Secret]` or `[Personal]` property, or one inside a complex value so marked, is kept by its marker and its value never
+  selected; a marked key, a child's or a root's, is refused at start, since the audit names rows by their keys.
 - **Breaking:** what a save writes is fixed as EF begins writing it, after the context's `SavingChanges` callbacks: the
   roots then added, changed or deleted, each held by EF's row count. A versioned operation is held at that one point, a
   callback's change before it included. From then until the save ends, a callback that tracks a root or moves one's state

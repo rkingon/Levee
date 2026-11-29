@@ -260,8 +260,9 @@ What gets around an aggregate's version, and what's refused:
   that suppresses the save fails the operation, since what it wrote instead isn't what was held and audited.
 - Raw SQL (`ExecuteSql`, `SqlQuery`) that writes a child table, or a root's: outside the version, as LEVEE004 lets SQL
   of the app's own run. A raw update of a root's row still moves its `xmin`; a raw write of a child's moves none, though
-  a raw insert or delete of one changes the aggregate's membership: the next save of that root through the unit of work
-  answers a raw delete `store.stale`, and a raw insert `internal`, as a child it never loaded. Write aggregates through their roots.
+  a raw insert or delete of one changes the aggregate's membership. One that commits before an operation loads the
+  aggregate is just loaded; one that lands while an operation holds the aggregate is answered at that operation's next
+  save of the root: a raw delete `store.stale`, a raw insert `internal`, as a child it never loaded. Write aggregates through their roots.
 
 ## LEVEE008: Inner roles reference only the BCL and abstractions
 
