@@ -102,6 +102,7 @@ Each is rendered from the code it describes by `tests/Levee.Docs.Tests`, which f
 | `docs/reference/roles.md` | `Roles.Allowed` and `Roles.Holds` in `src/Levee.Analyzers/Roles.cs` |
 | `docs/reference/errors.md` | `LeveeErrors`: each code's `[LeveeCode(kind)]` and its `<summary>` |
 | `docs/reference/startup-checks.md` | each `StartupCheck` field: a refusal at start is declared once and raised with `.Format(...)` |
+| `docs/reference/run-time-checks.md` | each `RunTimeCheck` field: a refusal no check at start could make (a call's argument, what an operation did), declared and raised the same way |
 | `docs/reference/options.md` | each public `*Options` type in `src/`, read from its source |
 | The package tables in `README.md` and `docs/quickstart.md` | each packable csproj's `<Description>`, between `<!-- generated: packages -->` and `<!-- end-generated -->` |
 

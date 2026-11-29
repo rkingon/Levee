@@ -254,7 +254,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 - The reference is generated from code, each page held to it by `tests/Levee.Docs.Tests`: what the build says for each
   rule (from the descriptors), the needs (the brief), the CLI (its command table, which `help` prints and the tool dispatches from), the roles (the
   analyzer's role graph), the error codes (`LeveeErrors`, each now declaring its kind; whether it's transient is `Error.Transient`'s answer), the startup checks (each
-  declared once and raised from where it's declared: the aggregate refusals first) and the options types. The README's
+  declared once and raised from where it's declared: the aggregate refusals first), the run-time checks (each
+  `RunTimeCheck`, a refusal no check at start could make, declared the same way) and the options types. The README's
   package table is each package's description; its version is the package's, named as it's packed.
 - [Testing](docs/testing.md) is written: an operation is tested through the dispatcher of the Host's own composition, on
   `LeveePostgres` as the app's role, each test in a tenant of its own, undeclared errors refused, with what the database
