@@ -10,8 +10,32 @@ or integer) is audited as before, and one that names an aggregate is answered `i
 the function it lacks. History is complete from when the installation is upgraded and every process writing to it runs
 alpha.5: records from before name no aggregate, and an earlier Levee keeps writing records that name none. A Domain,
 Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: take it in the Application handler.
+The same upgrade adds what product events read: the audit's `result`, `subject_kind`, `entry`, `credential`, `trace_id`,
+`app_version`, `events` and `txid` columns (the last rewrites the audit once, its records taking the upgrade's
+transaction), the aggregates' `version_from` and `version_to`, `levee_event_cursor`, `levee_event_rejected`, and the
+seven-argument `levee_audit_write`; until it's run, alpha.5 audits through the writer the installation has. Principals
+have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists them. A drain's own role is granted
+`dotnet levee db drain <role>`.
 
 ### Levee
+- Product events (docs/events.md): every dispatched operation is an event, with nothing tracked by hand, delivered to the
+  app's drains (`IEventDrain.DeliverAsync(EventBatch, ct)`) as `ProductEvent`s, redacted as the audit is. Committed ones
+  are read from the audit, complete and replayable; observed ones (reads, refusals, failures, cancels, a stream's opening
+  and close, a stream failing mid-way) are buffered in the process, each drain's losses counted. `JsonLinesEventDrain`
+  writes a file per batch, named by the batch's stable id, the reference for a drain that writes an object per batch.
+- `[ProductEvent]`: on a record in Contracts, an event of the app's own, tracked with `context.Track(...)`, committing
+  with a write's audit record; on an operation, the name its events go by, or `Ignore = true` for none.
+- `Principal.Kind` (`SubjectKind`: user, anonymous, system, operator) and `Principal.Credential`, which the audit and
+  events record. An app's staff principal overrides `Kind` with `SubjectKind.Operator`.
+- The audit records each write's result (redacted), subject kind, credential, entry point, trace, app version
+  (`LeveeOptions.AppVersion`), the events it tracked, its transaction, and each aggregate's version before and after. Every
+  internal send names its entry point (`http`, `mcp`, `job`; the public sends are `app`, or what sent them: `operation`,
+  `subscription`, `process`, `check`).
+- `OperationOutcome.Result`: what a successful operation answered, redacted, told to `IOperationOutcome`.
+- `DrainFilter` (`On<T>()`, `Committed()`, `Observed()`, `Outcomes(...)`, `Where(...)`), `ProductEvent.Is<T>()`,
+  `EventsFrom`, `ProductEventsRejectedException`: a drain's selection by type, its starting point, and a permanent
+  rejection, recorded and skipped.
+- Metrics: `levee.events.dropped`, `levee.events.rejected`, and each drain's `levee.events.lag` and `levee.events.held`.
 - `IAggregateHistory`: who changed an aggregate, and when. `history.OfAsync(order.Id, ct)` answers each committed write
   of the root keyed by that id, oldest first (by time, then record), as `AggregateChange(At, Subject, Operation)`, read
   in the operation's own transaction, so a tenant reads only its own history. The id's type names the root, as an
@@ -37,6 +61,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   Composition or the Host calls.
 
 ### Levee.EntityFrameworkCore
+- `LeveeSchema.DrainGrants(role)`: the drains' own role, which reads every scope's audit and its cursors and nothing else.
+- `LeveeAuditRecord` maps the audit's new columns.
 - **Breaking:** what a save writes is fixed as EF begins writing it, after the context's `SavingChanges` callbacks: the
   roots then added, changed or deleted, each held by EF's row count. A versioned operation is held at that one point, a
   callback's change before it included. From then until the save ends, a callback that tracks a root or moves one's state
@@ -58,7 +84,17 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   it, and the five-argument one was, since alpha.1): `Upgrade` revokes it, and `Grants` grants both to the runtime role.
   The audit's insert policies hold them when the schema's owner is an ordinary role.
 
+### Levee.Oxbow
+- `AddLeveeEvents(name, from, drain, o => ...)` on Oxbow's builder: a drain whose committed side is an Oxbow periodic job,
+  one run at a time across every process, reading past its own cursor below the oldest running transaction, retried with
+  Oxbow's backoff; its observed side a buffer of its own in each process. Drains are independent of one another.
+
+### Levee.AspNetCore
+- Each request to `MapLeveeOperations`'s endpoints is an observed product event: its route template, method, status and
+  duration, and who sent it.
+
 ### Levee.Testing
+- `LeveePostgresOptions.DrainRole`, and `LeveePostgres.Drain`, its connection string: a drain's own role, granted.
 - `LeveePostgresOptions.Jobs`: Oxbow's grants after Levee's, and its tables unless `JobsSchema` is off, as
   `dotnet levee db schema --jobs` and `db grants --jobs` print them, from one definition the tool shares. An app that
   registers `AddLeveeOxbow` (every `new` scaffold) had to copy Oxbow's migrations and grants into its fixture, and its
@@ -93,6 +129,7 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   keyword (`@class`) is called as written.
 
 ### Levee.Cli
+- `dotnet levee db drain <role>`: what the product-event drains' own role needs.
 - `dotnet levee brief`: what an agent reads before it designs anything. Each need an app meets (an edit two people make,
   work after a commit, a nightly run over thousands of rows, a record that outlives a rollback, a live screen, and the
   rest) with the shape Levee has for it and its doc, then every rule's fix. Read from the code, never written beside it:
@@ -156,6 +193,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   test (Docker).
 
 ### Documentation
+- docs/events.md: product events, their two sources and shape, drains, filters, order, rejections, lag, redaction and
+  erasure. docs/postgres.md: the drains' role and the audit's transaction ids.
 - [What a key names](docs/providers.md#what-a-key-names): a key names each distinct send the app means, so it's a send
   id the deciding operation makes and copies into the job's input. Keyed by a subscription alone, a recurring charge goes
   through once; a version the caller read keys two sends one edit decides as one. LEVEE023's section says the same, and

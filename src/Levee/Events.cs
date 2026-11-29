@@ -276,7 +276,7 @@ public interface IEventDrain
 }
 
 /// <summary>
-/// On an operation: the name its events go by downstream (<c>[ProductEvent("Work Order Created")]</c>), or none at all
+/// On an operation: the name its events go by downstream (<c>[ProductEvent("Invoice Created")]</c>), or none at all
 /// (<c>[ProductEvent(Ignore = true)]</c>, for a poll or a history read). On a record in Contracts: an event of the app's
 /// own, tracked from a handler with <see cref="OperationContext.Track{TEvent}"/>, named by its argument or its type. Either
 /// way it's in the catalog, so <c>dotnet levee diff</c> holds a change to it as it holds an operation's (LEVEE119).
@@ -293,7 +293,7 @@ public sealed class ProductEventAttribute : Attribute
     {
     }
 
-    /// <param name="name">What it's called downstream (<c>Work Order Created</c>): fixed, since reports are keyed by it.</param>
+    /// <param name="name">What it's called downstream (<c>Invoice Created</c>): fixed, since reports are keyed by it.</param>
     public ProductEventAttribute(string name) => Name = name;
 
     public string? Name { get; }
@@ -524,7 +524,7 @@ internal static class ObservedFacts
             ErrorKind = observed.Error is { } error ? OneKind.Name(error.Kind) : null,
             ErrorCode = observed.Error?.Code,
             Input = EventFacts.Json(observed.Input),
-            Result = EventFacts.Json(observed.Result),
+            Result = observed.Error is null ? EventFacts.Json(observed.Result) : null,
             DurationMs = elapsed.TotalMilliseconds,
             Declared = observed.Operation.InputType,
         };

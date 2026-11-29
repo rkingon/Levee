@@ -33,6 +33,7 @@ internal static class Cli
           dotnet levee db isolate <table> <column> [--type TYPE] [--schema S]   A table's row-level security policy.
           dotnet levee db share <table> [--schema S]      A table every scope reads and only platform operations write.
           dotnet levee db grants <role> [--jobs] [--schema S]   What the app's runtime role needs.
+          dotnet levee db drain <role> [--schema S]       What the product-event drains' own role needs: the audit, every scope's, and their cursors.
           dotnet levee version
         """;
 

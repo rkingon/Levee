@@ -156,6 +156,19 @@ public sealed class EventObservationTests
     }
 
     [Fact]
+    public async Task How_an_operation_ended_carries_its_result_redacted()
+    {
+        var outcomes = new Outcomes();
+        var dispatcher = DispatcherTests.Services(_store, outcomes).GetRequiredService<Dispatcher>();
+
+        await dispatcher.SendAsync(new Echo("hi"), Ada, Ct);
+        await dispatcher.SendAsync(new Refuse(), Ada, Ct);
+
+        Assert.Equal("{\"said\":\"hi\"}", outcomes.Seen.Single(o => o.Operation.Name == "probe.echo").Result);
+        Assert.Null(outcomes.Seen.Single(o => o.Operation.Name == "probe.refuse").Result);
+    }
+
+    [Fact]
     public async Task With_no_drain_nothing_is_observed_or_kept_for_one()
     {
         var dispatcher = DispatcherTests.Services(_store, new Outcomes()).GetRequiredService<Dispatcher>();

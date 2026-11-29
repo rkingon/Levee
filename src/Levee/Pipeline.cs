@@ -190,7 +190,11 @@ public interface IAdmission
 /// How an operation ended: <see cref="Error"/> is null when it committed (or a subscription opened). <see cref="Input"/> is as
 /// the audit keeps it, secrets redacted; <see cref="Scope"/> is null when it never got one.
 /// </summary>
-public sealed record OperationOutcome(OperationDescriptor Operation, string Input, WorkScope? Scope, Principal Principal, Error? Error);
+public sealed record OperationOutcome(OperationDescriptor Operation, string Input, WorkScope? Scope, Principal Principal, Error? Error)
+{
+    /// <summary>What it answered, redacted as its input is (a [Secret] it issues is <c>"[secret]"</c>), when it succeeded; null otherwise.</summary>
+    public string? Result { get; init; }
+}
 
 /// <summary>
 /// Told how every dispatched operation ended, after its unit of work committed or rolled back, in a DI scope of its own: so

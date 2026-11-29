@@ -58,6 +58,7 @@ dotnet levee db schema --jobs                     # the owner's DDL: Levee's fun
 dotnet levee db isolate notes tenant_id --type uuid
 dotnet levee db share plans                       # a table every scope reads, only platform operations write
 dotnet levee db grants app_role --jobs            # what the runtime role needs
+dotnet levee db drain drain_role                  # what the product-event drains' own role needs
 ```
 
 `dotnet levee check` runs every rule over an app, project by project (compiled once without analyzers, then each
@@ -351,6 +352,20 @@ store confirmed it (`unknown` when COMMIT's answer was lost); only a bug is an e
 seconds, by operation and outcome, every dimension bounded by the catalog. A job's span links to the one that enqueued
 it. Aspire's dashboard is the local experience: an agent reads the trace a problem quotes with
 `aspire otel spans --trace-id <id> --format Json` ([docs/telemetry.md](docs/telemetry.md)).
+
+## Product events
+
+Every operation is a product event, with nothing tracked by hand: committed writes read from the audit, complete and
+replayable; reads, refusals, failures, streams and requests observed in the process, best effort, their losses counted.
+Each is redacted as the audit is and delivered to the app's drains, which run on Oxbow, each from its own cursor:
+
+```csharp
+services.AddLeveeOxbow(...).AddLeveeJobs()
+    .AddLeveeEvents("warehouse", EventsFrom.Beginning, _ => drain, o => o.ConnectionString = drainRole);
+```
+
+An event of the app's own is a `[ProductEvent]` record in Contracts, tracked with `context.Track(...)`; an operation's
+events are renamed or left out with `[ProductEvent("Invoice Created")]` or `(Ignore = true)` ([docs/events.md](docs/events.md)).
 
 ## Rules
 

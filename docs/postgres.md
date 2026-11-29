@@ -46,7 +46,11 @@ column (EF reads it from a query over the raw one), Postgres answers `column ...
 
 An installation from an earlier release is brought up to date by `migrationBuilder.UpgradeLeveeSchema()`
 (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more: alpha.3 added idempotency keys, alpha.5
-the aggregates each audit record names. Not `dotnet levee db schema`, which prints a fresh installation.
+the aggregates each audit record names, its result and how it came in (`result`, `subject_kind`, `entry`, `credential`,
+`trace_id`, `app_version`, `events`), the transaction that wrote it (`txid`), and the drains' tables. Not `dotnet levee db
+schema`, which prints a fresh installation. Upgrading adds `txid` to every record already there, as the upgrade's own
+transaction's: Postgres rewrites the table, once, so run it when a lock on the audit for that long is acceptable. An app
+from before keeps auditing through the writer its installation has until it's upgraded.
 `LeveeSchema.Create(schema)` and `Grants(role, schema)` put Levee's objects in a schema other than `public` (Oxbow's tables
 stay in `public`), each qualified by it, so they hold whatever a role's `search_path` is. For `Isolation`, `Shared` and
 their migration helpers, `schema` names where Levee's functions are, not the table: pass the table qualified
@@ -102,6 +106,27 @@ names `db schema --jobs` installs, not by prefix.
 What fails is found before the first operation, which fails with the fix. The check runs once per process for each
 server (its address, port and start time), database, role and search path; a policy dropped, or a grant added, after the
 app has checked isn't seen until it restarts.
+
+## The drains' role
+
+Product events ([events.md](events.md)) are read from the audit by drains, which read every scope's records: what the
+runtime role, held to one scope at a time, must never do. So a drain connects as a role of its own, made by the owner and
+granted, after Levee's grants:
+
+```sh
+dotnet levee db drain levee_drain    # LeveeSchema.DrainGrants("levee_drain")
+```
+
+It reads `levee_audit` and `levee_audit_aggregate`, every scope's, through a policy of its own (`levee_drain_<role>`, for
+select, to that role alone), keeps its place in `levee_event_cursor` and what it rejected for good in
+`levee_event_rejected`, and reaches nothing else: none of the app's tables, no write to the audit. The grant refuses the
+runtime role itself. The runtime role's allow-list is untouched: the drain's policy names only the drain's role, and the
+drains' tables are granted to it alone.
+
+Each record carries the transaction that wrote it (`txid xid8 default pg_current_xact_id()`, from the writer's own
+transaction). A drain reads past its cursor in `(txid, id)` order and only below `pg_snapshot_xmin(pg_current_snapshot())`,
+the oldest transaction still running: one that took a lower id may still commit, and is read once it has, never skipped.
+The price is that a long-running transaction holds every drain back ([events.md](events.md#lag)).
 
 ## Per operation
 

@@ -178,3 +178,5 @@ override Levee.EventBatch.GetHashCode() -> int
 override Levee.EventBatch.ToString() -> string!
 static Levee.EventBatch.operator !=(Levee.EventBatch? left, Levee.EventBatch? right) -> bool
 static Levee.EventBatch.operator ==(Levee.EventBatch? left, Levee.EventBatch? right) -> bool
+Levee.OperationOutcome.Result.get -> string?
+Levee.OperationOutcome.Result.init -> void

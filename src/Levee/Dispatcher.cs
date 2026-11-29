@@ -195,6 +195,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// <summary>Where observed product events go, when the app drains them (<c>AddLeveeEvents</c>); null when it doesn't.</summary>
     internal ObservedEvents? Events { get; set; }
 
+    /// <summary>Whether an <see cref="IOperationOutcome"/> is told results: a read's is redacted for it only then.</summary>
+    internal bool KeepsResults { get; set; }
+
     /// <summary>
     /// What a call is sent from, read before anything of it runs: a handler, a check, a task one of them left running, or a
     /// process's run (by its principal, as its attempt and scope are, so a helper it hands the principal to counts too).
@@ -571,7 +574,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
         // After the commit, the caller's cancel can't undo the operation, so it doesn't stop it being told either.
         await RecordOutcomeAsync(new OperationOutcome(descriptor, input ?? SafeRedact(operation), scoped.IsSuccess ? scoped.Value : null, principal,
-            result.IsSuccess ? null : result.Error), CancellationToken.None);
+            result.IsSuccess ? null : result.Error) { Result = result.IsSuccess ? observed.Result : null }, CancellationToken.None);
         observed.End(result.IsSuccess ? null : result.Error);
         return result;
     }
@@ -876,9 +879,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             if (descriptor.Audited)
             {
+                observed.Result = unmarked ?? RedactResult(descriptor, typed);
                 unit.Audit(new AuditEntry(context.Now, scope.Key, principal.Subject, descriptor.Name, input ?? Redact(operation))
                 {
-                    Result = unmarked ?? RedactResult(descriptor, typed),
+                    Result = observed.Result,
                     SubjectKind = principal.Kind,
                     Entry = observed.Entry,
                     Credential = principal.Credential,
@@ -887,7 +891,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     Events = context.Tracked,
                 });
             }
-            else if (observed.Drained)
+            else if (observed.Drained || KeepsResults)
             {
                 observed.Result = SafeRedactResult(descriptor, typed);
                 observed.Tracked = context.Tracked;
