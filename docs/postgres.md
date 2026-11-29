@@ -110,11 +110,7 @@ SQL that writes a child table runs past its root's version, as raw SQL against a
 
 An installation from an earlier release is brought up to date by `migrationBuilder.UpgradeLeveeSchema()`
 (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more: alpha.3 added idempotency keys, alpha.5
-the aggregates each audit record names, its result and how it came in (`result`, `subject_kind`, `entry`, `credential`,
-`trace_id`, `app_version`, `events`), the transaction that wrote it (`txid`), and the drains' tables. Not `dotnet levee db
-schema`, which prints a fresh installation. Upgrading adds `txid` to every record already there, as the upgrade's own
-transaction's: Postgres rewrites the table, once, so run it when a lock on the audit for that long is acceptable. An app
-from before keeps auditing through the writer its installation has until it's upgraded.
+the aggregates each audit record names. Not `dotnet levee db schema`, which prints a fresh installation.
 `LeveeSchema.Create(schema)` and `Grants(role, schema)` put Levee's objects in a schema other than `public` (Oxbow's tables
 stay in `public`), each qualified by it, so they hold whatever a role's `search_path` is. For `Isolation`, `Shared` and
 their migration helpers, `schema` names where Levee's functions are, not the table: pass the table qualified
@@ -191,6 +187,10 @@ Each record carries the transaction that wrote it (`txid xid8 default pg_current
 transaction). A drain reads past its cursor in `(txid, id)` order and only below `pg_snapshot_xmin(pg_current_snapshot())`,
 the oldest transaction still running: one that took a lower id may still commit, and is read once it has, never skipped.
 The price is that a long-running transaction holds every drain back ([events.md](events.md#lag)).
+
+alpha.5's upgrade adds the audit's stamps (`result`, `subject_kind`, `entry`, `credential`, `trace_id`, `app_version`,
+`events`), `txid`, and the drains' tables. `txid` is added to every record already there as the upgrade's own
+transaction's, which rewrites the audit once: run it when a lock on the audit for that long is acceptable.
 
 ## Per operation
 

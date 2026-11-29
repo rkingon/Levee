@@ -85,6 +85,44 @@ event, or a member removed without `[Retired]`, strands what's downstream.
 On an operation, `[ProductEvent("Invoice Created")]` names its events, and `[ProductEvent(Ignore = true)]` leaves them out
 altogether, for a poll or a history read that would drown the rest.
 
+## In the catalog
+
+Every operation is a product event under its catalog name, and a `[ProductEvent]` record in Contracts is an event of the
+app's own, tracked from a handler (LEVEE119). Downstream, a report is keyed by an event's name and reads its members, so the
+catalog publishes both, and `diff` holds them as it holds an operation's result: the platform writes them, and what reads
+them was built on the published catalog.
+
+An operation's entry carries `event` only where its event isn't its name: the name `[ProductEvent("Invoice Issued")]`
+gives it, or `null` for one left out (`[ProductEvent(Ignore = true)]`). The events the app declares are listed under
+`events`, each with its name (its attribute's, or its type's), its record and every type it reaches, described as an
+operation's are; the generator writes each one's shape into its assembly (`LeveeEventAttribute`). A Host publishes the
+events declared beside the operations it serves, not those of a Contracts project it only calls. A catalog with no event
+renamed, left out or declared is the list of its operations, as every release before wrote it; one with events is an
+object of the two:
+
+```json
+{
+  "operations": [ ... ],
+  "events": [
+    {
+      "name": "Trial Converted",
+      "type": "Acme.Billing.Contracts.TrialConverted",
+      "types": { ... }
+    }
+  ]
+}
+```
+
+| Change | Breaking | Why |
+|---|---|---|
+| An operation's event renamed | yes | A report keyed by the old name stops counting it, and counts the new one as another event. |
+| An operation's event left out now | yes | A report keyed by it stops counting it, and a receiver acting on it is never sent it again. |
+| An operation's event no longer left out | no | |
+| A declared event renamed (its record under a new name) | yes | As an operation's. |
+| A declared event removed | yes | As one left out. |
+| A declared event added | no | |
+| A declared event's members | as a result's | Written by the platform you're deploying and read by a reader built on the published catalog, tolerantly; and kept in the audit by the published platform, delivered after the deploy (a drain behind, or one reading from the beginning) to what reads it now. So what strands a result strands an event: a member added without a default, one removed (one with a default unless its name is retired), a value added to an enum, null taken now. |
+
 ## Drains
 
 Drains require Oxbow (`AddLeveeOxbow`, and `AddLeveeJobs` for the app's own jobs): `AddLeveeEvents` is an extension of its

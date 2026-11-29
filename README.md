@@ -359,17 +359,8 @@ it. Aspire's dashboard is the local experience: an agent reads the trace a probl
 
 ## Product events
 
-Every operation is a product event, with nothing tracked by hand: committed writes read from the audit, complete and
-replayable; reads, refusals, failures, streams and requests observed in the process, best effort, their losses counted.
-Each is redacted as the audit is and delivered to the app's drains, which run on Oxbow, each from its own cursor:
-
-```csharp
-services.AddLeveeOxbow(...).AddLeveeJobs()
-    .AddLeveeEvents("warehouse", EventsFrom.Beginning, _ => drain, o => o.ConnectionString = drainRole);
-```
-
-An event of the app's own is a `[ProductEvent]` record in Contracts, tracked with `context.Track(...)`; an operation's
-events are renamed or left out with `[ProductEvent("Invoice Created")]` or `(Ignore = true)` ([docs/events.md](docs/events.md)).
+Every operation is a product event, with nothing tracked by hand, delivered redacted to the app's drains: see
+[docs/events.md](docs/events.md).
 
 ## Rules
 
