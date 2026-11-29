@@ -52,6 +52,7 @@ public sealed class CatalogDiffTests
     {
         ["an input member, new and required"] = o => o with { Types = With("App.Place", Place(m => [.. m, M("priority", "int")])) },
         ["an input member, new with a default"] = o => o with { Types = With("App.Place", Place(m => [.. m, M("priority", "int", @default: "1")])) },
+        ["an input member, new and nullable"] = o => o with { Types = With("App.Place", Place(m => [.. m, M("tag", "string?", @default: "null")])) },
         ["an input member, gone"] = o => o with { Types = With("App.Place", Place(m => m.Where(x => x.Name != "note"))) },
         ["an input member, now required"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "note", M("note", "string?")))) },
         ["an input member, now with a default"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "size", M("size", "int", @default: "1")))) },
@@ -104,13 +105,14 @@ public sealed class CatalogDiffTests
     public static TheoryData<string, bool, bool, string> Cases() => new()
     {
         { "an input member, new and required", true, true, "input.priority is new and required: a caller built on catalog.json is without it, and it's required; a job queued under catalog.json is without it" },
-        { "an input member, new with a default", false, true, "input.priority is new, with a default." },
+        { "an input member, new with a default", true, true, "input.priority is new, with a default: a write a process's step sent before the deploy is sent again by its rerun with priority at 1, which its key didn't hold, so a step in flight runs it again. Fix: add it nullable" },
+        { "an input member, new and nullable", false, true, "input.tag is new, with a default." },
         { "an input member, gone", true, false, "input.note is gone: a caller built on catalog.json carries it, and a member the platform doesn't know is refused; a job queued under catalog.json carries it" },
         { "an input member, now required", true, false, "input.note no longer has a default: a caller built on catalog.json may leave it out, as its default allowed, and that's refused now; a job queued under catalog.json may be without it, written before it was added" },
         { "an input member, now with a default", false, true, "input.size now has a default, 1." },
         { "an input member, no longer taking null", true, false, "input.note no longer takes null: a caller built on catalog.json may hold null there, which is refused now; a job queued under catalog.json may hold null there" },
         { "an input member, now taking null", false, true, "input.tenant now takes null." },
-        { "an input member, with another default", true, true, "input.note defaults to \"none\", was null: a caller built on catalog.json that leaves it out is read as \"none\", where it meant null; a job queued under catalog.json, written without it, is read as \"none\", where it meant null" },
+        { "an input member, with another default", true, true, "input.note defaults to \"none\", was null: a caller built on catalog.json that leaves it out is read as \"none\", where it meant null; a job queued under catalog.json, written without it, is read as \"none\", where it meant null; a write a process's step sent before the deploy, leaving input.note out, is sent again by its rerun at \"none\", where its key held null, so a step in flight runs it again" },
         { "an input member, of another type", true, true, "input.size is long, was int: a caller built on catalog.json carries the old one" },
         { "an input member's own member, gone", true, true, "input.lines[].sku is gone:" },
         { "an input enum, without a value", true, false, "input.tier no longer has pro: a caller built on catalog.json may hold pro, which is refused now" },
@@ -143,6 +145,16 @@ public sealed class CatalogDiffTests
         { "an error, no longer declared", true, false, "no longer declares orders.closed" },
         { "an error, newly declared", false, true, "declares orders.empty" },
     };
+
+    [Fact]
+    public void A_member_added_with_a_default_to_what_no_process_sends_as_a_write_is_compatible()
+    {
+        var read = Op() with { Effects = Effects.Read, Idempotency = Idempotency.Safe };
+
+        var found = Assert.Single(Between([read], [Built["an input member, new with a default"](read)]));
+
+        Assert.False(found.Breaking, found.Message);
+    }
 
     [Theory]
     [MemberData(nameof(Cases))]
