@@ -277,8 +277,8 @@ contract declares it.
   ([run-time checks](reference/run-time-checks.md#product-events)).
 - **The database:** the audit is append-only and written in the write's own transaction, so a committed event is exactly
   what committed; each record carries the transaction that wrote it, and a drain reads below the oldest still running.
-  A drain connects as a fresh role of its own (`dotnet levee db drain <role>`), granted every scope's audit, its cursor
-  and its rejections, and never the runtime role ([Postgres & RLS](postgres.md#the-drains-role)).
+  A drain connects as a role of its own (`dotnet levee db drain <role>`), reset to every scope's audit, its cursor and its
+  rejections and nothing else, and never the runtime role or the jobs role ([Postgres & RLS](postgres.md#the-drains-role)).
 
 ## Your choice
 

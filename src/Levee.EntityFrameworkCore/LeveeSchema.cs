@@ -515,48 +515,7 @@ public static class LeveeSchema
             declare reached text;
             declare belongs text;
             begin
-              -- A role it belongs to lends it everything that role holds, a predefined one (pg_read_all_data) included, none of it
-              -- in any ACL: the runtime role belongs to none.
-              select string_agg(granted.rolname, ', ') into belongs from pg_auth_members m join pg_roles granted on granted.oid = m.roleid
-              where m.member = '{role}'::regrole;
-              if belongs is not null then
-                raise exception '{role} belongs to %, and holds whatever that holds', belongs
-                  using hint = 'Revoke each from {role}: the runtime role holds Levee''s grants and nothing else. Then run Levee''s grants again.';
-              end if;
-              -- Exactly what the role holds, wherever it is: by table or column, and the defaults that would grant it more.
-              for r in select distinct held.rel from (
-                         select c.oid::regclass as rel, (aclexplode(c.relacl)).grantee from pg_class c where c.relacl is not null
-                         union all
-                         select a.attrelid::regclass, (aclexplode(a.attacl)).grantee from pg_attribute a where a.attacl is not null
-                       ) held where held.grantee = '{role}'::regrole loop
-                begin
-                  execute format('revoke all on %s from {role}', r.rel);
-                exception when insufficient_privilege then null;
-                end;
-              end loop;
-              for r in select distinct o.rolname as grantor, n.nspname, d.defaclobjtype from pg_default_acl d
-                       join pg_roles o on o.oid = d.defaclrole
-                       left join pg_namespace n on n.oid = d.defaclnamespace
-                       cross join lateral aclexplode(d.defaclacl) g
-                       where g.grantee = '{role}'::regrole and pg_has_role(d.defaclrole, 'member') loop
-                execute format('alter default privileges for role %I %s revoke all on %s from {role}', r.grantor,
-                  case when r.nspname is null then '' else format('in schema %I', r.nspname) end,
-                  case r.defaclobjtype when 'r' then 'tables' when 'S' then 'sequences' when 'f' then 'functions' when 'T' then 'types' else 'schemas' end);
-              end loop;
-              -- What another role granted, this one can't take back: named, so whoever granted it does.
-              select string_agg(what, ', ') into residue from (
-                select distinct held.rel::text || ' (granted by ' || (held.acl).grantor::regrole || ')' as what from (
-                  select c.oid::regclass as rel, aclexplode(c.relacl) as acl from pg_class c where c.relacl is not null
-                  union all
-                  select a.attrelid::regclass, aclexplode(a.attacl) from pg_attribute a where a.attacl is not null
-                ) held where (held.acl).grantee = '{role}'::regrole
-                union
-                select distinct 'default privileges of ' || d.defaclrole::regrole from pg_default_acl d cross join lateral aclexplode(d.defaclacl) g
-                where g.grantee = '{role}'::regrole) held;
-              if residue is not null then
-                raise exception 'Levee can''t reset {role} to its allow-list: it still holds %', residue
-                  using hint = 'Run, as the role that granted each: revoke all on <table> from {role}; or alter default privileges revoke ... from {role}. Then run Levee''s grants again.';
-              end if;
+            {Reset(role, "the runtime role holds Levee's grants", "Levee's grants")}
               execute 'grant usage on schema {schema} to {role}';
               execute 'grant execute on function {schema}.levee_scope(), {schema}.levee_platform() to {role}';
               execute 'grant execute on function {schema}.levee_audit_write(uuid, text, text, text, jsonb) to {role}';
@@ -611,7 +570,7 @@ public static class LeveeSchema
               )
               select string_agg(distinct c.oid::regclass::text, ', ') into reached from pg_class c
               join pg_namespace s on s.oid = c.relnamespace
-              where c.relkind in ('r', 'p', 'v', 'm', 'f') and s.nspname <> 'information_schema' and s.nspname not like 'pg\_%'
+              where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and s.nspname <> 'information_schema' and s.nspname not like 'pg\_%'
                 -- An extension's own relations (PostGIS's spatial_ref_sys, granted to PUBLIC) are the extension's, not the app's.
                 and not exists (select 1 from pg_depend e where e.classid = 'pg_class'::regclass and e.objid = c.oid and e.deptype = 'e')
                 and (pg_has_role('{role}', c.relowner, 'member')
@@ -622,47 +581,228 @@ public static class LeveeSchema
                         when c.oid in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}'), to_regclass('{schema}.{AuditPartTable}')) then array['SELECT']
                         -- Its own tables: what row-level security holds (truncate, say, empties every scope's rows).
                         when c.oid in (select oid from ours) then array['SELECT', 'INSERT', 'UPDATE', 'DELETE']
+                        -- Their sequences: what an insert draws from.
+                        when c.relkind = 'S' and exists (select 1 from pg_depend q where q.classid = 'pg_class'::regclass and q.objid = c.oid
+                          and q.deptype in ('a', 'i') and q.refobjid in (select oid from ours)) then array['USAGE', 'SELECT']
                         -- Another's: nothing.
                         else array[]::text[] end)));
               if reached is not null then
                 raise exception '{role} reaches more than this installation''s tables allow: %', reached
-                  using hint = 'It reaches them through a role it belongs to, or PUBLIC: revoke that role from {role} (or the grant from it). Then run Levee''s grants again.';
+                  using hint = 'Fix: it reaches them through PUBLIC: as the owner of each, revoke the grant from PUBLIC, and grant what needs it to its role alone. Then run Levee''s grants again.';
               end if;
+            {Beyond(role, "Levee's grants")}
             {(then is null ? "" : $"  execute $levee_then${then}$levee_then$;")}
             end $levee$;
             """;
     }
 
     /// <summary>
+    /// Resets <paramref name="role"/> to nothing before its grants are made, every kind of object Postgres keeps privileges on:
+    /// what <c>pg_shdepend</c> records the role in an ACL of (tables and their columns, sequences, functions and procedures,
+    /// schemas, the database, large objects, types, languages, foreign data, tablespaces, settings) is revoked, and the
+    /// defaults that would grant it more. Refused, by name, with what fixes each: a role that rises above row-level security,
+    /// makes roles or databases or streams the cluster, one it belongs to (which lends it everything that role holds), anything it owns (which no
+    /// revoke takes back), and whatever another role granted it (which only that role can revoke). <paramref name="holds"/>
+    /// and <paramref name="again"/> word the refusals: what the role holds, and what to run once it's fixed. Part of a
+    /// <c>do</c> block that declares <c>r record</c>, <c>residue text</c> and <c>belongs text</c>.
+    /// </summary>
+    private static string Reset(string role, string holds, string again)
+    {
+        var then = $"Then run {again.Replace("'", "''", StringComparison.Ordinal)} again.";
+        var and = $"{holds.Replace("'", "''", StringComparison.Ordinal)} and nothing else";
+        return $"""
+              -- What no grant gives and no revoke takes: a role above row-level security, one that makes roles or databases, or
+              -- one that streams the whole cluster (pg_basebackup reads every table, past any policy).
+              select string_agg(attribute, ', ') into residue from pg_roles x
+                cross join lateral unnest(array[case when x.rolsuper then 'superuser' end, case when x.rolbypassrls then 'bypassrls' end,
+                  case when x.rolcreaterole then 'createrole' end, case when x.rolcreatedb then 'createdb' end,
+                  case when x.rolreplication then 'replication' end]) attribute
+                where x.oid = '{role}'::regrole and attribute is not null;
+              if residue is not null then
+                raise exception '{role} is %, which no grant gives and no revoke takes back', residue
+                  using hint = 'Fix: alter role {role} nosuperuser nobypassrls nocreaterole nocreatedb noreplication: {and}. {then}';
+              end if;
+              -- A role it belongs to lends it everything that role holds, a predefined one (pg_read_all_data) included, none of it
+              -- in any ACL: the role belongs to none.
+              select string_agg(granted.rolname, ', ') into belongs from pg_auth_members m join pg_roles granted on granted.oid = m.roleid
+              where m.member = '{role}'::regrole;
+              if belongs is not null then
+                raise exception '{role} belongs to %, and holds whatever that holds', belongs
+                  using hint = 'Fix: revoke each from {role}: {and}. {then}';
+              end if;
+              -- What it owns, it may do anything with, granted or not: given to someone else, never revoked.
+              select string_agg(pg_describe_object(d.classid, d.objid, d.objsubid), ', ') into residue from pg_shdepend d
+              where d.refclassid = 'pg_authid'::regclass and d.refobjid = '{role}'::regrole and d.deptype = 'o'
+                and d.dbid in (0, (select oid from pg_database where datname = current_database()));
+              if residue is not null then
+                raise exception '{role} owns %, and an owner does anything with what it owns, granted or not', residue
+                  using hint = 'Fix: give what it owns to the role that owns the schema, as a superuser or a member of both: reassign owned by {role} to <owner>; {and}. {then}';
+              end if;
+              -- Everything granted to it, on every kind of object, as Postgres records it: each revoked, as the one granting runs it.
+              for r in select d.classid, d.objid from pg_shdepend d
+                       where d.refclassid = 'pg_authid'::regclass and d.refobjid = '{role}'::regrole and d.deptype = 'a'
+                         and d.dbid in (0, (select oid from pg_database where datname = current_database())) loop
+                begin
+                  if r.classid = 'pg_class'::regclass then
+                    -- A table's columns go with it.
+                    execute format('revoke all on %s from {role}', r.objid::regclass);
+                  elsif r.classid = 'pg_proc'::regclass then
+                    execute format('revoke all on routine %s from {role}', r.objid::regprocedure);
+                  elsif r.classid = 'pg_namespace'::regclass then
+                    execute format('revoke all on schema %I from {role}', (select nspname from pg_namespace where oid = r.objid));
+                  elsif r.classid = 'pg_database'::regclass then
+                    -- Connecting is the database's to allow, as it does for every role: only what makes things in it goes.
+                    execute format('revoke create, temporary on database %I from {role}', (select datname from pg_database where oid = r.objid));
+                  elsif r.classid = 'pg_largeobject'::regclass then
+                    execute format('revoke all on large object %s from {role}', r.objid);
+                  elsif r.classid = 'pg_type'::regclass then
+                    execute format('revoke all on type %s from {role}', r.objid::regtype);
+                  elsif r.classid = 'pg_language'::regclass then
+                    execute format('revoke all on language %I from {role}', (select lanname from pg_language where oid = r.objid));
+                  elsif r.classid = 'pg_foreign_data_wrapper'::regclass then
+                    execute format('revoke all on foreign data wrapper %I from {role}', (select fdwname from pg_foreign_data_wrapper where oid = r.objid));
+                  elsif r.classid = 'pg_foreign_server'::regclass then
+                    execute format('revoke all on foreign server %I from {role}', (select srvname from pg_foreign_server where oid = r.objid));
+                  elsif r.classid = 'pg_tablespace'::regclass then
+                    execute format('revoke all on tablespace %I from {role}', (select spcname from pg_tablespace where oid = r.objid));
+                  elsif r.classid = to_regclass('pg_catalog.pg_parameter_acl') then
+                    execute format('revoke all on parameter %s from {role}', (select parname from pg_parameter_acl where oid = r.objid));
+                  end if;
+                exception when insufficient_privilege then null;
+                end;
+              end loop;
+              for r in select distinct o.rolname as grantor, n.nspname, d.defaclobjtype from pg_default_acl d
+                       join pg_roles o on o.oid = d.defaclrole
+                       left join pg_namespace n on n.oid = d.defaclnamespace
+                       cross join lateral aclexplode(d.defaclacl) g
+                       where g.grantee = '{role}'::regrole and pg_has_role(d.defaclrole, 'member') loop
+                execute format('alter default privileges for role %I %s revoke all on %s from {role}', r.grantor,
+                  case when r.nspname is null then '' else format('in schema %I', r.nspname) end,
+                  case r.defaclobjtype when 'r' then 'tables' when 'S' then 'sequences' when 'f' then 'functions' when 'T' then 'types' else 'schemas' end);
+              end loop;
+              -- What's left another role granted, which this one can't take back: named, so whoever granted it does. Connecting
+              -- to the database, which every role needs, is left.
+              select string_agg(pg_describe_object(d.classid, d.objid, d.objsubid), ', ') into residue from pg_shdepend d
+              where d.refclassid = 'pg_authid'::regclass and d.refobjid = '{role}'::regrole and d.deptype = 'a'
+                and d.dbid in (0, (select oid from pg_database where datname = current_database()))
+                and not (d.classid = 'pg_database'::regclass and not exists (select 1 from pg_database b cross join lateral aclexplode(b.datacl) x
+                  where b.oid = d.objid and x.grantee = '{role}'::regrole and x.privilege_type <> 'CONNECT'));
+              if residue is not null then
+                raise exception 'Levee can''t reset {role} to its allow-list: it still holds what another role granted on %', residue
+                  using hint = 'Fix: as the role that granted each (its owner, or one granted it with grant option), revoke it from {role}; or alter default privileges ... revoke ... from {role}. {then}';
+              end if;
+            """;
+    }
+
+    /// <summary>
+    /// What <paramref name="role"/> could still reach once its grants are made, through PUBLIC, apart from the tables each
+    /// caller checks against its own list: a schema or the database it could make things in, a large object it could read,
+    /// a setting it could change, or a function that runs as its owner in a schema it can use, any one a way past the role's
+    /// allow-list. Postgres's
+    /// default EXECUTE on an ordinary function, USAGE on a type or language, and CONNECT and TEMPORARY on the database are
+    /// left: none reads or changes what the role isn't granted. Fails closed: anything else is refused, with its fix.
+    /// </summary>
+    private static string Beyond(string role, string again)
+    {
+        var then = $"Then run {again.Replace("'", "''", StringComparison.Ordinal)} again.";
+        return $"""
+              select string_agg(what, ', ') into reached from (
+                select format('schema %I (create)', n.nspname) as what from pg_namespace n
+                  where n.nspname <> 'information_schema' and n.nspname not like 'pg\_%' and has_schema_privilege('{role}', n.oid, 'CREATE')
+                union all
+                select format('database %I (create)', current_database()) where has_database_privilege('{role}', current_database(), 'CREATE')
+                union all
+                select format('large object %s', m.oid) from pg_largeobject_metadata m
+                  where current_setting('lo_compat_privileges') = 'on' or exists (select 1 from aclexplode(m.lomacl) x where x.grantee = 0)
+                union all
+                -- A function that runs as its owner, which the role may call through PUBLIC: Levee's own are revoked from PUBLIC, and
+                -- granted. One in a schema the role can't use it can't call, so an app's private schema is left.
+                select format('function %s (security definer)', p.oid::regprocedure) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                  where p.prosecdef and n.nspname <> 'information_schema' and n.nspname not like 'pg\_%'
+                    and has_schema_privilege('{role}', n.oid, 'USAGE')
+                    and not exists (select 1 from pg_depend e where e.classid = 'pg_proc'::regclass and e.objid = p.oid and e.deptype = 'e')
+                    and (p.proacl is null or exists (select 1 from aclexplode(p.proacl) x where x.grantee = 0 and x.privilege_type = 'EXECUTE'))
+              ) beyond;
+              if reached is null and to_regclass('pg_catalog.pg_parameter_acl') is not null then
+                execute 'select string_agg(format(''setting %s'', a.parname), '', '') from pg_parameter_acl a cross join lateral aclexplode(a.paracl) x where x.grantee = 0'
+                  into reached;
+              end if;
+              if reached is not null then
+                raise exception '{role} reaches more than its grants allow, through PUBLIC: %', reached
+                  using hint = 'Fix: as the owner of each, revoke it from PUBLIC (revoke create on schema public from public; revoke execute on function f() from public; revoke select on large object n from public), and grant what needs it to its role alone. {then}';
+              end if;
+            """;
+    }
+
+    /// <summary>
     /// What a drain's role may reach, run by the owner after <see cref="Grants"/>: the audit and the aggregates it names, every
     /// scope's (a policy of their own, for this role alone), its place in it (<c>levee_event_cursor</c>) and what it rejected
-    /// for good (<c>levee_event_rejected</c>). It adds these and revokes nothing, so it's granted to a fresh role.
-    /// A role of its own, never the app's: the runtime role reads one scope at a time, and a drain reads them all, so the two
-    /// can't be one. Nothing here writes the app's tables or reads them.
+    /// for good (<c>levee_event_rejected</c>), and nothing else. Like <see cref="Grants"/>, it resets the role to that list
+    /// (whatever it held from before, in any schema, is revoked), and refuses one that would still reach more, so it's run
+    /// again on a role reused from an earlier setup. A role of its own, never the app's runtime role, which reads one scope at a
+    /// time, nor the jobs role, which reaches none of the app's tables: a drain reads every scope's audit. It writes nothing of
+    /// the app's and reads none of its tables.
     /// </summary>
     public static string DrainGrants(string role, string schema = "public")
     {
         Identifier(role, nameof(role));
         Identifier(schema, nameof(schema));
+        // One statement, so all or nothing under any client: a refusal leaves the role as it was.
         return $"""
             do $levee$
+            declare r record;
+            declare residue text;
+            declare reached text;
+            declare belongs text;
             begin
               -- Asked only once the function exists: the expression is planned whole, so a missing function would fail it either way.
               if to_regprocedure('{schema}.levee_runtime()') is not null then
                 if {schema}.levee_runtime() = '{role}' then
-                raise exception '{role} is the app''s runtime role, which reads one scope at a time: a drain reads every scope''s audit'
-                  using hint = 'Create a role of its own for the drain (create role levee_drain login ...), and grant it this.';
+                  raise exception '{role} is the app''s runtime role, which reads one scope at a time: a drain reads every scope''s audit'
+                    using hint = 'Fix: create a role of its own for the drain (create role levee_drain login ...), and grant it this.';
                 end if;
               end if;
+              -- The jobs role is the one the worker policy on Oxbow's own job table (the one Levee's enqueue trigger guards) names: it reaches
+              -- the queue and none of the app's tables.
+              if exists (select 1 from pg_policy p join pg_trigger t on t.tgrelid = p.polrelid and t.tgname = 'levee_oxbow_enqueue'
+                         where p.polname = 'levee_oxbow_worker' and '{role}'::regrole = any(p.polroles)) then
+                raise exception '{role} is the jobs role, which works the queue and reaches none of the app''s tables: a drain reads every scope''s audit'
+                  using hint = 'Fix: create a role of its own for the drain (create role levee_drain login ...), and grant it this.';
+              end if;
+            {Reset(role, "the drain's role holds the drain's grants", "the drain's grants")}
+              execute 'grant usage on schema {schema} to {role}';
+              execute 'grant select on {schema}.{AuditTable}, {schema}.{AuditAggregateTable} to {role}';
+              execute 'grant select, insert, update on {schema}.{EventCursorTable} to {role}';
+              execute 'grant select, insert on {schema}.{EventRejectedTable} to {role}';
+              execute 'drop policy if exists levee_drain_{role} on {schema}.{AuditTable}';
+              execute 'create policy levee_drain_{role} on {schema}.{AuditTable} for select to {role} using (true)';
+              execute 'drop policy if exists levee_drain_{role} on {schema}.{AuditAggregateTable}';
+              execute 'create policy levee_drain_{role} on {schema}.{AuditAggregateTable} for select to {role} using (true)';
+              -- What the role holds in effect, through itself, a role it belongs to, PUBLIC or ownership, against the drain's list:
+              -- an allow-list over the ACLs, as the runtime role's is.
+              with held as (
+                select c.oid, x.grantee, x.privilege_type from pg_class c cross join lateral aclexplode(c.relacl) x where c.relacl is not null
+                union all
+                select a.attrelid, x.grantee, x.privilege_type from pg_attribute a cross join lateral aclexplode(a.attacl) x where a.attacl is not null
+              )
+              select string_agg(distinct c.oid::regclass::text, ', ') into reached from pg_class c
+              join pg_namespace s on s.oid = c.relnamespace
+              where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and s.nspname <> 'information_schema' and s.nspname not like 'pg\_%'
+                and not exists (select 1 from pg_depend e where e.classid = 'pg_class'::regclass and e.objid = c.oid and e.deptype = 'e')
+                and (pg_has_role('{role}', c.relowner, 'member')
+                  or exists (select 1 from held h
+                    where h.oid = c.oid and (h.grantee = 0 or pg_has_role('{role}', h.grantee, 'member'))
+                      and h.privilege_type <> all (case
+                        when c.oid in ('{schema}.{AuditTable}'::regclass, '{schema}.{AuditAggregateTable}'::regclass) then array['SELECT']
+                        when c.oid = '{schema}.{EventCursorTable}'::regclass then array['SELECT', 'INSERT', 'UPDATE']
+                        when c.oid = '{schema}.{EventRejectedTable}'::regclass then array['SELECT', 'INSERT']
+                        else array[]::text[] end)));
+              if reached is not null then
+                raise exception '{role} reaches more than the drain''s tables allow: %', reached
+                  using hint = 'Fix: it reaches them through PUBLIC: as the owner of each, revoke the grant from PUBLIC, and grant what needs it to its role alone. Then run the drain''s grants again.';
+              end if;
+            {Beyond(role, "the drain's grants")}
             end $levee$;
-            grant usage on schema {schema} to {role};
-            grant select on {schema}.{AuditTable}, {schema}.{AuditAggregateTable} to {role};
-            grant select, insert, update on {schema}.{EventCursorTable} to {role};
-            grant select, insert on {schema}.{EventRejectedTable} to {role};
-            drop policy if exists levee_drain_{role} on {schema}.{AuditTable};
-            create policy levee_drain_{role} on {schema}.{AuditTable} for select to {role} using (true);
-            drop policy if exists levee_drain_{role} on {schema}.{AuditAggregateTable};
-            create policy levee_drain_{role} on {schema}.{AuditAggregateTable} for select to {role} using (true);
             """;
     }
 

@@ -105,6 +105,16 @@ equal twin.
   Composition or the Host calls.
 
 ### Levee.EntityFrameworkCore
+- `LeveeSchema.DrainGrants(role)` resets its role to exactly the drain's list, as `Grants` resets the runtime role. It
+  refuses the jobs role as it refuses the runtime role. A role is one installation's drain: granted it for another
+  schema, it's reset to that one's.
+- **The reset covers every kind of object, for both roles.** `Grants` and `DrainGrants` revoke what the role was granted
+  on tables, columns, sequences, functions, schemas, the database, large objects, types and default privileges, not only
+  tables; `connect` on the database, and PUBLIC's defaults that reach nothing of the app's, stay. What no revoke takes
+  back is refused by name, each with its fix: what the role owns (reassign it to the schema's owner), a grant another
+  role made, a role it belongs to, `replication` beside the attributes already refused, and what PUBLIC holds beyond the
+  list (a table, sequence or large object, `create` in a schema or the database, a `security definer` function in a
+  schema the role can use).
 - **Breaking: the database is checked as the Host starts, not by its first operation.** Connected as the app's role
   through the context's own connection, before any hosted service starts, the start refuses a role row-level security
   doesn't bind, a table or view the role reaches that it doesn't hold, Oxbow's tables with no `AddLeveeOxbow()`, a child
@@ -270,6 +280,8 @@ equal twin.
   the [run-time checks](docs/reference/run-time-checks.md#testing) page, rather than as a Postgres exception raised by SQL.
 
 ### Generator and analyzers
+- LEVEE119 reports a type's `context.Track` findings in source order: its members' bodies are analyzed concurrently, and
+  two findings in one type came out in either order from one build to the next.
 - LEVEE119: a product event is declared, never improvised. `context.Track` takes only a `[ProductEvent]` record (never an
   anonymous type, a dictionary or an operation); such a record is a public sealed record in Contracts, its members in the
   contract language, never `Ignore = true`; and `ProductEvent.Operation` or `.Event` compared to a string literal is

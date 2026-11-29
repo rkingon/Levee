@@ -53,8 +53,10 @@ internal static class Probe
     /// <param name="Config">Analyzer config keys, as an .editorconfig or .globalconfig sets them.</param>
     /// <param name="Exe">An executable, not a library.</param>
     /// <param name="WarningsAsErrors">TreatWarningsAsErrors, as the solution builds: a compiler warning (a null dereference) is an error.</param>
+    /// <param name="Files">More files of the project beside the source, each at its path.</param>
     public sealed record Settings(string Role, IReadOnlyDictionary<string, string>? Properties = null, IReadOnlyList<string>? NoWarn = null,
-        bool Documented = false, IReadOnlyDictionary<string, string>? Config = null, bool Exe = false, string? Path = null, bool WarningsAsErrors = false);
+        bool Documented = false, IReadOnlyDictionary<string, string>? Config = null, bool Exe = false, string? Path = null, bool WarningsAsErrors = false,
+        IReadOnlyDictionary<string, string>? Files = null);
 
     public static async Task<Output> CompileAsync(Settings settings, string source, string assembly = "Probe", params MetadataReference[] references)
     {
@@ -62,7 +64,8 @@ internal static class Probe
                 nullableContextOptions: NullableContextOptions.Enable, generalDiagnosticOption: settings.WarningsAsErrors ? ReportDiagnostic.Error : ReportDiagnostic.Default)
             .WithSpecificDiagnosticOptions((settings.NoWarn ?? []).Select(id => KeyValuePair.Create(id, ReportDiagnostic.Suppress)));
         var parse = CSharpParseOptions.Default.WithDocumentationMode(settings.Documented ? DocumentationMode.Diagnose : DocumentationMode.Parse);
-        var compilation = CSharpCompilation.Create(assembly, [CSharpSyntaxTree.ParseText(source, parse, path: settings.Path ?? $"{assembly}.cs")],
+        var compilation = CSharpCompilation.Create(assembly, [CSharpSyntaxTree.ParseText(source, parse, path: settings.Path ?? $"{assembly}.cs"),
+                .. (settings.Files ?? new Dictionary<string, string>()).Select(f => CSharpSyntaxTree.ParseText(f.Value, parse, path: f.Key))],
             // One assembly per file name, the first given: a project's own references repeat the framework and Levee's dependencies.
             DistinctFiles([.. Framework, .. references, .. references.Any(r => r.Display?.EndsWith("Levee.dll", StringComparison.Ordinal) == true) ? LeveeDependencies : []]),
             compilationOptions);

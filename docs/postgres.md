@@ -129,10 +129,15 @@ The grants are an allow-list:
 
 - **Exactly the tables row-level security holds**, each with a policy of this installation's (`Isolation` or `Shared`),
   in whatever schema they are. A table without one isn't granted: raw SQL that names it is denied by Postgres.
-  `Grants` resets the role to that list (anything granted it before, in any schema, is revoked) and records the role, so
-  a table a later migration isolates is granted as its policy is made. It fails, naming them, on what it can't take back:
-  a grant another role made, or a role the runtime role belongs to (a group, or a predefined one such as
-  `pg_read_all_data`).
+  `Grants` resets the role to that list and records the role, so a table a later migration isolates is granted as its
+  policy is made. The reset revokes what was granted the role itself before, on any kind of object, in any schema:
+  tables, columns, sequences, functions, schemas, the database, large objects, types, and the defaults that would grant
+  it more. `connect` on the database stays, granted the role or PUBLIC, as do PUBLIC's other defaults that reach nothing
+  of the app's: `temporary` on the database, `usage` on `public`, `execute` on an ordinary function, `usage` on a type
+  or language. It fails, naming them, on what no revoke takes back: what the role owns, a grant another role made, a
+  role it belongs to (a group, or a predefined one such as `pg_read_all_data`), `superuser`, `bypassrls`, `createrole`,
+  `createdb` or `replication`, and what PUBLIC holds beyond the list (a table, sequence or large object, `create` in a
+  schema or the database, a `security definer` function in a schema the role can use).
 - **`levee_scope()` and `levee_platform()`**, which the policies call.
 - **The audit:** `select`, and adding a record only through `levee_audit_write`, which runs with the owner's rights and
   stamps the transaction's own time. No `insert`, `update` or `delete` of its own, so the role can't change, remove or
@@ -187,9 +192,10 @@ dotnet levee db drain levee_drain    # LeveeSchema.DrainGrants("levee_drain")
 
 It reads `levee_audit` and `levee_audit_aggregate`, every scope's, through a policy of its own (`levee_drain_<role>`, for
 select, to that role alone), keeps its place in `levee_event_cursor` and what it rejected for good in
-`levee_event_rejected`. `DrainGrants` adds these and revokes nothing, so grant it to a fresh role, which then reaches
-nothing else: none of the app's tables, no write to the audit. The grant refuses the runtime role itself. The runtime role's allow-list is untouched: the drain's policy names only the drain's role, and the
-drains' tables are granted to it alone.
+`levee_event_rejected`. `DrainGrants` resets the role to exactly these, as `Grants` resets the runtime role, and refuses
+by name what no revoke takes back. So a reused role is granted it as a fresh one is, and reaches nothing else: none of
+the app's tables, no write to the audit. The grant refuses the runtime role and the jobs role. The runtime role's
+allow-list is untouched: the drain's policy names only the drain's role, and the drains' tables are granted to it alone.
 
 Each record written from alpha.5's upgrade carries the transaction that wrote it (`txid xid8 default
 pg_current_xact_id()`, from the writer's own transaction). A drain reads past its cursor in `(txid, id)` order and only below `pg_snapshot_xmin(pg_current_snapshot())`,
