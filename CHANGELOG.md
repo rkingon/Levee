@@ -125,7 +125,7 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 - `LeveePostgresOptions.Database`: the database's name, so the app's own owner SQL that names it
   (`grant connect on database billing to app`) runs in a test as it does in production. It was always `postgres`.
 - `Jobs` with Oxbow's tables installed by nothing is refused as `InvalidOperationException` with its fix, declared on
-  the [startup checks](docs/reference/startup-checks.md#testing) page, rather than as a Postgres exception raised by SQL.
+  the [run-time checks](docs/reference/run-time-checks.md#testing) page, rather than as a Postgres exception raised by SQL.
 
 ### Generator and analyzers
 - LEVEE012 refuses Levee's own ports (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the `Dispatcher`,

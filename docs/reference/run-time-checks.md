@@ -5,4 +5,10 @@
 What Levee refuses as an app runs, where no check at start could see it (a call's argument, what an operation did), each
 with what's wrong, then `Fix:` and the shape to write. "…" is what the check names from the app it found.
 
-None yet.
+## Testing
+
+### Jobs without tables
+
+```text wrap
+Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchema on, or install them in the app's migrations (OxbowSchema.GetMigrations).
+```

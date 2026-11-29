@@ -189,7 +189,7 @@ wait for the state its operations commit.
   queries are held as production's are. Levee refuses the first operation of a role that row-level security doesn't
   bind ([the runtime role](postgres.md#the-runtime-role)), so a Host given the owner's connection string runs nothing.
 - **The fixture:** `LeveePostgres.StartAsync` refuses options that can't make the database production has, with what to
-  write instead ([Testing](reference/startup-checks.md#testing)).
+  write instead ([Testing](reference/run-time-checks.md#testing)).
 
 ## Your choice
 

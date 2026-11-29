@@ -2,8 +2,8 @@
 
 <!-- generated from each StartupCheck in Levee's packages by tests/Levee.Docs.Tests: LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it. -->
 
-What Levee refuses as an app starts, before its first operation, or as `Levee.Testing` makes a test's database, each
-with what's wrong, then `Fix:` and the shape to write. "…" is what the check names from the app it found.
+What Levee refuses as an app starts, before its first operation, each with what's wrong, then `Fix:` and the shape to
+write. "…" is what the check names from the app it found.
 
 ## Aggregates
 
@@ -173,12 +173,4 @@ with what's wrong, then `Fix:` and the shape to write. "…" is what the check n
 
 ```text wrap
 …'s version, …, is mapped to the column "…", not xmin, Postgres's own row version, so no write moves it and two operations changing it at once would both commit. Fix: leave the version on xmin, where configurationBuilder.AddLeveeConventions() maps it: skip … in a naming pass, or map it ….HasColumnName("xmin").
-```
-
-## Testing
-
-### Jobs without tables
-
-```text wrap
-Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchema on, or install them in the app's migrations (OxbowSchema.GetMigrations).
 ```
