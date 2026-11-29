@@ -51,6 +51,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   through one (an extension on one, a method a port's subtype inherits from elsewhere): they reach the database or the
   queue, so they're the application's to take. Levee's own, by its assembly: a type of the app's that shares a name isn't
   one. A name read for its text (`nameof`) isn't I/O, for this rule's I/O types too.
+- Each rule's help link is its page in the docs of the version that raised it
+  (`https://rkingon.github.io/Levee/v/<version>/rules/levee004/`), not the site's root.
 
 ### Levee.Cli
 - `dotnet levee brief`: what an agent reads before it designs anything. Each need an app meets (an edit two people make,
@@ -64,9 +66,17 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   exist (or a rule `explain` has).
 - `dotnet levee new`'s `AGENTS.md` points at `dotnet levee brief` instead of listing shapes itself, so an app's guidance
   moves with the tool it pins. Written inline, it had stopped at alpha.2's shapes.
+- The brief's pages and `llms-full.txt`, and the scaffold's `AGENTS.md`, link the tool's own version's docs at
+  `https://rkingon.github.io/Levee/v/<version>/`. A pre-release pack (`<version>.dev.<stamp>`) links the release it's
+  packed for, which is there once that's tagged; a local build (`0.0.1-dev`) links the root.
 
 ### Documentation
 - `llms.txt` names `dotnet levee brief`, the brief of an app's own version, rather than copying it.
+- Docs per version: the site keeps every release's pages and `llms*.txt` at `/v/<version>/`, each built from its own tag
+  with that tag's own site, back to alpha.2 (alpha.1 had no site). The root is the latest release's, by SemVer, rather
+  than main's, so links already out there read what's on NuGet; a docs fix on main reaches the root with the next
+  release. A release's tree is deployed once Publish has pushed its packages. The llms files say which version they are
+  and that they were built from its tag. Each package's README on nuget.org links its own version's pages.
 
 ## 0.0.1-alpha.4.1 (2026-11-28)
 

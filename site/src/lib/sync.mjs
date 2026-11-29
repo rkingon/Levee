@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { base, mapProse, pages as published, read, repo, root, rules } from './source.mjs';
+import { base, mapProse, origin, pages as published, read, repo, root, rules, site } from './source.mjs';
+import { tagged, version } from './llms.mjs';
 
 const out = path.join(root, 'site/src/content/docs');
 
@@ -21,15 +22,20 @@ const slugOf = new Map([...pages.map((p) => [p.source, p.slug + '/']), ['docs/ru
 
 const sources = [...pages.map((p) => p.source), 'docs/rules.md', 'src/Levee.Analyzers/Descriptors.cs'];
 
-// Repository links should keep readers on the rendered page when one exists.
+// A release's pages link its own source, not main's.
+const ref = tagged ? `v${version}` : 'main';
+const unversioned = `${site}/Levee/`;
+
+// Repository links should keep readers on the rendered page when one exists, and a link to the site in this version's docs.
 function relink(markdown, source) {
 	return mapProse(markdown, (line) =>
 		line.replace(/\]\(([^)\s]+)\)/g, (whole, target) => {
+			if (target.startsWith(unversioned) && !target.startsWith(unversioned + 'v/')) return `](${origin}${target.slice(unversioned.length)})`;
 			if (/^(https?:|mailto:|#)/.test(target)) return whole;
 			const [file, hash = ''] = target.split(/(?=#)/);
 			const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(source), file));
 			const slug = slugOf.get(resolved);
-			return `](${slug ? base + slug : `${repo}/blob/main/${resolved}`}${hash})`;
+			return `](${slug ? base + slug : `${repo}/blob/${ref}/${resolved}`}${hash})`;
 		}),
 	);
 }

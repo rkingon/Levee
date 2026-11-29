@@ -4,8 +4,10 @@ import { fileURLToPath } from 'node:url';
 
 export const repo = 'https://github.com/rkingon/Levee';
 export const site = 'https://rkingon.github.io';
-export const base = '/Levee/';
+// The deploy builds each release from its tag at /v/<version>/ (scripts/versions.mjs); a build given no base is the root.
+export const base = process.env.LEVEE_DOCS_BASE ?? '/Levee/';
 export const origin = site + base;
+export const versions = `${site}/Levee/v/`;
 export const description = 'The .NET framework that keeps your AI in check.';
 export const root = fileURLToPath(new URL('../../../', import.meta.url));
 export const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
