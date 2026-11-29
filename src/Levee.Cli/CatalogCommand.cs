@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
@@ -20,9 +19,9 @@ internal static partial class CatalogCommand
 {
     public const string Command = "catalog";
 
-    public static async Task RunAsync(Args args, string workingDirectory, TextWriter output)
+    public static async Task RunAsync(Args args, string workingDirectory, TextWriter output, CancellationToken ct)
     {
-        var (target, project) = await TargetAsync(args, workingDirectory);
+        var (target, project) = await TargetAsync(args, workingDirectory, ct);
         var catalog = Read(target);
         if (args.Flag("write"))
         {
@@ -71,7 +70,7 @@ internal static partial class CatalogCommand
     /// default the app's one Host, a .csproj, or a directory holding one project, each read as its build's assembly; else an
     /// assembly, or a build's directory.
     /// </summary>
-    private static async Task<(Build Target, string? Project)> TargetAsync(Args args, string workingDirectory)
+    private static async Task<(Build Target, string? Project)> TargetAsync(Args args, string workingDirectory, CancellationToken ct)
     {
         var target = args.Count > 0 ? Path.GetFullPath(args.Positional(0, "the host"), workingDirectory) : null;
         var project = target switch
@@ -83,7 +82,7 @@ internal static partial class CatalogCommand
                 throw new CliException($"{target} holds several projects. Fix: name the one to read: dotnet levee catalog {first}"),
             _ => null,
         };
-        var read = project is not null ? await BuildAsync(project, args.Flag("no-build"))
+        var read = project is not null ? await BuildAsync(project, args.Flag("no-build"), ct)
             : Directory.Exists(target) || File.Exists(target) ? new Build(target!, null)
             : throw new CliException($"{target} isn't a project, an assembly or a directory.");
         return (read, project);
@@ -546,27 +545,18 @@ internal static partial class CatalogCommand
     }
 
     /// <summary>Builds the project (unless told not to): its assembly, and the package folders its restore resolved.</summary>
-    internal static async Task<Build> BuildAsync(string project, bool noBuild)
+    internal static async Task<Build> BuildAsync(string project, bool noBuild, CancellationToken ct)
     {
-        var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
         // -getProperty alone only evaluates; with a target it reports the properties after running it, as JSON for two.
-        foreach (var argument in noBuild ? ["msbuild", project] : new[] { "build", project, "-t:Build" })
-        {
-            start.ArgumentList.Add(argument);
-        }
-        start.ArgumentList.Add("-getProperty:TargetPath");
-        start.ArgumentList.Add("-getProperty:ProjectAssetsFile");
-        start.ArgumentList.Add("-nologo");
-        using var process = Process.Start(start) ?? throw new CliException("Couldn't start dotnet.");
-        // Both at once: a build filling one pipe while the other is read to its end would wait on us forever.
-        var output = process.StandardOutput.ReadToEndAsync();
-        var errors = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        var (stdout, stderr) = (await output, await errors);
-        var (path, assets) = process.ExitCode == 0 ? Properties(stdout) : (null, null);
+        string[] args = noBuild
+            ? ["msbuild", project, .. Child.NoNodeReuse]
+            : ["build", project, "-t:Build", .. Child.NoBuildServers];
+        var ran = await Child.RunAsync(Child.Dotnet([.. args, "-getProperty:TargetPath", "-getProperty:ProjectAssetsFile", "-nologo"]),
+            noBuild ? Child.Evaluate : Child.Build, ct);
+        var (path, assets) = ran.Code == 0 ? Properties(ran.Output) : (null, null);
         if (path is null || !File.Exists(path))
         {
-            throw new CliException($"Building {Path.GetFileName(project)} failed:{Environment.NewLine}{stdout}{stderr}".TrimEnd());
+            throw new CliException($"Building {Path.GetFileName(project)} failed:{Environment.NewLine}{ran.Said}".TrimEnd());
         }
         return new Build(path, PackageFolders(assets));
     }

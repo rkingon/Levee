@@ -64,7 +64,7 @@ public sealed class ScaffoldPipelineTests : IDisposable
         Assert.True(pack.Code == 0, pack.Output);
 
         using var said = new StringWriter();
-        Assert.Equal(0, await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--package-source", packages, "--no-build"], said, said, _dir));
+        Assert.Equal(0, await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--package-source", packages, "--no-build"], said, said, _dir, ct: TestContext.Current.CancellationToken));
         var app = Path.Combine(_dir, "Acme.Billing");
         var scaffolded = global::Levee.Cli.Cli.Version;
         await Edit(Path.Combine(app, "Directory.Packages.props"), $"Version=\"{scaffolded}\"", $"Version=\"{version}\"");

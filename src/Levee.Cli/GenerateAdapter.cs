@@ -20,7 +20,7 @@ internal static partial class GenerateAdapter
 {
     public const string Command = "generate adapter";
 
-    public static async Task WriteAsync(Args args, string workingDirectory, TextWriter output)
+    public static async Task WriteAsync(Args args, string workingDirectory, TextWriter output, CancellationToken ct)
     {
         var name = args.Positional(1, "the vendor's name (AcmePrices)");
         if (!TypeName().IsMatch(name))
@@ -40,7 +40,7 @@ internal static partial class GenerateAdapter
         }
 
         var root = Files.AppRoot(workingDirectory);
-        var port = await FindPortAsync(root, portName, args.Flag("no-build"));
+        var port = await FindPortAsync(root, portName, args.Flag("no-build"), ct);
         var adapters = Destination(root, workingDirectory, "Adapter", args.Option("project"), "--project", "the Adapter project it's written in");
         if (!References(File.ReadAllText(adapters), port.Project))
         {
@@ -50,11 +50,11 @@ internal static partial class GenerateAdapter
         var tests = Files.ProjectsOf(root, "Test") is { Count: 0 } && args.Option("tests") is null
             ? null
             : Destination(root, workingDirectory, "Test", args.Option("tests"), "--tests", "the Test project its test is written in");
-        var xunit = tests is null ? false : await XunitAsync(tests);
+        var xunit = tests is null ? false : await XunitAsync(tests, ct);
         var scaffold = new Scaffold(name, port, Files.RootNamespace(adapters), tests is null ? null : Files.RootNamespace(tests), args.Flag("billed"), xunit);
         var adapterFile = Path.Combine(Path.GetDirectoryName(adapters)!, $"{name}.cs");
         var testFile = tests is null ? null : Path.Combine(Path.GetDirectoryName(tests)!, $"{name}Tests.cs");
-        var serving = await ServingAsync(root, port, args.Flag("no-build"));
+        var serving = await ServingAsync(root, port, args.Flag("no-build"), ct);
         var own = serving.FirstOrDefault(s => s.Project == adapters && s.Type == $"{scaffold.Namespace}.{scaffold.AdapterClass}");
         Theirs(root, adapterFile, testFile, scaffold, port, own is not null);
         Competing(serving.Where(s => s != own).ToList(), scaffold, port);
@@ -157,7 +157,7 @@ internal static partial class GenerateAdapter
 
     internal sealed record PortParameter(string Name, string Type, bool Cancellation);
 
-    private static async Task<Port> FindPortAsync(string root, string name, bool noBuild)
+    private static async Task<Port> FindPortAsync(string root, string name, bool noBuild, CancellationToken ct)
     {
         var applications = Files.ProjectsOf(root, "Application");
         if (applications.Count == 0)
@@ -167,7 +167,7 @@ internal static partial class GenerateAdapter
         List<Port> found = [];
         foreach (var project in applications)
         {
-            var build = await CatalogCommand.BuildAsync(project, noBuild);
+            var build = await CatalogCommand.BuildAsync(project, noBuild, ct);
             found.AddRange(ReadPorts(build.Target, build.Packages, project, name));
         }
         return found switch
@@ -749,12 +749,12 @@ internal static partial class GenerateAdapter
     private sealed record Serving(string Project, string Type, string? Name);
 
     /// <summary>What serves the port in every Adapter project, read from their builds: the port's own full name, whatever a source spells.</summary>
-    private static async Task<List<Serving>> ServingAsync(string root, Port port, bool noBuild)
+    private static async Task<List<Serving>> ServingAsync(string root, Port port, bool noBuild, CancellationToken ct)
     {
         List<Serving> found = [];
         foreach (var project in Files.ProjectsOf(root, "Adapter"))
         {
-            var build = await CatalogCommand.BuildAsync(project, noBuild);
+            var build = await CatalogCommand.BuildAsync(project, noBuild, ct);
             var graph = CatalogCommand.Graph(build.Target, build.Packages);
             using var context = new MetadataLoadContext(new PathAssemblyResolver([.. CatalogCommand.Frameworks(), .. graph]));
             try
@@ -814,18 +814,10 @@ internal static partial class GenerateAdapter
     /// Whether the Test project imports Xunit for every file; it must reference xunit.v3 itself, whose TestContext and
     /// runner the test is written for, or it's named before anything is written.
     /// </summary>
-    private static async Task<bool> XunitAsync(string tests)
+    private static async Task<bool> XunitAsync(string tests, CancellationToken ct)
     {
-        var start = new System.Diagnostics.ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var argument in new[] { "msbuild", tests, "-getItem:PackageReference", "-getItem:Using", "-nologo" })
-        {
-            start.ArgumentList.Add(argument);
-        }
-        using var process = System.Diagnostics.Process.Start(start) ?? throw new CliException("Couldn't start dotnet.");
-        var read = process.StandardOutput.ReadToEndAsync();
-        var errors = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        var (stdout, _) = (await read, await errors);
+        var stdout = (await Child.RunAsync(Child.Dotnet(["msbuild", tests, "-getItem:PackageReference", "-getItem:Using", "-nologo", .. Child.NoNodeReuse]),
+            Child.Evaluate, ct)).Output;
         List<string> Items(JsonElement items, string kind) => items.TryGetProperty(kind, out var list)
             ? [.. list.EnumerateArray().Select(r => r.GetProperty("Identity").GetString() ?? "")]
             : [];

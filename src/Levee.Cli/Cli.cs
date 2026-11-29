@@ -14,8 +14,11 @@ internal static class Cli
         public IReadOnlyList<string> Name { get; } = [.. Synopsis[0].Split(' ').Skip(2).TakeWhile(w => w.Length > 0 && char.IsLower(w[0]))];
     }
 
-    /// <summary>Where a command runs, what it writes to, and what a person types, when there's one at a terminal.</summary>
-    internal sealed record Call(string Directory, TextWriter Output, TextWriter Error, TextReader? Terminal);
+    /// <summary>
+    /// Where a command runs, what it writes to, what a person types (when there's one at a terminal), and what stops it: its
+    /// processes are killed, and the cancellation names the one running.
+    /// </summary>
+    internal sealed record Call(string Directory, TextWriter Output, TextWriter Error, TextReader? Terminal, CancellationToken Cancelled);
 
     private static Func<Args, Call, Task<int>> Done(Action<Args, string, TextWriter> run) => (a, call) =>
     {
@@ -23,7 +26,8 @@ internal static class Cli
         return Task.FromResult(0);
     };
 
-    private static Func<Args, Call, Task<int>> Coded(Func<Args, string, TextWriter, Task<int>> run) => (a, call) => run(a, call.Directory, call.Output);
+    private static Func<Args, Call, Task<int>> Coded(Func<Args, string, TextWriter, CancellationToken, Task<int>> run) =>
+        (a, call) => run(a, call.Directory, call.Output, call.Cancelled);
 
     private static readonly Func<Args, Call, Task<int>> DbRun = Done((a, _, output) => Db.Run(a, output));
 
@@ -35,7 +39,7 @@ internal static class Cli
         new(["dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [--tool] [--output DIR]",
              "                       [--package-source SOURCE] [--no-build] [--ask | --defaults]"],
             "An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project and a Tool project. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.",
-            (a, call) => NewApp.RunAsync(a, call.Directory, call.Output, call.Error, call.Terminal)),
+            (a, call) => NewApp.RunAsync(a, call.Directory, call.Output, call.Error, call.Terminal, call.Cancelled)),
         new(["dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)",
              "                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...]"],
             "The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects.",
@@ -45,14 +49,14 @@ internal static class Cli
             "A vendor's adapter of a port, read from its build: the typed client, the adapter, its setup and selection, and a test over a fake of the vendor's wire. Previews the diff until --write; never overwrites.",
             async (a, call) =>
             {
-                await GenerateAdapter.WriteAsync(a, call.Directory, call.Output);
+                await GenerateAdapter.WriteAsync(a, call.Directory, call.Output, call.Cancelled);
                 return 0;
             }),
         new(["dotnet levee catalog [PROJECT | ASSEMBLY | DIRECTORY] [--no-build] [--json | --write]"],
             "Every operation a Host (by default, the app's one Host) can see, read from its build. --json prints the catalog as it's published; --write publishes it, to catalog.json beside the project.",
             async (a, call) =>
             {
-                await CatalogCommand.RunAsync(a, call.Directory, call.Output);
+                await CatalogCommand.RunAsync(a, call.Directory, call.Output, call.Cancelled);
                 return 0;
             }),
         new(["dotnet levee diff [PROJECT] [--no-build] [--json]"],
@@ -108,7 +112,8 @@ internal static class Cli
         typeof(Cli).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 
     /// <param name="terminal">What a person types, when there's one at a terminal: only then does a command ask.</param>
-    public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, string workingDirectory, TextReader? terminal = null)
+    public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, string workingDirectory, TextReader? terminal = null,
+        CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(output);
@@ -120,7 +125,7 @@ internal static class Cli
         }
         try
         {
-            return await Find(args).Run(Args.Parse(args.Skip(1)), new Call(workingDirectory, output, error, terminal));
+            return await Find(args).Run(Args.Parse(args.Skip(1)), new Call(workingDirectory, output, error, terminal, ct));
         }
         catch (CliException e)
         {
