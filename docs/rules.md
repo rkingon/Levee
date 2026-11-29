@@ -726,9 +726,10 @@ So these are refused, each where it's written:
 
 What the caller passes the action's parameters is the caller's to take from what the operation was asked (a send id
 its input carries); the client holds the rest before a send, and its last handler holds every attempt to the key it was
-taken with. A key names each distinct send the app means, so it's a send id the operation that decides to send makes
-and keeps (in the job's input, or on the aggregate), not only the id of what it's about: a subscription's charge keyed
-by the subscription alone is charged once, whatever the billing periods after
+taken with. A key names each distinct send the app means: give each intended send its own stable key, made of what
+durably names it (the subscription and its billing period, the id of the event that calls for it) and kept in the job's
+input or on the aggregate; the entity's id alone only for an action meant once per entity, ever. A subscription's charge
+keyed by the subscription alone is charged once, whatever the billing periods after
 ([what a key names](providers.md#what-a-key-names)).
 
 ```csharp
