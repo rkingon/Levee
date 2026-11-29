@@ -74,9 +74,15 @@ public sealed class Member
 
     public bool Lead { get; private set; }
 
+    /// <summary>A value on the member's own row: its columns, audited as each changes.</summary>
+    public Standing Standing { get; private set; } = new("member");
+
     internal bool Promote()
     {
         Lead = true;
+        Standing = new("lead");
         return true;
     }
 }
+
+public sealed record Standing(string Rank);

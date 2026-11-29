@@ -45,24 +45,31 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   (`context.NewId()`), where EF's convention would take a new child with its id set for one already written. JSON complex
   types stay, for a value with no constraint of its own; the guidance leads with child rows.
 - Any change to a child row is a write of its root's row, once per aggregate per save (each flush a save of its own):
-  before EF writes, the unit of work writes each root whose children alone changed (`update ... set id = id where id =
-  @id and xmin = @read`, its new `xmin` carried back so EF neither writes it again nor finds it moved) and locks each root
-  EF writes itself (`select ... for update`, the same `where`), in one order (table, then key), so a stale aggregate writes
-  none of its rows, `store.stale`, and two saves over the same aggregates never deadlock. A versioned operation is held to
-  its root through a child's change as through the root's own.
-- A root written as changed is checked as loaded whole against the store, under its lock: its children's keys in the
-  table are the ones tracked under it. A filtered or partial include (`Include(t => t.Members.Where(...))`, `Take`), a
-  subset loaded by hand, or a child read apart and attached (`Attach`, `Update`) is refused as it saves, with its fix. A
+  before EF writes, the unit of work writes each root EF won't (unchanged, or changed only in a property EF doesn't write
+  after an insert: `update ... set name = name where id = @id and xmin = @read`, a column of its own, never an identity
+  key; its new `xmin` carried back so EF neither writes it again nor finds it moved) and locks each root EF writes itself
+  (`select ... for update`, the same `where`), in one order (table, then key as stored, text ordinally), so a stale
+  aggregate writes none of its rows, `store.stale`, and two saves over the same aggregates never deadlock. Across an
+  operation's flushes, two operations taking the same aggregates in opposite orders can deadlock: Postgres refuses one,
+  `store.contention`, to be tried again. `xmin` is the transaction's, so two flushes in one operation leave one version.
+  A versioned operation is held to its root through a child's change as through the root's own. A save another
+  interceptor suppressed fails the operation.
+- A root written or deleted is checked as loaded whole against the store, under its lock, in one query per child type:
+  its children's keys in the table are the ones tracked under it, each tracked as a query read it or as the operation
+  wrote it. A filtered or partial include (`Include(t => t.Members.Where(...))`, `Take`), a subset loaded by hand, or a
+  child read apart and attached, updated, given a state by hand, or attached again after `ChangeTracker.Clear` is refused
+  as it saves, with its fix; so is a root deleted without its children, whose rows the store's cascade would take unseen. A
   child changed or added apart from its root (the root not tracked), or moved to another root (its key changed, or the
   child taken from one collection into another), is refused before anything is written. `ExecuteUpdate` and
-  `ExecuteDelete` of a child table are refused as they're compiled: they'd move no version, where one of a root's table
+  `ExecuteDelete` of a child table, or through a projection, are refused as they're compiled: they'd move no version, where one of a root's table
   moves that root's. Raw SQL against a child table runs past the version, as it does against a root's.
 - Start refuses every other shape a child could take, each with its fix: grandchildren (a child navigating to, or a row
   keyed to, a child), many-to-many links, a child split across tables, sharing one, or on a view, inheritance, owned types
   (`OwnsMany`, `OwnsOne`, on a root or a child), two collections of one child type, a child held by two roots, a child's
   own cascade or set-null key, a navigation from a child to anything but its root, an optional or restricted key to the
-  root, a composite child key, auto-include turned off, a single entity part, and an entity deleted with a root (a cascade
-  key) that the root doesn't hold. A save interceptor registered after Levee's is refused at start: what it changed as a
+  root, a composite child key, auto-include turned off, a single entity part, a child or root read from a view, SQL or a
+  function, a JSON or optional complex type on a child, a root with children keyed by more than one column or with no
+  column of its own to write, and an entity, owned or not, deleted with a root (a cascade key) that the root doesn't hold. A save interceptor registered after Levee's is refused at start: what it changed as a
   save began was written past the version.
 - A child table carries its root's scope, held to it by a key over the root's id and scope
   (`LeveeSchema.ChildOf("team_members", "team_id", "teams", "id", "tenant")`, `migrationBuilder.HoldChildToRoot(...)`,
@@ -71,8 +78,9 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   a child table without that key, or held by other policies than its root's, is refused with its fix.
 - A child's change is its root's in the audit and in `IAggregateHistory`: the record names the root's aggregate, and
   `levee_audit_part` (added by `LeveeSchema.Upgrade`, filled by `levee_audit_write`) keeps each child row the write
-  saved, by its table and key: added, changed or removed, and each property that write set, from what to what, as stored;
-  a `[Secret]` or `[Personal]` property by its marker.
+  saved, by its table and key: added, changed or removed, and each column that write set (a complex type's member by its
+  path, `Standing.Rank`), from what to what, as stored and as the save wrote it (what the store makes, an identity, read as
+  EF finishes); a `[Secret]` or `[Personal]` property by its marker.
 - **Breaking:** what a save writes is fixed as EF begins writing it, after the context's `SavingChanges` callbacks: the
   roots then added, changed or deleted, each held by EF's row count. A versioned operation is held at that one point, a
   callback's change before it included. From then until the save ends, a callback that tracks a root or moves one's state

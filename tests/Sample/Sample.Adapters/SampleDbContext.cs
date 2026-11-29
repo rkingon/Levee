@@ -24,7 +24,7 @@ public sealed class SampleDbContext(DbContextOptions<SampleDbContext> options) :
         create table {TeamsTable} (id uuid primary key, tenant text not null, name text not null);
         {LeveeSchema.Isolation(TeamsTable, "tenant")}
         create table {MembersTable} (id uuid primary key, team_id uuid not null references {TeamsTable} (id) on delete cascade, tenant text not null,
-          email text not null, lead boolean not null default false, unique (team_id, email));
+          email text not null, lead boolean not null default false, rank text not null, unique (team_id, email));
         {LeveeSchema.Isolation(MembersTable, "tenant")}
         {LeveeSchema.ChildOf(MembersTable, "team_id", TeamsTable, "id", "tenant")}
         """;
@@ -65,6 +65,7 @@ public sealed class SampleDbContext(DbContextOptions<SampleDbContext> options) :
             e.Property(m => m.Tenant).HasColumnName("tenant");
             e.Property(m => m.Email).HasColumnName("email");
             e.Property(m => m.Lead).HasColumnName("lead");
+            e.ComplexProperty(m => m.Standing, s => s.Property(x => x.Rank).HasColumnName("rank"));
             e.HasIndex(m => new { m.TeamId, m.Email }).IsUnique();
         });
     }

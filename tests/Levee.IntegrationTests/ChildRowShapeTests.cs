@@ -1,5 +1,6 @@
 using Levee.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace Levee.IntegrationTests;
 
@@ -31,13 +32,41 @@ public sealed class ChildRowShapeTests
         { nameof(NotIncludedDb), "Invoice.Lines isn't loaded with Invoice" },
         { nameof(SingleChildDb), "Invoice.Summary navigates to one LineNote, an entity, from an aggregate root" },
         { nameof(StrayChildDb), "Line is deleted with Invoice (a cascade key) but isn't one of its child rows" },
+        { nameof(TableAndViewChildDb), "Line, a child row of Invoice.Lines, is mapped to no table, split across several, read from somewhere else" },
+        { nameof(ViewedRootDb), "Invoice is an aggregate root mapped to no table, split across several, or read from somewhere else than its table" },
+        { nameof(OwnedStrayDb), "StickerNote is deleted with Invoice (a cascade key) but isn't one of its child rows" },
+        { nameof(ColumnsItemsDb), null },
+        { nameof(JsonItemsDb), "Item.Size, on Item, a child row of Basket.Items, is a complex type kept in JSON or one that may be absent" },
+        { nameof(OptionalItemsDb), "Item.Extra, on Item, a child row of Basket.Items, is a complex type kept in JSON or one that may be absent" },
+        { nameof(CompositeRootDb), "Basket holds child rows (Items) but is keyed by more than one column" },
+        { nameof(IdentityOnlyRootDb), "Scorecard holds child rows (Marks), so a change to one is written as a write of Scorecard's row, but it has no column it may set to itself" },
     };
+
+    public static TheoryData<Type, ValueGenerated> Keys() => new()
+    {
+        { typeof(IntPagesDb), ValueGenerated.OnAdd },
+        { typeof(LongPagesDb), ValueGenerated.OnAdd },
+        { typeof(TextPagesDb), ValueGenerated.Never },
+        { typeof(TypedPagesDb), ValueGenerated.Never },
+    };
+
+    /// <summary>A child keyed by any one column the model can build: the convention leaves the app's Guid id alone, and an identity the store's.</summary>
+    [Theory]
+    [MemberData(nameof(Keys))]
+    public void A_child_is_keyed_by_one_column_of_any_type(Type context, ValueGenerated generated)
+    {
+        using var db = (DbContext)Activator.CreateInstance(context, new DbContextOptionsBuilder().UseNpgsql("Host=unused").Options)!;
+
+        Assert.Null(AggregateLanguage.Problem(db.Model));
+        Assert.Equal(generated, db.Model.GetEntityTypes().Single(e => e.ClrType.Name.StartsWith("Page", StringComparison.Ordinal)).FindPrimaryKey()!.Properties[0].ValueGenerated);
+    }
 
     [Theory]
     [MemberData(nameof(Shapes))]
     public void A_child_row_is_mapped_in_one_shape(string context, string? refused)
     {
-        using var db = (DbContext)Activator.CreateInstance(typeof(ChildRowShapeTests).Assembly.GetType($"Levee.IntegrationTests.{context}")!,
+        using var db = (DbContext)Activator.CreateInstance(typeof(ChildRowShapeTests).Assembly.GetType($"Levee.IntegrationTests.{context}")
+            ?? typeof(ChildRowShapeTests).Assembly.GetTypes().Single(t => t.Name == context),
             new DbContextOptionsBuilder().UseNpgsql("Host=unused").Options)!;
 
         var problem = AggregateLanguage.Problem(db.Model);
@@ -330,4 +359,175 @@ public sealed class StrayChildDb(DbContextOptions options) : DbContext(options)
             e.HasOne<Invoice>().WithMany().HasForeignKey(l => l.InvoiceId);
         });
     }
+}
+
+public sealed class TableAndViewChildDb(DbContextOptions options) : InvoicesDb(options)
+{
+    protected override void Shape(ModelBuilder modelBuilder) => modelBuilder.Entity<Line>().ToView("lines_read");
+}
+
+public sealed class ViewedRootDb(DbContextOptions options) : InvoicesDb(options)
+{
+    protected override void Shape(ModelBuilder modelBuilder) => modelBuilder.Entity<Invoice>().ToTable("invoices").ToView("invoices_read");
+}
+
+/// <summary>A label of no aggregate, owning a note deleted with an invoice: an owned dependent the invoice doesn't hold.</summary>
+public sealed class Sticker
+{
+    public Guid Id { get; private set; }
+
+    public StickerNote Note { get; private set; } = new();
+}
+
+public sealed class StickerNote
+{
+    public Guid InvoiceId { get; private set; }
+
+    public string Text { get; private set; } = "";
+}
+
+public sealed class OwnedStrayDb(DbContextOptions options) : InvoicesDb(options)
+{
+    protected override void Shape(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<Sticker>().OwnsOne(l => l.Note, n => n.HasOne<Invoice>().WithMany().HasForeignKey(x => x.InvoiceId).OnDelete(DeleteBehavior.Cascade));
+}
+
+public sealed class Basket : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public string Tenant { get; private set; } = "";
+
+    public List<Item> Items { get; private set; } = [];
+}
+
+public sealed class Item
+{
+    public Guid Id { get; private set; }
+
+    public Guid BasketId { get; private set; }
+
+    public string BasketTenant { get; private set; } = "";
+
+    public Size Size { get; private set; } = new(1, 1);
+
+    public Size? Extra { get; private set; }
+}
+
+public sealed record Size(int Width, int Height);
+
+public class ColumnsItemsDb(DbContextOptions options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Basket>().HasMany(b => b.Items).WithOne().HasForeignKey(i => i.BasketId).IsRequired();
+        modelBuilder.Entity<Item>(e =>
+        {
+            e.Ignore(i => i.BasketTenant);
+            e.Ignore(i => i.Extra);
+            Sized(e);
+        });
+    }
+
+    protected virtual void Sized(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<Item> item) => item.ComplexProperty(i => i.Size);
+}
+
+public sealed class JsonItemsDb(DbContextOptions options) : ColumnsItemsDb(options)
+{
+    protected override void Sized(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<Item> item) => item.ComplexProperty(i => i.Size, s => s.ToJson());
+}
+
+public sealed class OptionalItemsDb(DbContextOptions options) : ColumnsItemsDb(options)
+{
+    protected override void Sized(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<Item> item)
+    {
+        item.ComplexProperty(i => i.Size);
+        item.ComplexProperty(i => i.Extra);
+    }
+}
+
+public sealed class CompositeRootDb(DbContextOptions options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Basket>().HasKey(b => new { b.Id, b.Tenant });
+        modelBuilder.Entity<Basket>().HasMany(b => b.Items).WithOne().HasForeignKey(i => new { i.BasketId, i.BasketTenant }).IsRequired();
+        modelBuilder.Entity<Item>(e =>
+        {
+            e.Ignore(i => i.Extra);
+            e.ComplexProperty(i => i.Size);
+        });
+    }
+}
+
+public sealed class Scorecard : IAggregateRoot
+{
+    public long Id { get; private set; }
+
+    public List<Mark> Marks { get; private set; } = [];
+}
+
+public sealed class Mark
+{
+    public Guid Id { get; private set; }
+
+    public long TallyId { get; private set; }
+}
+
+/// <summary>A tally whose only column is its identity: nothing of its row the app may set to itself.</summary>
+public sealed class IdentityOnlyRootDb(DbContextOptions options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<Scorecard>().HasMany(t => t.Marks).WithOne().HasForeignKey(m => m.TallyId).IsRequired();
+}
+
+public sealed class Book<TKey> : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public string Tenant { get; private set; } = "";
+
+    public List<Page<TKey>> Pages { get; private set; } = [];
+}
+
+public sealed class Page<TKey>
+{
+    public TKey Id { get; private set; } = default!;
+
+    public Guid BookId { get; private set; }
+}
+
+public readonly record struct PageId(Guid Value);
+
+public abstract class PagesDb<TKey>(DbContextOptions options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Book<TKey>>().HasMany(b => b.Pages).WithOne().HasForeignKey(p => p.BookId).IsRequired();
+        Keyed(modelBuilder.Entity<Page<TKey>>());
+    }
+
+    protected virtual void Keyed(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<Page<TKey>> page)
+    {
+    }
+}
+
+public sealed class IntPagesDb(DbContextOptions options) : PagesDb<int>(options);
+
+public sealed class LongPagesDb(DbContextOptions options) : PagesDb<long>(options);
+
+public sealed class TextPagesDb(DbContextOptions options) : PagesDb<string>(options);
+
+public sealed class TypedPagesDb(DbContextOptions options) : PagesDb<PageId>(options)
+{
+    protected override void Keyed(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<Page<PageId>> page) =>
+        page.Property(p => p.Id).HasConversion(id => id.Value, value => new PageId(value));
 }

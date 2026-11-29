@@ -231,6 +231,10 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal("false", await Part("added", "Lead,to"));
         Assert.Equal("false", await Part("changed", "Lead,from"));
         Assert.Equal("true", await Part("changed", "Lead,to"));
+        Assert.Equal("member", await Part("changed", "Standing.Rank,from"));
+        Assert.Equal("lead", await Part("changed", "Standing.Rank,to"));
+        Assert.Equal("member", await Part("added", "Standing.Rank,to"));
+        Assert.Equal("lead", await Part("removed", "Standing.Rank,from"));
         Assert.Equal("[personal]", await Part("removed", "Email,from"));
         Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_audit_part where changes::text like '%example.com%'"));
     }
@@ -255,7 +259,7 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal(0, await postgres.CountAsync("select count(*) from team_members where id = $1 or (team_id = $2 and lead)", added, team));
     }
 
-    public static TheoryData<string> Partial() => ["filtered", "taken", "loaded-in-part", "attached"];
+    public static TheoryData<string> Partial() => ["filtered", "taken", "loaded-in-part", "attached", "attached-all", "cleared", "state-by-hand", "remove-partial"];
 
     /// <summary>A tracked team doesn't prove its members are all there: each way of holding some of them is refused at its save.</summary>
     [Theory]
@@ -309,7 +313,10 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal(1, await postgres.CountAsync("select count(*) from team_members where team_id = $1", team));
     }
 
-    public static TheoryData<string, bool> SetBased() => new() { { "update-members", false }, { "delete-members", false }, { "update-teams", true } };
+    public static TheoryData<string, bool> SetBased() => new()
+    {
+        { "update-members", false }, { "delete-members", false }, { "update-through-projection", false }, { "update-teams", true },
+    };
 
     [Theory]
     [MemberData(nameof(SetBased))]
@@ -331,7 +338,8 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         else
         {
             Assert.Equal(ErrorKind.Internal, sent.Error!.Kind);
-            Assert.Contains("writes Member rows of Team's aggregate set-based", Logged, StringComparison.Ordinal);
+            Assert.Contains(act == "update-through-projection" ? "writes set-based through a projection" : "writes Member rows of Team's aggregate set-based",
+                Logged, StringComparison.Ordinal);
             Assert.Equal(1, await postgres.CountAsync("select count(*) from team_members where team_id = $1 and not lead", team));
         }
     }
@@ -410,7 +418,7 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
             await using var tx = await db.BeginTransactionAsync(Ct);
             await using var insert = new NpgsqlCommand(
                 (scoped ? $"select set_config('levee.scope', '{elsewhere}', true); " : "")
-                + $"insert into team_members (id, team_id, tenant, email) values ('{Guid.CreateVersion7()}', '{team}', '{elsewhere}', 'x@example.com')", db, tx);
+                + $"insert into team_members (id, team_id, tenant, email, rank) values ('{Guid.CreateVersion7()}', '{team}', '{elsewhere}', 'x@example.com', 'member')", db, tx);
             try
             {
                 await insert.ExecuteNonQueryAsync(Ct);
@@ -430,37 +438,129 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Single(read.Value.Members);
     }
 
+    [Fact]
+    public async Task A_team_removed_whole_keeps_each_member_it_removed_in_its_history()
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (team, members) = await TeamAsync(dispatcher, tenant, ada, 2);
+
+        var removed = await dispatcher.SendAsync(new TeamProbe(tenant, team, "remove-whole", null, null), ada, Ct);
+
+        Assert.True(removed.IsSuccess, Logged);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from team_members where team_id = $1", team));
+        Assert.Equal(2, await postgres.CountAsync(
+            "select count(*) from levee_audit_part where root_id = $1 and change = 'removed' and part_id = any($2)", team.ToString(), members.Select(m => m.ToString()).ToArray()));
+    }
+
+    [Fact]
+    public async Task Two_operations_flushing_the_same_two_teams_in_opposite_orders_answer_one_contention_to_try_again()
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (first, a) = await TeamAsync(dispatcher, tenant, ada, 1);
+        var (second, b) = await TeamAsync(dispatcher, tenant, ada, 1);
+
+        // Each flushes one team, waits until the other has flushed its own, then flushes the other's: each save is in order, the two together aren't.
+        var both = await Task.WhenAll(
+            dispatcher.SendAsync(new TeamProbe(tenant, first, "flush-each", a[0], second, b[0]), ada, Ct),
+            dispatcher.SendAsync(new TeamProbe(tenant, second, "flush-each", b[0], first, a[0]), ada, Ct));
+
+        Assert.Single(both, r => r.IsSuccess);
+        var lost = Assert.Single(both, r => !r.IsSuccess).Error!;
+        Assert.Equal((ErrorKind.Unavailable, LeveeErrors.Contention), (lost.Kind, lost.Code));
+    }
+
+    [Fact]
+    public async Task A_save_another_interceptor_suppressed_fails_the_operation()
+    {
+        using var host = Build(before: o => o.AddInterceptors(new SuppressesWhenArmed()));
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (team, _) = await TeamAsync(dispatcher, tenant, ada, 1);
+        SuppressesWhenArmed.Armed[new TeamId(team)] = true;
+
+        var refused = await dispatcher.SendAsync(new TeamProbe(tenant, team, "rename", null, null), ada, Ct);
+
+        Assert.Equal(ErrorKind.Internal, refused.Error!.Kind);
+        Assert.Contains("suppressed the unit of work's save", Logged, StringComparison.Ordinal);
+        Assert.Equal("crew", await postgres.TextAsync("select name from teams where id = $1", team));
+    }
+
+    [Fact]
+    public async Task The_audit_keeps_what_a_save_wrote_not_what_a_callback_changed_after()
+    {
+        using var host = Build(before: o => o.AddInterceptors(new DemotesAfterSaving()));
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (team, members) = await TeamAsync(dispatcher, tenant, ada, 1);
+        DemotesAfterSaving.Armed[new TeamId(team)] = true;
+
+        var promoted = await dispatcher.SendAsync(new TeamProbe(tenant, team, "promote", members[0], null), ada, Ct);
+
+        Assert.True(promoted.IsSuccess, Logged);
+        Assert.Equal(1, await postgres.CountAsync(
+            "select count(*) from levee_audit_part where root_id = $1 and part_id = $2 and change = 'changed' and changes #>> '{Lead,from}' = 'false' "
+            + "and changes #>> '{Lead,to}' = 'true' and changes #>> '{Standing.Rank,to}' = 'lead'", team.ToString(), members[0].ToString()));
+    }
+
     public static TheoryData<string, string> Unheld() => new()
     {
-        { nameof(UnkeyedCrewsDb), "unkeyed_hands, where Crew's Hands are kept, has no key to unkeyed_crews over Crew's id and its scope (tenant)" },
+        { nameof(UnkeyedCrewsDb), "unkeyed_hands, where Crew's Hands are kept, has no validated key to unkeyed_crews, over columns that can't be null, of Crew's id and its scope (tenant)" },
         { nameof(SharedCrewsDb), "shared_hands, where Crew's Hands are kept, isn't held by the policies shared_crews is" },
+        { nameof(NullableCrewsDb), "nullable_hands, where Crew's Hands are kept, has no validated key to nullable_crews, over columns that can't be null" },
+        { nameof(UnvalidatedCrewsDb), "unvalidated_hands, where Crew's Hands are kept, has no validated key to unvalidated_crews, over columns that can't be null" },
     };
 
     [Theory]
     [MemberData(nameof(Unheld))]
     public async Task A_child_table_not_held_to_its_roots_scope_fails_before_the_first_operation(string context, string refused)
     {
-        var (crews, hands) = context == nameof(UnkeyedCrewsDb) ? ("unkeyed_crews", "unkeyed_hands") : ("shared_crews", "shared_hands");
+        var prefix = context.Replace("CrewsDb", "", StringComparison.Ordinal).ToLowerInvariant();
+        var (crews, hands) = ($"{prefix}_crews", $"{prefix}_hands");
         if (await postgres.CountAsync("select count(*) from pg_class where relname = $1", crews) == 0)
         {
+            var held = context switch
+            {
+                nameof(UnkeyedCrewsDb) => LeveeSchema.Isolation(hands, "tenant"),
+                nameof(SharedCrewsDb) => LeveeSchema.Shared(hands) + LeveeSchema.ChildOf(hands, "crew_id", crews, "id", "tenant"),
+                // A key Postgres never checked against the rows already there.
+                nameof(UnvalidatedCrewsDb) => LeveeSchema.Isolation(hands, "tenant")
+                    + $"alter table {crews} add unique (id, tenant); alter table {hands} add foreign key (crew_id, tenant) references {crews} (id, tenant) not valid;",
+                _ => LeveeSchema.Isolation(hands, "tenant") + LeveeSchema.ChildOf(hands, "crew_id", crews, "id", "tenant"),
+            };
             await postgres.ExecuteAsync($"""
                 create table {crews} (id uuid primary key, tenant text not null);
                 {LeveeSchema.Isolation(crews, "tenant")}
-                create table {hands} (id uuid primary key, crew_id uuid not null references {crews} (id) on delete cascade, tenant text not null);
-                {(context == nameof(UnkeyedCrewsDb) ? LeveeSchema.Isolation(hands, "tenant") : LeveeSchema.Shared(hands) + LeveeSchema.ChildOf(hands, "crew_id", crews, "id", "tenant"))}
+                create table {hands} (id uuid primary key, crew_id uuid not null references {crews} (id) on delete cascade,
+                  tenant text {(context == nameof(NullableCrewsDb) ? "" : "not null")});
+                {held}
                 """);
         }
         var builder = Host.CreateApplicationBuilder();
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
-        if (context == nameof(UnkeyedCrewsDb))
+        void Use<TContext>()
+            where TContext : DbContext
         {
-            builder.Services.AddDbContext<UnkeyedCrewsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
-            builder.Services.AddLeveePostgres<UnkeyedCrewsDb>();
+            builder.Services.AddDbContext<TContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+            builder.Services.AddLeveePostgres<TContext>();
         }
-        else
+        switch (context)
         {
-            builder.Services.AddDbContext<SharedCrewsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
-            builder.Services.AddLeveePostgres<SharedCrewsDb>();
+            case nameof(UnkeyedCrewsDb):
+                Use<UnkeyedCrewsDb>();
+                break;
+            case nameof(SharedCrewsDb):
+                Use<SharedCrewsDb>();
+                break;
+            case nameof(NullableCrewsDb):
+                Use<NullableCrewsDb>();
+                break;
+            default:
+                Use<UnvalidatedCrewsDb>();
+                break;
         }
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveeOxbow();
@@ -540,6 +640,37 @@ internal sealed class UnkeyedCrewsDb(DbContextOptions<UnkeyedCrewsDb> options) :
 /// <summary>Its hands keyed to a crew's scope, but shared across scopes where its crews are isolated.</summary>
 internal sealed class SharedCrewsDb(DbContextOptions<SharedCrewsDb> options) : CrewsDb(options, "shared_crews", "shared_hands");
 
+/// <summary>Its hands keyed to a crew's scope over a scope column that may be null, which exempts a row from the key.</summary>
+internal sealed class NullableCrewsDb(DbContextOptions<NullableCrewsDb> options) : CrewsDb(options, "nullable_crews", "nullable_hands");
+
+/// <summary>Its hands keyed to a crew's scope by a key never validated.</summary>
+internal sealed class UnvalidatedCrewsDb(DbContextOptions<UnvalidatedCrewsDb> options) : CrewsDb(options, "unvalidated_crews", "unvalidated_hands");
+
+/// <summary>An interceptor of the app's own, before Levee's: it suppresses a save of an armed team.</summary>
+internal sealed class SuppressesWhenArmed : SaveChangesInterceptor
+{
+    public static System.Collections.Concurrent.ConcurrentDictionary<TeamId, bool> Armed { get; } = new();
+
+    public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(eventData.Context!.ChangeTracker.Entries<Team>().Any(t => Armed.ContainsKey(t.Entity.Id)) ? InterceptionResult<int>.SuppressWithResult(0) : result);
+}
+
+/// <summary>An interceptor of the app's own, before Levee's: once a save of an armed team is written, it demotes its members on the objects.</summary>
+internal sealed class DemotesAfterSaving : SaveChangesInterceptor
+{
+    public static System.Collections.Concurrent.ConcurrentDictionary<TeamId, bool> Armed { get; } = new();
+
+    public override ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
+    {
+        // On the object itself, as the app's code would: the tracker hears nothing until it next looks.
+        foreach (var member in eventData.Context!.ChangeTracker.Entries<Sample.Domain.Member>().Where(m => Armed.ContainsKey(m.Entity.TeamId)).ToList())
+        {
+            typeof(Sample.Domain.Member).GetProperty(nameof(Sample.Domain.Member.Lead))!.SetValue(member.Entity, false);
+        }
+        return ValueTask.FromResult(result);
+    }
+}
+
 /// <summary>What a test does to a team, by name: each a way the unit of work holds a team's members to its version, or refuses.</summary>
 [Operation("probe.team", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
 public sealed record TeamProbe(string Tenant, Guid Team, string Act, Guid? Member, Guid? Other, Guid? OtherMember = null) : IOperation<string>, IScopedOperation
@@ -579,6 +710,21 @@ internal sealed class TeamProbeHandler(ITeamProbe teams, IFlush flush, IAggregat
             case "load":
                 await teams.FindAsync(id, ct);
                 break;
+            case "promote":
+                (await teams.FindAsync(id, ct)).Promote(operation.Member!.Value);
+                await flush.FlushAsync(ct);
+                break;
+            case "flush-each":
+            {
+                var mine = await teams.FindAsync(id, ct);
+                var theirs = await teams.FindAsync(new TeamId(operation.Other!.Value), ct);
+                mine.Promote(operation.Member!.Value);
+                await flush.FlushAsync(ct);
+                await Overlap.MeetAsync(operation.Team.CompareTo(operation.Other.Value) < 0 ? operation.Team : operation.Other.Value, ct);
+                theirs.Promote(operation.OtherMember!.Value);
+                await flush.FlushAsync(ct);
+                break;
+            }
             case "rename-and-add":
             {
                 var team = await teams.FindAsync(id, ct);
@@ -681,6 +827,49 @@ internal sealed class EfTeamProbe(SampleDbContext db) : ITeamProbe
                 db.Update(apart);
                 break;
             }
+            case "attached-all":
+            {
+                // Every member there, but read apart and attached: what they say they were isn't the store's.
+                var found = await db.Set<Team>().IgnoreAutoIncludes().SingleAsync(t => t.Id == team, ct);
+                foreach (var apart in await db.Set<Sample.Domain.Member>().AsNoTracking().Where(m => m.TeamId == team).ToListAsync(ct))
+                {
+                    db.Attach(apart);
+                    MembersOf(found).Add(apart);
+                }
+                found.Add(other!.Value, "x@example.com");
+                break;
+            }
+            case "cleared":
+            {
+                // Loaded whole, the tracker cleared, and the same instances attached again.
+                var found = await FindAsync(team, ct);
+                db.ChangeTracker.Clear();
+                db.Attach(found);
+                found.Add(other!.Value, "x@example.com");
+                break;
+            }
+            case "state-by-hand":
+            {
+                var found = await db.Set<Team>().IgnoreAutoIncludes().SingleAsync(t => t.Id == team, ct);
+                foreach (var apart in await db.Set<Sample.Domain.Member>().AsNoTracking().Where(m => m.TeamId == team).ToListAsync(ct))
+                {
+                    db.Entry(apart).State = EntityState.Unchanged;
+                    MembersOf(found).Add(apart);
+                }
+                found.Promote(member!.Value);
+                break;
+            }
+            case "remove-partial":
+                // Removed without its members loaded: the store's cascade would take rows the save never saw.
+                db.Remove(await db.Set<Team>().IgnoreAutoIncludes().SingleAsync(t => t.Id == team, ct));
+                break;
+            case "remove-whole":
+                db.Remove(await FindAsync(team, ct));
+                break;
+            case "update-through-projection":
+                await db.Set<Team>().Where(t => t.Id == team).SelectMany(t => t.Members, (t, m) => new { t, m })
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.m.Lead, true), ct);
+                break;
             case "loaded-whole":
             {
                 var found = await db.Set<Team>().IgnoreAutoIncludes().SingleAsync(t => t.Id == team, ct);

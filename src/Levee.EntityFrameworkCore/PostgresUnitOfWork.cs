@@ -593,7 +593,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     private sealed record Policy(string Name, string Command, bool Permissive, string Roles, string[] Columns, string? Using, string? Check);
 
     /// <summary>A key from a child table to its root's, column to column, as the policies write their names.</summary>
-    private sealed record Reference(string[] Child, string[] Root);
+    private sealed record Reference(string[] Child, string[] Root, bool Valid);
 
     /// <summary>
     /// Each child table held as its root is: its own policies the root's, over its own copy of the root's scope, and a key
@@ -623,7 +623,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                     select array(select quote_ident(a.attname) from unnest(c.conkey) with ordinality k(n, i)
                                  join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.n order by k.i) as "Child",
                       array(select quote_ident(a.attname) from unnest(c.confkey) with ordinality k(n, i)
-                            join pg_catalog.pg_attribute a on a.attrelid = c.confrelid and a.attnum = k.n order by k.i) as "Root"
+                            join pg_catalog.pg_attribute a on a.attrelid = c.confrelid and a.attnum = k.n order by k.i) as "Root",
+                      -- A key not validated proves nothing of the rows before it, and one over a null column holds no row at all.
+                      c.convalidated and not exists (select 1 from unnest(c.conkey) k(n)
+                        join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.n where not a.attnotnull) as "Valid"
                     from pg_catalog.pg_constraint c
                     where c.contype = 'f' and c.conrelid = to_regclass({childTable}) and c.confrelid = to_regclass({rootTable})
                     """).ToListAsync(ct);
@@ -632,7 +635,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 var pairs = part.Parent.Properties.Zip(part.Parent.PrincipalKey.Properties,
                     (c, r) => (Child: Ident(c.GetColumnName(childTableName)!), Root: Ident(r.GetColumnName(rootTableName)!))).ToList();
                 var scope = rootPolicies.SelectMany(p => p.Columns).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-                var held = references.FirstOrDefault(r => pairs.All(p => Paired(r, p.Child, p.Root)) && scope.All(c => r.Root.Contains(c, StringComparer.Ordinal)));
+                var held = references.FirstOrDefault(r => r.Valid && pairs.All(p => Paired(r, p.Child, p.Root)) && scope.All(c => r.Root.Contains(c, StringComparer.Ordinal)));
                 var (name, child, table) = (root.ClrType.Name, part.Type.ClrType.Name, childTableName.Name);
                 string Fix(string column) =>
                     $"Fix: give {table} its own copy of {rootTableName.Name}'s scope column, isolated as {rootTableName.Name} is "
@@ -642,8 +645,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 var example = scope.FirstOrDefault()?.Trim('"') ?? "tenant";
                 if (scope.Count > 0 && held is null)
                 {
-                    refusals.Add($"{table}, where {name}'s {part.Navigation.Name} are kept, has no key to {rootTableName.Name} over {name}'s id and its scope "
-                        + $"({string.Join(", ", scope)}), so a {child} of another scope could sit under a {name}, and a {name} would load without it. "
+                    refusals.Add($"{table}, where {name}'s {part.Navigation.Name} are kept, has no validated key to {rootTableName.Name}, over columns that can't be null, of {name}'s id "
+                        + $"and its scope ({string.Join(", ", scope)}), so a {child} of another scope could sit under a {name}, and a {name} would load without it. "
                         + Fix(example));
                     continue;
                 }

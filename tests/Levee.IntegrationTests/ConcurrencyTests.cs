@@ -623,7 +623,7 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
         { nameof(TptOrdersDb), "aggregate root in an inheritance hierarchy" },
         { nameof(DerivedRootDb), "aggregate root in an inheritance hierarchy" },
         { nameof(SplitOrdersDb), "split across several" },
-        { nameof(ChildTableDb), "is held by a key to Crate that's optional" },
+        { nameof(ChildTableDb), "Crate holds child rows (Slats), so a change to one is written as a write of Crate's row, but it has no column it may set to itself" },
         { nameof(RootReferenceDb), "Crate.Next navigates to Crate, another aggregate's root" },
         { nameof(OwnedTableDb), "Crate.Slats navigates to Slat, an owned type" },
         { nameof(OwnedSplitDb), "Crate.Lid navigates to Lid, an owned type" },
