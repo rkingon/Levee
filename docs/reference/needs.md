@@ -109,7 +109,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ### A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)
 
-- `[ProviderAction]`: [ProviderAction("name", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId). The key names each distinct send the app means: give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends, so every rerun of one send repeats it, a process's step run again included, and the next send gets its own; context.NewId() only in an operation that runs once, held by its caller's idempotency key; the entity's id alone only for an action meant once per entity, ever. ([Vendor calls: What a key names](../providers.md#what-a-key-names))
+- `[ProviderAction]`: [ProviderAction("name", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId). The key names each distinct send the app means: give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends, so every rerun of one send repeats it (a job's retry, a run after a crash) and the next send gets its own; context.NewId() only in an operation that runs once, held by an idempotency key (its caller's, or the one a process's step sends it under); the entity's id alone only for an action meant once per entity, ever. ([Vendor calls: What a key names](../providers.md#what-a-key-names))
 
 ### A vendor call that's billed per request
 
