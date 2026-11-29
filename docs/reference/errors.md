@@ -11,7 +11,7 @@ A transient failure may succeed if the same call is made later: jobs and `LeveeC
 | `caller.unconfirmed` | Unavailable | 503 | yes | A stream's caller couldn't be confirmed as it was rechecked (an identity lookup that failed or timed out): open it again. |
 | `conflict` | Conflict | 409 | no | The store refused a duplicate: what a repeated `Conflicts` write gets. |
 | `effects.undeclared` | Forbidden | 403 | no | A write through a read-only unit of work: the contract or the handler is wrong. |
-| `idempotency.invalid_key` | Validation | 400 | no | An idempotency key that isn't one: empty, longer than 255 characters, or holding a control character. |
+| `idempotency.invalid_key` | Validation | 400 | no | An idempotency key that isn't one (empty, longer than 255 characters, or holding a control character), or any key an anonymous caller sends: a key is held by a caller who signs in. |
 | `idempotency.mismatch` | Conflict | 409 | no | The idempotency key was sent before with other input: a key names one request. |
 | `idempotency.replayed` | Conflict | 409 | no | The request with this idempotency key was done already, and its result isn't kept: it carries a secret, shown once. |
 | `input.invalid` | Validation | 400 | no | The input couldn't be read as the operation's (malformed, a member missing or mistyped) or its own validation refused it; the error's fields say where. |

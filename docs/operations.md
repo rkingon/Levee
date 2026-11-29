@@ -119,9 +119,15 @@ stay the app's.
   generated `AddLeveeTestOperations()`. Only generated code builds the catalog (LEVEE020).
 - An app's own attributes marked `[OperationMetadata]` are captured into the catalog (`descriptor.Get<T>()`) and shown by
   `GET /ops` beside each operation's input and result schemas.
-- `IOperationOutcome` is told how every operation ended, after its unit of work committed or rolled back: its input as
-  the audit keeps it and, for a success, its `Result`, redacted the same way ([Security](security.md#redaction)). It runs
-  as no call's: what it keeps, it keeps by dispatching an operation of its own.
+
+## How an operation ended
+
+An `IOperationOutcome` is told how every operation ended, a refusal included, after its unit of work committed or rolled
+back, in a DI scope of its own. `OperationOutcome` carries the operation, its scope, the principal, the `Error` (null when
+it committed), its input as the audit keeps it and, for a success, its `Result`: what the caller got, with every
+`[Secret]` and `[Personal]` value redacted as the audit's copy is ([Security](security.md#redaction)). The caller waits for
+the recorders, together, up to `LeveeOptions.OutcomeTimeout` (5 seconds); past it they're cancelled and logged. It runs as
+no call's: what it keeps, it keeps by dispatching an operation of its own.
 
 ## What holds it
 

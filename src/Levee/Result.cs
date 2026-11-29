@@ -207,7 +207,7 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Conflict)]
     public const string ProviderUnexpectedResponse = "provider.unexpected_response";
 
-    /// <summary>An idempotency key that isn't one: empty, longer than 255 characters, or holding a control character.</summary>
+    /// <summary>An idempotency key that isn't one (empty, longer than 255 characters, or holding a control character), or any key an anonymous caller sends: a key is held by a caller who signs in.</summary>
     [LeveeCode(ErrorKind.Validation)]
     public const string InvalidIdempotencyKey = "idempotency.invalid_key";
 

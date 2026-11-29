@@ -110,8 +110,8 @@ key learns which it was ([postgres.md](postgres.md)).
 A vendor's call through `Levee.Http` is a client span of the same source, `<provider> <action>`, under its operation's,
 with a `levee.provider.attempt` event per attempt ([providers.md](providers.md)). Its operation is the one whose handler
 is running: a call's own admissions and policy run as no operation, so an operation sent from inside another's handler
-never counts as that handler's. A subscription's close isn't observed; a stream's failure mid-way is logged under its
-request's trace.
+never counts as that handler's. A stream's close has no span of its own (it's an observed product event,
+`subscription.close`); a stream's failure mid-way is logged under its request's trace.
 
 What's told to an app's listeners never changes a call: one that throws as it's told a span started or stopped, or a
 measurement, is logged as a warning, and the call ends as it would have, its result decided first.
@@ -195,9 +195,9 @@ aspire otel spans --dashboard-url <login url> --trace-id <trace> --format Json  
 
 ## Product events
 
-<!-- product-events: filled by levee-alpha5/product-events -->
-Coming in alpha.5: one event per dispatched call, read from the same observation the spans and the metric are written
-from.
+Every dispatched call is also a product event, from one of two sources: a committed write's is read from its audit
+record, and every other call's is observed, from the same observation its span and the metric are written from
+([Product events](events.md)).
 
 ## What holds it
 

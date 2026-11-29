@@ -2,10 +2,12 @@
 
 ## Levee decides
 
-Every operation is one Postgres transaction, read-only unless the operation declares a write, held by row-level security
-to the operation's scope and audited before it commits. Isolation is the database's, not a filter each query must
-remember: the app connects as a role that owns nothing and reaches only tables a policy holds (and, with jobs, Oxbow's
-queue), so a query that forgets its tenant still sees only the operation's rows.
+Every operation is one Postgres transaction, read-only unless the operation declares a write, and held by row-level
+security to the operation's scope (one tenant's rows, none, or a platform operation's every tenant); a write's audit
+record commits in it, and a read is observed, never audited. Isolation is the database's, not a filter each query must
+remember: the runtime role owns nothing and reaches only tables a policy holds (and, with jobs, Oxbow's queue), so a query
+that forgets its tenant still sees only its operation's scope. The owner migrates and grants; a drain reads every scope's
+audit as a role of its own ([The drains' role](#the-drains-role)).
 
 ## You write
 
@@ -180,8 +182,8 @@ dotnet levee db drain levee_drain    # LeveeSchema.DrainGrants("levee_drain")
 
 It reads `levee_audit` and `levee_audit_aggregate`, every scope's, through a policy of its own (`levee_drain_<role>`, for
 select, to that role alone), keeps its place in `levee_event_cursor` and what it rejected for good in
-`levee_event_rejected`, and reaches nothing else: none of the app's tables, no write to the audit. The grant refuses the
-runtime role itself. The runtime role's allow-list is untouched: the drain's policy names only the drain's role, and the
+`levee_event_rejected`. `DrainGrants` adds these and revokes nothing, so grant it to a fresh role, which then reaches
+nothing else: none of the app's tables, no write to the audit. The grant refuses the runtime role itself. The runtime role's allow-list is untouched: the drain's policy names only the drain's role, and the
 drains' tables are granted to it alone.
 
 Each record written from alpha.5's upgrade carries the transaction that wrote it (`txid xid8 default

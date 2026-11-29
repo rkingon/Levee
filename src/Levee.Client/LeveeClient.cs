@@ -50,7 +50,7 @@ public sealed class LeveeClientOptions
 [Brief("Another service, a CLI or a web calling the platform",
     Shape = "Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog, then SendAsync(operation) for a typed Result, a write retried under one idempotency key. Never an HttpClient of its own aimed at /ops.",
     Index = "`AddLeveeClient(...)`, then `LeveeClient.SendAsync(operation)`",
-    Doc = "docs/quickstart.md#Packages")]
+    Doc = "docs/clients.md#You write")]
 public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, LeveeClientOptions? options = null)
 {
     private readonly LeveeClientOptions _options = options ?? new();

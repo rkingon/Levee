@@ -335,7 +335,9 @@ internal static partial class ReferencePages
         }
         foreach (var property in type.Members.OfType<PropertyDeclarationSyntax>()
             .Where(p => p.Modifiers.Any(SyntaxKind.PublicKeyword) && !p.Modifiers.Any(SyntaxKind.StaticKeyword)
-                && p.AccessorList?.Accessors.Any(a => a.Keyword.Text is "set" or "init" && !a.Modifiers.Any()) == true))
+                && (p.AccessorList?.Accessors.Any(a => a.Keyword.Text is "set" or "init" && !a.Modifiers.Any()) == true
+                    // Get-only but configured in place (o.Filter.On<T>()): an object it's made with.
+                    || p.Initializer?.Value is BaseObjectCreationExpressionSyntax)))
         {
             yield return (property.Identifier.Text, property.Type.ToString(), property.Initializer?.Value.ToString(), Summary(property));
         }

@@ -15,8 +15,8 @@ Every project that references Levee declares one, or the build fails (LEVEE001):
 
 Every project in the app declares a role: one without Levee that a Levee project references fails the build.
 
-Kernel, Contracts, Domain and Application reference nothing else but the BCL, `Microsoft.Extensions.*.Abstractions` and
-`Levee` (LEVEE008). Configuration isn't theirs: the Composition project binds settings into plain records, and Application
+Outside the app's own projects, Kernel, Contracts, Domain and Application reference nothing but the BCL,
+`Microsoft.Extensions.*.Abstractions` and `Levee` (LEVEE008). Configuration isn't theirs: the Composition project binds settings into plain records, and Application
 takes the record. What Application's handlers share (a store holding several repositories, a calculation over ports) is
 an internal class of its own that they take in their constructors: the generated registration finds and registers it,
 scoped, so nothing registers Application's classes by hand. A record or a public class they take is settings, left to

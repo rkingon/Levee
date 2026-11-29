@@ -145,18 +145,19 @@ the owner) has no record at all. Oxbow's own tables aren't audited; the operatio
 ## Redaction
 
 `[Secret]` is shown once: a password, a token, an issued key. `[Personal]` is data about a person (a name, an email, a
-complaint), answered as it is but never kept where it can't be forgotten. Both mark the operation's input as it's
-serialized; the audit keeps the principal's subject and the scope's key as they are, so each is an opaque id (a token's
+complaint), answered to its caller as it is but never kept where it can't be forgotten. Both mark a value wherever Levee
+keeps it (an input, a result, a declared event) as it's serialized; the audit keeps the principal's subject and the scope's key as they are, so each is an opaque id (a token's
 `sub`, a tenant's id), never an email or a name.
 
 | Where | `[Secret]` | `[Personal]` |
 |---|---|---|
 | The audit (append-only) | `[secret]` in its place | `[personal]` in its place |
-| `IOperationOutcome`'s input | `[secret]` | `[personal]` |
+| `IOperationOutcome`'s input and `Result` | `[secret]` | `[personal]` |
+| A product event, observed or committed ([Events](events.md#redaction-and-erasure)) | `[secret]` | `[personal]` |
 | An audited child row's column | Kept as its marker; its value is never selected | The same |
 | Every schema the catalog shows | Write-only on an input | As it is |
 | A job's stored input | Refused, unless jobs seal it (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption()`) | As it is |
-| A result | Answered by the write that makes it, never replayed (a keyed repeat is 409 `idempotency.replayed`); a read answering one fails the build (LEVEE116) | Answered as it is ([open](decisions/personal-on-a-result.md)) |
+| A result | Answered by the write that makes it, never replayed (a keyed repeat is 409 `idempotency.replayed`); a read answering one fails the build (LEVEE116) | Answered to its caller as it is; its copy in the audit, a product event and `OperationOutcome.Result` is `[personal]` ([built](decisions/personal-on-a-result.md)) |
 
 A denial's log names the operation and the reason, never the caller.
 
@@ -223,4 +224,3 @@ How each decision is enforced (once, before the handler; isolation by the databa
   operations.
 - [Handing a secret to a vendor before the operation commits](decisions/secret-handover-as-a-job.md): a job, which
   commits with the operation.
-- [`[Personal]` on a result](decisions/personal-on-a-result.md): open.

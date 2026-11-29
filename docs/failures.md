@@ -55,9 +55,15 @@ internal sealed class CreateNoteHandler(INotes notes) : IOperationHandler<Create
 - **Bugs.** A handler that throws is `internal`: the dispatcher rolls back, logs the exception once under the trace,
   tells `IOperationOutcome`, and answers with nothing but the trace to quote. A subscription that throws mid-stream ends
   with `OperationFailedException` (over HTTP, a last `error` event).
-- **Retries.** `Error.Transient` (`Unavailable` and `internal`) means the same call may succeed later: jobs retry it with
-  Oxbow's backoff, or after the error's own `RetryAfter` when it has one, and cancel on anything else. The store's contention (serialization failures, deadlocks) and an
-  unreachable database are `Unavailable`. `Error.Unavailable(code, message, retryAfter)` carries a vendor's wait. A vendor's own failures, through `Levee.Http`, are Levee's `provider.*` codes, transient wherever sending again may help, since every action is safe to send again.
+- **Retries.** `Error.Transient` says whether the same call, unchanged, may succeed later, and everything that retries
+  reads it: a client within its key, window and budget ([Clients](clients.md#a-typed-client)), a job with Oxbow's backoff
+  or after the error's own `RetryAfter`, cancelled on anything else ([Jobs](jobs.md#an-operation-as-a-job)). `Unavailable`
+  is transient: the store's contention (serialization failures, deadlocks), an unreachable database, a vendor's wait
+  (`Error.Unavailable(code, message, retryAfter)`). An ordinary bug, `internal`, is transient too, since a handler that
+  threw may not throw again; an `internal` the same call meets every time (an aggregate loaded in part,
+  [Aggregates](aggregates.md#concurrency-case-by-case)) isn't, and says so, so nothing retries it. A vendor's own
+  failures, through `Levee.Http`, are Levee's `provider.*` codes, transient wherever sending again may help, since every
+  action is safe to send again.
 - **Fields.** `Error.Validation(code, message, fields)` says what's wrong with each field by its path; malformed input
   names the field it broke on.
 - **Over HTTP**, every failure is `application/problem+json` (RFC 9457), a bug in a policy, an admission, an input's own

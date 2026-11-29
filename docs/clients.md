@@ -83,7 +83,8 @@ public static IMcpServerBuilder WithAgentTools(this IMcpServerBuilder mcp, IConf
 retries a transient failure (`Retries`, 2; from `RetryDelay`, 200 ms, doubling, or the wait the platform names) within
 `RetryWindow` (30 seconds) of the first send. By default (`IdempotencyKeys`) a write carries an idempotency key kept
 across its retries, so what it commits in its own transaction is written once; with keys off, a write is sent once,
-never retried. It reads an answer tolerantly, skipping a member it doesn't know, so a member the platform adds strands no
+never retried. A key is held by a caller who signs in, so a client of anonymous callers sets `IdempotencyKeys = false`:
+an anonymous caller's key is `idempotency.invalid_key`. It reads an answer tolerantly, skipping a member it doesn't know, so a member the platform adds strands no
 client. Anything that isn't the platform's own answer (a connection refused, a body cut off, a proxy's sign-in page) is
 `platform.unreachable`, Unavailable; the caller's cancellation is thrown. `SubscribeAsync` opens a subscription's stream
 ([Subscriptions](subscriptions.md)).
@@ -120,9 +121,11 @@ that composes (a Contracts project's own build), the catalog is the operations i
 One entry per operation served, internal ones included (a job runs them by name): its name, access, effects,
 idempotency, scope, summary, input and result, whether a write retried under its key is answered what was kept
 (`replayable`: not when its result may carry a `[Secret]`), the codes it declares, the refusals every operation may answer
-with, and every type they reach. A Contracts project also carries the catalog itself for clients,
-`<AssemblyName>.LeveeCatalog.Catalog`, every operation but the internal ones, read offline by a client, a CLI or an MCP
-server.
+with, and every type they reach. Its product events are on the same file: an operation's event name on its entry where
+it isn't the operation's, and the events the app declares beside the operations, which makes the file an object rather
+than a list ([Product events](events.md#in-the-catalog) has both shapes). A Contracts project also carries the catalog
+itself for clients, `<AssemblyName>.LeveeCatalog.Catalog`, every operation but the internal ones, read offline by a
+client, a CLI or an MCP server.
 
 A type is named as the wire sees it:
 

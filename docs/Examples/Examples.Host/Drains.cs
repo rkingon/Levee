@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Examples.Contracts;
 using Levee;
 using Levee.Oxbow;
@@ -31,8 +33,15 @@ internal interface IObjectStore
 // begin-snippet: event-drain
 internal sealed class ObjectStoreDrain(IObjectStore store) : IEventDrain
 {
+    // The reference drain's lines: snake_cased (event_id), nulls left out.
+    private static readonly JsonSerializerOptions Lines = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
     // Keyed by the batch: a retry after a lost answer writes the same object again, with the same events or more.
     public Task DeliverAsync(EventBatch batch, CancellationToken ct) =>
-        store.PutAsync($"events/{batch.Id}.jsonl", string.Join('\n', batch.Events.Select(e => System.Text.Json.JsonSerializer.Serialize(e))), ct);
+        store.PutAsync($"events/{batch.Id}.jsonl", string.Join('\n', batch.Events.Select(e => JsonSerializer.Serialize(e, Lines))), ct);
 }
 // end-snippet

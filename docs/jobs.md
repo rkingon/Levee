@@ -78,8 +78,10 @@ insert while an equal job is still to run (the same operation and input, enqueue
 `Enqueued.Duplicate` says it was skipped. `Unique` says nothing once the equal job has run, so what must happen once is
 held by the state the job checks, not by the queue.
 
-The app's own Oxbow job kinds, through the scoped `IOxbowClient`, commit or roll back with the operation too, inserted
-from its running handler alone, as `IJobs` enqueues.
+Write a job as an operation enqueued through `IJobs`. An app's own Oxbow job kind, inserted through the scoped
+`IOxbowClient` from a running handler, commits or rolls back with the operation too, but its worker is Oxbow's, not an
+operation: running it gets no authorization, scope or audit, and it reaches the app only by sending an operation as a
+principal it makes, as [the nightly run's worker](#scheduled-work) does.
 
 ## An operation as a job
 
@@ -93,8 +95,8 @@ from its running handler alone, as `IJobs` enqueues.
   and a job is held to the same on every delivery: one whose operation has since come to declare either is cancelled,
   never run. An input carrying a `[Secret]` anywhere is refused unless jobs seal their inputs
   (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption`).
-- **Failures:** a transient one (`Unavailable`, `internal`) is retried with Oxbow's backoff, or after the failure's own
-  `RetryAfter` (a vendor's rate limit); anything else cancels the job. Its writes in the platform rolled back, and what it
+- **Failures:** a transient one ([Failures](failures.md#every-kind-of-failure) says which) is retried with Oxbow's
+  backoff, or after the failure's own `RetryAfter` (a vendor's rate limit); anything else cancels the job. Its writes in the platform rolled back, and what it
   did outside is harmless to repeat: an operation that acts outside the platform (`Effects.External`) is `Idempotent`
   (LEVEE105).
 - **A vendor's send carries a key from the input,** so every delivery sends the same one and the vendor answers it once
@@ -271,17 +273,23 @@ history survives a change of schedule.
 
 <!-- snippet: periodic-job -->
 ```csharp
-// Registered once, where the app composes; Oxbow's elected node enqueues each run, under the name it persists. The run's
-// day is taken as it's enqueued and stored with it, so a retry after midnight still works the same day.
+// Composed where the worker works its queue: Oxbow's elected node enqueues each run under the name it persists, onto
+// "default", which this process works. The run's day is taken as it's enqueued and stored with it, so a retry after
+// midnight still works the same day.
 public static IOxbowBuilder AddNightlyDigests(this IServiceCollection services, TimeProvider time) =>
-    services.AddLeveeOxbow(o => o.AddPeriodicJob("nightly-digests", PeriodicSchedule.Cron("0 2 * * *"),
-            () => new NightlyDigests(DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime))))
+    services.AddLeveeOxbow(o =>
+        {
+            o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
+            o.AddPeriodicJob("nightly-digests", PeriodicSchedule.Cron("0 2 * * *"),
+                () => new NightlyDigests(DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime)));
+        })
         .AddLeveeJobs()
         .AddWorker<NightlyDigests, NightlyDigestsWorker>();
 ```
 <!-- end-snippet -->
 
-Its worker sends an operation as the system, where the app composes, which makes the principal (LEVEE021):
+Its worker is Oxbow's own, outside the pipeline, so it sends an operation as the system, where the app composes, which
+makes the principal (LEVEE021):
 
 <!-- snippet: periodic-worker -->
 ```csharp

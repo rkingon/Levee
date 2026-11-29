@@ -3,7 +3,7 @@
 ## Levee decides
 
 A live screen is a subscription: declared like an operation, scoped, authorized and admitted through the same pipeline as
-it opens, and rechecked while it streams, so a caller who loses access stops reading. What changed reaches it as a signal
+it opens, and, over HTTP, rechecked by the projection while it streams, so a caller who loses access stops reading. What changed reaches it as a signal
 raised in the writing operation's transaction and delivered only if that commits, carrying a kind and a key, never the
 data, so the subscription reads again as its own caller.
 
@@ -70,6 +70,8 @@ internal sealed class WatchNotesHandler(IChangeSignals signals, Dispatcher dispa
 
 - **As it opens:** scoped, authorized by the access policy, and admitted by every `IAdmission` in a read-only unit of
   work of its own. It holds no transaction while it streams.
+- **In process,** the dispatcher's `SubscribeAsync` answers an enumerator and rechecks nothing: the code that holds it
+  owns how long it reads.
 - **While it streams over HTTP:** every `LeveeOptions.SubscriptionRecheck` (30 seconds) the projection asks again: the
   caller's credentials (a revoked key, a signed-out session), the access policy and the admissions (a lost membership).
   When one no longer holds, the stream ends. So does a recheck that finds another subject, or the same one scoped
