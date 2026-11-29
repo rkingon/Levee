@@ -261,8 +261,11 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   test (Docker).
 
 ### Documentation
-- docs/events.md: product events, their two sources and shape, drains, filters, order, rejections, lag, redaction and
-  erasure. docs/postgres.md: the drains' role and the audit's transaction ids.
+- docs/events.md, a guide: product events, their two sources, the cursor, drains, filters, order, rejections, lag,
+  redaction and erasure. docs/reference/product-events.md, generated from `ProductEvent`: every field a drain is sent.
+  docs/postgres.md: the drains' role. Decisions: product analytics built, with what it closes (an operation's result in
+  `IOperationOutcome`, `[Personal]` on a result) and what it declines, holds and leaves open (a drain per vendor, a
+  string-named `Track`, an event per HTTP request, the page's events, an S3 drain).
 - [What a key names](docs/providers.md#what-a-key-names): a key names each distinct send the app means, so it's a send
   id the deciding operation makes and copies into the job's input. Keyed by a subscription alone, a recurring charge goes
   through once; a version the caller read keys two sends one edit decides as one. LEVEE023's section says the same, and

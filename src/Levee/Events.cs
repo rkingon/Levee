@@ -644,7 +644,20 @@ internal static class EventChecks
     public static readonly StartupCheck NameTaken = new(Area,
         "A drain named {0} is registered already: each drain's cursor is its name's. Fix: name each drain apart.");
 
-    public static readonly StartupCheck NotRegisteredHere = new(Area,
+    public static readonly RunTimeCheck NotRegisteredHere = new(Area,
         "No drain named {0} is registered here: a job for it was enqueued by a process that registers it. Fix: register every drain in the "
         + "composition every process shares (AddLeveeEvents).");
+
+    public static readonly RunTimeCheck TrackedNoEvent = new(Area,
+        "{0} tracked a {1}, which isn't a product event, so nothing names it or redacts it. Fix: declare it a [ProductEvent] record in Contracts, "
+        + "its members in the contract language: [ProductEvent] public sealed record {1}(...).");
+
+    public static readonly RunTimeCheck Unplaceable = new(Area,
+        "The drain {0} filters by type, and {1} is neither an operation in the catalog nor an event the app declares (renamed or removed), so "
+        + "its filter can't place it: recorded in levee_event_rejected and counted, never left out unseen. Fix: keep the operation's name, or "
+        + "the event's [ProductEvent(\"...\")] name, while its records may still be drained; to deliver it, send it again from levee_event_rejected.");
+
+    public static readonly RunTimeCheck NoCursor = new(Area,
+        "The drain {0} has no cursor row in levee_event_cursor, though its run placed one: something removed it. Fix: leave the drains' cursors "
+        + "to their runs; to rewind one, update its row as the owner, never delete it.");
 }

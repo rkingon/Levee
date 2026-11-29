@@ -17,10 +17,10 @@ public sealed class EventCatalogTests
         public enum Plan { Free, Pro }
         {{create}}
         [Operation("orders.create", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
-        public sealed record CreateWorkOrder(Guid Id) : IOperation<int>;
+        public sealed record IssueInvoice(Guid Id) : IOperation<int>;
         {{list}}
         [Operation("orders.list", "member", Platform = true)]
-        public sealed record ListWorkOrders : IOperation<int>;
+        public sealed record ListInvoices : IOperation<int>;
         {{events}}
         """;
 
@@ -31,9 +31,9 @@ public sealed class EventCatalogTests
     [Fact]
     public void The_catalog_lists_an_operations_event_where_it_isnt_its_name_and_every_declared_event()
     {
-        var catalog = Generated.Published(Contracts(Converted, create: "[ProductEvent(\"Work Order Created\")]", list: "[ProductEvent(Ignore = true)]"));
+        var catalog = Generated.Published(Contracts(Converted, create: "[ProductEvent(\"Invoice Issued\")]", list: "[ProductEvent(Ignore = true)]"));
 
-        Assert.Equal([("orders.create", "Work Order Created"), ("orders.list", null)], catalog.Operations.Select(o => (o.Name, o.EventName)));
+        Assert.Equal([("orders.create", "Invoice Issued"), ("orders.list", null)], catalog.Operations.Select(o => (o.Name, o.EventName)));
         var converted = Assert.Single(catalog.Events);
         Assert.Equal(("Trial Converted", "App.TrialConverted"), (converted.Name, converted.Type));
         Assert.Equal([new("plan", TypeRef.Parse("App.Plan")), new("cents", TypeRef.Parse("int"))], ((RecordShape)converted.Types["App.TrialConverted"]).Members);
@@ -42,7 +42,7 @@ public sealed class EventCatalogTests
         var text = CatalogFile.Serialize(catalog);
         Assert.StartsWith("{\n  \"operations\": [\n", text, StringComparison.Ordinal);
         // Beside what it's called by, before the types it reaches.
-        Assert.Contains("      \"refusals\": [],\n      \"event\": \"Work Order Created\",\n      \"types\": {", text, StringComparison.Ordinal);
+        Assert.Contains("      \"refusals\": [],\n      \"event\": \"Invoice Issued\",\n      \"types\": {", text, StringComparison.Ordinal);
         Assert.Contains("      \"event\": null,\n", text, StringComparison.Ordinal);
         Assert.Contains("  \"events\": [\n    {\n      \"name\": \"Trial Converted\",\n      \"type\": \"App.TrialConverted\",\n      \"types\": {", text, StringComparison.Ordinal);
         // Read back as written, and the build against its own catalog is no change.
@@ -71,12 +71,12 @@ public sealed class EventCatalogTests
     }
 
     [Theory]
-    [InlineData("", "[ProductEvent(\"Work Order Created\")]", true, "its product event is 'Work Order Created' now, was 'orders.create'")]
-    [InlineData("[ProductEvent(\"Work Order Created\")]", "[ProductEvent(\"Order Created\")]", true, "its product event is 'Order Created' now, was 'Work Order Created'")]
-    [InlineData("[ProductEvent(\"Work Order Created\")]", "", true, "its product event is 'orders.create' now, was 'Work Order Created'")]
+    [InlineData("", "[ProductEvent(\"Invoice Issued\")]", true, "its product event is 'Invoice Issued' now, was 'orders.create'")]
+    [InlineData("[ProductEvent(\"Invoice Issued\")]", "[ProductEvent(\"Order Created\")]", true, "its product event is 'Order Created' now, was 'Invoice Issued'")]
+    [InlineData("[ProductEvent(\"Invoice Issued\")]", "", true, "its product event is 'orders.create' now, was 'Invoice Issued'")]
     [InlineData("", "[ProductEvent(Ignore = true)]", true, "is no product event now (Ignore = true), was 'orders.create'")]
     [InlineData("[ProductEvent(Ignore = true)]", "", false, "is a product event now, 'orders.create'.")]
-    [InlineData("[ProductEvent(Ignore = true)]", "[ProductEvent(\"Work Order Created\")]", false, "is a product event now, 'Work Order Created'.")]
+    [InlineData("[ProductEvent(Ignore = true)]", "[ProductEvent(\"Invoice Issued\")]", false, "is a product event now, 'Invoice Issued'.")]
     public void An_operations_event_renamed_or_left_out_strands_the_reports_keyed_by_it(string was, string now, bool breaking, string message)
     {
         var change = Assert.Single(Changes(Contracts(create: was), Contracts(create: now)));

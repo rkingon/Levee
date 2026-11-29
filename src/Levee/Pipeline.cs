@@ -93,8 +93,7 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
         var type = productEvent.GetType();
         if (!EventFacts.Declared(type))
         {
-            throw new InvalidOperationException($"{Descriptor.Name} tracked a {type.Name}, which isn't a product event, so nothing names it or redacts it. "
-                + $"Fix: declare it a [ProductEvent] record in Contracts, its members in the contract language: [ProductEvent] public sealed record {type.Name}(...).");
+            throw new InvalidOperationException(EventChecks.TrackedNoEvent.Format(Descriptor.Name, type.Name));
         }
         var tracked = new TrackedEvent(type, EventFacts.EventOf(type), LeveeJson.Redact(productEvent, type, LeveeJson.Options));
         lock (_tracked)

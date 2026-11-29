@@ -206,9 +206,3 @@ A drain named … is registered already: each drain's cursor is its name's. Fix:
 ```text wrap
 The drain … has no connection string, so it can't read the audit. Fix: set o.ConnectionString to the drain role's, a role of its own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).
 ```
-
-### Not registered here
-
-```text wrap
-No drain named … is registered here: a job for it was enqueued by a process that registers it. Fix: register every drain in the composition every process shares (AddLeveeEvents).
-```

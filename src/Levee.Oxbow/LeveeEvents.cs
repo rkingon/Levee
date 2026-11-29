@@ -521,7 +521,7 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
                 await using (var reading = await connection.BeginTransactionAsync(ct))
                 {
                     cursor = await DrainSql.CursorAsync(connection, reading, schema, name, ct)
-                        ?? throw new InvalidOperationException($"The drain {name} has no cursor row.");
+                        ?? throw new InvalidOperationException(EventChecks.NoCursor.Format(name));
                     (lag.Seconds, lag.Held) = await DrainSql.LagAsync(connection, reading, schema, cursor, ct);
                     rows = await DrainSql.BatchAsync(connection, reading, schema, cursor, drain.Options.BatchSize, ct);
                     if (rows.Count > 0 && !cursor.InFlight)
@@ -572,10 +572,9 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
         var all = rows.SelectMany(r => r.ProductEvents(drains.Catalog)).ToList();
         var filter = drain.Options.Filter;
         var unresolved = filter.Types.Count == 0 ? [] : all.Where(e => e.Kind == "custom" ? !drains.Declared.Contains(e.Event) : e.Declared is null).ToList();
-        if (unresolved.Count > 0)
+        foreach (var each in unresolved)
         {
-            await RejectAsync(drain, connection, unresolved,
-                "Its operation or declared event isn't one this app knows any more (renamed or removed), so the drain's filter by type can't place it.", ct);
+            await RejectAsync(drain, connection, [each], EventChecks.Unplaceable.Format(drain.Name, each.Event), ct);
         }
         var before = await DrainSql.RejectedAsync(connection, drain.Options.Schema, drain.Name, all.Select(e => e.EventId), ct);
         var events = all.Except(unresolved).Where(filter.Takes).Where(e => !before.Contains(e.EventId)).ToList();

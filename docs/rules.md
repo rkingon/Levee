@@ -1338,24 +1338,47 @@ So the build holds four things:
   pattern, a switch). A typo compiles, and renaming the operation or its event passes the comparison by. A test may
   compare them: asserting the names its events go by is what it's for.
 
+Wrong: a name and a bag of properties, tracked as an event.
+
+<!-- snippet: levee119-wrong -->
 ```csharp
-// Wrong: a name and a bag of properties (LEVEE119)
-context.Track(new { Name = "First Invoice Sent", invoice.Id, invoice.Cents });
-
-// Wrong: a drain selecting by a name written by hand (LEVEE119)
-var issued = batch.Events.Where(e => e.Event == "Invoice Issued");
-
-// Right: declared in Contracts, tracked by its type
-[ProductEvent]
-public sealed record FirstInvoiceSent(Guid InvoiceId, int Cents);
-
-context.Track(new FirstInvoiceSent(invoice.Id, invoice.Cents));
-
-// Right: asked for by type, or selected on the drain with o.Filter.On<IssueInvoice>()
-var issued = batch.Events.Where(e => e.Is<IssueInvoice>());
+public static void Imported(OperationContext context, int count) =>
+    context.Track(new { Event = "Notes Imported", Count = count });
 ```
+<!-- end-snippet -->
+
+Right: the event declared in Contracts, and tracked by its type.
+
+<!-- snippet: event-declared -->
+```csharp
+// A fact the operation itself doesn't say: a record in Contracts, its members in the contract language, marked as an input's are.
+[ProductEvent("Notes Imported")]
+public sealed record NotesImported(int Count, [property: Personal] string ImportedFrom);
+```
+<!-- end-snippet -->
+
+<!-- snippet: event-track -->
+```csharp
+internal sealed class ImportNotesHandler(INotes notes) : IOperationHandler<ImportNotes, int>
+{
+    public async Task<Result<int>> HandleAsync(ImportNotes operation, OperationContext context, CancellationToken ct)
+    {
+        foreach (var line in operation.Lines)
+        {
+            await notes.AddAsync(Note.Create(context.NewId(), operation.Tenant, line, context.Now), ct);
+        }
+        // Commits with the write's audit record, so a rollback sends nothing.
+        context.Track(new NotesImported(operation.Lines.Count, operation.ImportedFrom));
+        return operation.Lines.Count;
+    }
+}
+```
+<!-- end-snippet -->
+
+A drain asks by type too: `e.Is<ImportNotes>()`, or `o.Filter.On<ImportNotes>()` on the drain, never
+`e.Event == "Notes Imported"`.
 
 The catalog lists each operation's event where it isn't its catalog name (`"event": "Invoice Issued"`, or `"event":
 null` when it's left out) and every declared event under `events`, its name, type and shape, and `diff` holds them as
 it holds an operation's result: a renamed, removed or newly left-out event, or a change of shape a reader can't read, is
-breaking ([catalog.md](catalog.md#events)).
+breaking ([Product events](events.md#in-the-catalog)).

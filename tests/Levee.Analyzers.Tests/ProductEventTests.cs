@@ -118,18 +118,18 @@ public sealed class ProductEventTests
     }
 
     [Theory]
-    [InlineData("[ProductEvent(\"Work Order Created\")]", null)]
+    [InlineData("[ProductEvent(\"Invoice Issued\")]", null)]
     [InlineData("[ProductEvent(Ignore = true)]", null)]
     [InlineData("[ProductEvent]", null)]
     [InlineData("[ProductEvent(\"\")]", "its [ProductEvent] name is empty")]
-    [InlineData("[ProductEvent(\"Work Order Created\", Ignore = true)]", "its [ProductEvent] names its event 'Work Order Created' and leaves it out")]
+    [InlineData("[ProductEvent(\"Invoice Issued\", Ignore = true)]", "its [ProductEvent] names its event 'Invoice Issued' and leaves it out")]
     public async Task On_an_operation_it_names_the_operations_event_or_leaves_it_out(string attribute, string? refused)
     {
         var output = await Compile("Contracts", $$"""
             namespace App;
             {{attribute}}
             [Operation("orders.create", "member", Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
-            public sealed record CreateWorkOrder(Guid Id) : IOperation<int>;
+            public sealed record IssueInvoice(Guid Id) : IOperation<int>;
             """);
 
         if (refused is null)
@@ -170,20 +170,20 @@ public sealed class ProductEventTests
         """;
 
     [Theory]
-    [InlineData("e.Event == \"Work Order Created\"", "Event")]
+    [InlineData("e.Event == \"Invoice Issued\"", "Event")]
     [InlineData("e.Operation != \"orders.create\"", "Operation")]
     [InlineData("\"orders.create\" == e.Operation", "Operation")]
     [InlineData("e?.Operation == \"orders.create\"", "Operation")]
-    [InlineData("string.Equals(e.Event, \"Work Order Created\")", "Event")]
-    [InlineData("string.Equals(e.Event, \"Work Order Created\", StringComparison.OrdinalIgnoreCase)", "Event")]
-    [InlineData("StringComparer.Ordinal.Equals(e.Event, \"Work Order Created\")", "Event")]
-    [InlineData("e.Event.Equals(\"Work Order Created\")", "Event")]
-    [InlineData("\"Work Order Created\".Equals(e.Event)", "Event")]
+    [InlineData("string.Equals(e.Event, \"Invoice Issued\")", "Event")]
+    [InlineData("string.Equals(e.Event, \"Invoice Issued\", StringComparison.OrdinalIgnoreCase)", "Event")]
+    [InlineData("StringComparer.Ordinal.Equals(e.Event, \"Invoice Issued\")", "Event")]
+    [InlineData("e.Event.Equals(\"Invoice Issued\")", "Event")]
+    [InlineData("\"Invoice Issued\".Equals(e.Event)", "Event")]
     [InlineData("e.Operation?.Equals(\"orders.create\") == true", "Operation")]
-    [InlineData("e is { Event: \"Work Order Created\" }", "Event")]
+    [InlineData("e is { Event: \"Invoice Issued\" }", "Event")]
     [InlineData("e.Operation is \"orders.create\" or \"orders.edit\"", "Operation")]
     [InlineData("e.Operation is not \"orders.create\"", "Operation")]
-    [InlineData("e.Event switch { \"Work Order Created\" => 1, _ => 0 }", "Event")]
+    [InlineData("e.Event switch { \"Invoice Issued\" => 1, _ => 0 }", "Event")]
     [InlineData("e switch { { Operation: \"orders.create\" } => 1, _ => 0 }", "Operation")]
     public async Task A_drain_asks_an_event_by_its_type_never_its_name(string expression, string property)
     {
@@ -206,8 +206,8 @@ public sealed class ProductEventTests
                 {
                     switch (e.Event)
                     {
-                        case "Work Order Created": return 1;
-                        case "Work Order Closed": return 2;
+                        case "Invoice Issued": return 1;
+                        case "Invoice Voided": return 2;
                         default: return 0;
                     }
                 }
@@ -236,7 +236,7 @@ public sealed class ProductEventTests
     [Fact]
     public async Task A_test_asserts_the_names_its_events_go_by()
     {
-        var output = await Compile("Test", Drain.Replace("{0}", "e.Event == \"Work Order Created\"", StringComparison.Ordinal));
+        var output = await Compile("Test", Drain.Replace("{0}", "e.Event == \"Invoice Issued\"", StringComparison.Ordinal));
 
         Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE119");
     }
