@@ -18,7 +18,7 @@ internal static partial class Db
                 output.WriteLine(LeveeSchema.Create(schema));
                 if (args.Flag("jobs"))
                 {
-                    output.WriteLine(JobsSchema.Sql);
+                    output.WriteLine(OxbowSql.Sql);
                 }
                 return;
             case "isolate":
@@ -35,7 +35,7 @@ internal static partial class Db
                 var role = Identifier(args.Positional(1, "the app's role"), "role");
                 // One statement, so Levee's and Oxbow's grants hold together or not at all, standalone or in a caller's transaction.
                 // Oxbow's tables are in public whatever the app's schema is.
-                output.WriteLine(LeveeSchema.Grants(role, schema, args.Flag("jobs") ? JobsSchema.Grants(role) : null));
+                output.WriteLine(LeveeSchema.Grants(role, schema, args.Flag("jobs") ? OxbowSql.Grants(role) : null));
                 return;
             case var other:
                 throw new CliException($"There's no db command {other}: schema, isolate, share or grants.");

@@ -18,17 +18,23 @@ public sealed record LeveePostgresOptions
     public string Database { get; init; } = "postgres";
 
     /// <summary>
-    /// Whether Levee's schema, and with <see cref="Jobs"/> Oxbow's tables, run before <see cref="Migrate"/>, as
-    /// <c>dotnet levee db schema</c> prints them. Off when the app's own migrations add them
-    /// (<c>migrationBuilder.AddLeveeSchema()</c>), as they do in production.
+    /// Whether Levee's schema is run before <see cref="Migrate"/>, as <c>dotnet levee db schema</c> prints it. Off when the
+    /// app's own migrations add it (<c>migrationBuilder.AddLeveeSchema()</c>), as they do in production.
     /// </summary>
     public bool LeveeSchema { get; init; } = true;
 
     /// <summary>
-    /// For an app that registers <c>AddLeveeOxbow</c>: Oxbow's tables (with <see cref="LeveeSchema"/>), and its grants
-    /// after Levee's, as <c>dotnet levee db schema --jobs</c> and <c>db grants --jobs</c> print them.
+    /// For an app that registers <c>AddLeveeOxbow</c>: Oxbow's grants after Levee's, as <c>dotnet levee db grants --jobs</c>
+    /// prints them, and its tables unless <see cref="JobsSchema"/> is off.
     /// </summary>
     public bool Jobs { get; init; }
+
+    /// <summary>
+    /// With <see cref="Jobs"/>, whether Oxbow's tables are run before <see cref="Migrate"/>, as
+    /// <c>dotnet levee db schema --jobs</c> prints them. Off when the app's own migrations or Tool install them, whichever
+    /// installs Levee's.
+    /// </summary>
+    public bool JobsSchema { get; init; } = true;
 
     /// <summary>The schema Levee's objects are in, as production has them (<c>LeveeSchema.Create(schema)</c>): its grants follow.</summary>
     public string Schema { get; init; } = "public";
@@ -81,14 +87,14 @@ public sealed class LeveePostgres : IAsyncDisposable
                 revoke create on schema public from public;
                 do $$ begin execute format('revoke temporary on database %I from public', current_database()); end $$;
                 {(options.LeveeSchema ? $"create schema if not exists {Quote(options.Schema)};\n{EntityFrameworkCore.LeveeSchema.Create(options.Schema)}" : "")}
-                {(options.LeveeSchema && options.Jobs ? JobsSchema.Sql : "")}
+                {(options.Jobs && options.JobsSchema ? OxbowSql.Sql : "")}
                 """, ct).ConfigureAwait(false);
             if (options.Migrate is { } migrate)
             {
                 await migrate(owner, ct).ConfigureAwait(false);
             }
-            var grants = EntityFrameworkCore.LeveeSchema.Grants(role, options.Schema, options.Jobs ? JobsSchema.Grants(role) : null);
-            await ExecuteAsync(owner, $"{options.Sql}\n{grants}\n{options.Grants}", ct).ConfigureAwait(false);
+            var grants = EntityFrameworkCore.LeveeSchema.Grants(role, options.Schema, options.Jobs ? OxbowSql.Grants(role) : null);
+            await ExecuteAsync(owner, $"{options.Sql}\n{(options.Jobs ? OxbowInstalled : "")}\n{grants}\n{options.Grants}", ct).ConfigureAwait(false);
             var app = new NpgsqlConnectionStringBuilder(owner) { Username = role, Password = "levee" }.ConnectionString;
             return new LeveePostgres(container, app);
         }
@@ -98,6 +104,15 @@ public sealed class LeveePostgres : IAsyncDisposable
             throw;
         }
     }
+
+    // Named before Oxbow's grants would fail on a table they can't find.
+    private const string OxbowInstalled = """
+        do $$ begin
+          if to_regclass('public.oxbow_job') is null then
+            raise exception 'Jobs is set, but Oxbow''s tables aren''t there after Migrate. Fix: leave JobsSchema on, or install them in the app''s migrations (OxbowSchema.GetMigrations).';
+          end if;
+        end $$;
+        """;
 
     /// <summary>Runs <paramref name="sql"/> as the owner.</summary>
     public Task ExecuteAsync(string sql, CancellationToken ct = default) => ExecuteAsync(Owner, sql, ct);

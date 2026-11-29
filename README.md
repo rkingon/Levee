@@ -335,9 +335,11 @@ await using var postgres = await LeveePostgres.StartAsync(new()
 ```
 
 `Migrate` is the owner's, as the app's Tool runs it: EF's migrations, or SQL files over the owner's connection string.
-`Grants` follows Levee's (and Oxbow's), and `Database` names the database as the app's own owner SQL does. A second
-container (a mail sink) is the fixture's own, beside it. `dotnet levee new`'s `tests/<Name>.Tests/PipelineFixture.cs`
-starts the Host's own composition on it (`WebApplicationFactory`) and sends the scaffold's operation through the dispatcher.
+`LeveeSchema = false` and `JobsSchema = false` leave Levee's schema and Oxbow's tables to it, each on its own. `Grants`
+follows Levee's (and Oxbow's), and `Database` names the database as the app's own owner SQL does. A second container (a
+mail sink) is the fixture's own, beside it. `dotnet levee new`'s `tests/<Name>.Tests/PipelineFixture.cs` starts the Host's
+own composition on it (`WebApplicationFactory<Entry>`), one for every pipeline test, and sends the scaffold's operation
+through the dispatcher.
 
 ## Telemetry
 

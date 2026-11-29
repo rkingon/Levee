@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.Xml.Linq;
 
 namespace Levee.Cli.Tests;
 
@@ -18,6 +18,8 @@ public sealed class ScaffoldPipelineTests : IDisposable
     private const string Configuration = "Release";
 #endif
 
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
     private static string RepoRoot()
@@ -30,52 +32,71 @@ public sealed class ScaffoldPipelineTests : IDisposable
         return dir.FullName;
     }
 
-    private static async Task<(int Code, string Output)> Dotnet(string workingDirectory, params string[] args)
+    private static async Task Edit(string path, string from, string to)
     {
-        var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = workingDirectory };
-        foreach (var arg in args)
-        {
-            start.ArgumentList.Add(arg);
-        }
-        using var process = Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        var errors = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-        return (process.ExitCode, await output + await errors);
+        var text = await File.ReadAllTextAsync(path, Ct);
+        Assert.Contains(from, text, StringComparison.Ordinal);
+        await File.WriteAllTextAsync(path, text.Replace(from, to, StringComparison.Ordinal), Ct);
+    }
+
+    private static async Task Write(string path, string text)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, text, Ct);
     }
 
     [Fact]
     public async Task The_scaffold_builds_on_Levees_packages_and_its_pipeline_test_passes()
     {
-        var scaffolded = global::Levee.Cli.Cli.Version;
-        // A version no restore has seen, so neither cache holds a stale build of it.
-        var version = $"{scaffolded}.scaffold.{DateTime.UtcNow:yyyyMMddHHmmss}{Random.Shared.Next(1000):000}";
+        // A version no restore has seen, valid beside any release's, so no cache holds a stale build of it.
+        var version = $"0.0.0-scaffold-{Guid.NewGuid():N}";
         var packages = Path.Combine(_dir, "packages");
-        var pack = await Dotnet(RepoRoot(), "pack", "Levee.slnx", "-c", Configuration, "--no-build", $"-p:Version={version}", "-o", packages, "-nologo", "-v:q");
+        var pack = await Processes.DotnetAsync(RepoRoot(), ["pack", "Levee.slnx", "-c", Configuration, "--no-build", $"-p:Version={version}", "-o", packages, "-nologo", "-v:q"], Ct);
         Assert.True(pack.Code == 0, pack.Output);
 
         using var said = new StringWriter();
         Assert.Equal(0, await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--package-source", packages], said, said, _dir));
         var app = Path.Combine(_dir, "Acme.Billing");
-        var props = Path.Combine(app, "Directory.Packages.props");
-        await File.WriteAllTextAsync(props, (await File.ReadAllTextAsync(props, TestContext.Current.CancellationToken))
-            .Replace($"Version=\"{scaffolded}\"", $"Version=\"{version}\"", StringComparison.Ordinal), TestContext.Current.CancellationToken);
-        // Restored into the run's own folder, everything else found where the machine's restores already put it.
-        var config = Path.Combine(app, "nuget.config");
+        var scaffolded = global::Levee.Cli.Cli.Version;
+        await Edit(Path.Combine(app, "Directory.Packages.props"), $"Version=\"{scaffolded}\"", $"Version=\"{version}\"");
+        // Restored into the run's own folder (NUGET_PACKAGES outranks any config), everything else found where the machine's
+        // restores already put it.
         var machine = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
-        await File.WriteAllTextAsync(config, (await File.ReadAllTextAsync(config, TestContext.Current.CancellationToken)).Replace("<packageSources>", $"""
-            <config><add key="globalPackagesFolder" value="{Path.Combine(_dir, "restored")}" /></config>
-              <fallbackPackageFolders><add key="machine" value="{machine}" /></fallbackPackageFolders>
+        var restored = Path.Combine(_dir, "restored");
+        await Edit(Path.Combine(app, "nuget.config"), "<packageSources>", $"""
+            <fallbackPackageFolders><add key="machine" value="{machine}" /></fallbackPackageFolders>
               <packageSources>
-            """, StringComparison.Ordinal), TestContext.Current.CancellationToken);
+            """);
+        // A second web Host the tests see: each has a public Program, so the fixture names its own Host's.
+        await Write(Path.Combine(app, "src", "Acme.Billing.Admin", "Acme.Billing.Admin.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk.Web">
+              <PropertyGroup>
+                <LeveeRole>Host</LeveeRole>
+              </PropertyGroup>
+            </Project>
+            """);
+        await Write(Path.Combine(app, "src", "Acme.Billing.Admin", "Program.cs"), "await WebApplication.CreateBuilder(args).Build().RunAsync();\n");
+        await Edit(Path.Combine(app, "tests", "Acme.Billing.Tests", "Acme.Billing.Tests.csproj"), """
+                <ProjectReference Include="../../src/Acme.Billing.Host/Acme.Billing.Host.csproj" />
+            """, """
+                <ProjectReference Include="../../src/Acme.Billing.Host/Acme.Billing.Host.csproj" />
+                <ProjectReference Include="../../src/Acme.Billing.Admin/Acme.Billing.Admin.csproj" />
+            """);
 
-        var build = await Dotnet(app, "build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false");
+        var build = await Processes.DotnetAsync(app, ["build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false"], Ct,
+            new Dictionary<string, string> { ["NUGET_PACKAGES"] = restored });
         Assert.True(build.Code == 0, build.Output);
+        Assert.True(Directory.Exists(Path.Combine(restored, "levee.testing", version)));
+        Assert.False(Directory.Exists(Path.Combine(machine, "levee.testing", version)));
 
-        var tests = await Dotnet(app, Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
-            "-class", "Acme.Billing.Tests.Health.PingTests");
+        var results = Path.Combine(_dir, "results.xml");
+        var tests = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
+            "-class", "Acme.Billing.Tests.Health.PingTests", "-xml", results], Ct);
         Assert.True(tests.Code == 0, tests.Output);
-        Assert.Contains("Total: 1, Errors: 0, Failed: 0, Skipped: 0", tests.Output, StringComparison.Ordinal);
+        // Ran and passed: a test not run (explicit, skipped) exits 0 too.
+        var ran = Assert.Single(XDocument.Load(results).Descendants("test"));
+        Assert.Equal(("Ping_answers_with_the_platforms_time_through_the_pipeline_as_the_apps_role", "Pass"),
+            ((string?)ran.Attribute("method"), (string?)ran.Attribute("result")));
     }
 }
 

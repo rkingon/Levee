@@ -3,3 +3,5 @@ Levee.Testing.LeveePostgresOptions.Database.get -> string!
 Levee.Testing.LeveePostgresOptions.Database.init -> void
 Levee.Testing.LeveePostgresOptions.Jobs.get -> bool
 Levee.Testing.LeveePostgresOptions.Jobs.init -> void
+Levee.Testing.LeveePostgresOptions.JobsSchema.get -> bool
+Levee.Testing.LeveePostgresOptions.JobsSchema.init -> void

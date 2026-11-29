@@ -7,7 +7,7 @@
     <ProjectReference Include="../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
     <PackageReference Include="Testcontainers.PostgreSql" />
     <PackageReference Include="Oxbow" />
-    <Compile Include="../Shared/JobsSchema.cs" Link="JobsSchema.cs" />
+    <Compile Include="../Shared/OxbowSql.cs" Link="OxbowSql.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="build/Levee.Testing.targets" Pack="true" PackagePath="build/" />

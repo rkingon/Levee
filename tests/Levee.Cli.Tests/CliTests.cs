@@ -242,6 +242,11 @@ public sealed class CliTests : IDisposable
             Assert.Contains(said, agents, StringComparison.Ordinal);
         }
         Assert.DoesNotContain("IJobs.EnqueueAsync", agents, StringComparison.Ordinal);
+        // The pipeline's tests are on Levee.Testing: with nothing scaffolded on it, alpha.5's trials built a container fixture of their own.
+        Assert.Contains("""<PackageReference Include="Levee.Testing" />""", Read("Acme.Billing", "tests", "Acme.Billing.Tests", "Acme.Billing.Tests.csproj"), StringComparison.Ordinal);
+        var fixture = Read("Acme.Billing", "tests", "Acme.Billing.Tests", "PipelineFixture.cs");
+        Assert.Contains("await LeveePostgres.StartAsync(", fixture, StringComparison.Ordinal);
+        Assert.DoesNotContain("PostgreSqlBuilder", fixture, StringComparison.Ordinal);
         // Published from the start (ScaffoldCatalogTests proves it's what the build serves).
         Assert.Equal("health.ping", Assert.Single(CatalogFile.Parse(Read("Acme.Billing", "src", "Acme.Billing.Host", "catalog.json"), "catalog.json")).Name);
     }

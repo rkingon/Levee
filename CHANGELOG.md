@@ -59,10 +59,12 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   The audit's insert policies hold them when the schema's owner is an ordinary role.
 
 ### Levee.Testing
-- `LeveePostgresOptions.Jobs`: Oxbow's tables (with `LeveeSchema`), and its grants after Levee's, as
+- `LeveePostgresOptions.Jobs`: Oxbow's grants after Levee's, and its tables unless `JobsSchema` is off, as
   `dotnet levee db schema --jobs` and `db grants --jobs` print them, from one definition the tool shares. An app that
   registers `AddLeveeOxbow` (every `new` scaffold) had to copy Oxbow's migrations and grants into its fixture, and its
-  Host didn't start without them.
+  Host didn't start without them. Levee's schema and Oxbow's are each the fixture's or the app's (`LeveeSchema`,
+  `JobsSchema`), so either may come from the app's migrations or its Tool; `Jobs` with neither installing Oxbow's tables
+  is refused with its fix before a grant fails on them.
 - `LeveePostgresOptions.Database`: the database's name, so the app's own owner SQL that names it
   (`grant connect on database shop to app`) runs in a test as it does in production. It was always `postgres`.
 
@@ -125,8 +127,11 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   the adapter alone isn't. The test is xUnit v3's.
 - `dotnet levee new` scaffolds the pipeline test on `Levee.Testing`. Its Tests project references the Host, and
   `tests/<Name>.Tests/PipelineFixture.cs` starts `LeveePostgres` migrated as the owner (the app's EF migrations, Levee's
-  and Oxbow's schema) and the Host's own composition on it, as the app's role (`WebApplicationFactory`);
-  `Health/PingTests.cs` sends `health.ping` through the dispatcher there. Its `AGENTS.md` says where the fixture is. In
+  and Oxbow's schema) and the Host's own composition on it, as the app's role (`WebApplicationFactory<Entry>`, the
+  Host's own type, since every web Host's `Program` is public and a second one's would be ambiguous). It's one for every
+  pipeline test, a collection fixture: a run starts one container and one Host, and each test keeps to a tenant of its
+  own. `Health/PingTests.cs` sends `health.ping` through the dispatcher there and checks the platform's time it answers.
+  Its `AGENTS.md` says where the fixture is. In
   both alpha.5 trials the agent built a Testcontainers fixture of its own, roles, grants and all, since nothing in the
   scaffold used `Levee.Testing`. A test packs Levee, scaffolds an app on the packages, builds it and runs its pipeline
   test (Docker).

@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace Levee.Cli.Tests;
 
 /// <summary>
@@ -61,19 +59,7 @@ public sealed class ScaffoldAdapterTests : IDisposable
         return (code, output.ToString() + error);
     }
 
-    private async Task<(int Code, string Output)> Dotnet(params string[] args)
-    {
-        var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = _dir };
-        foreach (var arg in args)
-        {
-            start.ArgumentList.Add(arg);
-        }
-        using var process = Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        var errors = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-        return (process.ExitCode, await output + await errors);
-    }
+    private Task<(int Code, string Output)> Dotnet(params string[] args) => Processes.DotnetAsync(_dir, args, TestContext.Current.CancellationToken);
 
     private Task<(int Code, string Output)> Build() => Dotnet("build", "App.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false");
 

@@ -267,6 +267,13 @@ internal static partial class NewApp
                 app.Run();
 
                 """,
+            [$"src/{name}.Host/Entry.cs"] = $$"""
+                namespace {{name}}.Host;
+
+                /// <summary>The Host, for a test's <c>WebApplicationFactory&lt;Entry&gt;</c>: every web app's top-level <c>Program</c> is public and unnamespaced, so a second Host's would be ambiguous.</summary>
+                public sealed class Entry;
+
+                """,
             [$"src/{name}.Host/AccessPolicy.cs"] = $$"""
                 using Levee;
 
@@ -321,19 +328,24 @@ internal static partial class NewApp
                 using Microsoft.AspNetCore.Mvc.Testing;
                 using Microsoft.EntityFrameworkCore;
                 using {{name}}.Adapters;
+                using {{name}}.Host;
 
                 namespace {{name}}.Tests;
 
                 /// <summary>
                 /// The Host as production composes it, on Postgres as production has it: migrated by the owner, the way the app's
-                /// Tool migrates it, and connected as the app's own role, held to row-level security.
+                /// Tool migrates it, and connected as the app's own role, held to row-level security. One for every pipeline test
+                /// (<c>[Collection(PipelineFixture.Name)]</c>), so a run starts one container and one Host, not one per class: each
+                /// test keeps to a tenant of its own instead of a database of its own.
                 /// </summary>
                 public sealed class PipelineFixture : IAsyncLifetime
                 {
-                    private readonly WebApplicationFactory<Program> _app = new();
+                    public const string Name = "Pipeline";
+
+                    private readonly WebApplicationFactory<Entry> _app = new();
                     private LeveePostgres? _postgres;
 
-                    public WebApplicationFactory<Program> Host { get; private set; } = null!;
+                    public WebApplicationFactory<Entry> Host { get; private set; } = null!;
 
                     public async ValueTask InitializeAsync()
                     {
@@ -361,6 +373,9 @@ internal static partial class NewApp
                     }
                 }
 
+                [CollectionDefinition(PipelineFixture.Name)]
+                public sealed class Pipeline : ICollectionFixture<PipelineFixture>;
+
                 """,
             [$"tests/{name}.Tests/Health/PingTests.cs"] = $$"""
                 using Levee;
@@ -369,16 +384,20 @@ internal static partial class NewApp
 
                 namespace {{name}}.Tests.Health;
 
-                public sealed class PingTests(PipelineFixture pipeline) : IClassFixture<PipelineFixture>
+                [Collection(PipelineFixture.Name)]
+                public sealed class PingTests(PipelineFixture pipeline)
                 {
                     [Fact]
-                    public async Task Ping_answers_through_the_pipeline_as_the_apps_role()
+                    public async Task Ping_answers_with_the_platforms_time_through_the_pipeline_as_the_apps_role()
                     {
                         var dispatcher = pipeline.Host.Services.GetRequiredService<Dispatcher>();
+                        var before = DateTimeOffset.UtcNow;
 
                         var pong = await dispatcher.SendAsync(new Ping(), new AnonymousPrincipal(), TestContext.Current.CancellationToken);
 
                         Assert.True(pong.IsSuccess, pong.Error?.Message);
+                        // The operation's time is kept to Postgres's microseconds.
+                        Assert.InRange(pong.Value.At, before.AddMicroseconds(-1), DateTimeOffset.UtcNow);
                     }
                 }
 
