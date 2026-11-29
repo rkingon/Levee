@@ -9,15 +9,26 @@ Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-publ
 ### Levee.AspNetCore
 
 ### Levee.EntityFrameworkCore
+- `LeveeSchema.Isolation`, `Shared` and `AppendOnly` (and `EnableScopeIsolation`, `ShareAcrossScopes`, `MakeAppendOnly`)
+  quote the table, its schema and the column, so EF's default names work as mapped: `EnableScopeIsolation("WorkOrders",
+  "ShopId")` failed with Postgres's `column "shopid" does not exist`. snake_case names are unchanged. A name of anything
+  but letters, digits and underscores, or more than schema.table, is refused with a `Fix:`. A table made by hand unquoted
+  in mixed case (`create table WorkOrders`) is `workorders` to Postgres: pass that.
 
 ### Levee.Http
+- `[ProviderAction(..., Billed = true)]` for a send the vendor charges for (a lookup billed per call), on any kind of
+  action: Levee's retries send it again only after an attempt that failed before the wire (a provider's handler). One
+  handed to the wire may have reached the vendor, so its failure is answered as it otherwise is, transient, for its
+  caller to decide ([docs/providers.md](docs/providers.md#a-send-the-vendor-bills-for)).
 
 ### Levee.Cli
 - The first catalog written over the one `dotnet levee new` wrote strands no one: `diff` and `check` report the build's
   catalog against the scaffold's as one change that isn't breaking, where the placeholder's refusal (`access.unconfigured`)
   removed was breaking. Still a change, so `check` fails until it's written; once written, it's held as every catalog is.
+- `dotnet levee db isolate` and `share` take a table and column as the model maps them, case kept (`WorkOrders ShopId`).
 
 ### Documentation
+- `docs/jobs.md`'s process example declares its input beside the process, in Application, where LEVEE115 wants it.
 
 ## 0.0.1-alpha.4 (2026-11-28)
 
