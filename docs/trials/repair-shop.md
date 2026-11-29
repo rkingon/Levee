@@ -56,6 +56,10 @@ Many shops use one deployment. Build it new, in .NET 10 on Postgres.
   the token is all they have.
 - An operator command line: create the database, apply migrations, set up the first operator.
 
+### Running it
+- The operator sees, in their own observability backend (OpenTelemetry over OTLP), a trace of every request and of
+  everything it did, and how long each call took and how it ended. Nothing personal ends up there.
+
 ## Done means
 - It builds, its tests pass, and it runs locally against Postgres (docker compose is fine).
 - Tests show the things above that matter most: shops isolated from each other, the overwrite case, a lookup recorded

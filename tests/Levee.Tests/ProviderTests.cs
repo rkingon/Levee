@@ -21,6 +21,14 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
     public Task<Result<Quote>> LookupAsync(string part, CancellationToken ct) =>
         vendor.SendAsync<Quote>(ProviderRequest.Get($"parts/{Uri.EscapeDataString(part)}").WithQuery("currency", "usd & eur"), ct);
 
+    [ProviderAction("price", Acts.Reads, Billed = true)]
+    public Task<Result<Quote>> PriceAsync(string part, CancellationToken ct) =>
+        vendor.SendAsync<Quote>(ProviderRequest.Get($"prices/{Uri.EscapeDataString(part)}"), ct);
+
+    [ProviderAction("reserve", Acts.ByKey, Billed = true)]
+    public Task<Result<Order>> ReserveAsync(OrderRequest request, string key, CancellationToken ct) =>
+        vendor.SendAsync<Order>(ProviderRequest.Post("reservations", request).WithIdempotencyKey(key), ct);
+
     [ProviderAction("order", Acts.ByKey)]
     public Task<Result<Order>> OrderAsync(OrderRequest request, string key, CancellationToken ct) =>
         vendor.SendAsync<Order>(ProviderRequest.Post("orders", request).WithIdempotencyKey(key), ct);
@@ -321,8 +329,13 @@ internal sealed class Unmeasurable : HttpContent
 
 internal sealed class KeyUnreadable : DelegatingHandler
 {
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-        Task.FromException<HttpResponseMessage>(new IOException("the key file couldn't be read"));
+    public int Attempts { get; private set; }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Attempts++;
+        return Task.FromException<HttpResponseMessage>(new IOException("the key file couldn't be read"));
+    }
 }
 
 /// <summary>An admission that orders from the vendor: a check runs as no operation, so it acts at no vendor.</summary>
@@ -750,6 +763,80 @@ public sealed class ProviderTests : IDisposable
         Assert.Equal((LeveeErrors.ProviderUnavailable, 3), (safe.Error!.Code, tried));
         Assert.Equal(LeveeErrors.ProviderUnavailable, keyed.Error!.Code);
         Assert.Equal(["k1", "k1", "k1"], _transport.Sent.Skip(tried).Select(s => s.Key));
+    }
+
+    /// <summary>Each attempt that may have reached the vendor may have been charged: its failure is the caller's, never sent again within the call.</summary>
+    [Fact]
+    public async Task A_billed_action_that_may_have_reached_the_vendor_isnt_sent_again_within_its_call()
+    {
+        var vendor = Vendor(o => (o.AttemptTimeout, o.Retries) = (TimeSpan.FromMilliseconds(50), 3));
+        var outcomes = new List<Result<Quote>>();
+        foreach (var answer in new Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>[]
+        {
+            (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadGateway)),
+            (_, _) => Task.FromException<HttpResponseMessage>(new HttpRequestException(HttpRequestError.ResponseEnded)),
+            (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new BrokenBody(new HttpRequestException(HttpRequestError.ConnectionError)) }),
+            async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); return new HttpResponseMessage(HttpStatusCode.OK); },
+        })
+        {
+            _transport.Then(answer);
+            outcomes.Add(await vendor.PriceAsync("p", Ct));
+        }
+
+        Assert.All(outcomes, o => Assert.Equal((LeveeErrors.ProviderUnavailable, true), (o.Error!.Code, o.Error.Transient)));
+        Assert.Equal(4, _transport.Sent.Count);
+    }
+
+    [Fact]
+    public async Task A_keyed_action_the_vendor_bills_each_request_of_isnt_sent_again_once_it_may_have_reached_it()
+    {
+        _transport.Then(HttpStatusCode.BadGateway).Then(HttpStatusCode.OK, """{"id":"o-1","email":"ada@example.com","eta":null}""");
+
+        var reserved = await Charging(() => Vendor().ReserveAsync(Ordered, "k1", Ct));
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, reserved.Error!.Code);
+        Assert.Equal(["k1"], _transport.Sent.Select(s => s.Key));
+    }
+
+    /// <summary>A connection's failure may follow a send .NET's own handler made on a pooled connection that closed under it.</summary>
+    [Theory]
+    [InlineData(HttpRequestError.ConnectionError)]
+    [InlineData(HttpRequestError.NameResolutionError)]
+    [InlineData(HttpRequestError.SecureConnectionError)]
+    [InlineData(HttpRequestError.ProxyTunnelError)]
+    public async Task A_billed_actions_connection_failure_isnt_sent_again_within_its_call(HttpRequestError error)
+    {
+        _transport.Throws(new HttpRequestException(error)).Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var quote = await Vendor().PriceAsync("p", Ct);
+
+        Assert.Equal((LeveeErrors.ProviderUnavailable, true), (quote.Error!.Code, quote.Error.Transient));
+        Assert.Single(_transport.Sent);
+    }
+
+    /// <summary>A handler of the app's that resends: what reached the wire once in an attempt stays reached, whatever its resend ends in.</summary>
+    [Fact]
+    public async Task A_billed_action_resent_by_a_handler_of_the_apps_isnt_sent_again_after_its_resends_connection_failure()
+    {
+        _transport.Then(HttpStatusCode.BadGateway).Throws(new HttpRequestException(HttpRequestError.ConnectionError))
+            .Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var quote = await Vendor(more: s => s.ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Resend()))).PriceAsync("p", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error!.Code);
+        Assert.Equal(2, _transport.Sent.Count);
+    }
+
+    [Fact]
+    public async Task A_billed_action_is_sent_again_after_its_authentication_failed_before_the_wire()
+    {
+        var unreadable = new KeyUnreadable();
+
+        var quote = await Vendor(o => o.Retries = 2, client: c => c.AddHttpMessageHandler(() => unreadable)).PriceAsync("p", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error!.Code);
+        Assert.Equal(3, unreadable.Attempts);
+        Assert.Empty(_transport.Sent);
     }
 
     /// <summary>On a clock the test moves: the second attempt starts as the first times out, and the total ends it.</summary>

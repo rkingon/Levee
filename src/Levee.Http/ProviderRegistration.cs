@@ -55,7 +55,7 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
 }
 
 /// <summary>One of a typed client's actions, as its method declares it: <paramref name="KeyHeader"/> is the header a keyed one sends its key in.</summary>
-internal sealed record ProviderAction(string Name, Acts Acts, string? KeyHeader)
+internal sealed record ProviderAction(string Name, Acts Acts, string? KeyHeader, bool Billed)
 {
     /// <summary>The IETF's header for a request's idempotency key (draft-ietf-httpapi-idempotency-key-header), which most vendors take.</summary>
     public const string StandardKeyHeader = "Idempotency-Key";
@@ -115,6 +115,6 @@ internal static class ProviderActions<TClient>
         {
             throw new InvalidOperationException($"{typeof(TClient).Name}.{method}'s [ProviderAction] names an empty key header.");
         }
-        return new(declared.Name, declared.Acts, declared.Acts == Acts.ByKey ? declared.KeyHeader ?? ProviderAction.StandardKeyHeader : null);
+        return new(declared.Name, declared.Acts, declared.Acts == Acts.ByKey ? declared.KeyHeader ?? ProviderAction.StandardKeyHeader : null, declared.Billed);
     }
 }

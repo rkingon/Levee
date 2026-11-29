@@ -62,7 +62,7 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
                 UseJitter = true,
                 // An answer that names its wait is answered with it, so its caller (a job) comes back then.
                 ShouldRetryAfterHeader = false,
-                ShouldHandle = args => ValueTask.FromResult(Retryable(args.Outcome)),
+                ShouldHandle = args => ValueTask.FromResult(Retryable(args.Outcome) && !Charged(args.Context)),
             });
         }
         return pipeline.AddTimeout(options.AttemptTimeout).Build();
@@ -70,8 +70,8 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
 
     /// <summary>
     /// What may succeed if sent again now: a 5xx or a 408 that names no wait, a transport's failure, an attempt's timeout.
-    /// Every action is safe to send again (by nature, or by the key every attempt carries), so none is held back. A rate
-    /// limit, or any wait the vendor names, is the caller's to keep.
+    /// Every action is safe to send again (by nature, or by the key every attempt carries), so none is held back for what
+    /// it does. A rate limit, or any wait the vendor names, is the caller's to keep.
     /// </summary>
     private static bool Retryable(Outcome<HttpResponseMessage> outcome) => outcome switch
     {
@@ -79,6 +79,13 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
         { Exception: HttpRequestException or IOException or TimeoutRejectedException } => true,
         _ => false,
     };
+
+    /// <summary>
+    /// A billed action's attempt that may have reached the vendor may have been charged: sent again, it's a charge the app
+    /// never sees, so its failure is answered and its caller's retry, a run the app records, is the one that sends again.
+    /// </summary>
+    private static bool Charged(ResilienceContext context) =>
+        context.Properties.GetValue(ProviderRetries.Call, null!) is { Action.Billed: true } call && call.MayHaveReached;
 }
 
 /// <summary>
@@ -90,10 +97,13 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
 /// </summary>
 internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pipeline) : DelegatingHandler
 {
+    public static readonly ResiliencePropertyKey<ProviderCall> Call = new("Levee.Http.ProviderCall");
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var call = ProviderCall.Of(request);
         var context = ResilienceContextPool.Shared.Get(cancellationToken);
+        context.Properties.Set(Call, call);
         try
         {
             return await pipeline.ExecuteAsync(async attempt =>
@@ -163,6 +173,7 @@ internal sealed class ProviderWire : DelegatingHandler
                 + "the vendor would take each attempt as a new act. A provider's handlers authenticate its requests and never touch its key.");
         }
         HttpResponseMessage? response = null;
+        call.Leaving();
         try
         {
             response = await base.SendAsync(request, cancellationToken);

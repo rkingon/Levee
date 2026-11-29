@@ -233,6 +233,8 @@ public static class LeveeSchema
     private static string Isolated(string table, string column, string columnType, string schema, string privileges)
     {
         Identifier(schema, nameof(schema));
+        table = Relation(table, nameof(table));
+        column = Quoted(column, nameof(column));
         return $"""
             alter table {table} enable row level security;
             alter table {table} force row level security;
@@ -251,6 +253,7 @@ public static class LeveeSchema
     public static string Shared(string table, string schema = "public")
     {
         Identifier(schema, nameof(schema));
+        table = Relation(table, nameof(table));
         return $"""
             alter table {table} enable row level security;
             alter table {table} force row level security;
@@ -264,6 +267,7 @@ public static class LeveeSchema
     /// <summary>
     /// The runtime role's grant on a table Levee has just put a policy on, once <see cref="Grants"/> has named the role: a
     /// table is reachable by the app only once row-level security holds it, so one without a policy is never reachable.
+    /// <paramref name="table"/> is as SQL names it, already checked: it's written into a string literal.
     /// </summary>
     private static string Admit(string table, string schema, string privileges) => $"""
         do $levee$
@@ -421,8 +425,9 @@ public static class LeveeSchema
     public static string AppendOnly(string table, string schema = "public")
     {
         Identifier(schema, nameof(schema));
-        var name = table.Contains('.', StringComparison.Ordinal) ? table[(table.LastIndexOf('.') + 1)..] : table;
-        return $"create trigger {name}_append_only before update or delete on {table} for each row execute function {schema}.levee_append_only();";
+        var relation = Relation(table, nameof(table));
+        var trigger = Quoted(table[(table.LastIndexOf('.') + 1)..] + "_append_only", nameof(table));
+        return $"create trigger {trigger} before update or delete on {relation} for each row execute function {schema}.levee_append_only();";
     }
 
     private static void Identifier(string name, string parameter)
@@ -432,6 +437,24 @@ public static class LeveeSchema
             throw new ArgumentException($"\"{name}\" isn't a Postgres identifier.", parameter);
         }
     }
+
+    /// <summary>A table, or schema.table, each part quoted as EF quotes it: <c>WorkOrders</c> is <c>"WorkOrders"</c>, not <c>workorders</c>.</summary>
+    private static string Relation(string table, string parameter) => table.Split('.') switch
+    {
+        [var name] => Quoted(name, parameter),
+        [var own, var name] => $"{Quoted(own, parameter)}.{Quoted(name, parameter)}",
+        _ => throw Unquotable(table, parameter),
+    };
+
+    // Letters, digits and underscores only, so the quoted name is safe bare, in a string literal and in a dollar quote alike.
+    private static string Quoted(string name, string parameter) =>
+        System.Text.RegularExpressions.Regex.IsMatch(name, @"^[\p{L}_][\p{L}\p{Nd}_]*\z") ? $"\"{name}\"" : throw Unquotable(name, parameter);
+
+    private static ArgumentException Unquotable(string name, string parameter) => new(
+        $"\"{name}\" isn't a {parameter} name Levee can write: letters, digits and underscores, "
+        + "or schema.table for a table. Fix: pass the name as the model maps it, unquoted, its case kept "
+        + "(EnableScopeIsolation(\"WorkOrders\", \"ShopId\") for EF's defaults, EnableScopeIsolation(\"billing.invoices\", \"tenant_id\") for snake_case).",
+        parameter);
 }
 
 public static class LeveeModelBuilderExtensions

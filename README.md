@@ -8,7 +8,7 @@ pipeline: authorize, scope, open the unit of work, run the handler, audit, commi
 The docs are at <https://rkingon.github.io/Levee/>; an agent reads all of them in one fetch, as markdown, from
 [llms-full.txt](https://rkingon.github.io/Levee/llms-full.txt).
 
-> **0.0.1-alpha.3.2.** Out for feedback from the apps migrating onto it. Everything may change.
+> **0.0.1-alpha.4.1.** Out for feedback from the apps migrating onto it. Everything may change.
 
 ## Packages
 
@@ -73,7 +73,7 @@ makes that it doesn't record, as a public API change fails until it's recorded, 
 queued job, or an answer the platform kept, with its fix: a new required input, a removed member or error code, a renamed
 operation, an answer that may now be null. Recording a breaking change, in the same change, is the deliberate act; no flag passes one.
 `check` holds every project that publishes a catalog to it (in `--json`, each change is an entry of rule `catalog`), and
-`new` publishes the scaffold's. [docs/catalog.md](docs/catalog.md) has what strands whom, and why.
+`new` writes the scaffold's, a placeholder the app's first catalog replaces without stranding anyone. [docs/catalog.md](docs/catalog.md) has what strands whom, and why.
 
 `generate` asks up front for everything the build would otherwise refuse (scope, idempotency of a write) and what the
 scaffolded app's tests check (a summary),
@@ -325,7 +325,8 @@ await using var postgres = await LeveePostgres.StartAsync(new()
 ## Telemetry
 
 The dispatcher's spans and a metric, through .NET's own `ActivitySource` and `Meter`, with no OpenTelemetry dependency:
-the app's exporter subscribes to `LeveeTelemetry.ActivitySourceName` and `LeveeTelemetry.MeterName`. A span per call says
+the app's exporter subscribes to `LeveeTelemetry.ActivitySourceName` and `LeveeTelemetry.MeterName` (`dotnet levee new`'s
+Host does, over OTLP). A request's span names its route, never a value in its path. A span per call says
 who refused it (the access policy, or which admission), whether its handler ran, and its transaction's outcome as the
 store confirmed it (`unknown` when COMMIT's answer was lost); only a bug is an error. `levee.operation.duration` is in
 seconds, by operation and outcome, every dimension bounded by the catalog. A job's span links to the one that enqueued
