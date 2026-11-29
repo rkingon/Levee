@@ -44,7 +44,7 @@ public sealed class CreateNoteTests(PipelineFixture pipeline)
 
         var created = await Dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, new string('x', 2001)), ada, Ct);
 
-        Assert.Equal("notes.too_long", created.Error!.Code);
+        Assert.Equal((ErrorKind.Validation, "notes.too_long"), (created.Error!.Kind, created.Error.Code));
         Assert.Equal(0L, await NotesIn(ada.Tenant));
     }
 

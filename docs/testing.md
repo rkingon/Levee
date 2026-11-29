@@ -98,7 +98,7 @@ public sealed class CreateNoteTests(PipelineFixture pipeline)
 
         var created = await Dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, new string('x', 2001)), ada, Ct);
 
-        Assert.Equal("notes.too_long", created.Error!.Code);
+        Assert.Equal((ErrorKind.Validation, "notes.too_long"), (created.Error!.Kind, created.Error.Code));
         Assert.Equal(0L, await NotesIn(ada.Tenant));
     }
 
@@ -127,10 +127,9 @@ is public and unnamespaced, so a Test project that references two Hosts can't na
 ## Through the dispatcher, as a principal
 
 `Dispatcher.SendAsync(operation, principal, ct)` is the whole pipeline: the access policy, admission, the scope, the
-unit of work, the handler, the audit and the commit. The principal is one the Host's authentication makes (`Member`
-above); a test constructs it directly, since how a request becomes one is the Host's code, not the operation's. HTTP and
-MCP are projections of the catalog with no logic of their own, so an operation's test needs neither; a test of the
-Host's own authentication sends a request through `Host.CreateClient()`.
+unit of work, the handler, the audit and the commit. The test constructs the principal (`Member` above) and sends as it:
+how a request becomes a principal is the Host's authentication, not the operation's. HTTP and MCP are projections of the
+catalog with no logic of their own, so an operation's test needs neither.
 
 A failure is asserted by its kind and code (`created.Error!.Code`), the contract a client branches on, never by its
 message.
@@ -175,9 +174,8 @@ pointed at one by its setting, as a deployment would (`UseSetting("Providers:Hom
 ## Jobs and processes
 
 The fixture's Host works its queues as production's does, so a job an operation enqueues commits with it and runs on the
-Host's own worker afterward, as a `JobPrincipal` for whoever enqueued it, through the same pipeline. The send returns at
-the commit, before the job runs: a test waits for what the job did (a row, a vendor's fake having been sent something),
-with a deadline. A process runs as a job, each step an operation it sends, and is tested the same way: start it, then
+Host's own worker afterward, as a `JobPrincipal` for whoever enqueued it, through the same pipeline. It runs on its own schedule, not inside the send, so
+a test waits for what the job did (a row, a vendor's fake having been sent something), with a deadline. A process runs as a job, each step an operation it sends, and is tested the same way: start it, then
 wait for the state its operations commit.
 
 ## What holds it
