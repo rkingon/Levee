@@ -15,7 +15,7 @@ internal static class Diff
 {
     public const string Command = "diff";
 
-    public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output)
+    public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, CancellationToken ct)
     {
         var named = args.Count > 0;
         var project = named ? Path.GetFullPath(args.Positional(0, "the project"), workingDirectory) : Files.OneProjectOf(Files.AppRoot(workingDirectory), "Host");
@@ -29,8 +29,8 @@ internal static class Diff
         {
             throw new CliException($"There's no {published}, so nothing is published to compare with. Fix: {write}, and commit it.");
         }
-        var built = CatalogCommand.Read(await CatalogCommand.BuildAsync(project, args.Flag("no-build")));
-        var changes = CatalogDiff.Of(await File.ReadAllTextAsync(published), published, built);
+        var built = CatalogCommand.Read(await CatalogCommand.BuildAsync(project, args.Flag("no-build"), ct));
+        var changes = CatalogDiff.Of(await File.ReadAllTextAsync(published, ct), published, built);
         if (args.Flag("json"))
         {
             await output.WriteLineAsync(JsonSerializer.Serialize(changes, LeveeJson.Options));

@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace Levee.Cli;
 
 /// <summary>What the app is made of beyond its name.</summary>
@@ -210,53 +208,4 @@ internal static class Shell
         : value.Length > 0 && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '/' or '@' or '+' or ':' or ',')
             ? value
             : $"'{value.Replace("'", "'\\''", StringComparison.Ordinal)}'";
-}
-
-/// <summary>The SDK this tool runs on, run as a child whose output is this command's.</summary>
-internal static class Dotnet
-{
-    // The muxer running this tool (dotnet tool exec, a local tool); a global tool's shim isn't one, so PATH's.
-    private static string Executable =>
-        Environment.ProcessPath is { } path && Path.GetFileNameWithoutExtension(path) == "dotnet" ? path : "dotnet";
-
-    public static async Task<int> RunAsync(string directory, IReadOnlyList<string> args, TextWriter output, TextWriter error)
-    {
-        var start = new ProcessStartInfo(Executable)
-        {
-            WorkingDirectory = directory,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        foreach (var arg in args)
-        {
-            start.ArgumentList.Add(arg);
-        }
-        using var process = new Process { StartInfo = start };
-        process.OutputDataReceived += (_, e) => Said(output, e.Data);
-        process.ErrorDataReceived += (_, e) => Said(error, e.Data);
-        try
-        {
-            process.Start();
-        }
-        catch (System.ComponentModel.Win32Exception e)
-        {
-            throw new CliException($"Couldn't run {Executable}: {e.Message}. Fix: put the .NET SDK's dotnet on PATH.");
-        }
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        await process.WaitForExitAsync();
-        return process.ExitCode;
-    }
-
-    private static void Said(TextWriter writer, string? line)
-    {
-        if (line is null)
-        {
-            return;
-        }
-        lock (writer)
-        {
-            writer.WriteLine($"    {line}");
-        }
-    }
 }

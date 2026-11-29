@@ -125,7 +125,7 @@ public sealed class BriefTests
         using var output = new StringWriter();
         using var error = new StringWriter();
 
-        var code = await Levee.Cli.Cli.RunAsync(["brief"], output, error, Path.GetTempPath());
+        var code = await Levee.Cli.Cli.RunAsync(["brief"], output, error, Path.GetTempPath(), ct: TestContext.Current.CancellationToken);
 
         Assert.Equal((0, ""), (code, error.ToString()));
         var brief = output.ToString();
@@ -178,7 +178,7 @@ public sealed class BriefTests
         // Both alpha.5 trial agents read the brief through `head -100` and `head -110`: the needs sorted past that (who
         // may do what, work after a commit) went unread, and each was built by hand.
         using var output = new StringWriter();
-        await Levee.Cli.Cli.RunAsync(["brief"], output, TextWriter.Null, Path.GetTempPath());
+        await Levee.Cli.Cli.RunAsync(["brief"], output, TextWriter.Null, Path.GetTempPath(), ct: TestContext.Current.CancellationToken);
         var lines = output.ToString().Split('\n');
 
         var index = Array.IndexOf(lines, "## Index");

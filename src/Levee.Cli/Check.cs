@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -50,7 +49,7 @@ internal static partial class Check
     [GeneratedRegex(@"^Project\(""[^""]*""\)\s*=\s*""[^""]*"",\s*""(?<path>[^""]+)""", RegexOptions.Multiline)]
     private static partial Regex SlnProject();
 
-    public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output)
+    public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, CancellationToken ct)
     {
         var root = RealPath(args.Count > 0 ? Path.GetFullPath(args.Positional(0, "the app"), workingDirectory) : Files.AppRoot(workingDirectory));
         var solution = Directory.EnumerateFiles(root, "*.slnx").Concat(Directory.EnumerateFiles(root, "*.sln")).FirstOrDefault()
@@ -58,8 +57,8 @@ internal static partial class Check
 
         // This pass alone builds without the rules; the token, in the property and the environment both, says it's check's.
         var token = Guid.NewGuid().ToString("N");
-        var (compiled, log) = await DotnetAsync(new Dictionary<string, string> { ["LEVEE_CHECK_TOKEN"] = token },
-            "build", solution, "-p:RunAnalyzers=false", $"-p:LeveeCheck={token}", "-nodeReuse:false", "-nologo", "-v:q");
+        var (compiled, log) = await DotnetAsync(new Dictionary<string, string> { ["LEVEE_CHECK_TOKEN"] = token }, ct,
+            "build", solution, "-p:RunAnalyzers=false", $"-p:LeveeCheck={token}", "-nologo", "-v:q");
         // The generator's rules (LEVEE101-111) run in this pass too: a project they fail is a finding, not a broken app, though
         // the projects that reference it can't compile past it.
         var findings = new ConcurrentBag<Finding>(compiled ? [] : Parse(log));
@@ -79,7 +78,7 @@ internal static partial class Check
         {
             await InOrderAsync(projects, Math.Max(1, Environment.ProcessorCount / 2), async project =>
             {
-                var (analyzed, text) = await DotnetAsync("build", project, "--no-dependencies", "--no-restore", "-nologo", "-v:q", $"-p:LeveeCheckLogs={logs.FullName}");
+                var (analyzed, text) = await DotnetAsync(ct, "build", project, "--no-dependencies", "--no-restore", "-nologo", "-v:q", $"-p:LeveeCheckLogs={logs.FullName}");
                 foreach (var finding in Parse(text))
                 {
                     findings.Add(finding);
@@ -102,7 +101,7 @@ internal static partial class Check
             logs.Delete(recursive: true);
         }
 
-        var published = await PublishedAsync(projects, compiled);
+        var published = await PublishedAsync(projects, compiled, ct);
         var unrecorded = published.Where(p => p.Changes.Count > 0).ToList();
         var uncompared = published.Where(p => p.Uncompared is not null).ToList();
         var distinct = findings.Distinct().OrderBy(f => f.Rule, StringComparer.Ordinal).ThenBy(f => f.Project, StringComparer.Ordinal)
@@ -252,7 +251,7 @@ internal static partial class Check
     /// Every project of the solution that publishes its catalog, against what its build serves: read from the outputs the
     /// pass without analyzers just wrote, so only once that compiled.
     /// </summary>
-    private static async Task<List<Published>> PublishedAsync(List<string> projects, bool compiled)
+    private static async Task<List<Published>> PublishedAsync(List<string> projects, bool compiled, CancellationToken ct)
     {
         var published = new List<Published>();
         foreach (var project in projects.Where(p => File.Exists(CatalogFile.Beside(p))).Order(StringComparer.Ordinal))
@@ -266,8 +265,8 @@ internal static partial class Check
             // One catalog that can't be read (edited by hand, built by another Levee) is named, not the end of every finding.
             try
             {
-                var built = CatalogCommand.Read(await CatalogCommand.BuildAsync(project, noBuild: true));
-                published.Add(new(project, catalog, CatalogDiff.Of(await File.ReadAllTextAsync(catalog), catalog, built)));
+                var built = CatalogCommand.Read(await CatalogCommand.BuildAsync(project, noBuild: true, ct));
+                published.Add(new(project, catalog, CatalogDiff.Of(await File.ReadAllTextAsync(catalog, ct), catalog, built)));
             }
             catch (CliException e)
             {
@@ -433,24 +432,12 @@ internal static partial class Check
     [GeneratedRegex(Project)]
     private static partial Regex ProjectSuffix();
 
-    private static Task<(bool Ok, string Output)> DotnetAsync(params string[] arguments) =>
-        DotnetAsync(new Dictionary<string, string>(), arguments);
+    private static Task<(bool Ok, string Output)> DotnetAsync(CancellationToken ct, params string[] arguments) =>
+        DotnetAsync(new Dictionary<string, string>(), ct, arguments);
 
-    private static async Task<(bool Ok, string Output)> DotnetAsync(IReadOnlyDictionary<string, string> environment, params string[] arguments)
+    private static async Task<(bool Ok, string Output)> DotnetAsync(IReadOnlyDictionary<string, string> environment, CancellationToken ct, params string[] arguments)
     {
-        var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var (name, value) in environment)
-        {
-            start.Environment[name] = value;
-        }
-        foreach (var argument in arguments)
-        {
-            start.ArgumentList.Add(argument);
-        }
-        using var process = Process.Start(start) ?? throw new CliException("Couldn't start dotnet.");
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        return (process.ExitCode == 0, await stdout + await stderr);
+        var ran = await Child.RunAsync(Child.Dotnet([.. arguments, .. Child.NoBuildServers], environment: environment), Child.Build, ct);
+        return (ran.Code == 0, ran.Said);
     }
 }
