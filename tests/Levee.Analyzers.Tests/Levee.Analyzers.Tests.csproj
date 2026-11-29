@@ -5,5 +5,7 @@
     <!-- The provider client's own assembly, as an adapter references it: its rules read its types by name. -->
     <ProjectReference Include="../../src/Levee.Http/Levee.Http.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <!-- Built first, so SnippetTests compiles each wrong shape against what its role's example project references. -->
+    <ProjectReference Include="../../docs/Examples/Examples.Contracts/Examples.Contracts.csproj;../../docs/Examples/Examples.Domain/Examples.Domain.csproj;../../docs/Examples/Examples.Application/Examples.Application.csproj;../../docs/Examples/Examples.Adapters/Examples.Adapters.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

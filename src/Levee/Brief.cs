@@ -16,7 +16,7 @@ internal sealed class BriefAttribute(string need) : Attribute
     public required string Shape { get; init; }
 
     /// <summary>
-    /// Where it's documented: a page and one of its headings (<c>docs/jobs.md#Scheduled work</c>, <c>README.md#Roles</c>),
+    /// Where it's documented: a page and one of its headings (<c>docs/jobs.md#Scheduled work</c>, <c>docs/shape.md#Roles</c>),
     /// a page alone, or a rule (<c>LEVEE021</c>).
     /// </summary>
     public required string Doc { get; init; }

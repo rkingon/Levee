@@ -126,7 +126,7 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   `JobsSchema`), so either may come from the app's migrations or its Tool; `Jobs` with neither installing Oxbow's tables
   is refused with its fix before a grant fails on them.
 - `LeveePostgresOptions.Database`: the database's name, so the app's own owner SQL that names it
-  (`grant connect on database shop to app`) runs in a test as it does in production. It was always `postgres`.
+  (`grant connect on database billing to app`) runs in a test as it does in production. It was always `postgres`.
 
 ### Generator and analyzers
 - LEVEE012 refuses Levee's own ports (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the `Dispatcher`,
@@ -196,13 +196,13 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   what, work after a commit, work that runs for minutes) went unread. Every index row is within the first 100 lines.
 - The brief's value object need names a code or identifier with a fixed format (a serial number, a registration), and
   its shape declares the format, `[ValueObject(typeof(string), Pattern = ...)]`, checked by its converter rather than a
-  handler. In each alpha.5 Astra trial such an identifier was a bare string checked in a handler.
+  handler. In each alpha.5 trial such an identifier was a bare string checked in a handler.
 - The brief has a need for a vendor call that acts once per send the app decides on (a charge each billing period, a
   message each event that calls for one): `[ProviderAction("name", Acts.ByKey)]`, keyed by a send id
   (`WithIdempotencyKey(sendId)`) the operation that decides to send makes and copies into the job's input, so every run
   of one send carries one key and the next send its own. Its index line says so: each intended send its own stable key
   in the job's input (the subscription and its billing period, the event's id), the entity's id alone only for an action
-  meant once per entity, ever. The third alpha.5 Astra trial read the index alone, where "once per thing it's for" read
+  meant once per entity, ever. The third alpha.5 trial read the index alone, where "once per thing it's for" read
   as one key per entity, and keyed every send about an entity as one. `context.NewId()` is a send id only in an operation
   that runs once, held by its caller's idempotency key: a process's step run again runs its operation's handler again
   (an open question in `decisions.md`), which would make another.
@@ -218,20 +218,21 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   test (Docker).
 
 ### Documentation
-- [Aggregates](docs/aggregates.md): one page for an aggregate's child rows, which were spread across postgres.md,
-  rules.md and the README, in the guide anatomy (what Levee decides, what the app writes, what holds it, the app's choice,
-  what's not here). Its code is the sample's own `Team`, `Member`, mapping, repository query and schema, quoted from the
-  files; what a save does, as a sequence diagram; each concurrency case with its answer, whether it's transient, and what a
-  fresh call does; the history kept of an added, changed and removed child, as a real record, and the SQL to read it;
-  every refusal at start; the bypasses; what it costs; and Spring Data JDBC, plain EF Core and Hibernate beside it.
-  `AggregatesPageTests` holds the page to the tests: the concurrency table to the answers the integration tests assert
-  from shared data (each case's answer, transient flag and retry, the retry actually made), each quoted block to its file,
-  and every other case to a test of that name. New tests prove raw SQL on a child table as the app's role (committed
-  first, it's loaded; landing between load and save, a delete is `store.stale` and an insert `internal`), a child's
-  version mapped off `xmin` refused, a rule across a team's members held without a lock on every way a lead leaves, and
-  one job per item issuing each once however often its run runs. postgres.md and LEVEE007 link to it instead of
-  repeating it. The site renders Mermaid diagrams (`astro-mermaid`), and its check parses each one, since a diagram that
-  doesn't parse builds clean and fails in the reader's browser; `llms-full.txt` keeps them as text.
+- [Aggregates](docs/aggregates.md): one guide for an aggregate's child rows, which were spread across postgres.md,
+  rules.md and the README. Its code is compiled snippets of `docs/Examples` (the team and its members, the mapping, the
+  repository query, the owner's schema, the run and its job), and `AggregatesPageTests` holds each to be line for line
+  the sample's or the job test's, which the integration tests run; what a save does, as a sequence diagram; each
+  concurrency case with its answer, whether it's transient, and what a fresh call does; the history kept of an added,
+  changed and removed child, as a real record, and the SQL to read it; the bypasses; what it costs; and Spring Data JDBC,
+  plain EF Core and Hibernate beside it. Its refusals link the generated [startup checks](docs/reference/startup-checks.md#aggregates).
+  The concurrency table is shared data the integration tests assert and retry from (each case's answer, transient flag
+  and what a retry does), so neither the page nor a test changes an answer alone. New tests prove raw SQL on a child
+  table as the app's role (committed first, it's loaded; landing between load and save, a delete is `store.stale` and an
+  insert `internal`), a child's version mapped off `xmin` refused, a rule across a team's members held without a lock on
+  every way a lead leaves, and one job per item issuing each once however often its run runs. The site's check parses
+  every Mermaid diagram, since one that doesn't parse builds clean and fails in the reader's browser.
+- A wrong shape no rule can judge is a file of `docs/Examples/Wrong` opening `// fires: nothing`, held to compiling clean
+  in its role ([contributing](docs/contributing.md)).
 - [A rule across rows, without a row lock](docs/aggregates.md#a-rule-across-rows-without-a-row-lock): every alpha.5
   trial agent wrote `FromSql(... for update)`, raw SQL a renamed column breaks only at run time. A rule across several
   rows (a team keeps a lead) is a method on the one aggregate whose child rows they are (the sample's `Team.StepDown`, and
@@ -242,7 +243,7 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   equal one is still to run, so a later run queues it again. A lock stays the answer for a hot row a decision of several
   steps reads, where measured retries cost more than waiting, which is rare, and never for a counter. The brief indexes
   the need on `IAggregateRoot` and `IJobs`, the raw-read example takes no lock, and a row-lock operator (`.ForUpdate()`)
-  is held ([decisions](docs/decisions.md)).
+  is held ([decision](docs/decisions/row-lock-operator.md)).
 - [What a key names](docs/providers.md#what-a-key-names): a key names each distinct send the app means, so it's a send
   id the deciding operation makes and copies into the job's input. Keyed by a subscription alone, a recurring charge goes
   through once; a version the caller read keys two sends one edit decides as one. LEVEE023's section says the same, and
@@ -250,10 +251,10 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   entity, ever. [The typed client](docs/providers.md#the-typed-client)
   states the rule where `Acts.ByKey` first appears, since the same trial read the page through `head -142` and the
   section starts past it.
-- Examples no longer use the trial spec's words (PartsHub, work orders, shops, mechanics, a status page at
-  `/status/{token}`), in the docs or in Levee's messages (`EnableScopeIsolation("Invoices", "TenantId")`, `InvoiceId`,
+- Examples no longer use the trial spec's words, in the docs or in Levee's messages (`EnableScopeIsolation("Invoices", "TenantId")`, `InvoiceId`,
   LEVEE021's `MapSharedNote` at `/shared/{token}`); a test holds README, `docs/` and `src/` to it.
-  It catches `work_orders` too: the raw read of a root that selects `xmin` was still a `work_orders` row lock.
+  It catches the trial's table as SQL spells it too (an underscore for the space): the raw read of a root that selects
+  `xmin` was still a row lock on it.
 - `llms.txt` names `dotnet levee brief`, the brief of an app's own version, rather than copying it.
 - Docs per version: the site keeps every release's pages at `/v/<version>/`, each built from its own tag with that tag's
   own site, back to alpha.2 (alpha.1 had no site), and its `llms*.txt` from alpha.3.1, the first release that had them.
@@ -263,10 +264,38 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   has pushed its packages. Each tree's links to the site, its archived pages' included, stay in that tree, and its llms
   files name its version and say they were built from its tag. Each package's README on nuget.org links its own
   version's pages.
+- The docs are rebuilt around Levee's stance, "opinionated on purpose": the README is the stance, an install, an
+  operation and the packages, and the quickstart is one line (`dotnet tool exec levee.cli@<version> new Acme.Billing`,
+  the version the docs or the package are); [Why Levee](docs/why.md) has the decisions Levee makes and the hooks where the app does.
+  The site's sections are Start (why, a quickstart, the shape of an app), Guides (one per area: operations and the
+  pipeline, aggregates, Postgres and RLS, jobs and processes, vendor calls, subscriptions, clients and the catalog and
+  MCP, failures, security, telemetry, testing), Reference and Decisions, listed in `docs/sidebar.json`, which the site,
+  its llms files and the brief's links all read. `catalog.md` and `mcp.md` are one guide (`clients.md`); the old URLs
+  (`/overview/`, `/docs/`, `/catalog/`, `/mcp/`) redirect, and every heading a release published still lands, on its
+  page or where it moved (`/overview/#an-operation` on the operations guide, `/decisions/#trust-model` on security's). A guide follows one template (Levee decides,
+  You write, What holds it, Your choice, Not here), held by a test; the guides not yet in it are marked a stub or
+  pending their rewrite.
+- Code on a page is compiled: named regions of `docs/Examples`, a project per role built with Levee's analyzers, pulled
+  into the page by the site's build and kept as a copy beneath the page's marker for GitHub and `explain`. A wrong
+  shape is a file that must raise its rule, and only it, inside the lines the page shows, compiled against what its role's
+  example references (LEVEE003's and LEVEE004's are the first). A page naming a snippet that doesn't exist, C# on a
+  written page that isn't a snippet, and a snippet no project builds all fail.
+- The reference is generated from code, each page held to it by `tests/Levee.Docs.Tests`: what the build says for each
+  rule (from the descriptors), the needs (the brief), the CLI (its command table, which `help` prints and the tool dispatches from), the roles (the
+  analyzer's role graph), the error codes (`LeveeErrors`, each now declaring its kind; whether it's transient is `Error.Transient`'s answer), the startup checks (each
+  declared once and raised from where it's declared: the aggregate refusals first) and the options types. The README's
+  package table is each package's description; its version is the package's, named as it's packed.
+- Every link, the brief's docs included, is checked against the pages and headings the site serves.
+- The decisions are a file each in `docs/decisions/` (status, release, where they came from, and why), from which the
+  site generates their index and "Why doesn't Levee…?". The roadmap is `docs/roadmap.md`, how a release ships is
+  `RELEASING.md`, and the trust model is the security guide's. The trials moved to a repository of their own; the llms
+  check reads them from `$LEVEE_TRIALS` when it's there, and fails on any eight words of theirs in a row, a quotation
+  inside a line or across one included. Line ends are LF in the repository (`.gitattributes`), and the docs' tooling
+  reads a CRLF checkout as LF.
 
 ## 0.0.1-alpha.4.2 (2026-11-28)
 
-Fixes to alpha.4.1, from its published repair shop trial (Astra).
+Fixes to alpha.4.1, from its published trial.
 **Upgrading:** a request's span now holds only its route, method, status and protocol: a tag an app adds to it under
 another name, by an enrichment callback or in a handler, is dropped; put it on a span of the app's own.
 
@@ -284,14 +313,14 @@ another name, by an enrichment callback or in a handler, is dropped; put it on a
 
 ## 0.0.1-alpha.4.1 (2026-11-28)
 
-Fixes to alpha.4, from its published repair shop trial ([the write-up](docs/trials/repair-shop.alpha4-published.md)).
+Fixes to alpha.4, from its published trial.
 **Upgrading:** nothing to rebuild beyond taking alpha.4.1. A request's span now carries its route template, not its
 path, on every route of a host that maps Levee's operations; a table created by hand unquoted in mixed case is passed to
 the isolation helpers in lower case.
 
 ### Levee
 - A request's span names its route, never a value it carried: every server span of ASP.NET Core's source, on Levee's
-  routes and the app's own (a Projection's `GET /status/{token}`), ends with `url.path` its `http.route`, none when no
+  routes and the app's own (a Projection's `GET /links/{token}`), ends with `url.path` its `http.route`, none when no
   route was named, and no `url.query` or `url.full`. OpenTelemetry's ASP.NET Core instrumentation, which
   `docs/telemetry.md` tells apps to subscribe to, recorded the path, and with it a link's token. Held by a listener
   `AddLeveeOperations` makes, before the container builds any exporter, with nothing for the app to write
@@ -299,10 +328,10 @@ the isolation helpers in lower case.
 
 ### Levee.EntityFrameworkCore
 - `LeveeSchema.Isolation`, `Shared` and `AppendOnly` (and `EnableScopeIsolation`, `ShareAcrossScopes`, `MakeAppendOnly`)
-  quote the table, its schema and the column, so EF's default names work as mapped: `EnableScopeIsolation("WorkOrders",
-  "ShopId")` failed with Postgres's `column "shopid" does not exist`. snake_case names are unchanged. A name of anything
+  quote the table, its schema and the column, so EF's default names work as mapped: `EnableScopeIsolation("Invoices",
+  "TenantId")` failed with Postgres's `column "tenantid" does not exist`. snake_case names are unchanged. A name of anything
   but letters, digits and underscores, or more than schema.table, is refused with a `Fix:`. A table made by hand unquoted
-  in mixed case (`create table WorkOrders`) is `workorders` to Postgres: pass that.
+  in mixed case (`create table Invoices`) is `invoices` to Postgres: pass that.
 
 ### Levee.Http
 - `[ProviderAction(..., Billed = true)]` for a send the vendor charges for (a lookup billed per call), on any kind of
@@ -316,7 +345,7 @@ the isolation helpers in lower case.
   removed was breaking. Still a change, so `check` fails until it's written; once written, it's held as every catalog is. The catalog each release's scaffold wrote is held, so an app scaffolded
   by an earlier one is known too.
 - `catalog` and `diff` read a build's output and its errors at once: a build that filled its error pipe waited forever.
-- `dotnet levee db isolate` and `share` take a table and column as the model maps them, case kept (`WorkOrders ShopId`).
+- `dotnet levee db isolate` and `share` take a table and column as the model maps them, case kept (`Invoices TenantId`).
 - `dotnet levee new`'s `.editorconfig` marks `src/**/Migrations/**.cs` generated code, so a migration `dotnet ef
   migrations add` writes builds as written (its block namespace and array arguments were IDE0161 and CA1861, as errors).
   Levee's rules still hold there: a forged scope setting or a wall-clock read in a migration still fails the build.
@@ -608,7 +637,7 @@ worker of a queue before a producer writes a new input member.
   (`App.Circle?`), is malformed and never walked. A job's queued input is judged as written by any release before, as a
   kept answer is: an input member that loses its default, or whose default changes, strands a job queued before it was
   added, an internal operation's included. No flag passes a breaking change: recording it, in the same change, is the deliberate act.
-  [docs/catalog.md](docs/catalog.md) has the table.
+  [The published catalog](docs/clients.md#the-published-catalog) has the table.
 - `dotnet levee check` holds every solution project that publishes a catalog to it, once the app compiles. In `--json`,
   each change is an entry of rule `catalog` whose file is the catalog, and every entry has `breaking` (null but for those).
 - `dotnet levee new` publishes the scaffold's catalog (`src/<Name>.Host/catalog.json`), so a new app is held to it from
@@ -618,7 +647,7 @@ worker of a queue before a producer writes a new input member.
 - "The .NET framework that keeps your AI in check: wrong code fails the build with the fix in the error, and what the
   build can't see, Postgres refuses." The README opens with it, as the site does, and every package's description leads
   with it, from one property (`LeveeTagline` in `Directory.Build.props`).
-- [docs/catalog.md](docs/catalog.md): the published catalog, and what strands whom.
+- [The published catalog](docs/clients.md#the-published-catalog), and what strands whom.
 - The llms check expects every page the site publishes, by the rule it publishes them by, so a page missing from the
   sidebar fails the build rather than going missing from llms files that follow the sidebar.
 - `docs/providers.md`. The sample's `notes.translate` reaches a vendor through a translations port, its Lingo adapter a
@@ -626,7 +655,7 @@ worker of a queue before a producer writes a new input member.
 
 ## 0.0.1-alpha.3.2 (2026-11-28)
 
-Fixes to alpha.3.1, from its published repair shop trial ([the write-up](docs/trials/repair-shop.alpha3.1-published.md)),
+Fixes to alpha.3.1, from its published trial,
 and Oxbow's release candidate. **Upgrading:** rebuild every assembly that generates a catalog or registration
 (Contracts, Composition, and a Host, Tool or test that generates its own) against alpha.3.2, since its generated binding
 calls a method alpha.3.1's doesn't have.
@@ -634,7 +663,7 @@ calls a method alpha.3.1's doesn't have.
 ### Levee
 - **Breaking (generated code only):** a port's `SelectedBy` setting is read as the port is first resolved, not as
   `AddLeveeOperations` registers it, so a Tool that reuses the app's Composition needs the settings only of the ports it
-  uses: the operator CLI needed `Providers:PartsHub` though it never prices a part. The setting is read once, as the
+  uses: the operator CLI needed `Providers:Prices` though it never prices anything. The setting is read once, as the
   port is bound. A Host still fails at start, now naming every wrong setting at once (`AddLeveePostgres`'s start checks
   run it), and any process but a Tool is refused them before its first operation (the `Dispatcher` isn't made); a Tool
   checks each only as it resolves. The
@@ -671,13 +700,13 @@ calls a method alpha.3.1's doesn't have.
 - The site's quick start installs the CLI at the latest release (`--version`), and with the README says that just after a
   release `--prerelease` can resolve the version before it from NuGet's local cache, cleared with
   `dotnet nuget locals http-cache --clear`.
-- LEVEE021's page shows a Projection's caller made where the app composes: a status page's `MapStatusPage(caller)`, the
+- LEVEE021's page shows a Projection's caller made where the app composes: a shared note's `MapSharedNote(caller)`, the
   delegate in Composition turning the route's token into a `LinkPrincipal` for that one order.
 
 ## 0.0.1-alpha.3.1 (2026-11-28)
 
-Fixes to alpha.3, from the repair shop trial ([alpha.3's](docs/trials/repair-shop.alpha3.md)), checked by a second
-run on the fixes ([alpha.3.1's](docs/trials/repair-shop.alpha3.1.md)).
+Fixes to alpha.3, from a trial, checked by a second
+run on the fixes.
 
 ### Levee
 - **Breaking:** a versioned edit names the root it edits, and is refused as it loads that root, not only as it writes.
@@ -687,7 +716,7 @@ run on the fixes ([alpha.3.1's](docs/trials/repair-shop.alpha3.1.md)).
   a vendor after loading never calls it on a version its caller didn't see (the hand check both trial apps wrote goes
   away); roots it only reads aren't held, and the write's `where` still holds it. `TId` is the type the root is keyed by
   and must key it alone: start refuses one that keys no root, several (two roots keyed by `Guid`), or a composite key,
-  with the fix, a typed id in Kernel (`public readonly record struct WorkOrderId(Guid Value)`, its key mapped with
+  with the fix, a typed id in Kernel (`public readonly record struct InvoiceId(Guid Value)`, its key mapped with
   `HasConversion`). An operation that implements only `IVersionedOperation` is refused by LEVEE114.
 - **Breaking:** a stale edit that would write nothing is refused `store.stale`, where alpha.3 held it to nothing and let
   it succeed: the version is the edit's precondition, not a property of its write.
@@ -1053,7 +1082,7 @@ Writes that hold under retries and races.
 - The packed README links each guide to its page on the site, not the repository's `docs/` paths nuget.org can't follow;
   it names a subscription's route, `GET /ops/{name}/events`.
 - The access policy lives in Composition, where the catalog is composed, so its refusals reach `GET /ops`.
-- Recorded the open proposal for `ProcessContext.StepAsync` in the [decision log](docs/decisions.md#open).
+- Recorded the open proposal for `ProcessContext.StepAsync` in the [decision log](docs/decisions/).
 - The Starlight site includes a NuGet quick start, the guides, and a stable reference page for each build rule. Pages preload their self-hosted fonts to keep text stable on first load.
 
 ## 0.0.1-alpha.1 (2026-11-26)

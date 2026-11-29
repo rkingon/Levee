@@ -1,0 +1,182 @@
+# Startup checks
+
+<!-- generated from each StartupCheck in Levee's packages by tests/Levee.Docs.Tests: LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it. -->
+
+What Levee refuses as an app starts, before its first operation, each with what's wrong, then `Fix:` and the shape to
+write. "…" is what the check names from the app it found.
+
+## Aggregates
+
+### Child complex
+
+```text wrap
+….…, on …, a child row of …, is a complex type kept in JSON or one that may be absent, where a child's values are its own row's columns, each audited as it changes. Fix: a required complex type mapped to columns (ComplexProperty(x => x.…), no ToJson); a list of them is child rows of … (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired(), Members a read-only view of a private List<Member> _members, Member an entity of its own with one key (Guid Id, from context.NewId()) on a table of its own, and what's unique among a team's members a unique index on that table (HasIndex(m => new { m.TeamId, m.Email }).IsUnique()); in its migration, the team's scope on the child too (EnableScopeIsolation("team_members", "tenant_id") and HoldChildToRoot("team_members", "team_id", "teams", "id", "tenant_id"))).
+```
+
+### Child inheritance
+
+```text wrap
+…, a child row of …, is in an inheritance hierarchy, whose rows span tables or types one shape doesn't hold. Fix: a child is a class of its own on one table; a variation of it is a value on its row (a kind, a complex type).
+```
+
+### Child key type
+
+```text wrap
+…, a child row of …, is keyed by …, where a child is keyed as every save reads and compares it alike. Fix: key … by a Guid (from context.NewId()), a number or text, or a typed id over one (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))).
+```
+
+### Child many to many
+
+```text wrap
+….… links …, a child row of …, to … many-to-many, through a join table no version covers. Fix: a child refers to another aggregate by its id, HasOne<…>().WithMany().HasForeignKey(x => x.…Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save insert the one it refers to first.
+```
+
+### Child navigates away
+
+```text wrap
+….… navigates from …, a child row of …, to …: a child navigates to nothing but its root, so a row below a child (a grandchild) or beside it isn't part of what …'s version covers. Fix: a value of the child is a complex type on its row; a row of its own is a child of … (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired(), Members a read-only view of a private List<Member> _members, Member an entity of its own with one key (Guid Id, from context.NewId()) on a table of its own, and what's unique among a team's members a unique index on that table (HasIndex(m => new { m.TeamId, m.Email }).IsUnique()); in its migration, the team's scope on the child too (EnableScopeIsolation("team_members", "tenant_id") and HoldChildToRoot("team_members", "team_id", "teams", "id", "tenant_id"))); another aggregate is referred to by its id, HasOne<…>().WithMany().HasForeignKey(x => x.…Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save insert the one it refers to first.
+```
+
+### Child no version
+
+```text wrap
+…, a child row of …, has no version, Postgres's xmin, which says under its root's lock whether it's the row this operation read. Fix: leave it to configurationBuilder.AddLeveeConventions(), which maps it as every root's is (declare uint Version { get; private set; } on it to read it), and rename no column to xmin.
+```
+
+### Child parent key
+
+```text wrap
+…, a child row of …, is held by a key to … that's optional, isn't deleted with it, or isn't its primary key (……), so a child could outlive its root or be taken out of … and left behind. Fix: a required key to the root's id, deleted with it (EF's default for a required key): HasMany(x => x.…).WithOne().HasForeignKey(c => c.…Id).IsRequired(), so a child taken out of the collection is deleted.
+```
+
+### Child table
+
+```text wrap
+…, a child row of …, is mapped to no table, split across several, read from somewhere else (a view, SQL, a function), or shares a table with another type, where a child is one row of a table of its own. Fix: map it to one table of its own (ToTable("…")); a value of it is a complex type on that row.
+```
+
+### Composite child key
+
+```text wrap
+…, a child row of …, is keyed by more than one column, where a child's key is its identity within the aggregate, held by one column. Fix: key it by one id (Guid Id, from context.NewId()); what's unique within the root is a unique index (HasIndex(x => new { x.…Id, x.Name }).IsUnique()).
+```
+
+### Composite root key
+
+```text wrap
+… holds child rows (…) but is keyed by more than one column, where a child is held to its root by one id. Fix: key … by one id, a typed id in Kernel (public readonly record struct …Id(Guid Value), from context.NewId()); the rest of its key is values on its row.
+```
+
+### Key to child
+
+```text wrap
+… holds a key to …, a child row of …: a part has no identity outside its aggregate, and a row keyed below it (a grandchild) isn't one a version covers. Fix: refer to the aggregate by its root's id, HasOne<…>().WithMany().HasForeignKey(x => x.…Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save insert the one it refers to first; what's below a child is a value on its row, or a child of ….
+```
+
+### Many to many
+
+```text wrap
+….… links … to … many-to-many, through a join table whose rows no version covers. Fix: the link is a child row of …, an entity of its own holding the other's id (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired(), Members a read-only view of a private List<Member> _members, Member an entity of its own with one key (Guid Id, from context.NewId()) on a table of its own, and what's unique among a team's members a unique index on that table (HasIndex(m => new { m.TeamId, m.Email }).IsUnique()); in its migration, the team's scope on the child too (EnableScopeIsolation("team_members", "tenant_id") and HoldChildToRoot("team_members", "team_id", "teams", "id", "tenant_id")); the link's key to the other aggregate HasOne<…>().WithMany().HasForeignKey(x => x.…Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save insert the one it refers to first).
+```
+
+### Marked key
+
+```text wrap
+…'s key … is marked secret or personal, but the audit names every row it writes by its key, in the clear, append-only. Fix: a key is an identity, not personal data: key … by an id of its own (Guid Id, from context.NewId()) and keep the personal value in a column of its own, marked there.
+```
+
+### Navigates to child
+
+```text wrap
+….… navigates to …, a child row of …: a part is reached only through its root, whose version covers it. Fix: refer to the aggregate by its root's id, HasOne<…>().WithMany().HasForeignKey(x => x.…Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save insert the one it refers to first; a part others must reach on its own is an aggregate of its own.
+```
+
+### Navigates to one
+
+```text wrap
+….… navigates to one …, an entity, from an aggregate root: a child row is one of a collection, and an entity … refers to is no part of it. Fix: hold parts as child rows (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired(), Members a read-only view of a private List<Member> _members, Member an entity of its own with one key (Guid Id, from context.NewId()) on a table of its own, and what's unique among a team's members a unique index on that table (HasIndex(m => new { m.TeamId, m.Email }).IsUnique()); in its migration, the team's scope on the child too (EnableScopeIsolation("team_members", "tenant_id") and HoldChildToRoot("team_members", "team_id", "teams", "id", "tenant_id"))), a single value as a complex type on the root's row (ComplexProperty); an aggregate of its own is referred to by its id, HasOne<…>().WithMany().HasForeignKey(x => x.…Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save insert the one it refers to first.
+```
+
+### Navigates to root
+
+```text wrap
+….… navigates to …, another aggregate's root, from an aggregate root: a change there isn't a change of …, so its version doesn't cover it. Fix: refer to it by its id: a key with no navigation, HasOne<…>().WithMany().HasForeignKey(x => x.…Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save insert the one it refers to first.
+```
+
+### No column to touch
+
+```text wrap
+… holds child rows (…), so a change to one is written as a write of …'s row, but it has no column it may set to itself: its key is the store's (an identity) and nothing else is its own. Fix: give … a column of its own besides its key (its scope's key, a name), or key it by an id the app makes (context.NewId()).
+```
+
+### No version
+
+```text wrap
+… is an aggregate root without a version, so two operations changing it at once would both commit and one change would be lost. Fix: in the context, override ConfigureConventions(ModelConfigurationBuilder configurationBuilder) and call configurationBuilder.AddLeveeConventions(), which maps every root's version to xmin (declare uint Version { get; private set; } on the root to read it); a token of the app's own, or a version mapped to another column, isn't one.
+```
+
+### Not loaded
+
+```text wrap
+… isn't loaded with …, so a root could be changed over some of its children as if they were all of them. Fix: leave it auto-included, as configurationBuilder.AddLeveeConventions() maps it (no AutoInclude(false)); an aggregate always loads whole.
+```
+
+### Owned
+
+```text wrap
+… navigates to …, an owned type: an entity with a key of its own that EF keeps on the owner's row or a table of its own by its own rules, which one shape can't hold. Fix: a part with rows of its own is a child row, an ordinary entity: HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired(), Members a read-only view of a private List<Member> _members, Member an entity of its own with one key (Guid Id, from context.NewId()) on a table of its own, and what's unique among a team's members a unique index on that table (HasIndex(m => new { m.TeamId, m.Email }).IsUnique()); in its migration, the team's scope on the child too (EnableScopeIsolation("team_members", "tenant_id") and HoldChildToRoot("team_members", "team_id", "teams", "id", "tenant_id")); a value with no constraint of its own is a complex type on the row (ComplexProperty, or ComplexCollection(...).ToJson() for a list).
+```
+
+### Reaching
+
+```text wrap
+… refers to … by a key whose delete … …: deleting it would write this aggregate, which no version covers. Fix: OnDelete(DeleteBehavior.Restrict) on that key, HasOne<…>().WithMany().HasForeignKey(...).OnDelete(DeleteBehavior.Restrict), with no navigation; what follows from the delete is an operation on this aggregate of its own.
+```
+
+### Root inheritance
+
+```text wrap
+… is an aggregate root in an inheritance hierarchy, whose rows span tables or types one version doesn't cover. Fix: a root is a class of its own, mapped to one table; a variation of it is a value of the root (a kind, a complex type), or an aggregate of its own.
+```
+
+### Root key type
+
+```text wrap
+… holds child rows (…) but is keyed by …, where a root holding children is keyed as every save orders and reads it alike. Fix: key … by a Guid (from context.NewId()), a number or text, or a typed id over one (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))).
+```
+
+### Root key unaudited
+
+```text wrap
+… holds child rows (…) but is keyed by a … column, where the audit names a root holding children by a uuid or integer key: its children's changes would be kept under no aggregate. Fix: key … by a Guid (from context.NewId()) or an integer, stored as one, or a typed id over one (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))); a natural key is a unique index beside it.
+```
+
+### Root table
+
+```text wrap
+… is an aggregate root mapped to no table, split across several, or read from somewhere else than its table (a view, SQL, a function), where its version is one row's. Fix: map the root to one table of its own, read and written there; what it holds is a value on its row or a child row in a table of the child's own.
+```
+
+### Shared child
+
+```text wrap
+… is held by both ….… and ….…, so no one root's version covers it. Fix: a child row belongs to one root type; what both hold is a child type of each (… for one, a type of its own for the other), or an aggregate of its own, referred to by its id.
+```
+
+### Stray
+
+```text wrap
+… is deleted with … (a cascade key) but isn't one of its child rows: … doesn't hold it in a collection, so a change to it is no change of the root and no version covers it. Fix: if it's part of the aggregate, hold it from the root (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired(), Members a read-only view of a private List<Member> _members, Member an entity of its own with one key (Guid Id, from context.NewId()) on a table of its own, and what's unique among a team's members a unique index on that table (HasIndex(m => new { m.TeamId, m.Email }).IsUnique()); in its migration, the team's scope on the child too (EnableScopeIsolation("team_members", "tenant_id") and HoldChildToRoot("team_members", "team_id", "teams", "id", "tenant_id"))); if it's an aggregate of its own, make it an IAggregateRoot and refer to the other by its id, HasOne<…>().WithMany().HasForeignKey(x => x.…Id).OnDelete(DeleteBehavior.Restrict), with no navigation, which also has one save insert the one it refers to first.
+```
+
+### Two collections
+
+```text wrap
+… holds … rows in two collections, … and …, so which a row is in, and what removing it from one does, is two keys' to say. Fix: one collection per child type; what tells them apart is a value on … (a role, a kind), and the root shows each as a filter of the one collection.
+```
+
+### Version moved
+
+```text wrap
+…'s version, …, is mapped to the column "…", not xmin, Postgres's own row version, so no write moves it and two operations changing it at once would both commit. Fix: leave the version on xmin, where configurationBuilder.AddLeveeConventions() maps it: skip … in a naming pass, or map it ….HasColumnName("xmin").
+```

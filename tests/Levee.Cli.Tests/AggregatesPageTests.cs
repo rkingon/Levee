@@ -5,8 +5,8 @@ namespace Levee.Cli.Tests;
 
 /// <summary>
 /// docs/aggregates.md says what Levee does to an aggregate case by case, so the page is held to the tests that prove it:
-/// the concurrency table to the answers the integration tests assert (<see cref="AggregateCases"/>), its code to the files
-/// it quotes, and every other case to a test of that name.
+/// the concurrency table to the answers the integration tests assert (<see cref="AggregateCases"/>), its snippets to the
+/// code those tests run, and every other case to a test of that name.
 /// </summary>
 public sealed class AggregatesPageTests
 {
@@ -21,7 +21,6 @@ public sealed class AggregatesPageTests
     private const string Shapes = "ChildRowShapeTests";
     private const string Squads = "SquadTests";
     private const string Rules = "RuleAcrossRowsTests";
-    private const string Roots = "ConcurrencyTests";
 
     /// <summary>The concurrency table's rows: Case, Answer, Why, Retry.</summary>
     private static List<string[]> Table()
@@ -67,24 +66,48 @@ public sealed class AggregatesPageTests
         Assert.DoesNotMatch(@"LeveeErrors\.(Stale|Contention)", Tests(Rows));
     }
 
-    /// <summary>A code block introduced by the file it's from (<c>(`path`):</c>), its lines in that file in order; <c>// ...</c> elides.</summary>
-    [Fact]
-    public void Every_quoted_block_is_in_the_file_it_names()
+    /// <summary>
+    /// The page's snippets compile in docs/Examples; each is also line for line the code the integration tests run, so what the
+    /// page shows is what's proved, not a copy that drifted.
+    /// </summary>
+    public static TheoryData<string, string> Tested() => new()
     {
-        var quoted = Regex.Matches(Source, @"\(`((?:tests|src)/[^`]+\.cs)`\):\n\n```\w+\n(.*?)\n```", RegexOptions.Singleline);
+        { "team-root", "tests/Sample/Sample.Domain/Team.cs" },
+        { "team-member", "tests/Sample/Sample.Domain/Team.cs" },
+        { "team-mapping", "tests/Sample/Sample.Adapters/SampleDbContext.cs" },
+        { "team-repository", "tests/Sample/Sample.Adapters/SampleDbContext.cs" },
+        { "team-schema", "tests/Sample/Sample.Adapters/SampleDbContext.cs" },
+        { "bills-run", "tests/Levee.IntegrationTests/RuleAcrossRowsTests.cs" },
+        { "bills-issue", "tests/Levee.IntegrationTests/RuleAcrossRowsTests.cs" },
+    };
 
-        Assert.True(quoted.Count >= 8, $"{quoted.Count} quoted blocks");
-        foreach (Match block in quoted)
+    [Theory]
+    [MemberData(nameof(Tested))]
+    public void Each_snippet_is_the_code_the_integration_tests_run(string snippet, string tested)
+    {
+        Assert.Contains($"<!-- snippet: {snippet} -->", Source, StringComparison.Ordinal);
+        var region = Directory.GetFiles(Path.Combine(BriefTests.Repo, "docs", "Examples"), "*.cs", SearchOption.AllDirectories)
+            .Select(File.ReadAllText)
+            .Select(f => Regex.Match(f, $@"// begin-snippet: {snippet}\n(.*?)\n\s*// end-snippet", RegexOptions.Singleline))
+            .Single(m => m.Success).Groups[1].Value;
+        // The one name the two apps spell their own way: each one's context.
+        var file = File.ReadAllLines(Path.Combine(BriefTests.Repo, tested)).Select(l => l.Trim().Replace("SampleDbContext", "AppDbContext", StringComparison.Ordinal)).ToList();
+
+        var at = 0;
+        foreach (var line in region.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0))
         {
-            var file = File.ReadAllLines(Path.Combine(BriefTests.Repo, block.Groups[1].Value)).Select(l => l.Trim()).ToList();
-            var at = 0;
-            foreach (var line in block.Groups[2].Value.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && l != "// ..."))
-            {
-                var found = file.FindIndex(at, l => l == line);
-                Assert.True(found >= 0, $"{block.Groups[1].Value} has no \"{line}\" after line {at}.");
-                at = found + 1;
-            }
+            var found = file.FindIndex(at, l => l == line);
+            Assert.True(found >= 0, $"{tested} has no \"{line}\" after line {at}, where {snippet} has it.");
+            at = found + 1;
         }
+    }
+
+    [Fact]
+    public void Every_aggregate_startup_check_is_on_the_page_it_links()
+    {
+        // The refusals are the generated page's, read from the code that refuses; this page links it rather than copying it.
+        Assert.Contains("](reference/startup-checks.md#aggregates)", Source, StringComparison.Ordinal);
+        Assert.Contains("\n## Aggregates\n", File.ReadAllText(Path.Combine(BriefTests.Repo, "docs", "reference", "startup-checks.md")), StringComparison.Ordinal);
     }
 
     public static TheoryData<string, string, string, string[]> Cases() => new()
@@ -113,35 +136,6 @@ public sealed class AggregatesPageTests
         { "a generated key or a store default is there", Squads, "A_hands_history_is_what_the_store_holds", [] },
         { "a value the store rounds or a converter rewrites is what's kept", Squads, "A_hand_the_operation_wrote_and_changes_again_is_held_to_its_own_write", [] },
         { "so a marked column is in the record only when it changed", Squads, "A_secret_column_the_store_generates_is_in_a_hands_history_only_when_it_changed", [] },
-        // What's refused, and why
-        { "A grandchild: a child navigating to a row, or a row keyed to a child", Shapes, "A_child_row_is_mapped_in_one_shape", ["GrandchildDb", "GrandchildByKeyDb"] },
-        { "Another aggregate holding a key to a child", Shapes, "A_child_row_is_mapped_in_one_shape", ["KeyedFromAnotherRootDb"] },
-        { "A many-to-many link, from a root or a child", Shapes, "A_child_row_is_mapped_in_one_shape", ["ManyToManyDb", "ChildManyToManyDb"] },
-        { "A child split across tables, sharing one, or read from a view, SQL or a function; a root likewise", Shapes, "A_child_row_is_mapped_in_one_shape",
-            ["SplitChildDb", "ViewChildDb", "TableAndViewChildDb", "ViewedRootDb"] },
-        { "A child or a root in an inheritance hierarchy", Shapes, "A_child_row_is_mapped_in_one_shape", ["InheritedChildDb"] },
-        { "A child or a root in an inheritance hierarchy", Roots, "An_aggregate_is_mapped_in_the_shapes_its_version_covers", ["TptOrdersDb", "DerivedRootDb"] },
-        { "An owned type (`OwnsMany`, `OwnsOne`), on a root or a child", Shapes, "A_child_row_is_mapped_in_one_shape", ["OwnedChildrenDb", "OwnedOnChildDb"] },
-        { "Two collections of one child type on a root", Shapes, "A_child_row_is_mapped_in_one_shape", ["TwoCollectionsDb"] },
-        { "One child type held by two roots", Shapes, "A_child_row_is_mapped_in_one_shape", ["TwoRootsDb"] },
-        { "A single entity navigated to from a root", Shapes, "A_child_row_is_mapped_in_one_shape", ["SingleChildDb"] },
-        { "A single entity navigated to from a root", Roots, "An_aggregate_is_mapped_in_the_shapes_its_version_covers", ["RootReferenceDb"] },
-        { "A navigation from a child to anything but its root", Shapes, "A_child_row_is_mapped_in_one_shape", ["ChildNavigatesToRootDb"] },
-        { "A child's own cascade or set-null key", Shapes, "A_child_row_is_mapped_in_one_shape", ["ChildCascadeDb", "ChildSetNullDb"] },
-        { "An optional or restricted key to the root", Shapes, "A_child_row_is_mapped_in_one_shape", ["OptionalParentDb", "RestrictedParentDb"] },
-        { "A child keyed by more than one column", Shapes, "A_child_row_is_mapped_in_one_shape", ["CompositeChildKeyDb"] },
-        { "A root with children keyed by more than one column", Shapes, "A_child_row_is_mapped_in_one_shape", ["CompositeRootDb"] },
-        { "keyed by anything but a `Guid`, `int`, `long`, text or a typed id over one", Shapes, "A_child_row_is_mapped_in_one_shape", ["TimedPagesDb"] },
-        { "A root with children keyed by a column the audit can't name it by: text, or a `Guid` kept as text", Shapes, "A_child_row_is_mapped_in_one_shape", ["TextRootDb", "GuidAsTextRootDb"] },
-        { "Auto-include turned off", Shapes, "A_child_row_is_mapped_in_one_shape", ["NotIncludedDb"] },
-        { "A child's version mapped to a column of its own", Shapes, "A_child_row_is_mapped_in_one_shape", ["UnversionedChildDb"] },
-        { "A JSON or optional complex type on a child, at any depth", Shapes, "A_child_row_is_mapped_in_one_shape", ["JsonItemsDb", "OptionalItemsDb", "NestedOptionalItemsDb"] },
-        { "An entity deleted with a root (a cascade key) that the root doesn't hold, owned or not", Shapes, "A_child_row_is_mapped_in_one_shape", ["StrayChildDb", "OwnedStrayDb"] },
-        { "A root's or a child's key marked `[Secret]` or `[Personal]`", Shapes, "A_child_row_is_mapped_in_one_shape", ["MarkedChildKeyDb", "MarkedRootKeyDb"] },
-        { "A root with children and no column it may set to itself", Shapes, "A_child_row_is_mapped_in_one_shape", ["IdentityOnlyRootDb"] },
-        { "A root without a version", Roots, "A_root_without_a_version_is_refused_at_start", [] },
-        { "A save interceptor registered after Levee's", Rows, "A_save_interceptor_after_Levees_is_refused_at_start", [] },
-        { "A child table without the key to its root's id and scope", Rows, "A_child_table_not_held_to_its_roots_scope_fails_before_the_first_operation", [] },
         // Bypasses
         { "`ExecuteUpdate` and `ExecuteDelete` of a child table", Rows, "A_set_based_write_of_a_child_table_is_refused_and_of_a_roots_table_moves_its_version",
             ["update-members", "delete-members", "update-through-projection", "set-team-from-member", "update-team-through-projection"] },
@@ -161,16 +155,6 @@ public sealed class AggregatesPageTests
         {
             Assert.Contains($"\"{name}\"", source.Replace($"nameof({name})", $"\"{name}\"", StringComparison.Ordinal), StringComparison.Ordinal);
         }
-    }
-
-    [Fact]
-    public void Every_refusal_in_the_shape_tests_is_on_the_page()
-    {
-        // A shape start refuses that the page doesn't list would be a refusal an app meets without its why.
-        var refused = Regex.Matches(Tests(Shapes), @"\{ nameof\((\w+)\), """).Select(m => m.Groups[1].Value);
-        var named = Cases().SelectMany(c => c.Data.Item4).ToHashSet(StringComparer.Ordinal);
-
-        Assert.DoesNotContain(refused, r => !named.Contains(r));
     }
 
     [Fact]

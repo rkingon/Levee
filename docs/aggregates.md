@@ -2,29 +2,33 @@
 
 ## Levee decides
 
-An aggregate is a root and its child rows, versioned as one: any change to a child, added, changed or removed, is a
-write of its root's row, so two operations that change the same aggregate can't both commit, wherever in it they
-change it. Levee holds that by construction, so a rule across rows (a team keeps a lead) is a method on the root that
-concurrent changes can't break, and the app takes no row lock of its own for it. Every shape that would let a part slip
-past the root's version is refused when the host starts, and what can only be caught at run time is refused with nothing
-written.
-
-What this page says a save does is an integration test, run as the app's least-privilege role against Postgres 16 and
-17 (`tests/Levee.IntegrationTests`: `ChildRowTests`, `SquadTests`, `RuleAcrossRowsTests`); what start refuses is a check
-of the EF model, needing no database (`ChildRowShapeTests`). `tests/Levee.Cli.Tests/AggregatesPageTests.cs` holds this
-page to them: the concurrency table's answers are the data those tests assert, and the code below is quoted from the
-sample app, which the same tests run.
+An aggregate is a root and its child rows, versioned as one: any change to a child is a write of its root's row, so two
+operations that change the same aggregate can't both commit, wherever in it they change it. That's what lets a rule
+across rows (a team keeps a lead) be a method on the root that concurrent changes can't break, with no row lock of the
+app's own, and every mapping that would let a part slip past the root's version is refused when the host starts.
 
 ## You write
 
-A team and its members, the sample app's (`tests/Sample`). The root is an `IAggregateRoot` that changes only through its
-own methods; its members are a read-only view over a private list EF fills through its field
-(`tests/Sample/Sample.Domain/Team.cs`):
+A team and its members. The root is an `IAggregateRoot` in Domain that changes only through its own methods, the rule
+over its members among them; its members are a read-only view over a private list EF fills through its field:
 
+<!-- snippet: team-root -->
 ```csharp
+/// <summary>
+/// A team and its members, each a row of a table of its own, so the database holds what a team's member list can't hold
+/// on the team's row: one membership per email (a unique index). A member is changed only through its team, whose version
+/// covers every member.
+/// </summary>
 public sealed class Team : IAggregateRoot
 {
     private readonly List<Member> _members = [];
+
+    private Team(TeamId id, string tenant, string name)
+    {
+        Id = id;
+        Tenant = tenant;
+        Name = name;
+    }
 
     public TeamId Id { get; private set; }
 
@@ -36,18 +40,78 @@ public sealed class Team : IAggregateRoot
 
     public IReadOnlyList<Member> Members => _members;
 
+    public static Team Form(TeamId id, string tenant, string name) => new(id, tenant, name);
+
+    public void Rename(string name) => Name = name;
+
     public Result<Member> Add(Guid id, string email)
-    // ...
+    {
+        var address = email.Trim().ToLowerInvariant();
+        if (_members.Any(m => m.Email == address))
+        {
+            return Error.Conflict("member.taken", "That email is already a member of the team.");
+        }
+        var member = new Member(id, Id, Tenant, address);
+        _members.Add(member);
+        return member;
+    }
+
+    /// <summary>Takes a member off the team; not the team's last lead (<see cref="StepDown"/>).</summary>
     public Result<Unit> Remove(Guid member)
-    // ...
+    {
+        if (_members.Find(m => m.Id == member) is not { } leaving)
+        {
+            return Unit.Value;
+        }
+        if (LastLead(leaving) is { } refused)
+        {
+            return refused;
+        }
+        _members.Remove(leaving);
+        return Unit.Value;
+    }
+
+    public bool Promote(Guid member) => _members.Find(m => m.Id == member) is { } found && found.Promote();
+
+    /// <summary>
+    /// A team with a lead keeps one: a rule over several members' rows, held here because every change to any of them is a
+    /// change of the team, so of two concurrent changes that would each leave the other the last lead, one is stale and,
+    /// tried again, refused. Every way a lead leaves (stepping down, being removed) asks it.
+    /// </summary>
     public Result<Unit> StepDown(Guid member)
-    // ...
+    {
+        if (_members.Find(m => m.Id == member) is not { Lead: true } lead)
+        {
+            return Unit.Value;
+        }
+        if (LastLead(lead) is { } refused)
+        {
+            return refused;
+        }
+        lead.StepDown();
+        return Unit.Value;
+    }
+
+    private Error? LastLead(Member leaving) =>
+        leaving.Lead && !_members.Any(m => m != leaving && m.Lead) ? Error.Conflict("team.lead", "A team keeps a lead.") : null;
 }
 
+```
+<!-- end-snippet -->
+
+<!-- snippet: team-member -->
+```csharp
+/// <summary>A member of a team: its scope is its team's, set as the team adds it.</summary>
 public sealed class Member
 {
     internal Member(Guid id, TeamId teamId, string tenant, string email)
-    // ...
+    {
+        Id = id;
+        TeamId = teamId;
+        Tenant = tenant;
+        Email = email;
+    }
+
     public Guid Id { get; private set; }
 
     public TeamId TeamId { get; private set; }
@@ -59,17 +123,32 @@ public sealed class Member
 
     public bool Lead { get; private set; }
 
+    /// <summary>A value on the member's own row: its columns, audited as each changes.</summary>
     public Standing Standing { get; private set; } = new("member");
-    // ...
+
+    internal bool Promote()
+    {
+        Lead = true;
+        Standing = new("lead");
+        return true;
+    }
+
+    internal void StepDown()
+    {
+        Lead = false;
+        Standing = new("member");
+    }
 }
+
+public sealed record Standing(string Rank);
 ```
+<!-- end-snippet -->
 
-The mapping is EF's ordinary one-to-many, in the one shape Levee allows, with Levee's conventions in the context's own
-`ConfigureConventions` (`tests/Sample/Sample.Adapters/SampleDbContext.cs`):
+Mapped as EF's ordinary one-to-many, in the one shape Levee allows, with `configurationBuilder.AddLeveeConventions()` in
+the context's `ConfigureConventions`:
 
+<!-- snippet: team-mapping -->
 ```csharp
-protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
-// ...
 modelBuilder.Entity<Team>(e =>
 {
     e.ToTable(TeamsTable);
@@ -92,30 +171,41 @@ modelBuilder.Entity<Member>(e =>
     e.HasIndex(m => new { m.TeamId, m.Email }).IsUnique();
 });
 ```
+<!-- end-snippet -->
 
 `AddLeveeConventions()` maps every root's version, and every child's, to Postgres's `xmin`; auto-includes each child
 collection; and leaves a child's `Guid` id the app's (`context.NewId()`), where EF's convention would take a new child
-with its id set for one already written. The repository loads a team the plain way, and its members come with it
-(`tests/Sample/Sample.Adapters/SampleDbContext.cs`):
+with its id set for one already written. The repository loads a team the plain way, and its members come with it:
 
+<!-- snippet: team-repository -->
 ```csharp
-public Task<Team?> FindAsync(TeamId id, CancellationToken ct) => db.Set<Team>().SingleOrDefaultAsync(t => t.Id == id, ct);
+internal sealed class EfTeams(AppDbContext db) : ITeams
+{
+    public void Add(Team team) => db.Set<Team>().Add(team);
+
+    public Task<Team?> FindAsync(TeamId id, CancellationToken ct) => db.Set<Team>().SingleOrDefaultAsync(t => t.Id == id, ct);
+}
 ```
+<!-- end-snippet -->
 
 A query can still load a team in part (a filtered `Include`, `IgnoreAutoIncludes()`); [that's refused as it
 saves](#concurrency-case-by-case).
 
-The schema, as the sample's owner runs it: each table isolated to its scope, and the child held to its root's scope by a
-key over the root's id and scope, on top of the model's own key to the root (`tests/Sample/Sample.Adapters/SampleDbContext.cs`):
+The schema, as the owner runs it: each table isolated to its scope, and the child held to its root's scope by a key over
+the root's id and scope, on top of the model's own key to the root:
 
+<!-- snippet: team-schema -->
 ```csharp
-create table {TeamsTable} (id uuid primary key, tenant text not null, name text not null);
-{LeveeSchema.Isolation(TeamsTable, "tenant")}
-create table {MembersTable} (id uuid primary key, team_id uuid not null references {TeamsTable} (id) on delete cascade, tenant text not null,
-  email text not null, lead boolean not null default false, rank text not null, unique (team_id, email));
-{LeveeSchema.Isolation(MembersTable, "tenant")}
-{LeveeSchema.ChildOf(MembersTable, "team_id", TeamsTable, "id", "tenant")}
+public static string Sql { get; } = $"""
+    create table {TeamsTable} (id uuid primary key, tenant text not null, name text not null);
+    {LeveeSchema.Isolation(TeamsTable, "tenant")}
+    create table {MembersTable} (id uuid primary key, team_id uuid not null references {TeamsTable} (id) on delete cascade, tenant text not null,
+      email text not null, lead boolean not null default false, rank text not null, unique (team_id, email));
+    {LeveeSchema.Isolation(MembersTable, "tenant")}
+    {LeveeSchema.ChildOf(MembersTable, "team_id", TeamsTable, "id", "tenant")}
+    """;
 ```
+<!-- end-snippet -->
 
 In a migration the same statements are `migrationBuilder.EnableScopeIsolation("team_members", "tenant")` and
 `migrationBuilder.HoldChildToRoot("team_members", "team_id", "teams", "id", "tenant")`, after the tables are created;
@@ -132,19 +222,19 @@ that writes the list. As rows, the database holds it, whatever code wrote the ro
 
 A value with no constraint of its own is a complex type: on a child's row as its columns (`Standing`, its `Rank` column
 audited as it changes), or on the root's row, `ComplexProperty`, or `ComplexCollection(...).ToJson()` for a list of them
-(an address, a set of preferences). A change to one is a change of the row it's on.
-
-Another aggregate is referred to by its id, never navigated to: a key with no navigation, restricted, so deleting the one
-referred to never writes this one. EF still knows the relationship, so a save that adds both inserts the one referred to
-first (`tests/Levee.IntegrationTests/ChildRowShapeTests.cs`):
-
-```csharp
-e.HasOne<Product>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
-```
+(an address, a set of preferences). A change to one is a change of the row it's on. Another aggregate is referred to by
+its id, never navigated to: a key with no navigation, restricted
+(`HasOne<Team>().WithMany().HasForeignKey(i => i.TeamId).OnDelete(DeleteBehavior.Restrict)`), so deleting the one
+referred to never writes this one, and a save that adds both still inserts the one referred to first.
 
 A root holding children is keyed by a `Guid` or an integer stored as one (`uuid`, `smallint`, `integer`, `bigint`), or a
 typed id over one: the audit names the aggregate by that key. A child is keyed by one column: a `Guid`, an `int`, a
 `long`, text, or a typed id over one.
+
+This page's code is the example app's (`docs/Examples`), built with Levee's analyzers, and line for line the sample app's
+(`tests/Sample`) and the job test's, which the integration tests run as the app's least-privilege role against Postgres
+16 and 17 (`ChildRowTests`, `SquadTests`, `RuleAcrossRowsTests`). `tests/Levee.Cli.Tests/AggregatesPageTests.cs` holds
+the page to them: the concurrency table's answers are the data those tests assert.
 
 ## What a save does
 
@@ -227,69 +317,41 @@ it again.
 A team keeps a lead. Two leads step down at once, each from a different member's row. Under read committed, with each
 member an aggregate of its own, each operation checks the rule, sees the other lead still there, and writes its own row:
 two rows, two versions, no conflict, and the team has no lead. This is write skew, and the usual reach is a lock the app
-takes on a row neither operation writes:
+takes on a row neither operation writes. It compiles, and it's wrong for a reason no rule can see:
 
+<!-- snippet: rule-across-rows-wrong -->
 ```csharp
 // Wrong: the rule lives between aggregates, held by a lock on a row neither operation changes
-await db.Database.ExecuteSqlAsync($"select 1 from teams where id = {team} for update", ct);
-if (!await db.Set<Seat>().AnyAsync(s => s.Team == team && s.Id != seat.Id && s.Lead, ct))
+public async Task<Result<Unit>> StepDownAsync(Guid team, Seat seat, CancellationToken ct)
 {
-    return Error.Conflict("team.lead", "A team keeps a lead.");
+    await db.Database.ExecuteSqlAsync($"select 1 from teams where id = {team} for update", ct);
+    if (!await db.Set<Seat>().AnyAsync(s => s.Team == team && s.Id != seat.Id && s.Lead, ct))
+    {
+        return Error.Conflict("team.lead", "A team keeps a lead.");
+    }
+    seat.StepDown();
+    return Unit.Value;
 }
-seat.StepDown();
 ```
+<!-- end-snippet -->
 
 That's raw SQL a renamed column breaks only at run time, and every write of a seat has to remember it. Without it, both
 step-downs commit (`Members_each_an_aggregate_of_their_own_both_commit_and_break_the_rule_between_them`).
 
-The rule is about the team's members, so it belongs to the aggregate that holds them, on every way a lead can leave
-(`tests/Sample/Sample.Domain/Team.cs`):
-
-```csharp
-public Result<Unit> Remove(Guid member)
-{
-    if (_members.Find(m => m.Id == member) is not { } leaving)
-    {
-        return Unit.Value;
-    }
-    if (LastLead(leaving) is { } refused)
-    {
-        return refused;
-    }
-    _members.Remove(leaving);
-    return Unit.Value;
-}
-// ...
-public Result<Unit> StepDown(Guid member)
-{
-    if (_members.Find(m => m.Id == member) is not { Lead: true } lead)
-    {
-        return Unit.Value;
-    }
-    if (LastLead(lead) is { } refused)
-    {
-        return refused;
-    }
-    lead.StepDown();
-    return Unit.Value;
-}
-
-private Error? LastLead(Member leaving) =>
-    leaving.Lead && !_members.Any(m => m != leaving && m.Lead) ? Error.Conflict("team.lead", "A team keeps a lead.") : null;
-```
-
-A team starts with no members, so no lead; once it has one, it keeps one
-(`A_teams_last_lead_neither_steps_down_nor_is_removed`). Every change to a member is a write of the team's row, so of
-two concurrent step-downs the second is `store.stale`, and tried again it reads the first one's result and the rule
-refuses it (`A_rule_across_a_teams_members_holds_when_two_change_different_members_at_once`). Levee's own lock on the
-team, as it saves, is what makes the second wait; the app takes none.
+The rule is about the team's members, so it belongs to the aggregate that holds them: `Team.Remove` and `Team.StepDown`
+above both ask `LastLead`, so every way a lead can leave is held. A team starts with no members, so no lead; once it has
+one, it keeps one (`A_teams_last_lead_neither_steps_down_nor_is_removed`). Every change to a member is a write of the
+team's row, so of two concurrent step-downs the second is `store.stale`, and tried again it reads the first one's result
+and the rule refuses it (`A_rule_across_a_teams_members_holds_when_two_change_different_members_at_once`). Levee's own
+lock on the team, as it saves, is what makes the second wait; the app takes none.
 
 **Work split across workers** is the other place a lock looks like the answer: a worker claiming a batch
 (`select ... limit 100 for update skip locked`) is a queue of the app's own. Oxbow is the queue. A run enqueues one job
 per item, each its own operation and transaction changing one aggregate, held to its version, retried on its own, and
 spread across workers. The run returns any enqueue's refusal (the access policy's, for the caller), and counts what it
-queued (`tests/Levee.IntegrationTests/RuleAcrossRowsTests.cs`):
+queued:
 
+<!-- snippet: bills-run -->
 ```csharp
 internal sealed class IssueDueBillsHandler(IBills bills, IJobs jobs) : IOperationHandler<IssueDueBills, int>
 {
@@ -309,13 +371,14 @@ internal sealed class IssueDueBillsHandler(IBills bills, IJobs jobs) : IOperatio
     }
 }
 ```
+<!-- end-snippet -->
 
 `Unique` skips a job equal to one still to run: the same operation and input, enqueued by the same caller in the same
 scope. So two runs before the workers reach them queue each bill once. It says nothing once that job has run: a later
 run, or a due query that read before a job committed, queues it again. What stops a bill being issued twice is the state
-the job checks, persisted with the bill (`One_job_per_item_issues_each_once_however_often_the_run_runs`). The job's
-handler (`tests/Levee.IntegrationTests/RuleAcrossRowsTests.cs`):
+the job checks, persisted with the bill (`One_job_per_item_issues_each_once_however_often_the_run_runs`):
 
+<!-- snippet: bills-issue -->
 ```csharp
 internal sealed class IssueBillHandler(IBills bills) : IOperationHandler<IssueBill, Unit>
 {
@@ -331,6 +394,7 @@ internal sealed class IssueBillHandler(IBills bills) : IOperationHandler<IssueBi
     }
 }
 ```
+<!-- end-snippet -->
 
 ## History
 
@@ -417,38 +481,16 @@ key; and each child's change is in the root's history, column by column, as the 
 - LEVEE004: no `SaveChanges` of the app's own; every save is the unit of work's, so every save runs the lock and the
   membership check above.
 
-### Startup refusals
+### Startup checks
 
-Start checks the model before the first operation, and refuses each shape one root's version couldn't cover, with its
-fix. Each is a case of `ChildRowShapeTests.A_child_row_is_mapped_in_one_shape`, except where named.
-
-| Shape | Why it's refused | Fix |
-|---|---|---|
-| A grandchild: a child navigating to a row, or a row keyed to a child | Nothing below a child is covered by the root's version | A value of the child is a complex type on its row; a row of its own is a child of the root |
-| Another aggregate holding a key to a child | A part has no identity outside its aggregate | Refer to the aggregate by its root's id |
-| A many-to-many link, from a root or a child | The join table's rows are covered by no version | The link is a child row holding the other aggregate's id |
-| A child split across tables, sharing one, or read from a view, SQL or a function; a root likewise | A child is one row of one table, a root's version one row's | One table of its own, read and written there |
-| A child or a root in an inheritance hierarchy | Its rows span tables or types | A class of its own; a variation is a value on its row |
-| An owned type (`OwnsMany`, `OwnsOne`), on a root or a child | An entity with a key of its own, kept by EF's own rules | A child row (`HasMany`), or a complex type for a value |
-| Two collections of one child type on a root | Which one a row is in is two keys' to say | One collection; a value on the child tells them apart |
-| One child type held by two roots | No one root's version covers it | A child type per root, or an aggregate of its own |
-| A single entity navigated to from a root | A child is one of a collection; an entity referred to isn't part of the aggregate | Child rows, a complex type, or a reference by id |
-| A navigation from a child to anything but its root | What it reaches isn't part of the aggregate | A reference by id |
-| A child's own cascade or set-null key | Deleting what it refers to would write this aggregate unversioned | `OnDelete(DeleteBehavior.Restrict)`, no navigation |
-| An optional or restricted key to the root, or one to anything but its primary key | A child could outlive its root or be left behind | `.IsRequired()`, deleted with the root |
-| A child keyed by more than one column | A child's key is its identity, one column | One id; what's unique within the root is a unique index |
-| A root with children keyed by more than one column | A child is held to its root by one id | One id; the rest is values on its row |
-| A root with children, or a child, keyed by anything but a `Guid`, `int`, `long`, text or a typed id over one | Every save orders, reads and compares keys alike | One of those |
-| A root with children keyed by a column the audit can't name it by: text, or a `Guid` kept as text | Its children's changes would be kept under no aggregate | A `Guid` or integer stored as one; a natural key is a unique index beside it |
-| Auto-include turned off | A root could be changed over some of its children | Leave it to `AddLeveeConventions()` |
-| A child's version mapped to a column of its own | No write moves it | Leave it on `xmin` |
-| A JSON or optional complex type on a child, at any depth | A child's values are its own columns, each audited | A required complex type mapped to columns; a list of them is child rows of the root |
-| An entity deleted with a root (a cascade key) that the root doesn't hold, owned or not | A change to it is no change of the root | Hold it from the root, or make it an aggregate referred to by id |
-| A root's or a child's key marked `[Secret]` or `[Personal]` | The audit names rows by their keys, in the clear | Key it by an id of its own; mark the value's own column |
-| A root with children and no column it may set to itself (an identity key and nothing else) | A child's change must write the root's row | A column of its own, or an id the app makes |
-| A root without a version (`AddLeveeConventions()` missing, or its version on another column) | Two changes at once would both commit (`ConcurrencyTests`) | Call `AddLeveeConventions()` in `ConfigureConventions` |
-| A save interceptor registered after Levee's | What it changes as the save begins would be written past the version (`ChildRowTests`) | Register it before; one before Levee's is seen like the handler's change |
-| A child table without the key to its root's id and scope, or under other policies than its root's | A whole-looking aggregate could be missing rows a policy hid (`ChildRowTests`, before the first operation) | `HoldChildToRoot` and `EnableScopeIsolation`, as the root's |
+Start checks the model before the first operation, and refuses each mapping one root's version couldn't cover, each with
+its fix: a grandchild, a link table, a child split, shared or read from a view, inheritance, owned types, two collections
+of one child type or one child type under two roots, a child's own cascade key or a navigation away from its root, an
+optional key to the root, a composite or unordered key, a root keyed by a column the audit can't name it by, auto-include
+turned off, a child's version moved off `xmin`, a JSON or optional complex type on a child, an entity deleted with a root
+that doesn't hold it, a marked key, a root with no column to write, a save interceptor registered after Levee's, and a
+child table not held to its root's scope. [Startup checks: Aggregates](reference/startup-checks.md#aggregates) has each
+message, generated from the code that refuses; `ChildRowShapeTests` and `ChildRowTests` prove each is raised.
 
 ### Database guarantees
 
@@ -490,18 +532,14 @@ fix. Each is a case of `ChildRowShapeTests.A_child_row_is_mapped_in_one_shape`, 
 - **When a lock is still right.** Rarely: a hot row whose current state must be read for a decision of several steps,
   where many writers contend at once and measured retries cost more than waiting in line. Not a counter: Postgres
   already serializes `update ... set count = count + 1` on the row. When it is, it's raw SQL in an adapter, with the
-  columns it names covered by a pipeline test. A row-lock operator (`.ForUpdate()`) is held until an app has that case
-  ([decisions](decisions.md#held-the-consumer-changes)).
+  columns it names covered by a pipeline test.
 
 ## Not here
 
-- **Grandchildren.** A child navigates to nothing but its root, and nothing holds a key to a child: a line's notes are a
-  value on the line's row, or child rows of the invoice. Held until an app's parts nest with constraints at both levels
-  ([decisions](decisions.md#open)).
-- **A row-lock operator** (`.ForUpdate()`). Held until an app has the hot-row case above
-  ([decisions](decisions.md#held-the-consumer-changes)).
-- **A typed answer per property of a child's change.** `IAggregateHistory` answers who, when and through which
-  operation; what changed on each child is in `levee_audit_part`, read in SQL, until an app needs it typed
-  ([decisions](decisions.md#open)).
-- **Raw SQL against a child table, held.** It runs past the root's version; a trigger per child table writing its root's
-  row would close it, and waits for an app that needs raw writes of child rows ([decisions](decisions.md#open)).
+- [A row-lock LINQ operator (`.ForUpdate()`)](decisions/row-lock-operator.md): a rule across rows on the aggregate that
+  holds them, work across workers as one job per item; a lock, when a hot row needs one, as raw SQL in an adapter.
+- [What's below a child row (grandchildren)](decisions/grandchild-rows.md): a value on the child's row, or child rows of
+  the root.
+- [A child's changes read back](decisions/child-changes-read-back.md): `IAggregateHistory` for who and when; what
+  changed on each child in `levee_audit_part`, read in SQL.
+- [Raw SQL against a child table](decisions/raw-sql-against-a-child-table.md): write aggregates through their roots.
