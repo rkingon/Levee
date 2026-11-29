@@ -607,6 +607,9 @@ public static class LeveeJson
         return Find(json.GetTypeInfo(type), json, [], personal: true);
     }
 
+    /// <summary>What the audit keeps in place of <paramref name="property"/>'s value on <paramref name="owner"/>: its marker, or null for the value.</summary>
+    internal static string? Redaction(System.Reflection.PropertyInfo? property, Type owner) => Mark(property, owner);
+
     private static string? Mark(System.Reflection.ICustomAttributeProvider? property, Type owner) =>
         Marked(property, owner, typeof(SecretAttribute)) ? "[secret]"
         : Marked(property, owner, typeof(PersonalAttribute)) ? "[personal]"

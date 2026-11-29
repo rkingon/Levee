@@ -439,7 +439,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     {
         var trace = Activity.Current?.TraceId.ToHexString() ?? ActivityTraceId.CreateRandom().ToHexString();
         LogUnexpected(log, exception, descriptor.Name, trace);
-        return Error.Internal(trace);
+        return Error.Internal(trace, repeats: RepeatedBugException.In(exception));
     }
 
     private async Task<Result<JsonElement>> SendFoundAsync(Entry entry, Result<OperationDescriptor> found, JsonElement input, Principal principal,

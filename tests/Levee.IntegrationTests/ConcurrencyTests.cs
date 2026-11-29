@@ -619,15 +619,15 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
     public static TheoryData<string, string?> Mappings() => new()
     {
         { nameof(OrdersDb), null },
-        { nameof(OwnedOnTheRowDb), "an entity, from an aggregate root" },
+        { nameof(OwnedOnTheRowDb), "Crate.Lid navigates to Lid, an owned type" },
         { nameof(TptOrdersDb), "aggregate root in an inheritance hierarchy" },
         { nameof(DerivedRootDb), "aggregate root in an inheritance hierarchy" },
         { nameof(SplitOrdersDb), "split across several" },
-        { nameof(ChildTableDb), "navigates to Slat" },
-        { nameof(RootReferenceDb), "navigates to Crate" },
-        { nameof(OwnedTableDb), "navigates to Slat" },
-        { nameof(OwnedSplitDb), "navigates to Lid" },
-        { nameof(LinkedDb), "navigates to CrateTag" },
+        { nameof(ChildTableDb), "Crate holds child rows (Slats), so a change to one is written as a write of Crate's row, but it has no column it may set to itself" },
+        { nameof(RootReferenceDb), "Crate.Next navigates to Crate, another aggregate's root" },
+        { nameof(OwnedTableDb), "Crate.Slats navigates to Slat, an owned type" },
+        { nameof(OwnedSplitDb), "Crate.Lid navigates to Lid, an owned type" },
+        { nameof(LinkedDb), "Crate.Tags links Crate to CrateTag many-to-many" },
         { nameof(CascadingDb), "by a key whose delete deletes Shelved" },
         { nameof(CascadingThroughDb), "by a key whose delete deletes Shelved" },
         { nameof(RestrictedDb), null },
@@ -635,7 +635,7 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
 
     [Theory]
     [MemberData(nameof(Mappings))]
-    public void An_aggregate_is_mapped_on_its_roots_row(string context, string? refused)
+    public void An_aggregate_is_mapped_in_the_shapes_its_version_covers(string context, string? refused)
     {
         using var db = context switch
         {
@@ -873,6 +873,13 @@ internal sealed class SnakeCaseNotesDb(DbContextOptions<SnakeCaseNotesDb> option
     {
         modelBuilder.AddLeveeAudit();
         modelBuilder.Entity<Sample.Domain.Note>().ToTable(SampleDbContext.NotesTable).Property(n => n.Text).HasConversion(SampleDbContext.TextColumn);
+        // Start holds every versioned operation to a root of the context, PromoteVersioned's team among them.
+        modelBuilder.Entity<Sample.Domain.Team>(e =>
+        {
+            e.ToTable(SampleDbContext.TeamsTable);
+            e.Property(t => t.Id).HasConversion(id => id.Value, value => new Sample.Domain.TeamId(value));
+            e.Ignore(t => t.Members);
+        });
     }
 }
 

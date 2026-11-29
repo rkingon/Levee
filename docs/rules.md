@@ -200,33 +200,69 @@ so a directory of the app's own named like a generator isn't exempt. LEVEE006 it
 
 An aggregate root guards its invariants. A public setter or a mutable collection lets anyone skip them, whether it's
 declared on the root or on a class the root derives from; a type deriving `List<T>` or implementing a writable collection
-interface is a mutable collection. So does one on a part the root hands out (a line in the list it shows, a value it
-holds): a part is a record whose members are its parameters, or a class with no public setter.
+interface is a mutable collection. So does one on a part the root hands out (a child row in the list it shows, a value it
+holds): a part is a class with no public setter, or a record whose members are its parameters.
 
 ```csharp
 // Wrong
-public sealed class Order : IAggregateRoot
+public sealed class Invoice : IAggregateRoot
 {
-    public OrderStatus Status { get; set; }
+    public InvoiceStatus Status { get; set; }
     public List<Line> Lines { get; } = [];
 }
 
-// Right
-public sealed record Line(Guid Id, int Units);
-public sealed class Order : IAggregateRoot
+// Right: each line a row of its own table, so the database holds one line per SKU (a unique index)
+public sealed class Line
+{
+    internal Line(Guid id, InvoiceId invoiceId, Guid tenantId, string sku, int units) { ... }
+    public Guid Id { get; private set; }
+    public InvoiceId InvoiceId { get; private set; }
+    public Guid TenantId { get; private set; }   // the invoice's scope, set as the invoice adds the line
+    public string Sku { get; private set; }
+    public int Units { get; private set; }
+}
+public sealed class Invoice : IAggregateRoot
 {
     private readonly List<Line> _lines = [];
-    public OrderStatus Status { get; private set; }
+    public InvoiceStatus Status { get; private set; }
     public IReadOnlyList<Line> Lines => _lines;
 
-    public Result<Order> Add(Line line)
+    public Result<Line> Add(Guid id, string sku, int units)
     {
-        if (Status != OrderStatus.Open) return Error.Conflict("order.closed", "A closed order takes no lines.");
+        if (Status != InvoiceStatus.Open) return Error.Conflict("invoice.closed", "A closed invoice takes no lines.");
+        var line = new Line(id, Id, TenantId, sku, units);
         _lines.Add(line);
-        return this;
+        return line;
     }
 }
 ```
+
+The mapping is the one shape start lets an aggregate take (docs/postgres.md): the line an entity on a table of its own,
+`HasMany(i => i.Lines).WithOne().HasForeignKey(l => l.InvoiceId).IsRequired()`, auto-included, its table isolated as
+the invoice's and held to its scope (`HoldChildToRoot`). A change to a line, from the root's method or not, is written as
+a write of the invoice's row, so the invoice's version covers it. A value with no constraint of its own (an address) is
+a record on the root's row, a complex type.
+
+What gets around an aggregate's version, and what's refused:
+
+- A child changed apart from its root (the root not loaded), moved to another root, or saved (or deleted) from a root
+  loaded without all of it as the store holds it (a filtered or partial `Include`, a subset loaded by hand, a child read
+  apart and attached, updated or given a state, the tracker cleared and the graph attached again): refused as it saves,
+  with nothing written.
+- `ExecuteUpdate` or `ExecuteDelete` of a child table, through a projection whose setters write a child or name no
+  entity at all, or one that sets a root from a child's value (`s.SetProperty(x => x.Team.Name, x => x.Member.Email)`):
+  refused as it's compiled, since it would move no child's version, or decide from a row no version holds. A projection
+  that sets a root's own columns from the root or from what's counted over its children
+  (`s.SetProperty(x => x.Team.Name, x => x.Staffed > 0 ? "staffed" : "empty")`) is allowed, as is any set-based write
+  in a model whose roots hold no children. Of a root's table: allowed, and it moves that root's `xmin`,
+  so a concurrent edit is stale, though it isn't held to the version a caller saw.
+- A save interceptor registered after Levee's: refused at start. One before it is seen like the handler's change; one
+  that suppresses the save fails the operation, since what it wrote instead isn't what was held and audited.
+- Raw SQL (`ExecuteSql`, `SqlQuery`) that writes a child table, or a root's: outside the version, as LEVEE004 lets SQL
+  of the app's own run. A raw update of a root's row still moves its `xmin`; a raw write of a child's moves none, though
+  a raw insert or delete of one changes the aggregate's membership. One that commits before an operation loads the
+  aggregate is just loaded; one that lands while an operation holds the aggregate is answered at that operation's next
+  save of the root: a raw delete `store.stale`, a raw insert `internal`, as a child it never loaded. Write aggregates through their roots.
 
 ## LEVEE008: Inner roles reference only the BCL and abstractions
 
@@ -1141,7 +1177,9 @@ How the handler reaches the root (its repository, or a helper of Application's t
 alone: it's held at run time. Other roots it reads first (the customer it bills) aren't held. An edit on a version
 that moved on is refused even when it would write nothing: its precondition failed. A versioned operation that creates a
 root, or changes any aggregate besides the one it names, is a bug, answered `internal`: what follows in another
-aggregate is an operation of its own, enqueued as a job.
+aggregate is an operation of its own, enqueued as a job. A change to one of the root's child rows is a change of the root:
+held to the version the caller saw as the root's own is, and a child added to another root's collection changes that
+aggregate, so it's refused the same way.
 
 ## LEVEE115: What a job keeps is in the contract language
 

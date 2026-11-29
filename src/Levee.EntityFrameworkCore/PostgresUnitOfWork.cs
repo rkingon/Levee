@@ -327,6 +327,15 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
                 + "transaction on the connection itself, so it would never see a commit. Fix: remove it; what follows a commit is a job the "
                 + "operation enqueues, which commits with it.";
         }
+        // What an interceptor after Levee's changes as a save begins is written after the unit of work took what the save
+        // writes, so no version is held to it; one before is seen like the handler's own change.
+        if (interceptors.SkipWhile(i => i != Aggregates.Instance).Skip(1).OfType<Microsoft.EntityFrameworkCore.Diagnostics.ISaveChangesInterceptor>().FirstOrDefault() is { } after)
+        {
+            return $"{name} carries {after.GetType().Name}, a save interceptor registered after Levee's, so what it changes as a save begins is written "
+                + "after the unit of work took what the save writes, and no aggregate's version is held to it. Fix: configure it in AddDbContext's "
+                + $"options, before AddLeveePostgres<{name}>() adds Levee's, so the unit of work sees what it changes; work that follows a save is a "
+                + "job the operation enqueues.";
+        }
         if (AggregateLanguage.Problem(db.Model) is { } aggregates)
         {
             return $"{name}: {aggregates}";
@@ -568,6 +577,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 + $"a queue no one holds: {List(oxbows)}. Fix: register it in the Host, services.AddLeveeOxbow() (Levee.Oxbow), or drop "
                 + "Oxbow's tables if the app runs no jobs; never isolate or share them.");
         }
+        if (apps.Length == 0)
+        {
+            refusals.AddRange(await ChildScopesAsync(ct));
+        }
         if (refusals.Count > 0)
         {
             throw new InvalidOperationException(string.Join(" ", refusals));
@@ -575,6 +588,115 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     }
 
     private sealed record Unprotected(string Value, bool Oxbow);
+
+    /// <summary>How row-level security holds a table, policy by policy, with the columns each reads written as the policy writes them.</summary>
+    private sealed record Policy(string Name, string Command, bool Permissive, string Roles, string[] Columns, string? Using, string? Check);
+
+    /// <summary>A key from a child table to its root's, column to column, as the policies write their names.</summary>
+    private sealed record Reference(string[] Child, string[] Root, bool Valid);
+
+    /// <summary>
+    /// Each child table held as its root is: its own policies the root's, over its own copy of the root's scope, and a key
+    /// to the root over both, so no child of one scope sits under a root of another, and a root that loads loads every row
+    /// it holds. The root's table is checked already; what this compares is the child's against it.
+    /// </summary>
+    private async Task<List<string>> ChildScopesAsync(CancellationToken ct)
+    {
+        var refusals = new List<string>();
+        foreach (var root in db.Model.GetEntityTypes().Where(Aggregates.IsRoot).OrderBy(e => e.Name, StringComparer.Ordinal))
+        {
+            foreach (var part in AggregateLanguage.Of(db.Model).PartsOf(root))
+            {
+                var (rootTable, childTable) = (AuditedAggregate.RelationOf(root), AuditedAggregate.RelationOf(part.Type));
+                async Task<List<Policy>> PoliciesAsync(string relation) => await db.Database.SqlQuery<Policy>($"""
+                    select p.polname::text as "Name", p.polcmd::text as "Command", p.polpermissive as "Permissive",
+                      array_to_string(array(select r::regrole::text from unnest(p.polroles) r order by 1), ',') as "Roles",
+                      array(select quote_ident(a.attname) from pg_catalog.pg_depend d
+                            join pg_catalog.pg_attribute a on a.attrelid = p.polrelid and a.attnum = d.refobjsubid
+                            where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_class'::regclass
+                              and d.refobjsubid > 0 order by 1) as "Columns",
+                      pg_catalog.pg_get_expr(p.polqual, p.polrelid) as "Using", pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) as "Check"
+                    from pg_catalog.pg_policy p where p.polrelid = to_regclass({relation})
+                    """).ToListAsync(ct);
+                var (rootPolicies, childPolicies) = (await PoliciesAsync(rootTable), await PoliciesAsync(childTable));
+                var references = await db.Database.SqlQuery<Reference>($"""
+                    select array(select quote_ident(a.attname) from unnest(c.conkey) with ordinality k(n, i)
+                                 join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.n order by k.i) as "Child",
+                      array(select quote_ident(a.attname) from unnest(c.confkey) with ordinality k(n, i)
+                            join pg_catalog.pg_attribute a on a.attrelid = c.confrelid and a.attnum = k.n order by k.i) as "Root",
+                      -- A key not validated proves nothing of the rows before it, and one over a null column holds no row at all.
+                      c.convalidated and not exists (select 1 from unnest(c.conkey) k(n)
+                        join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.n where not a.attnotnull) as "Valid"
+                    from pg_catalog.pg_constraint c
+                    where c.contype = 'f' and c.conrelid = to_regclass({childTable}) and c.confrelid = to_regclass({rootTable})
+                    """).ToListAsync(ct);
+                var childTableName = TableOf(part.Type);
+                var rootTableName = TableOf(root);
+                var pairs = part.Parent.Properties.Zip(part.Parent.PrincipalKey.Properties,
+                    (c, r) => (Child: Ident(c.GetColumnName(childTableName)!), Root: Ident(r.GetColumnName(rootTableName)!))).ToList();
+                var scope = rootPolicies.SelectMany(p => p.Columns).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+                var held = references.FirstOrDefault(r => r.Valid && pairs.All(p => Paired(r, p.Child, p.Root)) && scope.All(c => r.Root.Contains(c, StringComparer.Ordinal)));
+                var (name, child, table) = (root.ClrType.Name, part.Type.ClrType.Name, childTableName.Name);
+                string Fix(string column) =>
+                    $"Fix: give {table} its own copy of {rootTableName.Name}'s scope column, isolated as {rootTableName.Name} is "
+                    + $"(EnableScopeIsolation(\"{table}\", \"{column}\")), and a key to the root over its id and scope "
+                    + $"(HoldChildToRoot(\"{table}\", \"{pairs[0].Child.Trim('"')}\", \"{rootTableName.Name}\", \"{pairs[0].Root.Trim('"')}\", \"{column}\"), "
+                    + $"LeveeSchema.ChildOf), with {name} setting a {child}'s scope as it adds one.";
+                var example = scope.FirstOrDefault()?.Trim('"') ?? "tenant";
+                if (scope.Count > 0 && held is null)
+                {
+                    refusals.Add($"{table}, where {name}'s {part.Navigation.Name} are kept, has no validated key to {rootTableName.Name}, over columns that can't be null, of {name}'s id "
+                        + $"and its scope ({string.Join(", ", scope)}), so a {child} of another scope could sit under a {name}, and a {name} would load without it. "
+                        + Fix(example));
+                    continue;
+                }
+                // The child's policies, its scope columns written as the root's: the same, or a root could load what its child table hides.
+                var mapped = childPolicies.Select(p => Mapped(p, held)).ToList();
+                bool Same(Policy a, Policy b) => a.Name == b.Name && a.Command == b.Command && a.Permissive == b.Permissive && a.Roles == b.Roles
+                    && a.Columns.SequenceEqual(b.Columns, StringComparer.Ordinal) && a.Using == b.Using && a.Check == b.Check;
+                if (mapped.Count != rootPolicies.Count || !rootPolicies.All(r => mapped.Any(m => Same(r, m))))
+                {
+                    refusals.Add($"{table}, where {name}'s {part.Navigation.Name} are kept, isn't held by the policies {rootTableName.Name} is, so a {name} "
+                        + $"that loads could load only some of its {part.Navigation.Name}. " + (scope.Count > 0 ? Fix(example)
+                            : $"Fix: share it as {rootTableName.Name} is (ShareAcrossScopes(\"{table}\"))."));
+                }
+            }
+        }
+        return refusals;
+    }
+
+    private static Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier TableOf(Microsoft.EntityFrameworkCore.Metadata.IEntityType type) =>
+        Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(type.GetTableName()!, type.GetSchema());
+
+    /// <summary>A column's name as Postgres's <c>quote_ident</c> writes it, and so as a policy's expression does.</summary>
+    private static string Ident(string name) =>
+        System.Text.RegularExpressions.Regex.IsMatch(name, "^[a-z_][a-z0-9_$]*$") ? name : $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+
+    private static bool Paired(Reference reference, string child, string root) =>
+        reference.Child.Select((c, i) => (c, r: reference.Root[i])).Any(p => p.c == child && p.r == root);
+
+    /// <summary>A child's policy with each scope column it reads renamed to the root's it's keyed to.</summary>
+    private static Policy Mapped(Policy policy, Reference? held)
+    {
+        if (held is null)
+        {
+            return policy;
+        }
+        string? Rename(string? expression)
+        {
+            if (expression is null)
+            {
+                return null;
+            }
+            foreach (var (c, r) in held.Child.Zip(held.Root).Where(p => policy.Columns.Contains(p.First, StringComparer.Ordinal)))
+            {
+                expression = System.Text.RegularExpressions.Regex.Replace(expression, $@"(?<![\w""]){System.Text.RegularExpressions.Regex.Escape(c)}(?![\w""])", r.Replace("$", "$$", StringComparison.Ordinal));
+            }
+            return expression;
+        }
+        var columns = policy.Columns.Select(c => held.Child.Zip(held.Root).FirstOrDefault(p => p.First == c).Second ?? c).Order(StringComparer.Ordinal).ToArray();
+        return policy with { Columns = columns, Using = Rename(policy.Using), Check = Rename(policy.Check) };
+    }
 
     private void Verify()
     {
@@ -715,8 +837,8 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     /// <summary>
     /// Through <c>levee_audit_write</c>, the one way the runtime role may add to the audit, in this transaction, at its time.
-    /// Each aggregate's table is resolved here, in the operation's own session, as EF's statements were. An installation not
-    /// yet upgraded is written through the writer it has, so it keeps auditing while the owner upgrades it.
+    /// Each aggregate's table, and each child row's, is resolved here, in the operation's own session, as EF's statements were.
+    /// An installation not yet upgraded is written through the writer it has, so it keeps auditing while the owner upgrades it.
     /// </summary>
     private async Task WriteAuditAsync(AuditEntry entry, CancellationToken ct)
     {
@@ -733,32 +855,33 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
             }
             else
             {
-                await WriteBeforeAsync(schema, id, entry, written, ct);
+                await WriteBeforeAsync(schema, id, entry, ct);
                 return;
             }
         }
         await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create($$"""
             select {{schema}}.levee_audit_write({0}, {1}, {2}, {3}, {4}::jsonb, coalesce((
               select jsonb_agg(jsonb_build_object('root_schema', s.nspname, 'root_table', c.relname, 'root_id', w.id,
-                'version_from', w.version_from, 'version_to', w.version_to))
-              from jsonb_to_recordset({5}::jsonb) as w(relation text, id text, version_from bigint, version_to bigint)
+                'version_from', w.version_from, 'version_to', w.version_to, 'parts', (
+                select coalesce(jsonb_agg(jsonb_build_object('seq', p.seq, 'part_schema', ps.nspname, 'part_table', pc.relname, 'part_id', p.id,
+                  'change', p.change, 'changes', p.changes) order by p.seq), '[]'::jsonb)
+                from jsonb_to_recordset(w.parts) as p(seq integer, relation text, id text, change text, changes jsonb)
+                join pg_catalog.pg_class pc on pc.oid = to_regclass(p.relation)
+                join pg_catalog.pg_namespace ps on ps.oid = pc.relnamespace)))
+              from jsonb_to_recordset({5}::jsonb) as w(relation text, id text, version_from bigint, version_to bigint, parts jsonb)
               join pg_catalog.pg_class c on c.oid = to_regclass(w.relation)
               join pg_catalog.pg_namespace s on s.oid = c.relnamespace), '[]'::jsonb), {6}::jsonb)
-            """, id, entry.Scope, entry.Subject, entry.Operation, entry.Input, AuditedAggregate.Json(written, Aggregates.Versions(db)), entry.Facts()), ct);
+            """, id, entry.Scope, entry.Subject, entry.Operation, entry.Input,
+            AuditedAggregate.Json(written, Aggregates.Versions(db), Aggregates.PartsWritten(db)), entry.Facts()), ct);
     }
 
-    /// <summary>The writers an installation from before 0.0.1-alpha.5 has: the record alone, or with the aggregates it names.</summary>
-    private Task<int> WriteBeforeAsync(string schema, Guid id, AuditEntry entry, IReadOnlyCollection<AuditedAggregate> written, CancellationToken ct) =>
-        db.Database.ExecuteSqlAsync(written.Count == 0
-            ? FormattableStringFactory.Create($"select {schema}.levee_audit_write({{0}}, {{1}}, {{2}}, {{3}}, {{4}}::jsonb)",
-                id, entry.Scope, entry.Subject, entry.Operation, entry.Input)
-            : FormattableStringFactory.Create($$"""
-                select {{schema}}.levee_audit_write({0}, {1}, {2}, {3}, {4}::jsonb, (
-                  select jsonb_agg(jsonb_build_object('root_schema', s.nspname, 'root_table', c.relname, 'root_id', w.id))
-                  from jsonb_to_recordset({5}::jsonb) as w(relation text, id text)
-                  join pg_catalog.pg_class c on c.oid = to_regclass(w.relation)
-                  join pg_catalog.pg_namespace s on s.oid = c.relnamespace))
-                """, id, entry.Scope, entry.Subject, entry.Operation, entry.Input, AuditedAggregate.Json(written)), ct);
+    /// <summary>
+    /// The writer an installation from before 0.0.1-alpha.5 has: the record alone. What it saved is named once the owner
+    /// upgrades it, from then on.
+    /// </summary>
+    private Task<int> WriteBeforeAsync(string schema, Guid id, AuditEntry entry, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync(FormattableStringFactory.Create($"select {schema}.levee_audit_write({{0}}, {{1}}, {{2}}, {{3}}, {{4}}::jsonb)",
+            id, entry.Scope, entry.Subject, entry.Operation, entry.Input), ct);
 
     public async Task CommitAsync(CancellationToken ct)
     {

@@ -242,6 +242,21 @@ public sealed class TelemetryTests
         Assert.Equal(LeveeErrors.Unreachable, read.Code);
     }
 
+    public static TheoryData<bool> Repeats() => [true, false];
+
+    /// <summary>A bug the same call meets every time is answered internal and not transient, and read back by a client as it was answered.</summary>
+    [Theory]
+    [MemberData(nameof(Repeats))]
+    public void An_internal_failure_says_whether_the_same_call_may_succeed_later(bool repeats)
+    {
+        var answered = Error.Internal("trace", repeats);
+
+        var read = ContractWire.ReadProblem(ProblemView.From(answered, "trace"), 500, null, why => Error.Unavailable(LeveeErrors.Unreachable, why));
+
+        Assert.Equal(!repeats, answered.Transient);
+        Assert.Equal((ErrorKind.Internal, !repeats), (read.Kind, read.Transient));
+    }
+
     [Fact]
     public async Task A_recheck_is_a_span_of_its_own_that_names_what_ended_the_stream()
     {

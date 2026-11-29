@@ -1,0 +1,88 @@
+using Levee;
+
+namespace Sample.Domain;
+
+/// <summary>A team's own id: notes are keyed by a Guid too, so a team's id is a type of its own, and each names one root.</summary>
+public readonly record struct TeamId(Guid Value);
+
+/// <summary>
+/// A team and its members, each a row of a table of its own, so the database holds what a team's member list can't hold
+/// on the team's row: one membership per email (a unique index). A member is changed only through its team, whose version
+/// covers every member.
+/// </summary>
+public sealed class Team : IAggregateRoot
+{
+    private readonly List<Member> _members = [];
+
+    private Team(TeamId id, string tenant, string name)
+    {
+        Id = id;
+        Tenant = tenant;
+        Name = name;
+    }
+
+    public TeamId Id { get; private set; }
+
+    public string Tenant { get; private set; }
+
+    public string Name { get; private set; }
+
+    public uint Version { get; private set; }
+
+    public IReadOnlyList<Member> Members => _members;
+
+    public static Team Form(TeamId id, string tenant, string name) => new(id, tenant, name);
+
+    public void Rename(string name) => Name = name;
+
+    public Result<Member> Add(Guid id, string email)
+    {
+        var address = email.Trim().ToLowerInvariant();
+        if (_members.Any(m => m.Email == address))
+        {
+            return Error.Conflict("member.taken", "That email is already a member of the team.");
+        }
+        var member = new Member(id, Id, Tenant, address);
+        _members.Add(member);
+        return member;
+    }
+
+    public bool Remove(Guid member) => _members.RemoveAll(m => m.Id == member) > 0;
+
+    public bool Promote(Guid member) => _members.Find(m => m.Id == member) is { } found && found.Promote();
+}
+
+/// <summary>A member of a team: its scope is its team's, set as the team adds it.</summary>
+public sealed class Member
+{
+    internal Member(Guid id, TeamId teamId, string tenant, string email)
+    {
+        Id = id;
+        TeamId = teamId;
+        Tenant = tenant;
+        Email = email;
+    }
+
+    public Guid Id { get; private set; }
+
+    public TeamId TeamId { get; private set; }
+
+    public string Tenant { get; private set; }
+
+    [Personal]
+    public string Email { get; private set; }
+
+    public bool Lead { get; private set; }
+
+    /// <summary>A value on the member's own row: its columns, audited as each changes.</summary>
+    public Standing Standing { get; private set; } = new("member");
+
+    internal bool Promote()
+    {
+        Lead = true;
+        Standing = new("lead");
+        return true;
+    }
+}
+
+public sealed record Standing(string Rank);

@@ -4,10 +4,10 @@
 
 **Upgrading:** an installation from any earlier release runs `LeveeSchema.Upgrade` as the owner
 (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It makes the audit's select and insert policies
-again (an installation from before alpha.2 gets them too), and adds `levee_audit_aggregate` and the `levee_audit_write`
-that fills it. Until then, a write that names no aggregate (it saved none, or only roots keyed otherwise than by one uuid
-or integer) is audited as before, and one that names an aggregate is answered `internal` and rolled back, its log naming
-the function it lacks. History is complete from when the installation is upgraded and every process writing to it runs
+again (an installation from before alpha.2 gets them too), and adds `levee_audit_aggregate`, `levee_audit_part` and the `levee_audit_write`
+that fills them. Until then, a write that names no aggregate (it saved none, or only roots keyed otherwise than by one uuid
+or integer) is audited as before, and so is one that names an aggregate, through the writer the installation has, naming
+none. History is complete from when the installation is upgraded and every process writing to it runs
 alpha.5: records from before name no aggregate, and an earlier Levee keeps writing records that name none. A Domain,
 Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: take it in the Application handler.
 The same upgrade adds what product events read: the audit's `result`, `subject_kind`, `entry`, `credential`, `trace_id`,
@@ -36,6 +36,9 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   `EventsFrom`, `ProductEventsRejectedException`: a drain's selection by type, its starting point, and a permanent
   rejection, recorded and skipped.
 - Metrics: `levee.events.dropped`, `levee.events.rejected`, and each drain's `levee.events.lag` and `levee.events.held`.
+- An `internal` failure says whether the same call may succeed later: one Levee knows the same call meets every time (an
+  aggregate loaded in part, a child attached by hand, a save another interceptor suppressed) is answered not transient, so
+  `LeveeClient` and jobs don't try it again; the problem carries it, and a client reads it as answered.
 - `IAggregateHistory`: who changed an aggregate, and when. `history.OfAsync(order.Id, ct)` answers each committed write
   of the root keyed by that id, oldest first (by time, then record), as `AggregateChange(At, Subject, Operation)`, read
   in the operation's own transaction, so a tenant reads only its own history. The id's type names the root, as an
@@ -63,6 +66,60 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
 ### Levee.EntityFrameworkCore
 - `LeveeSchema.DrainGrants(role)`: the drains' own role, which reads every scope's audit and its cursors and nothing else.
 - `LeveeAuditRecord` maps the audit's new columns.
+- **An aggregate's parts in tables of their own.** A part that needs a table (a unique index, a foreign key of its own, a
+  query of its rows) is a child row: an ordinary entity on a table of its own, held in one collection of one root
+  (`HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()`), its required key to the root deleted
+  with it, keyed by one column, navigating to nothing but its root and referred to by nothing. `AddLeveeConventions()`
+  auto-includes each child collection, so a root always loads with its children, and leaves a child's Guid id the app's
+  (`context.NewId()`), where EF's convention would take a new child with its id set for one already written. JSON complex
+  types stay, for a value with no constraint of its own; the guidance leads with child rows.
+- Any change to a child row is a write of its root's row, once per aggregate per save (each flush a save of its own):
+  before EF writes, the unit of work locks each root holding children at the version it read (`select ... where id = @id
+  and xmin = @read for update`), in one order (table, then key as stored, text ordinally), so a stale aggregate writes none
+  of its rows, `store.stale`, and two saves over the same aggregates never deadlock. After EF writes, the store says
+  whether EF's update wrote the root's row (its `ctid` moved since the lock); if not, the unit of work writes it (`update
+  ... set name = name where id = @id and ctid = @locked`, a column of its own, never an identity key) and carries its new
+  `xmin` back; a write a trigger drops fails the save. Nothing is predicted from EF's metadata. A root holding no
+  children keeps the path it had before. Locks and writes go one statement per root type, checks one per child type. Across an
+  operation's flushes, two operations taking the same aggregates in opposite orders can deadlock: Postgres refuses one,
+  `store.contention`, to be tried again. `xmin` is the transaction's, so two flushes in one operation leave one version.
+  A versioned operation is held to its root through a child's change as through the root's own. A save another
+  interceptor suppressed fails the operation.
+- A root written or deleted is checked as loaded whole against the store, under its lock, in one query per child type:
+  each child tracked as a query read it or as the operation wrote it, and every child in the table tracked (otherwise
+  `internal`, not transient, with its fix: a filtered or partial include fails the same way however often it's tried);
+  each child tracked still in the table at the version the operation read, and what it holds of them read at the root's
+  version it's held to (a root reloaded since, or children read before it), or it's `store.stale`, which a fresh call gets
+  past. Every child row's
+  version is its own `xmin`, a concurrency token as a root's is. A filtered or partial include (`Include(t => t.Members.Where(...))`, `Take`), a subset loaded by hand, or a
+  child read apart and attached, updated, given a state by hand, or attached again after `ChangeTracker.Clear` is refused
+  as it saves, with its fix; so is a root deleted without its children, whose rows the store's cascade would take unseen. A
+  child changed or added apart from its root (the root not tracked), or moved to another root (its key changed, or the
+  child taken from one collection into another), is refused before anything is written. `ExecuteUpdate` and
+  `ExecuteDelete` of a child table, or through a projection, are refused as they're compiled: they'd move no version, where one of a root's table
+  moves that root's. Raw SQL against a child table runs past the version, as it does against a root's.
+- Start refuses every other shape a child could take, each with its fix: grandchildren (a child navigating to, or a row
+  keyed to, a child), many-to-many links, a child split across tables, sharing one, or on a view, inheritance, owned types
+  (`OwnsMany`, `OwnsOne`, on a root or a child), two collections of one child type, a child held by two roots, a child's
+  own cascade or set-null key, a navigation from a child to anything but its root, an optional or restricted key to the
+  root, a composite child key, auto-include turned off, a single entity part, a child or root read from a view, SQL or a
+  function, a JSON or optional complex type on a child (at any depth), a root with children keyed by more than one column,
+  by anything but a Guid, a number, text or a typed id over one (its children too), or with no column of its own to write
+  (a complex value's column counts), and an entity, owned or not, deleted with a root (a cascade key) that the root doesn't hold. A save interceptor registered after Levee's is refused at start: what it changed as a
+  save began was written past the version.
+- A child table carries its root's scope, held to it by a key over the root's id and scope
+  (`LeveeSchema.ChildOf("team_members", "team_id", "teams", "id", "tenant")`, `migrationBuilder.HoldChildToRoot(...)`,
+  `dotnet levee db child`), under the same policy as its root (`EnableScopeIsolation("team_members", "tenant")`): no child
+  of one scope sits under a root of another, so a root that loads loads every child it holds. Before the first operation,
+  a child table without that key, or held by other policies than its root's, is refused with its fix.
+- A child's change is its root's in the audit and in `IAggregateHistory`: the record names the root's aggregate, and
+  `levee_audit_part` (added by `LeveeSchema.Upgrade`, filled by `levee_audit_write`) keeps each child row the write
+  saved, by its table and key: added, changed or removed, and each column that write changed (a complex type's member by
+  its path, `Standing.Rank`), from what to what: the row as the table held it under the root's lock, and as it reads back
+  after EF wrote, each column as Postgres renders it (`to_jsonb`; a `json` column as its text), never through .NET or a
+  converter, and changed when that rendering is; of a changed row, only what EF writes and what the store generates. A
+  `[Secret]` or `[Personal]` property, or one inside a complex value so marked, is kept by its marker and its value never
+  selected; a marked key, a child's or a root's, is refused at start, since the audit names rows by their keys.
 - **Breaking:** what a save writes is fixed as EF begins writing it, after the context's `SavingChanges` callbacks: the
   roots then added, changed or deleted, each held by EF's row count. A versioned operation is held at that one point, a
   callback's change before it included. From then until the save ends, a callback that tracks a root or moves one's state
@@ -130,6 +187,8 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
 
 ### Levee.Cli
 - `dotnet levee db drain <role>`: what the product-event drains' own role needs.
+- `dotnet levee db child <table> <key> <root> <root-key> <column>`: the key that holds a child table to its root's scope
+  (`LeveeSchema.ChildOf`).
 - `dotnet levee brief`: what an agent reads before it designs anything. Each need an app meets (an edit two people make,
   work after a commit, a nightly run over thousands of rows, a record that outlives a rollback, a live screen, and the
   rest) with the shape Levee has for it and its doc, then every rule's fix. Read from the code, never written beside it:
