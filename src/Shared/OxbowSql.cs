@@ -81,15 +81,9 @@ internal static class OxbowSql
               NEW.unique_key := sha256(NEW.unique_key || convert_to(jsonb_build_array(NEW.metadata -> '{EnqueuedBy}' -> 'subject',
                 NEW.metadata -> '{EnqueuedBy}' -> 'system', NEW.metadata -> '{EnqueuedBy}' -> 'scope', NEW.metadata -> '{EnqueuedBy}' -> 'unscoped')::text, 'UTF8'));
             end if;
-            if not coalesce(public.levee_oxbow_enqueues(NEW.kind, NEW.args, NEW.metadata), false) then
-              -- One the policy refuses meets no job on its way there, so its refusal reads the same whatever is queued. The
-              -- jobs role's and the owner's own inserts (no stamp, no caller set) keep their key.
-              if NEW.metadata ? '{EnqueuedBy}' or current_setting('{SubjectSetting}', true) is not null then
-                NEW.unique_key := null;
-              end if;
-              return NEW;
-            end if;
-            if NEW.unique_key is null or NEW.unique_states is null then
+            -- An insert the policy refuses is refused before Oxbow's conflict arbiter runs: nothing is looked up for it here.
+            if NEW.unique_key is null or NEW.unique_states is null
+               or not coalesce(public.levee_oxbow_enqueues(NEW.kind, NEW.args, NEW.metadata), false) then
               return NEW;
             end if;
             live := public.levee_oxbow_live_job(NEW.unique_key, computed);
