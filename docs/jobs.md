@@ -78,9 +78,11 @@ insert while an equal job is still to run (the same operation and input, enqueue
 `Enqueued.Duplicate` says it was skipped. `Unique` says nothing once the equal job has run, so what must happen once is
 held by the state the job checks, not by the queue.
 
-`IJobs` is the only way app code reaches the queue: Oxbow's client reads and changes any tenant's jobs, so holding it
-fails the build (LEVEE018), and the app's role can insert none of the app's own job kinds. Work on a schedule is a
-periodic job ([Scheduled work](#scheduled-work)).
+Write a job as an operation enqueued through `IJobs`, the only way app code reaches the queue: Oxbow's client reads and
+changes any tenant's jobs as the jobs role, so holding it fails the build (LEVEE018), and the app's role inserts none of
+the app's own job kinds. An app's own Oxbow job kind is a periodic one Oxbow's elected node enqueues, and its worker is
+Oxbow's, not an operation: running it gets no authorization, scope or audit, and it reaches the app only by sending an
+operation as a principal it makes, as [the nightly run's worker](#scheduled-work) does.
 
 ## An operation as a job
 
@@ -94,8 +96,8 @@ periodic job ([Scheduled work](#scheduled-work)).
   and a job is held to the same on every delivery: one whose operation has since come to declare either is cancelled,
   never run. An input carrying a `[Secret]` anywhere is refused unless jobs seal their inputs
   (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption`).
-- **Failures:** a transient one (`Unavailable`, `internal`) is retried with Oxbow's backoff, or after the failure's own
-  `RetryAfter` (a vendor's rate limit); anything else cancels the job. Its writes in the platform rolled back, and what it
+- **Failures:** a transient one ([Failures](failures.md#every-kind-of-failure) says which) is retried with Oxbow's
+  backoff, or after the failure's own `RetryAfter` (a vendor's rate limit); anything else cancels the job. Its writes in the platform rolled back, and what it
   did outside is harmless to repeat: an operation that acts outside the platform (`Effects.External`) is `Idempotent`
   (LEVEE105).
 - **A vendor's send carries a key from the input,** so every delivery sends the same one and the vendor answers it once
@@ -140,14 +142,15 @@ shape, with the test that holds it.
 An operation is one transaction, so work that runs for minutes isn't one operation. It's a process: an
 `IProcess<TInput>` in Application, started by an operation and run as a job, outside any transaction. Each step is an
 operation it sends, as the caller that started it and in the scope it was started in, so each commits on its own and
-nothing is held open while it waits. Its I/O goes through ports, as a handler's does.
+nothing is held open while it waits. What changes anything, in the platform or at a vendor, is an operation it sends:
+a vendor's send is an `Effects.External` operation's, never the process's own.
 
 <!-- snippet: process -->
 ```csharp
 // Its input is stored with the job and read back on every run: beside the process, in the contract language (LEVEE115).
 internal sealed record DigestDue(string Tenant, DateOnly Day);
 
-internal sealed class SendDigest(IMailer mailer) : IProcess<DigestDue>
+internal sealed class SendDigest : IProcess<DigestDue>
 {
     public async Task RunAsync(DigestDue due, ProcessContext context, CancellationToken ct)
     {
@@ -168,9 +171,11 @@ internal sealed class SendDigest(IMailer mailer) : IProcess<DigestDue>
         {
             Fail(notes.Error, context);
         }
-        // Keyed by tenant and day, from the input: the vendor answers a repeat of this send once.
-        var digest = new Mail(due.Tenant, $"Notes for {due.Day}", string.Join("\n", notes.Value.Select(n => n.Text)));
-        var mailed = await context.StepAsync("mail the digest", t => mailer.SendAsync(digest, $"digest:{due.Tenant}:{due.Day}", t), ct);
+        // The send id names the tenant and day, written the same on every worker whatever its culture: the vendor answers a
+        // repeat of this send once.
+        var day = due.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var digest = new MailDigest(due.Tenant, $"Notes for {day}", string.Join("\n", notes.Value.Select(n => n.Text)), SendId: $"digest:{due.Tenant}:{day}");
+        var mailed = await context.StepAsync("mail the digest", t => context.SendAsync(digest, t), ct);
         if (!mailed.IsSuccess)
         {
             Fail(mailed.Error, context);
@@ -194,6 +199,21 @@ internal sealed class SendDigest(IMailer mailer) : IProcess<DigestDue>
         }
         throw new InvalidOperationException($"{error.Code}: {error.Message}");
     }
+}
+```
+<!-- end-snippet -->
+
+The mail is an operation of its own, whose handler hands `SendId` to the mail port
+([Vendor calls](providers.md#every-action-is-sent-again)):
+
+<!-- snippet: process-mail -->
+```csharp
+// A keyed vendor action is sent only from an External operation's handler, so the process's mail is one.
+[Operation("digests.mail", "member", Summary = "Mails a tenant its digest for a day.", Internal = true,
+    Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record MailDigest(string Tenant, string Subject, string Body, string SendId) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
 }
 ```
 <!-- end-snippet -->
@@ -222,8 +242,10 @@ failed attempt, a snooze, a rescue) gets the recorded result back instead of run
 - **Commands still carry their intent.** A command that names what it's for (a digest carries its day, a renewal its
   period) is harmless to apply again, and the same intent arrives by other routes than a rerun: a second job, a
   double-click, an operator's rerun.
-- **A port's call in a step takes a key** from the process's input, as a job's does, so the vendor answers a repeat
-  once: it isn't an operation, so no step key holds it.
+- **A vendor's send is an operation the step sends,** declaring `Effects.External`; a keyed action called from the step
+  itself, outside any operation, is thrown before anything is sent. Its key comes from the process's input, written the
+  same whatever the worker's culture: a run that ends before the operation commits runs its handler again, and the vendor
+  answers the repeat once.
 - **It sends only what may run again.** An operation a process sends (from a step, its context, or a helper it hands the
   principal to) declaring `Idempotency.None` is a bug, answered `internal` before its handler runs.
 - **Names identify results.** Name a step for what it does, unique in the process; renaming it runs it again.
@@ -253,18 +275,23 @@ history survives a change of schedule.
 
 <!-- snippet: periodic-job -->
 ```csharp
-// Registered once, where the app composes; Oxbow's elected node enqueues each run, under the name it persists. The run's
-// day is taken as it's enqueued and stored with it, so a retry after midnight still works the same day.
+// Composed where the worker works its queue, as the jobs role: Oxbow's elected node enqueues each run under the name it persists, onto
+// "default", which this process works. The run's day is taken as it's enqueued and stored with it, so a retry after
+// midnight still works the same day.
 public static IOxbowBuilder AddNightlyDigests(this IServiceCollection services, IConfiguration configuration, TimeProvider time) =>
-    services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(configuration.GetConnectionString("Jobs")!),
-            o => o.AddPeriodicJob("nightly-digests", PeriodicSchedule.Cron("0 2 * * *"),
-                () => new NightlyDigests(DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime))))
+    services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(configuration.GetConnectionString("Jobs")!), o =>
+        {
+            o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
+            o.AddPeriodicJob("nightly-digests", PeriodicSchedule.Cron("0 2 * * *"),
+                () => new NightlyDigests(DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime)));
+        })
         .AddLeveeJobs()
         .AddWorker<NightlyDigests, NightlyDigestsWorker>();
 ```
 <!-- end-snippet -->
 
-Its worker sends an operation as the system, where the app composes, which makes the principal (LEVEE021):
+Its worker is Oxbow's own, outside the pipeline, so it sends an operation as the system, where the app composes, which
+makes the principal (LEVEE021):
 
 <!-- snippet: periodic-worker -->
 ```csharp

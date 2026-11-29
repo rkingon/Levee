@@ -507,8 +507,9 @@ message, generated from the code that refuses; `ChildRowShapeTests` and `ChildRo
 
 ### Database guarantees
 
-- **One version per aggregate.** The root's `xmin` moves on every save that changes any part of it, and each child's own
-  `xmin` says whether it's the row the operation read.
+- **One version per aggregate.** Every save that changes any part of it writes the root's row, so the root's `xmin` moves
+  with each operation that commits a change (two flushes in one operation may leave the same one: compare the `xmin` a
+  save returns for equality, never order), and each child's own `xmin` says whether it's the row the operation read.
 - **The child's scope is the root's.** The key over the root's id and scope (`HoldChildToRoot`) holds for the app's role
   and the owner alike, so a team that loads loads every member it has, and no member sits under another tenant's team.
 - **Constraints of the child's own.** A unique index, a key to another aggregate, an index for a query: the database

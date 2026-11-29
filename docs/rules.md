@@ -24,20 +24,8 @@ operations and sends them through the `Dispatcher`; Test, tests.
 Dependencies point inward: Domain knows nothing of Application, Application nothing of its adapters, a Host nothing it
 doesn't compose. A reference outward lets the core depend on a detail.
 
-| Role | May reference |
-|---|---|
-| Kernel | Kernel |
-| Contracts | Kernel, Contracts |
-| Domain | Kernel, Domain |
-| Application | Kernel, Contracts, Domain, Application |
-| Adapter | Kernel, Contracts, Domain, Application, Infrastructure (never another Adapter) |
-| Infrastructure | Kernel, Infrastructure |
-| Composition | all but Host, Tool and Test |
-| Host | all but Host, Tool and Test |
-| Client | Kernel, Contracts, Client |
-| Projection | Kernel, Contracts, Projection |
-| Tool | what a Host sees, but Client and Projection (carried through a Composition, so long as it names nothing of theirs); nothing references a Tool |
-| Test | all |
+What each role may reference is [the roles reference](reference/roles.md), generated from the analyzer's own role graph
+(`Roles.Allowed`), so it's the graph the build holds.
 
 A Tool may carry a Projection or a Client among its references, through the Composition it registers from: a Composition
 that maps the app's public API is still the Tool's to reference. What the Tool names of a Projection's or a Client's

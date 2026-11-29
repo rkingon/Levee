@@ -7,8 +7,9 @@ namespace Levee;
 /// <summary>
 /// One fact about the platform, as a drain receives it: an operation that committed, one that didn't, a stream opened or
 /// closed, or an event the app declared. <see cref="Source"/> says how sure it is: <c>committed</c> facts
-/// are read from the audit, written in the write's own transaction, so none is lost or invented; <c>observed</c> ones are
-/// buffered in the process and a crash can lose its tail (counted, as an <c>events.dropped</c> event). Redacted before it
+/// are read from the audit, written in the write's own transaction, so none is lost or invented, and each drain reads them
+/// from a durable cursor; <c>observed</c> ones are held in the process's memory, so what overflows is counted (an
+/// <c>events.dropped</c> event) while the process lives, and a crash loses the pending tail and its count. Redacted before it
 /// leaves the process, as the audit is: a <see cref="SecretAttribute"/> value is <c>"[secret]"</c>, a
 /// <see cref="PersonalAttribute"/> one <c>"[personal]"</c>. Delivered at least once: <see cref="EventId"/> is what a
 /// receiver dedupes on.
@@ -60,7 +61,7 @@ public sealed record ProductEvent
     /// </summary>
     public string? Entry { get; init; }
 
-    /// <summary><c>ok</c>, <c>refused</c> (the platform said no), <c>failed</c> (a bug, or the store unavailable) or <c>cancelled</c>.</summary>
+    /// <summary><c>ok</c>, <c>refused</c> (the platform said no), <c>failed</c> (a bug, or something unavailable: the store, a vendor) or <c>cancelled</c>.</summary>
     public string? Outcome { get; init; }
 
     /// <summary>The error's kind, lowercase, when it didn't end <c>ok</c>.</summary>
@@ -390,7 +391,7 @@ internal static class EventFacts
     {
         null => "ok",
         { Code: LeveeErrors.Cancelled } => "cancelled",
-        { Transient: true } => "failed",
+        { Kind: ErrorKind.Internal } or { Transient: true } => "failed",
         _ => "refused",
     };
 

@@ -12,7 +12,8 @@ public sealed class LeveeEventOptions
 {
     /// <summary>
     /// The drain role's connection string: a role of its own, granted <c>LeveeSchema.DrainGrants(role)</c>, which reads every
-    /// scope's audit and nothing else. Never the app's runtime role, which reads one scope at a time.
+    /// scope's audit, its cursor and its rejections; it revokes nothing, so the role is a fresh one. Never the app's runtime
+    /// role, which reads one scope at a time.
     /// </summary>
     public string? ConnectionString { get; set; }
 

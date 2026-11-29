@@ -10,7 +10,7 @@ and an agent that has never seen the codebase writes the shape the build expects
 
 ## The decisions Levee makes
 
-- **One pipeline.** Every call, from every client and every job, is a declared operation through one dispatcher:
+- **One pipeline.** Every call, from every client and every job a handler enqueues, is a declared operation through one dispatcher:
   authorize, scope, open the unit of work, run the handler, audit, commit. ([Operations & the pipeline](operations.md))
 - **Roles, enforced.** Each project declares its DDD role; the build checks its references and its code against it.
   ([The shape of an app](shape.md))
@@ -20,7 +20,8 @@ and an agent that has never seen the codebase writes the shape the build expects
   scope by the database. ([Postgres & RLS](postgres.md))
 - **An audit on every write,** in the operation's own transaction, append-only, with secrets and personal data redacted.
   ([Postgres & RLS](postgres.md#per-operation))
-- **Jobs are operations.** A job is enqueued in its caller's transaction and runs through the same pipeline.
+- **Jobs are operations.** A handler enqueues an operation with `IJobs`, in its own transaction, and it runs later
+  through the same pipeline.
   ([Jobs & processes](jobs.md))
 - **Vendors behind ports.** An adapter calls a vendor through a typed client whose every action is safe to send again.
   ([Vendor calls](providers.md))

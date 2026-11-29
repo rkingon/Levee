@@ -2,6 +2,7 @@
 
 Start with the .NET 10 SDK. One line scaffolds an app: a project per role, one operation end to end, building clean.
 
+<!-- runs: quickstart -->
 ```sh
 dnx levee.cli --prerelease new Acme.Billing
 cd Acme.Billing
@@ -36,23 +37,38 @@ What the app is made of beyond a project per role is a flag each:
 
 ## The CLI
 
+Inside the app, in order, each line as written:
+
+<!-- runs: quickstart -->
 ```sh
 dotnet levee brief                                # what an agent reads before designing: each need, its shape and doc, every rule's fix
-dotnet levee new Acme.Ops --output ../Acme.Ops    # a sibling app, by the tool this one pins: written, restored and built
+dotnet test                                       # the scaffold's tests; its pipeline test runs Postgres in Docker
 dotnet levee generate operation notes.create CreateNote --access member --summary "Writes a note." \
     --scoped-by Tenant --writes --idempotency conflicts --result NoteView --errors notes.too_long
-dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads   # the diff; --write writes it
 dotnet levee catalog                              # builds the Host and lists what it serves (--json)
 dotnet levee catalog --write                      # publishes it: catalog.json beside the Host, committed with the code
 dotnet levee diff                                 # the build's catalog against catalog.json: fails on what it doesn't record
 dotnet levee check                                # every LEVEE rule the app breaks or suppresses, by rule and project (--json)
 dotnet levee explain LEVEE004                     # a rule's why, the shape it refuses, the shape to write
+```
+
+The database's SQL, printed for its owner to run; none of these connects to a database:
+
+<!-- runs: quickstart -->
+```sh
 dotnet levee db schema --jobs                     # the owner's DDL: Levee's functions and audit, Oxbow's tables
 dotnet levee db isolate notes tenant_id --type uuid
 dotnet levee db share plans                       # a table every scope reads, only platform operations write
 dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope
 dotnet levee db grants app_role --jobs            # what the runtime role needs
 ```
+
+When you need them:
+
+- **A sibling app,** by the tool this one pins, written, restored and built: `dotnet levee new Acme.Ops --output ../Acme.Ops`.
+- **A vendor's adapter** starts from the port it implements, declared first in Application
+  ([Vendor calls](providers.md#you-write)); then `dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads`
+  previews it, and `--write` writes it.
 
 [The CLI reference](reference/cli.md) has every command and option.
 
@@ -66,13 +82,18 @@ on, and the scaffold's `AGENTS.md` points at it rather than copying it. A need i
 
 `dotnet levee check` runs every rule over an app, project by project (compiled once without analyzers, then each
 analyzed alone), so one project's errors never hide another's, except that a project failing the generator's rules
-(LEVEE101-112) stops those that reference it from compiling until it's fixed: how a consumer sees what adopting Levee
-asks of it. A suppressed rule is listed with its reason and still fails the check: a migration may build with one, but
-it's green only once none is left. A suppression builds at all only while the app declares it's migrating
-(`<LeveeAllowSuppressions>true</LeveeAllowSuppressions>`). Partway through a migration, projects that don't compile yet are named and the
-rest still checked. A project whose analyzed build fails on anything but a LEVEE rule (a CA rule its `.editorconfig` makes an
-error) is named with its errors and its analysis is incomplete: the check isn't green until it builds. `--json` lists each
-such project beside the findings, as an entry with `"incomplete": true` and no rule.
+stops those that reference it from compiling until it's fixed: how a consumer sees what adopting Levee asks of it. A
+project that publishes its catalog is held to it, as `diff` holds it.
+
+A suppressed rule is listed with its reason and still fails the check: a migration may build with one, but it's green
+only once none is left. A suppression builds at all only while the app declares it's migrating
+(`<LeveeAllowSuppressions>true</LeveeAllowSuppressions>`). Partway through a migration, projects that don't compile yet
+are named and the rest still checked. A project whose analyzed build fails on anything but a LEVEE rule (a CA rule its
+`.editorconfig` makes an error) is named with its errors and its analysis is incomplete: the check isn't green until it
+builds. `--json` lists each such project beside the findings, as an entry with `"incomplete": true` and no rule.
+
+A build the tool starts that stalls is killed, and the command fails with what it said
+([CLI](reference/cli.md) has each process's time).
 
 ## Packages
 

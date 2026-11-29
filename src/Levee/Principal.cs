@@ -15,7 +15,7 @@ public abstract record Principal(string Subject)
         : subject;
 
     /// <summary>
-    /// Who the subject is, as the audit and product events record it: a person by default; an app's staff principal
+    /// Who the subject is, as the audit and product events record it: a person by default; an app's operator principal
     /// overrides it with <see cref="SubjectKind.Operator"/>, so what they do isn't counted as a customer's.
     /// </summary>
     public virtual SubjectKind Kind => SubjectKind.User;
@@ -41,14 +41,14 @@ public enum CredentialKind
     Token,
 }
 
-/// <summary>Who a principal's subject is, for what's recorded of it: a person, no one, the platform, or the platform's staff.</summary>
+/// <summary>Who a principal's subject is, for what's recorded of it: a person, no one, the platform, or the platform's operators.</summary>
 public enum SubjectKind
 {
     User,
     Anonymous,
     System,
 
-    /// <summary>The platform's own staff, acting on a customer's behalf (support, an admin tool): declared by the app's principal.</summary>
+    /// <summary>The platform's own operators, acting on a customer's behalf (support, an admin tool): declared by the app's principal.</summary>
     Operator,
 }
 

@@ -24,12 +24,16 @@ internal static class Processes
     // end-snippet
 
     // begin-snippet: periodic-job
-    // Registered once, where the app composes; Oxbow's elected node enqueues each run, under the name it persists. The run's
-    // day is taken as it's enqueued and stored with it, so a retry after midnight still works the same day.
+    // Composed where the worker works its queue, as the jobs role: Oxbow's elected node enqueues each run under the name it persists, onto
+    // "default", which this process works. The run's day is taken as it's enqueued and stored with it, so a retry after
+    // midnight still works the same day.
     public static IOxbowBuilder AddNightlyDigests(this IServiceCollection services, IConfiguration configuration, TimeProvider time) =>
-        services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(configuration.GetConnectionString("Jobs")!),
-                o => o.AddPeriodicJob("nightly-digests", PeriodicSchedule.Cron("0 2 * * *"),
-                    () => new NightlyDigests(DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime))))
+        services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(configuration.GetConnectionString("Jobs")!), o =>
+            {
+                o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
+                o.AddPeriodicJob("nightly-digests", PeriodicSchedule.Cron("0 2 * * *"),
+                    () => new NightlyDigests(DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime)));
+            })
             .AddLeveeJobs()
             .AddWorker<NightlyDigests, NightlyDigestsWorker>();
     // end-snippet

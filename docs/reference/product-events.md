@@ -7,7 +7,7 @@ what it holds. [Product events](../events.md) has how they're made and drained.
 
 ## ProductEvent
 
-One fact about the platform, as a drain receives it: an operation that committed, one that didn't, a stream opened or closed, or an event the app declared. `Source` says how sure it is: `committed` facts are read from the audit, written in the write's own transaction, so none is lost or invented; `observed` ones are buffered in the process and a crash can lose its tail (counted, as an `events.dropped` event). Redacted before it leaves the process, as the audit is: a `SecretAttribute` value is `"[secret]"`, a `PersonalAttribute` one `"[personal]"`. Delivered at least once: `EventId` is what a receiver dedupes on.
+One fact about the platform, as a drain receives it: an operation that committed, one that didn't, a stream opened or closed, or an event the app declared. `Source` says how sure it is: `committed` facts are read from the audit, written in the write's own transaction, so none is lost or invented, and each drain reads them from a durable cursor; `observed` ones are held in the process's memory, so what overflows is counted (an `events.dropped` event) while the process lives, and a crash loses the pending tail and its count. Redacted before it leaves the process, as the audit is: a `SecretAttribute` value is `"[secret]"`, a `PersonalAttribute` one `"[personal]"`. Delivered at least once: `EventId` is what a receiver dedupes on.
 
 | Field | Type | What it holds |
 |---|---|---|
@@ -22,7 +22,7 @@ One fact about the platform, as a drain receives it: an operation that committed
 | `subject_kind` | `string?` | `user`, `anonymous`, `system` or `operator`, as the principal declares (`Kind`). |
 | `credential` | `string?` | How the principal was established (`CredentialKind`): `none`, `session`, `api_key`, `token`. A job's is its enqueuer's. |
 | `entry` | `string?` | What dispatched it: `http`, `mcp`, `job`, `process`, `operation` (another's handler), `subscription` (a stream's handler), `check` (an access policy or admission), or `app` (the app's own code). |
-| `outcome` | `string?` | `ok`, `refused` (the platform said no), `failed` (a bug, or the store unavailable) or `cancelled`. |
+| `outcome` | `string?` | `ok`, `refused` (the platform said no), `failed` (a bug, or something unavailable: the store, a vendor) or `cancelled`. |
 | `error_kind` | `string?` | The error's kind, lowercase, when it didn't end `ok`. |
 | `error_code` | `string?` | The error's code, when it didn't end `ok`: one the catalog declares. |
 | `input` | `JsonElement?` | The operation's input, redacted. |

@@ -204,9 +204,9 @@ public sealed record OperationOutcome(OperationDescriptor Operation, string Inpu
 /// what it keeps of a refusal isn't rolled back with it. To keep something, it dispatches an operation of its own.
 /// </summary>
 [Brief("A record of how every operation ended, a refusal included",
-    Shape = "An IOperationOutcome, told after each operation's unit of work commits or rolls back, with the input as the audit keeps it: what it keeps, it keeps by dispatching an operation of its own.",
+    Shape = "An IOperationOutcome, told after each operation's unit of work commits or rolls back, with the input and a success's Result redacted as the audit keeps them, within LeveeOptions.OutcomeTimeout: what it keeps, it keeps by dispatching an operation of its own.",
     Index = "an `IOperationOutcome`, keeping what it keeps through an operation",
-    Doc = "docs/operations.md#An operation")]
+    Doc = "docs/operations.md#How an operation ended")]
 public interface IOperationOutcome
 {
     Task RecordAsync(OperationOutcome outcome, CancellationToken ct);

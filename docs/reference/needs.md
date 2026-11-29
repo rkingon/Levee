@@ -101,11 +101,11 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ### A public API of the app's own design (routes, versions)
 
-- `LeveeProblems`: A Projection project: routes mapped onto operations sent through the Dispatcher, failing through LeveeProblems, the caller a delegate the Host or Composition supplies (MapX(http => ...)). ([The shape of an app: Roles](../shape.md#roles))
+- `LeveeProblems`: A Projection project: routes mapped onto operations sent through the Dispatcher, failing through LeveeProblems, the caller a delegate the Host or Composition supplies (MapX(http => ...)). ([LEVEE021](../rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes))
 
 ### A record of how every operation ended, a refusal included
 
-- `IOperationOutcome`: An IOperationOutcome, told after each operation's unit of work commits or rolls back, with the input as the audit keeps it: what it keeps, it keeps by dispatching an operation of its own. ([Operations & the pipeline: An operation](../operations.md#an-operation))
+- `IOperationOutcome`: An IOperationOutcome, told after each operation's unit of work commits or rolls back, with the input and a success's Result redacted as the audit keeps them, within LeveeOptions.OutcomeTimeout: what it keeps, it keeps by dispatching an operation of its own. ([Operations & the pipeline: How an operation ended](../operations.md#how-an-operation-ended))
 
 ### A record that outlives the operation's rollback (a paid vendor call)
 
@@ -155,7 +155,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ### Another service, a CLI or a web calling the platform
 
-- `LeveeClient`: Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog, then SendAsync(operation) for a typed Result, a write retried under one idempotency key. Never an HttpClient of its own aimed at /ops. ([Quickstart: Packages](../quickstart.md#packages))
+- `LeveeClient`: Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog, then SendAsync(operation) for a typed Result, a write retried under one idempotency key. Never an HttpClient of its own aimed at /ops. ([Clients, catalog & MCP: You write](../clients.md#you-write))
 
 ### Data about a person (a name, a phone number, an email)
 
@@ -204,4 +204,4 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ### Work that runs for minutes, or resumes where it stopped (an agent's turn, a backfill)
 
-- `IProcess<TInput>`: A process: an IProcess&lt;TInput> in Application, started with IJobs.StartAsync, each step a ProcessContext.StepAsync recorded once it succeeds, so a rerun resumes. Each step sends an operation, which commits on its own under a key Levee makes of the process, the step and what the write is, so a rerun of the step gets what it committed back instead of running its handler again, whatever order it sends in (the same write twice in one run is refused); a port's call made in a step itself isn't an operation, and takes an idempotency key. ([Jobs & processes: Long-running work](../jobs.md#long-running-work))
+- `IProcess<TInput>`: A process: an IProcess&lt;TInput> in Application, started with IJobs.StartAsync, each step a ProcessContext.StepAsync recorded once it succeeds, so a rerun resumes. Each step sends an operation, which commits on its own under a key Levee makes of the process, the step and what the write is, so a rerun of the step gets what it committed back instead of running its handler again, whatever order it sends in (the same write twice in one run is refused); a vendor's send is an Effects.External operation the step sends, keyed from the process's input, since its handler runs again if the run ends before it commits. ([Jobs & processes: Long-running work](../jobs.md#long-running-work))

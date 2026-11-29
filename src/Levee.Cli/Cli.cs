@@ -63,7 +63,7 @@ internal static class Cli
             "The project's build (by default, the app's one Host) against the catalog.json beside it: fails on every change it doesn't record, naming each that strands a client or a queued job, with its fix.",
             Coded(Diff.RunAsync)),
         new(["dotnet levee check [DIRECTORY] [--json]"],
-            "Every LEVEE rule the app breaks, project by project: compiles everything once without the analyzers, then analyzes each project alone, so one project's errors never hide another's.",
+            "Every LEVEE rule the app breaks or suppresses, project by project: compiles everything once without the analyzers, then analyzes each project alone, so one project's errors never hide another's, though a project failing the generator's rules stops those that reference it from compiling. A project that publishes catalog.json is held to it, as diff holds it. Green only with no finding, no suppression (each still fails it), no catalog change unrecorded or left uncompared, and every project compiled and analyzed in full: one that doesn't compile, or whose analyzed build fails on anything but a LEVEE rule, is named as incomplete (--json: an entry with \"incomplete\": true and no rule).",
             Coded(Check.RunAsync)),
         new(["dotnet levee explain [LEVEEnnn]"],
             "A rule's why, the shape it refuses and the shape to write instead; every rule, without an id.",

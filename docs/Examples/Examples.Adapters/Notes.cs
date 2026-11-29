@@ -92,11 +92,6 @@ internal sealed class EfNoteViews(AppDbContext db) : INoteViews
         db.Notes.Where(n => n.Id == id).Select(n => new NoteView(n.Id, n.Text, n.CreatedAt)).FirstOrDefaultAsync(ct);
 }
 
-internal sealed class OutboxMailer : IMailer
-{
-    public Task<Result<Unit>> SendAsync(Mail mail, string key, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
-}
-
 internal sealed class SqlDigests(AppDbContext db) : IDigests
 {
     public async Task<bool> SentAsync(string tenant, DateOnly day, CancellationToken ct) =>
