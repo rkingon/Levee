@@ -323,7 +323,8 @@ await using var postgres = await LeveePostgres.StartAsync(new()
 ## Telemetry
 
 The dispatcher's spans and a metric, through .NET's own `ActivitySource` and `Meter`, with no OpenTelemetry dependency:
-the app's exporter subscribes to `LeveeTelemetry.ActivitySourceName` and `LeveeTelemetry.MeterName`. A span per call says
+the app's exporter subscribes to `LeveeTelemetry.ActivitySourceName` and `LeveeTelemetry.MeterName` (`dotnet levee new`'s
+Host does, over OTLP). A request's span names its route, never a value in its path. A span per call says
 who refused it (the access policy, or which admission), whether its handler ran, and its transaction's outcome as the
 store confirmed it (`unknown` when COMMIT's answer was lost); only a bug is an error. `levee.operation.duration` is in
 seconds, by operation and outcome, every dimension bounded by the catalog. A job's span links to the one that enqueued

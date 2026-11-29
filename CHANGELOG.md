@@ -5,6 +5,12 @@
 Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-published.md](docs/trials/repair-shop.alpha4-published.md)).
 
 ### Levee
+- A request's span names its route, never a value it carried: every server span of ASP.NET Core's source, on Levee's
+  routes and the app's own (a Projection's `GET /status/{token}`), ends with `url.path` its `http.route`, none when no
+  route was named, and no `url.query` or `url.full`. OpenTelemetry's ASP.NET Core instrumentation, which
+  `docs/telemetry.md` tells apps to subscribe to, recorded the path, and with it a link's token. Held by a listener
+  `AddLeveeOperations` makes, before the container builds any exporter, with nothing for the app to write
+  ([docs/telemetry.md](docs/telemetry.md)).
 
 ### Levee.AspNetCore
 
@@ -31,9 +37,13 @@ Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-publ
 - `dotnet levee new`'s `.editorconfig` marks `src/**/Migrations/**.cs` generated code, so a migration `dotnet ef
   migrations add` writes builds as written (its block namespace and array arguments were IDE0161 and CA1861, as errors).
   Levee's rules still hold there: a forged scope setting or a wall-clock read in a migration still fails the build.
+- `dotnet levee new`'s Host exports telemetry: it subscribes to Levee's spans and metric, Oxbow's and ASP.NET Core's,
+  and exports over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (OpenTelemetry 1.21.0, the Host's dependency, never
+  Levee's).
 
 ### Documentation
 - `docs/jobs.md`'s process example declares its input beside the process, in Application, where LEVEE115 wants it.
+- `docs/telemetry.md`: the scaffold's exporter, and what a request's span holds.
 
 ## 0.0.1-alpha.4 (2026-11-28)
 
