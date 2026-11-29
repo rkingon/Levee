@@ -60,8 +60,13 @@ dotnet levee db schema --jobs                     # the owner's DDL: Levee's fun
 dotnet levee db isolate notes tenant_id --type uuid
 dotnet levee db share plans                       # a table every scope reads, only platform operations write
 dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope
-dotnet levee db grants app_role --jobs            # what the runtime role needs
+dotnet levee db grants app_role --jobs-role jobs_role   # the runtime role's grants, enqueuing alone; the jobs role's
 ```
+
+`app_role` and `jobs_role` are two logins the owner creates first, neither a superuser nor bypassing row-level
+security, owning nothing: the Host connects as the first (`ConnectionStrings:Postgres`), and Oxbow works the queue as
+the second (`ConnectionStrings:Jobs`), a credential only a process that works queues holds
+([the jobs role](jobs.md#the-jobs-role)).
 
 When you need them:
 
