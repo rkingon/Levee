@@ -22,6 +22,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.ToTable("notes");
             e.HasKey(n => n.Id);
         });
+        modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
     }
 }
 // end-snippet

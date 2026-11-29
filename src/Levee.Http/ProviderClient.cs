@@ -136,11 +136,8 @@ public sealed class ProviderClient<TClient>
         {
             return;
         }
-        throw new InvalidOperationException(
-            $"{_provider.Name} {action.Name} changes the vendor's state (Acts.{action.Acts}), and {(operation is null ? "is sent outside any operation's handler" : $"{operation.Name} doesn't declare Effects.External")}: "
-            + "what an operation does outside the platform is declared in the catalog. "
-            + "Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]; "
-            + "or, if it changes nothing at the vendor (a lookup, a quote), declare it [ProviderAction(..., Acts.Reads)].");
+        throw new InvalidOperationException(ProviderChecks.ActsOutsideExternal.Format(_provider.Name, action.Name, action.Acts,
+            operation is null ? "is sent outside any operation's handler" : $"{operation.Name} doesn't declare Effects.External"));
     }
 
     private static Result<TResponse> Succeeded<TResponse>(ProviderReply reply)
