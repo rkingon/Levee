@@ -296,6 +296,25 @@ public sealed class CatalogDiffTests
         Assert.Equal((null, false), (stale.Operation, stale.Breaking));
         Assert.StartsWith("catalog.json isn't what the build writes", stale.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void The_scaffolds_catalog_was_never_published_so_the_first_written_over_it_strands_no_one()
+    {
+        var scaffold = NewApp.Templates("Acme.Billing", global::Levee.Cli.Cli.Version, packageSource: null)["src/Acme.Billing.Host/catalog.json"];
+        var placeholder = CatalogFile.Parse(scaffold, "catalog.json");
+        // Its placeholder refusal and its ping gone, which against a published catalog is breaking twice over.
+        Assert.Contains(CatalogDiff.Between(placeholder, [Op()]), c => c.Breaking);
+
+        Assert.Empty(CatalogDiff.Of(scaffold, "catalog.json", placeholder));
+        var first = Assert.Single(CatalogDiff.Of(scaffold, "catalog.json", [Op()]));
+        Assert.Equal((null, false), (first.Operation, first.Breaking));
+        Assert.StartsWith("catalog.json is the one dotnet levee new wrote", first.Message, StringComparison.Ordinal);
+
+        // Written, it's published, and so is one only like the scaffold's: what strands a client is breaking again.
+        var written = CatalogFile.Serialize([Op()]);
+        Assert.Contains(CatalogDiff.Of(written, "catalog.json", [Op() with { Refusals = [] }]), c => c.Breaking);
+        Assert.Contains(CatalogDiff.Of(CatalogFile.Serialize(placeholder.Select(o => o with { Summary = "Pings." }).ToList()), "catalog.json", [Op()]), c => c.Breaking);
+    }
 }
 
 internal static class Views

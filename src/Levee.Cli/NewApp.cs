@@ -378,6 +378,17 @@ internal static partial class NewApp
         ];
     }
 
+    /// <summary>
+    /// Whether the catalog is exactly the one <c>new</c> wrote for its app: a placeholder no client or job was built on, so the
+    /// app's first catalog replaces it rather than changing a published one.
+    /// </summary>
+    internal static bool Scaffolded(IReadOnlyList<CatalogCommand.OperationView> catalog, string text)
+    {
+        const string Ping = ".Contracts.Health.Ping";
+        return catalog is [{ Type: var input }] && input.EndsWith(Ping, StringComparison.Ordinal)
+            && CatalogFile.Serialize(Published(input[..^Ping.Length])) == Files.Lf(text);
+    }
+
     private static string Project(string role, string sdk = "Microsoft.NET.Sdk", string[]? references = null, string[]? packages = null, bool test = false)
     {
         var items = (references ?? []).Select(r => $"""    <ProjectReference Include="{r}" />""")

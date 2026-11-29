@@ -511,6 +511,33 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task Check_holds_the_first_catalog_written_over_the_scaffolds_as_stranding_no_one_and_every_one_after_it()
+    {
+        var project = StandIn();
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"), """<Solution><Project Path="Host/Host.csproj" /></Solution>""");
+        var published = Path.Combine(_dir, "Host", "catalog.json");
+        File.WriteAllText(published, NewApp.Templates("Acme.Billing", global::Levee.Cli.Cli.Version, packageSource: null)["src/Acme.Billing.Host/catalog.json"]);
+
+        var (code, json, _) = await Run(_dir, "check", _dir, "--json");
+        using (var entries = System.Text.Json.JsonDocument.Parse(json))
+        {
+            Assert.Equal(1, code);
+            var entry = Assert.Single(entries.RootElement.EnumerateArray());
+            Assert.Equal(("catalog", false), (entry.GetProperty("rule").GetString(), entry.GetProperty("breaking").GetBoolean()));
+        }
+        var (_, output, _) = await Run(_dir, "check", _dir);
+        Assert.Equal("Not green: Host/catalog.json doesn't record 1 change the build makes.", output.TrimEnd().Split('\n')[^1].TrimEnd());
+
+        await Run(_dir, "catalog", project, "--no-build", "--write");
+        Assert.Equal(0, (await Run(_dir, "check", _dir)).Code);
+
+        Behind(published);
+        var (later, laterOutput, _) = await Run(_dir, "check", _dir);
+        Assert.Equal(1, later);
+        Assert.Equal("Not green: Host/catalog.json doesn't record 2 changes the build makes (1 breaking).", laterOutput.TrimEnd().Split('\n')[^1].TrimEnd());
+    }
+
+    [Fact]
     public async Task Catalog_of_a_directory_holding_a_project_reads_that_projects_build()
     {
         var project = Directory.CreateDirectory(Path.Combine(_dir, "App.Composition")).FullName;

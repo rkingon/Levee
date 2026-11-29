@@ -13,6 +13,9 @@ Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-publ
 ### Levee.Http
 
 ### Levee.Cli
+- The first catalog written over the one `dotnet levee new` wrote strands no one: `diff` and `check` report the build's
+  catalog against the scaffold's as one change that isn't breaking, where the placeholder's refusal (`access.unconfigured`)
+  removed was breaking. Still a change, so `check` fails until it's written; once written, it's held as every catalog is.
 
 ### Documentation
 
