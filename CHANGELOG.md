@@ -1,8 +1,11 @@
 # Changelog
 
-## 0.0.1-alpha.4.1 (unreleased)
+## 0.0.1-alpha.4.1 (2026-11-28)
 
-Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-published.md](docs/trials/repair-shop.alpha4-published.md)).
+Fixes to alpha.4, from its published repair shop trial ([the write-up](docs/trials/repair-shop.alpha4-published.md)).
+**Upgrading:** nothing to rebuild beyond taking alpha.4.1. A request's span now carries its route template, not its
+path, on every route of a host that maps Levee's operations; a table created by hand unquoted in mixed case is passed to
+the isolation helpers in lower case.
 
 ### Levee
 - A request's span names its route, never a value it carried: every server span of ASP.NET Core's source, on Levee's
@@ -11,8 +14,6 @@ Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-publ
   `docs/telemetry.md` tells apps to subscribe to, recorded the path, and with it a link's token. Held by a listener
   `AddLeveeOperations` makes, before the container builds any exporter, with nothing for the app to write
   ([docs/telemetry.md](docs/telemetry.md)).
-
-### Levee.AspNetCore
 
 ### Levee.EntityFrameworkCore
 - `LeveeSchema.Isolation`, `Shared` and `AppendOnly` (and `EnableScopeIsolation`, `ShareAcrossScopes`, `MakeAppendOnly`)

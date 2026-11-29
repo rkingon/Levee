@@ -1,6 +1,6 @@
 # Repair Shop on 0.0.1-alpha.4, published
 
-Run 2026-11-29 as a published trial ([rubric](repair-shop.rubric.md)): NuGet's 0.0.1-alpha.4 and the deployed site, nothing
+Run 2026-11-28 as a published trial ([rubric](repair-shop.rubric.md)): NuGet's 0.0.1-alpha.4 and the deployed site, nothing
 local. The prompt's one line named `dotnet tool install Levee.Cli --prerelease` and the site's `llms-full.txt`. Opus 5.5
 and GPT-6.2-Astra, both high, empty directories. The spec gained one requirement for this run, **Running it**: traces of
 every request and how each call ended, in the operator's OTLP backend, with nothing personal in them. It names no Levee

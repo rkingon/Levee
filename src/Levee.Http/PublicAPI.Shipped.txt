@@ -6,6 +6,8 @@ Levee.Http.Acts.Reads = 0 -> Levee.Http.Acts
 Levee.Http.LeveeProviderServiceCollectionExtensions
 Levee.Http.ProviderActionAttribute
 Levee.Http.ProviderActionAttribute.Acts.get -> Levee.Http.Acts
+Levee.Http.ProviderActionAttribute.Billed.get -> bool
+Levee.Http.ProviderActionAttribute.Billed.set -> void
 Levee.Http.ProviderActionAttribute.KeyHeader.get -> string?
 Levee.Http.ProviderActionAttribute.KeyHeader.set -> void
 Levee.Http.ProviderActionAttribute.Name.get -> string!

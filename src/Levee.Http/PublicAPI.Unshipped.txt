@@ -1,3 +1,1 @@
 #nullable enable
-Levee.Http.ProviderActionAttribute.Billed.get -> bool
-Levee.Http.ProviderActionAttribute.Billed.set -> void
