@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { base, decisions, mapProse, origin, ownTree, pages as published, read, repo, root, rules, statuses } from './source.mjs';
 import { expand, snippets } from './snippets.mjs';
-import { tag, versioned } from './llms.mjs';
+import { ref, versioned } from './llms.mjs';
 
 const out = path.join(root, 'site/src/content/docs');
 
@@ -27,9 +27,6 @@ function summary(body) {
 	const line = /^.+?\.(?=\s|$)/.exec(paragraph)?.[0] ?? paragraph;
 	return line[0].toUpperCase() + line.slice(1);
 }
-
-// A release's pages link its own source, not main's.
-const ref = tag ?? 'main';
 
 function linkTargets(pages, list) {
 	const targets = new Map(pages.map((p) => [p.source, `${p.slug}/`]));

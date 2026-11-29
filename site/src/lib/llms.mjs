@@ -23,8 +23,22 @@ export const tagged = given !== undefined || describe('--exact-match') !== undef
 export const version = given?.slice(1).split('+')[0] ?? describe('--abbrev=0') ?? 'unreleased';
 export const tag = given ?? (tagged ? `v${version}` : undefined);
 
-/** The tool as `dotnet tool exec` runs it: this release's, pinned; a build no release is at, the newest prerelease. */
-export const tool = (pinned = tagged, at = version) => (pinned ? `levee.cli@${at}` : '--prerelease levee.cli');
+const head = () => {
+	try {
+		return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+	} catch {
+		return undefined;
+	}
+};
+
+/** The tree this build's source links read: its tag, or the commit it's built from (main's tree can lack what it names). */
+export const ref = tag ?? head() ?? 'main';
+
+/**
+ * The tool pinned, as `dotnet tool exec` runs it: this release's. A build no release is at keeps the placeholder, since the
+ * newest prerelease may be older than these docs.
+ */
+export const tool = (pinned = tagged, at = version) => (pinned ? `levee.cli@${at}` : 'levee.cli@<version>');
 
 /** A page's `levee.cli@<version>` as the version these docs are. */
 export const versioned = (markdown, as = tool()) => markdown.replaceAll('levee.cli@<version>', as);
