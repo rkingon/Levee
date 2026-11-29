@@ -401,7 +401,7 @@ to read (`MapStaticAssets`); one whose content is the app's is the platform's, r
 
 Data protection's key ring is the framework's too: its keys protect the web's own antiforgery tokens and cookies, not
 the app's data, so no operation or port is there to hold it. The directory and the certificate a web hands
-`IDataProtectionBuilder`'s `PersistKeysTo*` and `ProtectKeysWith*` (`new DirectoryInfo(...)`,
+`IDataProtectionBuilder`'s `PersistKeysTo*`, `ProtectKeysWith*` and `UnprotectKeysWithAnyCertificate` (`new DirectoryInfo(...)`,
 `X509CertificateLoader.Load...FromFile(...)`) are its own to make, in the call's arguments; anything else read there, or
 beside it, is still held:
 

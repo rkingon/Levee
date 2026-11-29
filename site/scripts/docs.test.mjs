@@ -26,6 +26,13 @@ test('a copy is refreshed whole, and stripped for the site', () => {
 	assert.equal(expand('<!-- snippet: shape -->\n', 'docs/x.md', all), '<!-- snippet: shape -->\n```csharp\nvar x = 1;\n```\n<!-- end-snippet -->\n');
 });
 
+test("a web's Razor and TypeScript are snippets too, each fenced in its language", () => {
+	const all = snippets();
+	assert.equal(all.get('web-layout')?.language, 'razor');
+	assert.equal(all.get('web-element')?.language, 'ts');
+	assert.ok([...all.values()].every((s) => !/\/(node_modules|\.levee|wwwroot)\//.test(s.file)), 'A snippet was read from what a build writes.');
+});
+
 test('every guide follows the template, or is marked a stub or pending its rewrite', () => {
 	const list = decisions();
 	assert.deepEqual(pages().filter((p) => p.guide).flatMap((p) => guideProblems(p.source, read(p.source), list)), []);

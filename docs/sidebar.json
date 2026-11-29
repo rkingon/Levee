@@ -19,6 +19,7 @@
         "providers",
         "subscriptions",
         "clients",
+        "web",
         "failures",
         "security",
         "telemetry",

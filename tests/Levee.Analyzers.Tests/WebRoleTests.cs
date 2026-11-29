@@ -202,6 +202,8 @@ public sealed class WebRoleTests
                 public static IDataProtectionBuilder PersistKeysToFileSystem(this IDataProtectionBuilder builder, DirectoryInfo directory) => builder;
 
                 public static IDataProtectionBuilder ProtectKeysWithCertificate(this IDataProtectionBuilder builder, X509Certificate2 certificate) => builder;
+
+                public static IDataProtectionBuilder UnprotectKeysWithAnyCertificate(this IDataProtectionBuilder builder, params X509Certificate2[] certificates) => builder;
             }
             """, "Microsoft.AspNetCore.DataProtection")).Reference();
 
@@ -216,7 +218,8 @@ public sealed class WebRoleTests
             {
                 public static IDataProtectionBuilder Ring(IDataProtectionBuilder keys, string password) =>
                     keys.PersistKeysToFileSystem(new DirectoryInfo("/keys"))
-                        .ProtectKeysWithCertificate(X509CertificateLoader.LoadPkcs12FromFile("/keys/ring.pfx", password));
+                        .ProtectKeysWithCertificate(X509CertificateLoader.LoadPkcs12FromFile("/keys/ring.pfx", password))
+                        .UnprotectKeysWithAnyCertificate(X509CertificateLoader.LoadPkcs12FromFile("/keys/before.pfx", password));
             }
             """, await DataProtection());
 
@@ -228,6 +231,7 @@ public sealed class WebRoleTests
     [InlineData("""Ring(keys, File.ReadAllText("/keys/password"))""", "File")]
     [InlineData("""Ring(keys, new DirectoryInfo("/keys").FullName)""", "DirectoryInfo")]
     [InlineData("""Ring(keys, X509CertificateLoader.LoadPkcs12FromFile("/keys/ring.pfx", null).Subject)""", "X509CertificateLoader.LoadPkcs12FromFile")]
+    [InlineData("""keys.UnprotectKeysWithAnyCertificate(X509CertificateLoader.LoadCertificateFromFile(File.ReadAllText("/keys/which")))""", "File")]
     public async Task A_web_does_no_IO_beside_its_key_ring(string call, string io)
     {
         var output = await Web($$"""

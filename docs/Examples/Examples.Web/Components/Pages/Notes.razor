@@ -1,0 +1,16 @@
+@* begin-snippet: web-page *@
+@page "/{tenant}/notes"
+
+<main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
+    <h1 class="font-heading text-2xl font-semibold">Notes</h1>
+    <NoteForm Tenant="@Tenant" />
+    @* One stream per page; the list fetches itself again each time the stream says notes changed. *@
+    <div hx-ext="sse" sse-connect="/@Tenant/notes/live">
+        <div hx-get="/@Tenant/notes/list" hx-trigger="load, sse:notes" hx-swap="morph:innerHTML" hx-ext="morph"></div>
+    </div>
+</main>
+
+@code {
+    [Parameter] public string Tenant { get; set; } = "";
+}
+@* end-snippet *@

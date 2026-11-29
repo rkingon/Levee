@@ -502,7 +502,8 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
 
     /// <summary>
     /// A directory or a certificate made in an argument to data protection's key ring (<c>PersistKeysTo*</c>,
-    /// <c>ProtectKeysWith*</c> on <c>IDataProtectionBuilder</c>): anything else read there, or beside it, is still held.
+    /// <c>ProtectKeysWith*</c>, <c>UnprotectKeysWithAnyCertificate</c> on <c>IDataProtectionBuilder</c>): anything else read
+    /// there, or beside it, is still held.
     /// </summary>
     private static bool KeyRing(INamedTypeSymbol? type, SyntaxNode node, SemanticModel model, CancellationToken ct) =>
         type is not null && KeyRingArguments.Contains(type.OriginalDefinition.ToDisplayString())
@@ -510,5 +511,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
             && model.GetSymbolInfo(call, ct).Symbol is IMethodSymbol method
             && (method.ReducedFrom ?? method) is { IsExtensionMethod: true } extension
             && extension.Parameters.FirstOrDefault()?.Type.ToDisplayString() == "Microsoft.AspNetCore.DataProtection.IDataProtectionBuilder"
-            && (extension.Name.StartsWith("PersistKeysTo", StringComparison.Ordinal) || extension.Name.StartsWith("ProtectKeysWith", StringComparison.Ordinal)));
+            && (extension.Name.StartsWith("PersistKeysTo", StringComparison.Ordinal) || extension.Name.StartsWith("ProtectKeysWith", StringComparison.Ordinal)
+                // A certificate rotated out still reads the keys it protected.
+                || extension.Name == "UnprotectKeysWithAnyCertificate"));
 }

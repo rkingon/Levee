@@ -17,3 +17,5 @@ BenchmarkDotNet.Artifacts/
 node_modules/
 # A web's Vite build, written by its publish.
 tests/Levee.Web.Sample/wwwroot/dist/
+# The docs' web's Vite build, written by its test.
+docs/Examples/Examples.Web/wwwroot/dist/

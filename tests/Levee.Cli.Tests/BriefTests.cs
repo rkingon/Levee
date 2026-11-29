@@ -353,7 +353,9 @@ public sealed class BriefTests
                     && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)));
 
         Assert.Empty(shipped.Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
-                && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+                && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                // A web's packages, installed under the docs' example web, are no one's guidance.
+                && !f.Contains($"{Path.DirectorySeparatorChar}node_modules{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
             .SelectMany(f => File.ReadLines(f).Select((line, n) => (f, n, line)))
             // This test's own pattern names them.
             .Where(l => words.IsMatch(l.line) && !l.line.Contains("new Regex(", StringComparison.Ordinal)).Select(l => $"{Path.GetRelativePath(Repo, l.f)}:{l.n + 1}: {l.line.Trim()}"));

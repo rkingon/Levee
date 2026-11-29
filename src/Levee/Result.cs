@@ -219,11 +219,16 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Conflict)]
     public const string IdempotencyReplayed = "idempotency.replayed";
 
+    /// <summary>A web refused a request that isn't a GET without its page's antiforgery token, or with one no longer valid (a sign-in since): reload the page.</summary>
+    [LeveeCode(ErrorKind.Validation)]
+    public const string AntiforgeryInvalid = "antiforgery.invalid";
+
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
+        AntiforgeryInvalid,
     };
 }
 

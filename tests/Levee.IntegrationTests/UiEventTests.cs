@@ -19,7 +19,7 @@ public sealed class UiEventTests(PostgresFixture postgres) : IClassFixture<Postg
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static readonly ProductEventUi Page = new("/notes/{id}", "save", "note[text]");
+    private static readonly ProductEventUi Page = new("/notes/{id}", "save", "note[text]", "Acme.Site");
 
     private static void Compose(IHostApplicationBuilder builder, string connection)
     {

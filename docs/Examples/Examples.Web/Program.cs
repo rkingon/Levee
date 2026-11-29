@@ -1,10 +1,19 @@
 using Examples.Contracts;
+using Examples.Web;
+using Examples.Web.Components;
 using Levee.Client;
+using Levee.Web;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// begin-snippet: web-compose
+// Pages rendered on the server, htmx's antiforgery and fragments, and the web's Vite: run by dotnet watch, built by dotnet publish.
+builder.Services.AddLeveeWeb();
+// end-snippet
 
 // begin-snippet: web-client
 // The platform is reached only through its typed client, and the signed-in user's token goes with each call.
@@ -12,6 +21,10 @@ builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress =
     .AddHttpMessageHandler<ForwardAccessToken>();
 builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
 // end-snippet
+
+// The sign-in is the app's own; whatever handler it is, what it saves is the token ForwardAccessToken sends.
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie();
+builder.Services.AddAuthorization();
 
 // begin-snippet: web-key-ring
 // The key ring is the framework's own state (antiforgery, cookies), not the app's: the web keeps it itself.
@@ -26,6 +39,14 @@ var app = builder.Build();
 // What a page shows, the platform answered: the web reads nothing of its own.
 app.MapGet("/players/{id:guid}", async (Guid id, LeveeClient platform, CancellationToken ct) =>
     await platform.SendAsync(new GetPlayer(id), ct) is { IsSuccess: true } player ? Results.Text(player.Value.Name) : Results.NotFound());
+// end-snippet
+
+// begin-snippet: web-map
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapNotes();
+// The pages, and what serves them: Vite in Development, its build everywhere else; antiforgery on every request but a GET.
+app.MapLeveeWeb<App>();
 // end-snippet
 
 app.Run();

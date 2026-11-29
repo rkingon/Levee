@@ -8,6 +8,7 @@ A transient failure may succeed if the same call is made later: jobs and `LeveeC
 
 | Code | Kind | HTTP | Transient | What it means |
 |---|---|---|---|---|
+| `antiforgery.invalid` | Validation | 400 | no | A web refused a request that isn't a GET without its page's antiforgery token, or with one no longer valid (a sign-in since): reload the page. |
 | `caller.unconfirmed` | Unavailable | 503 | yes | A stream's caller couldn't be confirmed as it was rechecked (an identity lookup that failed or timed out): open it again. |
 | `conflict` | Conflict | 409 | no | The store refused a duplicate: what a repeated `Conflicts` write gets. |
 | `effects.undeclared` | Forbidden | 403 | no | A write through a read-only unit of work: the contract or the handler is wrong. |

@@ -62,7 +62,9 @@ to all of it.
 ## Code on a page is compiled
 
 A page's C# is a named region of `docs/Examples`, a project per role built in the solution with Levee's analyzers and
-warnings as errors, so code the build would refuse can't be shown as right:
+warnings as errors, so code the build would refuse can't be shown as right. A web's Razor and TypeScript are too, in
+`Examples.Web` (`@* begin-snippet: name *@` in Razor, `// begin-snippet: name` in TypeScript, whose Vite build
+`Levee.Web.Tests` runs), each fenced in its language:
 
 ```csharp
 // begin-snippet: operation-handler

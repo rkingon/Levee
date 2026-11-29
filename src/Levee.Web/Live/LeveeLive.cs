@@ -27,6 +27,10 @@ public readonly record struct LiveEvent(string Name, string Data)
 }
 
 /// <summary>A page that follows a subscription, as the page's caller, over one stream of server-sent events.</summary>
+[Brief("A live screen",
+    Shape = "In a web, one stream per page: an endpoint answering LeveeClient.Live(subscription, item => LiveEvent.Changed(\"notes\", key)), the page's markup hx-ext=\"sse\" sse-connect to it, and what it shows fetched again from the server on hx-trigger=\"sse:notes\". The server renders what changed; the stream only says that it did.",
+    Index = "in a web, `LeveeClient.Live(subscription, ...)` and `sse-connect`",
+    Doc = "docs/web.md#Live pages")]
 public static class LeveeLive
 {
     /// <summary>

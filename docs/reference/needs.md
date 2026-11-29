@@ -8,17 +8,19 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ## Index
 
+- [A brand's look (colors, fonts, corners), for one web or several](#a-brands-look-colors-fonts-corners-for-one-web-or-several) → a `LeveeTheme`, rendered by `<ThemeVariables>`
 - [A caller bound to one tenant by its credentials (an API key issued to it)](#a-caller-bound-to-one-tenant-by-its-credentials-an-api-key-issued-to-it) → an `IScopedPrincipal`, its operations `CallerScoped = true`
 - [A capability: anything a caller, an agent or a job does](#a-capability-anything-a-caller-an-agent-or-a-job-does) → an `[Operation(name, access)]` record and its handler: `dotnet levee generate operation`
 - [A change to an operation clients or queued jobs were built against](#a-change-to-an-operation-clients-or-queued-jobs-were-built-against) → `[Retired("name")]` on the record; `dotnet levee diff`
 - [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission` in Composition, declaring `[Refuses]`
 - [A drain whose receiver acts on what it's sent (a workflow), or a second destination beside a warehouse](#a-drain-whose-receiver-acts-on-what-its-sent-a-workflow-or-a-second-destination-beside-a-warehouse) → `AddLeveeEvents(name, EventsFrom.Now, ...)` with `o.Filter.On<T>()`
 - [A fact the operation itself doesn't say (First Invoice Sent, a trial converted)](#a-fact-the-operation-itself-doesnt-say-first-invoice-sent-a-trial-converted) → a `[ProductEvent]` record, `context.Track(...)`
+- [A form whose input may be refused](#a-form-whose-input-may-be-refused) → `LeveeResults.Invalid<TForm>(...)`, or `LeveeResults.Answer(result, ok, invalid: ...)`
 - [A job that runs as its enqueuer is now (their roles today, not at enqueue)](#a-job-that-runs-as-its-enqueuer-is-now-their-roles-today-not-at-enqueue) → an `IJobPrincipals` in Composition
 - [A key, a password or a token](#a-key-a-password-or-a-token) → `[Secret]` on the property
 - [A later query in the same operation must see its own pending writes](#a-later-query-in-the-same-operation-must-see-its-own-pending-writes) → `IFlush.FlushAsync`, never `SaveChanges`
 - [A library that keeps tables of its own (OpenIddict, an identity store)](#a-library-that-keeps-tables-of-its-own-openiddict-an-identity-store) → `[SeparateContext("Library")]`, registered with `AddLeveeSeparateContext<T>`
-- [A live screen](#a-live-screen) → `IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription; an `ISubscription<TItem>` and its `ISubscriptionHandler`
+- [A live screen](#a-live-screen) → `IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription; an `ISubscription<TItem>` and its `ISubscriptionHandler`; in a web, `LeveeClient.Live(subscription, ...)` and `sse-connect`
 - [A nightly run over thousands of rows](#a-nightly-run-over-thousands-of-rows) → Oxbow's `AddPeriodicJob`, sending an operation that starts an `IProcess<TInput>` per tenant
 - [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → a Projection project's routes onto the `Dispatcher`, failing through `LeveeProblems`
 - [A record of how every operation ended, a refusal included](#a-record-of-how-every-operation-ended-a-refusal-included) → an `IOperationOutcome`, keeping what it keeps through an operation
@@ -37,7 +39,9 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 - [Data about a person (a name, a phone number, an email)](#data-about-a-person-a-name-a-phone-number-an-email) → `[Personal]` on the property
 - [Data that belongs to one tenant (a team, a household, an account)](#data-that-belongs-to-one-tenant-a-team-a-household-an-account) → `IScopedOperation.ScopeKey`, each table under `LeveeSchema.Isolation`
 - [One of several adapters, chosen at run time by name (a launcher per workbench)](#one-of-several-adapters-chosen-at-run-time-by-name-a-launcher-per-workbench) → `[Port(Many = true)]`, taken as `IAdapters<TPort>`
+- [Pages a browser shows (a marketing site, the app, an admin)](#pages-a-browser-shows-a-marketing-site-the-app-an-admin) → a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, its endpoints sending through `LeveeClient`
 - [Product analytics: what every caller did, without instrumenting each screen](#product-analytics-what-every-caller-did-without-instrumenting-each-screen) → `AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` with an `IEventDrain`
+- [Script a page runs in the browser (a picker, a relative time, a menu)](#script-a-page-runs-in-the-browser-a-picker-a-relative-time-a-menu) → `ui/src/elements/x-name.ts`: `export default class XName extends LeveeElement`
 - [Seeing what the platform serves (every operation, its input, result and errors)](#seeing-what-the-platform-serves-every-operation-its-input-result-and-errors) → `dotnet levee catalog`
 - [Something from outside the application (data, a vendor, a store)](#something-from-outside-the-application-data-a-vendor-a-store) → `[Port]` on an interface in Application, `[Adapter("name")]` on each implementation
 - [State with rules of its own (an order, an account)](#state-with-rules-of-its-own-an-order-an-account) → an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port
@@ -48,6 +52,10 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 - [Work that runs for minutes, or resumes where it stopped (an agent's turn, a backfill)](#work-that-runs-for-minutes-or-resumes-where-it-stopped-an-agents-turn-a-backfill) → an `IProcess<TInput>`, started with `IJobs.StartAsync`
 
 ## Every need
+
+### A brand's look (colors, fonts, corners), for one web or several
+
+- `LeveeTheme`: A LeveeTheme, every role required, rendered by &lt;ThemeVariables Theme="..." /> in the layout's head before &lt;ViteAssets />. Markup says what a thing is by role (bg-primary, text-muted-foreground, rounded-card), never a palette color or a raw value; one stylesheet serves every brand, so another brand is another LeveeTheme. A role of the app's own goes in Colors, mapped in its main.css. ([Webs: Styles and the theme](../web.md#styles-and-the-theme))
 
 ### A caller bound to one tenant by its credentials (an API key issued to it)
 
@@ -74,6 +82,10 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 - `[ProductEvent]`: A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new FirstInvoiceSent(...)): in a write it commits with the audit, and a rollback sends nothing. Never a name and a bag of properties. ([LEVEE119](../rules.md#levee119-a-product-event-is-declared-never-improvised))
 
+### A form whose input may be refused
+
+- `LeveeResults`: The endpoint the form posts to (hx-post, hx-target="this", hx-swap="outerHTML") answers LeveeResults.Invalid&lt;TForm>(...) when it's refused: the form again, 422, its error beside the field it names (aria-invalid, aria-describedby), swapped where it is. The platform's own refusal comes the same way, LeveeResults.Answer(result, ok, invalid: error => LeveeResults.Invalid&lt;TForm>(...)); any other failure is the layout's &lt;levee-failure>. ([Webs: Failures and 422](../web.md#failures-and-422))
+
 ### A job that runs as its enqueuer is now (their roles today, not at enqueue)
 
 - `IJobPrincipals`: An IJobPrincipals in Composition, turning the JobPrincipal stored with each job back into the app's own principal; one restored as someone else cancels the job. ([Jobs & processes: An operation as a job](../jobs.md#an-operation-as-a-job))
@@ -94,6 +106,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 - `IChangeSignals`: The operation that changes something raises a signal (RaiseAsync), delivered only if it commits, and the subscription's handler watches (WatchAsync) and reads again. A signal is a kind and a key, never the data. ([Subscriptions: Following changes](../subscriptions.md#following-changes))
 - `ISubscription<TItem>`: A subscription: an ISubscription&lt;TItem> declared like an operation, its ISubscriptionHandler streaming items as they change, projected as server-sent events. It holds no transaction, so it reads through operations. ([Subscriptions](../subscriptions.md))
+- `LeveeLive`: In a web, one stream per page: an endpoint answering LeveeClient.Live(subscription, item => LiveEvent.Changed("notes", key)), the page's markup hx-ext="sse" sse-connect to it, and what it shows fetched again from the server on hx-trigger="sse:notes". The server renders what changed; the stream only says that it did. ([Webs: Live pages](../web.md#live-pages))
 
 ### A nightly run over thousands of rows
 
@@ -169,9 +182,17 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 - `IAdapters<TPort>`: [Port(Many = true)] with each adapter named ([Adapter("ecs")]), taken as IAdapters&lt;TPort> and asked for one by name: never a service locator. ([The shape of an app: Ports and adapters](../shape.md#ports-and-adapters))
 
+### Pages a browser shows (a marketing site, the app, an admin)
+
+- `LeveeWebServiceCollectionExtensions`: A Web project (&lt;LeveeRole>Web&lt;/LeveeRole>) referencing Levee.Web: AddLeveeWeb(), AddLeveeClient(LeveeCatalog.Catalog, ...) with the browser's credentials forwarded by a DelegatingHandler, then MapLeveeWeb&lt;App>(). Its pages are Razor components rendered on the server; what one shows is an operation sent through the LeveeClient by the endpoint htmx asks, answered LeveeResults.Answer(result, value => LeveeResults.Fragment&lt;T>(...)). No handler, DbContext, HttpClient or vendor of its own. ([Webs: You write](../web.md#you-write))
+
 ### Product analytics: what every caller did, without instrumenting each screen
 
 - `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => o.ConnectionString = &lt;the drain role's>) and an IEventDrain: every operation is an event, nothing tracked by hand; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. Rename or leave one out with [ProductEvent] on the operation. ([Product events](../events.md))
+
+### Script a page runs in the browser (a picker, a relative time, a menu)
+
+- `ViteAssets`: A light-DOM element around markup the server rendered: ui/src/elements/x-name.ts default-exporting class XName extends LeveeElement, its work in connected(signal) through this.on, this.every and this.later, so it ends with the connection. The loader defines it the first time a page shows &lt;x-name>. It renders no HTML and fetches nothing (htmx does); what the client changes and a morph must keep, it names in data-client-owned. ([Webs: Scripts as elements](../web.md#scripts-as-elements))
 
 ### Seeing what the platform serves (every operation, its input, result and errors)
 

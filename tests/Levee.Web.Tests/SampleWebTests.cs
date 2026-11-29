@@ -110,6 +110,7 @@ public sealed partial class SampleWebTests(BuiltSample built) : IClassFixture<Bu
         var ui = JsonDocument.Parse(call.Headers.GetValues("Levee-Ui").Single()).RootElement;
         Assert.Equal("/notes", ui.GetProperty("route").GetString());
         Assert.Equal("notes", ui.GetProperty("trigger_id").GetString());
+        Assert.Equal("Levee.Web.Sample", ui.GetProperty("web").GetString());
     }
 
     [Fact]

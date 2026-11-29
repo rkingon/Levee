@@ -268,14 +268,15 @@ public sealed class ProductEventsRejectedException : Exception
 public sealed record ProductEventHttp(string Route, string Method, int Status);
 
 /// <summary>
-/// The page and the element an operation was sent from, as the web that sent it says: the same three facts in every app, each
-/// a value a report groups by, never what the user sent. Asserted by the client, which may say anything, so it's analytics
-/// alone: nothing authorizes, scopes or decides by it, and what isn't well-formed is dropped, never the call's failure.
+/// The web, the page and the element an operation was sent from, as the web that sent it says: the same facts in every app,
+/// each a value a report groups by, never what the user sent. Asserted by the client, which may say anything, so it's
+/// analytics alone: nothing authorizes, scopes or decides by it, and what isn't well-formed is dropped, never the call's failure.
 /// </summary>
 /// <param name="Route">The route template of the web's page (<c>/orders/{id}</c>), never its path or query, which carry what the user sent.</param>
 /// <param name="TriggerId">The <c>id</c> of the element that sent the request (htmx's <c>HX-Trigger</c>), when it has one.</param>
 /// <param name="TriggerName">The <c>name</c> of the element that sent the request (htmx's <c>HX-Trigger-Name</c>), when it has one.</param>
-public sealed record ProductEventUi(string Route, string? TriggerId, string? TriggerName);
+/// <param name="Web">The web that sent it, by its application name (<c>IHostEnvironment.ApplicationName</c>, its assembly's unless it's set: <c>Acme.Admin</c>), so an app's webs are told apart.</param>
+public sealed record ProductEventUi(string Route, string? TriggerId, string? TriggerName, string? Web);
 
 /// <summary>The route template and method an operation was sent by over HTTP: what its audit record and its event keep of the request.</summary>
 internal sealed record HttpArrival(string Route, string Method)
@@ -289,8 +290,8 @@ internal sealed record HttpArrival(string Route, string Method)
 
 /// <summary>
 /// A <see cref="ProductEventUi"/> as it travels: the header a web's <c>Levee.Client</c> sends it in, and the audit's <c>ui</c>
-/// column, one JSON object in both (<c>{"route":...,"trigger_id":...,"trigger_name":...}</c>). Bounded and checked on the
-/// way in and out: a route that isn't a template drops the whole, a trigger that isn't a name drops that trigger.
+/// column, one JSON object in both (<c>{"route":...,"trigger_id":...,"trigger_name":...,"web":...}</c>). Bounded and checked on
+/// the way in and out: a route that isn't a template drops the whole, a trigger or a web that isn't a name drops that one.
 /// </summary>
 internal static class UiFacts
 {
@@ -301,9 +302,11 @@ internal static class UiFacts
     public const int MaxRoute = 256;
     public const int MaxTrigger = 128;
 
-    /// <summary>Each fact checked on its own: null when the route isn't a template, a trigger dropped when it isn't a name.</summary>
-    public static ProductEventUi? Of(string? route, string? triggerId, string? triggerName) =>
-        IsRoute(route) ? new ProductEventUi(route!, IsTrigger(triggerId) ? triggerId : null, IsTrigger(triggerName) ? triggerName : null) : null;
+    /// <summary>Each fact checked on its own: null when the route isn't a template, a trigger or the web dropped when it isn't a name.</summary>
+    public static ProductEventUi? Of(string? route, string? triggerId, string? triggerName, string? web) =>
+        IsRoute(route)
+            ? new ProductEventUi(route!, IsTrigger(triggerId) ? triggerId : null, IsTrigger(triggerName) ? triggerName : null, IsWeb(web) ? web : null)
+            : null;
 
     /// <summary>The facts as the header and the audit carry them: ASCII alone, since each fact is.</summary>
     public static string Write(ProductEventUi ui)
@@ -328,6 +331,10 @@ internal static class UiFacts
         {
             writer.WriteString("trigger_name", name);
         }
+        if (ui.Web is { } web)
+        {
+            writer.WriteString("web", web);
+        }
         writer.WriteEndObject();
     }
 
@@ -346,7 +353,7 @@ internal static class UiFacts
         {
             using var document = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 2 });
             var root = document.RootElement;
-            return root.ValueKind == JsonValueKind.Object ? Of(Text(root, "route"), Text(root, "trigger_id"), Text(root, "trigger_name")) : null;
+            return root.ValueKind == JsonValueKind.Object ? Of(Text(root, "route"), Text(root, "trigger_id"), Text(root, "trigger_name"), Text(root, "web")) : null;
         }
         catch (JsonException)
         {
@@ -386,6 +393,10 @@ internal static class UiFacts
     /// <summary>An element's id or name as markup gives it (<c>save</c>, <c>items[0].qty</c>): letters, digits and <c>-_.:[]</c>.</summary>
     public static bool IsTrigger(string? trigger) =>
         !string.IsNullOrEmpty(trigger) && trigger.Length <= MaxTrigger && trigger.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ':' or '[' or ']');
+
+    /// <summary>An application's name as an assembly gives it (<c>Acme.Admin</c>): letters, digits and <c>-_.</c>, bounded as a trigger is.</summary>
+    public static bool IsWeb(string? web) =>
+        !string.IsNullOrEmpty(web) && web.Length <= MaxTrigger && web.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
 }
 
 /// <summary>What a stream's close is told with, as its opening was observed.</summary>

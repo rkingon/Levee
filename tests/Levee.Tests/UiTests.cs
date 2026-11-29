@@ -89,25 +89,46 @@ public sealed class UiTests : IAsyncDisposable
     [InlineData("<script>", false)]
     public void A_trigger_is_a_markup_name(string trigger, bool name) => Assert.Equal(name, UiFacts.IsTrigger(trigger));
 
+    [Theory]
+    [InlineData("Acme.Admin", true)]
+    [InlineData("acme-site_2", true)]
+    [InlineData("", false)]
+    [InlineData("Acme Admin", false)]
+    [InlineData("ada@example.com", false)]
+    [InlineData("items[0]", false)]
+    public void A_web_is_an_applications_name(string web, bool name) => Assert.Equal(name, UiFacts.IsWeb(web));
+
     [Fact]
-    public void A_route_that_isnt_one_drops_the_whole_and_a_trigger_that_isnt_a_name_drops_that_trigger()
+    public void A_web_is_bounded_as_a_trigger_is()
     {
-        Assert.Null(UiFacts.Of("/orders/42?tab=1", "save", "save"));
-        Assert.Null(UiFacts.Of(null, "save", "save"));
-        Assert.Equal(new ProductEventUi("/orders/{id}", null, "save"), UiFacts.Of("/orders/{id}", "a b", "save"));
-        Assert.Equal(new ProductEventUi("/x", null, "save"), UiFacts.Read("""{"route":"/x","trigger_id":"ada@example.com","trigger_name":"save"}"""));
+        Assert.True(UiFacts.IsWeb(new string('a', UiFacts.MaxTrigger)));
+        Assert.False(UiFacts.IsWeb(new string('a', UiFacts.MaxTrigger + 1)));
+    }
+
+    [Fact]
+    public void A_route_that_isnt_one_drops_the_whole_and_a_trigger_or_web_that_isnt_a_name_drops_that_one()
+    {
+        Assert.Null(UiFacts.Of("/orders/42?tab=1", "save", "save", "Acme.Site"));
+        Assert.Null(UiFacts.Of(null, "save", "save", "Acme.Site"));
+        Assert.Equal(new ProductEventUi("/orders/{id}", null, "save", "Acme.Site"), UiFacts.Of("/orders/{id}", "a b", "save", "Acme.Site"));
+        Assert.Equal(new ProductEventUi("/orders/{id}", "save", null, null), UiFacts.Of("/orders/{id}", "save", null, "Acme Site"));
+        Assert.Equal(new ProductEventUi("/x", null, "save", null), UiFacts.Read("""{"route":"/x","trigger_id":"ada@example.com","trigger_name":"save","web":"<b>"}"""));
     }
 
     [Fact]
     public void What_its_written_as_reads_back_and_is_ascii_alone()
     {
-        var ui = new ProductEventUi("/orders/{id}", "save-order", "items[0].qty");
+        var ui = new ProductEventUi("/orders/{id}", "save-order", "items[0].qty", "Acme.Admin");
         var written = UiFacts.Write(ui);
 
-        Assert.Equal("""{"route":"/orders/{id}","trigger_id":"save-order","trigger_name":"items[0].qty"}""", written);
+        Assert.Equal("""{"route":"/orders/{id}","trigger_id":"save-order","trigger_name":"items[0].qty","web":"Acme.Admin"}""", written);
         Assert.Equal(ui, UiFacts.Read(written));
-        Assert.Equal(new ProductEventUi("/", null, null), UiFacts.Read(UiFacts.Write(new ProductEventUi("/", null, null))));
+        Assert.Equal(new ProductEventUi("/", null, null, null), UiFacts.Read(UiFacts.Write(new ProductEventUi("/", null, null, null))));
     }
+
+    [Fact]
+    public void What_a_client_before_the_web_member_wrote_reads_with_no_web() =>
+        Assert.Equal(new ProductEventUi("/x", "a", null, null), UiFacts.Read("""{"route":"/x","trigger_id":"a"}"""));
 
     [Theory]
     [InlineData(null)]
@@ -123,17 +144,17 @@ public sealed class UiTests : IAsyncDisposable
 
     [Fact]
     public void A_member_it_doesnt_know_is_ignored_so_a_later_clients_is_too() =>
-        Assert.Equal(new ProductEventUi("/x", "a", null), UiFacts.Read("""{"route":"/x","trigger_id":"a","web":"admin"}"""));
+        Assert.Equal(new ProductEventUi("/x", "a", null, "Admin"), UiFacts.Read("""{"route":"/x","trigger_id":"a","web":"Admin","tab":"later"}"""));
 
     [Fact]
     public async Task What_a_web_sets_holds_for_its_flow_until_its_disposed()
     {
         Assert.Null(UiOrigin.Header);
-        using (UiOrigin.Use("/orders/{id}", "save", null))
+        using (UiOrigin.Use("Acme.Site", "/orders/{id}", "save", null))
         {
             await Task.Yield();
-            Assert.Equal(new ProductEventUi("/orders/{id}", "save", null), UiFacts.Read(UiOrigin.Header));
-            using (UiOrigin.Use("/orders/42?x=1", null, null))
+            Assert.Equal(new ProductEventUi("/orders/{id}", "save", null, "Acme.Site"), UiFacts.Read(UiOrigin.Header));
+            using (UiOrigin.Use("Acme.Site", "/orders/42?x=1", null, null))
             {
                 Assert.Null(UiOrigin.Header);
             }
@@ -148,14 +169,14 @@ public sealed class UiTests : IAsyncDisposable
     public async Task A_call_from_a_page_carries_its_page_and_element_onto_its_event_and_its_audit_record()
     {
         var client = Client();
-        using (UiOrigin.Use("/notes/{id}", "save", "note[text]"))
+        using (UiOrigin.Use("Acme.Site", "/notes/{id}", "save", "note[text]"))
         {
             Assert.True((await client.SendAsync(new Echo("hi"), Ct)).IsSuccess);
             Assert.True((await client.SendAsync(new Remember("acme", "x", "1234"), Ct)).IsSuccess);
         }
         Assert.True((await client.SendAsync(new Echo("bye"), Ct)).IsSuccess);
 
-        var ui = new ProductEventUi("/notes/{id}", "save", "note[text]");
+        var ui = new ProductEventUi("/notes/{id}", "save", "note[text]", "Acme.Site");
         var observed = Observed();
         Assert.Equal(ui, observed.Single(e => e.Input!.Value.GetProperty("text").GetString() == "hi").Ui);
         Assert.Null(observed.Single(e => e.Input!.Value.GetProperty("text").GetString() == "bye").Ui);
@@ -163,6 +184,7 @@ public sealed class UiTests : IAsyncDisposable
         Assert.Equal(ui, audited.Http!.Ui);
         using var facts = JsonDocument.Parse(audited.Facts());
         Assert.Equal("/notes/{id}", facts.RootElement.GetProperty("ui").GetProperty("route").GetString());
+        Assert.Equal("Acme.Site", facts.RootElement.GetProperty("ui").GetProperty("web").GetString());
         // Its own member, so the http column keeps the request alone.
         Assert.False(facts.RootElement.GetProperty("http").TryGetProperty("ui", out _));
     }
@@ -171,7 +193,7 @@ public sealed class UiTests : IAsyncDisposable
     public async Task A_stream_opened_from_a_page_carries_it_on_its_opening()
     {
         var client = Client();
-        using (UiOrigin.Use("/live", "watch", null))
+        using (UiOrigin.Use("Acme.Site", "/live", "watch", null))
         {
             await using var ticks = (await client.SubscribeAsync(new Ticks(1), Ct)).Value;
             await foreach (var _ in ticks.WithCancellation(Ct))
@@ -180,7 +202,7 @@ public sealed class UiTests : IAsyncDisposable
         }
 
         var opened = Assert.Single(Observed(), e => e.Kind == "subscription.open");
-        Assert.Equal(new ProductEventUi("/live", "watch", null), opened.Ui);
+        Assert.Equal(new ProductEventUi("/live", "watch", null, "Acme.Site"), opened.Ui);
     }
 
     [Theory]

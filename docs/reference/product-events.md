@@ -59,10 +59,11 @@ An operation's request: its route template (`/ops/{name}`, never the path a call
 
 ## ProductEventUi
 
-The page and the element an operation was sent from, as the web that sent it says: the same three facts in every app, each a value a report groups by, never what the user sent. Asserted by the client, which may say anything, so it's analytics alone: nothing authorizes, scopes or decides by it, and what isn't well-formed is dropped, never the call's failure.
+The web, the page and the element an operation was sent from, as the web that sent it says: the same facts in every app, each a value a report groups by, never what the user sent. Asserted by the client, which may say anything, so it's analytics alone: nothing authorizes, scopes or decides by it, and what isn't well-formed is dropped, never the call's failure.
 
 | Field | Type | What it holds |
 |---|---|---|
 | `route` | `string` | The route template of the web's page (`/orders/{id}`), never its path or query, which carry what the user sent. |
 | `trigger_id` | `string?` | The `id` of the element that sent the request (htmx's `HX-Trigger`), when it has one. |
 | `trigger_name` | `string?` | The `name` of the element that sent the request (htmx's `HX-Trigger-Name`), when it has one. |
+| `web` | `string?` | The web that sent it, by its application name (`IHostEnvironment.ApplicationName`, its assembly's unless it's set: `Acme.Admin`), so an app's webs are told apart. |
