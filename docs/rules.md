@@ -329,10 +329,8 @@ var notes = app.Services.GetRequiredService<INotes>();
 var result = await dispatcher.SendAsync(new CreateNote(id, tenant, text), principal, ct);
 ```
 
-Wiring that needs Application's types moves into Composition. A Host may name an adapter to register it, and call the
-adapter's own registration (`services.AddAcmePrices(configuration)`) as Composition does (LEVEE015), so a Host that
-composes itself can register a provider's typed client; calling anything else of one (a store, a migrator) drives it
-around the pipeline, so that's refused too: migrations are a Tool's. A delegate to an Application method
+Wiring that needs Application's types moves into Composition. A Host may name an adapter to register it; calling one
+(a store, a migrator) drives it around the pipeline, so that's refused too: migrations are a Tool's. A delegate to an Application method
 (`Func<int> f = Rules.Decide`) is a call all the same.
 
 ## LEVEE014: Composition exposes only registration
@@ -362,6 +360,10 @@ called from Composition, so its options are parsed inside that extension, not by
 registration's shape: it returns the `IServiceCollection` (or nothing), and Composition calls it to register, as a
 statement, chained into the next registration, or returned from its own; one called for a value (a count, a client it
 builds) is the adapter's logic run from Composition, and is refused.
+
+An app whose Host composes itself has no Composition to call it from, and a Host calls nothing of an adapter's
+(LEVEE013): there, and wherever else, the setup is marked `[AdapterSetup]` and its project's generated registration calls
+it (LEVEE118).
 
 ```csharp
 // Adapter
@@ -1222,4 +1224,30 @@ internal sealed class Quota(IUsage usage) : IAdmission
     public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) =>
         await usage.OverAsync(context.Principal.Subject, ct) ? Error.Forbidden("quota.exceeded", "Over quota.") : null;
 }
+```
+
+## LEVEE118: An adapter's setup is its registration's to call
+
+What an adapter needs beyond its ports (a provider's typed client, its options, a vendor's SDK) is registered once,
+wherever the app composes: a Host that composes itself, a Composition project, a Tool, a test. A method marked
+`[AdapterSetup]` is that registration: the Adapter project's generated registration calls it from every root's
+`AddLeveeOperations`, with the root's configuration, so no Host or Composition calls it, and a Host that composes itself
+needs no exception to LEVEE013. So it's held to what its registration can call and nothing else can: an internal static
+method of an Adapter project, taking `(IServiceCollection services, IConfiguration configuration)` and answering nothing
+or the `IServiceCollection`. Public, it could be called by hand as well, and a provider registered twice is refused as
+the app starts. One taking `IConfiguration?` is handed none when the root passed none; otherwise a root that passes none
+is told to.
+
+```csharp
+// Adapter: called by the project's registration, wherever the app composes
+internal static class AcmeSetup
+{
+    [AdapterSetup]
+    internal static void AddAcme(IServiceCollection services, IConfiguration configuration) =>
+        services.AddLeveeProvider<AcmeApi>(http => http.BaseAddress = new Uri(configuration["Acme:Url"]!));
+}
+
+// Wrong: public, so a Host or Composition could register it again (LEVEE118)
+[AdapterSetup]
+public static IServiceCollection AddAcme(this IServiceCollection services, IConfiguration configuration) => services;
 ```

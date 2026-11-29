@@ -269,13 +269,6 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
                 carried.ContainingAssembly.Name, roleOf(carried.ContainingAssembly)));
             return;
         }
-        // A Host that composes itself registers an adapter's typed client or options as Composition does: by the adapter's own
-        // registration, called as one (LEVEE015). Anything else of an adapter's it calls drives it.
-        if (role == Role.Host && context.Operation is IInvocationOperation registration && registration.TargetMethod.MethodKind == MethodKind.Ordinary
-            && roleOf(registration.TargetMethod.ContainingAssembly) == Role.Adapter && Registers(registration))
-        {
-            return;
-        }
         // A Tool drives adapters (a migrator, the role bootstrap) as the owner; a Host never does.
         Role? Drives(ITypeSymbol t) => Reached(t, roleOf) is { } r && !(role == Role.Tool && r == Role.Adapter) ? r : null;
         var reached = new[] { type, member?.ContainingType }.OfType<ITypeSymbol>().SelectMany(Expand).FirstOrDefault(t => Drives(t) is not null);

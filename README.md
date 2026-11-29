@@ -85,7 +85,7 @@ on, and the scaffold's `AGENTS.md` points at it rather than copying it. A need i
 `generate` asks up front for everything the build would otherwise refuse (scope, idempotency of a write) and what the
 scaffolded app's tests check (a summary),
 never overwrites, and writes a handler that answers `not_implemented` until it's written. `generate adapter` reads a port's
-signatures from its build and writes a vendor's adapter over `Levee.Http`, wired and selected, with a test over a fake of
+signatures from its build and writes a vendor's adapter over `Levee.Http`, set up and selected, with a test over a fake of
 the vendor's wire that's red until the mapping is written; it previews the diff until `--write` ([docs/providers.md](docs/providers.md#scaffolding-an-adapter)). `db` prints; migrations
 stay the app's.
 
@@ -131,7 +131,9 @@ Composition to bind and register. A package that is pure (no I/O, no framework) 
 Hexagonal, by construction. What the application needs from outside it (data, a vendor, a store) is a port, declared in
 Application; handlers depend on ports, and nothing in Contracts, Domain or Application does I/O of its own (LEVEE012).
 Adapters implement ports in Adapter projects and register themselves: the Host's generated composition binds every
-port, or the build fails (LEVEE107–108).
+port, or the build fails (LEVEE107–108). What an adapter needs beyond its ports (a provider's typed client, its options,
+a vendor's SDK) is an internal static method of its project marked `[AdapterSetup]`, which that registration calls
+wherever the app composes, a Host that composes itself included (LEVEE118).
 
 ```csharp
 // Application: what's needed, not where it comes from
@@ -386,6 +388,7 @@ build output alone is enough to write it right. [docs/rules.md](docs/rules.md) i
 | LEVEE114 | An `IVersionedOperation` declares a write and names the root it edits (`IVersionedOperation<TId>`): that root is held to the version its caller saw. |
 | LEVEE115 | A process's input and a step's result, which a job keeps and reads back, are in the contract language. |
 | LEVEE116 | A read's result (a subscription's item) holds no `[Secret]`, which is shown once, by the write that makes it: personal data is `[Personal]`. |
+| LEVEE118 | An adapter's setup (`[AdapterSetup]`) is an internal static method of its Adapter project taking `(IServiceCollection, IConfiguration)`: its project's generated registration calls it wherever the app composes, and nothing else can. |
 | LEVEE117 | An access policy or an admission holds nothing that acts (the dispatcher, `IJobs`, Oxbow's client, a vendor's provider client) nor resolves services as it runs, directly or through the app's classes and ports it holds: a check decides, the handler acts. |
 
 ## Decisions

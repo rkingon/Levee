@@ -20,3 +20,5 @@ override Levee.AggregateChange.GetHashCode() -> int
 override Levee.AggregateChange.ToString() -> string!
 static Levee.AggregateChange.operator !=(Levee.AggregateChange? left, Levee.AggregateChange? right) -> bool
 static Levee.AggregateChange.operator ==(Levee.AggregateChange? left, Levee.AggregateChange? right) -> bool
+Levee.AdapterSetupAttribute
+Levee.AdapterSetupAttribute.AdapterSetupAttribute() -> void

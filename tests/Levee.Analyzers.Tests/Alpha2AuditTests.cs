@@ -165,31 +165,6 @@ public sealed class Alpha2AuditTests
     }
 
     [Theory]
-    [InlineData("services.AddZipCodes();", false)]
-    [InlineData("services.AddZipCodes().AddMaps();", false)]
-    [InlineData("var count = services.CountDescriptors();", true)]
-    [InlineData("var held = services.AddZipCodes();", true)]
-    public async Task A_host_that_composes_itself_calls_an_adapters_registration_to_register_and_nothing_else(string call, bool refused)
-    {
-        var adapter = await Compile("Adapter", Wiring);
-        Assert.Empty(adapter.Errors);
-
-        var host = await Compile("Host", $$"""
-            using Microsoft.Extensions.DependencyInjection;
-            public static class Program
-            {
-                public static void Compose(IServiceCollection services)
-                {
-                    {{call}}
-                }
-            }
-            """, "App.Host", adapter.Reference());
-
-        Assert.DoesNotContain(host.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
-        Assert.Equal(refused, host.Ids.Contains("LEVEE013"));
-    }
-
-    [Theory]
     [InlineData("\"select pg_notify('levee_signals', json_build_object('kind', 'notes.changed', 'scope', 'b')::text)\"", true)]
     [InlineData("$\"select pg_notify('levee_signals', {payload})\"", true)]
     [InlineData("\"NOTIFY levee_signals, 'x'\"", true)]

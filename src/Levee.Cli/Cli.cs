@@ -15,9 +15,9 @@ internal static class Cli
                                           [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...]
               The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects.
           dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads [--billed] [--write]
-                                        [--project ADAPTERS] [--tests TESTS] [--composition PROJECT] [--no-build]
-              A vendor's adapter of a port, read from its build: the typed client, the adapter, its registration and
-              selection, and a test over a fake of the vendor's wire. Previews the diff until --write; never overwrites.
+                                        [--project ADAPTERS] [--tests TESTS] [--no-build]
+              A vendor's adapter of a port, read from its build: the typed client, the adapter, its setup and selection,
+              and a test over a fake of the vendor's wire. Previews the diff until --write; never overwrites.
           dotnet levee catalog [PROJECT | ASSEMBLY | DIRECTORY] [--no-build] [--json | --write]
               Every operation a Host (by default, the app's one Host) can see, read from its build. --json prints the
               catalog as it's published; --write publishes it, to catalog.json beside the project.

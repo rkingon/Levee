@@ -61,7 +61,8 @@ public sealed class ScaffoldAdapterTests : IDisposable
 
     private Task<(int Code, string Output)> Build() => Dotnet("build", "App.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false");
 
-    private Task<(int Code, string Output)> RunTests() => Dotnet(Path.Combine(_dir, "tests", "App.Tests", "bin", Configuration, "net10.0", "App.Tests.dll"));
+    private Task<(int Code, string Output)> RunTests() =>
+        Dotnet(Path.Combine(_dir, "tests", "App.Tests", "bin", Configuration, "net10.0", "App.Tests.dll"), "-class", "App.Tests.AcmePricesTests");
 
     /// <summary>The scaffold's shape, with Levee's projects for its packages: a port, an Adapter project, a Host that composes, a Test project.</summary>
     private void App()
@@ -107,6 +108,12 @@ public sealed class ScaffoldAdapterTests : IDisposable
             {
                 Task<Result<decimal>> RateAsync(CancellationToken ct);
             }
+
+            [Port(SelectedBy = "Providers:Keys")]
+            public interface IKeys
+            {
+                Task<Result<Dictionary<string, int>.KeyCollection>> KeysAsync(CancellationToken ct);
+            }
             """);
         Write("src/App.Adapters/App.Adapters.csproj", $"""
             <Project Sdk="Microsoft.NET.Sdk">
@@ -139,7 +146,7 @@ public sealed class ScaffoldAdapterTests : IDisposable
             using Levee.Generated;
 
             var builder = WebApplication.CreateBuilder(args);
-            builder.Services.AddLeveeOperations(builder.Configuration);
+            builder.Services.AddLeveeOperations(builder.Configuration, options => { });
             await builder.Build().RunAsync();
 
             """);
@@ -150,6 +157,22 @@ public sealed class ScaffoldAdapterTests : IDisposable
               <ItemGroup><ProjectReference Include="../../src/App.Application/App.Application.csproj" /></ItemGroup>
             </Project>
             """);
+    }
+
+    private void Edit(string path, string from, string to)
+    {
+        var text = Read(path);
+        Assert.Contains(from, text, StringComparison.Ordinal);
+        Write(path, text.Replace(from, to, StringComparison.Ordinal));
+    }
+
+    private async Task<string> RedAsync()
+    {
+        var build = await Build();
+        Assert.True(build.Code == 0, build.Output);
+        var red = await RunTests();
+        Assert.NotEqual(0, red.Code);
+        return red.Output;
     }
 
     [Fact]
@@ -163,30 +186,34 @@ public sealed class ScaffoldAdapterTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_dir, "src", "App.Adapters", "AcmePrices.cs")));
         var written = await Levee([.. generate, "--write"]);
         Assert.True(written.Code == 0, written.Output);
+        // A port whose type is nested in a generic one builds too.
+        var keys = await Levee("generate", "adapter", "AcmeKeys", "--port", "IKeys", "--transport", "http", "--acts", "reads", "--write");
+        Assert.True(keys.Code == 0, keys.Output);
+        var program = Read("src/App.Host/Program.cs");
 
-        var build = await Build();
-        Assert.True(build.Code == 0, build.Output);
-        var red = await RunTests();
-        Assert.NotEqual(0, red.Code);
-        Assert.Contains("AcmePrices's answer isn't mapped into HomePrice yet.", red.Output, StringComparison.Ordinal);
+        // Red, each step, until what only the vendor and the product know is written: the value the answer means,
+        Assert.Contains("Write the HomePrice AcmePrices's answer above means.", await RedAsync(), StringComparison.Ordinal);
+        Edit("tests/App.Tests/AcmePricesTests.cs", """_acmePrices.Answers(HttpStatusCode.OK, "{}");""", "_acmePrices.Answers(HttpStatusCode.OK, \"\"\"{\"median\":412000}\"\"\");");
+        Edit("tests/App.Tests/AcmePricesTests.cs", """HomePrice expected = Unwritten<HomePrice>("the HomePrice AcmePrices's answer above means");""", "HomePrice expected = new(412000m);");
+        // the mapping,
+        Assert.Contains("AcmePrices's answer isn't mapped into HomePrice yet.", await RedAsync(), StringComparison.Ordinal);
+        Edit("src/App.Adapters/AcmePrices.cs", "internal sealed record AcmePricesFindResponse();", "internal sealed record AcmePricesFindResponse(decimal Median);");
+        Edit("src/App.Adapters/AcmePrices.cs", """
+            .Bind<HomePrice>(answer =>
+                        Error.Unavailable(LeveeErrors.NotImplemented, "AcmePrices's answer isn't mapped into HomePrice yet."));
+            """, ".Map(answer => new HomePrice(0m));");
+        // and a mapping that's right, not merely one that succeeds.
+        Assert.Contains("Assert.Equal() Failure", await RedAsync(), StringComparison.Ordinal);
+        Edit("src/App.Adapters/AcmePrices.cs", "new HomePrice(0m)", "new HomePrice(answer.Median)");
 
-        // What's left: Acme's record, the mapping into the app's type, and the answer the test fakes.
-        var adapter = Read("src/App.Adapters/AcmePrices.cs")
-            .Replace("internal sealed record AcmePricesFindResponse();", "internal sealed record AcmePricesFindResponse(decimal Median);", StringComparison.Ordinal)
-            .Replace("""
-                .Bind<HomePrice>(answer =>
-                            Error.Unavailable(LeveeErrors.NotImplemented, "AcmePrices's answer isn't mapped into HomePrice yet."));
-                """, ".Map(answer => new HomePrice(answer.Median));", StringComparison.Ordinal);
-        Assert.Contains(".Map(answer => new HomePrice(answer.Median));", adapter, StringComparison.Ordinal);
-        Write("src/App.Adapters/AcmePrices.cs", adapter);
-        Write("tests/App.Tests/AcmePricesTests.cs", Read("tests/App.Tests/AcmePricesTests.cs")
-            .Replace("""_acmePrices.Answers(HttpStatusCode.OK, "{}");""", "_acmePrices.Answers(HttpStatusCode.OK, \"\"\"{\"median\":412000}\"\"\");", StringComparison.Ordinal));
-
+        var adapter = Read("src/App.Adapters/AcmePrices.cs");
         var rerun = await Levee([.. generate, "--write"]);
         Assert.Contains("  keep    src/App.Adapters/AcmePrices.cs", rerun.Output, StringComparison.Ordinal);
         Assert.Equal(adapter, Read("src/App.Adapters/AcmePrices.cs"));
+        // The Host composes, and its registration reaches the setup: nothing of the Host's was touched.
+        Assert.Equal(program, Read("src/App.Host/Program.cs"));
 
-        build = await Build();
+        var build = await Build();
         Assert.True(build.Code == 0, build.Output);
         var green = await RunTests();
         Assert.True(green.Code == 0, green.Output);

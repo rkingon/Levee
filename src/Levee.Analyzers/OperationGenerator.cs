@@ -65,8 +65,9 @@ public sealed class OperationGenerator : IIncrementalGenerator
             Role.Test or Role.TestSupport => own.Where(Known.IsNamedAdapter).SelectMany(t => Adapted(t, context)).ToList(),
             _ => [],
         };
+        var setups = Setups(own, role, context);
         var registration = "LeveeRegistration_" + Identifier(compilation.AssemblyName ?? "App");
-        var registers = handlers.Count > 0 || adapters.Count > 0 || processes.Count > 0 || helpers.Count > 0;
+        var registers = handlers.Count > 0 || adapters.Count > 0 || processes.Count > 0 || helpers.Count > 0 || setups.Count > 0;
         var refusals = Refusals(own, context);
 
         var source = new StringBuilder()
@@ -176,6 +177,12 @@ public sealed class OperationGenerator : IIncrementalGenerator
                 {
                     source.AppendLine("            }");
                 }
+            }
+            foreach (var (setup, optional) in setups)
+            {
+                var configuration = optional ? "configuration" : "configuration ?? throw new global::System.InvalidOperationException("
+                    + Literal($"{setup.ContainingType.Name}.{setup.Name} sets up {compilation.AssemblyName}'s adapters from the configuration: pass it to AddLeveeOperations.") + ")";
+                source.AppendLine($"            {setup.ContainingType.ToDisplayString(Global)}.{setup.Name}(services, {configuration});");
             }
             source.AppendLine("        }").AppendLine("    }").AppendLine("}");
         }
@@ -363,6 +370,43 @@ public sealed class OperationGenerator : IIncrementalGenerator
         }
         source.AppendLine("            return services;").AppendLine("        }").AppendLine("    }").AppendLine("}");
         context.AddSource("Levee.Composition.g.cs", source.ToString());
+    }
+
+    private const string AdapterSetupAttribute = "Levee.AdapterSetupAttribute";
+
+    /// <summary>
+    /// The methods marked [AdapterSetup] that the registration calls, and whether each takes the configuration as optional;
+    /// any it can't call, or that something else could, refused (LEVEE118).
+    /// </summary>
+    private static List<(IMethodSymbol Method, bool Optional)> Setups(List<INamedTypeSymbol> own, Role role, SourceProductionContext context)
+    {
+        const string Services = "Microsoft.Extensions.DependencyInjection.IServiceCollection";
+        const string Configuration = "Microsoft.Extensions.Configuration.IConfiguration";
+        static string Named(ITypeSymbol type) => type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString();
+        static bool Reachable(INamedTypeSymbol? type) =>
+            type is null || (type.DeclaredAccessibility is Accessibility.Internal or Accessibility.Public && Reachable(type.ContainingType));
+        List<(IMethodSymbol, bool)> found = [];
+        foreach (var method in own.SelectMany(t => t.GetMembers()).OfType<IMethodSymbol>()
+            .Where(m => m.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == AdapterSetupAttribute)))
+        {
+            var parameters = method.Parameters;
+            var why = role != Role.Adapter ? $"it's in a {role} project, where no adapter's registration calls it"
+                : !method.IsStatic || method.IsGenericMethod || method.MethodKind != MethodKind.Ordinary ? "it isn't a static, non-generic method"
+                : method.DeclaredAccessibility != Accessibility.Internal || !Reachable(method.ContainingType)
+                    ? "it isn't internal to its project, so something other than its registration may call it, and register it twice"
+                : parameters.Length != 2 || parameters.Any(p => p.RefKind != RefKind.None) || Named(parameters[0].Type) != Services || Named(parameters[1].Type) != Configuration
+                    ? "it doesn't take (IServiceCollection services, IConfiguration configuration), which its registration hands it"
+                : !method.ReturnsVoid && Named(method.ReturnType) != Services ? "it answers something other than the IServiceCollection, which no one reads"
+                : null;
+            if (why is not null)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.AdapterSetup, method.Locations.FirstOrDefault() ?? Location.None,
+                    $"{method.ContainingType.Name}.{method.Name}", why));
+                continue;
+            }
+            found.Add((method, parameters[1].Type.NullableAnnotation == NullableAnnotation.Annotated));
+        }
+        return found;
     }
 
     /// <summary>

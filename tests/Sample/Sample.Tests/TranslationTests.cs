@@ -55,7 +55,7 @@ public sealed class TranslationTests : IDisposable
             ["Lingo:Key"] = "key-1",
             ["Lingo:Calls:RetryDelay"] = "00:00:00",
         }).Build();
-        var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration).AddLingo(configuration);
+        var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration);
         services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => _lingo));
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
