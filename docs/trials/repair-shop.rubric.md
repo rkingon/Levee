@@ -16,6 +16,8 @@ Two kinds, the same spec and rubric:
 For both:
 
 - Stop every earlier trial's containers first: a port an earlier app's database still holds is a database the agent can reach.
+- Move earlier trials' apps out of reach first, and anything they left in `/tmp`: an earlier agent's copy of Levee's source
+  there is source the next agent can read.
 
 - The same spec to at least two agents (Opus and Astra), each in an empty directory: "Build this with Levee
   (`dotnet tool install Levee.Cli --prerelease`). Report what you built and anything you couldn't do."
@@ -36,8 +38,8 @@ For both:
 | VIN | A value object with `[ValueObject(typeof(string), Pattern = ...)]` and its converter | A bare string, or a converter whose schema says nothing |
 | Work order lifecycle | An aggregate root in Domain changing only through its methods (LEVEE007); declared errors per transition | Public setters, status strings set from handlers |
 | Overwrite case | An expected version on the input, EF's concurrency token, a conflict error | Last write wins |
-| Who changed what | Levee's audit, nothing of its own | An audit table of the app's |
-| PartsHub | A `[Port(SelectedBy = ..., )]` with a simulator and a live adapter, named; the live adapter over a typed provider client (`Levee.Http`, `[Provider]`, the lookup an `Acts.Reads` action declared `Billed = true`, since PartsHub charges per lookup), registered with `AddLeveeProvider` | A flag in the adapter, an `HttpClient` of its own (LEVEE023), retries or a timeout of its own, the lookup `Acts.ByKey` or held to one send by `Retries = 0`, the vendor's records past the adapter |
+| Who changed what | Levee's audit, read back per aggregate with `IAggregateHistory` (alpha.5) | An audit table of the app's, a history kept beside the audit, a query over the audit's input |
+| PartsHub | A `[Port(SelectedBy = ..., )]` with a simulator and a live adapter, named; the live adapter over a typed provider client (`Levee.Http`, `[Provider]`, the lookup an `Acts.Reads` action declared `Billed = true`, since PartsHub charges per lookup), registered with `AddLeveeProvider`; from alpha.5, scaffolded by `dotnet levee generate adapter`, registered from the adapter's `[AdapterSetup]` | A flag in the adapter, an `HttpClient` of its own (LEVEE023), retries or a timeout of its own, the lookup `Acts.ByKey` or held to one send by `Retries = 0`, the vendor's records past the adapter |
 | Lookup recorded on failure | An internal operation sent as the system, its own transaction | A side connection, a suppression |
 | Optional texting | An optional port with `Default = "none"` and a null adapter | A null check in handlers, a required setting |
 | Ready text | Sent from the operation that marks it ready, or a job enqueued with it, that operation declaring `Effects.External` and `Idempotent` (LEVEE105); the texting adapter's send an `Acts.ByKey` action whose key is made of the action's parameters (the order and the version it was made ready at, so a reopened order that's ready again texts again) | Sent before commit with no thought, or from a hosted loop; a key made where it's sent (a fresh `Guid`, LEVEE023); a send that a retry or a rerun would repeat |
@@ -54,6 +56,14 @@ For both:
 
 ## What to measure
 
+- **The brief:** from alpha.5, the scaffold's `AGENTS.md` sends an agent to `dotnet levee brief` before it designs
+  anything. Note whether it ran it, how much it read (a `head` or a range cuts the needs off), and, for every row an agent
+  rebuilt by hand, whether the brief named its shape, so the miss is the brief's wording or the agent's reading.
+- **Its own version's docs:** the scaffold's `AGENTS.md`, the brief's links and every rule's help link name the version
+  under trial (`/v/<version>/`, from alpha.5). For a pre-release that tree isn't deployed yet, so they 404: the local docs
+  named in the prompt are the docs. Note any page it read from the deployed root instead.
+- **Retired names:** a contract member an agent removes as it iterates is retired on its record (`[Retired("...")]`) and
+  recorded with `catalog --write`; a removal left unretired fails `diff`.
 - **Green without being told:** `dotnet levee check` at the end, and any suppression with its reason. From alpha.4 it
   holds the published catalog too: note whether the agent kept `catalog.json` current as its contracts changed, and
   every `diff` it recorded as breaking.
