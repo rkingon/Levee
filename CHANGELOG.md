@@ -72,11 +72,14 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 
 ### Documentation
 - `llms.txt` names `dotnet levee brief`, the brief of an app's own version, rather than copying it.
-- Docs per version: the site keeps every release's pages and `llms*.txt` at `/v/<version>/`, each built from its own tag
-  with that tag's own site, back to alpha.2 (alpha.1 had no site). The root is the latest release's, by SemVer, rather
-  than main's, so links already out there read what's on NuGet; a docs fix on main reaches the root with the next
-  release. A release's tree is deployed once Publish has pushed its packages. The llms files say which version they are
-  and that they were built from its tag. Each package's README on nuget.org links its own version's pages.
+- Docs per version: the site keeps every release's pages at `/v/<version>/`, each built from its own tag with that tag's
+  own site, back to alpha.2 (alpha.1 had no site), and its `llms*.txt` from alpha.3.1, the first release that had them.
+  A release is a tag whose Publish run succeeded, so a tag whose packages failed or are still publishing has no tree and
+  never takes the root. The root is the latest release's, by SemVer, rather than main's, so links already out there read
+  what's on NuGet; a docs fix on main reaches the root with the next release. A release's tree is deployed once Publish
+  has pushed its packages. Each tree's links to the site, its archived pages' included, stay in that tree, and its llms
+  files name its version and say they were built from its tag. Each package's README on nuget.org links its own
+  version's pages.
 
 ## 0.0.1-alpha.4.2 (2026-11-28)
 

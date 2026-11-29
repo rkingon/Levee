@@ -12,15 +12,17 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
 
     <!-- Every package ships in lockstep. A release's version comes from its tag (v*); this is only a local default. -->
-    <Version>0.0.1-dev</Version>
+    <_LeveeLocalVersion>0.0.1-dev</_LeveeLocalVersion>
+    <Version>$(_LeveeLocalVersion)</Version>
     <!--
-      Each release's docs are at /v/<version>/, built from its tag, so what a package links is its own version's. A
-      pre-release pack (<version>.dev.<stamp>) links the release it's packed for, which isn't there until it's tagged: a
-      404 says so, where the root would silently be the release before's. The local default is no release, so the root.
+      Each release's docs are at /v/<version>/, built from its tag and named without build metadata, so what a package
+      links is its own version's. A pre-release pack (<version>.dev.<stamp>) links the release it's packed for, which
+      isn't there until it's tagged: a 404 says so, where the root would silently be the release before's. The local
+      default is no release, so the root.
     -->
-    <_LeveeRelease>$([System.Text.RegularExpressions.Regex]::Replace('$(Version)', '\.dev\.\d+$', ''))</_LeveeRelease>
+    <_LeveeRelease>$([System.Text.RegularExpressions.Regex]::Replace('$(Version)', '(\.dev\.\d+)?(\+.*)?$', ''))</_LeveeRelease>
     <LeveeDocs>https://rkingon.github.io/Levee/</LeveeDocs>
-    <LeveeDocs Condition="'$(_LeveeRelease.EndsWith(`-dev`))' != 'true'">$(LeveeDocs)v/$(_LeveeRelease)/</LeveeDocs>
+    <LeveeDocs Condition="'$(_LeveeRelease)' != '$(_LeveeLocalVersion)'">$(LeveeDocs)v/$(_LeveeRelease)/</LeveeDocs>
     <Authors>rkingon</Authors>
     <Copyright>Copyright (c) rkingon</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

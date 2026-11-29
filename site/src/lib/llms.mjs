@@ -15,10 +15,13 @@ const describe = (...args) => {
 	}
 };
 
+// The deploy names the tag it builds (scripts/versions.mjs), since a commit two tags share describes as either.
+const given = process.env.LEVEE_DOCS_TAG;
 // A build at a tag is that release's docs; any other commit can be ahead of every release.
-export const tagged = describe('--exact-match') !== undefined;
+export const tagged = given !== undefined || describe('--exact-match') !== undefined;
 // CI checks out with full history, so the latest release tag is reachable; a shallow or tagless clone has none.
-export const version = describe('--abbrev=0') ?? 'unreleased';
+export const version = given?.slice(1).split('+')[0] ?? describe('--abbrev=0') ?? 'unreleased';
+export const tag = given ?? (tagged ? `v${version}` : undefined);
 
 const byOrder = (a, b) =>
 	(a.data.sidebar?.order ?? Infinity) - (b.data.sidebar?.order ?? Infinity) || a.id.localeCompare(b.id);

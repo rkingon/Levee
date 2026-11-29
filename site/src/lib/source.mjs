@@ -8,6 +8,9 @@ export const site = 'https://rkingon.github.io';
 export const base = process.env.LEVEE_DOCS_BASE ?? '/Levee/';
 export const origin = site + base;
 export const versions = `${site}/Levee/v/`;
+
+// A page's link to the site reads its own tree, as its relative links do: a release's docs never send a reader to another's.
+export const ownTree = (line, to) => line.replace(/https:\/\/rkingon\.github\.io\/Levee\/(?!v\/)/g, to);
 export const description = 'The .NET framework that keeps your AI in check.';
 export const root = fileURLToPath(new URL('../../../', import.meta.url));
 export const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
