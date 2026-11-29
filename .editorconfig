@@ -28,3 +28,12 @@ dotnet_diagnostic.CA2007.severity = none
 [src/**.cs]
 # Levee is C#-only: VB's keywords (Error) don't constrain its names.
 dotnet_diagnostic.CA1716.severity = none
+
+[docs/Examples/**/Migrations/**.cs]
+# dotnet ef's style, as a scaffolded app's .editorconfig marks it. Levee's rules still hold here.
+generated_code = true
+
+[docs/Examples/Examples.Tests/**.cs]
+# Test names read as sentences, and xunit needs public classes.
+dotnet_diagnostic.CA1707.severity = none
+dotnet_diagnostic.CA1515.severity = none

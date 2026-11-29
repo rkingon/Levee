@@ -1,42 +1,205 @@
 # Testing
 
-<!-- guide: stub -->
-
 ## Levee decides
 
-Tests split three ways. An aggregate is tested in memory; a handler directly, with fakes of its ports; the pipeline
-against Postgres, since what it guarantees lives there. `Levee.Testing` starts one as production has it:
+An operation is tested the way it runs: sent through the dispatcher of the Host's own composition, on Postgres as
+production has it, as the app's least-privilege role. What the pipeline guarantees (authorization, the scope's
+row-level security, the audit, the commit) lives in that composition and that database, so a test that fakes either
+proves none of it.
 
 ## You write
 
-```csharp
-await using var postgres = await LeveePostgres.StartAsync(new()
-{
-    Migrate = async (owner, ct) => { await using var db = new AppDbContext(Options(owner)); await db.Database.MigrateAsync(ct); },
-    Sql = LeveeSchema.Isolation("notes", "tenant_id", "uuid"),
-    Jobs = true,                                    // Oxbow's tables and grants, for an app that registers AddLeveeOxbow
-});
-// postgres.App: the app's role, for AddLeveePostgres<AppDbContext>(); postgres.Owner: past row-level security.
-```
+`dotnet levee new` scaffolds the fixture every pipeline test shares, `tests/<Name>.Tests/PipelineFixture.cs`: the Host's
+own composition (`WebApplicationFactory<Entry>`) on `LeveePostgres`, migrated as the owner, connected as the app's role.
+This is the scaffold's, with the owner's connection kept for assertions and undeclared errors refused:
 
-`Migrate` is the owner's, as the app's Tool runs it: EF's migrations, or SQL files over the owner's connection string.
-`LeveeSchema = false` and `JobsSchema = false` leave Levee's schema and Oxbow's tables to it, each on its own. `Grants`
-follows Levee's (and Oxbow's), and `Database` names the database as the app's own owner SQL does. A second container (a
-mail sink) is the fixture's own, beside it. `dotnet levee new`'s `tests/<Name>.Tests/PipelineFixture.cs` starts the Host's
-own composition on it (`WebApplicationFactory<Entry>`), one for every pipeline test, and sends the scaffold's operation
-through the dispatcher.
+<!-- snippet: pipeline-fixture -->
+```csharp
+public sealed class PipelineFixture : IAsyncLifetime
+{
+    public const string Name = "Pipeline";
+
+    private readonly WebApplicationFactory<Entry> _app = new();
+    private LeveePostgres? _postgres;
+
+    public WebApplicationFactory<Entry> Host { get; private set; } = null!;
+
+    /// <summary>The owner's connection: what the database holds, past row-level security.</summary>
+    public string Owner => _postgres!.Owner;
+
+    public async ValueTask InitializeAsync()
+    {
+        _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
+        {
+            Migrate = async (owner, ct) =>
+            {
+                await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
+                await db.Database.MigrateAsync(ct);
+            },
+            Jobs = true,
+        }, TestContext.Current.CancellationToken);
+        Host = _app.WithWebHostBuilder(host => host.UseSetting("ConnectionStrings:Postgres", _postgres.App));
+        Host.Services.GetRequiredService<LeveeOptions>().RefuseUndeclaredErrors = true;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _app.DisposeAsync();
+        if (_postgres is not null)
+        {
+            await _postgres.DisposeAsync();
+        }
+    }
+}
+
+[CollectionDefinition(PipelineFixture.Name)]
+public sealed class Pipeline : ICollectionFixture<PipelineFixture>;
+```
+<!-- end-snippet -->
+
+A test joins its collection, makes a principal in a tenant of its own, and sends operations as it:
+
+<!-- snippet: pipeline-test -->
+```csharp
+[Collection(PipelineFixture.Name)]
+public sealed class CreateNoteTests(PipelineFixture pipeline)
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private Dispatcher Dispatcher => pipeline.Host.Services.GetRequiredService<Dispatcher>();
+
+    private static Member NewMember() => new("ada", $"acme-{Guid.NewGuid():N}");
+
+    [Fact]
+    public async Task A_member_writes_a_note_in_their_own_tenant()
+    {
+        var ada = NewMember();
+
+        var created = await Dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "Hello"), ada, Ct);
+
+        Assert.True(created.IsSuccess, created.Error?.Message);
+        Assert.Equal("Hello", created.Value.Text);
+    }
+
+    [Fact]
+    public async Task A_member_is_refused_another_tenant()
+    {
+        var ada = NewMember();
+
+        var created = await Dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), $"globex-{Guid.NewGuid():N}", "Hello"), ada, Ct);
+
+        Assert.Equal((ErrorKind.Forbidden, "access.denied"), (created.Error!.Kind, created.Error.Code));
+    }
+
+    [Fact]
+    public async Task A_note_too_long_is_refused_and_nothing_is_written()
+    {
+        var ada = NewMember();
+
+        var created = await Dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, new string('x', 2001)), ada, Ct);
+
+        Assert.Equal("notes.too_long", created.Error!.Code);
+        Assert.Equal(0L, await NotesIn(ada.Tenant));
+    }
+
+    // As the owner: what's there, whatever row-level security would show a caller.
+    private async Task<long> NotesIn(string tenant)
+    {
+        await using var owner = new NpgsqlConnection(pipeline.Owner);
+        await owner.OpenAsync(Ct);
+        await using var count = new NpgsqlCommand("select count(*) from notes where \"Tenant\" = $1", owner) { Parameters = { new() { Value = tenant } } };
+        return (long)(await count.ExecuteScalarAsync(Ct))!;
+    }
+}
+```
+<!-- end-snippet -->
+
+## One Host, a tenant per test
+
+The fixture is a collection fixture: a run starts one container and one Host, not one per class. Tests don't clean up
+after each other; each keeps to a tenant no other test names (`acme-{Guid}`), and row-level security keeps every other
+test's rows out of what it reads, as it keeps one customer's out of another's. A test that needs an empty platform (a
+platform operation over every tenant) asserts on its own tenants' rows, never on a count of all of them.
+
+`Entry` is a type of the Host's own (`public sealed class Entry;`), not `Program`: every web Host's top-level `Program`
+is public and unnamespaced, so a Test project that references two Hosts can't name either's.
+
+## Through the dispatcher, as a principal
+
+`Dispatcher.SendAsync(operation, principal, ct)` is the whole pipeline: the access policy, admission, the scope, the
+unit of work, the handler, the audit and the commit. The principal is one the Host's authentication makes (`Member`
+above); a test constructs it directly, since how a request becomes one is the Host's code, not the operation's. HTTP and
+MCP are projections of the catalog with no logic of their own, so an operation's test needs neither; a test of the
+Host's own authentication sends a request through `Host.CreateClient()`.
+
+A failure is asserted by its kind and code (`created.Error!.Code`), the contract a client branches on, never by its
+message.
+
+## Only declared errors
+
+The fixture sets `RefuseUndeclaredErrors` on the Host's own `LeveeOptions`: a handler failing with a code its operation
+doesn't declare is answered `internal` instead of only logged, so every path a test takes is held to the catalog. The
+build already refuses a literal undeclared code (LEVEE110); this catches the ones it can't see, from a domain method or
+a helper. Production keeps the code and logs it ([Failures](failures.md#what-holds-it)).
+
+## What the database holds
+
+`LeveePostgres.Owner` connects as the owner, past row-level security: the place to assert what was written, or wasn't
+(a refused write left no row; the audit names the operation). `LeveePostgres.App` is the app's role, and the only
+connection string the Host is given.
+
+`LeveePostgres` makes the database from the definitions `dotnet levee db schema` and `db grants` print, so a fixture of
+the app's own (its own container, roles, migrations and grants) adds nothing but a copy that drifts. `LeveePostgresOptions`
+says how it's made, in the order it's made:
+
+- `LeveeSchema` (on) runs Levee's schema first, as `dotnet levee db schema` prints it, in `Schema`. Off when the app's
+  migrations add it (`migrationBuilder.AddLeveeSchema()`).
+- `Jobs` installs Oxbow's tables (unless `JobsSchema` is off, for migrations that install them) and grants them. The
+  scaffolded Host works the default queue, so it doesn't start without them.
+- `Migrate` is the app's schema, run with the owner's connection string as the app's Tool runs it: EF's migrations,
+  or the app's SQL files.
+- `Sql` runs as the owner after `Migrate`: seed rows, or isolation a migration doesn't add.
+- `Grants` runs after Levee's grants to `Role`: another package's, or the app's own narrowing.
+- `Database` names the database as the app's owner SQL does (`grant connect on database billing`).
+
+Every setting is in [Options](reference/options.md#leveepostgresoptions).
+
+## Testing an adapter
+
+An adapter that calls a vendor is tested as the app composes it, with the vendor's wire the one thing faked: a fake
+primary handler for every client, and everything above it (the typed client, its retries, its reading of the answer,
+the adapter's mapping) is production's ([Vendor calls](providers.md#testing-an-adapter)). A pipeline test that reaches
+an adapter fakes the same wire, in the Host's composition (`ConfigureTestServices`). A port with several adapters is
+pointed at one by its setting, as a deployment would (`UseSetting("Providers:HomePrices", "fixed")`).
+
+## Jobs and processes
+
+The fixture's Host works its queues as production's does, so a job an operation enqueues commits with it and runs on the
+Host's own worker afterward, as a `JobPrincipal` for whoever enqueued it, through the same pipeline. The send returns at
+the commit, before the job runs: a test waits for what the job did (a row, a vendor's fake having been sent something),
+with a deadline. A process runs as a job, each step an operation it sends, and is tested the same way: start it, then
+wait for the state its operations commit.
 
 ## What holds it
 
-To be written: what the scaffold's pipeline test proves (the Host's own composition, on Postgres as production has it),
-and why a test runs as the app's role, never the owner. Test projects are held to no code rule, and nothing that ships
-references them ([roles](reference/roles.md)).
+- **The build:** `Levee.Testing` in any project but a Test or TestSupport one fails the build (LEVEE002), so what ships
+  never starts a container. Test projects are held to no code rule, and nothing that ships references them
+  ([roles](reference/roles.md)).
+- **The database:** the app's role is no superuser, doesn't bypass row-level security and owns nothing, so a test's
+  queries are held as production's are. Levee refuses the first operation of a role that row-level security doesn't
+  bind ([the runtime role](postgres.md#the-runtime-role)), so a Host given the owner's connection string runs nothing.
+- **The fixture:** `LeveePostgres.StartAsync` refuses options that can't make the database production has, with what to
+  write instead ([Testing](reference/startup-checks.md#testing)).
 
 ## Your choice
 
-To be written: what an app fakes (its ports) and what it never does (Levee's unit of work), and `RefuseUndeclaredErrors`
-([Failures](failures.md#what-holds-it)).
+`LeveePostgresOptions`: the image (`postgres:17-alpine` by default, or production's), the role, the database's name,
+where the schema comes from. What a test fakes is the app's: a vendor's wire, the clock (`TimeProvider`), a port's
+adapter by its setting. Levee's unit of work, the dispatcher and Postgres are never faked.
 
 ## Not here
 
-To be written.
+- [LEVEE110 following a handler's helpers](decisions/levee110-follows-no-helpers.md): `RefuseUndeclaredErrors` in
+  tests.
+- [Scaffolding an adapter whose actions act at the vendor](decisions/scaffolding-adapters-whose-actions-act.md): open;
+  such an action is sent only from an External operation, so its test is a pipeline test.

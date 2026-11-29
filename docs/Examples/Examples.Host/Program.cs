@@ -6,10 +6,14 @@ using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Oxbow;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(builder.Configuration.GetConnectionString("Postgres")));
+var postgres = builder.Configuration.GetConnectionString("Postgres")
+    ?? throw new InvalidOperationException("ConnectionStrings:Postgres is required: the app's role, which owns nothing and doesn't bypass row-level security.");
+builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres));
+builder.Services.AddDbContext<AppDbContext>((services, options) => options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>()));
 
 // begin-snippet: host
 builder.Services.AddLeveeOperations(builder.Configuration); // generated: the catalog, the dispatcher, every handler and adapter, ports bound

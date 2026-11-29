@@ -124,6 +124,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   is refused with its fix before a grant fails on them.
 - `LeveePostgresOptions.Database`: the database's name, so the app's own owner SQL that names it
   (`grant connect on database billing to app`) runs in a test as it does in production. It was always `postgres`.
+- `Jobs` with Oxbow's tables installed by nothing is refused as `InvalidOperationException` with its fix, declared on
+  the [startup checks](docs/reference/startup-checks.md#testing) page, rather than as a Postgres exception raised by SQL.
 
 ### Generator and analyzers
 - LEVEE012 refuses Levee's own ports (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the `Dispatcher`,
@@ -254,6 +256,11 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   analyzer's role graph), the error codes (`LeveeErrors`, each now declaring its kind; whether it's transient is `Error.Transient`'s answer), the startup checks (each
   declared once and raised from where it's declared: the aggregate refusals first) and the options types. The README's
   package table is each package's description; its version is the package's, named as it's packed.
+- [Testing](docs/testing.md) is written: an operation is tested through the dispatcher of the Host's own composition, on
+  `LeveePostgres` as the app's role, each test in a tenant of its own, undeclared errors refused, with what the database
+  holds read as the owner; adapters, jobs and processes the same way. Its fixture and test are `docs/Examples/Examples.Tests`,
+  run against Postgres in the suite, beside an Examples Host that now starts (its data source, settings, `Entry`, a
+  member's access) and an EF migration that isolates its table. The brief's need for a pipeline test points at it.
 - Every link, the brief's docs included, is checked against the pages and headings the site serves.
 - The decisions are a file each in `docs/decisions/` (status, release, where they came from, and why), from which the
   site generates their index and "Why doesn't Levee…?". The roadmap is `docs/roadmap.md`, how a release ships is

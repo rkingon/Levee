@@ -238,8 +238,8 @@ internal static partial class ReferencePages
 
             {Marker("each StartupCheck in Levee's packages")}
 
-            What Levee refuses as an app starts, before its first operation, each with what's wrong, then `Fix:` and the shape to
-            write. "…" is what the check names from the app it found.
+            What Levee refuses as an app starts, before its first operation, or as `Levee.Testing` makes a test's database, each
+            with what's wrong, then `Fix:` and the shape to write. "…" is what the check names from the app it found.
 
             """);
         foreach (var area in Checks().GroupBy(c => c.Area, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
