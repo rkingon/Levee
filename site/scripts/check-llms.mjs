@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { manifest, origin, pages as publishedPages, rules } from '../src/lib/source.mjs';
+import mermaid from 'mermaid';
+import { manifest, origin, pages as publishedPages, read, rules } from '../src/lib/source.mjs';
 import { smallWithout } from '../src/lib/llms.mjs';
 import { leaks, quoted } from './leaks.mjs';
 
@@ -103,6 +104,17 @@ if (fs.existsSync(trials)) {
 	}
 } else {
 	console.log(`check-llms: no trials at ${trials} (LEVEE_TRIALS), so the leak check is skipped.`);
+}
+
+// The site renders a diagram in the browser, so a fence Mermaid can't parse builds clean and shows an error to readers.
+for (const { source } of published) {
+	for (const [, diagram] of read(source).matchAll(/^```mermaid\n([\s\S]*?)\n```/gm)) {
+		try {
+			await mermaid.parse(diagram);
+		} catch (e) {
+			fail(`${source} has a Mermaid diagram that doesn't parse: ${String(e.message).split('\n').slice(0, 3).join(' ')}`);
+		}
+	}
 }
 
 if (failures.length) {

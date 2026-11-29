@@ -40,6 +40,8 @@ public sealed class SquadTests(PostgresFixture postgres) : IClassFixture<Postgre
                   ratio double precision not null default 0, marks integer[], status hand_status not null default 'pending',
                   labels hstore not null default '', calendar boolean not null default true,
                   span interval generated always as (case when calendar then interval '1 day' else interval '24 hours' end) stored,
+                  shift interval generated always as (case when calendar then interval '1 day' else interval '24 hours' end) stored,
+                  pin text, hint text generated always as (case when calendar then null else 'kept' end) stored,
                   doc json not null, meta jsonb not null);
                 {LeveeSchema.Isolation("squad_hands", "tenant")}
                 {LeveeSchema.ChildOf("squad_hands", "squad_id", "squads", "id", "tenant")}
@@ -147,6 +149,72 @@ public sealed class SquadTests(PostgresFixture postgres) : IClassFixture<Postgre
             () => Assert.Equal("\"1 day\"", span),
             () => Assert.Equal("\"24:00:00\"", spanChanged),
             () => Assert.Equal("", labelsChanged));
+    }
+
+    /// <summary>
+    /// A secret column the store generates is never read, so a digest the store makes of it says whether it changed: an
+    /// edit that leaves it as it was keeps nothing of it, and one that moves it keeps its marker on both sides.
+    /// </summary>
+    [Fact]
+    public async Task A_secret_column_the_store_generates_is_in_a_hands_history_only_when_it_changed()
+    {
+        using var host = await BuildAsync();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var squad = long.Parse((await dispatcher.SendAsync(new SquadProbe(tenant, "form", null), ada, Ct)).Value, System.Globalization.CultureInfo.InvariantCulture);
+
+        Assert.True((await dispatcher.SendAsync(new SquadProbe(tenant, "add-shaped", squad), ada, Ct)).IsSuccess, Logged);
+        Assert.True((await dispatcher.SendAsync(new SquadProbe(tenant, "edit-shaped-call", squad), ada, Ct)).IsSuccess, Logged);
+        Assert.True((await dispatcher.SendAsync(new SquadProbe(tenant, "elapse-edited", squad), ada, Ct)).IsSuccess, Logged);
+
+        var id = await postgres.TextAsync("select id::text from squad_hands where squad_id = $1 and call = 'edited'", squad);
+        Task<string> Changed(string has) => postgres.TextAsync(
+            $"select coalesce(string_agg(changes::text, ' | '), '') from levee_audit_part where part_table = 'squad_hands' and part_id = $1 and change = 'changed' and changes ? '{has}'", id);
+        Assert.Equal("{\"Call\": {\"to\": \"edited\", \"from\": \"shaped\"}}", await Changed("Call"));
+        Task<string> Window(string side) => postgres.TextAsync(
+            $"select changes #>> '{{Window,{side}}}' from levee_audit_part where part_table = 'squad_hands' and part_id = $1 and change = 'changed' and changes ? 'Calendar'", id);
+        Assert.Equal(("[secret]", "[secret]"), (await Window("from"), await Window("to")));
+    }
+
+    /// <summary>
+    /// Whether a marked column of a changed hand changed is the store's to say: its value, or a digest of it, is in no result
+    /// the audit's queries read, whether it's equal, unequal, or null on either side.
+    /// </summary>
+    [Fact]
+    public async Task A_marked_column_is_told_changed_by_the_store_and_its_value_never_leaves_it()
+    {
+        using var host = await BuildAsync();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var heard = new System.Collections.Concurrent.ConcurrentQueue<string?>();
+        Levee.EntityFrameworkCore.Aggregates.AuditRead.Value = heard.Enqueue;
+        var squad = long.Parse((await dispatcher.SendAsync(new SquadProbe(tenant, "form", null), ada, Ct)).Value, System.Globalization.CultureInfo.InvariantCulture);
+
+        foreach (var (act, text) in new (string, string?)[] { ("add-shaped", null), ("set-pin", "1234"), ("set-pin", "5678"), ("edit-shaped-call", null), ("set-pin", null), ("elapse-edited", null) })
+        {
+            Assert.True((await dispatcher.SendAsync(new SquadProbe(tenant, act, squad, text), ada, Ct)).IsSuccess, Logged);
+        }
+        Levee.EntityFrameworkCore.Aggregates.AuditRead.Value = null;
+
+        var id = await postgres.TextAsync("select id::text from squad_hands where squad_id = $1 and call = 'edited'", squad);
+        Task<long> Changed(string column) => postgres.CountAsync(
+            $"select count(*) from levee_audit_part where part_table = 'squad_hands' and part_id = $1 and change = 'changed' and changes ? '{column}'", id);
+        // Null to 1234, 1234 to 5678 and 5678 to null are changes; the edit of the call alone changes none of them.
+        Assert.Equal((3L, 1L, 1L), (await Changed("Pin"), await Changed("Window"), await Changed("Hint")));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_audit_part where part_id = $1 and changes::text ~ '1234|5678|kept'", id));
+        // What the audit's queries read: never a marked value, its rendering, or an md5 of either.
+        // The marked values no unmarked column shares (Window's interval is Span's too, which is read as it should be).
+        var marked = new[] { "1234", "5678", "kept", "b-1234" }
+            .SelectMany(v => new[] { v, $"\"{v}\"", $"v\"{v}\"" }).ToList();
+        var forbidden = marked.ToHashSet(StringComparer.Ordinal);
+        foreach (var value in marked)
+        {
+            forbidden.Add(await postgres.TextAsync("select md5($1)", value));
+        }
+        Assert.NotEmpty(heard);
+        Assert.Contains("changed", heard);
+        Assert.Contains("same", heard);
+        Assert.DoesNotContain(heard, v => v is not null && forbidden.Contains(v));
     }
 
     /// <summary>
@@ -390,6 +458,20 @@ public sealed class Hand2
     /// <summary>The store's, from <see cref="Calendar"/>: a day, or 24 hours, which .NET reads as one span.</summary>
     public TimeSpan Span { get; private set; }
 
+    /// <summary>The store's too, and secret: its value is never read, so whether it changed is the store's to say.</summary>
+    [Secret]
+    public TimeSpan Window { get; private set; }
+
+    /// <summary>The app's own secret, which may be absent.</summary>
+    [Secret]
+    public string? Pin { get; private set; }
+
+    /// <summary>The store's, absent until the calendar's off, and secret.</summary>
+    [Secret]
+    public string? Hint { get; private set; }
+
+    public void SetPin(string? pin) => Pin = pin;
+
     public void Shape()
     {
         Call = "shaped";
@@ -465,6 +547,9 @@ internal sealed class SquadsDb(DbContextOptions<SquadsDb> options) : DbContext(o
             e.Property(h => h.Labels).HasColumnName("labels");
             e.Property(h => h.Calendar).HasColumnName("calendar");
             e.Property(h => h.Span).HasColumnName("span").HasComputedColumnSql("case when calendar then interval '1 day' else interval '24 hours' end", stored: true);
+            e.Property(h => h.Pin).HasColumnName("pin");
+            e.Property(h => h.Hint).HasColumnName("hint").HasComputedColumnSql("case when calendar then null else 'kept' end", stored: true);
+            e.Property(h => h.Window).HasColumnName("shift").HasComputedColumnSql("case when calendar then interval '1 day' else interval '24 hours' end", stored: true);
         });
     }
 }
@@ -508,6 +593,15 @@ internal sealed class SquadProbeHandler(ISquads squads, IFlush flush) : IOperati
             }
             case "edit-shaped":
                 (await squads.FindAsync(operation.Squad!.Value, ct)).Hands.Single(h => h.Call == "shaped").Elapse();
+                break;
+            case "edit-shaped-call":
+                (await squads.FindAsync(operation.Squad!.Value, ct)).Hands.Single(h => h.Call == "shaped").Edit();
+                break;
+            case "set-pin":
+                (await squads.FindAsync(operation.Squad!.Value, ct)).Hands.Single(h => h.Call is "shaped" or "edited").SetPin(operation.Text);
+                break;
+            case "elapse-edited":
+                (await squads.FindAsync(operation.Squad!.Value, ct)).Hands.Single(h => h.Call == "edited").Elapse();
                 break;
             case "add-inexact-then-edit":
             {

@@ -20,7 +20,7 @@ public sealed record AddMember(Guid Team, string Tenant, Guid Member, [property:
 }
 
 [Operation("teams.remove_member", "member", Summary = "Takes a member off a team.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent,
-    Errors = ["team.missing"])]
+    Errors = ["team.missing", "team.lead"])]
 public sealed record RemoveMember(Guid Team, string Tenant, Guid Member) : IOperation<TeamView>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;

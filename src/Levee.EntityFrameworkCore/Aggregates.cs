@@ -220,6 +220,11 @@ internal sealed class AggregateLanguage
             {
                 return AggregateChecks.RootKeyType.Format(name, navigation.Name, key.ClrType.Name);
             }
+            // Its children's changes are kept under the root's name in the audit, which names a root by a uuid or integer key alone.
+            if (AuditedAggregate.Keyed(root) is null)
+            {
+                return AggregateChecks.RootKeyUnaudited.Format(name, navigation.Name, AuditedAggregate.StoreType(key));
+            }
             var table = Aggregates.TableOf(root);
             if (!_touches.ContainsKey(root))
             {
@@ -583,6 +588,13 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
             : Column.Of(Part.Type);
 
         /// <summary>
+        /// The columns read from the store for it: of a row changed, every recorded one, a marked one only as whether the store
+        /// says it changed (<see cref="Marking"/>); of one added or removed, the unmarked ones, a marked one's marker being all it
+        /// keeps.
+        /// </summary>
+        public IReadOnlyList<Column> Read => State == EntityState.Modified ? Recorded : [.. Recorded.Where(c => !c.Marked)];
+
+        /// <summary>
         /// The row's columns as Postgres renders them (<c>to_jsonb</c>), before EF wrote (a row changed or removed) and after (one
         /// added or changed): what the table holds, whatever .NET would read it as.
         /// </summary>
@@ -608,9 +620,9 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         foreach (var column in write.Recorded)
         {
             var (before, after) = (write.Before?.GetValueOrDefault(column), write.After?.GetValueOrDefault(column));
-            // Changed as the table says: jsonb's rendering is canonical, so the same value reads the same (a map in any key order).
-            // A marked column is never read, so one EF writes is kept as written, by its marker.
-            if (write.State == EntityState.Modified && !column.Marked && string.Equals(before, after, StringComparison.Ordinal))
+            // Changed as the table says: jsonb's rendering is canonical, so the same value reads the same (a map in any key order);
+            // a marked column as the store compared it, its value never read.
+            if (write.State == EntityState.Modified && (column.Marked ? after != MarkedChanged : string.Equals(before, after, StringComparison.Ordinal)))
             {
                 continue;
             }
@@ -1112,8 +1124,8 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         foreach (var group in parts.Where(p => p.State != EntityState.Deleted).GroupBy(p => p.Part))
         {
             var part = group.Key;
-            var rows = await StoredAsync(db, part, part.Key, group.Select(p => p.Entry.Property(part.Key.Name).CurrentValue),
-                group.Select(p => (p.Entry.Property(part.Key.Name).CurrentValue, p.Recorded)), async: true, ct);
+            var rows = await StoredAsync(db, part, part.Key, Marking.Compare, group.Select(p => p.Entry.Property(part.Key.Name).CurrentValue),
+                group.Select(p => (p.Entry.Property(part.Key.Name).CurrentValue, p.Read)), async: true, ct);
             foreach (var write in group)
             {
                 (write.Id, write.After) = rows.TryGetValue(Normal(part.Key, Stored(part.Key, write.Entry.Property(part.Key.Name).CurrentValue)), out var row)
@@ -1327,8 +1339,8 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
             {
                 var (key, parent) = (part.Key, part.Parent.Properties[0]);
                 var changing = saving.Where(w => w.Part == part && w.State != EntityState.Added).ToList();
-                var stored = await StoredAsync(db, part, parent, group.Select(r => r.Property(rootKey.Name).CurrentValue),
-                    changing.Select(w => (w.Entry.Property(key.Name).OriginalValue, w.Recorded)), async, ct);
+                var stored = await StoredAsync(db, part, parent, Marking.Capture, group.Select(r => r.Property(rootKey.Name).CurrentValue),
+                    changing.Select(w => (w.Entry.Property(key.Name).OriginalValue, w.Read)), async, ct);
                 var tracked = new Dictionary<object, (EntityEntry Child, object Under)>();
                 foreach (var child in children.Where(c => c.Metadata == part.Type && c.State != EntityState.Added))
                 {
@@ -1343,23 +1355,23 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
                     }
                     tracked[Normal(key, Stored(key, child.Property(key.Name).OriginalValue))] = (child, under);
                 }
-                var missing = stored.Count(r => !tracked.ContainsKey(r.Key));
+                // Each root missing rows is judged on its own: another root of the save read otherwise says nothing about this one.
+                var missing = stored.Where(r => !tracked.ContainsKey(r.Key)).GroupBy(r => Normal(rootKey, r.Value.By)).ToDictionary(g => g.Key, g => g.Count());
                 var extra = tracked.Count(t => !stored.ContainsKey(t.Key));
                 // A row the table holds that the context never loaded: how this operation loaded the aggregate, if what it holds
                 // of the children was read at the root's version it's held to (a concurrent insert through a unit of work moves
                 // that version, and fails at the lock first); otherwise they were read at another version (the root reloaded
                 // since, the children read before it), and the aggregate changed under them.
-                if (missing > 0)
+                if (missing.Count > 0)
                 {
-                    var stale = group.Where(r => !Current(unit, r, tracked.Values.Where(t => Equals(t.Under,
-                        Normal(rootKey, Stored(rootKey, r.Property(rootKey.Name).CurrentValue)))).Select(t => t.Child))).ToList();
-                    if (stale.Count > 0)
+                    object Id(EntityEntry root) => Normal(rootKey, Stored(rootKey, root.Property(rootKey.Name).CurrentValue));
+                    if (group.Where(r => missing.ContainsKey(Id(r))).Any(r => !Current(unit, r, tracked.Values.Where(t => Equals(t.Under, Id(r))).Select(t => t.Child))))
                     {
                         throw new DbUpdateConcurrencyException(
                             $"{group.Key.ClrType.Name}'s {part.Navigation.Name} in the table aren't the ones this operation read, and what it holds of them "
                             + $"was read at another version of the {group.Key.ClrType.Name} than the one it's held to: they changed since it read them.");
                     }
-                    throw Unloaded(group.Key, part, $"{missing} of its rows not loaded");
+                    throw Unloaded(group.Key, part, $"{missing.Values.Sum()} of its rows not loaded");
                 }
                 // One it holds that the table doesn't was removed since it read it: the aggregate changed under the operation, and a
                 // fresh call reads it whole.
@@ -1387,14 +1399,34 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     }
 
     /// <summary>
+    /// How a marked column of a changed child is told changed without its value, or anything made of it, leaving the
+    /// database: under the root's lock its rendering is kept in a setting local to the transaction (<see cref="Capture"/>);
+    /// after EF writes, the store compares the row's rendering with it and answers only whether they differ, clearing it
+    /// (<see cref="Compare"/>). A digest would leave it: a four-digit PIN has ten thousand, and one links equal values.
+    /// </summary>
+    private enum Marking
+    {
+        Capture,
+        Compare,
+    }
+
+    private const string MarkedChanged = "changed";
+
+    private const string MarkedSame = "same";
+
+    /// <summary>Each value the audit's own queries read, as text: for a test that a marked value, or a digest of one, isn't one.</summary>
+    internal static readonly AsyncLocal<Action<string?>?> AuditRead = new();
+
+    /// <summary>
     /// A child type's rows where <paramref name="by"/> (its key, or its key to the root) is one of <paramref name="values"/>:
     /// each one's key and version, and for each row named in <paramref name="read"/>, the columns named with it, each as
     /// Postgres renders it in JSON (<c>to_jsonb</c>: an enum's label, an interval's own fields, an array's nulls, a map's
     /// pairs; a <c>json</c> column's text as it's kept, which <c>jsonb</c> would rewrite), keyed by the child's key as stored.
-    /// A marked column's value is never selected: what it is stays in the database.
+    /// A marked column's value, or anything made of it, is never selected: see <see cref="Marking"/>.
     /// </summary>
-    private static async Task<Dictionary<object, (string Version, string Id, IReadOnlyDictionary<Column, string?> Columns)>> StoredAsync(DbContext db,
-        Part part, IProperty by, IEnumerable<object?> values, IEnumerable<(object? Key, IReadOnlyList<Column> Columns)> read, bool async, CancellationToken ct)
+    private static async Task<Dictionary<object, (string Version, string Id, object By, IReadOnlyDictionary<Column, string?> Columns)>> StoredAsync(DbContext db,
+        Part part, IProperty by, Marking marking, IEnumerable<object?> values, IEnumerable<(object? Key, IReadOnlyList<Column> Columns)> read, bool async,
+        CancellationToken ct)
     {
         var sql = db.GetService<ISqlGenerationHelper>();
         var table = TableOf(part.Type);
@@ -1402,7 +1434,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         var wanted = new Dictionary<Column, List<object?>>();
         foreach (var (row, columns) in read)
         {
-            foreach (var column in columns.Where(c => !c.Marked))
+            foreach (var column in columns)
             {
                 (wanted.TryGetValue(column, out var keys) ? keys : wanted[column] = []).Add(row);
             }
@@ -1411,32 +1443,54 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         string Render(Column column)
         {
             var name = sql.DelimitIdentifier(column.Property.GetColumnName(table)!);
-            return string.Equals(column.Property.GetColumnType(), "json", StringComparison.OrdinalIgnoreCase) ? $"to_jsonb({name}::text)::text" : $"to_jsonb({name})::text";
+            var rendered = string.Equals(column.Property.GetColumnType(), "json", StringComparison.OrdinalIgnoreCase) ? $"to_jsonb({name}::text)::text" : $"to_jsonb({name})::text";
+            if (!column.Marked)
+            {
+                return rendered;
+            }
+            // Its rendering, a null told apart from any text, kept in a setting of the transaction's own named for its row and column.
+            var (value, slot) = ($"coalesce('v' || {rendered}, 'n')", $"'levee.marked_' || md5(@mark{selected.IndexOf(column)} || to_jsonb({key})::text)");
+            return marking == Marking.Capture
+                ? $"case when set_config({slot}, {value}, true) is null then '' end"
+                : $"case when {value} is distinct from current_setting({slot}, true) "
+                    + $"then case when set_config({slot}, '', true) is not null then '{MarkedChanged}' end "
+                    + $"else case when set_config({slot}, '', true) is not null then '{MarkedSame}' end end";
         }
         await using var command = Command(db,
-            $"select {key}, xmin::text, to_jsonb({key})::text{string.Concat(selected.Select((c, i) => $", case when {key} = any(@read{i}) then {Render(c)} end"))} "
+            $"select {key}, xmin::text, to_jsonb({key})::text, {sql.DelimitIdentifier(by.GetColumnName(table)!)}{string.Concat(selected.Select((c, i) => $", case when {key} = any(@read{i}) then {Render(c)} end"))} "
             + $"from {sql.DelimitIdentifier(table.Name, table.Schema)} where {sql.DelimitIdentifier(by.GetColumnName(table)!)} = any(@values)", []);
         command.Parameters.Add(new Npgsql.NpgsqlParameter("values", Stored(by, values)));
         var reads = new List<HashSet<object>>();
         for (var i = 0; i < selected.Count; i++)
         {
+            if (selected[i].Marked)
+            {
+                command.Parameters.Add(new Npgsql.NpgsqlParameter($"mark{i}", $"{table.Schema}.{table.Name}:{selected[i].Path}:"));
+            }
             command.Parameters.Add(new Npgsql.NpgsqlParameter($"read{i}", Stored(part.Key, wanted[selected[i]])));
             reads.Add(wanted[selected[i]].Select(k => Normal(part.Key, Stored(part.Key, k))).ToHashSet());
         }
-        var rows = new Dictionary<object, (string, string, IReadOnlyDictionary<Column, string?>)>();
+        var rows = new Dictionary<object, (string, string, object, IReadOnlyDictionary<Column, string?>)>();
         await using var reader = async ? await command.ExecuteReaderAsync(ct) : command.ExecuteReader();
         while (async ? await reader.ReadAsync(ct) : reader.Read())
         {
             var id = Normal(part.Key, reader.GetValue(0));
+            if (AuditRead.Value is { } heard)
+            {
+                for (var i = 0; i < reader.FieldCount; i++)
+                {
+                    heard(reader.IsDBNull(i) ? null : Convert.ToString(reader.GetValue(i), CultureInfo.InvariantCulture));
+                }
+            }
             var row = new Dictionary<Column, string?>();
             for (var i = 0; i < selected.Count; i++)
             {
                 if (reads[i].Contains(id))
                 {
-                    row[selected[i]] = reader.IsDBNull(i + 3) ? null : reader.GetString(i + 3);
+                    row[selected[i]] = reader.IsDBNull(i + 4) ? null : reader.GetString(i + 4);
                 }
             }
-            rows[id] = (reader.GetString(1), reader.GetString(2), row);
+            rows[id] = (reader.GetString(1), reader.GetString(2), Normal(by, reader.GetValue(3)), row);
         }
         return rows;
     }

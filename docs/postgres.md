@@ -46,6 +46,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.ToTable("notes");
             e.HasKey(n => n.Id);
         });
+        modelBuilder.MapTeams();
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
     }
 }
@@ -194,7 +195,7 @@ from before is rewritten, and those keep none ([events.md](events.md#where-a-dra
    the admissions, so a refused caller learns nothing of what a key did.
 5. The handler. `IFlush` sends pending writes inside the transaction, so a later query sees them;
    each flush, and the last save, writes every aggregate it changes held to the version it was read at
-   ([Aggregates](aggregates.md)). A save of the context's own (`SaveChanges`, which LEVEE004 refuses) fails the
+   ([what a save does](aggregates.md#what-a-save-does)). A save of the context's own (`SaveChanges`, which LEVEE004 refuses) fails the
    operation, as does a flush that failed, however the handler caught it: every later flush, and the commit, throws the
    same failure.
 6. For a write, the audit record, through `levee_audit_write`, after the last save: who, which operation, its input
@@ -224,10 +225,10 @@ Postgres's refusals come back as Levee's errors:
 A set-based `ExecuteUpdate` or `ExecuteDelete` runs as it's called, past the change tracker: it answers how many rows it
 changed, and a handler that needs one checks the count. It's rolled back and audited with the operation, but the record
 doesn't name what it changed, and an update of a root's table isn't held to the version a caller saw. One of a child
-table is refused, since it would move no root's version.
+table is refused, since it would move no root's version ([bypasses](aggregates.md#bypasses)).
 
 An aggregate's history is read from the audit, `IAggregateHistory.OfAsync(id, ct)`, in the operation's own transaction,
-so row-level security holds it to the operation's scope ([Aggregates](aggregates.md)). It's kept for a root keyed by one
+so row-level security holds it to the operation's scope ([history](aggregates.md#history)). It's kept for a root keyed by one
 `uuid`, `smallint`, `integer` or `bigint` column; the key is copied into the append-only audit, so it's a surrogate,
 never a person's data. It's kept by the stored schema and table, so a migration that renames a root's table leaves its
 history under the old name. Records from before an installation's upgrade to alpha.5 name no aggregate.

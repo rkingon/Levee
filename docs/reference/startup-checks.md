@@ -145,6 +145,12 @@ write. "…" is what the check names from the app it found.
 … holds child rows (…) but is keyed by …, where a root holding children is keyed as every save orders and reads it alike. Fix: key … by a Guid (from context.NewId()), a number or text, or a typed id over one (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))).
 ```
 
+### Root key unaudited
+
+```text wrap
+… holds child rows (…) but is keyed by a … column, where the audit names a root holding children by a uuid or integer key: its children's changes would be kept under no aggregate. Fix: key … by a Guid (from context.NewId()) or an integer, stored as one, or a typed id over one (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))); a natural key is a unique index beside it.
+```
+
 ### Root table
 
 ```text wrap

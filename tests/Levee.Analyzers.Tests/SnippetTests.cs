@@ -20,12 +20,19 @@ public sealed partial class SnippetTests
     {
         var source = await File.ReadAllTextAsync(Path.Combine(Wrong, file), TestContext.Current.CancellationToken);
         var (rule, role) = Header().Match(source) is { Success: true } header ? (header.Groups["rule"].Value, header.Groups["role"].Value)
-            : throw new InvalidOperationException($"{file} opens with neither // fires: LEVEEnnn nor // role: Role.");
+            : throw new InvalidOperationException($"{file} opens with neither // fires: LEVEEnnn (or nothing) nor // role: Role.");
         var (start, end) = Region(file, source);
 
         // As the project's ImplicitUsings has them, on a line of their own before the file's.
-        var output = await Probe.CompileAsync(new Probe.Settings(role, Path: file), ImplicitUsings + "\n" + source, "Wrong", ReferencesOf(role));
+        // As the solution builds its projects: nullable on, every warning an error.
+        var output = await Probe.CompileAsync(new Probe.Settings(role, Path: file, WarningsAsErrors: true), ImplicitUsings + "\n" + source, "Wrong", ReferencesOf(role));
 
+        // A shape no rule can judge (where an invariant lives) compiles clean, so the page shows code that runs, wrong for the reason it gives.
+        if (rule == Nothing)
+        {
+            Assert.Empty(output.Errors);
+            return;
+        }
         Assert.All(output.Errors, e => Assert.Equal(rule, e.Id));
         Assert.Contains(output.Errors, e => e.Location.GetLineSpan().StartLinePosition.Line - 1 is var line && line > start && line < end);
     }
@@ -54,7 +61,9 @@ public sealed partial class SnippetTests
     private const string ImplicitUsings =
         "global using System; global using System.Collections.Generic; global using System.Linq; global using System.Threading; global using System.Threading.Tasks;";
 
-    [GeneratedRegex(@"\A// fires: (?<rule>LEVEE\d{3})\r?\n// role: (?<role>\w+)\r?\n")]
+    private const string Nothing = "nothing";
+
+    [GeneratedRegex(@"\A// fires: (?<rule>LEVEE\d{3}|nothing)\r?\n// role: (?<role>\w+)\r?\n")]
     private static partial Regex Header();
 
     /// <summary>

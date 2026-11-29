@@ -58,7 +58,11 @@ internal sealed class RemoveMemberHandler(ITeams teams, IFlush flush) : IOperati
         {
             return TeamViews.Missing;
         }
-        team.Remove(operation.Member);
+        var removed = team.Remove(operation.Member);
+        if (!removed.IsSuccess)
+        {
+            return removed.Error;
+        }
         await flush.FlushAsync(ct);
         return TeamViews.View(team);
     }

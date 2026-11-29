@@ -18,9 +18,14 @@ public sealed class SampleDbContext(DbContextOptions<SampleDbContext> options) :
     /// What the schema's owner runs; the RLS policies are Levee's. A team's members are its child rows: each carries its team's
     /// scope, held to it by a key over both, isolated as the team is.
     /// </summary>
-    public static string Sql { get; } = $"""
+    public static string Sql => $"""
         create table {NotesTable} (id uuid primary key, tenant text not null, text text not null, created_at timestamptz not null);
         {LeveeSchema.Isolation(NotesTable, "tenant")}
+
+        """ + TeamsSql;
+
+    /// <summary>A team and its members: each isolated, the members held to their team's scope.</summary>
+    public static string TeamsSql { get; } = $"""
         create table {TeamsTable} (id uuid primary key, tenant text not null, name text not null);
         {LeveeSchema.Isolation(TeamsTable, "tenant")}
         create table {MembersTable} (id uuid primary key, team_id uuid not null references {TeamsTable} (id) on delete cascade, tenant text not null,
