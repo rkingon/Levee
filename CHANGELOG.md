@@ -271,6 +271,9 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   the [startup checks](docs/reference/startup-checks.md); a keyed send's key refusals, an action that acts sent outside an
   External operation, and what a call may send from inside another, on the [run-time
   checks](docs/reference/run-time-checks.md). Their messages are unchanged.
+- [Telemetry](docs/telemetry.md) follows the template: what Levee emits with nothing instrumented and what it never
+  does, the exporter as a compiled snippet (`docs/Examples`' Host now wires it, as the scaffold does), and a section
+  for alpha.5's product events. `#spans` moved to `#operation-spans`, and `#whats-next` to `#product-events`.
 
 ## 0.0.1-alpha.4.2 (2026-11-28)
 
