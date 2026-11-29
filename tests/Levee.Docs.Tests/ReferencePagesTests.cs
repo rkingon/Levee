@@ -27,6 +27,9 @@ public sealed partial class ReferencePagesTests
     public void The_startup_checks_are_the_registry() => Repo.Holds("docs/reference/startup-checks.md", ReferencePages.StartupChecks());
 
     [Fact]
+    public void The_run_time_checks_are_the_registry() => Repo.Holds("docs/reference/run-time-checks.md", ReferencePages.RunTimeChecks());
+
+    [Fact]
     public void The_options_are_the_options_types() => Repo.Holds("docs/reference/options.md", ReferencePages.Options());
 
     [Theory]
@@ -56,12 +59,19 @@ public sealed partial class ReferencePagesTests
     [Fact]
     public void Every_startup_check_says_its_fix_and_is_raised_somewhere()
     {
-        var checks = ReferencePages.Checks();
+        Assert.NotEmpty(ReferencePages.Checks());
+        SaysItsFixAndIsRaised(ReferencePages.Checks());
+    }
+
+    [Fact]
+    public void Every_run_time_check_says_its_fix_and_is_raised_somewhere() => SaysItsFixAndIsRaised(ReferencePages.RunTimeCheckList());
+
+    private static void SaysItsFixAndIsRaised(IReadOnlyList<ReferencePages.Check> checks)
+    {
         var source = string.Concat(Directory.GetFiles(Repo.Path("src"), "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
             .Select(File.ReadAllText));
 
-        Assert.NotEmpty(checks);
         Assert.All(checks, c => Assert.Contains(" Fix: ", c.Message, StringComparison.Ordinal));
         Assert.All(checks, c => Assert.True(source.Contains($"{c.Declared}.{c.Name}.Format(", StringComparison.Ordinal), $"{c.Declared}.{c.Name} is declared but never refuses."));
     }
