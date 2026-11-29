@@ -3,6 +3,9 @@
     <LeveeRole>Application</LeveeRole>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Examples.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Examples.Contracts/Examples.Contracts.csproj" />
     <ProjectReference Include="../Examples.Domain/Examples.Domain.csproj" />
   </ItemGroup>

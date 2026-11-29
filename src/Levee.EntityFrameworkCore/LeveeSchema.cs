@@ -612,7 +612,7 @@ public static class LeveeSchema
     {
         if (!System.Text.RegularExpressions.Regex.IsMatch(name, "^[a-z_][a-z0-9_]{0,62}$"))
         {
-            throw new ArgumentException($"\"{name}\" isn't a Postgres identifier.", parameter);
+            throw new ArgumentException(PostgresChecks.NotAnIdentifier.Format(name, parameter), parameter);
         }
     }
 
@@ -628,11 +628,7 @@ public static class LeveeSchema
     private static string Quoted(string name, string parameter) =>
         System.Text.RegularExpressions.Regex.IsMatch(name, @"^[\p{L}_][\p{L}\p{Nd}_]*\z") ? $"\"{name}\"" : throw Unquotable(name, parameter);
 
-    private static ArgumentException Unquotable(string name, string parameter) => new(
-        $"\"{name}\" isn't a {parameter} name Levee can write: letters, digits and underscores, "
-        + "or schema.table for a table. Fix: pass the name as the model maps it, unquoted, its case kept "
-        + "(EnableScopeIsolation(\"Invoices\", \"TenantId\") for EF's defaults, EnableScopeIsolation(\"billing.invoices\", \"tenant_id\") for snake_case).",
-        parameter);
+    private static ArgumentException Unquotable(string name, string parameter) => new(PostgresChecks.Unquotable.Format(name, parameter), parameter);
 }
 
 public static class LeveeModelBuilderExtensions

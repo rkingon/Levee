@@ -39,3 +39,12 @@ public sealed record CountNotes(string Tenant) : IOperation<int>, IScopedOperati
     string IScopedOperation.ScopeKey => Tenant;
 }
 // end-snippet
+
+[Operation("players.get", "anyone", Summary = "A player.", Unscoped = true)]
+public sealed record GetPlayer(Guid Id) : IOperation<PlayerView>;
+
+// begin-snippet: retired-name
+// Was PlayerView(Guid Id, string Name, int Score = 0)
+[Retired("score")]
+public sealed record PlayerView(Guid Id, string Name);
+// end-snippet

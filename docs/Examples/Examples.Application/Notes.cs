@@ -63,3 +63,9 @@ internal sealed class CountNotesHandler(INoteCounts counts) : IOperationHandler<
 {
     public async Task<Result<int>> HandleAsync(CountNotes operation, OperationContext context, CancellationToken ct) => await counts.CountAsync(ct);
 }
+
+internal sealed class GetPlayerHandler : IOperationHandler<GetPlayer, PlayerView>
+{
+    public Task<Result<PlayerView>> HandleAsync(GetPlayer operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<PlayerView>>(new PlayerView(operation.Id, "Ada"));
+}

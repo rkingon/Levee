@@ -192,7 +192,7 @@ public sealed class CliTests : IDisposable
     [Fact]
     public async Task New_writes_a_project_per_role_on_this_version_of_Levee()
     {
-        var (code, _, error) = await Run(_dir, "new", "Acme.Billing");
+        var (code, _, error) = await Run(_dir, "new", "Acme.Billing", "--no-build");
 
         Assert.Equal((0, ""), (code, error));
         foreach (var (project, role) in new[]
@@ -245,15 +245,20 @@ public sealed class CliTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_dir, "Taken"));
         await File.WriteAllTextAsync(Path.Combine(_dir, "Taken", "keep.txt"), "mine", TestContext.Current.CancellationToken);
 
-        Assert.Equal(1, (await Run(_dir, "new", "acme")).Code);
-        Assert.Equal(1, (await Run(_dir, "new", "Taken")).Code);
-        Assert.Single(Directory.GetFiles(Path.Combine(_dir, "Taken")));
+        var badName = await Run(_dir, "new", "acme");
+        var inUse = await Run(_dir, "new", "Taken");
+
+        Assert.Equal((1, 1), (badName.Code, inUse.Code));
+        Assert.Contains("Fix: PascalCase", badName.Error, StringComparison.Ordinal);
+        Assert.Contains("isn't empty; nothing was written. Fix: name another app, or pass --output", inUse.Error, StringComparison.Ordinal);
+        Assert.Single(Directory.GetFileSystemEntries(Path.Combine(_dir, "Taken")));
+        Assert.Equal([Path.Combine(_dir, "Taken")], Directory.GetFileSystemEntries(_dir));
     }
 
     [Fact]
     public async Task Generate_writes_the_contract_handler_and_test_as_declared()
     {
-        await Run(_dir, "new", "Acme");
+        await Run(_dir, "new", "Acme", "--no-build");
         var app = Path.Combine(_dir, "Acme", "src");
 
         var (code, _, error) = await Run(app, "generate", "operation", "order_lines.add", "AddOrderLine", "--access", "member", "--summary", "Adds a \"line\".",
@@ -286,7 +291,7 @@ public sealed class CliTests : IDisposable
     [Fact]
     public async Task Generate_a_platform_read()
     {
-        await Run(_dir, "new", "Acme");
+        await Run(_dir, "new", "Acme", "--no-build");
 
         var (code, _, _) = await Run(Path.Combine(_dir, "Acme"), "generate", "operation", "tenants.list", "ListTenants", "--access", "admin", "--summary", "Every tenant.", "--platform");
 
@@ -301,7 +306,7 @@ public sealed class CliTests : IDisposable
     [InlineData("--caller-scoped", "CallerScoped = true")]
     public async Task Generate_in_no_scope_or_the_callers(string flag, string declared)
     {
-        await Run(_dir, "new", "Acme");
+        await Run(_dir, "new", "Acme", "--no-build");
 
         var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), "generate", "operation", "status.read", "ReadStatus", "--access", "anyone", "--summary", "The status.", flag);
 
@@ -320,7 +325,7 @@ public sealed class CliTests : IDisposable
     [InlineData("--summary", "s", "--platform", "--errors", "Notes Closed")]
     public async Task Generate_asks_for_what_the_build_would_refuse(params string[] options)
     {
-        await Run(_dir, "new", "Acme");
+        await Run(_dir, "new", "Acme", "--no-build");
 
         var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), ["generate", "operation", "notes.create", "CreateNote", "--access", "member", .. options]);
 
@@ -332,7 +337,7 @@ public sealed class CliTests : IDisposable
     [Fact]
     public async Task Generate_never_overwrites()
     {
-        await Run(_dir, "new", "Acme");
+        await Run(_dir, "new", "Acme", "--no-build");
         string[] generate = ["generate", "operation", "notes.list", "ListNotes", "--access", "member", "--summary", "s", "--platform"];
         await Run(Path.Combine(_dir, "Acme"), generate);
         var handler = Path.Combine(_dir, "Acme", "src", "Acme.Application", "Notes", "ListNotesHandler.cs");
