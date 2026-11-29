@@ -313,6 +313,9 @@ have `Kind` and `Credential` now, virtual, so a principal's `ToString` lists the
   check reads them from `$LEVEE_TRIALS` when it's there, and fails on any eight words of theirs in a row, a quotation
   inside a line or across one included. Line ends are LF in the repository (`.gitattributes`), and the docs' tooling
   reads a CRLF checkout as LF.
+- [Telemetry](docs/telemetry.md) follows the template: what Levee emits with nothing instrumented and what it never
+  does, the exporter as a compiled snippet (`docs/Examples`' Host now wires it, as the scaffold does), and a section
+  for alpha.5's product events. `#spans` moved to `#operation-spans`, and `#whats-next` to `#product-events`.
 
 ## 0.0.1-alpha.4.2 (2026-11-28)
 
