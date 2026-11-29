@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.0.1-alpha.4.2 (unreleased)
+## 0.0.1-alpha.4.2 (2026-11-28)
 
 Fixes to alpha.4.1, from its published repair shop trial (Astra).
 **Upgrading:** a request's span now holds only its route, method, status and protocol: a tag an app adds to it under
@@ -14,8 +14,6 @@ another name, by an enrichment callback or in a handler, is dropped; put it on a
   method's original text, and any other tag an enrichment callback or handler wrote. An allowlist, so what a later
   instrumentation records goes too; held by the same listener `AddLeveeOperations` makes, with nothing for the app to
   write ([docs/telemetry.md](docs/telemetry.md#a-requests-span)).
-
-### Levee.AspNetCore
 
 ### Documentation
 - `docs/telemetry.md`: what a request's span holds, attribute by attribute, and where a client's address belongs instead.
