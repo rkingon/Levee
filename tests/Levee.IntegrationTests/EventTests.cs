@@ -403,5 +403,43 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
         Assert.Equal(1, old.Input!.Value.GetProperty("a").GetInt32());
     }
 
+    [Fact]
+    public async Task The_drains_role_reads_every_scopes_audit_and_nothing_else_and_is_never_the_runtime_role()
+    {
+        var (tenant, ada) = NewTenant();
+        using (var host = Build())
+        {
+            await host.Services.GetRequiredService<Dispatcher>().SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "read by the drain"), ada, Ct);
+        }
+        await using var drain = new NpgsqlConnection(postgres.Drain);
+        await drain.OpenAsync(Ct);
+        async Task<PostgresException?> Refused(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, drain);
+            try
+            {
+                await command.ExecuteNonQueryAsync(Ct);
+                return null;
+            }
+            catch (PostgresException e)
+            {
+                return e;
+            }
+        }
+
+        // No scope set, and still every scope's records: the drain's own policy.
+        await using (var read = new NpgsqlCommand("select count(*) from levee_audit where scope = $1", drain) { Parameters = { new() { Value = tenant } } })
+        {
+            Assert.Equal(1L, await read.ExecuteScalarAsync(Ct));
+        }
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Refused("select * from notes"))?.SqlState);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Refused(
+            $"insert into levee_audit (id, at, subject, operation, input) values ('{Guid.CreateVersion7()}', now(), 'x', 'x', '{{}}')"))?.SqlState);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Refused(
+            $"select levee_audit_write('{Guid.CreateVersion7()}', null, 'x', 'x', '{{}}'::jsonb)"))?.SqlState);
+        var runtime = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.DrainGrants("app")));
+        Assert.Contains("runtime role", runtime.MessageText, StringComparison.Ordinal);
+    }
+
     private static Microsoft.Extensions.Logging.Abstractions.NullLogger NullLogger() => Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
 }
