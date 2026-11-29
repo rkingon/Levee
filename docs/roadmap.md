@@ -38,7 +38,8 @@ hold only a project that references it.
   renders or fetches, a global listener without the connection's signal, CSS imported from a script, a page's script
   over its budget). Each fails with a LEVEE id and its `Fix:`.
 - **`dotnet watch` is the dev command.** In development the host runs the web's Vite and proxies it; `dotnet publish`
-  builds the assets. No npm command to remember; Node is a prerequisite, checked with a `Fix:`. `dotnet levee dev` runs
+  builds the assets. No package manager command to remember; Node and pnpm (or corepack) are prerequisites, checked with a
+  `Fix:`, and an app's webs are one pnpm workspace, installed once at its root. `dotnet levee dev` runs
   every Host and web of the app at once.
 - **`dotnet levee generate web <Name>`,** and `new --web Site --web Admin`, which calls it: a web with `Levee.Web`, its
   Vite project, the app's shared Web project on the first, a page sending one operation through the typed client, a

@@ -2,11 +2,15 @@ using System.Diagnostics;
 
 namespace Levee.Web.Tests;
 
-/// <summary>A command the tests run (node, npm, dotnet), its output kept for the failure it explains.</summary>
+/// <summary>A command the tests run (node, pnpm, dotnet), its output kept for the failure it explains.</summary>
 internal static class NodeRun
 {
     /// <summary>Why the tests that need Node can't run here, or null when they can.</summary>
     public static string? Missing { get; } = Probe();
+
+    /// <summary>Why the tests that install a web's packages can't (pnpm's, or corepack's to run it), or null when they can.</summary>
+    public static string? PnpmMissing { get; } = Missing
+        ?? (Vite.PackageManager.Runs("pnpm") || Vite.PackageManager.Runs("corepack") ? null : "neither pnpm nor corepack, which provides it, is on the PATH");
 
     public static async Task<(int Exit, string Output)> RunAsync(string file, IEnumerable<string> arguments, string directory, CancellationToken ct)
     {

@@ -31,17 +31,22 @@ internal static class WebChecks
         "This web runs its Vite with Node.js {0}, older than Vite supports. Fix: install Node.js 22 LTS (https://nodejs.org); "
         + "Vite needs Node.js 20.19 or 22.12 and later.");
 
+    public static readonly StartupCheck PnpmMissing = new(Area,
+        "This web's packages are pnpm's ({0}), and neither pnpm nor corepack, which provides it, is on the PATH the host runs "
+        + "with, so its Vite can't be installed. Fix: run corepack enable (corepack ships with Node.js 22 and 24; npm install -g "
+        + "corepack adds it to a later one), or install pnpm 10 (npm install -g pnpm@10), then start dotnet watch again.");
+
     public static readonly StartupCheck InstallFailed = new(Area,
         "{0} in {1} exited with {2}, so the web's Vite has no packages to run (its output is in the host's log above). Fix: run it "
-        + "yourself in {1} to see why; the lockfile ({3}) is what's installed, so commit the one your package manager wrote.");
+        + "yourself in {1} to see why; the lockfile ({3}) is what's installed, so commit the one it writes.");
 
     public static readonly StartupCheck ViteNotInstalled = new(Area,
         "{0} has no node_modules/vite after its install, so the web's Vite can't run. Fix: add vite to ui/package.json's "
-        + "devDependencies (npm install -D vite) and commit the lockfile.");
+        + "devDependencies ({1} add -D vite in ui/) and commit the lockfile.");
 
     public static readonly StartupCheck ViteExited = new(Area,
         "The web's Vite exited with {0} before it listened on {1} (its output is in the host's log above). Fix: run "
-        + "node node_modules/vite/bin/vite.js in {2} to see why; a port in use is LeveeWebOptions.VitePort, 0 for a free one.");
+        + "node {3} in {2} to see why; a port in use is LeveeWebOptions.VitePort, 0 for a free one.");
 
     public static readonly StartupCheck ViteSlow = new(Area,
         "The web's Vite didn't listen on {0} within {1}. Fix: see its output in the host's log above; a first install or a cold "

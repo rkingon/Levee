@@ -37,14 +37,23 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   Razor components rendered on the server, statically; Vite's build linked from its manifest by `<ViteAssets />` (styles
   in the head, the build's hashed assets served `immutable`, an element's chunk never preloaded), and in Development the
   dev server's URLs on the host's own origin, Vite and its HMR websocket proxied by the host. The host runs the web's Vite
-  in Development only (installed from the lockfile, npm's, pnpm's or yarn's, when `node_modules` is missing; its output the
-  host's log; its tree killed on stop; Vite exits when the host's pid does), never under a test server; Node missing or
-  too old refuses the start with its `Fix:`. Outside Development, a web starts only with Vite's manifest, its entries and
-  every file they link (startup checks, area Webs).
-- `dotnet publish` builds the web's assets: the package's `LeveeWebBuildUi` target installs from the lockfile and runs
-  `vite build` into `wwwroot/dist`, published with its manifest (`LeveeWebSkipUi=true` where a Node stage builds them).
+  in Development only (installed when the web's `node_modules` has no Vite; its output the host's log; its tree killed on
+  stop; Vite exits when the host's pid does), never under a test server; Node missing or too old refuses the start with
+  its `Fix:`, and so does pnpm missing with no corepack to provide it. Outside Development, a web starts only with Vite's
+  manifest, its entries and every file they link (startup checks, area Webs).
+- pnpm is the package manager Levee defaults to. The lockfile that says how a web's packages install is the nearest from
+  its `ui/` up to the app's root (the directory with its solution), so a workspace's at the root is every web's, and
+  installs run where it is, with the manager it names: `pnpm-lock.yaml` pnpm (or `corepack pnpm` when pnpm itself isn't
+  on the PATH), `package-lock.json` npm, `yarn.lock` yarn; with none, pnpm. Development installs as one would by hand
+  (`pnpm install`), a publish exactly the lockfile (`pnpm install --frozen-lockfile`, `npm ci`). Vite runs as the web's
+  own, from its `ui/`'s `node_modules` (or one a workspace hoisted)
+  ([the decision](docs/decisions/web-packages-are-one-pnpm-workspace.md)).
+- `dotnet publish` builds the web's assets: the package's `LeveeWebBuildUi` target installs from the lockfile, once per
+  workspace for every web a build publishes, and runs `vite build` into `wwwroot/dist`, published with its manifest
+  (`LeveeWebSkipUi=true` where a Node stage builds them). No lockfile fails it with its `Fix:`, as does pnpm missing.
   Every build copies Levee's runtime, Vite plugin and theme into the web's `ui/.levee` (ignored by its own `.gitignore`);
-  nothing ships to npm.
+  nothing ships to npm. Levee.Web's sample and the docs' web are pnpm's (`pnpm-lock.yaml`), built so by its tests, which
+  say why they skip without pnpm or corepack.
 - htmx: `HtmxRequestExtensions` (`IsHtmx`, `IsHtmxBoosted`, `IsHtmxHistoryRestore`, `WantsFragment`, `HtmxTarget`,
   `HtmxTrigger`, `HtmxTriggerName`, `HtmxCurrentUrl`), `HtmxResponseExtensions` (`HxTrigger`, adding up into one
   `HX-Trigger`; `HxToast`; `HxRetarget`, `HxReswap`, `HxLocation`, `HxRedirect`, `HxRefresh`, `HxPushUrl`,
@@ -124,13 +133,18 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   stubbed platform. The first web also writes `src/<App>.Web`, a Razor library of the `Web` role: the theme
   (`Brand.Theme`), the handler, the page-wide elements (`<PageWide />`) and a shared element
   (`ui/src/elements/<prefix>-time.ts`). It refuses a name that's taken, `Web`, or a directory outside an app, with its
-  `Fix:`, writing nothing. It builds clean, its test passing; Node.js is needed to run it, not to build it.
+  `Fix:`, writing nothing. It builds clean, its test passing; Node.js and pnpm (or corepack) are needed to run it, not to
+  build it. Each web's `ui/` joins the app's pnpm workspace: `pnpm-workspace.yaml` at the app's root, written with the
+  first web and extended by the next (the shared project's `ui/` too, once it has a `package.json`), and a root
+  `package.json` pinning pnpm (`"packageManager": "pnpm@10.34.9"`) for corepack. Its "Next:" says to commit
+  `pnpm-lock.yaml`, at the app's root.
 - `dotnet levee new --web Site --web Admin` writes each web through the same generator after the backend; the wizard
   asks (`--web`). The scaffold's `AGENTS.md` names the webs and `dev`, and its "Next:" names `dev` (or `generate web`).
 - `dotnet levee dev [NAME...] [--no-build]`: every Host and web of the app (or those named) under `dotnet watch` at once,
   after one build of the solution, each line prefixed with its project, each web's host running its own Vite on a port
-  it picks; Node.js checked first when a web runs, with its `Fix:`; Ctrl+C (or a terminal closing, or SIGTERM) stops
-  every process with everything it started.
+  it picks; Node.js checked first when a web runs, with its `Fix:`; what any web's packages are missing installed once
+  per workspace before the hosts start, so no two install it together (pnpm, or corepack, checked with its `Fix:`);
+  Ctrl+C (or a terminal closing, or SIGTERM) stops every process with everything it started.
 - A tool error that found no app at or above the directory says `Fix:` (run it inside a Levee app, where its `.slnx` is).
 
 ### Levee.Web, shared Web projects

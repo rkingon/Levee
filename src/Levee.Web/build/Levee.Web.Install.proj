@@ -1,0 +1,9 @@
+<Project>
+  <!--
+    A workspace's install, which every web's LeveeWebBuildUi asks for with the same root and command: MSBuild builds a
+    project once per build for one set of properties, so the webs publishing together install their workspace once.
+  -->
+  <Target Name="Install">
+    <Exec Command="$(LeveeWebInstallCommand)" WorkingDirectory="$(LeveeWebInstallRoot)" EnvironmentVariables="NO_COLOR=1;COREPACK_ENABLE_DOWNLOAD_PROMPT=0" />
+  </Target>
+</Project>

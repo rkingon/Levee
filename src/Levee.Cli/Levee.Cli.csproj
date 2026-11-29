@@ -28,6 +28,8 @@
     <Compile Include="../Shared/OxbowSql.cs" Link="OxbowSql.cs" />
     <!-- A need whose shape is a workflow is briefed on the command that runs it, as a type's is on the type. -->
     <Compile Include="../Levee/Brief.cs" Link="BriefAttribute.cs" />
+    <!-- dev installs a web's packages as its host would, once for the workspace before the hosts start. -->
+    <Compile Include="../Levee.Web/Vite/PackageManager.cs" Link="PackageManager.cs" />
   </ItemGroup>
   <!--
     The brief's shapes are read from every package's own assembly, built from the same commit and shipped inside the tool

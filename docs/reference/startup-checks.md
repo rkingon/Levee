@@ -468,7 +468,7 @@ The web's Vite manifest (…) has no …, an entry <ViteAssets> links on every p
 ### Install failed
 
 ```text wrap
-… in … exited with …, so the web's Vite has no packages to run (its output is in the host's log above). Fix: run it yourself in … to see why; the lockfile (…) is what's installed, so commit the one your package manager wrote.
+… in … exited with …, so the web's Vite has no packages to run (its output is in the host's log above). Fix: run it yourself in … to see why; the lockfile (…) is what's installed, so commit the one it writes.
 ```
 
 ### Manifest missing
@@ -489,6 +489,12 @@ This web runs its Vite with Node.js, which isn't on the PATH the host runs with 
 This web runs its Vite with Node.js …, older than Vite supports. Fix: install Node.js 22 LTS (https://nodejs.org); Vite needs Node.js 20.19 or 22.12 and later.
 ```
 
+### Pnpm missing
+
+```text wrap
+This web's packages are pnpm's (…), and neither pnpm nor corepack, which provides it, is on the PATH the host runs with, so its Vite can't be installed. Fix: run corepack enable (corepack ships with Node.js 22 and 24; npm install -g corepack adds it to a later one), or install pnpm 10 (npm install -g pnpm@10), then start dotnet watch again.
+```
+
 ### Ui missing
 
 ```text wrap
@@ -498,13 +504,13 @@ This web runs in Development, where the host runs its Vite, but … has no packa
 ### Vite exited
 
 ```text wrap
-The web's Vite exited with … before it listened on … (its output is in the host's log above). Fix: run node node_modules/vite/bin/vite.js in … to see why; a port in use is LeveeWebOptions.VitePort, 0 for a free one.
+The web's Vite exited with … before it listened on … (its output is in the host's log above). Fix: run node … in … to see why; a port in use is LeveeWebOptions.VitePort, 0 for a free one.
 ```
 
 ### Vite not installed
 
 ```text wrap
-… has no node_modules/vite after its install, so the web's Vite can't run. Fix: add vite to ui/package.json's devDependencies (npm install -D vite) and commit the lockfile.
+… has no node_modules/vite after its install, so the web's Vite can't run. Fix: add vite to ui/package.json's devDependencies (… add -D vite in ui/) and commit the lockfile.
 ```
 
 ### Vite slow

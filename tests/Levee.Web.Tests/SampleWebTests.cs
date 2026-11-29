@@ -10,8 +10,8 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Levee.Web.Tests;
 
 /// <summary>
-/// The sample web (tests/Levee.Web.Sample), its Vite build made by Levee.Web's MSBuild target, once for these tests: npm ci,
-/// then vite build with levee() and Tailwind, into wwwroot/dist.
+/// The sample web (tests/Levee.Web.Sample), its Vite build made by Levee.Web's MSBuild target, once for these tests: pnpm
+/// install --frozen-lockfile, then vite build with levee() and Tailwind, into wwwroot/dist.
 /// </summary>
 public sealed class BuiltSample : IAsyncLifetime
 {
@@ -21,9 +21,9 @@ public sealed class BuiltSample : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        if (NodeRun.Missing is { } why)
+        if (NodeRun.PnpmMissing is { } why)
         {
-            Skipped = $"The sample web's Vite build needs Node.js: {why}.";
+            Skipped = $"The sample web's Vite build needs Node.js and pnpm: {why}.";
             return;
         }
         var (exit, output) = await NodeRun.RunAsync("dotnet",

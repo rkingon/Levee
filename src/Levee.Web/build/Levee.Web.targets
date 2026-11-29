@@ -81,9 +81,10 @@
   </Target>
 
   <!--
-    The web's Vite build, into wwwroot/dist with its manifest: Node checked, packages installed from the lockfile (pnpm's or
-    yarn's when theirs is there, npm's otherwise), then vite build, whose Levee rules fail it with their LEVEE id. Run before
-    every publish; LeveeWebSkipUi=true skips it where the build is made elsewhere (a Node stage of a Dockerfile).
+    The web's Vite build, into wwwroot/dist with its manifest: Node checked, packages installed from the lockfile (the nearest
+    from ui/ up to the app's root, a workspace's at the root: pnpm's, npm's or yarn's), then vite build, whose Levee rules
+    fail it with their LEVEE id. Run before every publish; LeveeWebSkipUi=true skips it where the build is made elsewhere (a
+    Node stage of a Dockerfile).
   -->
   <Target Name="LeveeWebBuildUi" DependsOnTargets="LeveeWebUi" Condition="Exists('$(LeveeWebUi)/package.json') and '$(LeveeWebSkipUi)' != 'true'">
     <Exec Command="node --version" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low">
@@ -99,15 +100,46 @@
     </PropertyGroup>
     <Error Condition="!(('$(_LeveeWebNodeMajor)' == '20' and $(_LeveeWebNodeMinor) &gt;= 19) or ('$(_LeveeWebNodeMajor)' == '22' and $(_LeveeWebNodeMinor) &gt;= 12) or $(_LeveeWebNodeMajor) &gt; 22)"
            Text="This web's Vite build runs on Node.js $(_LeveeWebNodeVersion), older than Vite supports. Fix: install Node.js 22 LTS (https://nodejs.org); Vite needs Node.js 20.19 or 22.12 and later." />
+
+    <Exec Command="node &quot;$(_LeveeWebPackageUi)packages.js&quot; manager &quot;$(LeveeWebUi)&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_LeveeWebPackages" />
+    </Exec>
     <PropertyGroup>
-      <_LeveeWebInstall Condition="Exists('$(LeveeWebUi)/pnpm-lock.yaml')">pnpm install --frozen-lockfile</_LeveeWebInstall>
-      <_LeveeWebInstall Condition="'$(_LeveeWebInstall)' == '' and Exists('$(LeveeWebUi)/yarn.lock')">yarn install --frozen-lockfile</_LeveeWebInstall>
-      <_LeveeWebInstall Condition="'$(_LeveeWebInstall)' == '' and Exists('$(LeveeWebUi)/package-lock.json')">npm ci</_LeveeWebInstall>
+      <_LeveeWebManager>$(_LeveeWebPackages.Split('|')[0])</_LeveeWebManager>
+      <_LeveeWebPackagesRoot>$(_LeveeWebPackages.Split('|')[1])</_LeveeWebPackagesRoot>
+      <_LeveeWebLockfile>$(_LeveeWebPackages.Split('|')[2])</_LeveeWebLockfile>
+      <_LeveeWebLocked>$(_LeveeWebPackages.Split('|')[3])</_LeveeWebLocked>
     </PropertyGroup>
-    <Error Condition="'$(_LeveeWebInstall)' == ''"
-           Text="This web's Vite project ($(LeveeWebUi)) has no lockfile, so what its publish installs isn't what was tested. Fix: run npm install (or pnpm, or yarn) in ui/ and commit the lockfile it writes." />
-    <Exec Command="$(_LeveeWebInstall)" WorkingDirectory="$(LeveeWebUi)" EnvironmentVariables="NO_COLOR=1" />
-    <Exec Command="node node_modules/vite/bin/vite.js build" WorkingDirectory="$(LeveeWebUi)"
+    <Error Condition="'$(_LeveeWebLocked)' != 'true'"
+           Text="This web's Vite project ($(LeveeWebUi)) has no lockfile in it or above it up to the app's root, so what its publish installs isn't what was tested. Fix: run pnpm install in $(_LeveeWebPackagesRoot) (the app's root, whose pnpm-workspace.yaml names each web's ui/) and commit the pnpm-lock.yaml it writes." />
+    <Exec Command="pnpm --version" Condition="'$(_LeveeWebManager)' == 'pnpm'" WorkingDirectory="$(_LeveeWebPackagesRoot)" IgnoreExitCode="true"
+          EnvironmentVariables="COREPACK_ENABLE_DOWNLOAD_PROMPT=0" StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="_LeveeWebPnpmExit" />
+    </Exec>
+    <Exec Command="corepack --version" Condition="'$(_LeveeWebManager)' == 'pnpm' and '$(_LeveeWebPnpmExit)' != '0'" IgnoreExitCode="true"
+          StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="_LeveeWebCorepackExit" />
+    </Exec>
+    <Error Condition="'$(_LeveeWebManager)' == 'pnpm' and '$(_LeveeWebPnpmExit)' != '0' and '$(_LeveeWebCorepackExit)' != '0'"
+           Text="This web's packages are pnpm's ($(_LeveeWebPackagesRoot)/$(_LeveeWebLockfile)), and neither pnpm nor corepack, which provides it, is on the PATH the build runs with. Fix: run corepack enable (corepack ships with Node.js 22 and 24; npm install -g corepack adds it to a later one), or install pnpm 10 (npm install -g pnpm@10), where dotnet publish runs." />
+    <PropertyGroup>
+      <_LeveeWebRunner>$(_LeveeWebManager)</_LeveeWebRunner>
+      <_LeveeWebRunner Condition="'$(_LeveeWebManager)' == 'pnpm' and '$(_LeveeWebPnpmExit)' != '0'">corepack pnpm</_LeveeWebRunner>
+      <_LeveeWebInstall>$(_LeveeWebRunner) install --frozen-lockfile</_LeveeWebInstall>
+      <_LeveeWebInstall Condition="'$(_LeveeWebManager)' == 'npm'">npm ci</_LeveeWebInstall>
+    </PropertyGroup>
+    <!-- Once per workspace in a build: a publish of every web asks for the same project, which MSBuild builds once and the rest wait on. -->
+    <MSBuild Projects="$(MSBuildThisFileDirectory)Levee.Web.Install.proj" Targets="Install"
+             Properties="LeveeWebInstallRoot=$(_LeveeWebPackagesRoot);LeveeWebInstallCommand=$(_LeveeWebInstall)"
+             RemoveProperties="TargetFramework;RuntimeIdentifier;SelfContained;PublishDir;PublishProfile;_IsPublishing" />
+
+    <Exec Command="node &quot;$(_LeveeWebPackageUi)packages.js&quot; vite &quot;$(LeveeWebUi)&quot;" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_LeveeWebVite" />
+      <Output TaskParameter="ExitCode" PropertyName="_LeveeWebViteExit" />
+    </Exec>
+    <Error Condition="'$(_LeveeWebViteExit)' != '0'"
+           Text="$(LeveeWebUi) has no node_modules/vite after its install, so the web's Vite can't build. Fix: add vite to ui/package.json's devDependencies ($(_LeveeWebManager) add -D vite in ui/) and commit the lockfile." />
+    <Exec Command="node &quot;$(_LeveeWebVite)&quot; build" WorkingDirectory="$(LeveeWebUi)"
           EnvironmentVariables="NO_COLOR=1;LEVEE_WEB_ROOT=$(MSBuildProjectDirectory)/wwwroot" />
   </Target>
 
