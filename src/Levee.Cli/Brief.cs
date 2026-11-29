@@ -1,0 +1,217 @@
+using System.Globalization;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using Levee.Analyzers;
+using Microsoft.CodeAnalysis;
+
+namespace Levee.Cli;
+
+/// <summary>
+/// <c>dotnet levee brief</c>: what an agent reads before it designs anything, read from the code it describes, never
+/// written beside it. Each shape from the <c>[Brief]</c> on its type, in the package assemblies the tool ships, and each
+/// rule's fix from its descriptor, so the brief is the pinned version's own.
+/// </summary>
+internal static partial class Brief
+{
+    public const string Command = "brief";
+
+    public const string Site = "https://rkingon.github.io/Levee/";
+
+    public static void Run(TextWriter output) => output.Write(Render(Shapes(Types()), Rules()));
+
+    /// <summary>A public type of one of Levee's packages, named as its <c>PublicAPI.*.txt</c> names it.</summary>
+    internal sealed record PublicType(string Name, string Display, bool IsInterface, bool IsAttribute, IReadOnlyList<Shape> Briefs);
+
+    internal sealed record Shape(string Need, string Type, string Text, string Doc);
+
+    internal sealed record Rule(string Id, string Title, IReadOnlyList<string> Fixes);
+
+    public static IReadOnlyList<PublicType> Types()
+    {
+        var packages = Path.Combine(AppContext.BaseDirectory, "brief");
+        var assemblies = Directory.Exists(packages) ? Directory.GetFiles(packages, "*.dll") : [];
+        if (assemblies.Length == 0)
+        {
+            throw new CliException($"The tool has no packages to read its brief from in {packages}: reinstall Levee.Cli.");
+        }
+        var shipped = assemblies.Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // What the packages reference resolves from the tool's own dependencies and the shared frameworks; the packages
+        // themselves only from the copies shipped for this, so a tool's own Levee.dll never stands in for them.
+        var own = Directory.GetFiles(AppContext.BaseDirectory, "*.dll").Where(f => !shipped.Contains(Path.GetFileName(f)));
+        using var context = new MetadataLoadContext(new PathAssemblyResolver([.. CatalogCommand.Frameworks(), .. own, .. assemblies]));
+        return [.. assemblies.Order(StringComparer.Ordinal)
+            .SelectMany(path => context.LoadFromAssemblyPath(path).GetTypes().Where(Public))
+            .Select(t => new PublicType(Name(t), Display(t), t.IsInterface, IsAttribute(t), Briefs(t)))];
+    }
+
+    /// <summary>The packages' shapes, then the tool's own: a need whose shape is a workflow, briefed on its command.</summary>
+    public static IReadOnlyList<Shape> Shapes(IEnumerable<PublicType> types) => [.. types.SelectMany(t => t.Briefs), .. Commands()];
+
+    private static IEnumerable<Shape> Commands() =>
+        typeof(Brief).Assembly.GetTypes().SelectMany(type => type.GetCustomAttributes<BriefAttribute>().Select(b => new Shape(
+            b.Need,
+            $"dotnet levee {type.GetField("Command")?.GetRawConstantValue() ?? throw new InvalidOperationException($"{type.Name} is briefed but names no Command.")}",
+            b.Shape,
+            b.Doc)));
+
+    public static IReadOnlyList<Rule> Rules() =>
+    [
+        // By name: seeing the analyzers' internals would also see the sources they share with the tool, twice.
+        .. typeof(OperationGenerator).Assembly.GetType("Levee.Analyzers.Descriptors", throwOnError: true)!.GetFields(BindingFlags.Public | BindingFlags.Static)
+            .Select(f => f.GetValue(null)).OfType<DiagnosticDescriptor>()
+            .GroupBy(d => d.Id, StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => new Rule(g.Key, g.First().Title.ToString(CultureInfo.InvariantCulture),
+                [.. g.Select(d => Fix(d.MessageFormat.ToString(CultureInfo.InvariantCulture))).OfType<string>().Distinct(StringComparer.Ordinal)])),
+    ];
+
+    /// <summary>
+    /// A message's fix, formatted as the build formats it, with "…" for what the build found, so a brace it escapes reads as
+    /// the one brace the build prints. None when the finding supplies it.
+    /// </summary>
+    private static string? Fix(string format)
+    {
+        var message = string.Format(CultureInfo.InvariantCulture, format, [.. Enumerable.Repeat<object>("…", Arguments(format))]);
+        var start = message.IndexOf("Fix: ", StringComparison.Ordinal);
+        if (start < 0)
+        {
+            return null;
+        }
+        var end = message.LastIndexOf(" (dotnet levee explain ", StringComparison.Ordinal);
+        return message[start..(end > start ? end : message.Length)];
+    }
+
+    private static int Arguments(string format) =>
+        Placeholder().Matches(format.Replace("{{", "", StringComparison.Ordinal)).Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) + 1).DefaultIfEmpty(0).Max();
+
+    public static string Render(IReadOnlyList<Shape> shapes, IReadOnlyList<Rule> rules)
+    {
+        var text = new StringBuilder();
+        text.Append(CultureInfo.InvariantCulture, $"""
+            # Levee {Cli.Version}: an agent's brief
+
+            Read this before designing anything. Each need an app meets is below, with the shape Levee has for it and where
+            it's documented, then every rule the build holds, with its fix. A need not listed has no shape in Levee yet:
+            name it as a gap rather than build one. This is the brief of the version the app pins, so it changes when the
+            tool does. Every page and rule, as one markdown file: {Site}llms-full.txt
+
+            ## Needs
+
+            """);
+        foreach (var need in shapes.GroupBy(s => s.Need, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            text.Append(CultureInfo.InvariantCulture, $"\n### {need.Key}\n\n");
+            foreach (var shape in need.OrderBy(s => s.Type, StringComparer.Ordinal))
+            {
+                text.Append(CultureInfo.InvariantCulture, $"- `{shape.Type}`: {shape.Text} ({Where(shape.Doc)})\n");
+            }
+        }
+        text.Append("""
+
+            ## Rules
+
+            Each fails the build saying what's wrong, then its fix; `dotnet levee explain LEVEEnnn` has why, the shape it
+            refuses and the one to write. Where a fix says "…", the build names what it found.
+
+            """);
+        foreach (var rule in rules)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"\n### {rule.Id}: {rule.Title}\n\n");
+            if (rule.Fixes.Count == 0)
+            {
+                text.Append(CultureInfo.InvariantCulture, $"- Its fix depends on what the build found, which names it: `dotnet levee explain {rule.Id}`.\n");
+            }
+            foreach (var fix in rule.Fixes)
+            {
+                text.Append(CultureInfo.InvariantCulture, $"- {fix}\n");
+            }
+        }
+        return Files.Lf(text.ToString());
+    }
+
+    /// <summary>
+    /// Where a brief's <c>Doc</c> is read: a rule by <c>explain</c>, which is the pinned version's; a page and heading on the
+    /// site, at the anchor the site's own slugger gives it.
+    /// </summary>
+    public static string Where(string doc)
+    {
+        if (IsRule(doc))
+        {
+            return $"`dotnet levee explain {doc}`";
+        }
+        var (page, heading) = Page(doc);
+        // As the site's pages() names them (site/src/lib/source.mjs).
+        var slug = page switch
+        {
+            "README.md" => "overview",
+            "docs/README.md" => "docs",
+            _ => Path.GetFileNameWithoutExtension(page),
+        };
+        return heading is null ? $"{Site}{slug}/" : $"{Site}{slug}/#{Anchor(heading)}";
+    }
+
+    /// <summary>A doc's page, relative to the repository, and its heading, if it names one.</summary>
+    private static (string Page, string? Heading) Page(string doc) =>
+        doc.IndexOf('#', StringComparison.Ordinal) is var hash and >= 0 ? (doc[..hash], doc[(hash + 1)..]) : (doc, null);
+
+    /// <summary>As github-slugger (the site's) makes it: lowercased, punctuation dropped, each space a hyphen.</summary>
+    public static string Anchor(string heading) =>
+        string.Concat(heading.ToLowerInvariant().Where(c => char.IsLetterOrDigit(c) || c is '-' or '_' or ' ')).Replace(' ', '-');
+
+    public static bool IsRule(string doc) => RuleId().IsMatch(doc);
+
+    private static bool Public(Type type) => type.IsPublic || (type.IsNestedPublic && Public(type.DeclaringType!));
+
+    private static bool IsAttribute(Type type)
+    {
+        for (var t = type.BaseType; t is not null; t = t.BaseType)
+        {
+            if (t.FullName == "System.Attribute")
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<Shape> Briefs(Type type) =>
+    [
+        .. type.GetCustomAttributesData()
+            .Where(a => a.AttributeType.FullName == "Levee.BriefAttribute")
+            .Select(a => new Shape(
+                (string)a.ConstructorArguments[0].Value!,
+                Display(type),
+                Named(a, "Shape"),
+                Named(a, "Doc"))),
+    ];
+
+    private static string Named(CustomAttributeData attribute, string name) =>
+        (string)attribute.NamedArguments.Single(n => n.MemberName == name).TypedValue.Value!;
+
+    /// <summary>As PublicAPI.*.txt writes it: <c>Levee.IOperationHandler&lt;TOperation, TResult&gt;</c>.</summary>
+    private static string Name(Type type) =>
+        (type.DeclaringType is { } outer ? Name(outer) : type.Namespace) + "." + Simple(type);
+
+    /// <summary>As an app writes it: <c>IAdapters&lt;TPort&gt;</c>, <c>[Port]</c>.</summary>
+    private static string Display(Type type) =>
+        IsAttribute(type) && type.Name.EndsWith("Attribute", StringComparison.Ordinal) ? $"[{type.Name[..^"Attribute".Length]}]" : Simple(type);
+
+    private static string Simple(Type type)
+    {
+        var tick = type.Name.IndexOf('`', StringComparison.Ordinal);
+        if (tick < 0)
+        {
+            return type.Name;
+        }
+        // A nested type's arguments include its outer type's; only its own are written after its name.
+        var own = type.GetGenericArguments().Skip(type.DeclaringType?.GetGenericArguments().Length ?? 0);
+        return $"{type.Name[..tick]}<{string.Join(", ", own.Select(a => a.Name))}>";
+    }
+
+    [GeneratedRegex(@"\{(\d+)[,:}]")]
+    private static partial Regex Placeholder();
+
+    [GeneratedRegex(@"^LEVEE\d{3}$")]
+    private static partial Regex RuleId();
+}

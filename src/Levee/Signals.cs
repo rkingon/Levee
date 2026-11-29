@@ -9,6 +9,9 @@ public sealed record ChangeSignal(string Kind, string? Key, string? Scope);
 /// through the signal, so a signal carries a kind and a key, never a row. The listening connection is Levee's: an app
 /// opens none of its own (LEVEE018).
 /// </summary>
+[Brief("A live screen",
+    Shape = "The operation that changes something raises a signal (RaiseAsync), delivered only if it commits, and the subscription's handler watches (WatchAsync) and reads again. A signal is a kind and a key, never the data.",
+    Doc = "docs/subscriptions.md#Following changes")]
 public interface IChangeSignals
 {
     /// <summary>

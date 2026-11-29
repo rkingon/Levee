@@ -268,6 +268,9 @@ public static class LeveeEndpointRouteBuilderExtensions
 /// An <see cref="Error"/> as HTTP, the same for every projection: <see cref="LeveeEndpointRouteBuilderExtensions.MapLeveeOperations(IEndpointRouteBuilder, Func{HttpContext, ValueTask{Principal?}}, string)"/>
 /// and an app's own (typed REST routes, a webhook) alike.
 /// </summary>
+[Brief("A public API of the app's own design (routes, versions)",
+    Shape = "A Projection project: routes mapped onto operations sent through the Dispatcher, failing through LeveeProblems, the caller a delegate the Host or Composition supplies (MapX(http => ...)).",
+    Doc = "README.md#Roles")]
 public static class LeveeProblems
 {
     public static int Status(ErrorKind kind) => ProblemView.StatusOf(kind);

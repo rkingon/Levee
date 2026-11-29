@@ -7,6 +7,9 @@ namespace Levee;
 /// (<see cref="Idempotency.None"/>) is refused, and so is one carrying a <see cref="SecretAttribute"/> input, at any depth,
 /// unless jobs seal their inputs (<c>AddLeveeJobs(sealSecrets: true)</c>).
 /// </summary>
+[Brief("Work after a commit (an email, a vendor call, an integration event)",
+    Shape = "A job: IJobs.EnqueueAsync an operation from the handler, in its transaction, so it's queued only if the operation commits, and run at least once. Never a table or a loop of the app's own.",
+    Doc = "docs/jobs.md#Committed together")]
 public interface IJobs
 {
     /// <returns>The caller's refusal, if the access policy wouldn't let them run it now.</returns>

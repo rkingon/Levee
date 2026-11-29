@@ -6,6 +6,9 @@ internal static class Cli
 {
     public const string Usage = """
         Usage:
+          dotnet levee brief
+              What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its
+              doc, then every rule's fix. This version's, from the tool itself.
           dotnet levee new <Name> [--output DIR] [--package-source SOURCE]
               An app with a project per role, wired to Levee, building clean.
           dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)
@@ -47,25 +50,28 @@ internal static class Cli
             var a = Args.Parse(args.Skip(1));
             switch (args[0])
             {
-                case "new":
+                case Brief.Command:
+                    Brief.Run(output);
+                    return 0;
+                case NewApp.Command:
                     NewApp.Write(a, workingDirectory, output);
                     return 0;
-                case "generate" when a.Positional(0, "what to generate") == "operation":
+                case GenerateOperation.Command when a.Positional(0, "what to generate") == "operation":
                     GenerateOperation.Write(a, workingDirectory, output);
                     return 0;
-                case "generate":
+                case GenerateOperation.Command:
                     throw new CliException($"Levee generates operations only: dotnet levee generate operation ...");
-                case "catalog":
+                case CatalogCommand.Command:
                     await CatalogCommand.RunAsync(a, workingDirectory, output);
                     return 0;
-                case "diff":
+                case Diff.Command:
                     return await Diff.RunAsync(a, workingDirectory, output);
-                case "check":
+                case Check.Command:
                     return await Check.RunAsync(a, workingDirectory, output);
-                case "explain":
+                case Explain.Command:
                     Explain.Run(a, output);
                     return 0;
-                case "db":
+                case Db.Command:
                     Db.Run(a, output);
                     return 0;
                 case "version":

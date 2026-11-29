@@ -5,6 +5,8 @@ namespace Levee.Cli;
 /// <summary>A rule's long form, from docs/rules.md shipped inside the tool, so it matches the version the app pins.</summary>
 internal static partial class Explain
 {
+    public const string Command = "explain";
+
     public static void Run(Args a, TextWriter output)
     {
         var rules = Rules();

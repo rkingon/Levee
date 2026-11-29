@@ -234,17 +234,15 @@ public sealed class CliTests : IDisposable
             Assert.Contains(wired, program, StringComparison.Ordinal);
         }
         Assert.Contains("""<PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />""", Read("Acme.Billing", "src", "Acme.Billing.Host", "Acme.Billing.Host.csproj"), StringComparison.Ordinal);
-        // An agent reads it before designing anything: every shape the app will need is named there.
+        // A pointer to the brief, which the pinned tool prints, so the app's guidance moves with the tool and not apart from it.
         var agents = Read("Acme.Billing", "AGENTS.md");
-        foreach (var shape in new[] { "IVersionedOperation", "Idempotency-Key", "Levee.Client", "IProcess<TInput>", "StepAsync", "IJobs.EnqueueAsync",
-            "AddPeriodicJob", "o.Queues[\"default\"]", "LEVEE021", "[Personal]", "[Secret]", "Levee.Testing", "[ValueObject(", "llms-full.txt",
-            "Levee.Http", "LEVEE023" })
+        foreach (var said in new[] { "run `dotnet levee brief`", "llms-full.txt", "src/Acme.Billing.Host/AccessPolicy.cs", "src/Acme.Billing.Host/catalog.json" })
         {
-            Assert.Contains(shape, agents, StringComparison.Ordinal);
+            Assert.Contains(said, agents, StringComparison.Ordinal);
         }
-        // Published from the start (ScaffoldCatalogTests proves it's what the build serves), and its agents told what holds it.
+        Assert.DoesNotContain("IJobs.EnqueueAsync", agents, StringComparison.Ordinal);
+        // Published from the start (ScaffoldCatalogTests proves it's what the build serves).
         Assert.Equal("health.ping", Assert.Single(CatalogFile.Parse(Read("Acme.Billing", "src", "Acme.Billing.Host", "catalog.json"), "catalog.json")).Name);
-        Assert.Contains("`dotnet levee diff` (and `check`) fails on any change it doesn't record", Read("Acme.Billing", "AGENTS.md"), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -13,8 +13,13 @@ namespace Levee.Cli;
 /// <c>dotnet levee catalog</c>: the operations a Host serves, read from its build's metadata. Nothing of the app runs: the
 /// attributes the generator reads, and those it writes, from every roled assembly the Host references.
 /// </summary>
+[Brief("Seeing what the platform serves (every operation, its input, result and errors)",
+    Shape = "Builds the Host and lists every operation it serves; `--json` prints it as it's published.",
+    Doc = "docs/catalog.md#What's in it")]
 internal static partial class CatalogCommand
 {
+    public const string Command = "catalog";
+
     public static async Task RunAsync(Args args, string workingDirectory, TextWriter output)
     {
         var (target, project) = await TargetAsync(args, workingDirectory);
@@ -336,7 +341,7 @@ internal static partial class CatalogCommand
     /// One version of every shared framework beside the tool's runtime, an app's ASP.NET Core not being in its output: the
     /// runtime's own version where there is one, else the latest. Two versions of one framework load its core twice.
     /// </summary>
-    private static IEnumerable<string> Frameworks()
+    internal static IEnumerable<string> Frameworks()
     {
         var runtime = RuntimeEnvironment.GetRuntimeDirectory().TrimEnd(Path.DirectorySeparatorChar);
         var shared = Path.GetDirectoryName(Path.GetDirectoryName(runtime));

@@ -52,6 +52,22 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   queue, so they're the application's to take. Levee's own, by its assembly: a type of the app's that shares a name isn't
   one. A name read for its text (`nameof`) isn't I/O, for this rule's I/O types too.
 
+### Levee.Cli
+- `dotnet levee brief`: what an agent reads before it designs anything. Each need an app meets (an edit two people make,
+  work after a commit, a nightly run over thousands of rows, a record that outlives a rollback, a live screen, and the
+  rest) with the shape Levee has for it and its doc, then every rule's fix. Read from the code, never written beside it:
+  each shape from an internal `[Brief(need, Shape = ..., Doc = ...)]` on the type an app writes against, in the
+  packages' own assemblies the tool ships (a need whose shape is a workflow, such as changing a published operation, on
+  the command that runs it), and each fix from the rule's descriptor, so the pinned tool's brief is its
+  own version's. A test holds every public interface and attribute in a `PublicAPI.Shipped.txt` or
+  `PublicAPI.Unshipped.txt` to a brief or a reason it has none, and every doc a brief names to a page and heading that
+  exist (or a rule `explain` has).
+- `dotnet levee new`'s `AGENTS.md` points at `dotnet levee brief` instead of listing shapes itself, so an app's guidance
+  moves with the tool it pins. Written inline, it had stopped at alpha.2's shapes.
+
+### Documentation
+- `llms.txt` names `dotnet levee brief`, the brief of an app's own version, rather than copying it.
+
 ## 0.0.1-alpha.4.1 (2026-11-28)
 
 Fixes to alpha.4, from its published repair shop trial ([the write-up](docs/trials/repair-shop.alpha4-published.md)).

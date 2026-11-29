@@ -4,18 +4,47 @@
     <IsPackable>true</IsPackable>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>dotnet-levee</ToolCommandName>
+    <!-- Roslyn's resources in every language would ship in the tool for messages it never shows. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <PackageId>Levee.Cli</PackageId>
-    <Description>$(LeveeTagline) dotnet levee: scaffold a Levee app, generate operations, list and publish the catalog and hold the build to it, print the database's schema and grants.</Description>
+    <Description>$(LeveeTagline) dotnet levee: print an agent's brief, scaffold a Levee app, generate operations, list and publish the catalog and hold the build to it, print the database's schema and grants.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
     <PackageReference Include="Oxbow" />
     <PackageReference Include="System.Reflection.MetadataLoadContext" />
     <InternalsVisibleTo Include="Levee.Cli.Tests" />
+    <!-- The brief's rules are the analyzers' own descriptors, so what it prints is what the build says. -->
+    <ProjectReference Include="../Levee.Analyzers/Levee.Analyzers.csproj" />
+    <PackageReference Include="Microsoft.CodeAnalysis.Common" />
     <EmbeddedResource Include="../../docs/rules.md" LogicalName="Levee.Cli.rules.md" />
     <!-- The catalog names scalars as the generator does. -->
     <Compile Include="../Shared/ContractLanguage.cs" Link="ContractLanguage.cs" />
     <Compile Include="../Shared/Queued.cs" Link="Queued.cs" />
     <Compile Include="../Shared/Declared.cs" Link="Declared.cs" />
+    <!-- A need whose shape is a workflow is briefed on the command that runs it, as a type's is on the type. -->
+    <Compile Include="../Levee/Brief.cs" Link="BriefAttribute.cs" />
   </ItemGroup>
+  <!--
+    The brief's shapes are read from every package's own assembly, built from the same commit and shipped inside the tool
+    (never loaded, only read), so the brief the pinned tool prints is that version's.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../Levee.Oxbow/Levee.Oxbow.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../Levee.AspNetCore/Levee.AspNetCore.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../Levee.Client/Levee.Client.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../Levee.Http/Levee.Http.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../Levee.Mcp/Levee.Mcp.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../Levee.Testing/Levee.Testing.csproj" ReferenceOutputAssembly="false" />
+    <LeveeBriefed Include="../Levee/Levee.csproj;../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj;../Levee.Oxbow/Levee.Oxbow.csproj;../Levee.AspNetCore/Levee.AspNetCore.csproj;../Levee.Client/Levee.Client.csproj;../Levee.Http/Levee.Http.csproj;../Levee.Mcp/Levee.Mcp.csproj;../Levee.Testing/Levee.Testing.csproj" />
+  </ItemGroup>
+  <!-- Each package's assembly where its own build put it, whatever the output layout (an artifacts path, a configuration). -->
+  <Target Name="_LeveeBriefedAssemblies" BeforeTargets="AssignTargetPaths">
+    <MSBuild Projects="@(LeveeBriefed)" Targets="GetTargetPath" BuildInParallel="$(BuildInParallel)">
+      <Output TaskParameter="TargetOutputs" ItemName="_LeveeBriefedAssembly" />
+    </MSBuild>
+    <ItemGroup>
+      <None Include="@(_LeveeBriefedAssembly)" Link="brief/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+    </ItemGroup>
+  </Target>
 </Project>

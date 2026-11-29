@@ -22,7 +22,7 @@ The docs are at <https://rkingon.github.io/Levee/>; an agent reads all of them i
 | `Levee.Http` | A vendor's API from an adapter: a typed client per provider through `IHttpClientFactory`, every action declared by what it does at the vendor, each kind safe to send again, so retried, its failures as Levee's, its logs the exchange's shape and never a body, an event per attempt ([docs/providers.md](docs/providers.md)). For Adapter and Infrastructure projects; the core roles, Client and Projection can't reference it. |
 | `Levee.Mcp` | The catalog over MCP: a tool per operation a client may call, through the dispatcher, no logic of its own. |
 | `Levee.Testing` | Postgres for pipeline tests as production has it (Testcontainers): Levee's schema run by the owner, the app's role held to row-level security. Test and TestSupport projects only. |
-| `Levee.Cli` | `dotnet levee`: scaffold an app, generate operations, list and publish the catalog and hold the build to it, print the database's SQL. Pinned per app. |
+| `Levee.Cli` | `dotnet levee`: print an agent's brief, scaffold an app, generate operations, list and publish the catalog and hold the build to it, print the database's SQL. Pinned per app. |
 
 `MapLeveeOperations` (`/ops`) is the platform's own surface, for its own clients and agents, which reach it through
 `Levee.Client`:
@@ -43,6 +43,7 @@ Install the version at the top of this page into a tool manifest, pinned: `dotne
 before it, from NuGet's local cache of the package's versions; `dotnet nuget locals http-cache --clear` clears it.
 
 ```sh
+dotnet levee brief                                # what an agent reads before designing: each need, its shape and doc, every rule's fix
 dotnet levee new Acme.Billing                     # a project per role, one operation end to end, the tool pinned
 dotnet levee generate operation notes.create CreateNote --access member --summary "Writes a note." \
     --scoped-by Tenant --writes --idempotency conflicts --result NoteView --errors notes.too_long
@@ -74,6 +75,10 @@ queued job, or an answer the platform kept, with its fix: a new required input, 
 operation, an answer that may now be null. Recording a breaking change, in the same change, is the deliberate act; no flag passes one.
 `check` holds every project that publishes a catalog to it (in `--json`, each change is an entry of rule `catalog`), and
 `new` writes the scaffold's, a placeholder the app's first catalog replaces without stranding anyone. [docs/catalog.md](docs/catalog.md) has what strands whom, and why.
+
+`brief` is read from the tool's own packages, not written beside them: each shape from the internal `[Brief]` on the type
+an app writes against, each rule's fix from its descriptor. So the pinned tool prints the brief of the version the app is
+on, and the scaffold's `AGENTS.md` points at it rather than copying it. A need it doesn't list has no shape in Levee yet.
 
 `generate` asks up front for everything the build would otherwise refuse (scope, idempotency of a write) and what the
 scaffolded app's tests check (a summary),
