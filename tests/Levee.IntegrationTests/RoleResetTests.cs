@@ -125,6 +125,10 @@ public sealed class RoleResetTests(PostgresFixture postgres) : IClassFixture<Pos
             // Granted on by a role holding a grant option, not by the owner, whose revoke takes back only its own grants.
             ("a grant another role made", "create role {u}_grantor; create table {u}_theirs(v int); grant select on {u}_theirs to {u}_grantor with grant option; "
                 + "set role {u}_grantor; grant select on {u}_theirs to {r}; reset role;", "drop table {u}_theirs cascade; drop role {u}_grantor;", "{u}_theirs"),
+            // A function that runs as its owner, granted on by a role holding the grant option: no table names it, and PUBLIC can't call it.
+            ("a function another role granted it", "create role {u}_grantor; create function {u}_fn() returns int language sql security definer as 'select 1'; "
+                + "revoke all on function {u}_fn() from public; grant execute on function {u}_fn() to {u}_grantor with grant option; "
+                + "set role {u}_grantor; grant execute on function {u}_fn() to {r}; reset role;", "drop function {u}_fn() cascade; drop role {u}_grantor;", "{u}_fn()"),
             ("a role it belongs to", "create role {u}_lender; grant {u}_lender to {r};", "drop role {u}_lender;", "belongs to {u}_lender"),
             ("making databases", "alter role {r} createdb;", "", "is createdb"),
         };
