@@ -41,7 +41,11 @@ public sealed class ScaffoldMigrationTests
         const string ef = """
             namespace Microsoft.EntityFrameworkCore.Migrations
             {
-                public class MigrationBuilder { public void CreateIndex(string name, string table, string[] columns, bool unique) { } }
+                public class MigrationBuilder
+                {
+                    public void CreateIndex(string name, string table, string[] columns, bool unique) { }
+                    public void Sql(string sql) { }
+                }
                 public abstract class Migration { protected abstract void Up(MigrationBuilder migrationBuilder); }
             }
             """;
@@ -54,12 +58,17 @@ public sealed class ScaffoldMigrationTests
             {
                 public partial class Init : Migration
                 {
-                    protected override void Up(MigrationBuilder migrationBuilder) =>
+                    protected override void Up(MigrationBuilder migrationBuilder)
+                    {
                         migrationBuilder.CreateIndex(name: "IX_orders_shop_number", table: "orders", columns: new[] { "shop", "number" }, unique: true);
+                        migrationBuilder.Sql("select levee_audit_write(null, null, 'x', 'y', '{}')");
+                    }
 
                     public static string Forge() => "select set_config('levee.scope', 'acme', true)";
 
                     public static DateTimeOffset Stamp() => DateTimeOffset.UtcNow;
+
+            #pragma warning disable LEVEE005
                 }
             }
             """;
@@ -72,14 +81,19 @@ public sealed class ScaffoldMigrationTests
             [Source(Generated.Usings, Root + "/obj/Usings.cs"), Source(ef, Root + "/obj/Ef.cs"), Source(migration, Migration), Source(context, Context)],
             [.. Generated.Framework(Generated.Runtime), .. build.Levee()], new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
+        Assert.Empty(compilation.GetDiagnostics(ct).Where(d => d.Severity == DiagnosticSeverity.Error));
+
         var diagnostics = await compilation.WithAnalyzers([new BlockNamespace(), .. LeveeRules], new AnalyzerOptions([], new ScaffoldOptions(EditorConfig(), "Adapter")))
             .GetAnalyzerDiagnosticsAsync(ct);
 
         var found = diagnostics.Select(d => (d.Id, d.Location.SourceTree?.FilePath)).ToList();
+        Assert.DoesNotContain(found, d => d.Id == "AD0001");
         Assert.DoesNotContain((BlockNamespace.Id, Migration), found);
         Assert.Contains((BlockNamespace.Id, Context), found);
-        Assert.Contains(("LEVEE004", Migration), found);
+        // The forged helper alone: SQL handed to the builder where it's written is the owner's.
+        Assert.Single(found, d => d == ("LEVEE004", Migration));
         Assert.Contains(("LEVEE003", Migration), found);
+        Assert.Contains(("LEVEE006", Migration), found);
     }
 
     private static AnalyzerConfigSet EditorConfig() =>
