@@ -24,12 +24,18 @@ An app with Aspire's service defaults has this already, but for the two `Add*` c
 
 A request's span names its route, never a value it carried. A path holds what's the caller's (a link's token in a
 Projection's `GET /status/{token}`, an id) and a query holds a subscription's input, and OpenTelemetry's ASP.NET Core
-instrumentation records the path as `url.path`. So in a host that maps `MapLeveeOperations`, every request's span, on
-Levee's routes and the app's own alike, ends with `url.path` the route's template (`/status/{token}`, as `http.route`
-says it), no `url.path` at all when no route matched, and no `url.query` or `url.full`. It's held as the host ends the
-span, before any exporter reads it, so a middleware that answered first or a handler that threw is held too, and the
-app writes nothing for it: no processor stripping tags, no enrichment callback. The metric ASP.NET Core records,
-`http.server.request.duration`, is by route already.
+instrumentation records the path as `url.path` (as ASP.NET Core does itself, with its
+`Microsoft.AspNetCore.Hosting.SuppressActivityOpenTelemetryData` switch off). So in a Levee app every server span of ASP.NET
+Core's source, on Levee's routes and the app's own alike, ends with `url.path` its `http.route` (`/status/{token}`), no
+`url.path` at all when no route was named, and no `url.query` or `url.full`. The app writes nothing for it: no processor
+stripping tags, no enrichment callback. ASP.NET Core's metric, `http.server.request.duration`, is by route already.
+
+It's a listener of the process, made as `AddLeveeOperations` registers Levee: a span stopping is told to listeners in the
+order they were made, and an exporter reads the span as it's told, so this one is made before the container that builds the
+exporter. It holds whatever the pipeline did (a middleware that answered first, a throw, a failure answered again) and
+OpenTelemetry's own replacement span too (a propagator that chose another parent). An exporter made before Levee is
+registered (a `TracerProvider` built by hand at the top of `Program.cs`) is told first and ships what it read: build it from
+the container, as `AddOpenTelemetry()` does.
 
 What the app adds is its own to keep clean: a header it asks the instrumentation to record, a tag of its own. ASP.NET
 Core's request logs name the path at `Information` (`Microsoft.AspNetCore.Hosting`); the scaffold keeps

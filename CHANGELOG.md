@@ -5,14 +5,14 @@
 Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-published.md](docs/trials/repair-shop.alpha4-published.md)).
 
 ### Levee
+- A request's span names its route, never a value it carried: every server span of ASP.NET Core's source, on Levee's
+  routes and the app's own (a Projection's `GET /status/{token}`), ends with `url.path` its `http.route`, none when no
+  route was named, and no `url.query` or `url.full`. OpenTelemetry's ASP.NET Core instrumentation, which
+  `docs/telemetry.md` tells apps to subscribe to, recorded the path, and with it a link's token. Held by a listener
+  `AddLeveeOperations` makes, before the container builds any exporter, with nothing for the app to write
+  ([docs/telemetry.md](docs/telemetry.md)).
 
 ### Levee.AspNetCore
-- A request's span names its route, never a value it carried: in a host that maps `MapLeveeOperations`, every request's
-  server span, on Levee's routes and the app's own (a Projection's `GET /status/{token}`), ends with `url.path` the
-  route's template, none when no route matched, and no `url.query` or `url.full`. OpenTelemetry's ASP.NET Core
-  instrumentation, which `docs/telemetry.md` tells apps to subscribe to, recorded the path, and with it a link's token.
-  Held on the host's own `DiagnosticListener` as the span ends, before any exporter reads it, with nothing for the app to
-  write ([docs/telemetry.md](docs/telemetry.md)).
 
 ### Levee.EntityFrameworkCore
 
