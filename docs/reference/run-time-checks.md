@@ -33,6 +33,12 @@ A … keys … in …, so whose history to read can't be told. Fix: key each roo
 
 ## Postgres
 
+### Not an identifier
+
+```text wrap
+"…" isn't a Postgres identifier Levee writes unquoted, as the …. Fix: name it in lowercase letters, digits and underscores, starting with a letter or an underscore, at most 63 characters (app_role, billing).
+```
+
 ### Outside an operation
 
 ```text wrap
