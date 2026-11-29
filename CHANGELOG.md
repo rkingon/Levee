@@ -166,6 +166,14 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
 - Examples no longer use the trial spec's words (PartsHub, work orders, shops, mechanics, a status page at
   `/status/{token}`), in the docs or in Levee's messages (`EnableScopeIsolation("Invoices", "TenantId")`, `InvoiceId`,
   LEVEE021's `MapSharedNote` at `/shared/{token}`); a test holds README, `docs/` and `src/` to it.
+  It catches `work_orders` too: the raw read of a root that selects `xmin` was still a `work_orders` row lock.
+- [Concurrency without a row lock](docs/postgres.md#concurrency-without-a-row-lock): every alpha.5 trial agent wrote
+  `FromSql(... for update)`, raw SQL a renamed column breaks only at run time. A rule across several rows (a team keeps an
+  admin) is held by one aggregate whose parts are those rows, so a change to any part moves the root's version and the
+  second of two concurrent changes is `store.stale`; with each row an aggregate of its own, both commit. Work split
+  across workers is one job per item through `IJobs`, not a claimed batch. A lock stays the answer for one hot row many
+  writers change at once, which is rare. The brief indexes the need on `IAggregateRoot` and `IJobs`, and the raw-read
+  example takes no lock. A row-lock operator (`.ForUpdate()`) is held ([decisions](docs/decisions.md)).
 - `llms.txt` names `dotnet levee brief`, the brief of an app's own version, rather than copying it.
 - Docs per version: the site keeps every release's pages at `/v/<version>/`, each built from its own tag with that tag's
   own site, back to alpha.2 (alpha.1 had no site), and its `llms*.txt` from alpha.3.1, the first release that had them.

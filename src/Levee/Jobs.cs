@@ -11,6 +11,10 @@ namespace Levee;
     Shape = "A job: IJobs.EnqueueAsync an operation from the handler, in its transaction, so it's queued only if the operation commits, and run at least once. Never a table or a loop of the app's own.",
     Index = "`IJobs.EnqueueAsync(operation, ...)` from the handler",
     Doc = "docs/jobs.md#Committed together")]
+[Brief("A rule across several rows that concurrent changes mustn't break (a team keeps an admin), or work split across workers: where a row lock looks like the answer",
+    Shape = "One job per item, enqueued by the run's operation (IJobs.EnqueueAsync(new IssueInvoice(id), new JobOptions(Unique: true), ct)), each its own transaction changing one aggregate, held to its version: Oxbow spreads them across workers and retries each on its own, and Unique keeps a duplicate from being queued. Not a worker claiming a batch with `for update skip locked`.",
+    Index = "one job per item through `IJobs.EnqueueAsync(..., new JobOptions(Unique: true))`, not a row lock",
+    Doc = "docs/postgres.md#Concurrency without a row lock")]
 public interface IJobs
 {
     /// <returns>The caller's refusal, if the access policy wouldn't let them run it now.</returns>

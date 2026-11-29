@@ -291,10 +291,47 @@ public sealed class BriefTests
     }
 
     [Fact]
+    public void A_rule_across_rows_or_work_split_across_workers_is_briefed_as_an_aggregate_and_jobs_not_a_row_lock()
+    {
+        // Every alpha.5 trial agent hand-wrote FromSql(... for update): a lock on a parent row to hold a rule across its
+        // children's rows, and a batch claimed by a worker. Each has a shape that takes no lock.
+        const string Need = "A rule across several rows that concurrent changes mustn't break (a team keeps an admin), or work split across workers: where a row lock looks like the answer";
+        var shapes = Brief.Shapes(Types).Where(s => s.Need == Need).OrderBy(s => s.Type, StringComparer.Ordinal).ToList();
+
+        Assert.Equal(["IAggregateRoot", "IJobs"], shapes.Select(s => s.Type));
+        Assert.All(shapes, s => Assert.Equal("docs/postgres.md#Concurrency without a row lock", s.Doc));
+        Assert.Equal(
+            "the rule in one `IAggregateRoot` holding those rows as its parts, whose version every change moves; one job per item through `IJobs.EnqueueAsync(..., new JobOptions(Unique: true))`, not a row lock",
+            string.Join("; ", Brief.Index(shapes)));
+        Assert.Contains("ComplexCollection(...).ToJson() on the team's row", shapes[0].Text, StringComparison.Ordinal);
+        Assert.Contains("one is refused as store.stale", shapes[0].Text, StringComparison.Ordinal);
+        Assert.Contains("with each row an aggregate of its own, two changes to two rows both commit", shapes[0].Text, StringComparison.Ordinal);
+        Assert.Contains("IJobs.EnqueueAsync(new IssueInvoice(id), new JobOptions(Unique: true), ct)", shapes[1].Text, StringComparison.Ordinal);
+
+        var page = File.ReadAllText(Path.Combine(Repo, "docs", "postgres.md"));
+        var start = page.IndexOf("\n## Concurrency without a row lock\n", StringComparison.Ordinal);
+        Assert.NotEqual(-1, start);
+        var section = page[start..page.IndexOf("\n## ", start + 1, StringComparison.Ordinal)];
+        // The wrong shape, then the two right ones, then when a lock is still the answer.
+        Assert.Contains("// Wrong: the rule lives between aggregates, held by a lock on a row neither changes", section, StringComparison.Ordinal);
+        Assert.Contains("for update\")", section, StringComparison.Ordinal);
+        Assert.Contains("e.ComplexCollection<List<TeamMember>, TeamMember>(\"_members\", m => m.ToJson(\"members\"))", section, StringComparison.Ordinal);
+        Assert.Contains("public Result<Unit> Demote(Guid member)", section, StringComparison.Ordinal);
+        Assert.Contains("await jobs.EnqueueAsync(new IssueInvoice(id), new JobOptions(Unique: true), ct);", section, StringComparison.Ordinal);
+        Assert.Contains("A lock is still the answer for one hot row that many writers change at once", section, StringComparison.Ordinal);
+        Assert.Contains("That's rare", section, StringComparison.Ordinal);
+        // A raw read of a root selects xmin, and the page's example of one takes no lock.
+        var raw = Assert.Single(page.Split('\n'), l => l.Contains(".xmin from ", StringComparison.Ordinal));
+        Assert.DoesNotContain("for update", raw, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Guidance_an_app_reads_names_none_of_the_trial_specs_own_words()
     {
         // Guidance tuned to the trial's spec would pass the trial and teach no other app: its examples are their own.
-        var words = new Regex(@"partshub|work ?orders?|\bshops?\b|\bmechanics?\b|\bvins?\b|repair shop|/status/|MapStatusPage", RegexOptions.IgnoreCase);
+        var words = new Regex(@"partshub|work[ _]?orders?|\bshops?\b|\bmechanics?\b|\bvins?\b|repair shop|/status/|MapStatusPage", RegexOptions.IgnoreCase);
+        // The trial's table as a raw read names it, which alpha.5's docs taught: "work order" spelled as SQL.
+        Assert.Matches(words, "select o.*, o.xmin from work_orders o");
         var shipped = new[] { Path.Combine(Repo, "README.md") }
             .Concat(Directory.GetFiles(Path.Combine(Repo, "docs"), "*.md").Where(f => Path.GetFileName(f) != "decisions.md"))
             .Concat(Directory.GetFiles(Path.Combine(Repo, "src"), "*.cs", SearchOption.AllDirectories)

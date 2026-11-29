@@ -108,6 +108,62 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
         Assert.Equal(1, await postgres.CountAsync("select jsonb_array_length(lines)::bigint from orders where id = $1", order));
     }
 
+    /// <summary>Teams and seats, once per database: a team's members on its row, a seat a row of its own.</summary>
+    private async Task TeamsAsync()
+    {
+        if (await postgres.CountAsync("select count(*) from pg_class where relname = 'teams'") == 0)
+        {
+            await postgres.ExecuteAsync($"""
+                create table teams (id uuid primary key, tenant text not null, members jsonb not null default '[]');
+                create table seats (id uuid primary key, tenant text not null, team uuid not null, admin boolean not null);
+                {LeveeSchema.Isolation("teams", "tenant")}
+                {LeveeSchema.Isolation("seats", "tenant")}
+                """);
+        }
+    }
+
+    [Fact]
+    public async Task A_rule_across_a_teams_members_holds_when_two_change_different_members_at_once()
+    {
+        await TeamsAsync();
+        using var host = Build<TeamsDb>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (team, first, second) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        Assert.True((await dispatcher.SendAsync(new FormTeam(tenant, team, [first, second]), ada, Ct)).IsSuccess);
+
+        // Each changes a different member, read committed, with no lock: the team's version is all that holds the rule.
+        var demoted = await Task.WhenAll(
+            dispatcher.SendAsync(new DemoteHeld(tenant, team, first), ada, Ct),
+            dispatcher.SendAsync(new DemoteHeld(tenant, team, second), ada, Ct));
+
+        Assert.Single(demoted, d => d.IsSuccess);
+        Assert.Equal(LeveeErrors.Stale, Assert.Single(demoted, d => !d.IsSuccess).Error!.Code);
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from teams, jsonb_array_elements(members) m where id = $1 and (m->>'Admin')::boolean", team));
+        // Retried on the version that won, the rule refuses it.
+        var retried = await dispatcher.SendAsync(new DemoteHeld(tenant, team, demoted[0].IsSuccess ? second : first), ada, Ct);
+        Assert.Equal("team.admin", retried.Error!.Code);
+    }
+
+    [Fact]
+    public async Task Members_each_an_aggregate_of_their_own_both_commit_and_break_the_rule_between_them()
+    {
+        // The shape the rule above can't hold in: each seat's version is its own row's, so changing two seats conflicts nowhere.
+        await TeamsAsync();
+        using var host = Build<SeatsDb>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (team, first, second) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        Assert.True((await dispatcher.SendAsync(new SeatAdmins(tenant, team, [first, second]), ada, Ct)).IsSuccess);
+
+        var demoted = await Task.WhenAll(
+            dispatcher.SendAsync(new DemoteSeatHeld(tenant, team, first), ada, Ct),
+            dispatcher.SendAsync(new DemoteSeatHeld(tenant, team, second), ada, Ct));
+
+        Assert.All(demoted, d => Assert.True(d.IsSuccess));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from seats where team = $1 and admin", team));
+    }
+
     [Fact]
     public async Task A_root_without_a_version_is_refused_at_start()
     {
@@ -1789,4 +1845,210 @@ public sealed class Bin : IAggregateRoot
 public sealed class Tray : IAggregateRoot
 {
     public TrayId Id { get; private set; }
+}
+
+/// <summary>A team that keeps an admin: its members on its row, so a change to any of them is a write of the team.</summary>
+public sealed class Team : IAggregateRoot
+{
+    private readonly List<Teammate> _members = [];
+
+    private Team(Guid id, string tenant)
+    {
+        Id = id;
+        Tenant = tenant;
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Tenant { get; private set; }
+
+    public IReadOnlyList<Teammate> Members => _members;
+
+    public static Team Form(Guid id, string tenant, IEnumerable<Guid> admins)
+    {
+        var team = new Team(id, tenant);
+        team._members.AddRange(admins.Select(a => new Teammate(a, Admin: true)));
+        return team;
+    }
+
+    public Result<Unit> Demote(Guid member)
+    {
+        if (!_members.Any(m => m.Id != member && m.Admin))
+        {
+            return Error.Conflict("team.admin", "A team keeps an admin.");
+        }
+        var at = _members.FindIndex(m => m.Id == member);
+        _members[at] = _members[at] with { Admin = false };
+        return Unit.Value;
+    }
+}
+
+public sealed record Teammate(Guid Id, bool Admin);
+
+internal sealed class TeamsDb(DbContextOptions<TeamsDb> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Team>(e =>
+        {
+            e.ToTable("teams");
+            e.Property(t => t.Id).HasColumnName("id");
+            e.Property(t => t.Tenant).HasColumnName("tenant");
+            e.Ignore(t => t.Members);
+            e.ComplexCollection<List<Teammate>, Teammate>("_members", m => m.ToJson("members"));
+        });
+    }
+}
+
+public interface ITeams : IRepository<Team>
+{
+    void Add(Team team);
+
+    Task<Team> FindAsync(Guid id, CancellationToken ct);
+}
+
+[Adapter]
+internal sealed class EfTeams(TeamsDb db) : ITeams
+{
+    public void Add(Team team) => db.Add(team);
+
+    public Task<Team> FindAsync(Guid id, CancellationToken ct) => db.Set<Team>().SingleAsync(t => t.Id == id, ct);
+}
+
+[Operation("probe.team_form", "member", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record FormTeam(string Tenant, Guid Id, Guid[] Admins) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class FormTeamHandler(ITeams teams) : IOperationHandler<FormTeam, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(FormTeam operation, OperationContext context, CancellationToken ct)
+    {
+        teams.Add(Team.Form(operation.Id, operation.Tenant, operation.Admins));
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+/// <summary>Demotes a member, held until another has read the same team.</summary>
+[Operation("probe.team_demote_held", "member", Effects = Effects.Write, Idempotency = Idempotency.None, Errors = ["team.admin"])]
+public sealed record DemoteHeld(string Tenant, Guid Team, Guid Member) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class DemoteHeldHandler(ITeams teams) : IOperationHandler<DemoteHeld, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(DemoteHeld operation, OperationContext context, CancellationToken ct)
+    {
+        var team = await teams.FindAsync(operation.Team, ct);
+        await Overlap.MeetAsync(operation.Team, ct);
+        return team.Demote(operation.Member);
+    }
+}
+
+/// <summary>A team's member as an aggregate of its own, the team named by its id.</summary>
+public sealed class Seat : IAggregateRoot
+{
+    private Seat(Guid id, string tenant, Guid team)
+    {
+        Id = id;
+        Tenant = tenant;
+        Team = team;
+        Admin = true;
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Tenant { get; private set; }
+
+    public Guid Team { get; private set; }
+
+    public bool Admin { get; private set; }
+
+    public static Seat Admit(Guid id, string tenant, Guid team) => new(id, tenant, team);
+
+    public void Demote() => Admin = false;
+}
+
+internal sealed class SeatsDb(DbContextOptions<SeatsDb> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Seat>(e =>
+        {
+            e.ToTable("seats");
+            e.Property(s => s.Id).HasColumnName("id");
+            e.Property(s => s.Tenant).HasColumnName("tenant");
+            e.Property(s => s.Team).HasColumnName("team");
+            e.Property(s => s.Admin).HasColumnName("admin");
+        });
+    }
+}
+
+public interface ISeats : IRepository<Seat>
+{
+    void Add(Seat seat);
+
+    Task<Seat> FindAsync(Guid id, CancellationToken ct);
+
+    /// <summary>The rule checked in the adapter: read committed, it sees only what's committed as it asks.</summary>
+    Task<bool> AnotherAdminAsync(Guid team, Guid seat, CancellationToken ct);
+}
+
+[Adapter]
+internal sealed class EfSeats(SeatsDb db) : ISeats
+{
+    public void Add(Seat seat) => db.Add(seat);
+
+    public Task<Seat> FindAsync(Guid id, CancellationToken ct) => db.Set<Seat>().SingleAsync(s => s.Id == id, ct);
+
+    public Task<bool> AnotherAdminAsync(Guid team, Guid seat, CancellationToken ct) =>
+        db.Set<Seat>().AnyAsync(s => s.Team == team && s.Id != seat && s.Admin, ct);
+}
+
+[Operation("probe.seat_admins", "member", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record SeatAdmins(string Tenant, Guid Team, Guid[] Seats) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class SeatAdminsHandler(ISeats seats) : IOperationHandler<SeatAdmins, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(SeatAdmins operation, OperationContext context, CancellationToken ct)
+    {
+        foreach (var seat in operation.Seats)
+        {
+            seats.Add(Seat.Admit(seat, operation.Tenant, operation.Team));
+        }
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+/// <summary>Demotes a seat if the team has another admin, held until another has checked the same team.</summary>
+[Operation("probe.seat_demote_held", "member", Effects = Effects.Write, Idempotency = Idempotency.None, Errors = ["team.admin"])]
+public sealed record DemoteSeatHeld(string Tenant, Guid Team, Guid Seat) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class DemoteSeatHeldHandler(ISeats seats) : IOperationHandler<DemoteSeatHeld, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(DemoteSeatHeld operation, OperationContext context, CancellationToken ct)
+    {
+        var seat = await seats.FindAsync(operation.Seat, ct);
+        if (!await seats.AnotherAdminAsync(operation.Team, operation.Seat, ct))
+        {
+            return Error.Conflict("team.admin", "A team keeps an admin.");
+        }
+        await Overlap.MeetAsync(operation.Team, ct);
+        seat.Demote();
+        return Unit.Value;
+    }
 }

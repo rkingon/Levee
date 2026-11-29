@@ -5,6 +5,10 @@ namespace Levee;
     Shape = "An aggregate: its root an IAggregateRoot in Domain, changed only through its own methods, every part a complex type on it, loaded and saved through an IRepository<TAggregate> port its adapter implements.",
     Index = "an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port",
     Doc = "LEVEE007")]
+[Brief("A rule across several rows that concurrent changes mustn't break (a team keeps an admin), or work split across workers: where a row lock looks like the answer",
+    Shape = "The rows the rule is about are parts of one aggregate (a team's members, a ComplexCollection(...).ToJson() on the team's row), the rule a method of its root that refuses the change (Team.Demote: Error.Conflict when no other admin is left). A change to any part writes the root's row, so of two concurrent changes to two parts one is refused as store.stale, and retried it reads the first's result and the rule refuses it. Not a `for update` in an adapter, raw SQL that a renamed column breaks only at run time; with each row an aggregate of its own, two changes to two rows both commit.",
+    Index = "the rule in one `IAggregateRoot` holding those rows as its parts, whose version every change moves",
+    Doc = "docs/postgres.md#Concurrency without a row lock")]
 public interface IAggregateRoot;
 
 /// <summary>A repository exists only for an aggregate root. It's a port: declared in Application, implemented by an adapter.</summary>

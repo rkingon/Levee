@@ -40,7 +40,7 @@ modelBuilder.Entity<Invitation>().HasOne<Team>().WithMany().HasForeignKey(i => i
 ```
 
 A root's version is `xmin`, a system column `*` doesn't return, so a raw read of a root selects it too:
-`FromSql($"select o.*, o.xmin from work_orders o where ... for update skip locked")`. Without it EF answers
+`FromSql($"select i.*, i.xmin from invoices i where ...")`. Without it EF answers
 `The required column 'xmin' was not present in the results of a 'FromSql' operation`, or, for a root with a JSON
 column (EF reads it from a query over the raw one), Postgres answers `column ... xmin does not exist`.
 
@@ -178,6 +178,66 @@ set-based `ExecuteUpdate` or `ExecuteDelete` returns how many rows it changed, a
 the version a caller saw), a duplicate is `conflict`, any other constraint
 or trigger refusal is `store.constraint`, a value its column's type refuses (a scope key that isn't the policy's uuid) is
 `store.invalid_value`, and contention or an unreachable database is `Unavailable` (so jobs retry it).
+
+## Concurrency without a row lock
+
+A root's version is what makes two concurrent changes conflict: EF writes the root's row `where xmin = ` the version it
+read, so of two operations that read one aggregate and change it, one commits and the other is refused as `store.stale`.
+The unit of work runs read committed and takes no lock. There are no child rows for a change to slip past the version:
+every part of an aggregate is a complex type on its root's row, so changing any part writes that row, and a row of its own
+is an aggregate of its own, with a version of its own. EF Core has no row-lock operator, so a lock is raw SQL a renamed
+column breaks only at run time; the two cases that reach for one each have a shape without it.
+
+**A rule across several rows.** A team must keep an admin. With each member an aggregate of its own, the rule is checked
+in the adapter, and a lock is the only thing holding it, since two operations demoting two different admins each read the
+other as still an admin, write different rows, and both commit:
+
+```csharp
+// Wrong: the rule lives between aggregates, held by a lock on a row neither changes
+await db.Set<Team>().FromSql($"select * from teams where id = {team} for update").ToListAsync(ct);
+if (!await db.Set<Membership>().AnyAsync(m => m.TeamId == team && m.Id != member && m.Admin, ct))
+    return Error.Conflict("team.admin", "A team keeps an admin.");
+membership.Demote();
+```
+
+The rule belongs to the aggregate whose state it's about: the team owns its members, so every change to a member is a
+change to the team, and the second of two concurrent demotions fails the team's version check. Retried, it reads the
+first one's result, and the rule refuses it.
+
+```csharp
+public sealed class Team : IAggregateRoot
+{
+    private readonly List<TeamMember> _members = [];   // e.ComplexCollection<List<TeamMember>, TeamMember>("_members", m => m.ToJson("members"))
+
+    public Result<Unit> Demote(Guid member)
+    {
+        if (!_members.Any(m => m.Id != member && m.Admin)) return Error.Conflict("team.admin", "A team keeps an admin.");
+        var at = _members.FindIndex(m => m.Id == member);
+        _members[at] = _members[at] with { Admin = false };
+        return Unit.Value;
+    }
+}
+```
+
+**Work split across workers.** A billing run issues every invoice that's due. A worker claiming a batch
+(`select ... limit 100 for update skip locked`) is a queue of the app's own. Oxbow is the queue: the run enqueues one job
+per invoice, each its own operation and transaction, retried on its own, and Oxbow spreads them across workers. Two jobs
+that reach one invoice at once conflict on its version, so one rolls back, and any later one finds it issued; `Unique`
+keeps a duplicate from being queued while the first is still to run.
+
+```csharp
+foreach (var id in await invoices.DueAsync(context.Now, ct))
+{
+    await jobs.EnqueueAsync(new IssueInvoice(id), new JobOptions(Unique: true), ct);
+}
+
+// IssueInvoice's handler: one aggregate, held to its version
+return (await invoices.FindAsync(operation.Id, ct)).Issue(context.Now);   // refuses one already issued
+```
+
+A lock is still the answer for one hot row that many writers change at once (a counter every request bumps), where
+retrying each conflict costs more than waiting in line. That's rare, and it's raw SQL in an adapter, with the column
+names it depends on covered by a pipeline test.
 
 ## Outside an operation
 
