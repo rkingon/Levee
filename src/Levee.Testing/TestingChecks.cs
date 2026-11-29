@@ -5,7 +5,7 @@ internal static class TestingChecks
 {
     private const string Area = "Testing";
 
-    public static readonly RunTimeCheck JobsWithoutTables = new(Area,
+    internal static readonly RunTimeCheck JobsWithoutTables = new(Area,
         "Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchema on, or install them in the app's migrations "
         + "(OxbowSchema.GetMigrations).");
 }
