@@ -4,6 +4,27 @@
 
 The web: a `Web` role and `Levee.Web` ([the roadmap](docs/roadmap.md#001-alpha6)).
 
+**Upgrading:** an installation from alpha.5 runs `LeveeSchema.Upgrade` as the owner (`migrationBuilder.UpgradeLeveeSchema()`),
+then Levee's grants again, as before. It adds the audit's `ui` column (`jsonb`) by its definition alone, so no record from
+before is rewritten and each keeps `ui` null, and makes `levee_audit_write` keep it. Until it's run, alpha.6 audits through
+the writer the installation has, which keeps no `ui`, and a drain reads every record's `ui` as null.
+
+### Levee
+- Product events' `ui` (`ProductEventUi`, which `ProductEvent.Ui` was reserved for as `JsonElement?`): the page and element
+  an operation a web sent came from, as the web says: the page's route template (`route`, never its path or query) and
+  the htmx trigger's `trigger_id` and `trigger_name` (`HX-Trigger`, `HX-Trigger-Name`). On a committed write's event, read
+  from its audit record's `ui`, on an observed call's, and on a stream's opening; null for a call no web sent. Asserted by
+  the client, so analytics alone: nothing authorizes, scopes or decides by it.
+
+### Levee.Client
+- A web's calls carry the page and element they came from as one header, `Levee-Ui`, set for each request by
+  `Levee.Web`; internal, since no app sets it. Each fact is bounded and checked before it's sent.
+
+### Levee.AspNetCore
+- `MapLeveeOperations` reads `Levee-Ui` on a call and a stream's opening: kept when well-formed (a route template of 256
+  characters at most, with no `%`, `#` or `?` outside a parameter; a trigger of 128 at most, letters, digits and `-_.:[]`;
+  1024 characters in all), dropped otherwise, never the call's failure.
+
 ## 0.0.1-alpha.5 (unreleased)
 
 **Upgrading:** an installation from any earlier release runs `LeveeSchema.Upgrade` as the owner

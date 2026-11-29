@@ -134,9 +134,15 @@ public static class LeveeEndpointRouteBuilderExtensions
         return group;
     }
 
-    /// <summary>The route the request matched, as its template (never the path, which carries what the caller sent), and its method.</summary>
+    /// <summary>
+    /// The route the request matched, as its template (never the path, which carries what the caller sent), and its method;
+    /// and the page and element a web says it came from, kept only when well-formed and never trusted: the client asserts it.
+    /// </summary>
     private static HttpArrival Arrival(HttpContext http) =>
-        new((http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "", http.Request.Method);
+        new((http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "", http.Request.Method)
+        {
+            Ui = http.Request.Headers[UiFacts.Header] is { Count: 1 } sent ? UiFacts.Read(sent[0]) : null,
+        };
 
     /// <summary>As the other overload, for a host whose authentication needs no I/O.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by the principal's delegate, not by the optional prefix.")]

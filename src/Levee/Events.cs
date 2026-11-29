@@ -96,8 +96,12 @@ public sealed record ProductEvent
     /// <summary>The release that wrote it (<see cref="LeveeOptions.AppVersion"/>).</summary>
     public string? AppVersion { get; init; }
 
-    /// <summary>Reserved for the page and the element a request came from, once Levee serves pages; null until then.</summary>
-    public JsonElement? Ui { get; init; }
+    /// <summary>
+    /// For an operation a web sent through <c>Levee.Client</c>: the page and the element it came from, as the web says.
+    /// Asserted by the client, so analytics alone: nothing authorizes, scopes or decides by it. Null when no web sent it, or
+    /// what was sent wasn't well-formed.
+    /// </summary>
+    public ProductEventUi? Ui { get; init; }
 
     /// <summary>The operation's input type, found by its catalog name: what <see cref="Is{T}"/> compares an operation's event by.</summary>
     internal Type? Declared { get; init; }
@@ -263,11 +267,125 @@ public sealed class ProductEventsRejectedException : Exception
 /// <param name="Status">The status it was answered with.</param>
 public sealed record ProductEventHttp(string Route, string Method, int Status);
 
+/// <summary>
+/// The page and the element an operation was sent from, as the web that sent it says: the same three facts in every app, each
+/// a value a report groups by, never what the user sent. Asserted by the client, which may say anything, so it's analytics
+/// alone: nothing authorizes, scopes or decides by it, and what isn't well-formed is dropped, never the call's failure.
+/// </summary>
+/// <param name="Route">The route template of the web's page (<c>/orders/{id}</c>), never its path or query, which carry what the user sent.</param>
+/// <param name="TriggerId">The <c>id</c> of the element that sent the request (htmx's <c>HX-Trigger</c>), when it has one.</param>
+/// <param name="TriggerName">The <c>name</c> of the element that sent the request (htmx's <c>HX-Trigger-Name</c>), when it has one.</param>
+public sealed record ProductEventUi(string Route, string? TriggerId, string? TriggerName);
+
 /// <summary>The route template and method an operation was sent by over HTTP: what its audit record and its event keep of the request.</summary>
 internal sealed record HttpArrival(string Route, string Method)
 {
+    /// <summary>The page and element the request says it came from (<see cref="UiFacts.Header"/>), well-formed or null.</summary>
+    public ProductEventUi? Ui { get; init; }
+
     /// <summary>The status Levee's endpoints answer it with: what a problem's kind is, or 200.</summary>
     public ProductEventHttp Answered(Error? error) => new(Route, Method, error is null ? 200 : ProblemView.StatusOf(error.Kind));
+}
+
+/// <summary>
+/// A <see cref="ProductEventUi"/> as it travels: the header a web's <c>Levee.Client</c> sends it in, and the audit's <c>ui</c>
+/// column, one JSON object in both (<c>{"route":...,"trigger_id":...,"trigger_name":...}</c>). Bounded and checked on the
+/// way in and out: a route that isn't a template drops the whole, a trigger that isn't a name drops that trigger.
+/// </summary>
+internal static class UiFacts
+{
+    public const string Header = "Levee-Ui";
+
+    // Large enough for any page's template and a trigger's markup name; bounded so the header can't carry a payload.
+    public const int MaxLength = 1024;
+    public const int MaxRoute = 256;
+    public const int MaxTrigger = 128;
+
+    /// <summary>Each fact checked on its own: null when the route isn't a template, a trigger dropped when it isn't a name.</summary>
+    public static ProductEventUi? Of(string? route, string? triggerId, string? triggerName) =>
+        IsRoute(route) ? new ProductEventUi(route!, IsTrigger(triggerId) ? triggerId : null, IsTrigger(triggerName) ? triggerName : null) : null;
+
+    /// <summary>The facts as the header and the audit carry them: ASCII alone, since each fact is.</summary>
+    public static string Write(ProductEventUi ui)
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            Write(writer, ui);
+        }
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    public static void Write(Utf8JsonWriter writer, ProductEventUi ui)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("route", ui.Route);
+        if (ui.TriggerId is { } id)
+        {
+            writer.WriteString("trigger_id", id);
+        }
+        if (ui.TriggerName is { } name)
+        {
+            writer.WriteString("trigger_name", name);
+        }
+        writer.WriteEndObject();
+    }
+
+    /// <summary>
+    /// What a header or a stored column says, or null for anything that isn't the object <see cref="Write(ProductEventUi)"/>
+    /// writes: too long, not JSON, nested past a member, or without a route. A member it doesn't know is ignored, so a later
+    /// client's is too.
+    /// </summary>
+    public static ProductEventUi? Read(string? text)
+    {
+        if (string.IsNullOrEmpty(text) || text.Length > MaxLength)
+        {
+            return null;
+        }
+        try
+        {
+            using var document = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 2 });
+            var root = document.RootElement;
+            return root.ValueKind == JsonValueKind.Object ? Of(Text(root, "route"), Text(root, "trigger_id"), Text(root, "trigger_name")) : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string? Text(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    /// <summary>
+    /// A route template: printable ASCII without a space, its braces balanced, and nothing of a path's beyond them: no
+    /// <c>%</c> (an escape), <c>#</c> (a fragment) or <c>?</c> outside a parameter (a query; <c>{id?}</c> is optional).
+    /// </summary>
+    public static bool IsRoute(string? route)
+    {
+        if (string.IsNullOrEmpty(route) || route.Length > MaxRoute)
+        {
+            return false;
+        }
+        var depth = 0;
+        foreach (var c in route)
+        {
+            if (c is < '!' or > '~' or '%' or '#' || (c == '?' && depth == 0))
+            {
+                return false;
+            }
+            depth += c switch { '{' => 1, '}' => -1, _ => 0 };
+            if (depth < 0)
+            {
+                return false;
+            }
+        }
+        return depth == 0;
+    }
+
+    /// <summary>An element's id or name as markup gives it (<c>save</c>, <c>items[0].qty</c>): letters, digits and <c>-_.:[]</c>.</summary>
+    public static bool IsTrigger(string? trigger) =>
+        !string.IsNullOrEmpty(trigger) && trigger.Length <= MaxTrigger && trigger.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ':' or '[' or ']');
 }
 
 /// <summary>What a stream's close is told with, as its opening was observed.</summary>
@@ -566,6 +684,7 @@ internal static class ObservedFacts
             Result = observed.Error is null ? EventFacts.Json(observed.Result) : null,
             DurationMs = elapsed.TotalMilliseconds,
             Http = observed.Http?.Answered(observed.Error),
+            Ui = observed.Http?.Ui,
             Declared = observed.Operation.InputType,
         };
         yield return call;

@@ -200,6 +200,10 @@ alpha.5's upgrade adds the audit's stamps (`result`, `subject_kind`, `entry`, `c
 `events`, `http`), `txid`, and the drains' tables. `txid` is a column's definition alone, its default set after: no record
 from before is rewritten, and those keep none ([events.md](events.md#where-a-drain-starts)).
 
+alpha.6's upgrade adds `ui` (`jsonb`), the page and element a web says a write came from, by its definition alone: every
+record from before keeps it null. Until it's run, alpha.6 audits through the writer the installation has, which keeps no
+`ui`, and a drain reads every record's as null.
+
 ## Per operation
 
 `AddLeveePostgres<TContext>()` makes each operation's unit of work the scoped context and one transaction on it:

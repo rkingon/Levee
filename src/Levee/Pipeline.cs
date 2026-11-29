@@ -289,6 +289,11 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
                 writer.WriteString("route", http.Route);
                 writer.WriteString("method", http.Method);
                 writer.WriteEndObject();
+                if (http.Ui is { } ui)
+                {
+                    writer.WritePropertyName("ui");
+                    UiFacts.Write(writer, ui);
+                }
             }
             writer.WriteString("trace_id", TraceId);
             writer.WriteString("app_version", AppVersion);
