@@ -259,8 +259,9 @@ What gets around an aggregate's version, and what's refused:
 - A save interceptor registered after Levee's: refused at start. One before it is seen like the handler's change; one
   that suppresses the save fails the operation, since what it wrote instead isn't what was held and audited.
 - Raw SQL (`ExecuteSql`, `SqlQuery`) that writes a child table, or a root's: outside the version, as LEVEE004 lets SQL
-  of the app's own run. A raw update of a root's row still moves its `xmin`; a raw write of a child's moves none. Write
-  aggregates through their roots.
+  of the app's own run. A raw update of a root's row still moves its `xmin`; a raw write of a child's moves none, though
+  a raw insert or delete of one changes the aggregate's membership, which the next save of that root, through the unit of
+  work, answers `store.stale`. Write aggregates through their roots.
 
 ## LEVEE008: Inner roles reference only the BCL and abstractions
 

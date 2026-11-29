@@ -57,8 +57,9 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   A versioned operation is held to its root through a child's change as through the root's own. A save another
   interceptor suppressed fails the operation.
 - A root written or deleted is checked as loaded whole against the store, under its lock, in one query per child type:
-  its children in the table are the ones tracked under it, each tracked as a query read it or as the operation wrote it
-  (otherwise `internal`, with its fix), and each at the version the operation read, or it's `store.stale`. Every child row's
+  each child tracked as a query read it or as the operation wrote it (otherwise `internal`, with its fix), and its children
+  in the table the ones tracked under it, each at the version the operation read, or it's `store.stale`, which a fresh call
+  that loads it whole gets past. Every child row's
   version is its own `xmin`, a concurrency token as a root's is. A filtered or partial include (`Include(t => t.Members.Where(...))`, `Take`), a subset loaded by hand, or a
   child read apart and attached, updated, given a state by hand, or attached again after `ChangeTracker.Clear` is refused
   as it saves, with its fix; so is a root deleted without its children, whose rows the store's cascade would take unseen. A
@@ -84,8 +85,8 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   `levee_audit_part` (added by `LeveeSchema.Upgrade`, filled by `levee_audit_write`) keeps each child row the write
   saved, by its table and key: added, changed or removed, and each column that write changed (a complex type's member by
   its path, `Standing.Rank`), from what to what: the row as the table held it under the root's lock, and as it reads back
-  after EF wrote, each column as stored, never through a converter (NaN and the infinities by their names); a `[Secret]`
-  or `[Personal]` property, or one inside a complex value so marked, by its marker.
+  after EF wrote, each column as Postgres renders it (`to_jsonb`), never through .NET or a converter, and changed when
+  that rendering is; a `[Secret]` or `[Personal]` property, or one inside a complex value so marked, by its marker.
 - **Breaking:** what a save writes is fixed as EF begins writing it, after the context's `SavingChanges` callbacks: the
   roots then added, changed or deleted, each held by EF's row count. A versioned operation is held at that one point, a
   callback's change before it included. From then until the save ends, a callback that tracks a root or moves one's state

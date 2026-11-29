@@ -617,14 +617,17 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     /// </summary>
     private sealed record PartWrite(EntityEntry Entry, Part Part, EntityEntry Root, EntityState State)
     {
-        /// <summary>The row's columns as stored, before EF wrote (a row changed or removed) and after (one added or changed).</summary>
-        public IReadOnlyDictionary<Column, object?>? Before { get; set; }
+        /// <summary>
+        /// The row's columns as Postgres renders them (<c>to_jsonb</c>), before EF wrote (a row changed or removed) and after (one
+        /// added or changed): what the table holds, whatever .NET would read it as.
+        /// </summary>
+        public IReadOnlyDictionary<Column, string?>? Before { get; set; }
 
-        public IReadOnlyDictionary<Column, object?>? After { get; set; }
+        public IReadOnlyDictionary<Column, string?>? After { get; set; }
     }
 
-    /// <summary>A stored value as the audit keeps it: as the column holds it, or its marker when it, or a complex value it's part of, is a secret or personal.</summary>
-    private static System.Text.Json.Nodes.JsonNode? Kept(Column column, object? stored)
+    /// <summary>A column as the audit keeps it: as Postgres rendered it, or its marker when it, or a complex value it's part of, is a secret or personal.</summary>
+    private static System.Text.Json.Nodes.JsonNode? Kept(Column column, string? rendered)
     {
         foreach (var (member, owner) in column.Marks)
         {
@@ -633,22 +636,8 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
                 return marker;
             }
         }
-        try
-        {
-            return System.Text.Json.JsonSerializer.SerializeToNode(stored, AsStored);
-        }
-        catch (Exception e) when (e is NotSupportedException or ArgumentException or InvalidOperationException)
-        {
-            // A value of a type JSON has no shape for (a range, an interval): its text, as Postgres would print it.
-            return Convert.ToString(stored, CultureInfo.InvariantCulture);
-        }
+        return rendered is null ? null : System.Text.Json.Nodes.JsonNode.Parse(rendered);
     }
-
-    /// <summary>How a stored value is written into the audit: NaN and the infinities as their names, as Postgres prints them.</summary>
-    private static readonly System.Text.Json.JsonSerializerOptions AsStored = new()
-    {
-        NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals,
-    };
 
     private static AuditedPart? Audited(PartWrite write)
     {
@@ -660,7 +649,8 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         foreach (var column in Column.Of(write.Part.Type))
         {
             var (before, after) = (write.Before?.GetValueOrDefault(column), write.After?.GetValueOrDefault(column));
-            if (write.State == EntityState.Modified && System.Collections.StructuralComparisons.StructuralEqualityComparer.Equals(before, after))
+            // Changed as the table says: jsonb's rendering is canonical, so the same value reads the same (a map in any key order).
+            if (write.State == EntityState.Modified && string.Equals(before, after, StringComparison.Ordinal))
             {
                 continue;
             }
@@ -680,11 +670,9 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
             return null;
         }
         var key = Column.Of(write.Part.Type).Single(c => c.Property == write.Part.Key);
-        return new(root, AuditedAggregate.RelationOf(write.Part.Type), (write.State == EntityState.Deleted ? write.Before : write.After)![key] switch
-        {
-            Guid guid => guid.ToString("D"),
-            var other => Convert.ToString(other, CultureInfo.InvariantCulture) ?? "",
-        }, write.State switch { EntityState.Added => "added", EntityState.Deleted => "removed", _ => "changed" }, changes.ToJsonString());
+        var id = System.Text.Json.Nodes.JsonNode.Parse((write.State == EntityState.Deleted ? write.Before : write.After)![key]!)!;
+        return new(root, AuditedAggregate.RelationOf(write.Part.Type), id.GetValueKind() == System.Text.Json.JsonValueKind.String ? id.GetValue<string>() : id.ToJsonString(),
+            write.State switch { EntityState.Added => "added", EntityState.Deleted => "removed", _ => "changed" }, changes.ToJsonString());
     }
 
     public static bool IsRoot(IReadOnlyEntityType type) => typeof(IAggregateRoot).IsAssignableFrom(type.ClrType) && !type.IsOwned();
@@ -1299,10 +1287,10 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
 
     /// <summary>
     /// The children of each locked root as the store holds them, against the ones the context tracks under it, by each one's
-    /// key and version (<c>xmin</c>, a child's concurrency token as a root's is). A child the store holds that isn't tracked,
-    /// or one tracked that it doesn't (a filtered or partial include, a child read apart and attached, a state given by hand),
-    /// means the root was loaded without its own children: a bug in how it was loaded, answered as one. A child the store
-    /// holds at another version was changed since this operation read it: stale. Each child the save changes or removes is
+    /// key and version (<c>xmin</c>, a child's concurrency token as a root's is). A child tracked other than as a query read it
+    /// (attached, given a state by hand) is a bug in how the aggregate was loaded, answered as one. A child the store holds
+    /// that isn't tracked, one tracked that it doesn't, or one at another version means the aggregate changed since this
+    /// operation read it, or was read in part: stale, which a fresh call reads whole. Each child the save changes or removes is
     /// read in the same statement, column by column as stored: what the audit says it was. One statement per child type.
     /// </summary>
     private static async Task WholeAsync(DbContext db, Unit unit, List<EntityEntry> roots, List<EntityEntry> children, List<PartWrite> saving,
@@ -1337,7 +1325,13 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
                 var extra = tracked.Count(t => !stored.ContainsKey(t.Key));
                 if (missing > 0 || extra > 0)
                 {
-                    throw Unloaded(group.Key, part, $"{missing} of its rows not loaded, {extra} tracked that aren't its");
+                    // Under the root's lock, its children aren't the ones this operation holds: one was added or removed since it
+                    // read them (by another operation, or a write past the unit of work), or it read them in part. Either way it
+                    // decided over children that aren't the aggregate's now; a fresh call reads them whole.
+                    throw new DbUpdateConcurrencyException(
+                        $"{group.Key.ClrType.Name}'s {part.Navigation.Name} aren't the ones this operation holds ({missing} in the table it doesn't hold, "
+                        + $"{extra} it holds the table doesn't): another write added or removed one since it read them, or it read them in part "
+                        + $"(a filtered or partial Include). A fresh call that loads the {group.Key.ClrType.Name} whole decides over its own.");
                 }
                 foreach (var (id, (child, _)) in tracked)
                 {
@@ -1358,10 +1352,11 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
 
     /// <summary>
     /// A child type's rows where <paramref name="by"/> (its key, or its key to the root) is one of <paramref name="values"/>:
-    /// each one's key and version, and the columns of those among <paramref name="read"/> (every row when it's null), as the
-    /// table holds them, keyed by the child's key as stored.
+    /// each one's key and version, and the columns of those among <paramref name="read"/> (every row when it's null), each as
+    /// Postgres renders it in JSON (<c>to_jsonb</c>: an enum's label, an interval's own fields, an array's nulls, a map's
+    /// pairs), keyed by the child's key as stored.
     /// </summary>
-    private static async Task<Dictionary<object, (string Version, IReadOnlyDictionary<Column, object?>? Columns)>> StoredAsync(DbContext db, Part part, IProperty by,
+    private static async Task<Dictionary<object, (string Version, IReadOnlyDictionary<Column, string?>? Columns)>> StoredAsync(DbContext db, Part part, IProperty by,
         IEnumerable<object?> values, IEnumerable<object?>? read, bool async, CancellationToken ct)
     {
         var sql = db.GetService<ISqlGenerationHelper>();
@@ -1370,24 +1365,24 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
         var key = sql.DelimitIdentifier(part.Key.GetColumnName(table)!);
         var wanted = read is null ? "true" : $"{key} = any(@read)";
         await using var command = Command(db,
-            $"select {key}, xmin::text, {wanted}, {string.Join(", ", columns.Select(c => $"case when {wanted} then {sql.DelimitIdentifier(c.Property.GetColumnName(table)!)} end"))} "
+            $"select {key}, xmin::text, {wanted}, {string.Join(", ", columns.Select(c => $"case when {wanted} then to_jsonb({sql.DelimitIdentifier(c.Property.GetColumnName(table)!)})::text end"))} "
             + $"from {sql.DelimitIdentifier(table.Name, table.Schema)} where {sql.DelimitIdentifier(by.GetColumnName(table)!)} = any(@values)", []);
         command.Parameters.Add(new Npgsql.NpgsqlParameter("values", Stored(by, values)));
         if (read is not null)
         {
             command.Parameters.Add(new Npgsql.NpgsqlParameter("read", Stored(part.Key, read)));
         }
-        var rows = new Dictionary<object, (string, IReadOnlyDictionary<Column, object?>?)>();
+        var rows = new Dictionary<object, (string, IReadOnlyDictionary<Column, string?>?)>();
         await using var reader = async ? await command.ExecuteReaderAsync(ct) : command.ExecuteReader();
         while (async ? await reader.ReadAsync(ct) : reader.Read())
         {
-            Dictionary<Column, object?>? row = null;
+            Dictionary<Column, string?>? row = null;
             if (reader.GetBoolean(2))
             {
                 row = [];
                 for (var i = 0; i < columns.Count; i++)
                 {
-                    row[columns[i]] = reader.IsDBNull(i + 3) ? null : reader.GetValue(i + 3);
+                    row[columns[i]] = reader.IsDBNull(i + 3) ? null : reader.GetString(i + 3);
                 }
             }
             rows[Normal(part.Key, reader.GetValue(0))] = (reader.GetString(1), row);

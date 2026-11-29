@@ -259,12 +259,17 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal(0, await postgres.CountAsync("select count(*) from team_members where id = $1 or (team_id = $2 and lead)", added, team));
     }
 
-    public static TheoryData<string> Partial() => ["filtered", "taken", "loaded-in-part", "attached", "attached-all", "cleared", "state-by-hand", "remove-partial"];
+    /// <summary>A read in part is stale (a fresh call reads whole); a member tracked other than as a query read it is a bug in how it was loaded.</summary>
+    public static TheoryData<string, ErrorKind> Partial() => new()
+    {
+        { "filtered", ErrorKind.Conflict }, { "taken", ErrorKind.Conflict }, { "loaded-in-part", ErrorKind.Conflict }, { "remove-partial", ErrorKind.Conflict },
+        { "attached", ErrorKind.Internal }, { "attached-all", ErrorKind.Internal }, { "cleared", ErrorKind.Internal }, { "state-by-hand", ErrorKind.Internal },
+    };
 
     /// <summary>A tracked team doesn't prove its members are all there: each way of holding some of them is refused at its save.</summary>
     [Theory]
     [MemberData(nameof(Partial))]
-    public async Task A_team_loaded_without_all_its_members_is_refused_as_it_saves(string act)
+    public async Task A_team_loaded_without_all_its_members_is_refused_as_it_saves(string act, ErrorKind kind)
     {
         using var host = Build();
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
@@ -274,7 +279,11 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
 
         var refused = await dispatcher.SendAsync(new TeamProbe(tenant, team, act, members[1], Guid.CreateVersion7()), ada, Ct);
 
-        Assert.Equal(ErrorKind.Internal, refused.Error!.Kind);
+        Assert.Equal(kind, refused.Error!.Kind);
+        if (kind == ErrorKind.Conflict)
+        {
+            Assert.Equal(LeveeErrors.Stale, refused.Error.Code);
+        }
         Assert.Equal(version, await VersionAsync(team));
         Assert.Equal(2, await postgres.CountAsync("select count(*) from team_members where team_id = $1 and not lead", team));
     }
@@ -467,6 +476,33 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal(1, await postgres.CountAsync("select count(*) from team_members where id = $1 and lead", members[0]));
         Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_audit_part where part_id = $1 and change = 'removed'", members[0].ToString()));
         Assert.Equal(1, await postgres.CountAsync("select count(*) from team_members where team_id = $1", team));
+    }
+
+    /// <summary>
+    /// A member read on its own, then removed by another operation that commits, then its team loaded: the team's lock holds
+    /// (it was read after the removal), but EF still holds the removed member. That's the aggregate changing under the
+    /// operation: stale, and a fresh call succeeds.
+    /// </summary>
+    [Fact]
+    public async Task A_member_another_operation_removed_is_stale_and_a_fresh_call_succeeds()
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (team, members) = await TeamAsync(dispatcher, tenant, ada, 1);
+        var added = Guid.CreateVersion7();
+
+        var adding = dispatcher.SendAsync(new TeamProbe(tenant, team, "read-then-add", members[0], added), ada, Ct);
+        await Interleave.Read(members[0]).Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        var removed = await dispatcher.SendAsync(new RemoveMember(team, tenant, members[0]), ada, Ct);
+        Interleave.Committed(members[0]).SetResult();
+        var stale = await adding;
+        var fresh = await dispatcher.SendAsync(new TeamProbe(tenant, team, "add", null, added), ada, Ct);
+
+        Assert.True(removed.IsSuccess, Logged);
+        Assert.Equal(LeveeErrors.Stale, stale.Error?.Code);
+        Assert.True(fresh.IsSuccess, Logged);
+        Assert.Equal([added], (await dispatcher.SendAsync(new GetTeam(team, tenant), ada, Ct)).Value.Members.Select(m => m.Id));
     }
 
     [Fact]

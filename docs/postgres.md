@@ -51,13 +51,15 @@ within a save (table, then key as stored, text ordinally), so two saves never de
 flushes the roots an earlier one took stay taken, so two operations flushing the same aggregates in opposite orders can
 deadlock, and Postgres's refusal of one is `store.contention`, which a client or job tries again. A root written or
 deleted is checked against the table, under its lock, as loaded whole, by each child's key and version: every child row
-has its own `xmin` as its concurrency token, as a root has, mapped by `AddLeveeConventions()`. A child the table holds
-that isn't tracked, one tracked that it doesn't hold, or one tracked other than as a query read it (attached, updated,
-given a state by hand) is a bug in how the aggregate was loaded, answered `internal` with its fix; a child at another
-version than this operation read (read on its own before another operation changed it, then kept by EF as its team
-loaded) is `store.stale`. What the audit says each child was is its row as the table held it under the lock, and what it
-is, its row read back after EF wrote, column by column as stored (never through a converter), so a generated key, a key
-EF passed on from its root, a store default or a rounded value is what the table holds.
+has its own `xmin` as its concurrency token, as a root has, mapped by `AddLeveeConventions()`. A child tracked other
+than as a query read it (attached, updated, given a state by hand) is a bug in how the aggregate was loaded, answered
+`internal` with its fix. A child the table holds that isn't tracked, one tracked that it doesn't hold, or one at another
+version than this operation read is `store.stale`: another write added, removed or changed one since it read them (or it
+read them in part, a filtered or partial `Include`), and a fresh call that loads the aggregate whole decides over its
+own. What the audit says each child was is its row as the table held it under the lock, and what it is, its row read
+back after EF wrote, each column as Postgres renders it (`to_jsonb`: an enum's label, an interval's own fields, an
+array's nulls, a map's pairs, a number at its scale), and a column is changed when that rendering is, so a generated key,
+a key EF passed on from its root, a store default or a rounded value is what the table holds.
 A root holding no children keeps the path every root had before: none of this runs for it.
 
 What it costs, per save: one statement per root type locked, one per child type of those roots (each child's key and
