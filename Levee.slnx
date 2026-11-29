@@ -28,6 +28,8 @@
     <Project Path="docs/Examples/Examples.Application/Examples.Application.csproj" />
     <Project Path="docs/Examples/Examples.Adapters/Examples.Adapters.csproj" />
     <Project Path="docs/Examples/Examples.Host/Examples.Host.csproj" />
+    <Project Path="docs/Examples/Examples.Client/Examples.Client.csproj" />
+    <Project Path="docs/Examples/Examples.Tests/Examples.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/Sample/">
     <Project Path="tests/Sample/Sample.Domain/Sample.Domain.csproj" />
