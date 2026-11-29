@@ -2,10 +2,11 @@
 
 ## Levee decides
 
-Every operation the dispatcher runs is a product event, with nothing tracked by hand: committed writes are read from the
-audit their own transaction wrote, so none is lost, invented or sent for a rollback, and the rest is observed in the
-process, its losses counted. Every event is redacted before it leaves, and delivered to the app's drains, at least once,
-from each drain's own cursor; Levee knows nothing downstream (funnels, destinations, identity, consent).
+Every operation the dispatcher runs is a product event, with nothing tracked by hand. Committed writes are read from the
+audit their own transaction wrote, so none is lost, invented or sent for a rollback, and each drain reads them from its own
+durable cursor, at least once. The rest is observed in the process, best effort: what overflows is counted while the
+process lives, and a crash loses what was pending, uncounted; every event is redacted before it leaves, and Levee knows
+nothing downstream (funnels, destinations, identity, consent).
 
 ## You write
 
@@ -37,9 +38,16 @@ overwritten by a retry rather than written twice.
 ```csharp
 internal sealed class ObjectStoreDrain(IObjectStore store) : IEventDrain
 {
+    // The reference drain's lines: snake_cased (event_id), nulls left out.
+    private static readonly JsonSerializerOptions Lines = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
     // Keyed by the batch: a retry after a lost answer writes the same object again, with the same events or more.
     public Task DeliverAsync(EventBatch batch, CancellationToken ct) =>
-        store.PutAsync($"events/{batch.Id}.jsonl", string.Join('\n', batch.Events.Select(e => System.Text.Json.JsonSerializer.Serialize(e))), ct);
+        store.PutAsync($"events/{batch.Id}.jsonl", string.Join('\n', batch.Events.Select(e => JsonSerializer.Serialize(e, Lines))), ct);
 }
 ```
 <!-- end-snippet -->
@@ -95,21 +103,25 @@ public sealed record CountNotes(string Tenant) : IOperation<int>, IScopedOperati
 | `source` | Where it's read | What it holds | Guarantee |
 |---|---|---|---|
 | `committed` | the audit (`levee_audit`), written in the write's own transaction | every write that committed, and the events its handler tracked | complete: none lost, none invented, replayable from any point |
-| `observed` | a buffer in the process | reads, refusals, failures, cancels, a stream's opening and close | best effort: a crash loses the buffer's tail |
+| `observed` | a buffer in the process | reads, refusals, failures, cancels, a stream's opening and close | best effort: an overflow is counted while the process lives; a crash loses the buffer's tail and its count |
 
 The committed half is the analytics half: ten updates are ten records are ten events, intermediate states included, which
-a sync of the tables (reverse ETL) never sees. The observed half is telemetry-grade: what it loses is counted, never
-hidden (an `events.dropped` event, and `levee.events.dropped`), but it can be lost. `source` says which a fact is, so a
-report that must be exact reads `committed` alone.
+a sync of the tables (reverse ETL) never sees. The observed half is telemetry-grade: an overflow is counted (an
+`events.dropped` event, and `levee.events.dropped`) while the process lives, and a crash loses both what was pending and
+its count, so its loss is unquantified. `source` says which a fact is: count what happened by committed events, deduped
+on `event_id`, and read observed ones as attempts.
 
 A write that committed is read from its audit record and is never observed as well; one answered from its idempotency key
-did nothing new and is neither; one that didn't commit has no record, so it's observed. A declared event tracked in a write
+did nothing new and is neither; one that didn't commit has no record, so it's observed. An observed failure is what the
+caller was answered: a commit whose answer was lost is observed failed and, if the database committed it, read from its
+record as well ([Per operation](postgres.md#per-operation)). A declared event tracked in a write
 commits with its record; in a read, it's observed once the read succeeds.
 
 Product events are facts about operations, so an HTTP request isn't one: an operation sent over `MapLeveeOperations`
 carries its route template and the status it was answered with on its own event, beside `entry: http`, and a request that
 never reached the dispatcher is telemetry. A job's or a process's event says how its enqueuer was established
-(`credential`), kept with the job as it's enqueued, and that it came by `job`. `app_version` is the release that wrote the
+(`credential`), kept with the job as it's enqueued, and that it came by `job`, or by `process` for an operation a
+process sent. `app_version` is the release that wrote the
 event, kept on the audit record as a fact of when it happened: the event's schema version, so a consumer reading an old
 event knows the contract it was written under after that contract has changed.
 
@@ -124,9 +136,9 @@ An operation's entry carries `event` only where its event isn't its name: the na
 gives it, or `null` for one left out (`[ProductEvent(Ignore = true)]`). The events the app declares are listed under
 `events`, each with its name (its attribute's, or its type's), its record and every type it reaches, described as an
 operation's are; the generator writes each one's shape into its assembly (`LeveeEventAttribute`). A Host publishes the
-events declared beside the operations it serves, not those of a Contracts project it only calls. A catalog with no event
-renamed, left out or declared is the list of its operations, as every release before wrote it; one with events is an
-object of the two:
+events declared beside the operations it serves, not those of a Contracts project it only calls. A catalog that declares
+no event of the app's own is the list of its operations, as every release before wrote it, an operation's renamed or
+left-out event on its own entry; one that declares an event is an object of the two:
 
 ```json
 {
@@ -223,7 +235,8 @@ update of `levee_event_cursor`, and a replay is at least once, as every delivery
 Delivery is at least once. A receiver dedupes on `event_id`, or keys what it writes by the batch: `EventBatch.Id` is the
 drain's name, the source and the batch's first event. A retried batch may hold more than the one that failed, never less:
 the batch in flight is kept on the cursor before it's delivered, and a retry delivers that range again, exactly, whatever
-the batch size is now; the observed side holds a failed batch and sends it again first, adding what arrived since.
+the batch size is now; the observed side holds a failed batch in memory and sends it again first, adding what arrived
+since, for as long as the process lives.
 
 A drain that throws is retried (Oxbow's backoff for the committed side, a growing delay in the process for the observed
 one) until the batch is taken, and a transient failure never skips anything. A drain that will never take some events (a
@@ -264,15 +277,15 @@ contract declares it.
   ([run-time checks](reference/run-time-checks.md#product-events)).
 - **The database:** the audit is append-only and written in the write's own transaction, so a committed event is exactly
   what committed; each record carries the transaction that wrote it, and a drain reads below the oldest still running.
-  A drain connects as a role of its own (`dotnet levee db drain <role>`), which reads every scope's audit and its cursors
-  and nothing else, and is never the runtime role ([Postgres & RLS](postgres.md#the-drains-role)).
+  A drain connects as a fresh role of its own (`dotnet levee db drain <role>`), granted every scope's audit, its cursor
+  and its rejections, and never the runtime role ([Postgres & RLS](postgres.md#the-drains-role)).
 
 ## Your choice
 
 The drains: what each is (`IEventDrain`), where it starts (`EventsFrom`), what it takes (`o.Filter`), and how often and
 how much it's sent (`Interval`, `BatchSize`, `ObservedFlush`, the latency downstream sees). Which operations are events,
 and under what name (`[ProductEvent]`), and the events of the app's own. Who a caller is, as the events record them:
-`Principal.Kind` (an app's staff principal says `SubjectKind.Operator`) and `Principal.Credential` (one of Levee's
+`Principal.Kind` (an app's operator principal says `SubjectKind.Operator`) and `Principal.Credential` (one of Levee's
 `CredentialKind`s).
 
 ## Not here

@@ -5,6 +5,11 @@
 `dotnet levee`, installed into the app's tool manifest and pinned, so every agent in the repo runs the same rules
 ([Quickstart](../quickstart.md)). `dotnet levee help` prints the same.
 
+Every process the tool starts runs within a time: 15 minutes for each restore or build, 2 minutes for
+each evaluation. One that doesn't finish is killed with everything it started, and the command fails naming it and
+everything it said. The limits are each process's, not the command's: `new`, `catalog`, `diff` and `generate adapter`
+build, and `check` builds the app once, then each project.
+
 ## brief
 
 ```sh
@@ -62,7 +67,7 @@ The project's build (by default, the app's one Host) against the catalog.json be
 dotnet levee check [DIRECTORY] [--json]
 ```
 
-Every LEVEE rule the app breaks, project by project: compiles everything once without the analyzers, then analyzes each project alone, so one project's errors never hide another's.
+Every LEVEE rule the app breaks or suppresses, project by project: compiles everything once without the analyzers, then analyzes each project alone, so one project's errors never hide another's, though a project failing the generator's rules stops those that reference it from compiling. A project that publishes catalog.json is held to it, as diff holds it. Green only with no finding, no suppression (each still fails it), no catalog change unrecorded or left uncompared, and every project compiled and analyzed in full: one that doesn't compile, or whose analyzed build fails on anything but a LEVEE rule, is named as incomplete (--json: an entry with "incomplete": true and no rule).
 
 ## explain
 

@@ -36,7 +36,7 @@ How one drain reads the audit and its share of what's observed.
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `ConnectionString` | `string?` |  | The drain role's connection string: a role of its own, granted `LeveeSchema.DrainGrants(role)`, which reads every scope's audit and nothing else. Never the app's runtime role, which reads one scope at a time. |
+| `ConnectionString` | `string?` |  | The drain role's connection string: a role of its own, granted `LeveeSchema.DrainGrants(role)`, which reads every scope's audit, its cursor and its rejections; it revokes nothing, so the role is a fresh one. Never the app's runtime role, which reads one scope at a time. |
 | `Schema` | `string` | `"public"` | The schema Levee's objects are in. |
 | `BatchSize` | `int` | `500` | How many audit records one read takes. |
 | `Interval` | `TimeSpan` | `TimeSpan.FromSeconds(5)` | How often the drain's job runs: at least a second, as Oxbow's periodic schedule allows. |
@@ -44,6 +44,7 @@ How one drain reads the audit and its share of what's observed.
 | `Queue` | `string?` |  | The queue the drain's job is enqueued on: one some process works. |
 | `ObservedFlush` | `TimeSpan` | `TimeSpan.FromSeconds(1)` | How long observed events gather in each process before they're sent, unless a batch fills first: with `Interval` and `BatchSize`, the latency what's downstream of the drain sees. |
 | `ObservedCapacity` | `int` | `10_000` | How many observed events wait for this drain in each process before the newest are dropped and counted. |
+| `Filter` | `DrainFilter` | `new()` | What this drain takes: everything, unless narrowed. |
 
 ## Levee.Client
 

@@ -13,7 +13,7 @@ namespace Levee;
 /// </summary>
 /// <typeparam name="TInput">What it's started with, stored with the job: renaming it strands runs still queued.</typeparam>
 [Brief("Work that runs for minutes, or resumes where it stopped (an agent's turn, a backfill)",
-    Shape = "A process: an IProcess<TInput> in Application, started with IJobs.StartAsync, each step a ProcessContext.StepAsync recorded once it succeeds, so a rerun resumes. Each step sends an operation, which commits on its own under a key Levee makes of the process, the step and what the write is, so a rerun of the step gets what it committed back instead of running its handler again, whatever order it sends in (the same write twice in one run is refused); a port's call made in a step itself isn't an operation, and takes an idempotency key.",
+    Shape = "A process: an IProcess<TInput> in Application, started with IJobs.StartAsync, each step a ProcessContext.StepAsync recorded once it succeeds, so a rerun resumes. Each step sends an operation, which commits on its own under a key Levee makes of the process, the step and what the write is, so a rerun of the step gets what it committed back instead of running its handler again, whatever order it sends in (the same write twice in one run is refused); a vendor's send is an Effects.External operation the step sends, keyed from the process's input, since its handler runs again if the run ends before it commits.",
     Index = "an `IProcess<TInput>`, started with `IJobs.StartAsync`",
     Doc = "docs/jobs.md#Long-running work")]
 [Brief("A nightly run over thousands of rows",
@@ -73,10 +73,11 @@ public sealed class ProcessContext
     /// a snooze, a rescue) gets the recorded result back instead of running it again, so a process written from the top
     /// resumes where it was. A failure records nothing, so the next run tries it again. A run that dies after the step acted
     /// but before its result was recorded runs it again: each operation it sent is answered what it committed, its handler
-    /// not run twice, but a port's call made in the step itself is made again, so it takes an idempotency key.
+    /// not run twice, but a port's call made in the step itself is made again, and a vendor's keyed action is sent only from an
+    /// <see cref="Effects.External"/> operation's handler, so a vendor's send is an operation the step sends.
     /// </summary>
     /// <param name="name">What the step does, unique in the process: its result's identity, and its sends' keys', so renaming it runs it again.</param>
-    /// <param name="run">The step: an operation sent (<see cref="SendAsync{TResult}"/>), or a port's call.</param>
+    /// <param name="run">The step: an operation sent (<see cref="SendAsync{TResult}"/>), or a port's call that only reads.</param>
     /// <param name="ct">Passed to <paramref name="run"/>.</param>
     public async Task<Result<T>> StepAsync<T>(string name, Func<CancellationToken, Task<Result<T>>> run, CancellationToken ct)
         where T : notnull

@@ -84,12 +84,12 @@ test('a snippet outside every project the solution builds is refused', () => {
 	assert.match(unbuilt('docs/Examples/Examples.Stray/X.cs', projects, exists), /doesn't build/);
 });
 
-test("a page's tool is the version the docs are: pinned at a release, the newest prerelease otherwise", () => {
+test("a page's pinned tool is pinned to a release: the docs' own, or the latest before them", () => {
 	const page = read('docs/quickstart.md');
 	assert.match(page, /dotnet tool exec levee\.cli@<version> new Acme\.Billing/);
-	assert.match(versioned(page, tool(true, '0.0.1-alpha.5')), /dotnet tool exec levee\.cli@0\.0\.1-alpha\.5 new Acme\.Billing/);
-	assert.match(versioned(page, tool(false)), /dotnet tool exec --prerelease levee\.cli new Acme\.Billing/);
-	assert.doesNotMatch(versioned(page), /@<version>/);
+	assert.match(versioned(page, tool('0.0.1-alpha.5')), /dotnet tool exec levee\.cli@0\.0\.1-alpha\.5 new Acme\.Billing/);
+	assert.doesNotMatch(versioned(page), /--prerelease levee\.cli new/);
+	assert.match(versioned(page, tool('unreleased')), /dotnet tool exec levee\.cli@<version> new Acme\.Billing/);
 });
 
 test('every fragment a release published lands on a page and heading, or where it moved', () => {

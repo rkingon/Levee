@@ -181,6 +181,13 @@ public sealed class EventObservationTests
         Assert.DoesNotContain(observed, e => e.Operation == "probe.polled");
     }
 
+    /// <summary>A bug failed, whether or not the same call would meet it again; only what the platform said no to is refused.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_bug_is_failed_whether_or_not_it_repeats(bool repeats) =>
+        Assert.Equal("failed", EventFacts.Outcome(Error.Internal("trace", repeats)));
+
     [Fact]
     public async Task A_stream_is_observed_as_it_opens_and_as_it_closes_however_it_ends()
     {

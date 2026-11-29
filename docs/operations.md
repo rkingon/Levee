@@ -91,60 +91,43 @@ stay the app's.
   reads); a table the app's context maps without a policy, or a view it maps that reads one, fails the Host's start. Platform scope
   (`levee.platform`) sees every row, so the access policy decides who may run a platform operation
   (`AccessRequest.Operation.Platform`).
-- Every write is audited in the operation's own transaction (`levee_audit`, append-only, `[Secret]` and `[Personal]`
-  inputs redacted, a mark on an abstract or interface member holding for the property that implements it (an explicit
-  implementation returning another property doesn't carry it: mark that one): an append-only record can never forget personal data, so it never holds it).
-  A mark only the value's own type carries is seen when the member is written through an interface or is virtual: mark
-  the member where the contract declares it. Denial logs name the operation and the reason, not the caller.
-  `[Secret]` is property-only: on a positional record it's `[property: Secret]`, and a bare one doesn't compile.
-  Each record names the aggregates its write saved (a root keyed by one uuid or integer), so `IAggregateHistory` answers who changed one, and when
-  (`history.OfAsync(order.Id, ct)`), without a table of the app's own ([Postgres & RLS](postgres.md)).
-- A job is an operation: `jobs.EnqueueAsync(new CreateNote(...))` is authorized as the caller, commits or rolls back
-  with the caller's transaction, and runs through the dispatcher as a `JobPrincipal` for the caller (the audit names
-  them; the access policy decides again). Jobs run at least once, so an operation declaring `Idempotency.None` can't be
-  enqueued, nor one with a `[Secret]` anywhere in its input (job inputs are stored) unless jobs seal them
+- Every committed write is audited in the operation's own transaction (`levee_audit`, append-only), its `[Secret]` and
+  `[Personal]` values redacted ([Security](security.md#redaction)); each record names the aggregates its write saved, so
+  `IAggregateHistory` answers who changed one ([Postgres & RLS](postgres.md)).
+- Work that follows a write is a job: a handler enqueues an operation with `IJobs`, in its own transaction, and it runs
+  later through this pipeline, at least once; work that runs for minutes is a process whose every step is an operation
   ([Jobs & processes](jobs.md)).
-- A process (`IProcess<TInput>`) resumes through its steps: `context.StepAsync(name, run, ct)` records each one's
-  success, so a later run gets it back instead of doing it again, and every write it sends is held to its attempt.
-- Oxbow is enlisted in the unit of work (`AddLeveeOxbow()`): the app's own job kinds, through the scoped `IOxbowClient`,
-  commit or roll back with the operation too. `.AddLeveeJobs()` adds operations as jobs on top.
-- `Internal = true`: the platform's own operations (sign-in, bootstrap), through the same pipeline, never projected. The
-  dispatcher's `FromClient` methods, which every projection uses, refuse them; in-process calls and jobs reach them.
-- A subscription (`ISubscription<TItem>`, `ISubscriptionHandler`) is declared like an operation, scoped, authorized and
-  admitted as it opens and, by the HTTP projection, rechecked while it streams, holds no transaction, and is projected as server-sent events
-  ([Subscriptions](subscriptions.md)).
-- Jobs with `[Secret]` inputs are sealed at rest with Oxbow's args encryption: `AddLeveeJobs(sealSecrets: true)` and
-  `AddArgsEncryption()`. Without it they're refused.
+- `Internal = true`: the platform's own operations (sign-in, bootstrap). The generated HTTP and MCP projections and the
+  contract's client catalog leave them out; in-process calls and jobs reach them. An app's own route sends whichever
+  typed operations it chooses, as the caller it supplies, and the access policy decides there as anywhere
+  ([Clients](clients.md#a-typed-client)).
+- A subscription (`ISubscription<TItem>`) is declared like an operation, authorized and admitted as it opens, and holds
+  no transaction ([Subscriptions](subscriptions.md)).
 - `OperationContext.Now` is the handler's one time, at Postgres's microseconds. The audit's own time is the database's
   `now()`, so a caller can't backdate it.
-- Every aggregate root has a version, Postgres's `xmin`, mapped by `configurationBuilder.AddLeveeConventions()` in the
-  context's `ConfigureConventions`: two operations changing one aggregate at once can't both commit (409 `store.stale`).
-  A part that needs a table is a child row of its own table in one collection of its root
-  (`HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()`, a unique index on it), loaded with the
-  root and held to its scope, and any change to one writes its root's row first, so a change anywhere in the aggregate
-  is a change of the root ([Postgres & RLS](postgres.md)); a value with no constraint of its own is a complex type
-  on the root's row. An edit held to what its caller saw is an `IVersionedOperation<TId>`, which names
-  the one root it changes (`RootId`, of the type that root alone is keyed by) and the version its caller saw
-  (`ExpectedVersion`, a view's `Version`, read from `uint Version { get; private set; }` on the root): the root loaded
-  at any other version is refused (409 `store.stale`) before the handler acts on it, and compared again as it's written.
-  `IFlush` writes it inside the operation, so the view carries the version just written.
+- Every aggregate root has a version, Postgres's `xmin`, so two operations changing one aggregate at once can't both
+  commit (409 `store.stale`). A change to a child row locks its root first and writes the root's row once per save that
+  changes it, so a change anywhere in the aggregate is a change of the root; an edit held to what its caller saw is an
+  `IVersionedOperation<TId>` ([Aggregates](aggregates.md)).
 - A write is retryable with an idempotency key (`SendAsync(operation, principal, key, ct)`, the `Idempotency-Key`
   header): sent again, it answers the first result instead of writing twice, and equal requests at once make one write.
-  A result carrying a `[Secret]` isn't kept, so its repeat is `idempotency.replayed`.
+  A key is held to the caller who signs in, so an anonymous caller's is `idempotency.invalid_key`
+  ([Clients](clients.md#a-typed-client)).
 - Only the dispatcher commits, but an adapter may flush: `IFlush` sends pending writes inside the open transaction, so a
   later query or set-based statement sees them, and refuses outside an operation. `SaveChanges` stays banned (LEVEE004).
-- Jobs run for whoever enqueued them: register an `IJobPrincipals` to turn that subject back into the app's own principal.
-  A process runs jobs only from the queues it works (`o.Queues["default"]`): one that works none only enqueues, and may
-  enqueue kinds other processes work, so its jobs run only where a process works their queue.
 - A test over an app with a Composition project adds its own operations on top: `AddLeveeOperations(...)` then the
   generated `AddLeveeTestOperations()`. Only generated code builds the catalog (LEVEE020).
 - An app's own attributes marked `[OperationMetadata]` are captured into the catalog (`descriptor.Get<T>()`) and shown by
   `GET /ops` beside each operation's input and result schemas.
-- A Contracts project carries its own catalog for clients: `<AssemblyName>.LeveeCatalog.Catalog`, every operation it
-  declares but the internal ones, with their metadata and errors. A CLI, an MCP server or an app's access check reads the
-  contract from it, offline, without the application.
-- `IOperationOutcome` is told how every operation ended, after its unit of work committed or rolled back, with the input
-  as the audit keeps it. It runs as no call's: what it keeps, it keeps by dispatching an operation of its own.
+
+## How an operation ended
+
+An `IOperationOutcome` is told how every operation ended, a refusal included, after its unit of work committed or rolled
+back, in a DI scope of its own. `OperationOutcome` carries the operation, its scope, the principal, the `Error` (null when
+it committed), its input as the audit keeps it and, for a success, its `Result`: what the caller got, with every
+`[Secret]` and `[Personal]` value redacted as the audit's copy is ([Security](security.md#redaction)). The caller waits for
+the recorders, together, up to `LeveeOptions.OutcomeTimeout` (5 seconds); past it they're cancelled and logged. It runs as
+no call's: what it keeps, it keeps by dispatching an operation of its own.
 
 ## What holds it
 

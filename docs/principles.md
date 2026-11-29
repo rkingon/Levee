@@ -36,8 +36,8 @@ Own that, and several rules come for free:
 
 Every app needs jobs eventually, so **Oxbow is enlisted in Levee's unit of work**. A job commits or rolls back with the
 data it belongs to, which also gives you an outbox: post-commit side effects become jobs, with no window to lose them.
-Jobs run as operations, so they get the same authorization, scoping and audit as requests. Oxbow stays its own package,
-usable without Levee.
+A job a handler enqueues with `IJobs` is an operation, so it gets the same authorization, scoping and audit as a
+request. Oxbow stays its own package, usable without Levee.
 
 ## DDD structure, enforced
 

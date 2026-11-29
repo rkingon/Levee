@@ -636,9 +636,9 @@ public static class LeveeSchema
     /// <summary>
     /// What a drain's role may reach, run by the owner after <see cref="Grants"/>: the audit and the aggregates it names, every
     /// scope's (a policy of their own, for this role alone), its place in it (<c>levee_event_cursor</c>) and what it rejected
-    /// for good (<c>levee_event_rejected</c>), and nothing else.
+    /// for good (<c>levee_event_rejected</c>). It adds these and revokes nothing, so it's granted to a fresh role.
     /// A role of its own, never the app's: the runtime role reads one scope at a time, and a drain reads them all, so the two
-    /// can't be one. It writes nothing of the app's and reads none of its tables.
+    /// can't be one. Nothing here writes the app's tables or reads them.
     /// </summary>
     public static string DrainGrants(string role, string schema = "public")
     {
