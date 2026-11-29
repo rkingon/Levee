@@ -305,7 +305,9 @@ internal static partial class CatalogCommand
             .Select(g => g.Count() == 1
                 ? Event(g.Single().Type, g.Single().Written)
                 : throw new CliException($"{g.Key} has {g.Count()} event shapes in its build, where the generator writes one: one is written by hand (LEVEE020)."))
+            // By name, then type: the catalog, and a refusal naming two events, read the same whatever order the files are found in.
             .OrderBy(e => e.Name, StringComparer.Ordinal)
+            .ThenBy(e => e.Type, StringComparer.Ordinal)
             .ToList();
         if (events.GroupBy(e => e.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } named)
         {
