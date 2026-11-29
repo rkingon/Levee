@@ -520,6 +520,40 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
             $"select levee_audit_write('{Guid.CreateVersion7()}', null, 'x', 'x', '{{}}'::jsonb)"))?.SqlState);
         var runtime = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.DrainGrants("app")));
         Assert.Contains("runtime role", runtime.MessageText, StringComparison.Ordinal);
+        var jobs = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.DrainGrants("jobs")));
+        Assert.Contains("jobs is the jobs role", jobs.MessageText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_drains_the_jobs_and_the_runtime_role_each_reach_only_their_own()
+    {
+        async Task<string?> As(string connection, string sql)
+        {
+            await using var session = new NpgsqlConnection(connection);
+            await session.OpenAsync(Ct);
+            await using var command = new NpgsqlCommand(sql, session);
+            try
+            {
+                await command.ExecuteNonQueryAsync(Ct);
+                return null;
+            }
+            catch (PostgresException e)
+            {
+                return e.SqlState;
+            }
+        }
+        const string denied = PostgresErrorCodes.InsufficientPrivilege;
+
+        // The drain: the audit and its own tables, never the queue it's run from.
+        Assert.Null(await As(postgres.Drain, "select 1 from levee_audit"));
+        Assert.Equal(denied, await As(postgres.Drain, "select 1 from oxbow_job"));
+        // The jobs role: the queue, never the audit a drain reads or its place in it.
+        Assert.Null(await As(postgres.Jobs, "select 1 from oxbow_job"));
+        Assert.Equal(denied, await As(postgres.Jobs, "select 1 from levee_audit"));
+        Assert.Equal(denied, await As(postgres.Jobs, "select 1 from levee_event_cursor"));
+        // The runtime role: its scope's audit, never a drain's cursor or rejections.
+        Assert.Equal(denied, await As(postgres.App, "select 1 from levee_event_cursor"));
+        Assert.Equal(denied, await As(postgres.App, "select 1 from levee_event_rejected"));
     }
 
     [Fact]
