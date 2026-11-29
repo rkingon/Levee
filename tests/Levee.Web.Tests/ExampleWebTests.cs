@@ -14,9 +14,9 @@ public sealed class BuiltExample : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        if (NodeRun.Missing is { } why)
+        if (NodeRun.PnpmMissing is { } why)
         {
-            Skipped = $"The docs' web's Vite build needs Node.js: {why}.";
+            Skipped = $"The docs' web's Vite build needs Node.js and pnpm: {why}.";
             return;
         }
         (Exit, Output) = await NodeRun.RunAsync("dotnet",

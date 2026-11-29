@@ -1,13 +1,15 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Levee.Web.Vite;
 
 namespace Levee.Cli;
 
 /// <summary>
 /// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c> at once, after one build of the solution,
-/// so no two watches build the same project together. Each web's host runs its own Vite on a port it picks. Every line is
-/// prefixed with its project; Ctrl+C stops them all, each with everything it started.
+/// so no two watches build the same project together, and one install of the webs' packages, so no two hosts install the
+/// same workspace together. Each web's host runs its own Vite on a port it picks. Every line is prefixed with its project;
+/// Ctrl+C stops them all, each with everything it started.
 /// </summary>
 internal static class Dev
 {
@@ -24,9 +26,21 @@ internal static class Dev
         {
             throw new CliException(problem);
         }
+        var installs = Installs(chosen, PackageManager.Runs);
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var signals = Signals(stop, output);
+        foreach (var (directory, command) in installs)
+        {
+            output.WriteLine($"{string.Join(' ', command)} (in {Path.GetRelativePath(root, directory)})");
+            var installed = await Child.RunAsync(Start(command, directory), Child.Build, stop.Token, line => Say(output, line), line => Say(error, line));
+            if (installed.Code != 0)
+            {
+                error.WriteLine($"{string.Join(' ', command)} in {directory} failed (exit {installed.Code}): what it said is above. "
+                    + "Fix: correct it, then run dotnet levee dev again; the lockfile is what's installed, so commit the one it writes.");
+                return installed.Code;
+            }
+        }
         var solution = Directory.GetFiles(root, "*.slnx").Concat(Directory.GetFiles(root, "*.sln")).First();
         if (!args.Flag("no-build"))
         {
@@ -91,6 +105,38 @@ internal static class Dev
             }
         }
         return chosen;
+    }
+
+    /// <summary>
+    /// The installs the chosen webs need, one per workspace (an app's webs share one, at its root) where a web has no
+    /// Vite installed yet: its directory, and the lockfile's manager's command.
+    /// </summary>
+    internal static IReadOnlyList<(string Directory, IReadOnlyList<string> Command)> Installs(IReadOnlyList<Runnable> chosen, Func<string, bool> runs) =>
+    [
+        .. chosen.Where(r => r.Web)
+            .Select(r => Path.Combine(Path.GetDirectoryName(r.Project)!, "ui"))
+            .Where(ui => File.Exists(Path.Combine(ui, "package.json")))
+            .Select(ui => (Ui: ui, Manager: PackageManager.Of(ui)))
+            .Where(web => web.Manager.Vite(web.Ui) is null)
+            .Select(web => web.Manager)
+            .DistinctBy(m => m.Root, StringComparer.Ordinal)
+            .Select(m => (m.Root, (IReadOnlyList<string>)[.. m.Command(runs) ?? throw new CliException(PnpmMissing(m)), .. PackageManager.Install])),
+    ];
+
+    internal static string PnpmMissing(PackageManager manager) =>
+        $"dotnet levee dev installs the webs' packages with pnpm ({manager.Lockfile}, at {manager.Root}), and neither pnpm nor corepack, which "
+        + "provides it, is on the PATH. Fix: run corepack enable (corepack ships with Node.js 22 and 24; npm install -g corepack adds it to a "
+        + "later one), or install pnpm 10 (npm install -g pnpm@10).";
+
+    private static ProcessStartInfo Start(IReadOnlyList<string> command, string directory)
+    {
+        var start = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", ["/c", .. command]) : new ProcessStartInfo(command[0], command.Skip(1));
+        start.WorkingDirectory = directory;
+        foreach (var (key, value) in PackageManager.Variables)
+        {
+            start.Environment[key] = value;
+        }
+        return start;
     }
 
     /// <summary>Why the webs' Vite can't run on the Node.js <paramref name="version"/> says (<c>node --version</c>'s answer, null when there's none), or null.</summary>

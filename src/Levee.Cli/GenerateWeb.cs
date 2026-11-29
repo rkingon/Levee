@@ -22,6 +22,9 @@ internal static partial class GenerateWeb
     /// <summary>The first web's port, the next one's after it.</summary>
     private const int FirstPort = 5101;
 
+    /// <summary>The pnpm the app's root package.json pins: corepack runs that one, and a pnpm of another version switches to it.</summary>
+    internal const string PnpmVersion = "10.34.9";
+
     /// <summary>A web's Vite project's packages, as Levee.Web's sample pins them; Levee's own come from its package, never npm.</summary>
     internal static readonly IReadOnlyList<(string Name, string Version, bool Dev)> UiPackages =
     [
@@ -45,7 +48,7 @@ internal static partial class GenerateWeb
             {name} is written: src/{app.Name}.{name}{(written.Shared ? $", and src/{app.Name}.{Shared}, what the app's webs share (the theme, the handler forwarding credentials, the page-wide elements, shared elements)" : "")}. Next:
               dotnet build                       # copies Levee's runtime and Vite plugin into the web's ui/.levee
               dotnet levee dev                   # every Host and web at once under dotnet watch, each web's Vite with it{tests}
-            Its Vite project installs on its first run (Node.js 20.19 or 22.12 and later): commit ui/package-lock.json, which dotnet publish installs from.
+            Its Vite project installs on its first run, with the app's other webs (one pnpm workspace; Node.js 20.19 or 22.12 and later, and pnpm or corepack): commit pnpm-lock.yaml, at the app's root, which dotnet publish installs from.
             """);
         return Task.FromResult(0);
     }
@@ -112,6 +115,28 @@ internal static partial class GenerateWeb
             }
             plan.Create(Path.Combine(tests, name, $"{name}PagesTests.cs"), web.Tests(Files.RootNamespace(app.Tests)));
         }
+        var uis = new[] { Path.Combine(Path.GetDirectoryName(shared)!, "ui") }.Where(ui => File.Exists(Path.Combine(ui, "package.json")))
+            .Select(ui => Relative(app.Root, ui)).Append($"src/{app.Name}.{name}/ui").ToList();
+        var workspace = Path.Combine(app.Root, "pnpm-workspace.yaml");
+        if (File.Exists(workspace))
+        {
+            plan.Edit(workspace, text => Workspace(text, uis, plan.Display(workspace)));
+        }
+        else
+        {
+            plan.Create(workspace, Workspace("", uis, plan.Display(workspace)));
+        }
+        if (!File.Exists(Path.Combine(app.Root, "package.json")))
+        {
+            plan.Create(Path.Combine(app.Root, "package.json"), $$"""
+                {
+                  "name": "{{app.Name.ToLowerInvariant().Replace('.', '-')}}",
+                  "private": true,
+                  "packageManager": "pnpm@{{PnpmVersion}}"
+                }
+
+                """);
+        }
         var ignore = Path.Combine(app.Root, ".gitignore");
         if (File.Exists(ignore))
         {
@@ -172,6 +197,39 @@ internal static partial class GenerateWeb
             text = text.Insert(last.Index + last.Length, $"{last.Groups["indent"].Value}<Project Path=\"{project}\" />\n");
         }
         return text;
+    }
+
+    /// <summary>
+    /// The app's pnpm workspace with each of <paramref name="packages"/> in it: its webs' ui/ (and the shared project's, with
+    /// a package.json of its own), so one install at the root, from one lockfile, is every web's.
+    /// </summary>
+    internal static string Workspace(string text, IReadOnlyList<string> packages, string display)
+    {
+        var lines = text.Length == 0 ? [] : text.TrimEnd('\n').Split('\n').ToList();
+        var key = lines.FindIndex(l => l.StartsWith("packages:", StringComparison.Ordinal));
+        if (key >= 0 && lines[key].Trim() != "packages:")
+        {
+            throw new CliException($"{display}'s packages aren't a list this edits; nothing was written. Fix: write them one per line under packages: (- path), or add {string.Join(" and ", packages)} by hand.");
+        }
+        if (key < 0)
+        {
+            lines.Add("packages:");
+            key = lines.Count - 1;
+        }
+        var end = key + 1;
+        while (end < lines.Count && (lines[end].StartsWith(' ') || lines[end].StartsWith('-') || lines[end].Trim().Length == 0))
+        {
+            end++;
+        }
+        var items = lines[(key + 1)..end].Where(l => l.TrimStart().StartsWith('-')).ToList();
+        var listed = items.Select(l => l.TrimStart()[1..].Trim().Trim('"', '\'')).ToHashSet(StringComparer.Ordinal);
+        var indent = items.Count > 0 ? items[0][..(items[0].Length - items[0].TrimStart().Length)] : "  ";
+        while (end > key + 1 && lines[end - 1].Trim().Length == 0)
+        {
+            end--;
+        }
+        lines.InsertRange(end, packages.Where(p => !listed.Contains(p)).Select(p => $"{indent}- {p}"));
+        return string.Join('\n', lines) + "\n";
     }
 
     private static string Ignored(string text, params string[] patterns)

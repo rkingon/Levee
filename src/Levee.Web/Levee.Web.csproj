@@ -16,8 +16,9 @@
   <ItemGroup>
     <None Include="build/Levee.Web.props" Pack="true" PackagePath="buildTransitive/Levee.Web.props" />
     <None Include="build/Levee.Web.targets" Pack="true" PackagePath="buildTransitive/Levee.Web.targets" />
-    <!-- What a web's build copies into its ui/.levee: the plugin, its rules, the theme and the runtime; never the plugin's tests. -->
-    <None Include="ui/vite.js;ui/vite.d.ts;ui/checks.js;ui/rules.json;ui/theme.css;ui/tsconfig.base.json" Pack="true" PackagePath="ui/" Visible="false" />
+    <None Include="build/Levee.Web.Install.proj" Pack="true" PackagePath="buildTransitive/Levee.Web.Install.proj" />
+    <!-- What a web's build copies into its ui/.levee (the plugin, its rules, the theme and the runtime) and packages.js, which publish runs where it is; never the plugin's tests. -->
+    <None Include="ui/vite.js;ui/vite.d.ts;ui/checks.js;ui/packages.js;ui/rules.json;ui/theme.css;ui/tsconfig.base.json" Pack="true" PackagePath="ui/" Visible="false" />
     <None Include="ui/runtime/**/*.ts" Pack="true" PackagePath="ui/runtime/" Visible="false" />
   </ItemGroup>
   <ItemGroup>

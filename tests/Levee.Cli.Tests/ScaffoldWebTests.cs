@@ -7,7 +7,8 @@ namespace Levee.Cli.Tests;
 /// What <c>new --web</c> and <c>generate web</c> write, built as the app builds it, on Levee's packages packed from this build,
 /// under the scaffold's own warnings as errors: two webs (one public, one with a live page over a subscription the app adds)
 /// and the shared project, LEVEE027 holding a shared element a web shows, and the webs' page tests passing against a
-/// stubbed platform. With Node.js, a web's Vite build too: the shared element a chunk of its own, the scripts typechecked.
+/// stubbed platform. With Node.js and pnpm (or corepack), the webs' one install at the app's root as dev makes it, then a
+/// web's Vite build as its publish makes it: the shared element a chunk of its own, the scripts typechecked.
 /// </summary>
 [Collection(ScaffoldBuilds.Name)]
 public sealed class ScaffoldWebTests : IDisposable
@@ -24,10 +25,10 @@ public sealed class ScaffoldWebTests : IDisposable
 
     internal const int Timeout = 35 * 60_000;
 
-    // Generous for a cold runner, which restores what the machine's cache lacks, and installs a web's packages from npm.
+    // Generous for a cold runner, which restores what the machine's cache lacks, and installs the webs' packages from the registry.
     internal static Steps Plan() => new(Timeout,
         ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(10)), ("web tests", TimeSpan.FromMinutes(3)),
-        ("npm install", TimeSpan.FromMinutes(3)), ("vite build", TimeSpan.FromMinutes(3)), ("tsc", TimeSpan.FromMinutes(1)));
+        ("pnpm install", TimeSpan.FromMinutes(3)), ("vite build", TimeSpan.FromMinutes(3)), ("tsc", TimeSpan.FromMinutes(1)));
 
     private readonly Steps _steps = Plan();
 
@@ -121,11 +122,16 @@ public sealed class ScaffoldWebTests : IDisposable
 
         if (Node() is { } why)
         {
-            Assert.Skip($"The rest builds a web's Vite project, which needs Node.js: {why}.");
+            Assert.Skip($"The rest builds a web's Vite project, which needs Node.js and pnpm: {why}.");
         }
         var admin = Path.Combine(app, "src", "Acme.Billing.Admin");
-        var install = await Processes.RunAsync(Npm(["install", "--no-audit", "--no-fund"], Path.Combine(admin, "ui")), _steps.Next("npm install"), Ct);
+        // Both webs, one install at the root, as dev runs it.
+        var (root, command) = Assert.Single(Dev.Installs(Dev.Find(app), Web.Vite.PackageManager.Runs));
+        Assert.Equal(app, root);
+        var install = await Processes.RunAsync(Command(command, root), _steps.Next("pnpm install"), Ct);
         Assert.True(install.Code == 0, install.Output);
+        Assert.True(File.Exists(Path.Combine(app, "pnpm-lock.yaml")));
+        Assert.False(File.Exists(Path.Combine(admin, "ui", "pnpm-lock.yaml")));
         var vite = await Processes.DotnetAsync(admin, ["msbuild", "-t:LeveeWebBuildUi", $"-p:Configuration={Configuration}", "-nologo", "-v:m", "-nodeReuse:false"], _steps.Next("vite build"), Ct);
         Assert.True(vite.Code == 0, vite.Output);
         var manifest = await File.ReadAllTextAsync(Path.Combine(admin, "wwwroot", "dist", ".vite", "manifest.json"), Ct);
@@ -135,14 +141,15 @@ public sealed class ScaffoldWebTests : IDisposable
         Assert.True(tsc.Code == 0, tsc.Output);
     }
 
-    private static ProcessStartInfo Npm(string[] args, string directory)
+    private static ProcessStartInfo Command(IReadOnlyList<string> command, string directory)
     {
-        var start = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", ["/c", "npm", .. args]) : new ProcessStartInfo("npm", args);
+        var start = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", ["/c", .. command]) : new ProcessStartInfo(command[0], command.Skip(1));
         start.WorkingDirectory = directory;
+        start.Environment["COREPACK_ENABLE_DOWNLOAD_PROMPT"] = "0";
         return start;
     }
 
-    /// <summary>Why a web's Vite can't run here, or null when it can.</summary>
+    /// <summary>Why a web's Vite can't be installed and run here, or null when it can.</summary>
     private static string? Node()
     {
         try
@@ -150,7 +157,9 @@ public sealed class ScaffoldWebTests : IDisposable
             using var node = Process.Start(new ProcessStartInfo("node", "--version") { RedirectStandardOutput = true, UseShellExecute = false })!;
             var version = node.StandardOutput.ReadToEnd();
             node.WaitForExit();
-            return Dev.NodeProblem(version) is null ? null : $"Node.js {version.Trim()} is older than Vite runs on";
+            return Dev.NodeProblem(version) is not null ? $"Node.js {version.Trim()} is older than Vite runs on"
+                : Web.Vite.PackageManager.Runs("pnpm") || Web.Vite.PackageManager.Runs("corepack") ? null
+                : "neither pnpm nor corepack, which provides it, is on the PATH";
         }
         catch (System.ComponentModel.Win32Exception)
         {

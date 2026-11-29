@@ -3,17 +3,6 @@ using System.Globalization;
 
 namespace Levee.Web.Vite;
 
-/// <summary>The web's Vite project as Node sees it: which package manager its lockfile is, and the command that installs from it.</summary>
-internal sealed record PackageManager(string Name, string Lockfile, IReadOnlyList<string> Install)
-{
-    /// <summary>The lockfile's: pnpm's or yarn's when theirs is there, npm's otherwise.</summary>
-    public static PackageManager Of(string ui) =>
-        File.Exists(Path.Combine(ui, "pnpm-lock.yaml")) ? new("pnpm", "pnpm-lock.yaml", ["install", "--frozen-lockfile"])
-        : File.Exists(Path.Combine(ui, "yarn.lock")) ? new("yarn", "yarn.lock", ["install", "--frozen-lockfile"])
-        : File.Exists(Path.Combine(ui, "package-lock.json")) ? new("npm", "package-lock.json", ["ci"])
-        : new("npm", "package-lock.json", ["install"]);
-}
-
 internal static class Node
 {
     /// <summary>The oldest Node.js each line Vite runs on: 20.19 and 22.12, then any later line.</summary>

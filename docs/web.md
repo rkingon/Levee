@@ -135,8 +135,8 @@ authorized, scoped and audited.
 - **Scripts as elements,** light-DOM custom elements loaded by tag, chosen over attribute-named behaviors and Stimulus by
   [the web strategies trial](decisions/web-scripts-are-elements.md).
 
-Node.js 20.19 or 22.12 and later is a prerequisite of a web, checked as it starts and as it's published, each with its
-`Fix:`.
+Node.js 20.19 or 22.12 and later is a prerequisite of a web, and so is pnpm (or corepack, which ships with Node.js and
+provides the pnpm the app pins), checked as it starts and as it's published, each with its `Fix:`.
 
 ## Several webs, and the shared Web project
 
@@ -156,24 +156,37 @@ web shows is refused where it's defined
 ([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)). An element one web shows
 stays that web's.
 
+An app's webs are one pnpm workspace: `pnpm-workspace.yaml` at the app's root lists each web's `ui/` (and the shared
+project's, once it has a `package.json` of its own), and the root's `package.json` pins pnpm (`packageManager`), so
+corepack runs that one. One install at the root is every web's, from one `pnpm-lock.yaml` there, committed with the code.
+`generate web` adds each web to it.
+
 Each web's calls say which web sent them: product events' `ui.web` is its application name
 (`IHostEnvironment.ApplicationName`, its assembly's unless it's set), beside the page's route template and the htmx
 trigger ([Product events](events.md#two-sources)).
 
 ## The dev loop
 
-`dotnet watch` on the web is the development command. In Development the host runs the web's Vite (installing from the
-lockfile, npm's, pnpm's or yarn's, when `node_modules` is missing) and serves it from its own origin under `/_vite/`, its
-HMR websocket included: a change to a `.razor` file reloads the page through `dotnet watch`, a change to a script or a
-stylesheet through Vite. Vite's output is the host's log, and it stops with the host. `dotnet levee dev` runs every Host
-and web of the app at once ([the CLI](reference/cli.md)).
+`dotnet watch` on the web is the development command. In Development the host runs the web's Vite (installing when its
+`node_modules` has no Vite, where its lockfile is, with the manager it names) and serves it from its own origin under
+`/_vite/`, its HMR websocket included: a change to a `.razor` file reloads the page through `dotnet watch`, a change to
+a script or a stylesheet through Vite. Vite's output is the host's log, and it stops with the host. `dotnet levee dev`
+runs every Host and web of the app at once, installing first, once at the root, what any web is missing, so no two
+hosts install the workspace together ([the CLI](reference/cli.md)).
 
-`dotnet publish` builds the assets: the package's `LeveeWebBuildUi` target installs from the lockfile and runs
+The lockfile is the nearest from the web's `ui/` up to the app's root (the directory with its solution), and names the
+manager: `pnpm-lock.yaml` pnpm's, `package-lock.json` npm's, `yarn.lock` yarn's, so an app on npm keeps it; with none,
+pnpm. Development installs as you would by hand (`pnpm install`), bringing the lockfile up to date with a web just
+added; a publish installs exactly what it says.
+
+`dotnet publish` builds the assets: the package's `LeveeWebBuildUi` target installs from the lockfile
+(`pnpm install --frozen-lockfile` at the root, once for every web a build publishes) and runs the web's own
 `vite build` into `wwwroot/dist`, whose files are named for their content and served cached for good. A Dockerfile with
-a Node stage of its own sets `LeveeWebSkipUi=true` and copies `wwwroot/dist` in. Outside Development, a web starts only
-with Vite's manifest, its entries and every file they link
-([startup checks](reference/startup-checks.md#webs)). Where Vite runs, its port and how long the host waits for it are
-[`LeveeWebOptions`](reference/options.md#leveeweboptions).
+a Node stage of its own sets `LeveeWebSkipUi=true` and copies `wwwroot/dist` in; that stage installs at the root, from
+its `package.json`, `pnpm-workspace.yaml` and `pnpm-lock.yaml` (`corepack enable`, then
+`pnpm install --frozen-lockfile`). Outside Development, a web starts only with Vite's manifest, its entries and every
+file they link ([startup checks](reference/startup-checks.md#webs)). Where Vite runs, its port and how long the host
+waits for it are [`LeveeWebOptions`](reference/options.md#leveeweboptions).
 
 The Vite project, `ui/` beside the project file:
 
@@ -461,7 +474,8 @@ directory and the certificate in their arguments; anything else a web reads is s
   ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)), every tag its element and every
   element its tag ([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)). In
   Levee's Vite plugin, as `vite build` and `dotnet publish` run: LEVEE026 and LEVEE028 to LEVEE034, above.
-- **At start:** Node.js present and new enough, the web's Vite project where it's looked for, and, outside Development,
+- **At start:** Node.js present and new enough, pnpm (or corepack) when the web's packages are installed, the web's Vite
+  project where it's looked for, and, outside Development,
   Vite's manifest with every file it links ([startup checks](reference/startup-checks.md#webs)).
 - **In the browser:** a tag with no element, a morph with no extension and a page with more than one stream are said in
   the console. The class names a web's markup uses aren't checked against the theme yet
@@ -477,6 +491,8 @@ directory and the certificate in their arguments; anything else a web reads is s
 - **The sign-in:** the authentication handler is the app's (a cookie, OpenID Connect), and so is the `DelegatingHandler`
   that forwards what it holds to the platform, which makes the caller from it.
 - **Where Vite runs, and how long it may take:** [`LeveeWebOptions`](reference/options.md#leveeweboptions).
+- **The package manager:** pnpm, as Levee writes it; an app that commits npm's or yarn's lockfile instead is installed
+  with that manager ([the decision](decisions/web-packages-are-one-pnpm-workspace.md)).
 - **Another stack:** a web that renders with something else (React, Razor Pages) holds the `Web` role all the same, its
   references, packages and I/O; `Levee.Web`'s rules hold only a project that references it.
 

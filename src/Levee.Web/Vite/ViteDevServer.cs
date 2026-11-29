@@ -29,9 +29,10 @@ internal sealed class ViteEndpoint(IOptions<LeveeWebOptions> options)
 }
 
 /// <summary>
-/// Development only: runs the web's Vite for as long as the host runs, so <c>dotnet watch</c> is the one command. It installs
-/// from the lockfile when <c>node_modules</c> is missing, logs Vite's output as the host's, and kills its whole tree on stop;
-/// Vite also exits when the host's pid does (levee()), so a host killed hard leaves none behind. Never under a test server.
+/// Development only: runs the web's Vite for as long as the host runs, so <c>dotnet watch</c> is the one command. When the
+/// web has no Vite installed it installs with its lockfile's manager, where the lockfile is (a workspace's root);
+/// it logs Vite's output as the host's, and kills its whole tree on stop. Vite also exits when the host's pid does
+/// (levee()), so a host killed hard leaves none behind. Never under a test server.
 /// </summary>
 internal sealed partial class ViteDevServer(IOptions<LeveeWebOptions> options, IWebHostEnvironment environment, IServer server, ViteEndpoint endpoint,
     ILogger<ViteDevServer> log) : IHostedService, IDisposable
@@ -65,23 +66,20 @@ internal sealed partial class ViteDevServer(IOptions<LeveeWebOptions> options, I
         {
             throw new InvalidOperationException(problem);
         }
-        if (!Directory.Exists(Path.Combine(ui, "node_modules")))
+        var manager = PackageManager.Of(ui);
+        if (manager.Vite(ui) is null)
         {
-            var manager = PackageManager.Of(ui);
-            LogInstalling(log, ui, manager.Name);
-            using var install = Run(manager.Name, manager.Install, ui, new Dictionary<string, string>());
+            var command = manager.Command(PackageManager.Runs) ?? throw new InvalidOperationException(WebChecks.PnpmMissing.Format(Path.Combine(manager.Root, manager.Lockfile)));
+            LogInstalling(log, ui, manager.Name, manager.Root);
+            using var install = Run(command[0], [.. command.Skip(1), .. PackageManager.Install], manager.Root, PackageManager.Variables);
             await install.WaitForExitAsync(cancellationToken);
             if (install.ExitCode != 0)
             {
-                throw new InvalidOperationException(WebChecks.InstallFailed.Format($"{manager.Name} {string.Join(' ', manager.Install)}", ui,
+                throw new InvalidOperationException(WebChecks.InstallFailed.Format($"{string.Join(' ', command)} {string.Join(' ', PackageManager.Install)}", manager.Root,
                     Node.Describe(install.ExitCode), manager.Lockfile));
             }
         }
-        var vite = Path.Combine(ui, "node_modules", "vite", "bin", "vite.js");
-        if (!File.Exists(vite))
-        {
-            throw new InvalidOperationException(WebChecks.ViteNotInstalled.Format(ui));
-        }
+        var vite = manager.Vite(ui) ?? throw new InvalidOperationException(WebChecks.ViteNotInstalled.Format(ui, manager.Name));
         _vite = Run("node", [vite, "--port", endpoint.Port.ToString(CultureInfo.InvariantCulture), "--strictPort"], ui, new Dictionary<string, string>
         {
             ["LEVEE_VITE_PORT"] = endpoint.Port.ToString(CultureInfo.InvariantCulture),
@@ -95,7 +93,7 @@ internal sealed partial class ViteDevServer(IOptions<LeveeWebOptions> options, I
             {
                 if (_vite.HasExited)
                 {
-                    throw new InvalidOperationException(WebChecks.ViteExited.Format(Node.Describe(_vite.ExitCode), endpoint.Url, ui));
+                    throw new InvalidOperationException(WebChecks.ViteExited.Format(Node.Describe(_vite.ExitCode), endpoint.Url, ui, Path.GetRelativePath(ui, vite)));
                 }
                 await Task.Delay(100, timeout.Token);
             }
@@ -186,8 +184,8 @@ internal sealed partial class ViteDevServer(IOptions<LeveeWebOptions> options, I
     [LoggerMessage(1, LogLevel.Information, "Vite is already listening on {Url}; the host proxies it")]
     private static partial void LogReusing(ILogger log, Uri url);
 
-    [LoggerMessage(2, LogLevel.Information, "{Ui} has no node_modules: installing with {Manager}")]
-    private static partial void LogInstalling(ILogger log, string ui, string manager);
+    [LoggerMessage(2, LogLevel.Information, "{Ui} has no Vite installed: installing with {Manager} in {Root}")]
+    private static partial void LogInstalling(ILogger log, string ui, string manager, string root);
 
     [LoggerMessage(3, LogLevel.Information, "Vite is listening on {Url}, proxied at the host's own origin")]
     private static partial void LogReady(ILogger log, Uri url);

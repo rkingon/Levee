@@ -54,8 +54,85 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains(".AddHttpMessageHandler<ForwardCredentials>()", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("public sealed class ForwardCredentials", Read("src", "Acme.Billing.Web", "ForwardCredentials.cs"), StringComparison.Ordinal);
         Assert.Contains("node_modules/", Read(".gitignore"), StringComparison.Ordinal);
+        Assert.Equal("packages:\n  - src/Acme.Billing.Site/ui\n  - src/Acme.Billing.Admin/ui\n", Read("pnpm-workspace.yaml"));
         Assert.Contains("dotnet levee dev ", output, StringComparison.Ordinal);
         Assert.Contains("`dotnet levee dev`", Read("AGENTS.md"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task One_web_is_the_apps_pnpm_workspace_pinned_at_its_root()
+    {
+        var (code, output, error) = await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--no-build");
+
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal("""
+            packages:
+              - src/Acme.Billing.Site/ui
+
+            """, Read("pnpm-workspace.yaml"));
+        Assert.Equal($$"""
+            {
+              "name": "acme-billing",
+              "private": true,
+              "packageManager": "pnpm@{{GenerateWeb.PnpmVersion}}"
+            }
+
+            """, Read("package.json"));
+        Assert.DoesNotContain("packageManager", Read("src", "Acme.Billing.Site", "ui", "package.json"), StringComparison.Ordinal);
+        Assert.Contains("create  pnpm-workspace.yaml", output, StringComparison.Ordinal);
+        Assert.Contains("create  package.json", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_second_web_joins_the_workspace_and_keeps_the_root_package_as_it_is()
+    {
+        Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--no-build")).Code);
+        var root = Read("package.json").Replace("\"private\": true", "\"private\": true,\n  \"scripts\": {}", StringComparison.Ordinal);
+        await File.WriteAllTextAsync(Path.Combine(App, "package.json"), root, TestContext.Current.CancellationToken);
+
+        var (code, output, error) = await Run(App, "generate", "web", "Admin");
+
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal("""
+            packages:
+              - src/Acme.Billing.Site/ui
+              - src/Acme.Billing.Admin/ui
+
+            """, Read("pnpm-workspace.yaml"));
+        Assert.Equal(root, Read("package.json"));
+        Assert.Contains("update  pnpm-workspace.yaml", output, StringComparison.Ordinal);
+        Assert.Contains("commit pnpm-lock.yaml, at the app's root", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_workspace_of_the_apps_own_keeps_its_settings_and_its_lists_indent()
+    {
+        var edited = GenerateWeb.Workspace("""
+            packages:
+            - tools/lint
+            # the webs
+            onlyBuiltDependencies:
+              - esbuild
+            """, ["src/Acme.Billing.Site/ui", "tools/lint"], "pnpm-workspace.yaml");
+
+        Assert.Equal("""
+            packages:
+            - tools/lint
+            - src/Acme.Billing.Site/ui
+            # the webs
+            onlyBuiltDependencies:
+              - esbuild
+
+            """, edited);
+    }
+
+    [Fact]
+    public void A_workspace_whose_packages_arent_a_list_it_edits_is_refused_with_its_fix()
+    {
+        var refused = Assert.Throws<CliException>(() => GenerateWeb.Workspace("packages: ['tools/*']\n", ["src/Acme.Billing.Site/ui"], "pnpm-workspace.yaml"));
+
+        Assert.Contains("pnpm-workspace.yaml's packages aren't a list this edits", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: ", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -176,6 +253,7 @@ public sealed class GenerateWebTests : IDisposable
             .Order();
 
         Assert.Equal(pinned, GenerateWeb.UiPackages.Order());
+        Assert.Equal($"pnpm@{GenerateWeb.PnpmVersion}", sample.RootElement.GetProperty("packageManager").GetString());
     }
 
     [Theory]
@@ -233,6 +311,49 @@ public sealed class DevTests : IDisposable
         Assert.Equal(1, await global::Levee.Cli.Cli.RunAsync(["dev"], TextWriter.Null, error, _dir, ct: TestContext.Current.CancellationToken));
         Assert.Contains("No solution at or above", error.ToString(), StringComparison.Ordinal);
         Assert.Contains(" Fix: ", error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_webs_of_one_workspace_missing_their_vite_install_once_at_its_root()
+    {
+        using var output = new StringWriter();
+        Assert.Equal(0, await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--web", "Site", "--web", "Admin", "--no-build"], output, output, _dir, ct: TestContext.Current.CancellationToken));
+        var app = Path.Combine(_dir, "Acme.Billing");
+        var webs = Dev.Find(app);
+
+        static IEnumerable<(string, string)> Said(IReadOnlyList<(string Directory, IReadOnlyList<string> Command)> installs) =>
+            installs.Select(i => (i.Directory, string.Join(' ', i.Command)));
+
+        var both = Dev.Installs(webs, _ => true);
+        var throughCorepack = Dev.Installs(webs, file => file == "corepack");
+        Installed(Path.Combine(app, "src", "Acme.Billing.Site", "ui"));
+        var one = Dev.Installs(webs, _ => true);
+        Installed(Path.Combine(app, "src", "Acme.Billing.Admin", "ui"));
+
+        Assert.Equal([(app, "pnpm install")], Said(both));
+        Assert.Equal([(app, "corepack pnpm install")], Said(throughCorepack));
+        Assert.Equal([(app, "pnpm install")], Said(one));
+        Assert.Empty(Dev.Installs(webs, _ => true));
+    }
+
+    private static void Installed(string ui)
+    {
+        Directory.CreateDirectory(Path.Combine(ui, "node_modules", "vite", "bin"));
+        File.WriteAllText(Path.Combine(ui, "node_modules", "vite", "bin", "vite.js"), "");
+    }
+
+    [Fact]
+    public async Task Pnpm_missing_with_no_corepack_to_provide_it_is_refused_with_its_fix()
+    {
+        using var output = new StringWriter();
+        Assert.Equal(0, await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--web", "Site", "--no-build"], output, output, _dir, ct: TestContext.Current.CancellationToken));
+        var webs = Dev.Find(Path.Combine(_dir, "Acme.Billing"));
+
+        var refused = Assert.Throws<CliException>(() => Dev.Installs(webs, _ => false));
+
+        Assert.Contains("neither pnpm nor corepack, which provides it, is on the PATH", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: run corepack enable", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("npm install -g pnpm@10", refused.Message, StringComparison.Ordinal);
     }
 
     [Theory]

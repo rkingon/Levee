@@ -106,24 +106,6 @@ public sealed class ViteTests : IDisposable
         Assert.Equal(supported, Node.Supports(Node.Parse(answer)!));
     }
 
-    [Theory]
-    [InlineData("pnpm-lock.yaml", "pnpm", "install --frozen-lockfile")]
-    [InlineData("yarn.lock", "yarn", "install --frozen-lockfile")]
-    [InlineData("package-lock.json", "npm", "ci")]
-    [InlineData(null, "npm", "install")]
-    public void The_lockfile_says_which_package_manager_installs(string? lockfile, string manager, string install)
-    {
-        if (lockfile is not null)
-        {
-            File.WriteAllText(Path.Combine(_root, lockfile), "");
-        }
-
-        var found = PackageManager.Of(_root);
-
-        Assert.Equal(manager, found.Name);
-        Assert.Equal(install, string.Join(' ', found.Install));
-    }
-
     private sealed class Environment(string root) : IWebHostEnvironment
     {
         public string WebRootPath { get; set; } = Path.Combine(root, "wwwroot");
