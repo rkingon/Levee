@@ -51,6 +51,10 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   through one (an extension on one, a method a port's subtype inherits from elsewhere): they reach the database or the
   queue, so they're the application's to take. Levee's own, by its assembly: a type of the app's that shares a name isn't
   one. A name read for its text (`nameof`) isn't I/O, for this rule's I/O types too.
+- LEVEE013 lets a Host that composes itself call an adapter's own registration (`services.AddAcmePrices(configuration)`),
+  called to register as LEVEE015 has Composition call it. Before, an app without a Composition project, every `new`
+  scaffold among them, had nowhere to register a provider's typed client. Anything else of an adapter's a Host calls is
+  still refused.
 
 ### Levee.Cli
 - `dotnet levee brief`: what an agent reads before it designs anything. Each need an app meets (an edit two people make,
@@ -64,6 +68,19 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   exist (or a rule `explain` has).
 - `dotnet levee new`'s `AGENTS.md` points at `dotnet levee brief` instead of listing shapes itself, so an app's guidance
   moves with the tool it pins. Written inline, it had stopped at alpha.2's shapes.
+- `dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads`: a vendor's adapter of a
+  port, as one command. It builds the Application project and reads the port's signatures from its build, then writes
+  the vendor's typed client (an action per port method), the adapter (`[Adapter("acme_prices")]`), its registration (a
+  base address, a bearer key, timeouts and retries from settings) and a test over a fake of the vendor's wire; it adds
+  `Levee.Http` to the Adapter project, the Adapter project to the Test project and the composition root, the
+  registration beside `AddLeveeOperations`, and the port's setting to the Host's `appsettings.json` when the Host
+  wouldn't start without it. It prints the diff and writes nothing until `--write`; a file that's there is never
+  overwritten, so a rerun writes only what's missing; a destination it can't choose (two Adapter projects, two Test
+  projects, a port two namespaces name) is named, with the option that chooses it, before anything is written. Each
+  adapter method answers `not_implemented` from what the vendor answered until its mapping is written, so the scaffold
+  builds and its test stays red until then. What's left is listed, each needing the vendor's documentation or the
+  product. A vendor's reads alone (`--acts reads`): an action that acts is sent only from an External operation, which a
+  test of the adapter alone isn't.
 
 ### Documentation
 - `llms.txt` names `dotnet levee brief`, the brief of an app's own version, rather than copying it.

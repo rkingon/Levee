@@ -137,6 +137,7 @@ public sealed class BriefTests
             ("### A record that outlives the operation's rollback", "- `Dispatcher`: An internal operation", "`dotnet levee explain LEVEE021`"),
             ("### A live screen", "- `ISubscription<TItem>`: ", "https://rkingon.github.io/Levee/subscriptions/"),
             ("### A vendor's API over HTTP", "- `[Provider]`: ", "https://rkingon.github.io/Levee/providers/#the-typed-client"),
+            ("### A vendor's API over HTTP", "- `dotnet levee generate adapter`: ", "https://rkingon.github.io/Levee/providers/#scaffolding-an-adapter"),
             ("### Who changed a record, and when", "- `IAggregateHistory`: ", "https://rkingon.github.io/Levee/postgres/#per-operation"),
             // A workflow's shape is briefed on its command: the old scaffold's AGENTS.md said it, and nothing else did.
             ("### A change to an operation clients or queued jobs were built against", "- `dotnet levee diff`: Keep the old shape beside the new", "https://rkingon.github.io/Levee/catalog/#what-strands-whom"),

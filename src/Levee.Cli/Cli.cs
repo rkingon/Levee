@@ -14,6 +14,10 @@ internal static class Cli
           dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)
                                           [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...]
               The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects.
+          dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads [--billed] [--write]
+                                        [--project ADAPTERS] [--tests TESTS] [--composition PROJECT] [--no-build]
+              A vendor's adapter of a port, read from its build: the typed client, the adapter, its registration and
+              selection, and a test over a fake of the vendor's wire. Previews the diff until --write; never overwrites.
           dotnet levee catalog [PROJECT | ASSEMBLY | DIRECTORY] [--no-build] [--json | --write]
               Every operation a Host (by default, the app's one Host) can see, read from its build. --json prints the
               catalog as it's published; --write publishes it, to catalog.json beside the project.
@@ -59,8 +63,11 @@ internal static class Cli
                 case GenerateOperation.Command when a.Positional(0, "what to generate") == "operation":
                     GenerateOperation.Write(a, workingDirectory, output);
                     return 0;
+                case GenerateOperation.Command when a.Positional(0, "what to generate") == "adapter":
+                    await GenerateAdapter.WriteAsync(a, workingDirectory, output);
+                    return 0;
                 case GenerateOperation.Command:
-                    throw new CliException($"Levee generates operations only: dotnet levee generate operation ...");
+                    throw new CliException($"Levee generates operations and adapters: dotnet levee generate operation|adapter ...");
                 case CatalogCommand.Command:
                     await CatalogCommand.RunAsync(a, workingDirectory, output);
                     return 0;
@@ -94,7 +101,7 @@ internal sealed class CliException(string message) : Exception(message);
 /// <summary>Positional arguments, <c>--name value</c> options and the known <c>--flags</c>.</summary>
 internal sealed class Args
 {
-    private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "json", "no-build", "write"];
+    private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "json", "no-build", "write", "billed"];
     private readonly List<string> _positionals = [];
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);

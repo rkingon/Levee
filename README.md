@@ -22,7 +22,7 @@ The docs are at <https://rkingon.github.io/Levee/>; an agent reads all of them i
 | `Levee.Http` | A vendor's API from an adapter: a typed client per provider through `IHttpClientFactory`, every action declared by what it does at the vendor, each kind safe to send again, so retried, its failures as Levee's, its logs the exchange's shape and never a body, an event per attempt ([docs/providers.md](docs/providers.md)). For Adapter and Infrastructure projects; the core roles, Client and Projection can't reference it. |
 | `Levee.Mcp` | The catalog over MCP: a tool per operation a client may call, through the dispatcher, no logic of its own. |
 | `Levee.Testing` | Postgres for pipeline tests as production has it (Testcontainers): Levee's schema run by the owner, the app's role held to row-level security. Test and TestSupport projects only. |
-| `Levee.Cli` | `dotnet levee`: print an agent's brief, scaffold an app, generate operations, list and publish the catalog and hold the build to it, print the database's SQL. Pinned per app. |
+| `Levee.Cli` | `dotnet levee`: print an agent's brief, scaffold an app, generate operations and vendors' adapters, list and publish the catalog and hold the build to it, print the database's SQL. Pinned per app. |
 
 `MapLeveeOperations` (`/ops`) is the platform's own surface, for its own clients and agents, which reach it through
 `Levee.Client`:
@@ -47,6 +47,7 @@ dotnet levee brief                                # what an agent reads before d
 dotnet levee new Acme.Billing                     # a project per role, one operation end to end, the tool pinned
 dotnet levee generate operation notes.create CreateNote --access member --summary "Writes a note." \
     --scoped-by Tenant --writes --idempotency conflicts --result NoteView --errors notes.too_long
+dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads   # the diff; --write writes it
 dotnet levee catalog                              # builds the Host and lists what it serves (--json)
 dotnet levee catalog --write                      # publishes it: catalog.json beside the Host, committed with the code
 dotnet levee diff                                 # the build's catalog against catalog.json: fails on what it doesn't record
@@ -82,7 +83,9 @@ on, and the scaffold's `AGENTS.md` points at it rather than copying it. A need i
 
 `generate` asks up front for everything the build would otherwise refuse (scope, idempotency of a write) and what the
 scaffolded app's tests check (a summary),
-never overwrites, and writes a handler that answers `not_implemented` until it's written. `db` prints; migrations
+never overwrites, and writes a handler that answers `not_implemented` until it's written. `generate adapter` reads a port's
+signatures from its build and writes a vendor's adapter over `Levee.Http`, wired and selected, with a test over a fake of
+the vendor's wire that's red until the mapping is written; it previews the diff until `--write` ([docs/providers.md](docs/providers.md#scaffolding-an-adapter)). `db` prints; migrations
 stay the app's.
 
 ## Roles

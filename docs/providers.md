@@ -48,6 +48,46 @@ public static IServiceCollection AddLingo(this IServiceCollection services, ICon
 
 `tests/Sample` holds this whole, with its tests.
 
+## Scaffolding an adapter
+
+`dotnet levee generate adapter` writes that shape for a port and a vendor, from the port's own signatures:
+
+```sh
+dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads           # the diff it would write
+dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads --write   # written
+```
+
+It builds the Application project and reads the port from its build. In the Adapter project it writes `AcmePrices.cs`:
+the typed client (`AcmePricesApi`, an action per port method, each answered by a record of the vendor's), the adapter
+(`AcmePricesHomePrices`, named `[Adapter("acme_prices")]` when a setting or a set chooses among adapters) implementing
+each method with its real signature, and its registration (`AddAcmePrices`: the base address from `AcmePrices:Url`, a
+bearer key from `AcmePrices:Key`, timeouts and retries from `AcmePrices:Calls`). In the Test project it writes
+`AcmePricesTests.cs`: the port composed as the app composes it, over a fake of the vendor's wire, as
+[Testing an adapter](#testing-an-adapter) has it. Then it wires them: `Levee.Http` in the Adapter project (at Levee's own
+version), the Adapter project into the Test project and the composition root, `AddAcmePrices` beside
+`AddLeveeOperations` there (Composition, or a Host that composes itself), and the port's setting naming the adapter in
+the Host's `appsettings.json` when it's unset and the port has no default, since the Host won't start without it. A
+setting that names another adapter is the deployment's, and kept.
+
+Each adapter method answers `not_implemented` from what the vendor answered until its mapping is written, so what's
+written builds (warnings as errors, Levee's rules) and each method's test is red until then. What's left needs the
+vendor's documentation or the product, and the command lists it: each action's request (its method, path and query) and
+its answer's members, the mapping into the app's types, how the vendor authenticates if not by a bearer key, the
+deployment's settings, whether the vendor bills each call (`--billed` declares it), and the arguments, answer and value
+each test holds.
+
+It prints the diff and writes nothing until `--write`. It never overwrites: a file it would create that's there is kept,
+whatever it holds, and what it adds to a project, a registration or `appsettings.json` it doesn't add twice, so a rerun
+writes only what's missing. A destination it can't choose (two Adapter projects, two Test projects, two composition
+roots, a port two namespaces name) is named before anything is written, with what chooses it (`--project`, `--tests`,
+`--composition`, the port's full name).
+
+`--acts reads` is asked for because what an action does at the vendor is the one thing the port can't tell, and a read
+is the one kind it scaffolds: an action that changes the vendor's state is sent only from an External operation's
+handler, and a test of the adapter alone runs in none, so one is declared by hand
+([Every action is sent again](#every-action-is-sent-again)). A port it scaffolds answers `Task<Result<T>>` or
+`ValueTask<Result<T>>` from each method, so a vendor's failure reaches the handler as an `Error`.
+
 ## The typed client
 
 A class marked `[Provider("name")]` that takes `ProviderClient<itself>`: the vendor's contract, as the vendor writes it.

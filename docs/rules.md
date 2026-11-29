@@ -329,8 +329,10 @@ var notes = app.Services.GetRequiredService<INotes>();
 var result = await dispatcher.SendAsync(new CreateNote(id, tenant, text), principal, ct);
 ```
 
-Wiring that needs Application's types moves into Composition. A Host may name an adapter to register it; calling one
-(a store, a migrator) drives it around the pipeline, so that's refused too: migrations are a Tool's. A delegate to an Application method
+Wiring that needs Application's types moves into Composition. A Host may name an adapter to register it, and call the
+adapter's own registration (`services.AddAcmePrices(configuration)`) as Composition does (LEVEE015), so a Host that
+composes itself can register a provider's typed client; calling anything else of one (a store, a migrator) drives it
+around the pipeline, so that's refused too: migrations are a Tool's. A delegate to an Application method
 (`Func<int> f = Rules.Decide`) is a call all the same.
 
 ## LEVEE014: Composition exposes only registration
