@@ -9,10 +9,16 @@ Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-publ
 ### Levee.AspNetCore
 
 ### Levee.EntityFrameworkCore
+- `LeveeSchema.Isolation`, `Shared` and `AppendOnly` (and `EnableScopeIsolation`, `ShareAcrossScopes`, `MakeAppendOnly`)
+  quote the table, its schema and the column, so EF's default names work as mapped: `EnableScopeIsolation("WorkOrders",
+  "ShopId")` failed with Postgres's `column "shopid" does not exist`. snake_case names are unchanged. A name of anything
+  but letters, digits and underscores, or more than schema.table, is refused with a `Fix:`. A table made by hand unquoted
+  in mixed case (`create table WorkOrders`) is `workorders` to Postgres: pass that.
 
 ### Levee.Http
 
 ### Levee.Cli
+- `dotnet levee db isolate` and `share` take a table and column as the model maps them, case kept (`WorkOrders ShopId`).
 
 ### Documentation
 

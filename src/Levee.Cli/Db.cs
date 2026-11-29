@@ -27,7 +27,7 @@ internal static partial class Db
             case "isolate":
                 output.WriteLine(LeveeSchema.Isolation(
                     Table(args.Positional(1, "the table"), schema),
-                    Identifier(args.Positional(2, "the scope column"), "column"),
+                    Name(args.Positional(2, "the scope column"), "column"),
                     Identifier(args.Option("type") ?? "text", "type"),
                     schema));
                 return;
@@ -50,14 +50,21 @@ internal static partial class Db
     /// <summary>The table qualified: by its own schema when it names one (billing.invoices), else by Levee's.</summary>
     private static string Table(string value, string schema) => value.Split('.') switch
     {
-        [var table] => $"{schema}.{Identifier(table, "table")}",
-        [var own, var table] => $"{Identifier(own, "schema")}.{Identifier(table, "table")}",
+        [var table] => $"{schema}.{Name(table, "table")}",
+        [var own, var table] => $"{Name(own, "schema")}.{Name(table, "table")}",
         _ => throw new CliException($"'{value}' isn't a table name: table, or schema.table."),
     };
 
     private static string Identifier(string value, string what) =>
         SqlName().IsMatch(value) ? value : throw new CliException($"'{value}' isn't a {what} name: lowercase letters, digits and underscores.");
 
+    /// <summary>A table's or column's name as the model maps it, case kept: Levee quotes it (WorkOrders, ShopId).</summary>
+    private static string Name(string value, string what) =>
+        ModelName().IsMatch(value) ? value : throw new CliException($"'{value}' isn't a {what} name: letters, digits and underscores.");
+
     [GeneratedRegex("^[a-z_][a-z0-9_]{0,62}$")]
     private static partial Regex SqlName();
+
+    [GeneratedRegex(@"^[\p{L}_][\p{L}\p{Nd}_]*$")]
+    private static partial Regex ModelName();
 }
