@@ -17,10 +17,10 @@ What an agent reads before it designs anything: each need an app meets, the shap
 
 ```sh
 dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [--tool] [--output DIR]
-                       [--package-source SOURCE] [--no-build] [--ask | --yes]
+                       [--package-source SOURCE] [--no-build] [--ask | --defaults]
 ```
 
-An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project and a Tool project. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --yes.
+An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project and a Tool project. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.
 
 ## generate operation
 

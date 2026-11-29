@@ -219,7 +219,10 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   and `dotnet build` and prints the next steps; `--no-build` skips both. The build runs with no build server or reused
   node, so nothing it starts holds the caller's output open (an agent's shell, CI). A restore or build that fails leaves
   the app in place, naming the step and the command to rerun. A directory in use is refused before anything is written,
-  with its fix. `--package-source` takes a relative local feed as an absolute path, so the app's `nuget.config` finds it.
+  with its fix. `--package-source` is written to the app's `nuget.config` as XML (a path's `&` is the path's) and, for a
+  local feed, absolute, there yet or not. A path it prints (`cd`, the command that says it all) is quoted for the shell
+  it's read in, POSIX or PowerShell, and that command names the feed as the tool's source too (`--add-source`), so it
+  finds the tool with nothing cached.
   It was five lines: a tool manifest, an install, `new`, `cd`, then a restore and build.
 - `dotnet levee new`'s shape, each a flag: `--surface http|mcp|both` (the catalog at `/ops`, as MCP tools at `/mcp`
   through `Levee.Mcp`, or both), `--no-jobs` (no Oxbow: no `Levee.Oxbow`, no queue, the fixture without Oxbow's tables),
@@ -227,9 +230,10 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   in it) and `--tool` (a Tool project that migrates as the database's owner). Each builds clean, holds to its published
   catalog and passes its pipeline test.
 - On a terminal, `new` without a name (or with `--ask`) asks each choice, naming its flag, then prints the command that
-  says it all. It never asks without a terminal (an agent, CI) or with `--yes`, and an answer a flag gave isn't asked
-  again. Plain lines read and written, no package. The flag is `--ask`, not `--interactive`: `dotnet tool exec` takes
-  `--interactive` as its own, so through `dnx` it never reached `new`.
+  says it all. It never asks without a terminal (an agent, CI) or with `--defaults`, and an answer a flag gave isn't asked
+  again. Plain lines read and written, no package. The flags are `--ask` and `--defaults`, not `--interactive` and
+  `--yes`: `dotnet tool exec` takes both as its own, so through `dnx` neither reached `new`. A test sends every one of
+  `new`'s flags through `dotnet tool exec`.
 - `dotnet levee new`'s `PipelineFixture` turns on `RefuseUndeclaredErrors`, so a handler failing with a code its operation
   doesn't declare (through a helper LEVEE110 doesn't follow) fails the app's pipeline tests, naming the code, where
   production only logs it. It's set on the options the Host registered, after the Host is built: the Host's own

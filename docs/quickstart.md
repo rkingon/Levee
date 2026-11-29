@@ -7,6 +7,8 @@ dnx levee.cli --prerelease new Acme.Billing
 cd Acme.Billing
 ```
 
+Or, if `dnx` isn't on your PATH (Homebrew's SDK keeps it out): `dotnet tool exec levee.cli --prerelease new Acme.Billing`.
+
 `dnx` is `dotnet tool exec` for short: it runs the CLI without installing it, here the newest release (`--prerelease`
 while Levee has no stable one). Pinned to a release:
 
@@ -30,13 +32,13 @@ What the app is made of beyond a project per role is a flag each:
 | `--output DIR` | Where, if not `./<Name>`. A directory in use is refused before anything is written. |
 | `--package-source SOURCE` | A feed beside nuget.org (a local one, as trials use), written to the app's `nuget.config`. |
 | `--no-build` | Write the app only; `dotnet tool restore && dotnet build` later. A restore or build that fails leaves the app in place and names the command to rerun. |
-| `--ask`, `--yes` | On a terminal, `new` with no name asks each choice, naming its flag, then prints the command that says it all; `--ask` asks though the name was given. It never asks without a terminal (an agent, CI), or with `--yes`. |
+| `--ask`, `--defaults` | On a terminal, `new` with no name asks each choice, naming its flag, then prints the command that says it all; `--ask` asks though the name was given. It never asks without a terminal (an agent, CI), or with `--defaults`. |
 
 ## The CLI
 
 ```sh
 dotnet levee brief                                # what an agent reads before designing: each need, its shape and doc, every rule's fix
-dotnet levee new Acme.Billing --surface both      # another app, by the tool already pinned: written, restored and built
+dotnet levee new Acme.Ops --output ../Acme.Ops    # a sibling app, by the tool this one pins: written, restored and built
 dotnet levee generate operation notes.create CreateNote --access member --summary "Writes a note." \
     --scoped-by Tenant --writes --idempotency conflicts --result NoteView --errors notes.too_long
 dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads   # the diff; --write writes it

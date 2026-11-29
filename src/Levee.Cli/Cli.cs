@@ -33,8 +33,8 @@ internal static class Cli
             "What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule's fix. This version's, from the tool itself.",
             Done((_, _, output) => Brief.Run(output))),
         new(["dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [--tool] [--output DIR]",
-             "                       [--package-source SOURCE] [--no-build] [--ask | --yes]"],
-            "An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project and a Tool project. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --yes.",
+             "                       [--package-source SOURCE] [--no-build] [--ask | --defaults]"],
+            "An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project and a Tool project. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.",
             (a, call) => NewApp.RunAsync(a, call.Directory, call.Output, call.Error, call.Terminal)),
         new(["dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)",
              "                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...]"],
@@ -135,7 +135,7 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "json", "no-build", "write", "billed",
-        "no-jobs", "composition", "tool", "ask", "yes"];
+        "no-jobs", "composition", "tool", "ask", "defaults"];
     private readonly List<string> _positionals = [];
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);

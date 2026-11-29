@@ -17,6 +17,7 @@ makes the app's `dotnet levee` the tool that wrote it, so its brief is its own v
 server or reused node, so nothing it starts holds a caller's output open (an agent's shell, CI). The questions are plain
 lines read and written, not a prompt library: eight questions don't need one, and a package in the tool is one more
 thing to pin. Each names its flag and the last prints the command that says it all, so a person learns the flags an
-agent passes; nothing is asked without a terminal or with `--yes`. The flag that asks is `--ask`, not `--interactive`:
-`dotnet tool exec` takes `--interactive` as its own, so through `dnx` it never reached `new`. The docs lead with
+agent passes; nothing is asked without a terminal or with `--defaults`. The flags are `--ask` and `--defaults`, not
+`--interactive` and `--yes`: `dotnet tool exec` takes both as its own (`--yes` silently, as the download's
+confirmation), so through `dnx` neither reached `new`. The docs lead with
 `--prerelease` until Levee's first stable release, then drop it.

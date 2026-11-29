@@ -73,15 +73,15 @@ public sealed class NewAppTests : IDisposable
     public async Task Without_a_terminal_or_with_yes_nothing_is_asked()
     {
         var noTerminal = await Run(null, "new");
-        var yes = await Run(new Untouched(), "new", "--yes");
+        var defaults = await Run(new Untouched(), "new", "--defaults");
         var named = await Run(new Untouched(), "new", "Ledger", "--no-build");
         var askWithoutTerminal = await Run(null, "new", "Ledger", "--ask");
 
-        Assert.Equal((1, 1, 0, 1), (noTerminal.Code, yes.Code, named.Code, askWithoutTerminal.Code));
+        Assert.Equal((1, 1, 0, 1), (noTerminal.Code, defaults.Code, named.Code, askWithoutTerminal.Code));
         Assert.Contains("Missing the app's name. Fix: dotnet levee new <Name>", noTerminal.Error, StringComparison.Ordinal);
-        Assert.Contains("Missing the app's name.", yes.Error, StringComparison.Ordinal);
+        Assert.Contains("Missing the app's name.", defaults.Error, StringComparison.Ordinal);
         Assert.Contains("--ask asks on a terminal, and this isn't one. Fix:", askWithoutTerminal.Error, StringComparison.Ordinal);
-        Assert.Equal("", noTerminal.Output + yes.Output + askWithoutTerminal.Output);
+        Assert.Equal("", noTerminal.Output + defaults.Output + askWithoutTerminal.Output);
         Assert.Equal([Path.Combine(_dir, "Ledger")], Directory.GetFileSystemEntries(_dir));
     }
 
@@ -97,7 +97,7 @@ public sealed class NewAppTests : IDisposable
 
     [Theory]
     [InlineData("--jobs", "--no-jobs")]
-    [InlineData("--ask", "--yes")]
+    [InlineData("--ask", "--defaults")]
     [InlineData("--surface", "grpc")]
     public async Task Choices_that_contradict_or_arent_known_are_refused_before_anything_is_written(params string[] flags)
     {
@@ -137,6 +137,72 @@ public sealed class NewAppTests : IDisposable
         var solution = Read("Full", "Full.slnx");
         Assert.Contains("src/Full.Composition/Full.Composition.csproj", solution, StringComparison.Ordinal);
         Assert.Contains("src/Full.Tool/Full.Tool.csproj", solution, StringComparison.Ordinal);
+    }
+
+    private static IEnumerable<string> Shells() => new[] { "/bin/sh", "/bin/zsh", "/bin/bash" }.Where(File.Exists);
+
+    private async Task<string> InShell(string shell, string script)
+    {
+        var (code, said) = await Processes.RunAsync(new System.Diagnostics.ProcessStartInfo(shell, ["-c", script]) { WorkingDirectory = _dir },
+            TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        Assert.True(code == 0, $"{shell}: {said}");
+        return said;
+    }
+
+    [Fact(Timeout = 60_000)]
+    public async Task The_command_it_prints_reads_back_as_the_same_words_in_a_posix_shell()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "POSIX shells are Unix's.");
+        var feed = "/feeds/a&b feed's [x]";
+        var command = new NewAppChoices("Acme.Billing", "both", false, true, true, "build here/folder[x]", feed, false).Command(powerShell: false);
+
+        // The tool's own source before new, so the tool resolves from the feed with nothing cached.
+        Assert.StartsWith($"dotnet tool exec Levee.Cli@{Version} --add-source ", command, StringComparison.Ordinal);
+        foreach (var shell in Shells())
+        {
+            var words = await InShell(shell, "printf '%s\\n' " + command["dotnet tool exec ".Length..]);
+
+            Assert.Equal([$"Levee.Cli@{Version}", "--add-source", feed, "new", "Acme.Billing", "--surface", "both", "--no-jobs", "--composition", "--tool",
+                "--output", "build here/folder[x]", "--package-source", feed, "--no-build"], words.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n'));
+        }
+    }
+
+    [Theory(Timeout = 60_000)]
+    [InlineData("build here")]
+    [InlineData("folder[x]")]
+    public async Task The_cd_it_prints_reaches_the_app_in_a_posix_shell(string output)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows() || Shell.PowerShell, "Printed for PowerShell here.");
+        var (code, said, _) = await Run(null, "new", "Ledger", "--output", output, "--no-build");
+        Assert.Equal(0, code);
+        var cd = Assert.Single(said.ReplaceLineEndings("\n").Split('\n'), l => l.StartsWith("  cd ", StringComparison.Ordinal)).Trim();
+
+        foreach (var shell in Shells())
+        {
+            // Physical, so a temp folder behind a link (macOS's /var) reads the same either way.
+            Assert.EndsWith($"/{Path.GetFileName(_dir)}/{output}", (await InShell(shell, $"{cd} && pwd -P")).Trim(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void For_PowerShell_a_word_is_quoted_as_PowerShell_reads_it()
+    {
+        Assert.Equal("src/Acme.Billing", Shell.Quote("src/Acme.Billing", powerShell: true));
+        Assert.Equal("'build here'", Shell.Quote("build here", powerShell: true));
+        Assert.Equal("'it''s'", Shell.Quote("it's", powerShell: true));
+        Assert.Equal("'a&b'", Shell.Quote("a&b", powerShell: true));
+        Assert.Equal("'it'\\''s'", Shell.Quote("it's", powerShell: false));
+    }
+
+    [Fact]
+    public async Task A_feed_is_written_absolute_and_as_xml_whatever_its_path_holds()
+    {
+        // Relative, and not there yet: it's still where it was named from, not under the app.
+        var (code, _, error) = await Run(null, "new", "Ledger", "--package-source", "feeds/a&b <feed>", "--no-build");
+
+        Assert.True(code == 0, error);
+        var config = System.Xml.Linq.XDocument.Parse(Read("Ledger", "nuget.config"));
+        Assert.Equal(Path.GetFullPath("feeds/a&b <feed>", _dir), (string?)config.Descendants("add").Single().Attribute("value"));
     }
 
     [Fact(Timeout = 5 * 60_000)]

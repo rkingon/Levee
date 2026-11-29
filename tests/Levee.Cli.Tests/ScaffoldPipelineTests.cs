@@ -20,11 +20,14 @@ public sealed class ScaffoldPipelineTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    internal const int Timeout = 35 * 60_000;
+
     // Generous for a cold runner, which restores what the machine's cache lacks; a hang fails with what was said, not a stuck job.
-    private static readonly TimeSpan Pack = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan Build = TimeSpan.FromMinutes(10);
-    private static readonly TimeSpan Run = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan Rebuild = TimeSpan.FromMinutes(5);
+    internal static Steps Plan() => new(Timeout,
+        ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(10)), ("pipeline test", TimeSpan.FromMinutes(4)),
+        ("rebuild", TimeSpan.FromMinutes(4)), ("pipeline test", TimeSpan.FromMinutes(4)));
+
+    private readonly Steps _steps = Plan();
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
@@ -51,13 +54,13 @@ public sealed class ScaffoldPipelineTests : IDisposable
         await File.WriteAllTextAsync(path, text, Ct);
     }
 
-    [Fact(Timeout = 35 * 60_000)]
+    [Fact(Timeout = Timeout)]
     public async Task The_scaffold_builds_on_Levees_packages_and_its_pipeline_test_passes_and_fails_on_an_undeclared_code()
     {
         // A version no restore has seen, valid beside any release's, so no cache holds a stale build of it.
         var version = $"0.0.0-scaffold-{Guid.NewGuid():N}";
         var packages = Path.Combine(_dir, "packages");
-        var pack = await Processes.DotnetAsync(RepoRoot(), ["pack", "Levee.slnx", "-c", Configuration, "--no-build", $"-p:Version={version}", "-o", packages, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], Pack, Ct);
+        var pack = await Processes.DotnetAsync(RepoRoot(), ["pack", "Levee.slnx", "-c", Configuration, "--no-build", $"-p:Version={version}", "-o", packages, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], _steps.Next("pack"), Ct);
         Assert.True(pack.Code == 0, pack.Output);
 
         using var said = new StringWriter();
@@ -89,7 +92,7 @@ public sealed class ScaffoldPipelineTests : IDisposable
                 <ProjectReference Include="../../src/Acme.Billing.Admin/Acme.Billing.Admin.csproj" />
             """);
 
-        var build = await Processes.DotnetAsync(app, ["build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], Build, Ct,
+        var build = await Processes.DotnetAsync(app, ["build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], _steps.Next("build"), Ct,
             new Dictionary<string, string> { ["NUGET_PACKAGES"] = restored });
         Assert.True(build.Code == 0, build.Output);
         Assert.True(Directory.Exists(Path.Combine(restored, "levee.testing", version)));
@@ -97,7 +100,7 @@ public sealed class ScaffoldPipelineTests : IDisposable
 
         var results = Path.Combine(_dir, "results.xml");
         var tests = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
-            "-class", "Acme.Billing.Tests.Health.PingTests", "-xml", results], Run, Ct);
+            "-class", "Acme.Billing.Tests.Health.PingTests", "-xml", results], _steps.Next("pipeline test"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
         // Ran and passed: a test not run (explicit, skipped) exits 0 too.
         var ran = Assert.Single(XDocument.Load(results).Descendants("test"));
@@ -123,11 +126,11 @@ public sealed class ScaffoldPipelineTests : IDisposable
                     Task.FromResult<Result<Pong>>(Closed.Now());
             }
             """);
-        var rebuild = await Processes.DotnetAsync(app, ["build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], Rebuild, Ct,
+        var rebuild = await Processes.DotnetAsync(app, ["build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], _steps.Next("rebuild"), Ct,
             new Dictionary<string, string> { ["NUGET_PACKAGES"] = restored });
         Assert.True(rebuild.Code == 0, rebuild.Output);
         var refused = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
-            "-class", "Acme.Billing.Tests.Health.PingTests"], Run, Ct);
+            "-class", "Acme.Billing.Tests.Health.PingTests"], _steps.Next("pipeline test"), Ct);
         Assert.NotEqual(0, refused.Code);
         Assert.Contains("health.ping failed with 'health.closed', which it doesn't declare", refused.Output, StringComparison.Ordinal);
     }

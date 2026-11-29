@@ -34,7 +34,7 @@ const pinned = tagged ? `dotnet tool exec ${tool()} new Acme.Billing` : null;
 			<h2 id="quick-start">Quick start</h2>
 			<p>Start with the .NET 10 SDK.</p>
 			<Code code={install} lang="sh" title="Shell" />
-			<p class="benchmark"><code>dnx</code> is <code>dotnet tool exec</code> for short: it runs the CLI without installing it. <code>new</code> pins the app's tool manifest and packages to the version that ran, then restores and builds it, so inside the app <code>dotnet levee</code> is the version it was made with.{pinned && <> Pinned to this release: <code>{pinned}</code>.</>} Just after a release, the newest can still resolve the one before it, from NuGet's local cache of the package's versions; <code>dotnet nuget locals http-cache --clear</code> clears it.</p>
+			<p class="benchmark">Or, if <code>dnx</code> isn't on your PATH: <code>dotnet tool exec levee.cli --prerelease new Acme.Billing</code>. <code>dnx</code> is <code>dotnet tool exec</code> for short: it runs the CLI without installing it. <code>new</code> pins the app's tool manifest and packages to the version that ran, then restores and builds it, so inside the app <code>dotnet levee</code> is the version it was made with.{pinned && <> Pinned to this release: <code>{pinned}</code>.</>} Just after a release, the newest can still resolve the one before it, from NuGet's local cache of the package's versions; <code>dotnet nuget locals http-cache --clear</code> clears it.</p>
 			<p class="benchmark">Building with an agent? Give it every page as one markdown file: <a href={base + 'llms-full.txt'}>llms-full.txt</a>.</p>
 		</section>
 	</div>

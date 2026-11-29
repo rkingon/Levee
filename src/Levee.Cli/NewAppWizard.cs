@@ -24,15 +24,15 @@ internal sealed record NewAppShape(bool Http = true, bool Mcp = false, bool Jobs
 /// <summary>Each of <c>new</c>'s choices, null where neither a flag nor an answer gave it.</summary>
 internal sealed record NewAppChoices(string? Name, string? Surface, bool? Jobs, bool? Composition, bool? Tool, string? Output, string? PackageSource, bool? Build)
 {
-    public static NewAppChoices From(Args args)
+    public static NewAppChoices From(Args args, string workingDirectory)
     {
         if (args.Flag("jobs") && args.Flag("no-jobs"))
         {
             throw new CliException("--jobs and --no-jobs say opposite things. Fix: pass one.");
         }
-        if (args.Flag("ask") && args.Flag("yes"))
+        if (args.Flag("ask") && args.Flag("defaults"))
         {
-            throw new CliException("--ask asks every question and --yes asks none. Fix: pass one.");
+            throw new CliException("--ask asks every question and --defaults asks none. Fix: pass one.");
         }
         var surface = args.Option("surface");
         if (surface is not null)
@@ -46,7 +46,7 @@ internal sealed record NewAppChoices(string? Name, string? Surface, bool? Jobs, 
             args.Flag("composition") ? true : null,
             args.Flag("tool") ? true : null,
             args.Option("output"),
-            args.Option("package-source"),
+            Feed(args.Option("package-source"), workingDirectory),
             args.Flag("no-build") ? false : null);
     }
 
@@ -64,10 +64,27 @@ internal sealed record NewAppChoices(string? Name, string? Surface, bool? Jobs, 
         }
     }
 
-    /// <summary>The same choices as flags alone: what was asked for is never asked again.</summary>
-    public string Command()
+    /// <summary>
+    /// A local feed as an absolute path, whether or not it's there yet: the app's nuget.config reads a relative one from its
+    /// own directory, and a command printed to run again may run elsewhere. A URL as given.
+    /// </summary>
+    public static string? Feed(string? source, string workingDirectory) =>
+        source is null || source.Contains("://", StringComparison.Ordinal) ? source : Path.GetFullPath(source, workingDirectory);
+
+    /// <summary>
+    /// The same choices as flags alone, quoted for <paramref name="powerShell"/> or a POSIX shell: what was asked for is never
+    /// asked again. A feed is the tool's source too, so the command finds the tool where it found the packages.
+    /// </summary>
+    public string Command(bool? powerShell = null)
     {
-        List<string> parts = [$"dotnet tool exec Levee.Cli@{Cli.Version} new", Quote(Name!)];
+        var shell = powerShell ?? Shell.PowerShell;
+        string Quote(string value) => Shell.Quote(value, shell);
+        List<string> parts = ["dotnet", "tool", "exec", $"Levee.Cli@{Cli.Version}"];
+        if (PackageSource is not null)
+        {
+            parts.Add($"--add-source {Quote(PackageSource)}");
+        }
+        parts.AddRange(["new", Quote(Name!)]);
         if (Surface is not null and not "http")
         {
             parts.Add($"--surface {Surface}");
@@ -99,9 +116,6 @@ internal sealed record NewAppChoices(string? Name, string? Surface, bool? Jobs, 
         return string.Join(' ', parts);
     }
 
-    private static string Quote(string value) => value.Any(c => char.IsWhiteSpace(c) || c is '\'' or '"' or '$' or '&' or ';' or '|')
-        ? $"'{value.Replace("'", "'\\''", StringComparison.Ordinal)}'"
-        : value;
 }
 
 /// <summary>
@@ -112,7 +126,7 @@ internal static class NewAppWizard
 {
     /// <summary>
     /// Asked on a terminal when the name is missing, or with <c>--ask</c>; never without one (an agent, CI) or with
-    /// <c>--yes</c>.
+    /// <c>--defaults</c>.
     /// </summary>
     public static bool Wanted(Args args, NewAppChoices given, TextReader? terminal)
     {
@@ -120,7 +134,7 @@ internal static class NewAppWizard
         {
             throw new CliException("--ask asks on a terminal, and this isn't one. Fix: pass the flags instead (dotnet levee help).");
         }
-        return terminal is not null && !args.Flag("yes") && (args.Flag("ask") || given.Name is null);
+        return terminal is not null && !args.Flag("defaults") && (args.Flag("ask") || given.Name is null);
     }
 
     public static NewAppChoices Ask(NewAppChoices given, TextReader input, TextWriter output, string workingDirectory)
@@ -143,7 +157,7 @@ internal static class NewAppWizard
         var defaultOutput = Path.GetFullPath(name, workingDirectory);
         var chosen = new NewAppChoices(name, surface, jobs, composition, tool,
             Path.GetFullPath(where, workingDirectory) == defaultOutput ? null : where,
-            source == "none" ? null : source, build);
+            source == "none" ? null : NewAppChoices.Feed(source, workingDirectory), build);
         output.WriteLine();
         output.WriteLine("The same, without the questions:");
         output.WriteLine($"  {chosen.Command()}");
@@ -180,6 +194,22 @@ internal static class NewAppWizard
             output.WriteLine($"  Expected {expected ?? "an answer"}.");
         }
     }
+}
+
+/// <summary>A command's words as the shell it's printed for reads them back.</summary>
+internal static class Shell
+{
+    // PowerShell sets PSModulePath for what it runs; Windows sets it for everything, and PowerShell is its terminal's shell.
+    public static bool PowerShell { get; } = OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("PSModulePath") is not null;
+
+    public static string Quote(string value, bool? powerShell = null) => (powerShell ?? PowerShell)
+        ? value.Length > 0 && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '/' or '\\' or ':')
+            ? value
+            : $"'{value.Replace("'", "''", StringComparison.Ordinal)}'"
+        // Nothing a POSIX shell (zsh's globs and = expansion included) reads as anything but itself goes bare.
+        : value.Length > 0 && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '/' or '@' or '+' or ':' or ',')
+            ? value
+            : $"'{value.Replace("'", "'\\''", StringComparison.Ordinal)}'";
 }
 
 /// <summary>The SDK this tool runs on, run as a child whose output is this command's.</summary>

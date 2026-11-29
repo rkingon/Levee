@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace Levee.Cli;
 
@@ -14,16 +15,16 @@ internal static partial class NewApp
 
     public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, TextWriter error, TextReader? terminal)
     {
-        var given = NewAppChoices.From(args);
+        var given = NewAppChoices.From(args, workingDirectory);
         var choices = NewAppWizard.Wanted(args, given, terminal)
             ? NewAppWizard.Ask(given, terminal!, output, workingDirectory)
             : given.WithDefaults();
         var root = Root(choices, workingDirectory);
-        var files = Templates(choices.Name!, Cli.Version, PackageSource(choices.PackageSource, workingDirectory), choices.Shape)
+        var files = Templates(choices.Name!, Cli.Version, choices.PackageSource, choices.Shape)
             .ToDictionary(f => Path.Combine(root, f.Key.Replace('/', Path.DirectorySeparatorChar)), f => f.Value);
         Files.WriteNew(files, output);
 
-        var cd = Path.GetRelativePath(workingDirectory, root);
+        var cd = Shell.Quote(Path.GetRelativePath(workingDirectory, root));
         if (choices.Build != false && await FinishAsync(root, cd, output, error) is var code and not 0)
         {
             return code;
@@ -63,15 +64,6 @@ internal static partial class NewApp
 
     internal static bool Free(string directory) =>
         !File.Exists(directory) && (!Directory.Exists(directory) || !Directory.EnumerateFileSystemEntries(directory).Any());
-
-    /// <summary>
-    /// A local feed as an absolute path: the app's nuget.config reads a relative one from its own directory, not from where
-    /// <c>new</c> ran.
-    /// </summary>
-    private static string? PackageSource(string? source, string workingDirectory) =>
-        source is not null && !source.Contains("://", StringComparison.Ordinal) && Directory.Exists(Path.Combine(workingDirectory, source))
-            ? Path.GetFullPath(source, workingDirectory)
-            : source;
 
     /// <summary>The pinned tool restored and the app built, as its first <c>cd</c> would; a failure leaves the scaffold for its rerun.</summary>
     private static async Task<int> FinishAsync(string root, string cd, TextWriter output, TextWriter error)
@@ -415,15 +407,10 @@ internal static partial class NewApp
         Processes(files, name, shape);
         if (packageSource is not null)
         {
-            files["nuget.config"] = $$"""
-                <?xml version="1.0" encoding="utf-8"?>
-                <configuration>
-                  <packageSources>
-                    <add key="levee" value="{{packageSource}}" />
-                  </packageSources>
-                </configuration>
-
-                """;
+            // Written as XML, so a path's & or < is the path's.
+            files["nuget.config"] = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" + new XElement("configuration",
+                new XElement("packageSources", new XElement("add", new XAttribute("key", "levee"), new XAttribute("value", packageSource))))
+                + "\n";
         }
         return files;
     }
