@@ -829,6 +829,10 @@ public sealed class OperationGenerator : IIncrementalGenerator
         }
         if (named.IsAbstract)
         {
+            if (ContractLanguage.RetiredProblem(choice: true, ContractShape.Retired(named), []) is { } retiredChoice)
+            {
+                return (here, retiredChoice);
+            }
             if (named.BaseType?.SpecialType != SpecialType.System_Object || Declares(named) || subtypes.Count == 0
                 || named.GetMembers().OfType<IPropertySymbol>().Any(p => !p.IsStatic && Seen(p))
                 || subtypes.Any(d => d.ConstructorArguments.Length < 2 || !SymbolEqualityComparer.Default.Equals((d.ConstructorArguments[0].Value as INamedTypeSymbol)?.BaseType, named)))
@@ -867,6 +871,10 @@ public sealed class OperationGenerator : IIncrementalGenerator
         {
             return (here, $"writes {string.Join(" and ", collide.Select(p => p.Name))} under one name, {collide.Key}, which the wire reads whatever its case, so "
                 + "it can't tell them apart. Fix: give each member a wire name of its own ([property: JsonPropertyName(...)])");
+        }
+        if (ContractLanguage.RetiredProblem(choice: false, ContractShape.Retired(named), [.. positional.Select(p => (p.Name, ContractShape.WireName(named, p)))]) is { } retired)
+        {
+            return (here, retired);
         }
         foreach (var parameter in positional)
         {

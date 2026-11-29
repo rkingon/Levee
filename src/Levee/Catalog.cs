@@ -310,6 +310,8 @@ public sealed class OperationCatalog
     private static string? MetadataName(Type type) =>
         type.Assembly.IsDefined(typeof(LeveeRoleAttribute), inherit: false) ? null : (type.IsGenericType ? type.GetGenericTypeDefinition() : type).FullName;
 
+    private static string?[] Retired(Type type) => [.. type.GetCustomAttributes(typeof(RetiredAttribute), inherit: false).Cast<RetiredAttribute>().Select(r => r.Name)];
+
     /// <summary>
     /// The first type a contract carries outside the contract language, with why, or null: LEVEE104's rule again, from the wire's
     /// own metadata, for whatever the build didn't see. Values, lists and dictionaries of them, plain positional records (every
@@ -399,6 +401,10 @@ public sealed class OperationCatalog
             }
             if (type.IsAbstract)
             {
+                if (ContractLanguage.RetiredProblem(choice: true, Retired(type), []) is { } retiredChoice)
+                {
+                    return $"{type.Name} {retiredChoice} (LEVEE104).";
+                }
                 if (type.BaseType != typeof(object) || info.Properties.Count > 0 || info.PolymorphismOptions is not { DerivedTypes.Count: > 0 } choice
                     || choice.DerivedTypes.Any(d => d.TypeDiscriminator is null || d.DerivedType.BaseType != type))
                 {
@@ -432,6 +438,10 @@ public sealed class OperationCatalog
                 || type.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public).Length > 0)
             {
                 return $"{type.Name} has a member or constructor besides its parameters, or a JSON attribute on one." + Language;
+            }
+            if (ContractLanguage.RetiredProblem(choice: false, Retired(type), [.. info.Properties.Select(p => (p.AssociatedParameter!.Name, p.Name))]) is { } retired)
+            {
+                return $"{type.Name} {retired} (LEVEE104).";
             }
             foreach (var member in info.Properties)
             {

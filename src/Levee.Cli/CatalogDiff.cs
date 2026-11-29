@@ -285,7 +285,7 @@ internal static class CatalogDiff
                 case (RecordShape x, RecordShape y):
                     if (First(a, b))
                     {
-                        Members(x, y, path);
+                        Members(x, y, path, ((NamedRef)b).Name);
                     }
                     break;
                 case (EnumShape x, EnumShape y):
@@ -315,7 +315,7 @@ internal static class CatalogDiff
         /// <summary>Each pair of named types compared once from this place, so a record that holds itself ends.</summary>
         private bool First(TypeRef a, TypeRef b) => _compared.Add((((NamedRef)a).Name, ((NamedRef)b).Name));
 
-        private void Members(RecordShape x, RecordShape y, string path)
+        private void Members(RecordShape x, RecordShape y, string path, string record)
         {
             // The wire reads a name whatever its case.
             var after = y.Members.GroupBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
@@ -324,7 +324,7 @@ internal static class CatalogDiff
             {
                 if (!after.TryGetValue(member.Name, out var current))
                 {
-                    OnOneSide(member, inPublished: true, $"{path}.{member.Name}");
+                    Gone(member, y.Retires(member.Name) ? null : record, $"{path}.{member.Name}");
                     continue;
                 }
                 var at = $"{path}.{current.Name}";
@@ -336,23 +336,46 @@ internal static class CatalogDiff
             }
             foreach (var added in y.Members.Where(m => !before.Contains(m.Name)))
             {
-                OnOneSide(added, inPublished: false, $"{path}.{added.Name}");
+                Judge(added.Required ? $"{path}.{added.Name} is new and required" : $"{path}.{added.Name} is new, with a default",
+                    e => !e.WrittenBefore ? e.Tolerant ? null : $"{e.Who} {e.Carries} it, and a member the platform doesn't know is refused"
+                        : added.Required ? $"{e.Who} is without it, and it's required" : null,
+                    "give it a default (a positional parameter with = ...), so what was written without it still reads.");
+            }
+            foreach (var name in x.Retired ?? [])
+            {
+                if (!y.Retires(name))
+                {
+                    // Not only what was kept: a client or a caller built before the retirement holds the old member too.
+                    Judge($"{path} no longer retires {name}, so another member may take it",
+                        e => $"{e.Who}{(e.Stored ? "" : ", or one built before it,")} may hold {name} as the member it retired was",
+                        $"keep {ContractLanguage.Retirement(name)} on {record}: a retired name stays retired.");
+                }
+            }
+            foreach (var name in (y.Retired ?? []).Where(n => !x.Retires(n) && !before.Contains(n)))
+            {
+                Judge($"{path} retires {name}", _ => null, "");
             }
         }
 
         /// <summary>
-        /// A member one side has: a writer that has it writes it, which a strict reader without it refuses; a reader that has
-        /// it and a writer that doesn't reads its default, which a member without one hasn't.
+        /// A member the build no longer has: a writer that has it writes it, which a strict reader refuses, and a reader that
+        /// requires it isn't answered it. Whoever holds it, written or read, holds it as its type, so a name not retired
+        /// (<paramref name="unretiredOn"/>, its record) strands them too: it may come back as another shape, each step against
+        /// the one before looking safe.
         /// </summary>
-        private void OnOneSide(MemberShape member, bool inPublished, string at)
+        private void Gone(MemberShape member, string? unretiredOn, string at)
         {
-            Judge(inPublished ? $"{at} is gone" : member.Required ? $"{at} is new and required" : $"{at} is new, with a default",
-                e => e.WrittenBefore == inPublished
-                    ? e.Tolerant ? null : $"{e.Who} {e.Carries} it, and a member the platform doesn't know is refused"
-                    : member.Required ? (e.WrittenBefore ? $"{e.Who} is without it, and it's required" : $"{e.Who} requires it, and it isn't answered") : null,
-                inPublished
-                    ? "keep it, unused if need be, until nothing written or read with it is left."
-                    : "give it a default (a positional parameter with = ...), so what was written without it still reads.");
+            string? Refused(Exchange e) =>
+                e.WrittenBefore ? e.Tolerant ? null : $"{e.Who} {e.Carries} it, and a member the platform doesn't know is refused"
+                : member.Required ? $"{e.Who} requires it, and it isn't answered" : null;
+            var retire = $"{ContractLanguage.Retirement(member.Name)} on {unretiredOn}";
+            var refused = exchanges.Any(e => Refused(e) is not null);
+            Judge(unretiredOn is null ? $"{at} is gone, its name retired" : $"{at} is gone",
+                e => Refused(e) ?? (unretiredOn is null ? null
+                    : $"{e.Who} {(e.WrittenBefore ? "holds" : "reads")} it as {member.Type}, and its name, not retired, may come back as another shape"),
+                refused
+                    ? "keep it, unused if need be, until nothing written or read with it is left" + (unretiredOn is null ? "." : $"; then remove it with its name retired, {retire}.")
+                    : $"retire its name, {retire}, so nothing takes it again with another shape.");
         }
 
         /// <summary>
