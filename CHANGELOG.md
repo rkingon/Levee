@@ -22,6 +22,11 @@ Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-publ
   caller to decide ([docs/providers.md](docs/providers.md#a-send-the-vendor-bills-for)).
 
 ### Levee.Cli
+- The first catalog written over the one `dotnet levee new` wrote strands no one: `diff` and `check` report the build's
+  catalog against the scaffold's as one change that isn't breaking, where the placeholder's refusal (`access.unconfigured`)
+  removed was breaking. Still a change, so `check` fails until it's written; once written, it's held as every catalog is. The catalog each release's scaffold wrote is held, so an app scaffolded
+  by an earlier one is known too.
+- `catalog` and `diff` read a build's output and its errors at once: a build that filled its error pipe waited forever.
 - `dotnet levee db isolate` and `share` take a table and column as the model maps them, case kept (`WorkOrders ShopId`).
 - `dotnet levee new`'s `.editorconfig` marks `src/**/Migrations/**.cs` generated code, so a migration `dotnet ef
   migrations add` writes builds as written (its block namespace and array arguments were IDE0161 and CA1861, as errors).

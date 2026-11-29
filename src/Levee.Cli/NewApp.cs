@@ -5,7 +5,7 @@ namespace Levee.Cli;
 /// <summary>
 /// <c>dotnet levee new</c>: an app with one project per role, every one referencing Levee (so its rules run everywhere),
 /// one platform operation end to end, an access policy that refuses what it doesn't know, the tool pinned, and its catalog
-/// published from the start, so its first contract change is already one <c>check</c> holds it to.
+/// written from the start as a placeholder, so its first contract change is already one <c>check</c> asks it to publish.
 /// </summary>
 internal static partial class NewApp
 {
@@ -318,7 +318,7 @@ internal static partial class NewApp
                 }
 
                 """,
-            [$"src/{name}.Host/{CatalogFile.Name}"] = CatalogFile.Serialize(Published(name)),
+            [$"src/{name}.Host/{CatalogFile.Name}"] = Placeholders[^1](name),
             [$"src/{name}.Host/appsettings.json"] = """
                 {
                   "ConnectionStrings": {
@@ -365,22 +365,68 @@ internal static partial class NewApp
         return files;
     }
 
-    /// <summary>The catalog the scaffold's Host serves, as its build writes it: health.ping, refused only as its access policy says.</summary>
-    private static IReadOnlyList<CatalogCommand.OperationView> Published(string name)
-    {
-        var ping = $"{name}.Contracts.Health.Ping";
-        var pong = $"{name}.Contracts.Health.Pong";
-        return
-        [
-            new("health.ping", "anyone", Effects.Read, Idempotency.Safe, Platform: false, OperationScope.Unscoped, Internal: false, Streams: false, Handled: true,
-                "Answers with the platform's time.", ping, new NamedRef(pong, Nullable: false), Replayable: true, Errors: [], Refusals: ["access.unconfigured"],
-                new Dictionary<string, TypeShape>(StringComparer.Ordinal)
-                {
-                    [ping] = new RecordShape([]),
-                    [pong] = new RecordShape([new MemberShape("at", new ScalarRef("DateTimeOffset", Nullable: false))]),
-                }),
-        ];
-    }
+    /// <summary>
+    /// The catalog each release's scaffold wrote for its app, oldest first; the last is the one <c>new</c> writes, and
+    /// ScaffoldCatalogTests proves it's what the scaffold's build serves. An app scaffolded by any release may still hold its
+    /// own, so one is added here when the scaffold's catalog changes, never replaced.
+    /// </summary>
+    internal static readonly IReadOnlyList<Func<string, string>> Placeholders =
+    [
+        // 0.0.1-alpha.4
+        name => $$"""
+            [
+              {
+                "name": "health.ping",
+                "access": "anyone",
+                "effects": "read",
+                "idempotency": "safe",
+                "platform": false,
+                "scope": "unscoped",
+                "internal": false,
+                "streams": false,
+                "handled": true,
+                "summary": "Answers with the platform's time.",
+                "type": "{{name}}.Contracts.Health.Ping",
+                "result": "{{name}}.Contracts.Health.Pong",
+                "replayable": true,
+                "errors": [],
+                "refusals": [
+                  "access.unconfigured"
+                ],
+                "types": {
+                  "{{name}}.Contracts.Health.Ping": {
+                    "kind": "record",
+                    "members": []
+                  },
+                  "{{name}}.Contracts.Health.Pong": {
+                    "kind": "record",
+                    "members": [
+                      {
+                        "name": "at",
+                        "type": "DateTimeOffset"
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+
+            """,
+    ];
+
+    /// <summary>
+    /// Whether the catalog is exactly one a release's scaffold wrote: a placeholder no client or job was built on, so the
+    /// app's first catalog replaces it rather than changing a published one. Read from its text, so one written in a
+    /// catalog format since changed is still known.
+    /// </summary>
+    internal static bool Scaffolded(string text) =>
+        PingType().Match(text) is { Success: true } ping
+        && Placeholders.Any(p => Files.Lf(p(ping.Groups[1].Value)) == Files.Lf(text));
+
+    [GeneratedRegex("""
+        "type": "([^"]+)\.Contracts\.Health\.Ping"
+        """)]
+    private static partial Regex PingType();
 
     private static string Project(string role, string sdk = "Microsoft.NET.Sdk", string[]? references = null, string[]? packages = null, bool test = false)
     {

@@ -94,9 +94,11 @@ public sealed class CliTests : IDisposable
             };
             start.Environment["LEVEE_CHECK_TOKEN"] = Token;
             using var process = System.Diagnostics.Process.Start(start)!;
-            var output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            // Its errors read too, or a build filling their pipe never finishes its output.
+            var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            var errors = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
             await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-            return (process.ExitCode, output);
+            return (process.ExitCode, await output + await errors);
         }
 
         var vendors = await Build(Path.Combine(_dir, "Vendors", "Vendors.csproj"));
@@ -508,6 +510,33 @@ public sealed class CliTests : IDisposable
             Assert.Equal("Not green: Worker/catalog.json doesn't record 2 changes the build makes (1 breaking); Host/catalog.json wasn't compared with the build.",
                 unreadOutput.TrimEnd().Split('\n')[^1].TrimEnd());
         }
+    }
+
+    [Fact]
+    public async Task Check_holds_the_first_catalog_written_over_the_scaffolds_as_stranding_no_one_and_every_one_after_it()
+    {
+        var project = StandIn();
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"), """<Solution><Project Path="Host/Host.csproj" /></Solution>""");
+        var published = Path.Combine(_dir, "Host", "catalog.json");
+        File.WriteAllText(published, NewApp.Templates("Acme.Billing", global::Levee.Cli.Cli.Version, packageSource: null)["src/Acme.Billing.Host/catalog.json"]);
+
+        var (code, json, _) = await Run(_dir, "check", _dir, "--json");
+        using (var entries = System.Text.Json.JsonDocument.Parse(json))
+        {
+            Assert.Equal(1, code);
+            var entry = Assert.Single(entries.RootElement.EnumerateArray());
+            Assert.Equal(("catalog", false), (entry.GetProperty("rule").GetString(), entry.GetProperty("breaking").GetBoolean()));
+        }
+        var (_, output, _) = await Run(_dir, "check", _dir);
+        Assert.Equal("Not green: Host/catalog.json doesn't record 1 change the build makes.", output.TrimEnd().Split('\n')[^1].TrimEnd());
+
+        await Run(_dir, "catalog", project, "--no-build", "--write");
+        Assert.Equal(0, (await Run(_dir, "check", _dir)).Code);
+
+        Behind(published);
+        var (later, laterOutput, _) = await Run(_dir, "check", _dir);
+        Assert.Equal(1, later);
+        Assert.Equal("Not green: Host/catalog.json doesn't record 2 changes the build makes (1 breaking).", laterOutput.TrimEnd().Split('\n')[^1].TrimEnd());
     }
 
     [Fact]
