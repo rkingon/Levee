@@ -131,6 +131,7 @@ public sealed class RoleResetTests(PostgresFixture postgres) : IClassFixture<Pos
                 + "set role {u}_grantor; grant execute on function {u}_fn() to {r}; reset role;", "drop function {u}_fn() cascade; drop role {u}_grantor;", "{u}_fn()"),
             ("a role it belongs to", "create role {u}_lender; grant {u}_lender to {r};", "drop role {u}_lender;", "belongs to {u}_lender"),
             ("making databases", "alter role {r} createdb;", "", "is createdb"),
+            ("streaming the cluster", "alter role {r} replication;", "", "is replication"),
         };
         var data = new TheoryData<Kind, string, string, string, string>();
         foreach (var kind in Enum.GetValues<Kind>())
@@ -167,6 +168,95 @@ public sealed class RoleResetTests(PostgresFixture postgres) : IClassFixture<Pos
         finally
         {
             await postgres.ExecuteAsync(Fill($"{undo} reassign owned by {{r}} to current_user; drop owned by {{r}}; drop role {{r}};"));
+        }
+    }
+
+    [Theory]
+    [InlineData(Kind.Runtime)]
+    [InlineData(Kind.Drain)]
+    public async Task A_function_that_runs_as_its_owner_in_a_schema_the_role_cant_use_doesnt_block_it(Kind kind)
+    {
+        var (role, grant) = await FreshAsync(kind);
+        var hidden = $"h{role}";
+        // PUBLIC's default EXECUTE, but no USAGE on its schema: calling it is denied by the schema.
+        await postgres.ExecuteAsync($"create schema {hidden}; create function {hidden}.secret() returns int language sql security definer as 'select 1';");
+        try
+        {
+            await postgres.ExecuteAsync(grant);
+
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await AsAsync(role, $"select {hidden}.secret()"));
+        }
+        finally
+        {
+            await postgres.ExecuteAsync($"drop schema {hidden} cascade;");
+        }
+    }
+
+    [Theory]
+    [InlineData(Kind.Runtime)]
+    [InlineData(Kind.Drain)]
+    public async Task A_late_refusal_leaves_the_role_as_its_last_grant_left_it(Kind kind)
+    {
+        var (role, grant) = await FreshAsync(kind);
+        var schema = kind == Kind.Drain ? "public" : $"s{role}";
+        await postgres.ExecuteAsync(grant);
+        var reads = kind == Kind.Drain ? "select 1 from public.levee_event_cursor" : $"select 1 from {schema}.levee_audit";
+        Assert.Null(await AsAsync(role, reads));
+        // Refused by the last check, after the reset has revoked and the grants have been made again.
+        var open = $"{schema}.x{role[^10..]}_open";
+        await postgres.ExecuteAsync($"create function {open}() returns int language sql security definer as 'select 1';");
+        try
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(grant));
+            Assert.Contains("(security definer)", refused.MessageText, StringComparison.Ordinal);
+
+            Assert.Null(await AsAsync(role, reads));
+            await using var owner = new NpgsqlConnection(postgres.Owner);
+            await owner.OpenAsync(Ct);
+            await using var state = new NpgsqlCommand(kind == Kind.Drain
+                ? $"select count(*)::text from pg_policy where polname = 'levee_drain_{role}'"
+                : $"select {schema}.levee_runtime()::text", owner);
+            Assert.Equal(kind == Kind.Drain ? "2" : role, await state.ExecuteScalarAsync(Ct));
+        }
+        finally
+        {
+            await postgres.ExecuteAsync($"drop function {open}();");
+        }
+    }
+
+    [Fact]
+    public async Task A_fresh_database_with_postgres_defaults_takes_both_roles_grants()
+    {
+        var database = $"fresh_{Guid.CreateVersion7():N}"[..30];
+        var (runtime, drain) = ($"rt{database}"[..30], $"dr{database}"[..30]);
+        await postgres.ExecuteAsync($"""
+            create database {database};
+            create role {runtime} login password 'reset' nosuperuser nobypassrls nocreaterole nocreatedb;
+            create role {drain} login password 'reset' nosuperuser nobypassrls nocreaterole nocreatedb;
+            """);
+        var fresh = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = database };
+        try
+        {
+            // Nothing of PUBLIC's defaults revoked first: connect and temporary on the database, usage on public, execute on functions.
+            await using (var connection = new NpgsqlConnection(fresh.ConnectionString))
+            {
+                await connection.OpenAsync(Ct);
+                await using var setup = new NpgsqlCommand($"{LeveeSchema.Sql}\n{LeveeSchema.Grants(runtime)}\n{LeveeSchema.DrainGrants(drain)}", connection);
+                await setup.ExecuteNonQueryAsync(Ct);
+            }
+
+            foreach (var (role, sql) in new[] { (runtime, "select 1 from levee_audit"), (drain, "select 1 from levee_event_cursor") })
+            {
+                await using var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(fresh.ConnectionString) { Username = role, Password = "reset" }.ConnectionString);
+                await connection.OpenAsync(Ct);
+                await using var probe = new NpgsqlCommand(sql, connection);
+                await probe.ExecuteNonQueryAsync(Ct);
+            }
+        }
+        finally
+        {
+            NpgsqlConnection.ClearAllPools();
+            await postgres.ExecuteAsync($"drop database {database} with (force); drop role {runtime}; drop role {drain};");
         }
     }
 
@@ -210,5 +300,9 @@ public sealed class RoleResetTests(PostgresFixture postgres) : IClassFixture<Pos
 
         var jobs = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.DrainGrants("jobs")));
         Assert.Contains("jobs is the jobs role", jobs.MessageText, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: ", jobs.Hint, StringComparison.Ordinal);
+        var runtime = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.DrainGrants("app")));
+        Assert.Contains("app is the app's runtime role", runtime.MessageText, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: ", runtime.Hint, StringComparison.Ordinal);
     }
 }

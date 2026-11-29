@@ -126,6 +126,37 @@ public sealed class ProductEventTests
     }
 
     [Fact]
+    public async Task A_partial_types_findings_come_in_file_then_source_order_as_reported()
+    {
+        // Its parts in two files, the compilation's first file sorting last: reported by file path, then by place.
+        var files = new Dictionary<string, string>
+        {
+            ["A.cs"] = """
+                using System;
+                using Levee;
+                namespace App.Tests;
+                internal static partial class Billing
+                {
+                    public static void Sent<T>(OperationContext context, T sent) where T : class => context.Track(sent);
+                    public static Action<object> Later(OperationContext context) => context.Track;
+                }
+                """,
+        };
+        const string b = "using Levee;\nnamespace App.Tests;\ninternal static partial class Billing\n{\n    public static void Anonymous(OperationContext context) => context.Track(new { Cents = 1 });\n}\n";
+        var orders = new System.Collections.Concurrent.ConcurrentBag<string>();
+        await Parallel.ForEachAsync(Enumerable.Range(0, 100), new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, async (_, _) =>
+        {
+            var output = await Probe.CompileAsync(new Probe.Settings("Test", Path: "B.cs", Files: files), b, "App.Tests",
+                [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration]);
+            orders.Add(string.Join(" | ", output.Errors.Where(e => e.Id == "LEVEE119")
+                .Select(e => $"{e.Location.SourceTree!.FilePath}: {Message(e)[..Message(e).IndexOf(',', StringComparison.Ordinal)]}")));
+        });
+
+        Assert.Equal(["A.cs: context.Track is handed T | A.cs: context.Track is handed object | B.cs: context.Track is handed an anonymous type"],
+            orders.Distinct());
+    }
+
+    [Fact]
     public async Task A_suppressed_Track_is_left_out_and_the_rest_of_its_type_still_reported()
     {
         var output = await Probe.CompileAsync(new Probe.Settings("Application", Properties: new Dictionary<string, string> { ["LeveeAllowSuppressions"] = "true" }),

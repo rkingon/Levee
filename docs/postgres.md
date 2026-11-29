@@ -130,11 +130,14 @@ The grants are an allow-list:
 - **Exactly the tables row-level security holds**, each with a policy of this installation's (`Isolation` or `Shared`),
   in whatever schema they are. A table without one isn't granted: raw SQL that names it is denied by Postgres.
   `Grants` resets the role to that list and records the role, so a table a later migration isolates is granted as its
-  policy is made. The reset revokes whatever was granted the role before, on any kind of object, in any schema: tables,
-  columns, sequences, functions, schemas, the database, large objects, types, and the defaults that would grant it
-  more. It fails, naming them, on what no revoke takes back: what the role owns, a grant another role made, a role it
-  belongs to (a group, or a predefined one such as `pg_read_all_data`), and what PUBLIC holds beyond the list (a table,
-  sequence or large object, `create` in a schema or the database, a `security definer` function anyone may call).
+  policy is made. The reset revokes what was granted the role itself before, on any kind of object, in any schema:
+  tables, columns, sequences, functions, schemas, the database, large objects, types, and the defaults that would grant
+  it more. `connect` on the database stays, granted the role or PUBLIC, as do PUBLIC's other defaults that reach nothing
+  of the app's: `temporary` on the database, `usage` on `public`, `execute` on an ordinary function, `usage` on a type
+  or language. It fails, naming them, on what no revoke takes back: what the role owns, a grant another role made, a
+  role it belongs to (a group, or a predefined one such as `pg_read_all_data`), `superuser`, `bypassrls`, `createrole`,
+  `createdb` or `replication`, and what PUBLIC holds beyond the list (a table, sequence or large object, `create` in a
+  schema or the database, a `security definer` function in a schema the role can use).
 - **`levee_scope()` and `levee_platform()`**, which the policies call.
 - **The audit:** `select`, and adding a record only through `levee_audit_write`, which runs with the owner's rights and
   stamps the transaction's own time. No `insert`, `update` or `delete` of its own, so the role can't change, remove or

@@ -600,8 +600,8 @@ public static class LeveeSchema
     /// Resets <paramref name="role"/> to nothing before its grants are made, every kind of object Postgres keeps privileges on:
     /// what <c>pg_shdepend</c> records the role in an ACL of (tables and their columns, sequences, functions and procedures,
     /// schemas, the database, large objects, types, languages, foreign data, tablespaces, settings) is revoked, and the
-    /// defaults that would grant it more. Refused, by name, with what fixes each: a role that rises above row-level security
-    /// or makes roles or databases, one it belongs to (which lends it everything that role holds), anything it owns (which no
+    /// defaults that would grant it more. Refused, by name, with what fixes each: a role that rises above row-level security,
+    /// makes roles or databases or streams the cluster, one it belongs to (which lends it everything that role holds), anything it owns (which no
     /// revoke takes back), and whatever another role granted it (which only that role can revoke). <paramref name="holds"/>
     /// and <paramref name="again"/> word the refusals: what the role holds, and what to run once it's fixed. Part of a
     /// <c>do</c> block that declares <c>r record</c>, <c>residue text</c> and <c>belongs text</c>.
@@ -611,14 +611,16 @@ public static class LeveeSchema
         var then = $"Then run {again.Replace("'", "''", StringComparison.Ordinal)} again.";
         var and = $"{holds.Replace("'", "''", StringComparison.Ordinal)} and nothing else";
         return $"""
-              -- What no grant gives and no revoke takes: a role above row-level security, or one that makes roles or databases.
+              -- What no grant gives and no revoke takes: a role above row-level security, one that makes roles or databases, or
+              -- one that streams the whole cluster (pg_basebackup reads every table, past any policy).
               select string_agg(attribute, ', ') into residue from pg_roles x
                 cross join lateral unnest(array[case when x.rolsuper then 'superuser' end, case when x.rolbypassrls then 'bypassrls' end,
-                  case when x.rolcreaterole then 'createrole' end, case when x.rolcreatedb then 'createdb' end]) attribute
+                  case when x.rolcreaterole then 'createrole' end, case when x.rolcreatedb then 'createdb' end,
+                  case when x.rolreplication then 'replication' end]) attribute
                 where x.oid = '{role}'::regrole and attribute is not null;
               if residue is not null then
                 raise exception '{role} is %, which no grant gives and no revoke takes back', residue
-                  using hint = 'Fix: alter role {role} nosuperuser nobypassrls nocreaterole nocreatedb: {and}. {then}';
+                  using hint = 'Fix: alter role {role} nosuperuser nobypassrls nocreaterole nocreatedb noreplication: {and}. {then}';
               end if;
               -- A role it belongs to lends it everything that role holds, a predefined one (pg_read_all_data) included, none of it
               -- in any ACL: the role belongs to none.
@@ -695,7 +697,8 @@ public static class LeveeSchema
     /// <summary>
     /// What <paramref name="role"/> could still reach once its grants are made, through PUBLIC, apart from the tables each
     /// caller checks against its own list: a schema or the database it could make things in, a large object it could read,
-    /// a setting it could change, or a function that runs as its owner, any one a way past the role's allow-list. Postgres's
+    /// a setting it could change, or a function that runs as its owner in a schema it can use, any one a way past the role's
+    /// allow-list. Postgres's
     /// default EXECUTE on an ordinary function, USAGE on a type or language, and CONNECT and TEMPORARY on the database are
     /// left: none reads or changes what the role isn't granted. Fails closed: anything else is refused, with its fix.
     /// </summary>
@@ -712,9 +715,11 @@ public static class LeveeSchema
                 select format('large object %s', m.oid) from pg_largeobject_metadata m
                   where current_setting('lo_compat_privileges') = 'on' or exists (select 1 from aclexplode(m.lomacl) x where x.grantee = 0)
                 union all
-                -- A function that runs as its owner, which anyone may call: Levee's own are revoked from PUBLIC, and granted.
+                -- A function that runs as its owner, which the role may call through PUBLIC: Levee's own are revoked from PUBLIC, and
+                -- granted. One in a schema the role can't use it can't call, so an app's private schema is left.
                 select format('function %s (security definer)', p.oid::regprocedure) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
                   where p.prosecdef and n.nspname <> 'information_schema' and n.nspname not like 'pg\_%'
+                    and has_schema_privilege('{role}', n.oid, 'USAGE')
                     and not exists (select 1 from pg_depend e where e.classid = 'pg_proc'::regclass and e.objid = p.oid and e.deptype = 'e')
                     and (p.proacl is null or exists (select 1 from aclexplode(p.proacl) x where x.grantee = 0 and x.privilege_type = 'EXECUTE'))
               ) beyond;
@@ -754,7 +759,7 @@ public static class LeveeSchema
               if to_regprocedure('{schema}.levee_runtime()') is not null then
                 if {schema}.levee_runtime() = '{role}' then
                   raise exception '{role} is the app''s runtime role, which reads one scope at a time: a drain reads every scope''s audit'
-                    using hint = 'Create a role of its own for the drain (create role levee_drain login ...), and grant it this.';
+                    using hint = 'Fix: create a role of its own for the drain (create role levee_drain login ...), and grant it this.';
                 end if;
               end if;
               -- The jobs role is the one the worker policy on Oxbow's own job table (the one Levee's enqueue trigger guards) names: it reaches
@@ -762,7 +767,7 @@ public static class LeveeSchema
               if exists (select 1 from pg_policy p join pg_trigger t on t.tgrelid = p.polrelid and t.tgname = 'levee_oxbow_enqueue'
                          where p.polname = 'levee_oxbow_worker' and '{role}'::regrole = any(p.polroles)) then
                 raise exception '{role} is the jobs role, which works the queue and reaches none of the app''s tables: a drain reads every scope''s audit'
-                  using hint = 'Create a role of its own for the drain (create role levee_drain login ...), and grant it this.';
+                  using hint = 'Fix: create a role of its own for the drain (create role levee_drain login ...), and grant it this.';
               end if;
             {Reset(role, "the drain's role holds the drain's grants", "the drain's grants")}
               execute 'grant usage on schema {schema} to {role}';

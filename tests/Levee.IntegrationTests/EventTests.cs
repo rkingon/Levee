@@ -602,8 +602,10 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
         Assert.Null(await As($"insert into levee_event_cursor (drain) values ('{role}'); update levee_event_cursor set id = id where drain = '{role}'"));
         Assert.Null(await As("select 1 from levee_event_rejected"));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await As("select 1 from notes"));
+        // The schema's usage is revoked too, which would deny these whatever the tables' own grants: their ACLs are asked instead.
+        Assert.Equal("f f f", await postgres.TextAsync($"select concat_ws(' ', has_table_privilege('{role}', '{elsewhere}.ledger', 'select'), "
+            + $"has_table_privilege('{role}', '{elsewhere}.ledger', 'insert'), has_table_privilege('{role}', '{elsewhere}.later', 'select'))"));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await As($"select 1 from {elsewhere}.ledger"));
-        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await As($"select 1 from {elsewhere}.later"));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await As($"delete from levee_event_cursor where drain = '{role}'"));
         await using (var read = new NpgsqlCommand($"select count(*) from levee_audit where scope = '{tenant}'", reused))
         {
@@ -612,7 +614,7 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
     }
 
     [Fact]
-    public async Task A_role_that_belongs_to_another_or_holds_what_another_role_granted_isnt_made_a_drain()
+    public async Task A_role_that_belongs_to_another_isnt_made_a_drain()
     {
         var role = $"lent_{Guid.CreateVersion7():N}"[..30];
         var lender = $"lender_{Guid.CreateVersion7():N}"[..30];
@@ -622,27 +624,55 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
 
         Assert.Contains($"{role} belongs to {lender}", belongs.MessageText, StringComparison.Ordinal);
         Assert.Contains("the drain's role holds the drain's grants and nothing else", belongs.Hint, StringComparison.Ordinal);
+    }
 
-        // The lender holds a grant option and passes it on: the owner's revoke can't take back what the lender granted.
+    [Fact]
+    public async Task A_role_that_holds_what_another_role_granted_isnt_made_a_drain()
+    {
+        var role = $"held_{Guid.CreateVersion7():N}"[..30];
+        var grantor = $"grantor_{Guid.CreateVersion7():N}"[..30];
         var theirs = $"theirs_{Guid.CreateVersion7():N}"[..30];
+        // The grantor holds a grant option and passes it on: the owner's revoke can't take back what the grantor granted.
         await postgres.ExecuteAsync($"""
-            revoke {lender} from {role};
+            create role {role} login password 'held';
+            create role {grantor};
             create table {theirs}(v int);
-            grant select on {theirs} to {lender} with grant option;
-            set role {lender};
+            grant select on {theirs} to {grantor} with grant option;
+            set role {grantor};
             grant select on {theirs} to {role};
             reset role;
             """);
 
         var granted = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.DrainGrants(role)));
 
-        Assert.Contains(theirs, granted.MessageText, StringComparison.Ordinal);
-        Assert.StartsWith("Fix: ", granted.Hint, StringComparison.Ordinal);
-        await using var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(postgres.Owner) { Username = role, Password = "lent" }.ConnectionString);
+        Assert.Contains($"what another role granted on table {theirs}", granted.MessageText, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: as the role that granted each", granted.Hint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_refused_drain_grant_grants_nothing()
+    {
+        var role = $"refused_{Guid.CreateVersion7():N}"[..30];
+        var theirs = $"theirs_{Guid.CreateVersion7():N}"[..30];
+        // Refused by the residue check, after the reset's revokes and before any of the drain's grants.
+        await postgres.ExecuteAsync($"""
+            create role {role} login password 'refused';
+            create role {theirs}_grantor;
+            create table {theirs}(v int);
+            grant select on {theirs} to {theirs}_grantor with grant option;
+            set role {theirs}_grantor;
+            grant select on {theirs} to {role};
+            reset role;
+            """);
+
+        await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.DrainGrants(role)));
+
+        await using var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(postgres.Owner) { Username = role, Password = "refused" }.ConnectionString);
         await connection.OpenAsync(Ct);
         await using var read = new NpgsqlCommand("select 1 from levee_event_cursor", connection);
         var refused = await Assert.ThrowsAsync<PostgresException>(() => read.ExecuteNonQueryAsync(Ct));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+        Assert.Equal("0", await postgres.TextAsync($"select count(*)::text from pg_policy where polname = 'levee_drain_{role}'"));
     }
 
     [Fact]

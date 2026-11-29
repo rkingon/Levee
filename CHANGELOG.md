@@ -110,9 +110,11 @@ equal twin.
   schema, it's reset to that one's.
 - **The reset covers every kind of object, for both roles.** `Grants` and `DrainGrants` revoke what the role was granted
   on tables, columns, sequences, functions, schemas, the database, large objects, types and default privileges, not only
-  tables. What no revoke takes back is refused by name, each with its fix: what the role owns (reassign it to the
-  schema's owner), a grant another role made, a role it belongs to, and what PUBLIC holds beyond the list (a table,
-  sequence or large object, `create` in a schema or the database, a `security definer` function anyone may call).
+  tables; `connect` on the database, and PUBLIC's defaults that reach nothing of the app's, stay. What no revoke takes
+  back is refused by name, each with its fix: what the role owns (reassign it to the schema's owner), a grant another
+  role made, a role it belongs to, `replication` beside the attributes already refused, and what PUBLIC holds beyond the
+  list (a table, sequence or large object, `create` in a schema or the database, a `security definer` function in a
+  schema the role can use).
 - **Breaking: the database is checked as the Host starts, not by its first operation.** Connected as the app's role
   through the context's own connection, before any hosted service starts, the start refuses a role row-level security
   doesn't bind, a table or view the role reaches that it doesn't hold, Oxbow's tables with no `AddLeveeOxbow()`, a child
