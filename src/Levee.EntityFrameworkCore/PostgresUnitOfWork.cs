@@ -712,24 +712,21 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     /// <summary>
     /// Through <c>levee_audit_write</c>, the one way the runtime role may add to the audit, in this transaction, at its time.
-    /// Each aggregate's table is resolved here, in the operation's own session, as EF's statements were. A write that named no
-    /// aggregate calls the writer as an installation from before alpha.5 has it, so one not yet upgraded still audits it.
+    /// Each aggregate's table is resolved here, in the operation's own session, as EF's statements were.
     /// </summary>
     private async Task WriteAuditAsync(AuditEntry entry, CancellationToken ct)
     {
         var schema = Schema;
         var id = Guid.CreateVersion7(entry.At);
         var written = Aggregates.Written(db);
-        await db.Database.ExecuteSqlAsync(written.Count == 0
-            ? FormattableStringFactory.Create($"select {schema}.levee_audit_write({{0}}, {{1}}, {{2}}, {{3}}, {{4}}::jsonb)",
-                id, entry.Scope, entry.Subject, entry.Operation, entry.Input)
-            : FormattableStringFactory.Create($$"""
-                select {{schema}}.levee_audit_write({0}, {1}, {2}, {3}, {4}::jsonb, (
-                  select jsonb_agg(jsonb_build_object('root_schema', s.nspname, 'root_table', c.relname, 'root_id', w.id))
-                  from jsonb_to_recordset({5}::jsonb) as w(relation text, id text)
-                  join pg_catalog.pg_class c on c.oid = to_regclass(w.relation)
-                  join pg_catalog.pg_namespace s on s.oid = c.relnamespace))
-                """, id, entry.Scope, entry.Subject, entry.Operation, entry.Input, AuditedAggregate.Json(written)), ct);
+        await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create($$"""
+            select {{schema}}.levee_audit_write({0}, {1}, {2}, {3}, {4}::jsonb, coalesce((
+              select jsonb_agg(jsonb_build_object('root_schema', s.nspname, 'root_table', c.relname, 'root_id', w.id,
+                'version_from', w.version_from, 'version_to', w.version_to))
+              from jsonb_to_recordset({5}::jsonb) as w(relation text, id text, version_from bigint, version_to bigint)
+              join pg_catalog.pg_class c on c.oid = to_regclass(w.relation)
+              join pg_catalog.pg_namespace s on s.oid = c.relnamespace), '[]'::jsonb), {6}::jsonb)
+            """, id, entry.Scope, entry.Subject, entry.Operation, entry.Input, AuditedAggregate.Json(written, Aggregates.Versions(db)), entry.Facts()), ct);
     }
 
     public async Task CommitAsync(CancellationToken ct)

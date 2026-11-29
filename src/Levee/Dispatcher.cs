@@ -41,30 +41,33 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
         }
-        using var observed = Observe(Call.Send, descriptor, principal);
+        using var observed = Observe(Call.Send, descriptor, principal, entry: null);
         var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, idempotencyKey, observed, ct);
         return result.IsSuccess ? Result<TResult>.Success((TResult)result.Value!) : result.Error;
     }
 
-    /// <summary>An operation by name, its input and result as JSON, in-process: internal operations included (jobs run them).</summary>
-    internal Task<Result<JsonElement>> SendJsonAsync(string name, JsonElement input, Principal principal, CancellationToken ct) =>
-        SendFoundAsync(Find(name, fromClient: false), input, principal, pinned: null, key: null, enqueuedBy: default, ct);
+    /// <summary>
+    /// An operation by name, its input and result as JSON, in-process: internal operations included (jobs run them).
+    /// <paramref name="entry"/> is the entry point sending it, as every internal send names its own.
+    /// </summary>
+    internal Task<Result<JsonElement>> SendJsonAsync(Entry entry, string name, JsonElement input, Principal principal, CancellationToken ct) =>
+        SendFoundAsync(entry, Find(name, fromClient: false), input, principal, pinned: null, key: null, enqueuedBy: default, ct);
 
     /// <summary>
-    /// As <see cref="SendJsonAsync(string, JsonElement, Principal, CancellationToken)"/>, for work asked for earlier (a job),
+    /// As <see cref="SendJsonAsync(Entry, string, JsonElement, Principal, CancellationToken)"/>, for work asked for earlier (a job),
     /// in the caller's scope as it was then, its span linked to <paramref name="enqueuedBy"/>, the one that asked.
     /// </summary>
-    internal Task<Result<JsonElement>> SendJsonAsync(string name, JsonElement input, Principal principal, string? pinned, ActivityContext enqueuedBy,
+    internal Task<Result<JsonElement>> SendJsonAsync(Entry entry, string name, JsonElement input, Principal principal, string? pinned, ActivityContext enqueuedBy,
         CancellationToken ct) =>
-        SendFoundAsync(Find(name, fromClient: false), input, principal, pinned, key: null, enqueuedBy, ct);
+        SendFoundAsync(entry, Find(name, fromClient: false), input, principal, pinned, key: null, enqueuedBy, ct);
 
-    /// <summary>As <see cref="SendJsonAsync(string, JsonElement, Principal, CancellationToken)"/>, for a client: what a projection sends. Internal operations aren't there.</summary>
-    internal Task<Result<JsonElement>> SendFromClientAsync(string name, JsonElement input, Principal principal, CancellationToken ct) =>
-        SendFoundAsync(Find(name, fromClient: true), input, principal, pinned: null, key: null, enqueuedBy: default, ct);
+    /// <summary>As <see cref="SendJsonAsync(Entry, string, JsonElement, Principal, CancellationToken)"/>, for a client: what a projection sends. Internal operations aren't there.</summary>
+    internal Task<Result<JsonElement>> SendFromClientAsync(Entry entry, string name, JsonElement input, Principal principal, CancellationToken ct) =>
+        SendFoundAsync(entry, Find(name, fromClient: true), input, principal, pinned: null, key: null, enqueuedBy: default, ct);
 
-    /// <summary>As <see cref="SendFromClientAsync(string, JsonElement, Principal, CancellationToken)"/>, with the client's idempotency key.</summary>
-    internal Task<Result<JsonElement>> SendFromClientAsync(string name, JsonElement input, Principal principal, string? idempotencyKey, CancellationToken ct) =>
-        SendFoundAsync(Find(name, fromClient: true), input, principal, pinned: null, idempotencyKey, enqueuedBy: default, ct);
+    /// <summary>As <see cref="SendFromClientAsync(Entry, string, JsonElement, Principal, CancellationToken)"/>, with the client's idempotency key.</summary>
+    internal Task<Result<JsonElement>> SendFromClientAsync(Entry entry, string name, JsonElement input, Principal principal, string? idempotencyKey, CancellationToken ct) =>
+        SendFoundAsync(entry, Find(name, fromClient: true), input, principal, pinned: null, idempotencyKey, enqueuedBy: default, ct);
 
     public async Task<Result<IAsyncEnumerable<TItem>>> SubscribeAsync<TItem>(ISubscription<TItem> subscription, Principal principal, CancellationToken ct)
     {
@@ -73,7 +76,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             return Error.NotFound(LeveeErrors.UnknownOperation, $"{subscription.GetType().Name} isn't in the catalog.");
         }
-        using var observed = Observe(Call.Open, descriptor, principal);
+        using var observed = Observe(Call.Open, descriptor, principal, entry: null);
         // Taken once, as a typed send's input is: what its scope, admissions, outcome and handler read is the same.
         var snapshot = ContractWire.Snapshot(descriptor, subscription);
         if (!snapshot.IsSuccess)
@@ -88,18 +91,18 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     }
 
     /// <summary>A subscription by name, its input and items as JSON, in-process.</summary>
-    internal Task<Result<IAsyncEnumerable<JsonElement>>> SubscribeJsonAsync(string name, JsonElement input, Principal principal, CancellationToken ct) =>
-        SubscribeFoundAsync(Find(name, fromClient: false), input, principal, ct);
+    internal Task<Result<IAsyncEnumerable<JsonElement>>> SubscribeJsonAsync(Entry entry, string name, JsonElement input, Principal principal, CancellationToken ct) =>
+        SubscribeFoundAsync(entry, Find(name, fromClient: false), input, principal, ct);
 
     /// <summary>As <see cref="SubscribeJsonAsync"/>, for a client. Internal subscriptions aren't there.</summary>
-    internal Task<Result<IAsyncEnumerable<JsonElement>>> SubscribeFromClientAsync(string name, JsonElement input, Principal principal, CancellationToken ct) =>
-        SubscribeFoundAsync(Find(name, fromClient: true), input, principal, ct);
+    internal Task<Result<IAsyncEnumerable<JsonElement>>> SubscribeFromClientAsync(Entry entry, string name, JsonElement input, Principal principal, CancellationToken ct) =>
+        SubscribeFoundAsync(entry, Find(name, fromClient: true), input, principal, ct);
 
     /// <summary>
     /// As <see cref="SubscribeFromClientAsync"/>, remembering who it opened for and in which scope, so a projection's recheck
     /// (<see cref="RecheckAsync"/>) asks about that same stream, not about where its caller is now.
     /// </summary>
-    internal async Task<Result<OpenedSubscription>> OpenFromClientAsync(string name, JsonElement input, Principal principal, CancellationToken ct)
+    internal async Task<Result<OpenedSubscription>> OpenFromClientAsync(Entry entry, string name, JsonElement input, Principal principal, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(principal);
         var found = Find(name, fromClient: true);
@@ -108,7 +111,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             return found.Error;
         }
         var descriptor = found.Value;
-        using var observed = Observe(Call.Open, descriptor, principal);
+        using var observed = Observe(Call.Open, descriptor, principal, entry);
         var subscription = ReadInput(descriptor, input, observed);
         if (!subscription.IsSuccess)
         {
@@ -128,7 +131,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// </summary>
     internal async Task<Error?> RecheckAsync(OpenedSubscription opened, Principal? now, CancellationToken ct)
     {
-        using var observed = Observe(Call.Recheck, opened.Descriptor, now);
+        using var observed = Observe(Call.Recheck, opened.Descriptor, now, Entry.App);
         Error? refused;
         try
         {
@@ -170,9 +173,27 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
     }
 
-    /// <summary>Observed from the moment its contract is found, so what's refused before it runs (its input, its scope) is a call too.</summary>
-    private Observation Observe(Call call, OperationDescriptor descriptor, Principal? principal, ActivityContext enqueuedBy = default) =>
-        Observation.Start(call, descriptor, principal, SenderOf(principal), catalog, time, log, enqueuedBy);
+    /// <summary>
+    /// Observed from the moment its contract is found, so what's refused before it runs (its input, its scope) is a call too.
+    /// <paramref name="entry"/> is the entry point that sent it; null for the public sends, whose entry is what sent them: a
+    /// handler, a check, a process's run, or else the app's own code.
+    /// </summary>
+    private Observation Observe(Call call, OperationDescriptor descriptor, Principal? principal, Entry? entry, ActivityContext enqueuedBy = default)
+    {
+        var sender = SenderOf(principal);
+        return Observation.Start(call, descriptor, principal, sender, entry ?? EntryOf(sender), catalog, time, log, Events, enqueuedBy);
+    }
+
+    private static Entry EntryOf(Sender? sender) => sender?.By switch
+    {
+        Sender.Kind.Handler => AmbientOperation.Current is SubscriptionContext ? Entry.Subscription : Entry.Operation,
+        Sender.Kind.Check => Entry.Check,
+        Sender.Kind.Process => Entry.Process,
+        _ => Entry.App,
+    };
+
+    /// <summary>Where observed product events go, when the app drains them (<c>AddLeveeEvents</c>); null when it doesn't.</summary>
+    internal ObservedEvents? Events { get; set; }
 
     /// <summary>
     /// What a call is sent from, read before anything of it runs: a handler, a check, a task one of them left running, or a
@@ -218,8 +239,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             ? found
             : Error.NotFound(LeveeErrors.UnknownOperation, $"There's no operation {name}.");
 
-    private async Task<Result<IAsyncEnumerable<JsonElement>>> SubscribeFoundAsync(Result<OperationDescriptor> found, JsonElement input, Principal principal,
-        CancellationToken ct)
+    private async Task<Result<IAsyncEnumerable<JsonElement>>> SubscribeFoundAsync(Entry entry, Result<OperationDescriptor> found, JsonElement input,
+        Principal principal, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(principal);
         if (!found.IsSuccess)
@@ -227,7 +248,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             return found.Error;
         }
         var descriptor = found.Value;
-        using var observed = Observe(Call.Open, descriptor, principal);
+        using var observed = Observe(Call.Open, descriptor, principal, entry);
         var subscription = ReadInput(descriptor, input, observed);
         if (!subscription.IsSuccess)
         {
@@ -277,6 +298,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     private async Task<Result<IAsyncEnumerable<object?>>> OpenAsync(OperationDescriptor descriptor, IOperation subscription, Principal principal,
         Result<WorkScope> scoped, Observation observed, CancellationToken ct)
     {
+        observed.Input = SafeRedact(subscription);
         if (scoped.IsSuccess)
         {
             observed.Scoped(scoped.Value);
@@ -307,14 +329,21 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         await RecordOutcomeAsync(new OperationOutcome(descriptor, SafeRedact(subscription), scoped.IsSuccess ? scoped.Value : null, principal, denied), ct);
         observed.End(denied);
         return denied is null
-            ? Result<IAsyncEnumerable<object?>>.Success(Stream(descriptor, subscription, new SubscriptionContext(principal, descriptor, scoped.Value), CancellationToken.None))
+            ? Result<IAsyncEnumerable<object?>>.Success(Stream(descriptor, subscription, new SubscriptionContext(principal, descriptor, scoped.Value),
+                observed.Entry, observed.TraceId, CancellationToken.None))
             : denied;
     }
 
-    /// <summary>A handler that throws mid-stream ends it with <see cref="OperationFailedException"/>, logged like a failed operation.</summary>
-    private async IAsyncEnumerable<object?> Stream(OperationDescriptor descriptor, IOperation subscription, SubscriptionContext context,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    /// <summary>
+    /// A handler that throws mid-stream ends it with <see cref="OperationFailedException"/>, logged like a failed operation. However
+    /// it ends, its close is observed.
+    /// </summary>
+    private async IAsyncEnumerable<object?> Stream(OperationDescriptor descriptor, IOperation subscription, SubscriptionContext context, Entry entry,
+        string? traceId, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
+        var opened = time.GetTimestamp();
+        Error? ended = null;
+        await using var closed = new Closing(() => Close(context, entry, traceId, opened, ended));
         await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
         services.ServiceProvider.GetRequiredService<CurrentSubscription>().Context = context;
         // The subscription is current wherever its handler's code runs (built, each pull, disposed) and only there: between
@@ -336,9 +365,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                         more = await items.MoveNextAsync();
                     }
                 }
-                catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested))
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
-                    throw new OperationFailedException(Unexpected(e, descriptor), e);
+                    ended = Error.Unavailable(LeveeErrors.Cancelled, $"{descriptor.Name} was cancelled by its reader.");
+                    throw;
+                }
+                catch (Exception e)
+                {
+                    ended = Unexpected(e, descriptor);
+                    throw new OperationFailedException(ended, e);
                 }
                 if (!more)
                 {
@@ -351,7 +386,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 }
                 catch (InvalidOperationException e)
                 {
-                    throw new OperationFailedException(Unexpected(e, descriptor), e);
+                    ended = Unexpected(e, descriptor);
+                    throw new OperationFailedException(ended, e);
                 }
                 yield return item;
             }
@@ -365,6 +401,36 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
     }
 
+    private void Close(SubscriptionContext context, Entry entry, string? traceId, long opened, Error? ended)
+    {
+        if (Events is not { } events)
+        {
+            return;
+        }
+        try
+        {
+            var open = time.GetElapsedTime(opened);
+            if (ObservedFacts.Closed(context, entry, traceId, time.GetUtcNow() - open, open, ended, events.AppVersion) is { } close)
+            {
+                events.Publish(close);
+            }
+        }
+        catch (Exception e)
+        {
+            Telemetry.ObservedFailed(log, e, context.Descriptor.Name);
+        }
+    }
+
+    /// <summary>Runs as an iterator is disposed, however it ends: a stream's close.</summary>
+    private sealed class Closing(Action close) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync()
+        {
+            close();
+            return ValueTask.CompletedTask;
+        }
+    }
+
     /// <summary>A bug: logged once with everything, answered with nothing but the trace to find it by.</summary>
     private Error Unexpected(Exception exception, OperationDescriptor descriptor)
     {
@@ -373,8 +439,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         return Error.Internal(trace);
     }
 
-    private async Task<Result<JsonElement>> SendFoundAsync(Result<OperationDescriptor> found, JsonElement input, Principal principal, string? pinned,
-        string? key, ActivityContext enqueuedBy, CancellationToken ct)
+    private async Task<Result<JsonElement>> SendFoundAsync(Entry entry, Result<OperationDescriptor> found, JsonElement input, Principal principal,
+        string? pinned, string? key, ActivityContext enqueuedBy, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(principal);
         if (!found.IsSuccess)
@@ -382,7 +448,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             return found.Error;
         }
         var descriptor = found.Value;
-        using var observed = Observe(Call.Send, descriptor, principal, enqueuedBy);
+        using var observed = Observe(Call.Send, descriptor, principal, entry, enqueuedBy);
         var operation = ReadInput(descriptor, input, observed);
         if (!operation.IsSuccess)
         {
@@ -457,6 +523,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             // Unredactable (a getter that throws): a bug, which the audit's own redaction fails on.
         }
+        observed.Input = input;
         if (refused is null && key is not null && !descriptor.ReadOnly)
         {
             if (!IsKey(key))
@@ -788,6 +855,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // Written once and read back, before the commit: a result its own contract can't read is a bug the write rolls back
             // with. A keyed write's first answer and every replay are that one wire, however the handler's result enumerates or
             // its converters write.
+            var typed = result.Value;
             if (wire is null && claimed is null)
             {
                 ContractWire.Check(descriptor, result.Value);
@@ -800,11 +868,26 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 {
                     unit.Keep(claimed, claimed.Replayable ? written.GetRawText() : null);
                 }
+                typed = copy;
                 result = Result<object?>.Success(wire is not null ? written : copy);
             }
             if (descriptor.Audited)
             {
-                unit.Audit(new AuditEntry(context.Now, scope.Key, principal.Subject, descriptor.Name, input ?? Redact(operation)));
+                unit.Audit(new AuditEntry(context.Now, scope.Key, principal.Subject, descriptor.Name, input ?? Redact(operation))
+                {
+                    Result = RedactResult(descriptor, typed),
+                    SubjectKind = principal.Kind,
+                    Entry = observed.Entry,
+                    Credential = principal.Credential,
+                    TraceId = observed.TraceId,
+                    AppVersion = options.AppVersion,
+                    Events = context.Tracked,
+                });
+            }
+            else if (observed.Drained)
+            {
+                observed.Result = SafeRedactResult(descriptor, typed);
+                observed.Tracked = context.Tracked;
             }
             await unit.CommitAsync(ct);
             return result;
@@ -938,6 +1021,24 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// <summary>The input as the audit keeps it: every [Secret] and [Personal] value replaced, at any depth.</summary>
     private static string Redact(IOperation operation) => LeveeJson.Redact(operation, operation.GetType(), LeveeJson.Options);
 
+    /// <summary>The result as the audit keeps it, redacted as an input is: a [Secret] it issues is never kept.</summary>
+    private static string RedactResult(OperationDescriptor descriptor, object? result) =>
+        result is null ? "null" : LeveeJson.Redact(result, descriptor.ResultType, LeveeJson.Options);
+
+    /// <summary>A read's result for an observed event: one that can't be redacted is logged and left out, and the read stands.</summary>
+    private string? SafeRedactResult(OperationDescriptor descriptor, object? result)
+    {
+        try
+        {
+            return RedactResult(descriptor, result);
+        }
+        catch (Exception e)
+        {
+            LogUnredactable(log, e, descriptor.ResultType.Name);
+            return null;
+        }
+    }
+
     /// <summary>
     /// The input for an outcome, which is told after the commit: an input that can't be serialized (a getter that throws) is a
     /// bug, logged, and the outcome is still told. The audit's own redaction fails the operation instead, before it commits.
@@ -1021,6 +1122,12 @@ public sealed class LeveeOptions
     /// constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request.
     /// </summary>
     public TimeSpan IdempotencyKeyLifetime { get; set; } = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// The release writing the audit and product events: the entry assembly's informational version by default, so a fact
+    /// says which build made it, during a rolling deploy too.
+    /// </summary>
+    public string? AppVersion { get; set; } = EventFacts.EntryVersion();
 }
 
 /// <summary>A stream a projection opened: its items, and who it was opened for, where, for its rechecks.</summary>

@@ -460,7 +460,7 @@ internal static class Run
             }
             var principal = await RestoreAsync(services, subject, system, scope, "enqueued", ct);
             // The dispatcher compares the scope it reads, once, with the one stored, and refuses a caller-scoped job moved elsewhere.
-            var result = await dispatcher.SendJsonAsync(operation, input, principal, scope, enqueuedBy, ct);
+            var result = await dispatcher.SendJsonAsync(Entry.Job, operation, input, principal, scope, enqueuedBy, ct);
             return result.IsSuccess ? null : Ending(result.Error);
         });
 

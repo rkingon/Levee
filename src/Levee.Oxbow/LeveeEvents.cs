@@ -1,0 +1,532 @@
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+using Oxbow;
+
+namespace Levee.Oxbow;
+
+/// <summary>How one drain reads the audit and its share of what's observed.</summary>
+public sealed class LeveeEventOptions
+{
+    /// <summary>
+    /// The drain role's connection string: a role of its own, granted <c>LeveeSchema.DrainGrants(role)</c>, which reads every
+    /// scope's audit and nothing else. Never the app's runtime role, which reads one scope at a time.
+    /// </summary>
+    public string? ConnectionString { get; set; }
+
+    /// <summary>The schema Levee's objects are in.</summary>
+    public string Schema { get; set; } = "public";
+
+    /// <summary>How many audit records one read takes.</summary>
+    public int BatchSize { get; set; } = 500;
+
+    /// <summary>How often the drain's job runs: at least a second, as Oxbow's periodic schedule allows.</summary>
+    public TimeSpan Interval { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>How long one run of the job delivers before it ends and leaves the rest to the next, inside Oxbow's job timeout.</summary>
+    public TimeSpan RunFor { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>The queue the drain's job is enqueued on: one some process works.</summary>
+    public string? Queue { get; set; }
+
+    /// <summary>
+    /// How long observed events gather in each process before they're sent, unless a batch fills first: with
+    /// <see cref="Interval"/> and <see cref="BatchSize"/>, the latency what's downstream of the drain sees.
+    /// </summary>
+    public TimeSpan ObservedFlush { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>How many observed events wait for this drain in each process before the newest are dropped and counted.</summary>
+    public int ObservedCapacity { get; set; } = 10_000;
+
+    /// <summary>What this drain takes: everything, unless narrowed.</summary>
+    public DrainFilter Filter { get; } = new();
+}
+
+/// <summary>A drain as registered: its name, where it starts, how it's made and what it takes.</summary>
+internal sealed record DrainRegistration(string Name, EventsFrom From, Func<IServiceProvider, IEventDrain> Create, LeveeEventOptions Options)
+{
+    public string Connection => Options.ConnectionString!;
+}
+
+/// <summary>One run of a drain's committed side: what Oxbow's leader enqueues on the drain's schedule.</summary>
+[JobKind("levee_events")]
+internal sealed record DrainEvents([property: UniqueKey] string Drain) : IJobArgs;
+
+[Brief("A drain whose receiver acts on what it's sent (a workflow), or a second destination beside a warehouse",
+    Shape = "Another AddLeveeEvents(name, EventsFrom.Now, ...) with a filter of its own (o.Filter.Committed().On<CreateWorkOrder>()): each drain has its own cursor, buffer and losses, starts where it's told, and takes only what its filter selects, by type.",
+    Index = "`AddLeveeEvents(name, EventsFrom.Now, ...)` with `o.Filter.On<T>()`",
+    Doc = "docs/events.md#Several drains")]
+public static class LeveeEventsOxbowBuilderExtensions
+{
+    private static readonly IReadOnlyList<JobState> LiveStates =
+        [JobState.Available, JobState.Pending, JobState.Running, JobState.Scheduled, JobState.Retryable];
+
+    /// <summary>
+    /// A product-event drain, <paramref name="drain"/> by name: its committed side an Oxbow periodic job that reads the audit
+    /// past the drain's own cursor, one run at a time across every process, retried with Oxbow's backoff; its observed side a
+    /// buffer of its own in each process. Drains are independent: each has its own cursor, buffer, filter and losses, so one
+    /// that's slow or failing holds back no other. On Oxbow, since a loop of its own would run on every node at once.
+    /// </summary>
+    /// <param name="from">Where it starts the first time it runs: the audit's beginning (a warehouse's backfill), or now
+    /// (a receiver that acts on what it's sent). Its cursor decides after that.</param>
+    public static IOxbowBuilder AddLeveeEvents(this IOxbowBuilder oxbow, string drain, EventsFrom from, Func<IServiceProvider, IEventDrain> create,
+        Action<LeveeEventOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(oxbow);
+        ArgumentException.ThrowIfNullOrWhiteSpace(drain);
+        ArgumentNullException.ThrowIfNull(create);
+        ArgumentNullException.ThrowIfNull(configure);
+        var options = new LeveeEventOptions();
+        configure(options);
+        if (string.IsNullOrWhiteSpace(options.ConnectionString))
+        {
+            throw new ArgumentException($"The drain {drain} has no connection string, so it can't read the audit. Fix: set o.ConnectionString to the drain "
+                + "role's, a role of its own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).", nameof(configure));
+        }
+        if (options.Interval < TimeSpan.FromSeconds(1))
+        {
+            throw new ArgumentException($"The drain {drain} runs every {options.Interval}, and Oxbow schedules at most once a second. Fix: set o.Interval to a second or more.",
+                nameof(configure));
+        }
+        var registration = new DrainRegistration(drain, from, create, options);
+        var services = oxbow.Services;
+        if (services.Any(s => s.ServiceType == typeof(DrainRegistration) && s.ImplementationInstance is DrainRegistration { Name: var name } && name == drain))
+        {
+            throw new ArgumentException($"A drain named {drain} is registered already: each drain's cursor is its name's. Fix: name each drain apart.", nameof(drain));
+        }
+        if (!services.Any(s => s.ServiceType == typeof(DrainEventsWorker)))
+        {
+            oxbow.AddWorker<DrainEvents, DrainEventsWorker>();
+            services.AddSingleton<DrainEventsWorker>();
+            services.AddSingleton<Drains>();
+            // Each drain that takes observed events has a buffer of its own; with none, nothing is observed for them at all.
+            services.AddSingleton(sp => new ObservedEvents(
+                [.. sp.GetServices<DrainRegistration>().Where(r => r.Options.Filter.TakesObserved).Select(r => new ObservedBuffer(r.Name, r.Options.ObservedCapacity, r.Options.Filter.Takes))],
+                sp.GetRequiredService<LeveeOptions>().AppVersion));
+        }
+        services.AddSingleton(registration);
+        services.AddSingleton<IHostedService>(sp => new ObservedDelivery(registration, sp.GetRequiredService<Drains>(), sp.GetRequiredService<ObservedEvents>(),
+            sp.GetRequiredService<ILogger<ObservedDelivery>>()));
+        services.Configure<OxbowOptions>(o => o.AddPeriodicJob($"levee-events:{drain}", PeriodicSchedule.Every(options.Interval), () => new DrainEvents(drain),
+            new InsertOptions { Queue = options.Queue, Unique = new UniqueOptions { ByArgs = true, ByState = LiveStates } }, true));
+        return oxbow;
+    }
+}
+
+/// <summary>Every drain, made once, with its own connection to the audit: what the job and the observed side share.</summary>
+internal sealed class Drains(IServiceProvider services, OperationCatalog catalog) : IAsyncDisposable
+{
+    private readonly Lazy<IReadOnlyDictionary<string, Drain>> _drains = new(() =>
+    {
+        var registrations = services.GetServices<DrainRegistration>().ToList();
+        var problems = registrations.SelectMany(r => r.Options.Filter.Problems(r.Name, catalog)).ToList();
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(" ", problems));
+        }
+        return registrations.ToDictionary(r => r.Name, r => new Drain(r, r.Create(services), NpgsqlDataSource.Create(r.Connection)), StringComparer.Ordinal);
+    });
+
+    public Drain this[string name] => _drains.Value.TryGetValue(name, out var drain)
+        ? drain
+        : throw new InvalidOperationException($"No drain named {name} is registered here: a job for it was enqueued by a process that registers it. "
+            + "Fix: register every drain in the composition every process shares (AddLeveeEvents).");
+
+    public OperationCatalog Catalog => catalog;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_drains.IsValueCreated)
+        {
+            foreach (var drain in _drains.Value.Values)
+            {
+                await drain.Source.DisposeAsync();
+            }
+        }
+    }
+}
+
+internal sealed record Drain(DrainRegistration Registration, IEventDrain Sink, NpgsqlDataSource Source)
+{
+    public string Name => Registration.Name;
+
+    public LeveeEventOptions Options => Registration.Options;
+}
+
+/// <summary>
+/// The SQL a drain runs as its own role: its place in the audit, the records past it, and what it rejected for good. The
+/// audit is read in the order its records' transactions took their ids, and only below the oldest transaction still running
+/// (its snapshot's xmin): a transaction that took a lower id commits after a higher one, and is then read late, never skipped.
+/// </summary>
+internal static class DrainSql
+{
+    /// <summary>The drain's cursor the first time: the audit's beginning, or just below the oldest transaction running now, so whatever commits from now is read.</summary>
+    public static async Task StartAsync(NpgsqlConnection connection, string schema, string drain, EventsFrom from, CancellationToken ct)
+    {
+        await using var start = new NpgsqlCommand(from == EventsFrom.Beginning
+            ? $"insert into {schema}.levee_event_cursor (drain) values ($1) on conflict do nothing"
+            : $"""
+                insert into {schema}.levee_event_cursor (drain, txid, id)
+                  values ($1, ((pg_snapshot_xmin(pg_current_snapshot())::text::numeric - 1)::text)::xid8, 'ffffffff-ffff-ffff-ffff-ffffffffffff')
+                  on conflict do nothing
+                """, connection);
+        start.Parameters.AddWithValue(drain);
+        await start.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>Whether this run holds the drain: one run at a time, whatever Oxbow's uniqueness lets through (a rescue, a manual run).</summary>
+    public static async Task<bool> HoldAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string drain, CancellationToken ct)
+    {
+        await using var hold = new NpgsqlCommand("select pg_try_advisory_xact_lock(hashtextextended('levee_event_cursor:' || $1, 0))", connection, transaction);
+        hold.Parameters.AddWithValue(drain);
+        return (bool)(await hold.ExecuteScalarAsync(ct))!;
+    }
+
+    public static async Task<(string Txid, Guid Id)?> CursorAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, string drain,
+        CancellationToken ct)
+    {
+        await using var read = new NpgsqlCommand($"select txid::text, id from {schema}.levee_event_cursor where drain = $1", connection, transaction);
+        read.Parameters.AddWithValue(drain);
+        await using var reader = await read.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? (reader.GetString(0), reader.GetGuid(1)) : null;
+    }
+
+    public static async Task<List<AuditRow>> BatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, (string Txid, Guid Id) after,
+        int size, CancellationToken ct)
+    {
+        await using var read = new NpgsqlCommand($"""
+            select a.id, a.txid::text, a.at, a.scope, a.subject, a.operation, a.input::text, a.result::text, a.subject_kind, a.entry, a.credential,
+              a.trace_id, a.app_version, a.events::text,
+              (select jsonb_agg(jsonb_build_object('schema', g.root_schema, 'table', g.root_table, 'id', g.root_id,
+                 'version_from', g.version_from, 'version_to', g.version_to) order by g.root_schema, g.root_table, g.root_id)
+               from {schema}.levee_audit_aggregate g where g.audit_id = a.id)::text
+            from {schema}.levee_audit a
+            where (a.txid, a.id) > ($1::xid8, $2) and a.txid < pg_snapshot_xmin(pg_current_snapshot())
+            order by a.txid, a.id
+            limit $3
+            """, connection, transaction);
+        read.Parameters.AddWithValue(after.Txid);
+        read.Parameters.AddWithValue(after.Id);
+        read.Parameters.AddWithValue(size);
+        var rows = new List<AuditRow>();
+        await using var reader = await read.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
+            rows.Add(new AuditRow(reader.GetGuid(0), reader.GetString(1), reader.GetFieldValue<DateTimeOffset>(2), Text(3), reader.GetString(4), reader.GetString(5),
+                reader.GetString(6), Text(7), Text(8), Text(9), Text(10), Text(11), Text(12), Text(13), Text(14)));
+        }
+        return rows;
+    }
+
+    public static async Task AdvanceAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, string drain, AuditRow last, CancellationToken ct)
+    {
+        await using var advance = new NpgsqlCommand($"update {schema}.levee_event_cursor set txid = $2::xid8, id = $3 where drain = $1", connection, transaction);
+        advance.Parameters.AddWithValue(drain);
+        advance.Parameters.AddWithValue(last.Txid);
+        advance.Parameters.AddWithValue(last.Id);
+        await advance.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>Events the drain rejected for good, kept where they can be read and sent again by hand: the event as it was built.</summary>
+    public static async Task RejectAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string schema, string drain, IEnumerable<ProductEvent> rejected,
+        string reason, CancellationToken ct)
+    {
+        foreach (var each in rejected)
+        {
+            await using var keep = new NpgsqlCommand($"""
+                insert into {schema}.levee_event_rejected (drain, event_id, source, reason, event) values ($1, $2, $3, $4, $5::jsonb)
+                  on conflict (drain, event_id) do nothing
+                """, connection, transaction);
+            keep.Parameters.AddWithValue(drain);
+            keep.Parameters.AddWithValue(each.EventId);
+            keep.Parameters.AddWithValue(each.Source);
+            keep.Parameters.AddWithValue(reason);
+            keep.Parameters.AddWithValue(JsonSerializer.Serialize(each, JsonLinesEventDrain.Options));
+            await keep.ExecuteNonQueryAsync(ct);
+        }
+    }
+
+    /// <summary>
+    /// How far behind the drain is: the age of the next record past its cursor (zero when there's none), and whether it's held
+    /// back by a transaction still running rather than waiting to be read.
+    /// </summary>
+    public static async Task<(double Seconds, bool Held)> LagAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, (string Txid, Guid Id) after,
+        CancellationToken ct)
+    {
+        await using var read = new NpgsqlCommand($"""
+            select extract(epoch from clock_timestamp() - a.at)::float8, a.txid >= pg_snapshot_xmin(pg_current_snapshot())
+            from {schema}.levee_audit a where (a.txid, a.id) > ($1::xid8, $2) order by a.txid, a.id limit 1
+            """, connection, transaction);
+        read.Parameters.AddWithValue(after.Txid);
+        read.Parameters.AddWithValue(after.Id);
+        await using var reader = await read.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? (Math.Max(0, reader.GetDouble(0)), reader.GetBoolean(1)) : (0, false);
+    }
+}
+
+internal sealed record AuditRow(Guid Id, string Txid, DateTimeOffset At, string? Scope, string Subject, string Operation, string Input, string? Result,
+    string? SubjectKind, string? Entry, string? Credential, string? TraceId, string? AppVersion, string? Events, string? Aggregates)
+{
+    /// <summary>
+    /// The record's events: the operation's, unless it declares it's none, then each it tracked, in order. A record from before
+    /// this release has no stamps, and an operation no longer in the catalog keeps the name it was written under.
+    /// </summary>
+    public IEnumerable<ProductEvent> ProductEvents(OperationCatalog catalog)
+    {
+        var descriptor = catalog.Find(Operation);
+        var call = new ProductEvent
+        {
+            EventId = Id.ToString(),
+            Source = EventFacts.Committed,
+            Kind = "operation",
+            Event = descriptor is null ? Operation : EventFacts.EventOf(descriptor) ?? Operation,
+            At = At,
+            Operation = Operation,
+            Scope = Scope,
+            Subject = Subject,
+            SubjectKind = SubjectKind,
+            Credential = Credential,
+            Entry = Entry,
+            Outcome = "ok",
+            Input = EventFacts.Json(Input),
+            Result = EventFacts.Json(Result),
+            Aggregates = Aggregates is null ? [] : JsonSerializer.Deserialize<List<ProductEventAggregate>>(Aggregates, JsonLinesEventDrain.Options) ?? [],
+            TraceId = TraceId,
+            AppVersion = AppVersion,
+            Declared = descriptor?.InputType,
+        };
+        if (descriptor is null || EventFacts.EventOf(descriptor) is not null)
+        {
+            yield return call;
+        }
+        if (Events is null)
+        {
+            yield break;
+        }
+        using var tracked = JsonDocument.Parse(Events);
+        var n = 0;
+        foreach (var each in tracked.RootElement.EnumerateArray())
+        {
+            n++;
+            yield return call with
+            {
+                EventId = $"{Id}:{n}",
+                Kind = "custom",
+                Event = each.GetProperty("event").GetString()!,
+                Input = null,
+                Result = null,
+                Aggregates = [],
+                Properties = each.GetProperty("properties").Clone(),
+                Declared = each.TryGetProperty("type", out var type) && type.GetString() is { } name ? Type.GetType(name, throwOnError: false) : null,
+            };
+        }
+    }
+}
+
+/// <summary>
+/// One run of a drain's committed side, as Oxbow's job: batches past its cursor, each delivered then the cursor advanced in
+/// the same transaction of its own role's, until it's caught up or its time is up. A delivery that fails is thrown, so the
+/// transaction rolls back, the cursor stays, and Oxbow retries with its backoff: nothing is skipped for it. A drain that
+/// rejects events for good (<see cref="ProductEventsRejectedException"/>) has them recorded and counted, and the rest of the
+/// batch goes on.
+/// </summary>
+internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time, ILogger<DrainEventsWorker> log) : IWorker<DrainEvents>
+{
+    public Task WorkAsync(Job<DrainEvents> job, CancellationToken ct) => RunAsync(job.Args.Drain, ct);
+
+    /// <summary>One run: how many events it delivered, or null when another run holds the drain.</summary>
+    internal async Task<int?> RunAsync(string name, CancellationToken ct)
+    {
+        var drain = drains[name];
+        var schema = drain.Options.Schema;
+        var started = time.GetTimestamp();
+        var delivered = 0;
+        await using var connection = await drain.Source.OpenConnectionAsync(ct);
+        await DrainSql.StartAsync(connection, schema, name, drain.Registration.From, ct);
+        var lag = Telemetry.Lag(name, log);
+        while (true)
+        {
+            await using var transaction = await connection.BeginTransactionAsync(ct);
+            if (!await DrainSql.HoldAsync(connection, transaction, name, ct))
+            {
+                return null;
+            }
+            var cursor = await DrainSql.CursorAsync(connection, transaction, schema, name, ct)
+                ?? throw new InvalidOperationException($"The drain {name} has no cursor row.");
+            var rows = await DrainSql.BatchAsync(connection, transaction, schema, cursor, drain.Options.BatchSize, ct);
+            if (rows.Count > 0)
+            {
+                var events = rows.SelectMany(r => r.ProductEvents(drains.Catalog)).Where(drain.Options.Filter.Takes).ToList();
+                delivered += await DeliverAsync(drain, connection, transaction, events, ct);
+                await DrainSql.AdvanceAsync(connection, transaction, schema, name, rows[^1], ct);
+                cursor = (rows[^1].Txid, rows[^1].Id);
+            }
+            (lag.Seconds, lag.Held) = await DrainSql.LagAsync(connection, transaction, schema, cursor, ct);
+            await transaction.CommitAsync(ct);
+            if (rows.Count < drain.Options.BatchSize || time.GetElapsedTime(started) >= drain.Options.RunFor)
+            {
+                return delivered;
+            }
+        }
+    }
+
+    /// <summary>The batch, less what the drain rejects for good, which is recorded in this transaction and counted.</summary>
+    private async Task<int> DeliverAsync(Drain drain, NpgsqlConnection connection, NpgsqlTransaction transaction, List<ProductEvent> events, CancellationToken ct)
+    {
+        while (events.Count > 0)
+        {
+            try
+            {
+                await drain.Sink.DeliverAsync(new EventBatch(drain.Name, ProductEventSource.Committed, events), ct);
+                return events.Count;
+            }
+            catch (ProductEventsRejectedException rejected) when (events.Any(e => rejected.EventIds.Contains(e.EventId)))
+            {
+                var refused = events.Where(e => rejected.EventIds.Contains(e.EventId)).ToList();
+                LogRejected(log, drain.Name, refused.Count, rejected.Message);
+                await DrainSql.RejectAsync(connection, transaction, drain.Options.Schema, drain.Name, refused, rejected.Message, ct);
+                Telemetry.Rejected(drain.Name, refused.Count, log);
+                events = [.. events.Except(refused)];
+            }
+        }
+        return 0;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The drain {Drain} rejected {Count} events for good, recorded in levee_event_rejected: {Reason}")]
+    private static partial void LogRejected(ILogger logger, string drain, int count, string reason);
+}
+
+/// <summary>
+/// A drain's observed side in this process: its buffer delivered in batches, with what it dropped told as an
+/// <c>events.dropped</c> event and counted. A batch that fails is sent again, with backoff, while the buffer behind it fills
+/// and drops; a crash loses what it held. Never shared with another drain.
+/// </summary>
+internal sealed partial class ObservedDelivery(DrainRegistration registration, Drains drains, ObservedEvents observed, ILogger<ObservedDelivery> log)
+    : BackgroundService
+{
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        // The drain's cursor is placed as it first starts, so EventsFrom.Now means from this process's start, not its job's first run.
+        try
+        {
+            var drain = drains[registration.Name];
+            await using var connection = await drain.Source.OpenConnectionAsync(cancellationToken);
+            await DrainSql.StartAsync(connection, drain.Options.Schema, drain.Name, registration.From, cancellationToken);
+        }
+        catch (Exception e) when (e is NpgsqlException or TimeoutException)
+        {
+            LogStartFailed(log, e, registration.Name);
+        }
+        await base.StartAsync(cancellationToken);
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (!registration.Options.Filter.TakesObserved)
+        {
+            return;
+        }
+        var buffer = observed.Of(registration.Name);
+        var backoff = TimeSpan.FromMilliseconds(200);
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                if (_held.Count == 0 && !await buffer.Reader.WaitToReadAsync(stoppingToken))
+                {
+                    return;
+                }
+                if (buffer.Reader.Count < registration.Options.BatchSize)
+                {
+                    await Task.Delay(registration.Options.ObservedFlush, stoppingToken);
+                }
+                await PassAsync(buffer, stoppingToken);
+                backoff = TimeSpan.FromMilliseconds(200);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception e)
+            {
+                LogDeliveryFailed(log, e, registration.Name);
+                await Task.Delay(backoff, stoppingToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                backoff = TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, TimeSpan.FromSeconds(30).Ticks));
+            }
+        }
+    }
+
+    private readonly List<ProductEvent> _held = [];
+
+    /// <summary>
+    /// What's buffered, delivered: a batch that fails is held and sent again first, so nothing is reordered or lost for a
+    /// transient failure; what the drain rejects for good is recorded and skipped.
+    /// </summary>
+    internal async Task PassAsync(ObservedBuffer buffer, CancellationToken ct)
+    {
+        var drain = drains[registration.Name];
+        while (_held.Count < registration.Options.BatchSize && buffer.Reader.TryRead(out var next))
+        {
+            _held.Add(next);
+        }
+        if (buffer.TakeDropped() is > 0 and var dropped)
+        {
+            Telemetry.Dropped(registration.Name, dropped, log);
+            _held.Add(new ProductEvent
+            {
+                EventId = ObservedEvents.NewId(),
+                Source = EventFacts.Observed,
+                Kind = ObservedFacts.DroppedKind,
+                Event = ObservedFacts.DroppedKind,
+                At = DateTimeOffset.UtcNow,
+                Properties = JsonSerializer.SerializeToElement(new { count = dropped }),
+                AppVersion = observed.AppVersion,
+            });
+        }
+        if (_held.Count == 0)
+        {
+            return;
+        }
+        try
+        {
+            await drain.Sink.DeliverAsync(new EventBatch(drain.Name, ProductEventSource.Observed, [.. _held]), ct);
+            _held.Clear();
+        }
+        catch (ProductEventsRejectedException rejected) when (_held.Any(e => rejected.EventIds.Contains(e.EventId)))
+        {
+            var refused = _held.Where(e => rejected.EventIds.Contains(e.EventId)).ToList();
+            await using var connection = await drain.Source.OpenConnectionAsync(ct);
+            await DrainSql.RejectAsync(connection, null, drain.Options.Schema, drain.Name, refused, rejected.Message, ct);
+            Telemetry.Rejected(drain.Name, refused.Count, log);
+            _held.RemoveAll(refused.Contains);
+        }
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await base.StopAsync(cancellationToken);
+        // What's still buffered, once, as the process stops: best effort, as everything observed is.
+        if (registration.Options.Filter.TakesObserved)
+        {
+            try
+            {
+                using var last = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                last.CancelAfter(TimeSpan.FromSeconds(5));
+                await PassAsync(observed.Of(registration.Name), last.Token);
+            }
+            catch (Exception e)
+            {
+                LogDeliveryFailed(log, e, registration.Name);
+            }
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The drain {Drain} couldn't take observed events; they're held and sent again")]
+    private static partial void LogDeliveryFailed(ILogger logger, Exception exception, string drain);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The drain {Drain} couldn't place its cursor as it started; its first run places it")]
+    private static partial void LogStartFailed(ILogger logger, Exception exception, string drain);
+}

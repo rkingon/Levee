@@ -296,6 +296,13 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
 
         /// <summary>Every aggregate this unit's saves wrote, once each: what its audit names.</summary>
         public HashSet<AuditedAggregate> Written { get; } = [];
+
+        /// <summary>
+        /// Each written aggregate's version as this unit found it (null when it added it) and as it left it (null when it removed
+        /// it): a chain a reader of the audit orders one aggregate's writes by, since the order transactions took their ids in isn't
+        /// the order they committed in.
+        /// </summary>
+        public Dictionary<AuditedAggregate, (uint? From, uint? To)> Versions { get; } = [];
     }
 
     /// <summary>An aggregate, by its root's type and key, compared as EF compares keys.</summary>
@@ -502,6 +509,8 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     /// <summary>Every aggregate the unit of work's saves have written so far.</summary>
     public static IReadOnlyCollection<AuditedAggregate> Written(DbContext db) => UnitOf(db).Written;
 
+    public static IReadOnlyDictionary<AuditedAggregate, (uint? From, uint? To)> Versions(DbContext db) => UnitOf(db).Versions;
+
     private static Unit UnitOf(DbContext db) =>
         Units.TryGetValue(db, out var unit) ? unit : throw new InvalidOperationException("Changes are saved only inside an operation's unit of work.");
 
@@ -545,6 +554,10 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
                 if (AuditedAggregate.Of(root.Entry) is { } audited)
                 {
                     unit.Written.Add(audited);
+                    uint? to = root.State == EntityState.Deleted ? null : (uint)Token(root.Entry).CurrentValue!;
+                    unit.Versions[audited] = unit.Versions.TryGetValue(audited, out var first)
+                        ? (first.From, to)
+                        : (root.State == EntityState.Added ? null : root.Version, to);
                 }
             }
         }
@@ -724,7 +737,12 @@ internal readonly record struct AuditedAggregate(string Relation, string Id)
         });
     }
 
-    public static string Json(IEnumerable<AuditedAggregate> aggregates) =>
-        new System.Text.Json.Nodes.JsonArray([.. aggregates.Select(a => new System.Text.Json.Nodes.JsonObject { ["relation"] = a.Relation, ["id"] = a.Id })])
-            .ToJsonString();
+    public static string Json(IEnumerable<AuditedAggregate> aggregates, IReadOnlyDictionary<AuditedAggregate, (uint? From, uint? To)>? versions = null) =>
+        new System.Text.Json.Nodes.JsonArray([.. aggregates.Select(a => new System.Text.Json.Nodes.JsonObject
+        {
+            ["relation"] = a.Relation,
+            ["id"] = a.Id,
+            ["version_from"] = versions?.TryGetValue(a, out var v) == true ? v.From : null,
+            ["version_to"] = versions?.TryGetValue(a, out var w) == true ? w.To : null,
+        })]).ToJsonString();
 }

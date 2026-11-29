@@ -77,7 +77,7 @@ public static class LeveeEndpointRouteBuilderExtensions
             }
             // Sent twice is a key, as an empty one is: the dispatcher refuses either rather than guessing which was meant.
             var key = http.Request.Headers["Idempotency-Key"] is { Count: > 0 } sent ? (sent.Count == 1 ? sent[0] ?? "" : "") : null;
-            var result = await dispatcher.SendFromClientAsync(name, input, caller, key, http.RequestAborted);
+            var result = await dispatcher.SendFromClientAsync(Entry.Http, name, input, caller, key, http.RequestAborted);
             return result.IsSuccess ? Results.Json(result.Value, LeveeJson.Options) : Fail(result.Error, http, options);
         });
         group.MapGet("{name}/events", async (string name, string? input, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
@@ -100,7 +100,7 @@ public static class LeveeEndpointRouteBuilderExtensions
                     return Fail(Error.InvalidInput(e), http, options);
                 }
             }
-            var opened = await dispatcher.OpenFromClientAsync(name, parsed, caller, http.RequestAborted);
+            var opened = await dispatcher.OpenFromClientAsync(Entry.Http, name, parsed, caller, http.RequestAborted);
             if (!opened.IsSuccess)
             {
                 return Fail(opened.Error, http, options);

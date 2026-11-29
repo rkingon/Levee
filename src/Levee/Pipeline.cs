@@ -78,6 +78,42 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     public TPrincipal PrincipalAs<TPrincipal>()
         where TPrincipal : Principal =>
         Principal as TPrincipal ?? throw new InvalidOperationException($"{Descriptor.Name} runs as a {Principal.GetType().Name}, not a {typeof(TPrincipal).Name}.");
+
+    private readonly List<TrackedEvent> _tracked = [];
+
+    /// <summary>
+    /// A product event of the app's own (a <see cref="ProductEventAttribute"/> record), redacted as it's tracked. A write's
+    /// commits with its audit record, so a rollback sends nothing; a read's is observed once the read succeeds. Its type is
+    /// what makes it one: a name and a bag of properties would compile with a typo and couldn't be redacted (LEVEE119).
+    /// </summary>
+    public void Track<TEvent>(TEvent productEvent)
+        where TEvent : class
+    {
+        ArgumentNullException.ThrowIfNull(productEvent);
+        var type = productEvent.GetType();
+        if (!EventFacts.Declared(type))
+        {
+            throw new InvalidOperationException($"{Descriptor.Name} tracked a {type.Name}, which isn't a product event, so nothing names it or redacts it. "
+                + $"Fix: declare it a [ProductEvent] record in Contracts, its members in the contract language: [ProductEvent] public sealed record {type.Name}(...).");
+        }
+        var tracked = new TrackedEvent(type, EventFacts.EventOf(type), LeveeJson.Redact(productEvent, type, LeveeJson.Options));
+        lock (_tracked)
+        {
+            _tracked.Add(tracked);
+        }
+    }
+
+    /// <summary>What the handler tracked, in order.</summary>
+    internal IReadOnlyList<TrackedEvent> Tracked
+    {
+        get
+        {
+            lock (_tracked)
+            {
+                return [.. _tracked];
+            }
+        }
+    }
 }
 
 public sealed class SubscriptionContext(Principal principal, OperationDescriptor descriptor, WorkScope scope) : ICallContext
@@ -207,7 +243,59 @@ internal interface IAmbientTransaction
     (System.Data.Common.DbConnection Connection, System.Data.Common.DbTransaction Transaction)? Current { get; }
 }
 
-internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subject, string Operation, string Input);
+/// <summary>
+/// One write's audit record: who, what, where, its input and result redacted, and how it came in (<see cref="Facts"/>), which
+/// product events are read from.
+/// </summary>
+internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subject, string Operation, string Input)
+{
+    public string? Result { get; init; }
+    public SubjectKind SubjectKind { get; init; }
+    public Entry Entry { get; init; }
+    public string? Credential { get; init; }
+    public string? TraceId { get; init; }
+    public string? AppVersion { get; init; }
+    public IReadOnlyList<TrackedEvent> Events { get; init; } = [];
+
+    /// <summary>
+    /// The stamps beyond the five every installation keeps, as one JSON object for <c>levee_audit_write</c>: a stamp a later
+    /// release adds is another member, never another signature.
+    /// </summary>
+    public string Facts()
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer = new System.Text.Json.Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            if (Result is not null)
+            {
+                writer.WritePropertyName("result");
+                writer.WriteRawValue(Result);
+            }
+            writer.WriteString("subject_kind", EventFacts.Name(SubjectKind));
+            writer.WriteString("entry", EventFacts.Name(Entry));
+            writer.WriteString("credential", Credential);
+            writer.WriteString("trace_id", TraceId);
+            writer.WriteString("app_version", AppVersion);
+            if (Events.Count > 0)
+            {
+                writer.WriteStartArray("events");
+                foreach (var each in Events)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("event", each.Name);
+                    writer.WriteString("type", EventFacts.TypeName(each.Type));
+                    writer.WritePropertyName("properties");
+                    writer.WriteRawValue(each.Properties);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+            }
+            writer.WriteEndObject();
+        }
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+}
 
 /// <summary>
 /// A retried write's key: one request, by who sent it, what to, and the hash of its input. <paramref name="Replayable"/> says

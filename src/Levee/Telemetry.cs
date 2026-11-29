@@ -49,23 +49,28 @@ internal sealed class Observation : ITransactionWitness, IDisposable
     private readonly OperationCatalog _catalog;
     private readonly TimeProvider _time;
     private readonly ILogger _log;
+    private readonly ObservedEvents? _events;
     private readonly long _started;
     private bool _ended;
 
-    private Observation(Call call, OperationDescriptor operation, Principal? principal, Sender? sentFrom, OperationCatalog catalog, TimeProvider time,
-        ILogger log, AmbientOperation.Restore outside, Activity? before, Activity? activity)
+    private Observation(Call call, OperationDescriptor operation, Principal? principal, Sender? sentFrom, Entry entry, OperationCatalog catalog, TimeProvider time,
+        ILogger log, ObservedEvents? events, AmbientOperation.Restore outside, Activity? before, Activity? activity)
     {
         Call = call;
         Operation = operation;
         Principal = principal;
         SentFrom = sentFrom;
+        Entry = entry;
         _catalog = catalog;
         _time = time;
         _log = log;
+        _events = events;
         _outside = outside;
         _before = before;
         _activity = activity;
         _started = time.GetTimestamp();
+        At = time.GetUtcNow();
+        TraceId = (activity ?? before)?.TraceId.ToHexString();
     }
 
     /// <summary>
@@ -75,16 +80,36 @@ internal sealed class Observation : ITransactionWitness, IDisposable
     /// a handler sending another operation) never runs as that handler's, nor is any listener told it as that handler's.
     /// <paramref name="sentFrom"/> is what sent it from inside another call, read before anything of this one ran.
     /// </summary>
-    public static Observation Start(Call call, OperationDescriptor operation, Principal? principal, Sender? sentFrom, OperationCatalog catalog,
-        TimeProvider time, ILogger log, ActivityContext enqueuedBy = default)
+    public static Observation Start(Call call, OperationDescriptor operation, Principal? principal, Sender? sentFrom, Entry entry, OperationCatalog catalog,
+        TimeProvider time, ILogger log, ObservedEvents? events, ActivityContext enqueuedBy = default)
     {
         var outside = AmbientOperation.Suspend();
         var before = Activity.Current;
         var activity = Telemetry.Start(call == Call.Recheck ? $"{operation.Name} recheck" : operation.Name, Telemetry.Links(enqueuedBy), before, log);
         activity?.SetTag(Telemetry.Tag.Operation, operation.Name);
         activity?.SetTag(Telemetry.Tag.Call, Telemetry.Name(call));
-        return new Observation(call, operation, principal, sentFrom, catalog, time, log, outside, before, activity);
+        return new Observation(call, operation, principal, sentFrom, entry, catalog, time, log, events, outside, before, activity);
     }
+
+    /// <summary>The entry point that sent it.</summary>
+    public Entry Entry { get; }
+
+    public DateTimeOffset At { get; }
+
+    /// <summary>The trace it's in: its own span's, or what was current when Levee records none.</summary>
+    public string? TraceId { get; }
+
+    /// <summary>Whether anything reads what's observed beyond the span and metric: what's costly to keep (a read's result) is kept only then.</summary>
+    public bool Drained => _events is not null;
+
+    /// <summary>Its input, redacted, once it was read.</summary>
+    public string? Input { get; set; }
+
+    /// <summary>A read's result, redacted, kept only while <see cref="Drained"/>: a write's is in its audit record.</summary>
+    public string? Result { get; set; }
+
+    /// <summary>What a read's handler tracked: a write's commit with its audit record.</summary>
+    public IReadOnlyList<TrackedEvent> Tracked { get; set; } = [];
 
     public Call Call { get; }
 
@@ -142,7 +167,22 @@ internal sealed class Observation : ITransactionWitness, IDisposable
         }
         _ended = true;
         Error = error;
-        Telemetry.Record(this, _activity, _catalog, _time.GetElapsedTime(_started), _log);
+        var elapsed = _time.GetElapsedTime(_started);
+        Telemetry.Record(this, _activity, _catalog, elapsed, _log);
+        if (_events is not null)
+        {
+            try
+            {
+                foreach (var each in ObservedFacts.Of(this, elapsed, _events.AppVersion))
+                {
+                    _events.Publish(each);
+                }
+            }
+            catch (Exception e)
+            {
+                Telemetry.ObservedFailed(_log, e, Operation.Name);
+            }
+        }
     }
 
     public void Dispose()
@@ -378,4 +418,81 @@ internal static partial class Telemetry
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "A listener of Levee's telemetry failed as it was told of {Span}; the call it observes goes on")]
     private static partial void LogListenerFailed(ILogger logger, Exception exception, string span);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The product events of {Operation} couldn't be observed; the call goes on")]
+    internal static partial void ObservedFailed(ILogger logger, Exception exception, string operation);
+
+    private static Counter<long>? _rejected;
+
+    /// <summary>Product events a drain said it will never take: recorded and skipped.</summary>
+    internal static void Rejected(string drain, long count, ILogger log)
+    {
+        try
+        {
+            var counter = Volatile.Read(ref _rejected) ?? Interlocked.CompareExchange(ref _rejected,
+                Meter.CreateCounter<long>("levee.events.rejected", "{event}", "Product events a drain rejected for good: recorded in levee_event_rejected and skipped."), null) ?? _rejected;
+            counter!.Add(count, new KeyValuePair<string, object?>("levee.drain", drain));
+        }
+        catch (Exception e)
+        {
+            LogListenerFailed(log, e, "levee.events.rejected");
+        }
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DrainLag> Lags = new(StringComparer.Ordinal);
+    private static int _lagGauges;
+
+    /// <summary>
+    /// A drain's lag, read by two gauges for as long as the process runs: <c>levee.events.lag</c>, the age in seconds of its
+    /// next undelivered committed event, and <c>levee.events.held</c>, 1 while what it could deliver next is held back by a
+    /// transaction still running (the xmin bound), 0 otherwise.
+    /// </summary>
+    internal static DrainLag Lag(string drain, ILogger log)
+    {
+        var lag = Lags.GetOrAdd(drain, d => new DrainLag(d));
+        if (Interlocked.Exchange(ref _lagGauges, 1) == 0)
+        {
+            try
+            {
+                Meter.CreateObservableGauge("levee.events.lag", () => Lags.Values.Select(l =>
+                    new Measurement<double>(l.Seconds, new KeyValuePair<string, object?>("levee.drain", l.Drain))), "s",
+                    "How old each drain's next undelivered committed event is: 0 when it's caught up.");
+                Meter.CreateObservableGauge("levee.events.held", () => Lags.Values.Select(l =>
+                    new Measurement<int>(l.Held ? 1 : 0, new KeyValuePair<string, object?>("levee.drain", l.Drain))), "{drain}",
+                    "1 while a drain's next committed event is held back by a transaction still running (the oldest one's xmin), 0 otherwise.");
+            }
+            catch (Exception e)
+            {
+                LogListenerFailed(log, e, "levee.events.lag");
+            }
+        }
+        return lag;
+    }
+
+    private static Counter<long>? _dropped;
+
+    /// <summary>Observed product events the buffer had no room for: what a crash or a slow drain cost, as a metric beside the events.dropped event.</summary>
+    internal static void Dropped(string drain, long count, ILogger log)
+    {
+        try
+        {
+            var counter = Volatile.Read(ref _dropped) ?? Interlocked.CompareExchange(ref _dropped,
+                Meter.CreateCounter<long>("levee.events.dropped", "{event}", "Observed product events dropped because the drain's buffer was full."), null) ?? _dropped;
+            counter!.Add(count, new KeyValuePair<string, object?>("levee.drain", drain));
+        }
+        catch (Exception e)
+        {
+            LogListenerFailed(log, e, "levee.events.dropped");
+        }
+    }
+}
+
+/// <summary>A drain's lag as its last read of the audit found it.</summary>
+internal sealed class DrainLag(string drain)
+{
+    public string Drain { get; } = drain;
+
+    public double Seconds { get; set; }
+
+    public bool Held { get; set; }
 }
