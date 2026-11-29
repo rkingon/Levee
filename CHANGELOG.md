@@ -21,6 +21,7 @@ Fixes to alpha.4, from its published repair shop trial ([repair-shop.alpha4-publ
 - `dotnet levee db isolate` and `share` take a table and column as the model maps them, case kept (`WorkOrders ShopId`).
 
 ### Documentation
+- `docs/jobs.md`'s process example declares its input beside the process, in Application, where LEVEE115 wants it.
 
 ## 0.0.1-alpha.4 (2026-11-28)
 
