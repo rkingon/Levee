@@ -61,12 +61,29 @@ internal sealed record ProviderAction(string Name, Acts Acts, string? KeyHeader,
     public const string StandardKeyHeader = "Idempotency-Key";
 }
 
-/// <summary>What a typed client's registration refuses, before the app's first operation.</summary>
+/// <summary>What a typed client refuses: as it's registered (a <see cref="StartupCheck"/>), and as an action is sent, before anything leaves.</summary>
 internal static class ProviderChecks
 {
     public static readonly StartupCheck KeyHeaderUnkeyed = new("Vendor calls",
         "{0}.{1} acts {2} and names a key header, {3}: a key is what an Acts.ByKey action is held by. "
         + "Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.");
+
+    public static readonly RunTimeCheck KeyHeaderSetByHand = new("Vendor calls",
+        "{0} {1} sends its key in {2}, and was sent with that header set by WithHeader: a key has one value, the one it's held to. "
+        + "Fix: send the key WithIdempotencyKey(...) alone.");
+
+    public static readonly RunTimeCheck KeyMissing = new("Vendor calls",
+        "{0} {1} is held to its key, and was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. "
+        + "Fix: send it WithIdempotencyKey(sendId), the send id taken from what the operation was asked (its job's input), the same on every run.");
+
+    public static readonly RunTimeCheck KeyUnexpected = new("Vendor calls",
+        "{0} {1} acts {2}, and was sent with an idempotency key, which it has no header for. "
+        + "Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key.");
+
+    public static readonly RunTimeCheck ActsOutsideExternal = new("Vendor calls",
+        "{0} {1} changes the vendor's state (Acts.{2}), and {3}: what an operation does outside the platform is declared in the catalog. "
+        + "Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]; "
+        + "or, if it changes nothing at the vendor (a lookup, a quote), declare it [ProviderAction(..., Acts.Reads)].");
 }
 
 /// <summary>A typed client's actions, by the name of the method that sends as each: what a send is told by its caller's name.</summary>

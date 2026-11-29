@@ -4,6 +4,34 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Levee;
 
+/// <summary>What a call sent from inside another is refused for, before the sent operation's handler runs.</summary>
+internal static class SendChecks
+{
+    private const string Area = "Operations & the pipeline";
+
+    public static readonly RunTimeCheck SentAfterItEnded = new(Area,
+        "{0} was sent from {1}: it acts for no call, so nothing holds what it sends to anyone's contract. Fix: send it "
+        + "from the handler, awaited before the handler returns; work that runs after an operation is a job it enqueues (IJobs).");
+
+    public static readonly RunTimeCheck CheckSendsEffects = new(Area,
+        "{0}, which declares {1}, was sent from {2}: a check has no effects, and the call it checks is retried as "
+        + "what that call declares. Fix: send {0} from the handler of an operation that declares {1}.");
+
+    public static readonly RunTimeCheck SendsBeyondItsEffects = new(Area,
+        "{0} sends {1}, which declares {2}, and {0} doesn't: what an operation sends is what it does, and "
+        + "{0}'s callers retry it as what it declares. Fix: declare {2} on {0}, or send {1} from an operation that does.");
+
+    public static readonly RunTimeCheck ProcessSendsUnrepeatable = new(Area,
+        "{0} sent {1}, which declares that repeating it isn't safe ({2}): a process runs at least once, from "
+        + "the top after a failure or a snooze, so it would send {1} again, and what it did committed on its own. Fix: declare "
+        + "{1} Idempotent (a repeat leaves the same state) or Conflicts (a repeat is refused), as a job's operation is.");
+
+    public static readonly RunTimeCheck SendsLessRepeatable = new(Area,
+        "{0} may be run again and {1}, which it sends, may not ({2}): a repeat of {0} would send "
+        + "{1} again, and what it did committed on its own. Fix: declare {0} no safer to repeat than {1}, or make "
+        + "{1} as safe to repeat as {0}.");
+}
+
 /// <summary>
 /// What sent a call from inside another: an operation's handler, a call's check (its access policy, an admission, an
 /// authorization asked alone), a process's run, or a task one of them left running after it ended. What an operation does is
@@ -36,26 +64,19 @@ internal sealed record Sender(string Name, Effects Effects, bool MayRunAgain, Se
     {
         if (By == Kind.Ended)
         {
-            return $"{sent.Name} was sent from {Name}: it acts for no call, so nothing holds what it sends to anyone's contract. Fix: send it "
-                + "from the handler, awaited before the handler returns; work that runs after an operation is a job it enqueues (IJobs).";
+            return SendChecks.SentAfterItEnded.Format(sent.Name, Name);
         }
         var beyond = sent.Effects & ~Effects & ~Effects.Read;
         if (beyond != Effects.None)
         {
             return By == Kind.Check
-                ? $"{sent.Name}, which declares {beyond}, was sent from {Name}: a check has no effects, and the call it checks is retried as "
-                    + $"what that call declares. Fix: send {sent.Name} from the handler of an operation that declares {beyond}."
-                : $"{Name} sends {sent.Name}, which declares {beyond}, and {Name} doesn't: what an operation sends is what it does, and "
-                    + $"{Name}'s callers retry it as what it declares. Fix: declare {beyond} on {Name}, or send {sent.Name} from an operation that does.";
+                ? SendChecks.CheckSendsEffects.Format(sent.Name, beyond, Name)
+                : SendChecks.SendsBeyondItsEffects.Format(Name, sent.Name, beyond);
         }
         return MayRunAgain && !sent.MayRunAgain
             ? By == Kind.Process
-                ? $"{Name} sent {sent.Name}, which declares that repeating it isn't safe ({sent.Idempotency}): a process runs at least once, from "
-                    + $"the top after a failure or a snooze, so it would send {sent.Name} again, and what it did committed on its own. Fix: declare "
-                    + $"{sent.Name} Idempotent (a repeat leaves the same state) or Conflicts (a repeat is refused), as a job's operation is."
-                : $"{Name} may be run again and {sent.Name}, which it sends, may not ({sent.Idempotency}): a repeat of {Name} would send "
-                    + $"{sent.Name} again, and what it did committed on its own. Fix: declare {Name} no safer to repeat than {sent.Name}, or make "
-                    + $"{sent.Name} as safe to repeat as {Name}."
+                ? SendChecks.ProcessSendsUnrepeatable.Format(Name, sent.Name, sent.Idempotency)
+                : SendChecks.SendsLessRepeatable.Format(Name, sent.Name, sent.Idempotency)
             : null;
     }
 }

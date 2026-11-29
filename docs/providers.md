@@ -340,8 +340,8 @@ handler, which a test of the adapter alone runs in none of, so one is declared b
   action that isn't keyed ([startup checks](reference/startup-checks.md#vendor-calls)), a client registered twice, or
   options out of bounds stop the app as it composes.
 - **The send:** an action that acts, sent from anything but an External operation's handler; a keyed one without its key,
-  or another with one; a request off its provider's origin; a handler that moves it or changes its key. Each is thrown
-  before anything leaves.
+  or another with one ([run-time checks](reference/run-time-checks.md#vendor-calls)); a request off its provider's
+  origin; a handler that moves it or changes its key. Each is thrown before anything leaves.
 
 `src/Shared/VendorBodies.cs` is LEVEE023's own predicate for a body, compiled into both the analyzer and the client, so
 its refusal is the rule's message rather than a startup check.

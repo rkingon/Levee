@@ -268,7 +268,9 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   below keep it) and links each open question it named to its decision. The catalog's start refusals (a contract outside
   the language, a default the wire can't write back, a read answering a `[Secret]`, an External operation not declared
   `Idempotent`, a value object written as an enum) and a typed client's key header on an unkeyed action are declared on
-  the [startup checks](docs/reference/startup-checks.md), their messages unchanged.
+  the [startup checks](docs/reference/startup-checks.md); a keyed send's key refusals, an action that acts sent outside an
+  External operation, and what a call may send from inside another, on the [run-time
+  checks](docs/reference/run-time-checks.md). Their messages are unchanged.
 
 ## 0.0.1-alpha.4.2 (2026-11-28)
 
