@@ -92,7 +92,7 @@ public sealed class WebRoleTests
 
         var output = await Probe.CompileAsync("Web", "public static class Mine;", "App", Levee, data.Reference());
 
-        Assert.Equal(refused, Messages(output, "LEVEE002").Any(m => m.Contains($"may not reference {package}, which reaches the database or the queue", StringComparison.Ordinal)));
+        Assert.Equal(refused, Messages(output, "LEVEE008").Any(m => m.Contains($"may not reference {package}, which reaches the database or the queue", StringComparison.Ordinal)));
     }
 
     [Theory]
@@ -105,6 +105,145 @@ public sealed class WebRoleTests
         var output = await Probe.CompileAsync(role, "public static class Mine;", "App", Levee, data.Reference());
 
         Assert.DoesNotContain("LEVEE002", output.Ids);
+        Assert.DoesNotContain("LEVEE008", output.Ids);
+    }
+
+    [Theory]
+    [InlineData("Microsoft.AspNetCore", false)]
+    [InlineData("Microsoft.AspNetCore.Components.Web", false)]
+    [InlineData("Microsoft.AspNetCore.Authentication.OpenIdConnect", false)]
+    [InlineData("Microsoft.IdentityModel.Protocols.OpenIdConnect", false)]
+    [InlineData("Microsoft.Extensions.Http", false)]
+    [InlineData("Microsoft.Extensions.Hosting", false)]
+    [InlineData("Microsoft.JSInterop", false)]
+    [InlineData("Microsoft.Net.Http.Headers", false)]
+    [InlineData("System.Text.Json", false)]
+    [InlineData("Levee.Web", false)]
+    [InlineData("OpenTelemetry", false)]
+    [InlineData("OpenTelemetry.Exporter.OpenTelemetryProtocol", false)]
+    [InlineData("Stripe.net", true)]
+    [InlineData("AWSSDK.S3", true)]
+    [InlineData("Markdig", true)]
+    [InlineData("StackExchange.Redis", true)]
+    [InlineData("Microsoft.AspNetCoreX", true)]
+    [InlineData("OpenTelemetryX", true)]
+    [InlineData("Levee.Testing", true)]
+    public async Task A_webs_packages_are_ASP_NET_Core_Levee_Client_and_OpenTelemetry(string package, bool refused)
+    {
+        var library = await Probe.CompileAsync(new Probe.Settings(""), "public static class Library;", package);
+
+        var output = await Probe.CompileAsync("Web", "public static class Mine;", "App", Levee, library.Reference());
+
+        Assert.Equal(refused, Messages(output, "LEVEE008").Any(m => m.StartsWith($"A Web project may not reference {package}: a web is ASP.NET Core", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("Markdig", "Markdig", false)]
+    [InlineData("Humanizer.Core", "Humanizer*", false)]
+    [InlineData("Markdig", "Humanizer*", true)]
+    public async Task A_web_admits_a_pure_library_by_name(string package, string allowed, bool refused)
+    {
+        var library = await Probe.CompileAsync(new Probe.Settings(""), "public static class Library;", package);
+
+        var output = await Probe.CompileAsync(new Probe.Settings("Web", new Dictionary<string, string> { ["LeveeAllowedReferences"] = allowed }),
+            "public static class Mine;", "App", Levee, library.Reference());
+
+        Assert.Equal(refused, output.Ids.Contains("LEVEE008"));
+    }
+
+    [Theory]
+    [InlineData("Npgsql", true)]
+    [InlineData("Microsoft.EntityFrameworkCore*", true)]
+    [InlineData("Levee.EntityFrameworkCore", true)]
+    [InlineData("Levee.Oxbow", true)]
+    [InlineData("Levee.Http", true)]
+    [InlineData("Levee.*", true)]
+    [InlineData("Oxbow", true)]
+    [InlineData("Microsoft.*", true)]
+    [InlineData("*", true)]
+    [InlineData("Markdig", false)]
+    [InlineData("Humanizer*", false)]
+    [InlineData("Microsoft.AspNetCore.*", false)]
+    public async Task A_webs_allowed_references_admit_nothing_that_reaches_data_a_vendor_or_the_dispatcher(string entry, bool refused)
+    {
+        var output = await Probe.CompileAsync(new Probe.Settings("Web", new Dictionary<string, string> { ["LeveeAllowedReferences"] = entry }),
+            "public static class Mine;", "App", Levee);
+
+        Assert.Equal(refused, Messages(output, "LEVEE008").Any(m => m.Contains($"<LeveeAllowedReferences> admits only pure libraries, and {entry} reaches", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("Levee.AspNetCore")]
+    [InlineData("Levee.Mcp")]
+    public async Task A_web_that_serves_the_catalog_is_a_Host(string package)
+    {
+        var projection = await Probe.CompileAsync(new Probe.Settings(""), "public static class Projection;", package);
+
+        var web = await Probe.CompileAsync("Web", "public static class Mine;", "App", Levee, projection.Reference());
+        var host = await Probe.CompileAsync("Host", "public static class Mine;", "App", Levee, projection.Reference());
+
+        Assert.Contains(Messages(web, "LEVEE002"), m => m.StartsWith($"A Web project may not reference {package}, which projects the catalog through an in-process Dispatcher", StringComparison.Ordinal));
+        Assert.DoesNotContain("LEVEE008", web.Ids);
+        Assert.DoesNotContain("LEVEE002", host.Ids);
+    }
+
+    // Data protection's own shape, as ASP.NET Core declares it: a key ring persisted and protected by extensions on its builder.
+    private static async Task<MetadataReference> DataProtection() =>
+        (await Probe.CompileAsync(new Probe.Settings(""), """
+            using System.IO;
+            using System.Security.Cryptography.X509Certificates;
+
+            namespace Microsoft.AspNetCore.DataProtection;
+
+            public interface IDataProtectionBuilder;
+
+            public static class DataProtectionBuilderExtensions
+            {
+                public static IDataProtectionBuilder PersistKeysToFileSystem(this IDataProtectionBuilder builder, DirectoryInfo directory) => builder;
+
+                public static IDataProtectionBuilder ProtectKeysWithCertificate(this IDataProtectionBuilder builder, X509Certificate2 certificate) => builder;
+            }
+            """, "Microsoft.AspNetCore.DataProtection")).Reference();
+
+    [Fact]
+    public async Task A_web_persists_and_protects_data_protections_key_ring()
+    {
+        var output = await Web("""
+            using System.Security.Cryptography.X509Certificates;
+            using Microsoft.AspNetCore.DataProtection;
+
+            public static class Keys
+            {
+                public static IDataProtectionBuilder Ring(IDataProtectionBuilder keys, string password) =>
+                    keys.PersistKeysToFileSystem(new DirectoryInfo("/keys"))
+                        .ProtectKeysWithCertificate(X509CertificateLoader.LoadPkcs12FromFile("/keys/ring.pfx", password));
+            }
+            """, await DataProtection());
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Theory]
+    [InlineData("""keys.PersistKeysToFileSystem(new DirectoryInfo(File.ReadAllText("/keys/where")))""", "File")]
+    [InlineData("""Ring(keys, File.ReadAllText("/keys/password"))""", "File")]
+    [InlineData("""Ring(keys, new DirectoryInfo("/keys").FullName)""", "DirectoryInfo")]
+    [InlineData("""Ring(keys, X509CertificateLoader.LoadPkcs12FromFile("/keys/ring.pfx", null).Subject)""", "X509CertificateLoader.LoadPkcs12FromFile")]
+    public async Task A_web_does_no_IO_beside_its_key_ring(string call, string io)
+    {
+        var output = await Web($$"""
+            using System.Security.Cryptography.X509Certificates;
+            using Microsoft.AspNetCore.DataProtection;
+
+            public static class Keys
+            {
+                public static object Go(IDataProtectionBuilder keys) => {{call}};
+
+                private static IDataProtectionBuilder Ring(IDataProtectionBuilder keys, string password) =>
+                    keys.PersistKeysToFileSystem(new DirectoryInfo("/keys"));
+            }
+            """, await DataProtection());
+
+        Assert.Contains(Messages(output, "LEVEE012"), m => m.StartsWith($"{io} does I/O of its own in a Web project", StringComparison.Ordinal));
     }
 
     [Theory]

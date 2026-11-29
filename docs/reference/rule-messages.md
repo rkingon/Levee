@@ -22,7 +22,7 @@ A … project may not reference Levee.Http, the provider client: a vendor is rea
 ```
 
 ```text wrap
-A Web project may not reference …, which reaches the database or the queue: a web does no I/O of its own, and reaches the platform only through Levee.Client. Fix: remove the reference; send the operation that reads or writes the data through the LeveeClient (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform), the browser's credentials forwarded by a DelegatingHandler added to what that returns), and let its handler reach the data through the unit of work, or the queue through IJobs
+A Web project may not reference …, which projects the catalog through an in-process Dispatcher: a process that serves the operations holds the platform, so it's a Host, not a web. Fix: remove the reference; a web reaches the platform through Levee.Client (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform)); a process that serves /ops or MCP is a Host
 ```
 
 ```text wrap
@@ -71,7 +71,15 @@ Suppressing …: …. Fix: change the code to follow the rule. While an app migr
 … can be changed from outside aggregate root …. Fix: make its setter private (or init), expose a collection as IReadOnlyList<T> over a private List<T>, and change state through a method on … that enforces its invariants
 ```
 
-## LEVEE008: Inner roles reference only the BCL and abstractions
+## LEVEE008: The core and a web reference only the packages they may
+
+```text wrap
+A Web project may not reference …, which reaches the database or the queue: a web does no I/O of its own, and reaches the platform only through Levee.Client. Fix: remove the reference; send the operation that reads or writes the data through the LeveeClient (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform), the browser's credentials forwarded by a DelegatingHandler added to what that returns), and let its handler reach the data through the unit of work, or the queue through IJobs
+```
+
+```text wrap
+A Web project may not reference …: a web is ASP.NET Core, Microsoft.Extensions, OpenTelemetry and Levee.Client, and reaches the platform only through Levee.Client. Fix: a vendor capability a page needs is a port in Application, implemented by an Adapter, and the web sends the operation whose handler takes it through the LeveeClient; a pure library of values and functions (no I/O, like Markdig or Humanizer) goes in <LeveeAllowedReferences>; a browser script (Stripe.js) is the page's, outside this rule
+```
 
 ```text wrap
 A … project may not reference …: …

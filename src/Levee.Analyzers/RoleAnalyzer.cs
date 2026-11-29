@@ -7,9 +7,10 @@ namespace Levee.Analyzers;
 /// <summary>
 /// LEVEE001: a project that uses Levee declares its role. LEVEE002: it references only the roles its own may. LEVEE008: a
 /// Kernel, Contracts, Domain or Application project references nothing beyond the BCL, Microsoft.Extensions abstractions,
-/// Levee and the pure libraries <c>LeveeAllowedReferences</c> names. LEVEE009: nothing it references uses Levee without
-/// Levee's rules. LEVEE017: a Tool is a process. LEVEE002 holds Levee.Http, the provider client, to the roles that reach a
-/// vendor or compose what does, and keeps what reaches the database or the queue out of a Web.
+/// Levee and the pure libraries <c>LeveeAllowedReferences</c> names; a Web nothing beyond those, ASP.NET Core's shared
+/// framework, Levee.Client and OpenTelemetry. LEVEE009: nothing it references uses Levee without Levee's rules. LEVEE017:
+/// a Tool is a process. LEVEE002 holds Levee.Http, the provider client, to the roles that reach a vendor or compose what
+/// does, and Levee.AspNetCore and Levee.Mcp to a Host.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RoleAnalyzer : DiagnosticAnalyzer
@@ -18,7 +19,7 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.NoRole, Descriptors.RoleReference, Descriptors.ProviderReference, Descriptors.PackageReference, Descriptors.Unanalyzed,
-            Descriptors.ToolProcess, Descriptors.WebData);
+            Descriptors.ToolProcess, Descriptors.WebHosts, Descriptors.WebData, Descriptors.WebPackage);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -52,12 +53,21 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
             ? list.Split([';', ','], StringSplitOptions.RemoveEmptyEntries).Select(e => e.Trim()).Where(e => e.Length > 0).ToArray()
             : [];
         var inner = Roles.IsInner(role);
+        var web = role == Role.Web;
         if (inner)
         {
-            foreach (var entry in allowed.Where(Framework))
+            foreach (var entry in allowed.Where(e => Admits(e, Frameworks)))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.PackageReference, Location.None, role, entry,
                     $"<LeveeAllowedReferences> admits only pure libraries, and {entry} is framework. Fix: remove {entry} from <LeveeAllowedReferences> (what an allowed abstractions package brings with it is already allowed); take settings as a plain record Composition binds, and declare a port in Application for anything {entry} does, implemented in an Adapter"));
+            }
+        }
+        if (web)
+        {
+            foreach (var entry in allowed.Where(e => Admits(e, WebBarred)))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.PackageReference, Location.None, role, entry,
+                    $"<LeveeAllowedReferences> admits only pure libraries, and {entry} reaches the database, the queue, a vendor or the dispatcher. Fix: remove {entry} from <LeveeAllowedReferences>; a web reaches the platform only through Levee.Client, sending the operation whose handler does what {entry} would"));
             }
         }
         foreach (var assembly in context.Compilation.SourceModule.ReferencedAssemblySymbols)
@@ -80,7 +90,12 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
                 }
                 continue;
             }
-            if (role == Role.Web && ReachesData(assembly.Name))
+            if (web && assembly.Name is "Levee.AspNetCore" or "Levee.Mcp")
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebHosts, Location.None, assembly.Name));
+                continue;
+            }
+            if (web && ReachesData(assembly.Name))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebData, Location.None, assembly.Name));
                 continue;
@@ -99,26 +114,42 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.PackageReference, Location.None, role, assembly.Name,
                     $"it holds only the BCL, Microsoft.Extensions abstractions and Levee. Fix: declare a port in Application for what {assembly.Name} does, and use {assembly.Name} in the Adapter that implements it. Only a pure library of values and functions (no I/O, caching, clients or framework, like NodaTime) belongs in <LeveeAllowedReferences>"));
             }
+            else if (web && !IsBaseLibrary(assembly.Name) && !WebFramework(assembly.Name) && !allowed.Any(a => Matches(a, assembly.Name)))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebPackage, Location.None, assembly.Name));
+            }
         }
     }
 
     private static readonly string[] Frameworks =
         ["Microsoft.Extensions.", "Microsoft.AspNetCore", "Microsoft.EntityFrameworkCore", "Microsoft.Data.", "Npgsql", "Levee."];
 
-    /// <summary>An allowed entry that admits a framework, as a name or by a wildcard wide enough to cover one.</summary>
-    private static bool Framework(string entry)
+    /// <summary>An allowed entry that admits one of <paramref name="barred"/>, as a name or by a wildcard wide enough to cover one.</summary>
+    private static bool Admits(string entry, string[] barred)
     {
         var wildcard = entry.EndsWith("*", StringComparison.Ordinal);
         var prefix = wildcard ? entry.Substring(0, entry.Length - 1) : entry;
-        return Frameworks.Any(f => prefix.StartsWith(f, StringComparison.Ordinal) || (wildcard && f.StartsWith(prefix, StringComparison.Ordinal)));
+        return barred.Any(f => prefix.StartsWith(f, StringComparison.Ordinal) || (wildcard && f.StartsWith(prefix, StringComparison.Ordinal)));
     }
 
-    // A web is ASP.NET Core and whatever renders its pages, too many packages to allow by name, so it's held by what it may
-    // not reach: the database and the queue. A vendor's SDK can't be told from a UI library by its name; LEVEE012 holds its
-    // own code.
+    // Named apart from a web's allowlist, so a web that references one is told what it reaches.
     private static readonly string[] DataAccess =
         ["Microsoft.EntityFrameworkCore", "Npgsql", "Microsoft.Data.", "System.Data.SqlClient", "System.Data.Odbc", "System.Data.OleDb", "Dapper", "Oxbow",
             "Levee.EntityFrameworkCore", "Levee.Oxbow"];
+
+    // The shared framework is a web's already, so its <LeveeAllowedReferences> is held only from the data, a vendor and the dispatcher.
+    private static readonly string[] WebBarred = [.. DataAccess, "Levee.Http", "Levee.AspNetCore", "Levee.Mcp", "Levee.Testing"];
+
+    /// <summary>
+    /// ASP.NET Core's shared framework and what it brings (its auth handlers' token libraries among them), what a process
+    /// exports its own telemetry with, and the Levee packages a web is written against.
+    /// </summary>
+    private static bool WebFramework(string name) =>
+        name is "Microsoft.AspNetCore" or "Microsoft.JSInterop" or "Microsoft.Net.Http.Headers" or "Levee.Client" or "Levee.Web" or "OpenTelemetry"
+        || name.StartsWith("Microsoft.AspNetCore.", StringComparison.Ordinal)
+        || name.StartsWith("Microsoft.Extensions.", StringComparison.Ordinal)
+        || name.StartsWith("Microsoft.IdentityModel.", StringComparison.Ordinal)
+        || name.StartsWith("OpenTelemetry.", StringComparison.Ordinal);
 
     private static bool ReachesData(string name) =>
         DataAccess.Any(d => d.EndsWith(".", StringComparison.Ordinal)

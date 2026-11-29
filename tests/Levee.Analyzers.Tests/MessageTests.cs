@@ -68,7 +68,7 @@ public sealed class MessageTests
 
     [Theory]
     [InlineData("LEVEE012", "does I/O of its own in a Web project")]
-    [InlineData("LEVEE002", "which reaches the database or the queue")]
+    [InlineData("LEVEE008", "which reaches the database or the queue")]
     public void A_webs_own_IO_is_told_to_send_through_its_client(string id, string saying)
     {
         var fix = Fix(id, saying);
@@ -77,6 +77,25 @@ public sealed class MessageTests
         Assert.Contains("through the LeveeClient", fix, StringComparison.Ordinal);
         Assert.Contains("services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform)", fix, StringComparison.Ordinal);
         Assert.Contains("a DelegatingHandler added to what that returns", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_webs_package_is_told_where_a_vendor_a_pure_library_and_a_browser_script_go()
+    {
+        var fix = Fix("LEVEE008", "a web is ASP.NET Core");
+
+        Assert.Contains("a port in Application, implemented by an Adapter, and the web sends the operation whose handler takes it through the LeveeClient", fix, StringComparison.Ordinal);
+        Assert.Contains("(no I/O, like Markdig or Humanizer) goes in <LeveeAllowedReferences>", fix, StringComparison.Ordinal);
+        Assert.Contains("a browser script (Stripe.js) is the page's, outside this rule", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_web_that_serves_the_catalog_is_told_it_is_a_Host()
+    {
+        var fix = Fix("LEVEE002", "projects the catalog through an in-process Dispatcher");
+
+        Assert.Contains("a web reaches the platform through Levee.Client", fix, StringComparison.Ordinal);
+        Assert.Contains("a process that serves /ops or MCP is a Host", fix, StringComparison.Ordinal);
     }
 
     [Fact]

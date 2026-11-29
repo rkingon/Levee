@@ -34,9 +34,20 @@ internal static class Descriptors
         "A {0} project may not reference Levee.Http, the provider client: a vendor is reached by an adapter, behind a port, never by the core, a client or a web. Fix: remove the reference; declare a port in Application named for what the application needs from the vendor, and implement it in an Adapter project over a typed provider client (in an Infrastructure project when several adapters share the vendor); a Client or a Web sends the operation whose handler takes that port",
         WellKnownDiagnosticTags.CompilationEnd);
 
-    public static readonly DiagnosticDescriptor WebData = Rule(
+    /// <summary>Levee.AspNetCore and Levee.Mcp serve the catalog through an in-process Dispatcher: what references them is a Host.</summary>
+    public static readonly DiagnosticDescriptor WebHosts = Rule(
         "LEVEE002", "A role references only what it may",
+        "A Web project may not reference {0}, which projects the catalog through an in-process Dispatcher: a process that serves the operations holds the platform, so it's a Host, not a web. Fix: remove the reference; a web reaches the platform through Levee.Client (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform)); a process that serves /ops or MCP is a Host",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor WebData = Rule(
+        "LEVEE008", "The core and a web reference only the packages they may",
         "A Web project may not reference {0}, which reaches the database or the queue: a web does no I/O of its own, and reaches the platform only through Levee.Client. Fix: remove the reference; send the operation that reads or writes the data through the LeveeClient (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform), the browser's credentials forwarded by a DelegatingHandler added to what that returns), and let its handler reach the data through the unit of work, or the queue through IJobs",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor WebPackage = Rule(
+        "LEVEE008", "The core and a web reference only the packages they may",
+        "A Web project may not reference {0}: a web is ASP.NET Core, Microsoft.Extensions, OpenTelemetry and Levee.Client, and reaches the platform only through Levee.Client. Fix: a vendor capability a page needs is a port in Application, implemented by an Adapter, and the web sends the operation whose handler takes it through the LeveeClient; a pure library of values and functions (no I/O, like Markdig or Humanizer) goes in <LeveeAllowedReferences>; a browser script (Stripe.js) is the page's, outside this rule",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor ToolUses = Rule(
@@ -85,7 +96,7 @@ internal static class Descriptors
         "{0} can be changed from outside aggregate root {1}. Fix: make its setter private (or init), expose a collection as IReadOnlyList<T> over a private List<T>, and change state through a method on {1} that enforces its invariants");
 
     public static readonly DiagnosticDescriptor PackageReference = Rule(
-        "LEVEE008", "Inner roles reference only the BCL and abstractions",
+        "LEVEE008", "The core and a web reference only the packages they may",
         "A {0} project may not reference {1}: {2}",
         WellKnownDiagnosticTags.CompilationEnd);
 

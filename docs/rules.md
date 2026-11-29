@@ -46,15 +46,15 @@ behind a port. `Levee.Testing` is a test's alone.
 A Web is a process serving pages, beside Client: it references Kernel, Contracts, Client and other Web projects (an
 app's webs share their plumbing through a Web project of its own), and only a test or another web references it. It sees no
 Application, Domain or adapter, so it holds no logic of theirs: what a page shows, the platform answered, through
-`Levee.Client`. Nor does it reference what reaches the database or the queue: EF Core, Npgsql, `Microsoft.Data.*`,
-`System.Data.SqlClient`, Dapper, Oxbow, `Levee.EntityFrameworkCore` or `Levee.Oxbow` in a Web fails the build. A web is
-ASP.NET Core and whatever renders its pages, too many packages to allow by name, so it's held by what it may not reach;
-a vendor's SDK can't be told from a UI library by its name, so its own code is held instead (LEVEE012).
+`Levee.Client`. Nor does it reference `Levee.AspNetCore` or `Levee.Mcp`: they project the catalog (`/ops`, MCP) through
+an in-process `Dispatcher`, so a process that references them holds the platform, and is a Host. The packages a web may
+reference beside these are LEVEE008's.
 
 Wrong: Application references the Postgres adapter to use its `DbContext`. Right: Application declares a port
 (`INotes`), the adapter implements it, and composition binds it. Wrong: two adapters share code by referencing each other.
-Right: what they share is Kernel (values) or a port both serve. Wrong: a Web references Application to call a handler,
-or Npgsql to read a table. Right: it sends the operation through the `LeveeClient` (LEVEE012 has the shape).
+Right: what they share is Kernel (values) or a port both serve. Wrong: a Web references Application to call a handler, or
+`Levee.AspNetCore` to serve the operations beside its pages. Right: it sends the operation through the `LeveeClient`
+(LEVEE012 has the shape), and the process that serves `/ops` or MCP is a Host.
 
 ## LEVEE003: Time comes from TimeProvider
 
@@ -249,7 +249,7 @@ on the root's row, a complex type. [aggregates.md](aggregates.md) has the mappin
 refused at start and as a save runs, and the bypasses: a set-based write of a child table is refused, and raw SQL runs
 past every version. Write aggregates through their roots.
 
-## LEVEE008: Inner roles reference only the BCL and abstractions
+## LEVEE008: The core and a web reference only the packages they may
 
 Kernel, Contracts, Domain and Application are the core: what the app is, not how it runs. A package there drags I/O,
 a vendor or a framework into it.
@@ -267,6 +267,28 @@ can't be: an entry naming `Microsoft.Extensions.*` (the abstractions are already
 
 ```xml
 <LeveeAllowedReferences>NodaTime;Vogen*</LeveeAllowedReferences>
+```
+
+A Web is held the same way, to what serving pages takes: the BCL, ASP.NET Core's shared framework and what it brings
+(`Microsoft.AspNetCore.*`, all of `Microsoft.Extensions.*`, `Microsoft.JSInterop`, `Microsoft.Net.Http.Headers`, and
+the token libraries its sign-in handlers bring, `Microsoft.IdentityModel.*`), `Levee`, `Levee.Client`, `Levee.Web`, and
+`OpenTelemetry*`, since a process exports its own telemetry. A vendor's SDK in a web calls the vendor from the server,
+around every operation: what it does is no operation's, authorized, scoped or audited. EF Core, Npgsql,
+`Microsoft.Data.*`, `System.Data.SqlClient`, Dapper, Oxbow, `Levee.EntityFrameworkCore` and `Levee.Oxbow` are named
+apart, so the build says they reach the database or the queue.
+
+Wrong: a Web references `Stripe.net` to create a checkout session, or Npgsql to read a table. Right: Application declares
+a port (`IPayments`), an Adapter implements it with the SDK, and the web sends the operation whose handler takes it
+through the `LeveeClient`. A browser script (Stripe.js) is the page's, outside this rule: it runs in the browser, not the
+web's process.
+
+A pure library of values and functions (Markdig, Humanizer) is allowed by name, as in the core. A web's entry may not
+admit what reaches the data, a vendor or the dispatcher: an entry naming EF Core, Npgsql, `Microsoft.Data.*`, Dapper,
+Oxbow, `Levee.Http`, `Levee.AspNetCore`, `Levee.Mcp`, `Levee.EntityFrameworkCore`, `Levee.Oxbow` or `Levee.Testing`, or
+a wildcard wide enough to cover one, fails the build.
+
+```xml
+<LeveeAllowedReferences>Markdig;Humanizer*</LeveeAllowedReferences>
 ```
 
 ## LEVEE009: Everything that uses Levee is built with its analyzers
@@ -376,6 +398,21 @@ the older `WebClient` and `WebRequest`, a field or a parameter of one): only the
 registration hands its `configure` may be set. A `DelegatingHandler` added to that registration is the web's: it's handed
 each request, and sends nothing of its own. A file the web serves as it is (a stylesheet, an image) is the framework's
 to read (`MapStaticAssets`); one whose content is the app's is the platform's, read by an adapter behind a port.
+
+Data protection's key ring is the framework's too: its keys protect the web's own antiforgery tokens and cookies, not
+the app's data, so no operation or port is there to hold it. The directory and the certificate a web hands
+`IDataProtectionBuilder`'s `PersistKeysTo*` and `ProtectKeysWith*` (`new DirectoryInfo(...)`,
+`X509CertificateLoader.Load...FromFile(...)`) are its own to make, in the call's arguments; anything else read there, or
+beside it, is still held:
+
+<!-- snippet: web-key-ring -->
+```csharp
+// The key ring is the framework's own state (antiforgery, cookies), not the app's: the web keeps it itself.
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(builder.Configuration["Keys:Directory"]!))
+    .ProtectKeysWithCertificate(X509CertificateLoader.LoadPkcs12FromFile(builder.Configuration["Keys:Certificate"]!, builder.Configuration["Keys:Password"]));
+```
+<!-- end-snippet -->
 
 ## LEVEE013: The Host reaches the application only through the dispatcher
 
