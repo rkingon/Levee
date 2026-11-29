@@ -20,8 +20,28 @@ internal sealed record NewAppShape(bool Http = true, bool Mcp = false, bool Jobs
 }
 
 /// <summary>Each of <c>new</c>'s choices, null where neither a flag nor an answer gave it.</summary>
-internal sealed record NewAppChoices(string? Name, string? Surface, bool? Jobs, bool? Composition, bool? Tool, string? Output, string? PackageSource, bool? Build)
+internal sealed record NewAppChoices(string? Name, string? Surface, bool? Jobs, bool? Composition, bool? Tool, string? Output, string? PackageSource, bool? Build,
+    IReadOnlyList<string>? Webs = null)
 {
+    /// <summary>The webs' names, checked as generate web checks one, each named once.</summary>
+    public static IReadOnlyList<string> CheckWebs(IReadOnlyList<string> webs)
+    {
+        foreach (var web in webs)
+        {
+            if (!WebName().IsMatch(web) || web == "Web")
+            {
+                throw new CliException($"'{web}' isn't a web's name. Fix: one PascalCase word for what it serves, other than Web (the shared project's): --web Site --web Admin.");
+            }
+        }
+        if (webs.GroupBy(w => w, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } twice)
+        {
+            throw new CliException($"--web {twice.Key} is named twice. Fix: name each web once.");
+        }
+        return webs;
+    }
+
+    private static System.Text.RegularExpressions.Regex WebName() => new("^[A-Z][A-Za-z0-9]*$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
+
     public static NewAppChoices From(Args args, string workingDirectory)
     {
         if (args.Flag("jobs") && args.Flag("no-jobs"))
@@ -45,13 +65,14 @@ internal sealed record NewAppChoices(string? Name, string? Surface, bool? Jobs, 
             args.Flag("tool") ? true : null,
             args.Option("output"),
             Feed(args.Option("package-source"), workingDirectory),
-            args.Flag("no-build") ? false : null);
+            args.Flag("no-build") ? false : null,
+            args.Options("web") is { Count: > 0 } webs ? CheckWebs(webs) : null);
     }
 
     /// <summary>Every choice not made, its default; the name has none.</summary>
     public NewAppChoices WithDefaults() => new(
         Name ?? throw new CliException("Missing the app's name. Fix: dotnet levee new <Name> (Acme.Billing), or run it in a terminal to be asked."),
-        Surface ?? "http", Jobs ?? true, Composition ?? false, Tool ?? false, Output, PackageSource, Build ?? true);
+        Surface ?? "http", Jobs ?? true, Composition ?? false, Tool ?? false, Output, PackageSource, Build ?? true, Webs ?? []);
 
     public NewAppShape Shape
     {
@@ -99,6 +120,7 @@ internal sealed record NewAppChoices(string? Name, string? Surface, bool? Jobs, 
         {
             parts.Add("--tool");
         }
+        parts.AddRange((Webs ?? []).Select(w => $"--web {w}"));
         if (Output is not null)
         {
             parts.Add($"--output {Quote(Output)}");
@@ -146,6 +168,8 @@ internal static class NewAppWizard
         var jobs = given.Jobs ?? YesNo(input, output, "Jobs on Oxbow, committed with the operation that enqueues them?", "--jobs | --no-jobs", true);
         var composition = given.Composition ?? YesNo(input, output, "A Composition project, the registration every Host shares?", "--composition", false);
         var tool = given.Tool ?? YesNo(input, output, "A Tool project, the process that migrates as the database's owner?", "--tool", false);
+        var webs = given.Webs ?? Webs(Ask(input, output, "Webs it serves, each a process of pages (Site, Admin), or none", "--web", "none",
+            a => Webs(a) is not null ? a : null, "none, or PascalCase names, as Site, Admin"))!;
         var where = given.Output ?? Ask(input, output, "Where", "--output", $".{Path.DirectorySeparatorChar}{name}",
             a => NewApp.Free(Path.GetFullPath(a, workingDirectory)) ? a : null, "a new or empty directory");
         var source = given.PackageSource ?? Ask(input, output, "A package source beside nuget.org (a local feed), or none", "--package-source", "none",
@@ -155,12 +179,29 @@ internal static class NewAppWizard
         var defaultOutput = Path.GetFullPath(name, workingDirectory);
         var chosen = new NewAppChoices(name, surface, jobs, composition, tool,
             Path.GetFullPath(where, workingDirectory) == defaultOutput ? null : where,
-            source == "none" ? null : NewAppChoices.Feed(source, workingDirectory), build);
+            source == "none" ? null : NewAppChoices.Feed(source, workingDirectory), build, webs);
         output.WriteLine();
         output.WriteLine("The same, without the questions:");
         output.WriteLine($"  {chosen.Command()}");
         output.WriteLine();
         return chosen;
+    }
+
+    /// <summary>The webs an answer names (Site, Admin; none for none), or null for one that names none rightly.</summary>
+    private static IReadOnlyList<string>? Webs(string answer)
+    {
+        if (answer.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+        try
+        {
+            return NewAppChoices.CheckWebs(answer.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries));
+        }
+        catch (CliException)
+        {
+            return null;
+        }
     }
 
     private static bool YesNo(TextReader input, TextWriter output, string question, string flag, bool yes) =>

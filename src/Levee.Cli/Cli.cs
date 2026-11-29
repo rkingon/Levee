@@ -36,10 +36,13 @@ internal static class Cli
         new(["dotnet levee brief"],
             "What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule's fix. This version's, from the tool itself.",
             Done((_, _, output) => Brief.Run(output))),
-        new(["dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [--tool] [--output DIR]",
+        new(["dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [--tool] [--web NAME]... [--output DIR]",
              "                       [--package-source SOURCE] [--no-build] [--ask | --defaults]"],
-            "An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project and a Tool project. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.",
+            "An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project, a Tool project, and a web for each --web, each written as generate web writes it. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.",
             (a, call) => NewApp.RunAsync(a, call.Directory, call.Output, call.Error, call.Terminal, call.Cancelled)),
+        new(["dotnet levee generate web <Name> [--public]"],
+            "A web of the app, src/<App>.<Name>: a process serving pages that reaches the platform only through Levee.Client (its catalog, and a DelegatingHandler forwarding the caller's credentials; --public, none, for a site with no sign-in), Levee.Web, its Vite project with an element, a page sending health.ping, a form answering a 422, a live page when Contracts has a subscription, and a test of its pages against a stubbed platform. The first web also writes src/<App>.Web, what the app's webs share: the theme, the page-wide elements, and elements every web may show. Refuses a name that's taken, writing nothing.",
+            (a, call) => GenerateWeb.RunAsync(a, call.Directory, call.Output)),
         new(["dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)",
              "                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...]"],
             "The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects.",
@@ -62,6 +65,9 @@ internal static class Cli
         new(["dotnet levee diff [PROJECT] [--no-build] [--json]"],
             "The project's build (by default, the app's one Host) against the catalog.json beside it: fails on every change it doesn't record, naming each that strands a client or a queued job, with its fix.",
             Coded(Diff.RunAsync)),
+        new(["dotnet levee dev [NAME...] [--no-build]"],
+            "Every Host and web of the app (or those named, as Site or Acme.Billing.Site) under dotnet watch at once, after one build of the solution: each line prefixed with its project, each web's host running its own Vite on a port it picks, Ctrl+C stopping them all with everything they started. Node.js is checked first when a web runs. Its watches run until it's stopped.",
+            (a, call) => Dev.RunAsync(a, call.Directory, call.Output, call.Error, call.Cancelled)),
         new(["dotnet levee check [DIRECTORY] [--json]"],
             "Every LEVEE rule the app breaks or suppresses, project by project: compiles everything once without the analyzers, then analyzes each project alone, so one project's errors never hide another's, though a project failing the generator's rules stops those that reference it from compiling. A project that publishes catalog.json is held to it, as diff holds it. Green only with no finding, no suppression (each still fails it), no catalog change unrecorded or left uncompared, and every project compiled and analyzed in full: one that doesn't compile, or whose analyzed build fails on anything but a LEVEE rule, is named as incomplete (--json: an entry with \"incomplete\": true and no rule).",
             Coded(Check.RunAsync)),
@@ -142,9 +148,9 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "json", "no-build", "write", "billed",
-        "no-jobs", "composition", "tool", "ask", "defaults"];
+        "no-jobs", "composition", "tool", "ask", "defaults", "public"];
     private readonly List<string> _positionals = [];
-    private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<string>> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
 
     public static Args Parse(IEnumerable<string> tokens)
@@ -165,7 +171,11 @@ internal sealed class Args
             }
             else if (e.MoveNext())
             {
-                args._options[name] = e.Current;
+                if (!args._options.TryGetValue(name, out var values))
+                {
+                    args._options[name] = values = [];
+                }
+                values.Add(e.Current);
             }
             else
             {
@@ -180,7 +190,14 @@ internal sealed class Args
     public string Positional(int index, string what) =>
         index < _positionals.Count ? _positionals[index] : throw new CliException($"Missing {what}. See dotnet levee help.");
 
-    public string? Option(string name) => _options.GetValueOrDefault(name);
+    /// <summary>The option's value; the last, when it's given more than once.</summary>
+    public string? Option(string name) => _options.GetValueOrDefault(name)?[^1];
+
+    /// <summary>Every value of an option given once per value (<c>--web Site --web Admin</c>), in order.</summary>
+    public IReadOnlyList<string> Options(string name) => _options.GetValueOrDefault(name) ?? [];
+
+    /// <summary>The positional arguments from <paramref name="start"/> on.</summary>
+    public IReadOnlyList<string> Positionals(int start) => [.. _positionals.Skip(start)];
 
     public string Required(string name, string why) => Option(name) ?? throw new CliException($"--{name} is required: {why}.");
 
@@ -199,7 +216,7 @@ internal static class Files
                 return dir.FullName;
             }
         }
-        throw new CliException($"No solution at or above {start}: run this inside a Levee app.");
+        throw new CliException($"No solution at or above {start}. Fix: run this inside a Levee app, where its .slnx is.");
     }
 
     /// <summary>The app's projects of <paramref name="role"/>, by their <c>LeveeRole</c>.</summary>

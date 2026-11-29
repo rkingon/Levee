@@ -1,0 +1,160 @@
+using System.Diagnostics;
+using System.Xml.Linq;
+
+namespace Levee.Cli.Tests;
+
+/// <summary>
+/// What <c>new --web</c> and <c>generate web</c> write, built as the app builds it, on Levee's packages packed from this build,
+/// under the scaffold's own warnings as errors: two webs (one public, one with a live page over a subscription the app adds)
+/// and the shared project, LEVEE027 holding a shared element a web shows, and the webs' page tests passing against a
+/// stubbed platform. With Node.js, a web's Vite build too: the shared element a chunk of its own, the scripts typechecked.
+/// </summary>
+[Collection(ScaffoldBuilds.Name)]
+public sealed class ScaffoldWebTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("levee-web-scaffold-").FullName;
+
+#if DEBUG
+    private const string Configuration = "Debug";
+#else
+    private const string Configuration = "Release";
+#endif
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    internal const int Timeout = 35 * 60_000;
+
+    // Generous for a cold runner, which restores what the machine's cache lacks, and installs a web's packages from npm.
+    internal static Steps Plan() => new(Timeout,
+        ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(10)), ("web tests", TimeSpan.FromMinutes(3)),
+        ("npm install", TimeSpan.FromMinutes(3)), ("vite build", TimeSpan.FromMinutes(3)), ("tsc", TimeSpan.FromMinutes(1)));
+
+    private readonly Steps _steps = Plan();
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(dir!.FullName, "Levee.slnx")))
+        {
+            dir = dir.Parent;
+        }
+        return dir.FullName;
+    }
+
+    private static async Task Edit(string path, string from, string to)
+    {
+        var text = await File.ReadAllTextAsync(path, Ct);
+        Assert.Contains(from, text, StringComparison.Ordinal);
+        await File.WriteAllTextAsync(path, text.Replace(from, to, StringComparison.Ordinal), Ct);
+    }
+
+    private static async Task<int> Levee(string directory, params string[] args)
+    {
+        using var said = new StringWriter();
+        var code = await global::Levee.Cli.Cli.RunAsync(args, said, said, directory, ct: Ct);
+        Assert.True(code == 0, said.ToString());
+        return code;
+    }
+
+    [Fact(Timeout = Timeout)]
+    public async Task Webs_written_by_new_and_generate_build_clean_and_their_pages_tests_pass()
+    {
+        var version = $"0.0.0-web-{Guid.NewGuid():N}";
+        var packages = Path.Combine(_dir, "packages");
+        var pack = await Processes.DotnetAsync(RepoRoot(), ["pack", "Levee.slnx", "-c", Configuration, "--no-build", $"-p:Version={version}", "-o", packages, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], _steps.Next("pack"), Ct);
+        Assert.True(pack.Code == 0, pack.Output);
+
+        await Levee(_dir, "new", "Acme.Billing", "--web", "Site", "--package-source", packages, "--no-build");
+        var app = Path.Combine(_dir, "Acme.Billing");
+        // A subscription, so the next web gets a live page following it.
+        await File.WriteAllTextAsync(Path.Combine(app, "src", "Acme.Billing.Contracts", "Health", "Ticks.cs"), """
+            using Levee;
+
+            namespace Acme.Billing.Contracts.Health;
+
+            [Operation("health.ticks", "anyone", Summary = "The platform's time as it passes.", Unscoped = true)]
+            public sealed record WatchTicks(string Zone) : ISubscription<Pong>;
+            """, Ct);
+        await File.WriteAllTextAsync(Path.Combine(app, "src", "Acme.Billing.Application", "Health", "WatchTicksHandler.cs"), """
+            using System.Runtime.CompilerServices;
+            using Levee;
+            using Acme.Billing.Contracts.Health;
+
+            namespace Acme.Billing.Application.Health;
+
+            internal sealed class WatchTicksHandler : ISubscriptionHandler<WatchTicks, Pong>
+            {
+                public async IAsyncEnumerable<Pong> SubscribeAsync(WatchTicks subscription, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
+                {
+                    await Task.Delay(Timeout.Infinite, ct);
+                    yield break;
+                }
+            }
+            """, Ct);
+        await Levee(app, "generate", "web", "Admin", "--public");
+        Assert.True(File.Exists(Path.Combine(app, "src", "Acme.Billing.Admin", "Components", "Pages", "Live.razor")));
+
+        var scaffolded = global::Levee.Cli.Cli.Version;
+        await Edit(Path.Combine(app, "Directory.Packages.props"), $"Version=\"{scaffolded}\"", $"Version=\"{version}\"");
+        var machine = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        await Edit(Path.Combine(app, "nuget.config"), "<packageSources>", $"""
+            <fallbackPackageFolders><add key="machine" value="{machine}" /></fallbackPackageFolders>
+              <packageSources>
+            """);
+
+        var build = await Processes.DotnetAsync(app, ["build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], _steps.Next("build"), Ct,
+            new Dictionary<string, string> { ["NUGET_PACKAGES"] = Path.Combine(_dir, "restored") });
+        Assert.True(build.Code == 0, build.Output);
+        // Its build lists the shared project for levee() and Tailwind, and hands the shared project the webs' markup for LEVEE027.
+        Assert.Contains("Acme.Billing.Web", await File.ReadAllTextAsync(Path.Combine(app, "src", "Acme.Billing.Site", "ui", ".levee", "shared.json"), Ct), StringComparison.Ordinal);
+        Assert.Contains("<acme-time>", await File.ReadAllTextAsync(Path.Combine(app, "src", "Acme.Billing.Web", "obj", Configuration, "net10.0", "levee-webs.markup"), Ct), StringComparison.Ordinal);
+
+        var results = Path.Combine(_dir, "results.xml");
+        var tests = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
+            "-class", "Acme.Billing.Tests.Site.SitePagesTests", "-class", "Acme.Billing.Tests.Admin.AdminPagesTests", "-xml", results], _steps.Next("web tests"), Ct);
+        Assert.True(tests.Code == 0, tests.Output);
+        var ran = XDocument.Load(results).Descendants("test").ToList();
+        Assert.Equal(7, ran.Count);
+        Assert.All(ran, t => Assert.Equal("Pass", (string?)t.Attribute("result")));
+
+        if (Node() is { } why)
+        {
+            Assert.Skip($"The rest builds a web's Vite project, which needs Node.js: {why}.");
+        }
+        var admin = Path.Combine(app, "src", "Acme.Billing.Admin");
+        var install = await Processes.RunAsync(Npm(["install", "--no-audit", "--no-fund"], Path.Combine(admin, "ui")), _steps.Next("npm install"), Ct);
+        Assert.True(install.Code == 0, install.Output);
+        var vite = await Processes.DotnetAsync(admin, ["msbuild", "-t:LeveeWebBuildUi", $"-p:Configuration={Configuration}", "-nologo", "-v:m", "-nodeReuse:false"], _steps.Next("vite build"), Ct);
+        Assert.True(vite.Code == 0, vite.Output);
+        var manifest = await File.ReadAllTextAsync(Path.Combine(admin, "wwwroot", "dist", ".vite", "manifest.json"), Ct);
+        Assert.Contains("Acme.Billing.Web/ui/src/elements/acme-time.ts", manifest, StringComparison.Ordinal);
+        var tsc = await Processes.RunAsync(new ProcessStartInfo("node", ["node_modules/typescript/bin/tsc", "--noEmit", "-p", "tsconfig.json"]) { WorkingDirectory = Path.Combine(admin, "ui") },
+            _steps.Next("tsc"), Ct);
+        Assert.True(tsc.Code == 0, tsc.Output);
+    }
+
+    private static ProcessStartInfo Npm(string[] args, string directory)
+    {
+        var start = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", ["/c", "npm", .. args]) : new ProcessStartInfo("npm", args);
+        start.WorkingDirectory = directory;
+        return start;
+    }
+
+    /// <summary>Why a web's Vite can't run here, or null when it can.</summary>
+    private static string? Node()
+    {
+        try
+        {
+            using var node = Process.Start(new ProcessStartInfo("node", "--version") { RedirectStandardOutput = true, UseShellExecute = false })!;
+            var version = node.StandardOutput.ReadToEnd();
+            node.WaitForExit();
+            return Dev.NodeProblem(version) is null ? null : $"Node.js {version.Trim()} is older than Vite runs on";
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return "Node.js isn't on the PATH";
+        }
+    }
+}

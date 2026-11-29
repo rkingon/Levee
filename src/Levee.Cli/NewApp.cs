@@ -23,6 +23,11 @@ internal static partial class NewApp
         var files = Templates(choices.Name!, Cli.Version, choices.PackageSource, choices.Shape)
             .ToDictionary(f => Path.Combine(root, f.Key.Replace('/', Path.DirectorySeparatorChar)), f => f.Value);
         Files.WriteNew(files, output);
+        var webs = choices.Webs ?? [];
+        foreach (var web in webs)
+        {
+            GenerateWeb.Write(WebApp.Find(root, web), web, isPublic: false, output);
+        }
 
         var cd = Shell.Quote(Path.GetRelativePath(workingDirectory, root));
         if (choices.Build != false && await FinishAsync(root, cd, output, error, ct) is var code and not 0)
@@ -38,6 +43,9 @@ internal static partial class NewApp
               dotnet levee brief                 # read before designing anything: each need, Levee's shape for it, every rule's fix
               dotnet test                        # the pipeline test, on Postgres in Docker
               dotnet run --project src/{name}.Host   # with ConnectionStrings__Postgres set to the app's role{(choices.Shape.Jobs ? ", ConnectionStrings__Jobs to the jobs role" : "")}
+              {(webs.Count > 0
+                  ? $"dotnet levee dev                   # the Host and {string.Join(" and ", webs)} at once under dotnet watch, each web's Vite with it (Node.js)"
+                  : "dotnet levee generate web Site      # a web: pages through the typed client, its Vite project, a test")}
               dotnet levee check                 # Levee's rules, and the build's catalog against the published src/{name}.Host/catalog.json
               dotnet levee db schema{jobs,-7}     # the owner's DDL; then each table's: dotnet levee db isolate <table> <column> (or share <table>)
               dotnet levee db grants <app_role>{(choices.Shape.Jobs ? " --jobs-role <jobs_role>" : "")}
@@ -231,6 +239,9 @@ internal static partial class NewApp
                 - **This app's own:** the access policy is `{{policy}}`; the published catalog is
                   `src/{{name}}.Host/catalog.json`, which `dotnet levee diff` (and `check`) holds the build to; the pipeline's
                   tests share `tests/{{name}}.Tests/PipelineFixture.cs`, the Host on Postgres migrated as its owner migrates it.
+                - **Webs** (`dotnet levee generate web <Name>`, `src/{{name}}.<Name>`) serve pages and reach the platform only
+                  through its typed client; what they share (the theme, the page-wide elements, elements more than one web
+                  shows) is `src/{{name}}.Web`. `dotnet levee dev` runs every Host and web at once under `dotnet watch`.
                 - **Levee is pinned** at {{version}}, the tool (`.config/dotnet-tools.json`) and the packages
                   (`Directory.Packages.props`) alike: move them together, to a version named exactly
                   (`dotnet tool update Levee.Cli --version <version>`), and the brief moves with them. Just after a
