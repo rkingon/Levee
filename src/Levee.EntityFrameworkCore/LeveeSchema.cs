@@ -171,8 +171,8 @@ public static class LeveeSchema
 
     /// <summary>
     /// The keys retried writes are sent with, and the first result each one committed. The runtime role reaches them only
-    /// through two functions, which read the transaction's own scope, so a key is claimed, and a result replayed, only in
-    /// the scope and for the subject that sent it.
+    /// through its functions, which read the transaction's own scope, so a key is claimed, a result replayed, and a
+    /// process's keys released, only in the scope and for the subject that sent them.
     /// </summary>
     private static string Idempotency(string schema) => $"""
             create table if not exists {schema}.{IdempotencyTable} (
@@ -226,25 +226,62 @@ public static class LeveeSchema
               end $$;
             -- The result the claimed key's request commits with, as the wire wrote it (text, so what jsonb refuses, a \u0000,
             -- is kept too), null when it isn't kept (it carries a secret, shown once); and the key's lifetime from now, the
-            -- last thing before its commit.
+            -- last thing before its commit. Without one, a process's step's: held until the process releases it.
             create or replace function {schema}.levee_idempotency_complete(p_subject text, p_operation text, p_key text, p_result text, p_lifetime interval)
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$ update {schema}.{IdempotencyTable} set result = p_result, expires_at = clock_timestamp() + p_lifetime
                     where scope = {schema}.levee_scope() and subject = p_subject and operation = p_operation and key = p_key $$;
+            create or replace function {schema}.levee_idempotency_complete(p_subject text, p_operation text, p_key text, p_result text)
+              returns void language sql security definer set search_path = {schema}, pg_temp
+              as $$ update {schema}.{IdempotencyTable} set result = p_result, expires_at = 'infinity'
+                    where scope = {schema}.levee_scope() and subject = p_subject and operation = p_operation and key = p_key $$;
+            -- A process's keys, as it completes: only one's (they begin 'process' and a unit separator, which no caller's key
+            -- holds), the subject's, in the transaction's scope, or every scope's for the platform.
+            create or replace function {schema}.levee_idempotency_release(p_subject text, p_prefix text)
+              returns void language sql security definer set search_path = {schema}, pg_temp
+              as $$ delete from {schema}.{IdempotencyTable}
+                    where ({schema}.levee_platform() or scope = {schema}.levee_scope()) and subject = p_subject
+                      and starts_with(p_prefix, 'process' || chr(31)) and starts_with(key, p_prefix) $$;
             revoke all on function {schema}.levee_idempotency_claim(text, text, text, bytea, boolean) from public;
             revoke all on function {schema}.levee_idempotency_complete(text, text, text, text, interval) from public;
+            revoke all on function {schema}.levee_idempotency_complete(text, text, text, text) from public;
+            revoke all on function {schema}.levee_idempotency_release(text, text) from public;
             do $levee$
             begin
               if to_regprocedure('{schema}.levee_runtime()') is not null then
                 execute format('grant execute on function {schema}.levee_idempotency_claim(text, text, text, bytea, boolean), '
-                  || '{schema}.levee_idempotency_complete(text, text, text, text, interval) to %I', {schema}.levee_runtime());
+                  || '{schema}.levee_idempotency_complete(text, text, text, text, interval), '
+                  || '{schema}.levee_idempotency_complete(text, text, text, text), '
+                  || '{schema}.levee_idempotency_release(text, text) to %I', {schema}.levee_runtime());
               end if;
             end $levee$;
             """;
 
     /// <summary>
+    /// Removes the keys a process's steps' writes were kept under once the process can't run again: its job, in Oxbow's
+    /// <paramref name="jobs"/> table, completed or gone (Oxbow removes a discarded or cancelled job after its retention). Run
+    /// by the owner beside <see cref="SweepExpiredKeys"/>. A process releases its own as it completes; this takes what one
+    /// that never completed, or failed to release, left, and never a key a job still waiting to be retried may need.
+    /// </summary>
+    public static string SweepEndedProcessKeys(string jobs = "oxbow_job", string schema = "public")
+    {
+        Identifier(schema, nameof(schema));
+        jobs = Relation(jobs, nameof(jobs));
+        return $"""
+            do $levee$
+            begin
+              perform set_config('levee.platform', 'on', true);
+              delete from {schema}.{IdempotencyTable} i
+                where starts_with(i.key, 'process' || chr(31))
+                  and not exists (select 1 from {jobs} j where j.id = split_part(i.key, chr(31), 2)::bigint and j.state <> 'completed');
+            end $levee$;
+            """;
+    }
+
+    /// <summary>
     /// Removes the keys whose lifetime has passed, every scope's: run by the owner, on a schedule of the app's own. A key
-    /// past its lifetime is claimed afresh whether or not this has run; this only keeps the table small.
+    /// past its lifetime is claimed afresh whether or not this has run; this only keeps the table small. A process's step's
+    /// key has none: <see cref="SweepEndedProcessKeys"/> takes those.
     /// </summary>
     public static string SweepExpiredKeys(string schema = "public")
     {
@@ -426,6 +463,11 @@ public static class LeveeSchema
               if to_regprocedure('{schema}.levee_idempotency_claim(text, text, text, bytea, boolean)') is not null then
                 execute 'grant execute on function {schema}.levee_idempotency_claim(text, text, text, bytea, boolean), '
                   || '{schema}.levee_idempotency_complete(text, text, text, text, interval) to {role}';
+              end if;
+              -- An installation from before alpha.5 keeps no process's keys until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_idempotency_release(text, text)') is not null then
+                execute 'grant execute on function {schema}.levee_idempotency_complete(text, text, text, text), '
+                  || '{schema}.levee_idempotency_release(text, text) to {role}';
               end if;
               execute $ddl$create or replace function {schema}.levee_runtime() returns text language sql immutable as $body$ select '{role}' $body$$ddl$;
               execute $ddl$create or replace function {schema}.levee_runtime_sequences(t regclass) returns void language plpgsql as $body$

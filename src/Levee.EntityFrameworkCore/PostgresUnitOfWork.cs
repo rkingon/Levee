@@ -828,6 +828,10 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     public void Keep(IdempotencyKey key, string? result) => _kept = (key, result);
 
+    public async Task ReleaseKeysAsync(string subject, string prefix, CancellationToken ct) =>
+        await db.Database.ExecuteSqlAsync(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+            $"select {Schema}.levee_idempotency_release({{0}}, {{1}})", subject, prefix), ct);
+
     private AuditEntry? _audit;
 
     public void Audit(AuditEntry entry) => _audit = entry ?? throw new ArgumentNullException(nameof(entry));
@@ -870,9 +874,12 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
         // Last before COMMIT, so a key's lifetime starts as its write lands, not as its handler returned.
         if (_kept is var (key, result))
         {
-            await db.Database.ExecuteSqlAsync(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                $"select {Schema}.levee_idempotency_complete({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
-                key.Subject, key.Operation, key.Key, new NpgsqlParameter<string?>("result", NpgsqlTypes.NpgsqlDbType.Text) { TypedValue = result }, key.Lifetime), ct);
+            var kept = new NpgsqlParameter<string?>("result", NpgsqlTypes.NpgsqlDbType.Text) { TypedValue = result };
+            await db.Database.ExecuteSqlAsync(key.Lifetime is { } lifetime
+                ? System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                    $"select {Schema}.levee_idempotency_complete({{0}}, {{1}}, {{2}}, {{3}}, {{4}})", key.Subject, key.Operation, key.Key, kept, lifetime)
+                : System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                    $"select {Schema}.levee_idempotency_complete({{0}}, {{1}}, {{2}}, {{3}})", key.Subject, key.Operation, key.Key, kept), ct);
         }
         // The last point the caller's cancellation is heard: COMMIT, once sent, is waited for.
         ct.ThrowIfCancellationRequested();

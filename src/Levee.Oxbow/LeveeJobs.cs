@@ -293,24 +293,32 @@ internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher d
 {
     public Task WorkAsync(Job<ProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, inputs, log, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
-            job.Args.Unscoped, job.Attempt, new Attempt(job.StepAsync, job.LockAttemptAsync, Sealed: false), EnqueuedBy.Read(job.Args.TraceParent),
+            job.Args.Unscoped, job.Attempt, new Attempt(job.Id, job.StepAsync, job.LockAttemptAsync, Seal: null), EnqueuedBy.Read(job.Args.TraceParent),
             cancellationToken);
 }
 
-internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, ILogger<SealedProcessJobWorker> log)
-    : IWorker<SealedProcessJob>
+internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, IJobArgsProtector protector,
+    ILogger<SealedProcessJobWorker> log) : IWorker<SealedProcessJob>
 {
+    // Its own purpose, apart from the kind's args and its steps' results, so none is read as another.
+    private const string Kept = "levee_process_sealed.kept";
+
     public Task WorkAsync(Job<SealedProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, inputs, log, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System, job.Args.Scope,
-            job.Args.Unscoped, job.Attempt, new Attempt(job.StepAsync, job.LockAttemptAsync, Sealed: true), EnqueuedBy.Read(job.Args.TraceParent),
-            cancellationToken);
+            job.Args.Unscoped, job.Attempt,
+            new Attempt(job.Id, job.StepAsync, job.LockAttemptAsync, new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p))),
+            EnqueuedBy.Read(job.Args.TraceParent), cancellationToken);
 }
 
-/// <summary>A process's job attempt: its steps, recorded by Oxbow, and the lock that holds a write to it.</summary>
+/// <summary>
+/// A process's job attempt: the job, which names the process in its steps' keys; its steps, recorded by Oxbow; the lock that
+/// holds a write to it; and how what it keeps is sealed, null where its steps' results aren't.
+/// </summary>
 internal sealed record Attempt(
+    long Job,
     Func<string, Func<CancellationToken, Task<string>>, CancellationToken, Task<string>> Step,
     Func<System.Data.Common.DbTransaction, CancellationToken, Task> Lock,
-    bool Sealed);
+    ResultSeal? Seal);
 
 /// <summary>
 /// The inputs of every registered process, by the name a job stores: a stored name resolves to one of these or to nothing,
@@ -335,8 +343,11 @@ internal sealed class ProcessInputs(IServiceCollection services)
     public Func<IServiceProvider, object, ProcessContext, CancellationToken, Task> RunOf(string name) => _runs.Value[name];
 }
 
-internal static class Run
+internal static partial class Run
 {
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Process} completed, and the keys its steps' writes were kept under weren't released: the owner's sweep removes them")]
+    private static partial void LogKeysKept(ILogger logger, Exception exception, string process);
+
     /// <summary>
     /// A job's or a process's run, and what Oxbow is told of it: <paramref name="run"/> decides, in a DI scope of the run's own,
     /// disposed before what it decided is thrown, so no cleanup (the run's services, the job principals' lookup) can turn a
@@ -410,19 +421,33 @@ internal static class Run
                         throw new AttemptSuperseded(superseded);
                     }
                 }
-                Dispatcher.HoldToAttempt(principal, Lock);
-                var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Sealed);
+                var run = new ProcessRun(current.Job.ToString(System.Globalization.CultureInfo.InvariantCulture), Lock, current.Seal);
+                Dispatcher.HoldToAttempt(principal, run);
+                var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Seal is not null, run);
                 var value = input.Deserialize(type, LeveeJson.Options)
                     ?? throw new JobCancelException($"{type.Name}'s stored input is empty.");
                 try
                 {
                     await inputs.RunOf(process)(services, value, context, ct);
-                    return null;
                 }
                 catch (Exception e)
                 {
                     return Ending(e);
                 }
+                try
+                {
+                    await dispatcher.ReleaseKeysAsync(principal, ct);
+                }
+                catch (AttemptSuperseded superseded)
+                {
+                    return Ending(superseded);
+                }
+                catch (Exception e)
+                {
+                    // It completed: what's left is the owner's sweep's (LeveeSchema.SweepEndedProcessKeys), never a run again.
+                    LogKeysKept(log, e, type.Name);
+                }
+                return null;
             }
             finally
             {

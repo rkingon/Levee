@@ -1,3 +1,4 @@
 #nullable enable
 static Levee.EntityFrameworkCore.LeveeSchema.ChildOf(string! table, string! key, string! root, string! rootKey, string! column) -> string!
 static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.HoldChildToRoot(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! key, string! root, string! rootKey, string! column) -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
+static Levee.EntityFrameworkCore.LeveeSchema.SweepEndedProcessKeys(string! jobs = "oxbow_job", string! schema = "public") -> string!

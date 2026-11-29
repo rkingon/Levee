@@ -182,7 +182,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         AmbientOperation.Current is { } handler ? Sender.Of(handler.Descriptor)
         : AmbientOperation.Checking ? Sender.Check
         : AmbientOperation.Expired ? Sender.Ended
-        : principal is not null && Attempts.TryGetValue(principal, out _) ? Sender.Process
+        : principal is not null && Runs.TryGetValue(principal, out _) ? Sender.Process
         : null;
 
     /// <summary>
@@ -403,16 +403,36 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// </summary>
     internal static void Confine(Principal principal, WorkScope scope) => Confined.AddOrUpdate(principal, scope);
 
-    // What holds a process's writes to its attempt, by the run's own principal, as its confinement is: a helper it hands the
-    // principal to sends through the same lock as its context does.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, Func<IServiceProvider, CancellationToken, Task>> Attempts = [];
+    // A process's run, by its own principal, as its confinement is: a helper it hands the principal to sends through the same
+    // lock, and under the same keys, as its context does.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, ProcessRun> Runs = [];
 
     /// <summary>
-    /// Holds every write <paramref name="principal"/> sends to its process's attempt: <paramref name="enlist"/> runs first in
-    /// each write's transaction (Oxbow's attempt lock), so a superseded run's write can't commit, and throws
-    /// <see cref="AttemptSuperseded"/> when the attempt is no longer the one running.
+    /// Holds every write <paramref name="principal"/> sends to its process's <paramref name="run"/>: its attempt's lock runs
+    /// first in each write's transaction, so a superseded run's write can't commit; and a write sent in a step is keyed by
+    /// the process and the step, so a rerun of the step is answered what it committed.
     /// </summary>
-    internal static void HoldToAttempt(Principal principal, Func<IServiceProvider, CancellationToken, Task> enlist) => Attempts.AddOrUpdate(principal, enlist);
+    internal static void HoldToAttempt(Principal principal, ProcessRun run) => Runs.AddOrUpdate(principal, run);
+
+    /// <summary>
+    /// Releases the keys <paramref name="principal"/>'s process kept for its steps' writes, as the process completes: every step
+    /// that sent one is recorded, so none is consulted again. Held to the attempt, as a write is, so a superseded run can't take
+    /// keys its rescuer's run still needs; in the scope the process was held to, or across every scope for one the platform
+    /// started, where its writes may be.
+    /// </summary>
+    internal async Task ReleaseKeysAsync(Principal principal, CancellationToken ct)
+    {
+        if (!Runs.TryGetValue(principal, out var run))
+        {
+            return;
+        }
+        var scope = Confined.TryGetValue(principal, out var to) ? to : new WorkScope(null, ReadOnly: false);
+        await using var services = OwnedScope.Of(scopes, log, "a process's keys");
+        await using var unit = await services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(scope, Unwitnessed.Instance, ct);
+        await run.Enlist(services.ServiceProvider, ct);
+        await unit.ReleaseKeysAsync(principal.Subject, run.KeyPrefix, ct);
+        await unit.CommitAsync(ct);
+    }
 
     private static Result<WorkScope> Confine(Result<WorkScope> scoped, OperationDescriptor descriptor, Principal principal) =>
         scoped.IsSuccess && Confined.TryGetValue(principal, out var to) && (scoped.Value.Key != to.Key || scoped.Value.Unscoped != to.Unscoped)
@@ -425,7 +445,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     private async Task<Result<object?>> RunAsync(OperationDescriptor descriptor, IOperation operation, Principal principal,
         JsonElement? wire, string? pinned, string? key, Observation observed, CancellationToken ct)
     {
-        var enlist = Attempts.TryGetValue(principal, out var attempt) ? attempt : null;
+        var run = Runs.TryGetValue(principal, out var held) ? held : null;
+        // Counted as it's sent, before anything awaits, so writes a step starts together are numbered in the order it started them.
+        var step = key is null && !descriptor.ReadOnly && run is not null && ProcessStep.Current is { } current && ReferenceEquals(current.Run, run)
+            ? current.Next(descriptor.Name)
+            : null;
         // A typed input is taken once, before any transaction opens: written and read back as the wire would (refused as it
         // would, if it holds what its own type refuses), and what's read back is what everything after reads.
         var sent = wire ?? default;
@@ -476,7 +500,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             HoldToSender(descriptor, observed);
             result = refused ?? (scoped.IsSuccess
-                ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire, sent, key, enlist, observed, ct)
+                ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire, sent, key, step, run?.Enlist, observed, ct)
                 : scoped.Error);
         }
         catch (AttemptSuperseded)
@@ -692,7 +716,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     private static bool IsKey(string key) => key.Length is > 0 and <= 255 && !key.Any(char.IsControl);
 
     private async Task<Result<object?>> RunCoreAsync(OperationDescriptor descriptor, IOperation operation, string? input, Principal principal, WorkScope scope,
-        JsonElement? wire, JsonElement sent, string? key, Func<IServiceProvider, CancellationToken, Task>? enlist, Observation observed, CancellationToken ct)
+        JsonElement? wire, JsonElement sent, string? key, StepKey? step, Func<IServiceProvider, CancellationToken, Task>? enlist, Observation observed,
+        CancellationToken ct)
     {
         if (await AuthorizeAsync(descriptor, operation, principal, scope, observed, ct) is { } denied)
         {
@@ -725,11 +750,20 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     return refused;
                 }
             }
+            var seal = step?.Step.Run.Seal;
+            // A step's write is answered again to its rerun, so a secret it answers is kept only as its steps' results are: sealed.
+            if (step is not null && seal is null && LeveeJson.FindSecret(descriptor.ResultType, LeveeJson.Options) is { } secret)
+            {
+                throw new InvalidOperationException(StepKeyChecks.SecretUnsealed.Format(descriptor.Name, step.Step.Name, secret));
+            }
             // After the admissions, so a refused caller learns nothing of what a key did; before the handler, so a repeat never runs it.
             var claimed = key is not null && !scope.ReadOnly
                 ? new IdempotencyKey(principal.Subject, descriptor.Name, key, Hash(scope, sent), options.IdempotencyKeyLifetime,
                     Replayable: Declared.KeptByKey(descriptor.Effects, descriptor.Streams, replayable: !DeclaresSecret(descriptor)))
-                : null;
+                // Kept until the process completes, however long its reruns take.
+                : step is not null && !scope.ReadOnly
+                    ? new IdempotencyKey(principal.Subject, descriptor.Name, step.Key, Hash(scope, sent), Lifetime: null, Replayable: true)
+                    : null;
             if (claimed is not null)
             {
                 var replayed = Error.Conflict(LeveeErrors.IdempotencyReplayed,
@@ -738,6 +772,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 observed.Claimed(claim);
                 switch (claim)
                 {
+                    case IdempotencyClaim.Mismatch when step is not null:
+                        throw new InvalidOperationException(StepKeyChecks.SentOtherwise.Format(step.Step.Name, descriptor.Name, step.Number));
                     case IdempotencyClaim.Mismatch:
                         return Error.Conflict(LeveeErrors.IdempotencyMismatch, $"{descriptor.Name} was sent with this idempotency key and other input: a key names one request.");
                     case IdempotencyClaim.Replayed:
@@ -746,7 +782,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                         // Done already: its first answer, the wire it was kept as, and nothing written or audited again. One whose
                         // contract declares a secret was answered Replayed, without what was kept being read. Read back however
                         // it's sent: one the contract can't read now is a bug, never handed on as it was kept.
-                        var first = Parse(kept.Result);
+                        var first = Parse(seal is null ? kept.Result : seal.Open(kept.Result));
                         var answer = Read(descriptor, first);
                         return Result<object?>.Success(wire is not null ? first : answer);
                 }
@@ -798,7 +834,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 var copy = Read(descriptor, written);
                 if (claimed is not null)
                 {
-                    unit.Keep(claimed, claimed.Replayable ? written.GetRawText() : null);
+                    unit.Keep(claimed, !claimed.Replayable ? null : seal is null ? written.GetRawText() : seal.Seal(written.GetRawText()));
                 }
                 result = Result<object?>.Success(wire is not null ? written : copy);
             }
@@ -1018,10 +1054,14 @@ public sealed class LeveeOptions
 
     /// <summary>
     /// How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred
-    /// constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request.
+    /// constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. A
+    /// process's step's key isn't held to it: it holds until the process completes.
     /// </summary>
     public TimeSpan IdempotencyKeyLifetime { get; set; } = TimeSpan.FromHours(24);
 }
+
+/// <summary>The key a process's step sends a write under, the step it was counted in, and which of the step's sends of its operation it is, from 1.</summary>
+internal sealed record StepKey(ProcessStep Step, string Key, int Number);
 
 /// <summary>A stream a projection opened: its items, and who it was opened for, where, for its rechecks.</summary>
 internal sealed record OpenedSubscription(IAsyncEnumerable<JsonElement> Items, OperationDescriptor Descriptor, IOperation Subscription, string Subject,

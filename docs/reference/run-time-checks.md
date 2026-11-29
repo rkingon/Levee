@@ -5,6 +5,20 @@
 What Levee refuses as an app runs, where no check at start could see it (a call's argument, what an operation did), each
 with what's wrong, then `Fix:` and the shape to write. "…" is what the check names from the app it found.
 
+## Jobs
+
+### Secret unsealed
+
+```text wrap
+…, sent in step …, answers …, a secret, and a step's write is kept to answer its rerun, but this process's results aren't sealed. Fix: answer a reference to the secret, not the secret; or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.
+```
+
+### Sent otherwise
+
+```text wrap
+Step … sent … with other input than its first run did, in the step's send number … of …: a rerun matches each write a step sends to its first run's by its operation and its number among the step's sends of it, and the first committed. Fix: make what a step sends depend only on what's recorded (the process's input, earlier steps' results), never on a read made in the step or a value made fresh (a new id, the time): read in a step of its own first, then send in the next, one after another; or give the changed work a step of a new name, which runs it afresh.
+```
+
 ## Operations & the pipeline
 
 ### Check sends effects

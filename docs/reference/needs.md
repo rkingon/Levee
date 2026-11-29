@@ -183,4 +183,4 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ### Work that runs for minutes, or resumes where it stopped (an agent's turn, a backfill)
 
-- `IProcess<TInput>`: A process: an IProcess&lt;TInput> in Application, started with IJobs.StartAsync, each step a ProcessContext.StepAsync recorded once it succeeds, so a rerun resumes. Each step sends an operation, which commits on its own; a step may still run twice, so a vendor call in one takes an idempotency key. ([Jobs & processes: Long-running work](../jobs.md#long-running-work))
+- `IProcess<TInput>`: A process: an IProcess&lt;TInput> in Application, started with IJobs.StartAsync, each step a ProcessContext.StepAsync recorded once it succeeds, so a rerun resumes. Each step sends an operation, which commits on its own under a key Levee derives from the process and the step, so a rerun of the step gets what it committed back instead of running its handler again; a port's call made in a step itself isn't an operation, and takes an idempotency key. ([Jobs & processes: Long-running work](../jobs.md#long-running-work))

@@ -8,7 +8,10 @@ again (an installation from before alpha.2 gets them too), and adds `levee_audit
 that fills them. Until then, a write that names no aggregate (it saved none, or only roots keyed otherwise than by one uuid
 or integer) is audited as before, and one that names an aggregate is answered `internal` and rolled back, its log naming
 the function it lacks. History is complete from when the installation is upgraded and every process writing to it runs
-alpha.5: records from before name no aggregate, and an earlier Levee keeps writing records that name none. A Domain,
+alpha.5: records from before name no aggregate, and an earlier Levee keeps writing records that name none. It also adds
+the `levee_idempotency_complete` that keeps a key with no lifetime, and `levee_idempotency_release`, which a process's
+step's keys need: until then, a write a process's step sends is answered `internal` and rolled back, its log naming the
+function it lacks. A Domain,
 Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: take it in the Application handler.
 
 ### Levee
@@ -29,6 +32,16 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   protobuf reserves a field. A member removed leaves its name retired on its record, since a job queued, an answer a key or
   a step kept, and a client built before it went hold it as the type it had. The start check refuses a member under a
   retired name, as LEVEE104 does.
+- **A process's step runs its writes once.** Each write a step sends (through its context, or a helper handed its
+  principal) is kept under a key Levee derives from the process's job, the step's name and which of the step's sends of
+  that operation it is, so a rerun of the step (its run died, failed, snoozed or was rescued after the write committed,
+  before the step was recorded) is answered what it committed, and its handler doesn't run again. Before, the rerun ran
+  it again, and what it made fresh (`context.NewId()`, a send id) was made again: a second job, a second charge. A step's
+  key holds until the process completes, which releases it, however long its reruns take; a caller's key keeps
+  `IdempotencyKeyLifetime`. A step that sends other input on its rerun, at the same count, is refused before its handler
+  runs, with its fix. A sealed process keeps a step's answer sealed under the key, as it seals the step's record; an
+  unsealed one can't send a write answering a `[Secret]` from a step. A write sent outside a step, and a read, take no
+  key; `Idempotency.None` stays refused from a process. ([The decision](docs/decisions/process-step-run-again.md))
 
 - `[AdapterSetup]`: what an adapter needs beyond its ports (a provider's typed client, its options, a vendor's SDK), as
   an internal static method of its Adapter project taking `(IServiceCollection services, IConfiguration configuration)`,
@@ -114,6 +127,10 @@ Kernel or Contracts type that takes one of Levee's ports now fails LEVEE012: tak
   calls, still writes a record naming none. Neither is executable by `PUBLIC` any more (Postgres grants a new function to
   it, and the five-argument one was, since alpha.1): `Upgrade` revokes it, and `Grants` grants both to the runtime role.
   The audit's insert policies hold them when the schema's owner is an ordinary role.
+- `levee_idempotency_release(subject, prefix)`: a process's keys, released as it completes, only a process's (no
+  caller's key holds the control character theirs begin with), in the transaction's scope or, for the platform, every
+  scope's. `levee_idempotency_complete(subject, operation, key, result)`, with no lifetime, keeps a key until it's released. `LeveeSchema.SweepEndedProcessKeys(jobs)`, run by
+  the owner beside `SweepExpiredKeys`, removes what a process that never completed kept once Oxbow's job is gone.
 
 ### Levee.Testing
 - `LeveePostgresOptions.Jobs`: Oxbow's grants after Levee's, and its tables unless `JobsSchema` is off, as
