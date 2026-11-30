@@ -6,7 +6,7 @@ using WebSample.Contracts;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddLeveeWeb();
-builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Platform"] ?? "http://platform"));
+builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"] ?? "http://platform"));
 
 var app = builder.Build();
 

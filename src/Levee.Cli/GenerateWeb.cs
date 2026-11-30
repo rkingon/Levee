@@ -722,10 +722,10 @@ internal static partial class GenerateWeb
                 {{string.Concat(usings.Distinct().Select(u => $"using {u};\n"))}}
                 var builder = WebApplication.CreateBuilder(args);
                 builder.Services.AddLeveeWeb();
-                var platform = new Uri(builder.Configuration["Platform"]
-                    ?? throw new InvalidOperationException("Platform isn't set: the URL of the Host that serves the app's catalog at /ops. Fix: run the app with "
-                        + "dotnet levee dev, which starts its Host and gives each web its URL, or set Platform to the Host's URL (appsettings.Development.json, "
-                        + "or the Platform environment variable)."));
+                var platform = new Uri(builder.Configuration["{{Dev.PlatformSetting}}"]
+                    ?? throw new InvalidOperationException("{{Dev.PlatformSetting}} isn't set: the URL of the Host that serves the app's catalog at /ops. Fix: run the app with "
+                        + "dotnet levee dev, which starts its Host and gives each web its URL, or set {{Dev.PlatformSetting}} to the Host's URL "
+                        + "(\"Levee\": { \"Platform\": \"http://localhost:5100\" } in appsettings.Development.json, or the {{Dev.PlatformVariable}} environment variable)."));
                 {{client}}
 
                 var app = builder.Build();{{signIn}}{{live}}
@@ -795,7 +795,7 @@ internal static partial class GenerateWeb
                 public {{Name}}PagesTests() => _web = new WebApplicationFactory<{{Project}}.Entry>().WithWebHostBuilder(web =>
                 {
                     web.UseEnvironment("Development");
-                    web.UseSetting("Platform", "http://platform.test");
+                    web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");
                     web.ConfigureTestServices(services => services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => _platform));
                 });
 

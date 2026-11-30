@@ -53,6 +53,10 @@ public sealed class GenerateWebTests : IDisposable
         }
         Assert.DoesNotContain("Platform", Read("src", "Acme.Billing.Site", "appsettings.json"), StringComparison.Ordinal);
         Assert.Contains("dotnet levee dev, which starts its Host and gives each web its URL", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        // In Levee's own section, which no MSBuild property shares, since dev sets it as an environment variable.
+        Assert.Contains("builder.Configuration[\"Levee:Platform\"]", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("the Levee__Platform environment variable", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("web.UseSetting(\"Levee:Platform\", ", Read("tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
         // Signed in for development, with the Host authenticating what the web forwards.
         Assert.Contains("authentication.AddLeveeDevelopmentSignIn();", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeDevelopmentSignIn();", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
@@ -414,9 +418,9 @@ public sealed class DevTests : IDisposable
         var commands = Dev.Commands(ports, "/app", new Dictionary<string, string> { ["ASPNETCORE_ENVIRONMENT"] = "Development" });
 
         Assert.Equal(["watch", "--project", Host.Project, "--non-interactive", "--", "--urls", "http://localhost:5200"], commands[0].Start.ArgumentList);
-        Assert.False(commands[0].Start.Environment.ContainsKey("Platform"));
-        Assert.Equal("http://localhost:5200", commands[1].Start.Environment["Platform"]);
-        Assert.Equal("http://localhost:5200", commands[2].Start.Environment["Platform"]);
+        Assert.False(commands[0].Start.Environment.ContainsKey(Dev.PlatformVariable));
+        Assert.Equal("http://localhost:5200", commands[1].Start.Environment[Dev.PlatformVariable]);
+        Assert.Equal("http://localhost:5200", commands[2].Start.Environment[Dev.PlatformVariable]);
         Assert.Equal("Development", commands[2].Start.Environment["ASPNETCORE_ENVIRONMENT"]);
         Assert.Equal("--urls http://localhost:5100", string.Join(' ', commands[1].Start.ArgumentList.TakeLast(2)));
     }
@@ -426,8 +430,8 @@ public sealed class DevTests : IDisposable
     {
         var other = new Dev.Runnable("Jobs", "/app/src/Acme.Jobs/Acme.Jobs.csproj", Web: false);
 
-        Assert.False(Dev.Commands(Assign([Site]), "/app", new Dictionary<string, string>())[0].Start.Environment.ContainsKey("Platform"));
-        Assert.False(Dev.Commands(Assign([Host, other, Site]), "/app", new Dictionary<string, string>())[2].Start.Environment.ContainsKey("Platform"));
+        Assert.False(Dev.Commands(Assign([Site]), "/app", new Dictionary<string, string>())[0].Start.Environment.ContainsKey(Dev.PlatformVariable));
+        Assert.False(Dev.Commands(Assign([Host, other, Site]), "/app", new Dictionary<string, string>())[2].Start.Environment.ContainsKey(Dev.PlatformVariable));
     }
 
     [Fact]
@@ -558,9 +562,11 @@ public sealed class DevTests : IDisposable
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         using var output = new StringWriter();
 
-        var running = Dev.RunAllAsync([("Host", new ProcessStartInfo("sh", ["-c", "exit 3"])), ("Site", new ProcessStartInfo("sh", ["-c", "echo up; sleep 30"]))],
-            output, stop.Token);
-        while (Count(output, "Host | exited (3)") < 1 || Count(output, "Site | up") < 1)
+        var listed = 0;
+
+        var running = Dev.RunAllAsync([("Host", Shell("echo 'Now listening on: http://localhost:5200'; sleep 0.5; exit 3")), ("Site", Shell("echo 'Now listening on: http://localhost:5100'; sleep 30"))],
+            output, stop.Token, () => Interlocked.Increment(ref listed));
+        while (Count(output, "Host | exited (3)") < 1 || Count(output, "Site | Now listening") < 1)
         {
             await Task.Delay(50, TestContext.Current.CancellationToken);
         }
@@ -568,7 +574,73 @@ public sealed class DevTests : IDisposable
         await stop.CancelAsync();
 
         Assert.Equal(0, await running);
+        Assert.Equal(1, listed);
+        Assert.DoesNotContain("before it listened", Said(output), StringComparison.Ordinal);
     }
+
+    private static ProcessStartInfo Shell(string script) => new("sh", ["-c", script]);
+
+    [Fact(Timeout = 60_000)]
+    public async Task A_watch_that_ends_before_it_listened_is_reported_with_its_last_lines_and_stops_the_rest()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "sh is Unix's.");
+        using var output = new StringWriter();
+        var lines = string.Concat(Enumerable.Range(1, Dev.Recent + 5).Select(i => $"echo line {i}; "));
+
+        var code = await Dev.RunAllAsync([("Host", Shell("echo 'Now listening on: http://localhost:5200'; sleep 30")), ("Site", Shell($"{lines}exit 3"))],
+            output, TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, code);
+        var said = Said(output);
+        var report = said[said.IndexOf("Site's dotnet watch ended", StringComparison.Ordinal)..];
+        Assert.StartsWith("Site's dotnet watch ended (exit 3) before Site listened, so dev stops the rest. Its last lines:\n    line 6\n", report, StringComparison.Ordinal);
+        Assert.Contains($"\n    line {Dev.Recent + 5}\n  Fix: correct what they say, then run dotnet levee dev again.", report, StringComparison.Ordinal);
+        Assert.DoesNotContain("    line 5\n", report, StringComparison.Ordinal);
+        Assert.DoesNotContain("Host | exited", said, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 60_000)]
+    public async Task An_app_that_exits_or_a_build_that_fails_under_its_watch_is_reported_at_once_and_the_rest_go_on()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "sh is Unix's.");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var output = new StringWriter();
+        // As dotnet watch writes them: the app it ran exited with a runtime's HRESULT, and a build failed; each waits for a save.
+        var crashed = Shell("echo 'Unhandled exception. System.BadImageFormatException'; echo 'dotnet watch : [Acme.Site (net10.0)] Exited with error code -2147450743'; "
+            + "echo 'dotnet watch : Waiting for a file to change before restarting ...'; sleep 30");
+        var broken = Shell("echo 'Program.cs(4,22): error CS1525: Invalid expression term'; echo 'Build FAILED.'; "
+            + "echo 'dotnet watch : Fix the error to continue or press Ctrl+C to exit.'; sleep 30");
+
+        var running = Dev.RunAllAsync([("Admin", broken), ("Site", crashed)], output, stop.Token);
+        while (Count(output, "Fix: correct what they say and save") < 2)
+        {
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+        Assert.False(running.IsCompleted);
+        await stop.CancelAsync();
+
+        Assert.Equal(0, await running);
+        var said = Said(output);
+        Assert.Contains("Site exited (exit -2147450743, 0x80008089) before it listened. Its last lines:\n    Unhandled exception. System.BadImageFormatException\n"
+            + "    dotnet watch : [Acme.Site (net10.0)] Exited with error code -2147450743\n"
+            + "  Fix: correct what they say and save: dotnet watch builds and starts Site again, and the rest go on running.", said, StringComparison.Ordinal);
+        Assert.Contains("Admin's build failed under dotnet watch. Its last lines:\n    Program.cs(4,22): error CS1525: Invalid expression term\n    Build FAILED.\n", said, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("dotnet watch : [Acme.Site (net10.0)] Exited with error code 134", false, 134)]
+    [InlineData("dotnet watch ❌ [Acme.Site (net10.0)] Exited with error code -2147450743", false, -2147450743)]
+    [InlineData("dotnet watch : [Acme.Site (net10.0)] Exited", false, 0)]
+    [InlineData("dotnet watch : Exited with unknown error code", false, null)]
+    [InlineData("dotnet watch : Fix the error to continue or press Ctrl+C to exit.", true, null)]
+    public void A_watchs_failure_is_read_from_its_line(string line, bool build, int? code) => Assert.Equal(new Dev.Failure(build, code), Dev.Watched(line));
+
+    [Theory]
+    [InlineData("dotnet watch : Unable to apply changes due to compilation errors.")]
+    [InlineData("dotnet watch : Waiting for a file to change before restarting ...")]
+    [InlineData("info: Exited with error code 3")]
+    [InlineData("dotnet watch : Build succeeded: Acme.Site")]
+    public void A_line_that_isnt_a_watchs_failure_isnt_read_as_one(string line) => Assert.Null(Dev.Watched(line));
 
     private static string Said(StringWriter output)
     {
