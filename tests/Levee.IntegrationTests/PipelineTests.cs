@@ -1731,6 +1731,57 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) => optionsBuilder.UseNpgsql(own.Connection);
     }
 
+    /// <summary>A Host composed as the scaffold composes it, its connection strings what configuration gave it.</summary>
+    private static IHost Composed(string postgres, string? jobs)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres));
+        builder.Services.AddDbContext<SampleDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        if (jobs is not null)
+        {
+            builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs));
+        }
+        return builder.Build();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Port=5432;Username=app")]
+    public async Task A_Host_whose_connection_string_is_unset_refuses_to_start_naming_the_setting_and_dev(string unset)
+    {
+        using var host = Composed(unset, jobs: null);
+
+        var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.StartsWith("SampleDbContext has no database to connect to: its connection string is unset or names no server", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: in Development, run dotnet levee dev", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("set ConnectionStrings:Postgres to the app's role", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_Host_whose_jobs_connection_string_is_unset_refuses_to_start_before_Oxbow_works_its_queue()
+    {
+        using var host = Composed(postgres.App, jobs: "");
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+        Assert.StartsWith("Oxbow's data source, the jobs role's, has no database to connect to", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: in Development, run dotnet levee dev", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("elsewhere, set ConnectionStrings:Jobs", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_Host_whose_connection_strings_are_set_starts()
+    {
+        using var host = Composed(postgres.App, jobs: postgres.Jobs);
+
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
+    }
+
     [Fact]
     public async Task A_retrying_strategy_is_refused_at_start()
     {

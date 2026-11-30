@@ -172,6 +172,35 @@ await using (var grant = await connection.BeginTransactionAsync(ct))
 `tests/Levee.IntegrationTests/PostgresFixture.cs` is the whole setup, run against Postgres 16 and 17 in CI; `Levee.Testing`
 runs the same for an app's own tests ([Testing](testing.md)).
 
+## In development
+
+`dotnet levee dev` runs the setup above for a Host it starts in Development with no `ConnectionStrings:Postgres` of its
+own, by the steps `Levee.Testing` runs for a test, so development, the pipeline test and production's owner set a
+database up one way:
+
+- **The container:** Postgres 17 in Docker, named for the app (`levee-acme-billing-dev`), its data in a volume of that
+  name, published on `127.0.0.1` alone, on a port from 5433 up remembered in `.levee/dev-ports.json` beside the webs'.
+  It's kept running between runs; `dotnet levee dev --reset-database` removes it and its volume first, so it starts empty.
+- **As its owner, every run:** the roles `app` and, with jobs, `jobs` (no superuser, no bypassing row-level security,
+  owning nothing), PUBLIC's defaults revoked; Levee's schema made, or brought up to date (`Upgrade`) once it's there;
+  Oxbow's tables installed, or migrated to the release's version; then the app's migrations, by its Tool
+  (`ConnectionStrings__Owner` set) or, without one, by `dotnet ef database update` with the owner's connection, only those
+  not yet applied; then the job table named and `db grants app --jobs-role jobs`. A step that's done is done again
+  harmlessly, so a rerun brings the database up to the code. What the app's migrations or its Tool make (`AddLeveeSchema()`, `LeveeSchema.Create`,
+  `LeveeJobsSchema.Create`, Oxbow's migrations) dev leaves to them.
+- **Each Host** is given `ConnectionStrings__Postgres` as `app` and, with jobs, `ConnectionStrings__Jobs` as `jobs`, never
+  the owner. A Host with a connection string of its own (its appsettings, user secrets, launch profile or the
+  environment) keeps it, and `--no-database` provisions nothing. Docker missing or not running fails the run with the fix.
+- **Isolation is the app's.** Which rows are a tenant's isn't something Levee can know, so dev never isolates or shares a
+  table: the migration that creates it does (`EnableScopeIsolation`, `ShareAcrossScopes`). A table no policy holds is
+  listed once dev has migrated, each with `dotnet levee db isolate <table> <scope column>` and `dotnet levee db share
+  <table>`, and until it has one the app's role can't reach it.
+
+The password of each role is `levee`, and the database answers only on the machine: it's a development database, never
+one to deploy. Anywhere else the owner runs the setup above with roles and secrets of its own, and a Host started with
+no connection string refuses to start, naming `ConnectionStrings:Postgres` (or `ConnectionStrings:Jobs`) and pointing at
+dev in Development and the `db` commands elsewhere ([startup checks](reference/startup-checks.md#postgres)).
+
 ## Migrations
 
 A migration is EF Core's, written by `dotnet ef` from the context in the Adapters project and run as the owner. Once per

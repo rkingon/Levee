@@ -226,11 +226,15 @@ internal static partial class Check
     /// <summary>
     /// Runs each project once the projects it references are done, at most <paramref name="parallel"/> at once. An analyzed
     /// build rewrites its outputs (the apphost is deleted and made again), and a project referencing it copies those: built
-    /// side by side, the copy finds nothing there (MSB3030) and the check comes back incomplete.
+    /// side by side, the copy finds nothing there (MSB3030) and the check comes back incomplete. Two projects referencing one
+    /// with static web assets (the app's shared Web project) never run at once: each one's build writes that project's asset
+    /// cache (rpswa.dswa.cache.json), even with --no-dependencies, and the second finds it held by the first.
     /// </summary>
     internal static async Task InOrderAsync(IReadOnlyList<string> projects, int parallel, Func<string, Task> run)
     {
         var references = projects.ToDictionary(p => p, p => ReferencesOf(p).Where(projects.Contains).ToList(), StringComparer.Ordinal);
+        var assets = references.Values.SelectMany(r => r).Distinct(StringComparer.Ordinal).Where(StaticWebAssets)
+            .ToDictionary(p => p, _ => new SemaphoreSlim(1), StringComparer.Ordinal);
         using var slots = new SemaphoreSlim(parallel);
         var started = new Dictionary<string, Task>(StringComparer.Ordinal);
         var visited = new HashSet<string>(StringComparer.Ordinal);
@@ -241,18 +245,45 @@ internal static partial class Check
         async Task RunAsync(string project)
         {
             await Task.WhenAll(references[project].Select(Start).ToList());
-            await slots.WaitAsync();
+            // Taken in one order, and before a slot, so no two wait on each other and none holds a slot while it waits.
+            var held = references[project].Where(assets.ContainsKey).Order(StringComparer.Ordinal).Select(p => assets[p]).ToList();
+            foreach (var each in held)
+            {
+                await each.WaitAsync();
+            }
             try
             {
-                await run(project);
+                await slots.WaitAsync();
+                try
+                {
+                    await run(project);
+                }
+                finally
+                {
+                    slots.Release();
+                }
             }
             finally
             {
-                slots.Release();
+                held.ForEach(h => h.Release());
             }
         }
-        await Task.WhenAll(projects.Select(Start).ToList());
+        try
+        {
+            await Task.WhenAll(projects.Select(Start).ToList());
+        }
+        finally
+        {
+            foreach (var each in assets.Values)
+            {
+                each.Dispose();
+            }
+        }
     }
+
+    /// <summary>Whether a project's SDK gives it static web assets, which a project referencing it builds into that project's obj.</summary>
+    private static bool StaticWebAssets(string project) =>
+        System.Xml.Linq.XDocument.Load(project).Root?.Attribute("Sdk")?.Value is "Microsoft.NET.Sdk.Razor" or "Microsoft.NET.Sdk.Web" or "Microsoft.NET.Sdk.BlazorWebAssembly";
 
     // Read from the file, not evaluated: a reference an import adds isn't ordered, and one under a condition that's off is.
     private static IEnumerable<string> ReferencesOf(string project) =>

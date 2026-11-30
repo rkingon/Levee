@@ -51,6 +51,12 @@ internal static class PostgresChecks
         "{0} retries on failure (EnableRetryOnFailure), which can't run a transaction the caller began. Fix: remove it; a transient "
         + "failure answers Unavailable, which a client may repeat and a job retries.");
 
+    public static readonly StartupCheck NoConnection = new(Area,
+        "{0} has no database to connect to: its connection string is unset or names no server ({1}), so the Host doesn't start. "
+        + "Fix: in Development, run dotnet levee dev, which starts a Postgres for the app in Docker, migrates it as the owner and sets "
+        + "ConnectionStrings:Postgres (and ConnectionStrings:Jobs) for each Host it runs; elsewhere, set ConnectionStrings:Postgres to the "
+        + "app's role, which the owner makes with what dotnet levee db schema prints, the app's migrations and what dotnet levee db grants prints.");
+
     // What the database holds, checked against a target (server, database, role, search path) as the Host starts, for the one
     // its context's connection reaches, and by the first operation on one start didn't reach: a connection chosen per call, a
     // server restarted since, a Host built and never started.

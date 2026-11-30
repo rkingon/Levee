@@ -36,6 +36,21 @@ What the app is made of beyond a project per role is a flag each:
 | `--no-build` | Write the app only; `dotnet tool restore && dotnet build` later. A restore or build that fails leaves the app in place and names the command to rerun. |
 | `--ask`, `--defaults` | On a terminal, `new` with no name asks each choice, naming its flag, then prints the command that says it all; `--ask` asks though the name was given. It never asks without a terminal (an agent, CI), or with `--defaults`. |
 
+## One command to a signed-in page
+
+With Docker running, an app made with a web (`--web Portal`) is one command from a page:
+
+```sh
+dotnet levee dev
+```
+
+It builds the app, starts a Postgres for it in Docker (`levee-acme-billing-dev`, kept between runs), sets that database up
+as its owner would, then runs the Host and each web under `dotnet watch`, the Host connected as the app's role. Open the
+web it lists, sign in at `/_levee/sign-in` with any subject and tenant (Development's stand-in for the app's identity
+provider), and its pages send operations as that member. Nothing needs configuring first: a Host with no
+`ConnectionStrings:Postgres` gets the development database, one that has its own keeps it, and outside Development a Host
+with none refuses to start, saying which setting to set ([Postgres](postgres.md#in-development)).
+
 ## The CLI
 
 Inside the app, in order, each line as written:
@@ -67,7 +82,8 @@ dotnet levee db grants app_role --jobs-role jobs_role   # the runtime role's gra
 `app_role` and `jobs_role` are two logins the owner creates first, neither a superuser nor bypassing row-level
 security, owning nothing: the Host connects as the first (`ConnectionStrings:Postgres`), and Oxbow works the queue as
 the second (`ConnectionStrings:Jobs`), a credential only a process that works queues holds
-([the jobs role](jobs.md#the-jobs-role)).
+([the jobs role](jobs.md#the-jobs-role)). In development `dotnet levee dev` runs all of this for you, as `app` and
+`jobs`; these are for the database the app deploys to.
 
 When you need them:
 

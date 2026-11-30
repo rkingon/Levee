@@ -28,6 +28,12 @@ internal static partial class JobsRoleChecks
         + "enqueues. Fix: AddLeveeOxbow(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString(\"Jobs\")!), o => ...) "
         + "where the process works queues; AddLeveeOxbow(jobs: null) only where it works none.");
 
+    public static readonly StartupCheck NoConnection = new(Area,
+        "Oxbow's data source, {0}, has no database to connect to: its connection string is unset or names no server ({1}), so the "
+        + "Host doesn't start. Fix: in Development, run dotnet levee dev, which starts a Postgres for the app in Docker, migrates it as "
+        + "the owner and sets ConnectionStrings:Postgres and ConnectionStrings:Jobs for each Host it runs; elsewhere, set {2}, a login "
+        + "granted by what dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role> prints.");
+
     public static readonly StartupCheck NoJobsRole = new(Area,
         "Oxbow's data source connects as {0}, which isn't the jobs role: {1}. Fix: connect it as a login that is no superuser, "
         + "doesn't bypass row-level security and owns nothing, granted as the jobs role by dotnet levee db grants <app_role> --jobs-role {0}.");

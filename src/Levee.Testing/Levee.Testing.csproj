@@ -10,6 +10,7 @@
     <PackageReference Include="Testcontainers.PostgreSql" />
     <PackageReference Include="Oxbow" />
     <Compile Include="../Shared/OxbowSql.cs" Link="OxbowSql.cs" />
+    <Compile Include="../Shared/OwnerSetup.cs" Link="OwnerSetup.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="build/Levee.Testing.targets" Pack="true" PackagePath="build/" />
