@@ -125,11 +125,13 @@ public static class LeveeOwner
             ?? throw new InvalidOperationException("The transaction has ended: hold an open one across scopes, before its first write.");
         await using var platform = connection.CreateCommand();
         platform.Transaction = transaction;
-        // The owner's alone: a runtime role's transaction across scopes would be a platform operation no access policy decided.
+        // The owner's alone, by name: a runtime role's transaction across scopes would be a platform operation no access policy
+        // decided, and a member of the owner's role may hold it without its rights (granted with neither inherit nor set).
         // Local to the transaction: its commit or rollback ends it, so nothing after runs across scopes unasked.
         platform.CommandText = $"""
             select set_config('levee.platform', 'on', true), current_user::text
-            from pg_catalog.pg_class c where c.oid = to_regclass('{schema}.levee_audit') and pg_catalog.pg_has_role(current_user, c.relowner, 'member')
+            from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+            where n.nspname = '{schema}' and c.relname = 'levee_audit' and c.relowner = (select oid from pg_catalog.pg_roles where rolname = current_user)
             """;
         if (await platform.ExecuteScalarAsync(ct) is null)
         {

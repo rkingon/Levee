@@ -48,6 +48,26 @@ public sealed class OwnerAcrossScopesTests(PostgresFixture postgres) : IClassFix
         Assert.Equal(1, await postgres.CountAsync("select count(*) from seeding.operators"));
     }
 
+    /// <summary>A member of the owner's role, granted with neither inherit nor set: it holds none of the owner's rights, nor this.</summary>
+    [Fact]
+    public async Task A_member_of_the_owners_role_without_its_rights_is_never_held_across_scopes()
+    {
+        await postgres.ExecuteAsync("""
+            create role restricted_owner nologin nosuperuser nobypassrls; create schema restricted authorization restricted_owner;
+            create role restricted_member login password 'restricted' nosuperuser nobypassrls;
+            grant restricted_owner to restricted_member with inherit false, set false;
+            grant usage on schema restricted to restricted_member;
+            """);
+        await postgres.ExecuteAsync("set role restricted_owner;\n" + LeveeSchema.Create("restricted") + "\nreset role;");
+        await using var member = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(postgres.Owner) { Username = "restricted_member", Password = "restricted" }.ConnectionString);
+        await member.OpenAsync(Ct);
+        await using var tx = await member.BeginTransactionAsync(Ct);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => LeveeOwner.AcrossScopesAsync(tx, "restricted", Ct));
+
+        Assert.StartsWith("LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own restricted's Levee schema", refused.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task The_runtime_roles_transaction_is_never_held_across_scopes()
     {

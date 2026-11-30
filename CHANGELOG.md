@@ -58,7 +58,8 @@ the same point and read back with `IBilledSends`.
 
 ### Levee.EntityFrameworkCore
 - `LeveeOwner.AcrossScopesAsync(transaction, ct)` (or `(transaction, schema, ct)`) holds a Tool's own transaction across
-  scopes until it ends, as a platform operation's is, and refuses one of any role but the owner of Levee's schema: Levee forces row-level security, so it binds the tables' owner too, and a bootstrap write
+  scopes until it ends, as a platform operation's is, and refuses one of any role but the owner of Levee's schema, by
+  name (a member of the owner's role is no owner): Levee forces row-level security, so it binds the tables' owner too, and a bootstrap write
   (the first operator, before any exists to add one through the platform) is refused without it. LEVEE018 holds every
   member of `LeveeOwner` to a Tool, as it held `Run`. Postgres's guide and LEVEE017's and LEVEE018's sections say so, and
   the docs' Tool seeds its first operator with it, only into an empty table, and the docs' Host admits an operator
