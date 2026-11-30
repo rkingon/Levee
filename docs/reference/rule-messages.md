@@ -340,7 +340,7 @@ ui/src/elements/….ts …. Fix: the file's name is its tag (a lowercase prefix,
 ## LEVEE032: An element fetches only through htmx
 
 ```text wrap
-… …: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders, a fragment (a component marked [Fragment("/route")]): <HxRegion Get="@Name.For(...)"> around the element, fetched again on its live page's event (Live="@event"), or htmx.ajax('get', url, { target }) with the URL the server rendered (data-url="@Name.For(...)"); a live page follows its stream with hx-ext="sse" and sse-connect
+… …: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders, a fragment (a component marked [Fragment("/route")]): <HxRegion Get="@Name.For(...)"> around the element, kept up to date by its live page's stream (Push="@event"), or htmx.ajax('get', url, { target }) with the URL the server rendered (data-url="@Name.For(...)"); a live page opens its one stream with <HxLive Stream="...">
 ```
 
 ## LEVEE033: A global listener ends with its connection
@@ -358,7 +358,11 @@ ui/src/elements/….ts …. Fix: the file's name is its tag (a lowercase prefix,
 ## LEVEE035: htmx is wired by Levee.Web's components, to typed fragments
 
 ```text wrap
-… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away. Fix: let Levee.Web's components write it, to the URL the build writes for a fragment (a component marked [Fragment("/{team}/products/list")], ProductList.For(team)): <HxRegion Get="@ProductList.For(Team)"> fetches into itself (Live="@event" again on the page's stream, its content the first paint), <HxForm Post="@SaveNote.For(Tenant)"> posts and is answered in its own place, <HxButton Post="@ArchiveNote.For(Tenant, note.Id)"> sends one thing and morphs its region; yours to write are hx-target="this", hx-target="closest x-tag" (an element of this web's) and, beside sse-swap, an hx-swap that keeps the element (innerHTML, beforeend, afterbegin, beforebegin, afterend, morph:innerHTML)
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's components write it, to the URL the build writes for a fragment (a component marked [Fragment("/{team}/products/list")], ProductList.For(team)): <HxRegion Get="@ProductList.For(Team)"> fetches into itself (its content the first paint; Push="@ProductEvents.Changed" morphs in what its page's stream pushes, Live="@event" fetches again on its signal), <HxForm Post="@SaveNote.For(Tenant)"> posts and is answered in its own place, <HxButton Post="@ArchiveNote.For(Tenant, note.Id)"> sends one thing and morphs its region, <HxLive Stream="@($"/{Team}/products/live")"> opens the page's one stream (sse-connect) and <HxFeed Html="@event"> adds what it streams (sse-swap); yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+```
+
+```text wrap
+… declares an HxEvent, but …, so the build can't type it for an element. Fix: declare it once, made from its name, its detail a record of what TypeScript reads as it's sent (text, a number, a Guid or a date as text, true or false, a list, a record of the same): public static readonly HxEvent<NoteSaved> Saved = new("note-saved"); with public sealed record NoteSaved(Guid Id, string Text); raised with Http.Response.Trigger(NoteEvents.Saved, new NoteSaved(...)); the build writes ui/.levee/events.d.ts, so this.on(document, 'note-saved', e => e.detail.text) type-checks
 ```
 
 ```text wrap

@@ -55,8 +55,8 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   nothing ships to npm. Levee.Web's sample and the docs' web are pnpm's (`pnpm-lock.yaml`), built so by its tests, which
   say why they skip without pnpm or corepack.
 - htmx: `HtmxRequestExtensions` (`IsHtmx`, `IsHtmxBoosted`, `IsHtmxHistoryRestore`, `WantsFragment`, `HtmxTarget`,
-  `HtmxTrigger`, `HtmxTriggerName`, `HtmxCurrentUrl`), `HtmxResponseExtensions` (`HxTrigger`, adding up into one
-  `HX-Trigger`; `HxToast`; `HxRetarget`, `HxReswap`, `HxLocation`, `HxRedirect`, `HxRefresh`, `HxPushUrl`,
+  `HtmxTrigger`, `HtmxTriggerName`, `HtmxCurrentUrl`), `HtmxResponseExtensions` (`Trigger`, typed below, adding up
+  into one `HX-Trigger`; `HxRetarget`, `HxReswap`, `HxLocation`, `HxRedirect`, `HxRefresh`, `HxPushUrl`,
   `HxReplaceUrl`), `LeveeResults.Fragment<T>()`, `LeveeResults.Invalid<TForm>()` (the form again, 422, swapped where it
   is), `LeveeResults.Failure(error)` (to htmx the problem at its kind's status, a sign-out reloading the page; to a page,
   its status for the app's status pages) and `LeveeResults.Answer(result, ok, invalid)`. Antiforgery on every request
@@ -67,9 +67,8 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
 - The theme: `LeveeTheme`, the roles every page is styled by (colors, light and dark; radii; fonts; a card's shadow),
   each required, emitted by `<ThemeVariables Theme="..." />` as `--theme-*` variables; Levee's `theme.css` maps
   Tailwind v4's theme onto them with Tailwind's defaults removed, so one stylesheet serves every brand.
-- Live pages: `LeveeClient.Live(subscription, item => LiveEvent.Changed("notes"))` opens a subscription as the page's
-  caller and streams it to the browser as server-sent events for htmx's SSE extension, one event per item: a change
-  elements fetch again on, or HTML made as it streams (`LiveEvent.Html`, rendered with `Fragments`). Ended for a reason
+- Live pages: `LeveeClient.Live(subscription, ...)` opens a subscription as the page's caller and streams it to the
+  browser as server-sent events for htmx's SSE extension (what it sends, below). Ended for a reason
   that may pass, the browser opens it again; refused (a recheck, a sign-out), its last event is `levee:closed` with the
   problem and the browser doesn't. `LeveeWebOptions.LiveKeepAlive`, `LiveRetry`.
 - The script runtime, TypeScript in the package: `LeveeElement` (one `AbortController` per connection: `signal`,
@@ -231,6 +230,47 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
 - Levee.Web's sample, the docs' web and `generate web`'s scaffold are on fragments and the components, building clean
   under LEVEE035; LEVEE025's, LEVEE031's and LEVEE032's fixes name them
   ([the decision](docs/decisions/web-htmx-is-typed.md)).
+
+### Levee.Web, typed events and pushed fragments
+- `HxEvent<TDetail>` (and `HxEvent`, with no detail): an event a response raises in the browser, declared once as a
+  static field of the web or its shared Web project, raised typed with `Http.Response.Trigger(NoteEvents.Saved, new
+  NoteSaved(...))`; `HxTrigger(string, object?)` is gone. Levee's own are `LeveeEvents`: a toast is
+  `Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))`, which `HxToast` was. The build writes each event the web and
+  its shared Web projects declare into `ui/.levee/events.d.ts` (`EventGenerator`; a shared project's through its
+  assembly metadata), augmenting `HTMLElementEventMap` and `DocumentEventMap`, its detail's members camelCase as
+  `Trigger` sends them, so an element's `this.on(document, 'note-saved', e => e.detail.text)` type-checks;
+  `tsconfig.base.json` includes it. A detail is a record of text, numbers, booleans, `Guid`s and dates (as text), lists
+  and records of the same, any nullable; LEVEE035 refuses anything else (an enum, a dictionary, an `object`), a member
+  sent as `target` or `elt`, a detail that isn't a record (htmx hands one as `{ value }`), a record that holds itself,
+  and a name that isn't a constant ([the decision](docs/decisions/web-events-typed-once.md)).
+- Fragments pushed over a live page's stream: `LeveeClient.Live(subscription, LiveEvent.Push(NoteEvents.Changed,
+  NoteList.For(tenant)))` renders the fragment on the server, as the page's caller (the stream's request, its
+  `HttpContext` cascaded), each time the subscription says something changed, and sends it as the event's HTML;
+  `<HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed">` morphs it in (`sse-swap`, `morph:innerHTML`), no
+  fetch of its own. `LiveEvent.Changed(event)` and `Live="@event"` stay for a region whose fragment depends on what the
+  reader changes after the page loaded, which fetches itself again; `LiveEvent.Html(event, html)` and `<HxFeed
+  Html="@event">` for HTML made as it goes, added to the end. `LiveEvent` and `LeveeLive` take an `SseEvent`, never a
+  string. `FragmentUrl` keeps its component and route values for the stream to render it (`FromRoute` takes the
+  component's type, as the generator writes it).
+- A live page's stream sends nothing for what its subscription yields as it opens (the page rendered it), up to the
+  platform's `following`; changes within `LeveeWebOptions.LiveCoalesce` (20 ms) of each other are one push or one
+  signal; opened again after a failure that may pass (`Last-Event-ID`, or the runtime's `levee-reopened` on a stream
+  htmx opens anew), the page is brought up to date once. A push whose fragment is refused closes the stream for good
+  with its problem, as a recheck's refusal does ([the decision](docs/decisions/web-fragments-pushed-over-the-stream.md)).
+- `<HxLive Stream="...">` opens a page's one stream (`hx-ext="sse"`, `sse-connect`); LEVEE035 refuses `sse-connect`
+  and `sse-swap` written by hand, and no longer leaves an `hx-swap` beside `sse-swap` to the markup.
+- A post fragment's refusal: `Http.Refuse(error)` answers 422 with a validation failure's errors by field (any other
+  failure fails the render, as `.OrFail()` does), `Http.Refuse("text", "Write something first.")` the web's own; the
+  form reads the `FormRefusal` it returns, `Refused.For("text")` beside its field and `Message` of the whole
+  ([the decision](docs/decisions/web-form-refusal.md)).
+- Levee.Web's sample, the docs' web and `generate web`'s scaffold raise typed events and refuse with `Http.Refuse`, and
+  write no `sse-*` by hand: the sample's and the docs' live lists are pushed, the scaffold's live page a feed.
+
+### Levee (subscriptions)
+- A subscription's stream over HTTP says where its handler has sent what is and follows what changes: one `following`
+  event, once the handler first reads the signals it watches (`IChangeSignals.WatchAsync`), or before its first item
+  when it watches none. `LeveeClient` skips it, as it does a keepalive, and tells `Levee.Web` (internal) which items
+  came after it. In process, a subscription's items are its items alone.
 
 ### Documentation
 - [Webs](docs/web.md): a guide in the template. The stack and why, several webs and the shared Web project, the dev

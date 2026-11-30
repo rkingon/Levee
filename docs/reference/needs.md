@@ -20,7 +20,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 - [A key, a password or a token](#a-key-a-password-or-a-token) → `[Secret]` on the property
 - [A later query in the same operation must see its own pending writes](#a-later-query-in-the-same-operation-must-see-its-own-pending-writes) → `IFlush.FlushAsync`, never `SaveChanges`
 - [A library that keeps tables of its own (OpenIddict, an identity store)](#a-library-that-keeps-tables-of-its-own-openiddict-an-identity-store) → `[SeparateContext("Library")]`, registered with `AddLeveeSeparateContext<T>`
-- [A live screen](#a-live-screen) → `IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription; an `ISubscription<TItem>` and its `ISubscriptionHandler`; in a web, `LeveeClient.Live(subscription, ...)` and `sse-connect`
+- [A live screen](#a-live-screen) → `IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription; an `ISubscription<TItem>` and its `ISubscriptionHandler`; in a web, `LeveeClient.Live(subscription, LiveEvent.Push(...))` and `<HxLive>`
 - [A nightly run over thousands of rows](#a-nightly-run-over-thousands-of-rows) → Oxbow's `AddPeriodicJob`, sending an operation that starts an `IProcess<TInput>` per tenant
 - [A part of a page htmx fetches, posts to or refreshes](#a-part-of-a-page-htmx-fetches-posts-to-or-refreshes) → `[Fragment("/{tenant}/notes/list")]` on a component; `<HxRegion Get="@NoteList.For(tenant)">`
 - [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → a Projection project's routes onto the `Dispatcher`, failing through `LeveeProblems`
@@ -36,6 +36,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 - [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
 - [An adapter's own setup (a provider's typed client, its options, a vendor's SDK)](#an-adapters-own-setup-a-providers-typed-client-its-options-a-vendors-sdk) → an internal static `[AdapterSetup]` method in the Adapter project
 - [An edit two people may make at once](#an-edit-two-people-may-make-at-once) → `IVersionedOperation<TId>` (`RootId`, `ExpectedVersion`)
+- [An event a response raises in the browser, which an element listens for](#an-event-a-response-raises-in-the-browser-which-an-element-listens-for) → `HxEvent<TDetail>` declared once, raised with `Response.Trigger(...)`
 - [Another service, a CLI or a web calling the platform](#another-service-a-cli-or-a-web-calling-the-platform) → `AddLeveeClient(...)`, then `LeveeClient.SendAsync(operation)`
 - [Data about a person (a name, a phone number, an email)](#data-about-a-person-a-name-a-phone-number-an-email) → `[Personal]` on the property
 - [Data that belongs to one tenant (a team, a household, an account)](#data-that-belongs-to-one-tenant-a-team-a-household-an-account) → `IScopedOperation.ScopeKey`, each table under `LeveeSchema.Isolation`
@@ -108,7 +109,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 - `IChangeSignals`: The operation that changes something raises a signal (RaiseAsync), delivered only if it commits, and the subscription's handler watches (WatchAsync) and reads again. A signal is a kind and a key, never the data. ([Subscriptions: Following changes](../subscriptions.md#following-changes))
 - `ISubscription<TItem>`: A subscription: an ISubscription&lt;TItem> declared like an operation, its ISubscriptionHandler streaming items as they change, projected as server-sent events. It holds no transaction, so it reads through operations. ([Subscriptions](../subscriptions.md))
-- `LeveeLive`: In a web, one stream per page: an endpoint answering LeveeClient.Live(subscription, item => LiveEvent.Changed("notes", key)), the page's markup hx-ext="sse" sse-connect to it, and what it shows a &lt;HxRegion Get="@NoteList.For(Tenant)" Live="@NoteEvents.Changed"> that fetches it again on the event, named once as an SseEvent (new("notes")) for both. The server renders what changed; the stream only says that it did. ([Webs: Live pages](../web.md#live-pages))
+- `LeveeLive`: In a web, one stream per page: an endpoint answering LeveeClient.Live(subscription, LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant))), which renders the fragment as the page's caller on each change and pushes it, the page's markup &lt;HxLive Stream="..."> around a &lt;HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed"> that morphs it in, the event named once as an SseEvent (new("notes")) for both. LiveEvent.Changed and Live="@..." instead where the region's fragment is one the stream can't render as it is (it reads the page's query). ([Webs: Live pages](../web.md#live-pages))
 
 ### A nightly run over thousands of rows
 
@@ -171,6 +172,10 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 ### An edit two people may make at once
 
 - `IVersionedOperation<TId>`: An IVersionedOperation&lt;TId> naming the root it edits (RootId) and the version its caller saw (ExpectedVersion, a view's Version): a stale edit is refused as store.stale before the handler acts on it. ([LEVEE114](../rules.md#levee114-a-versioned-operation-writes))
+
+### An event a response raises in the browser, which an element listens for
+
+- `HxEvent<TDetail>`: A static readonly HxEvent&lt;TDetail> field in the web or its shared Web project (public static readonly HxEvent&lt;NoteSaved> Saved = new("note-saved"), the detail a record of text, numbers, booleans, lists and records), raised with Http.Response.Trigger(NoteEvents.Saved, new NoteSaved(...)); the build writes ui/.levee/events.d.ts, so an element's this.on(document, 'note-saved', e => e.detail.text) type-checks. A toast is Levee's own: Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved.")). ([Webs: Events a response raises](../web.md#events-a-response-raises))
 
 ### Another service, a CLI or a web calling the platform
 

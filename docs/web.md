@@ -94,12 +94,13 @@ A page, its route a template the app's events group by:
 <main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
     <h1 class="font-heading text-2xl font-semibold">Notes</h1>
     <NoteForm Tenant="@Tenant" />
-    @* One stream per page. The list is in the first paint, and fetches itself again each time the stream says notes changed. *@
-    <div hx-ext="sse" sse-connect="/@Tenant/notes/live">
-        <HxRegion Get="@NoteList.For(Tenant)" Live="@NoteEvents.Changed">
+    <x-saved class="text-sm text-muted-foreground"><output></output></x-saved>
+    @* One stream per page. The list is in the first paint, and the stream pushes it again each time notes change. *@
+    <HxLive Stream="@($"/{Tenant}/notes/live")">
+        <HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed">
             <NoteList Tenant="@Tenant" />
         </HxRegion>
-    </div>
+    </HxLive>
 </main>
 
 @code {
@@ -181,32 +182,83 @@ ends the render with its failure, answered as `LeveeResults.Failure(error)` woul
 `<levee-failure>` shows, the status alone to a whole page. A component a page renders inline (the region's first paint)
 can take what the page already has as a parameter, and ask only when it wasn't given it.
 
-Three components wire htmx to a fragment, and own the target, the trigger and the swap:
+Levee.Web's components wire htmx to a fragment and to the page's stream, and own the target, the trigger and the swap:
 
 | Component | Writes | For |
 |---|---|---|
 | `<HxRegion Get="@NoteList.For(Tenant)">` | `hx-get`, `hx-trigger="load"`, `hx-swap="morph:innerHTML"` | a part of the page that fetches itself into itself, so it stays the element that fetches, its trigger with it |
-| `<HxRegion ... Live="@NoteEvents.Changed">` | `hx-trigger="sse:notes"` (and `load` without content) | the same, fetched again on its page's stream's event; its content is the first paint |
+| `<HxRegion ... Push="@NoteEvents.Changed">` | `sse-swap="notes"` (and `hx-get` on `load` without content) | the same, kept up to date by what its page's stream pushes, the fragment rendered on the server; its content is the first paint |
+| `<HxRegion ... Live="@NoteEvents.Changed">` | `hx-trigger="sse:notes"` (and `load` without content) | the same, fetched again on its page's stream's signal ([which, when](#live-pages)) |
+| `<HxLive Stream="@($"/{Tenant}/notes/live")">` | `hx-ext="sse"`, `sse-connect` | the page's one stream, which every region and feed inside follows |
+| `<HxFeed Html="@ReplyEvents.Written">` | `sse-swap`, `hx-swap="beforeend"` | an element each piece of HTML the stream makes as it goes is added to the end of (a reply as it's written) |
 | `<HxForm Post="@SaveNote.For(Tenant)">` | `hx-post`, `hx-target="this"`, `hx-swap="outerHTML"` | a form answered in its own place, a 422 as a success; `On="sorted"` sends it on an element's event instead of its submit |
 | `<HxButton Post="@Archive.For(note.Id)" Confirm="...">` | `hx-post`, `hx-target` its region, `hx-swap="morph:innerHTML"` | a button that sends one thing and morphs the region it's in with what that region is after it |
 
-An `SseEvent` names a stream's event once, for the stream that sends it and the regions that follow it:
+Each is given what isn't htmx's (`class`, `id`); given `hx-get`, `hx-target`, `hx-swap` or `sse-swap` itself, it refuses
+to render, and the build refuses the attribute first
+([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments)). What stays the markup's own
+is `hx-target="this"` and `hx-target="closest x-tag"` naming an element of the web's.
+
+## Events a response raises
+
+What a response tells the page beside its HTML (a toast, that a note was saved) is an event, fired where the request came
+from and bubbling to the document: an `HxEvent<TDetail>`, declared once in the web or its shared Web project, its detail
+a record. The page's stream's events are `SseEvent`s, named once the same way:
 
 <!-- snippet: web-live-event -->
 ```csharp
-/// <summary>The notes page's stream's events, named once for the stream that sends them and the regions that follow them.</summary>
+/// <summary>The notes page's events, named once for the side that sends them and the side that follows them.</summary>
 internal static class NoteEvents
 {
+    /// <summary>The page's stream's: the list, pushed as it changes.</summary>
     public static SseEvent Changed { get; } = new("notes");
+
+    /// <summary>A response's, to the element that says what was saved.</summary>
+    public static readonly HxEvent<NoteSaved> Saved = new("note-saved");
+}
+
+/// <summary>What a save tells the page: a record of what TypeScript reads as it's sent, typed for it by the build.</summary>
+internal sealed record NoteSaved(Guid Id, string Text, DateTimeOffset At);
+```
+<!-- end-snippet -->
+
+A fragment raises one typed, `Http.Response.Trigger(NoteEvents.Saved, new NoteSaved(...))` (calls add up into one
+`HX-Trigger`), and the build writes each event the web and its shared Web projects declare into `ui/.levee/events.d.ts`,
+its detail's members camelCase as they're sent, so an element's listener is typed by the same declaration:
+
+<!-- snippet: web-event-element -->
+```ts
+import { LeveeElement } from 'levee';
+
+/** Says what the last save wrote: the note-saved event a response raises, its detail typed by the build from NoteSaved. */
+export default class XSaved extends LeveeElement {
+  protected connected(): void {
+    const output = this.querySelector('output');
+    if (output === null) return;
+    this.on(document, 'note-saved', (event) => {
+      const at = new Date(event.detail.at);
+      output.textContent = `Saved "${event.detail.text}" at ${at.toLocaleTimeString(document.documentElement.lang)}.`;
+    });
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'x-saved': XSaved;
+  }
 }
 ```
 <!-- end-snippet -->
 
-Each is given what isn't htmx's (`class`, `id`); given `hx-get`, `hx-target` or `hx-swap` itself, it refuses to render,
-and the build refuses the attribute first
-([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments)). What stays the markup's own
-is `hx-target="this"`, `hx-target="closest x-tag"` naming an element of the web's, and, on an element with `sse-swap`, an
-`hx-swap` that keeps the element the stream swaps into.
+- **A detail is a record** of what TypeScript reads as it's sent: text, a number, a `Guid` or a date (as text), `true` or
+  `false`, a list, a record of the same, any of them nullable. Anything else (an enum, a dictionary, an `object`), a
+  member sent as `target` or `elt` (htmx's own), a detail that isn't a record, or a name that isn't a constant, the build
+  refuses ([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments)). An event with
+  nothing to say is an `HxEvent`, raised with `Trigger(NoteEvents.Cleared)`.
+- **Levee's own** are `LeveeEvents`: a toast is `Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))`,
+  shown by the layout's `<levee-toasts>`, its `Kind` the toast's `data-kind`.
+- **Written as the web compiles,** by Levee's generator and copied into `ui/.levee` with the runtime, never committed:
+  `tsconfig.base.json` includes it, so `tsc` checks a listener against the server's record.
 
 ## Several webs, and the shared Web project
 
@@ -354,7 +406,7 @@ declare global {
   renders the rest. An element that owns something whatever its markup says declares it in its class,
   `static override readonly owns = 'children'`, which it writes into its `data-client-owned` as it connects
   ([Libraries in an element](#libraries-in-an-element)).
-- **What spans the page is an element in the layout:** `<levee-toasts>` (a response's `HxToast`), `<levee-failure>` (a
+- **What spans the page is an element in the layout:** `<levee-toasts>` (a response's `LeveeEvents.Toast`), `<levee-failure>` (a
   request refused, or a live page closed) and `<levee-focus>` (focus after a swap), each filled from markup the layout
   renders.
 
@@ -636,8 +688,8 @@ The runtime configures htmx once, for every web:
   less motion ([Moving between pages](#moving-between-pages)).
 
 The server's side of the conversation is `HtmxRequestExtensions` (`IsHtmx`, `WantsFragment`, `HtmxTrigger`) and
-`HtmxResponseExtensions` (`HxTrigger`, `HxToast`, `HxRetarget`, `HxReswap`, `HxLocation`, `HxRedirect`, `HxRefresh`,
-`HxPushUrl`, `HxReplaceUrl`).
+`HtmxResponseExtensions` (`Trigger`, [typed](#events-a-response-raises); `HxRetarget`, `HxReswap`, `HxLocation`,
+`HxRedirect`, `HxRefresh`, `HxPushUrl`, `HxReplaceUrl`).
 
 ## Moving between pages
 
@@ -692,28 +744,44 @@ doesn't load, so the page would show its placeholder for good, and so would a bo
 
 ## Live pages
 
-A page follows a subscription by signals: one stream per page, opened as the page's caller, each item an event that what
-the page shows fetches itself again on, so the server stays the one source of what's shown. The endpoint:
+A page follows a subscription over one stream, opened as the page's caller. Each time the subscription says something
+changed, the stream renders the fragment a region shows, on the server, as the page's caller, and pushes it; the region
+morphs it in, with no fetch of its own. The endpoint:
 
 <!-- snippet: web-live -->
 ```csharp
-// One stream per page, as its caller: each note that changes is an event the list fetches itself again on.
+// One stream per page, as its caller: each change renders the list as the page's caller and pushes it.
 app.MapGet("/{tenant}/notes/live", (string tenant, LeveeClient platform) =>
-    platform.Live(new WatchNotes(tenant), note => LiveEvent.Changed(NoteEvents.Changed.Name, note.Id.ToString())));
+    platform.Live(new WatchNotes(tenant), LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant))));
 ```
 <!-- end-snippet -->
 
-The page connects to it once (`hx-ext="sse" sse-connect`), and a region inside follows its event,
-`<HxRegion Get="@NoteList.For(Tenant)" Live="@NoteEvents.Changed">`, as the page above does. Content that streams as it's made (a reply as it's written) comes as HTML instead: `LiveEvent.Html`,
-rendered with `Fragments.RenderAsync<T>()` and swapped where `sse-swap` names it.
+The page opens it once, `<HxLive Stream="...">`, and a region inside follows its event,
+`<HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed">`, as [the page above](#you-write) does: its content
+is the first paint, and the stream pushes the list again when notes change.
 
+- **Opening it sends nothing.** What the subscription yields as it opens (its handler's read of what is, before it
+  follows its signals) is what the page rendered, so the stream skips it: the platform says where it ends
+  ([`following`](subscriptions.md#over-http)). A handler that watches no signals is following from its first item.
+- **A burst is one push.** Changes that come within `LeveeWebOptions.LiveCoalesce` (20 ms) of the first are sent once:
+  one render, one swap, however many notes a write touched.
+- **Push, or fetch again.** A region's fragment is pushed when its URL is the page's for as long as the page is open (its
+  route's values, the page's own). One whose fragment depends on what the reader changes after the page loaded (a filter,
+  a page of results) follows a signal instead, `LiveEvent.Changed(NoteEvents.Changed)` and
+  `<HxRegion ... Live="@NoteEvents.Changed">`, and fetches itself again with its own URL: a round trip more per change.
+  Both are rendered as the page's caller, and cost the server one render per open page per change.
+- **HTML made as it goes** (a reply as it's written) is `LiveEvent.Html(event, html)`, rendered with
+  `Fragments.RenderAsync<T>()` from each item, `client.Live(subscription, item => ...)`, and added to the end of an
+  `<HxFeed Html="@event">`. Every item is sent, those it opens with too: the feed shows only what the stream sends.
 - **One stream per page,** which every live element on it shares; a page that opens more is said in the console in
   development.
 - **Ended for a reason that may pass** (the platform out of reach), the browser opens it again after
-  `LeveeWebOptions.LiveRetry` and reads it whole again.
+  `LeveeWebOptions.LiveRetry`, and the page is brought up to date once, since what changed meanwhile isn't known: a push,
+  or a signal. What commits between the page's render and its stream's opening shows with the next change.
 - **Ended for good** (the caller signed out or lost access, at a recheck), its last event is `levee:closed` with the
-  problem: the browser closes it rather than open it again, and `<levee-failure>` shows why. The platform rechecks an
-  open stream as it does any other ([Subscriptions](subscriptions.md#opening-and-rechecking)).
+  problem: the browser closes it rather than open it again, and `<levee-failure>` shows why. A push whose fragment is
+  refused ends it the same way. The platform rechecks an open stream as it does any other
+  ([Subscriptions](subscriptions.md#opening-and-rechecking)).
 - **Kept open through proxies:** an idle stream sends a keep-alive every `LeveeWebOptions.LiveKeepAlive`.
 
 ## Failures and 422
@@ -728,7 +796,7 @@ it comes back as it was sent, 422, saying what's wrong:
 
 @if (_saved is null)
 {
-    <NoteForm Tenant="@Tenant" Id="@Id" Text="@Text" Error="@_error" />
+    <NoteForm Tenant="@Tenant" Id="@Id" Text="@Text" Refused="@_refused" />
 }
 else
 {
@@ -745,31 +813,27 @@ else
 
     [Parameter] public string? Text { get; set; }
 
-    private string? _error;
+    private FormRefusal? _refused;
     private NoteView? _saved;
 
-    // Refused by the web or by the platform, the form comes back as it was sent, answered 422, saying what's wrong.
     protected override async Task OnInitializedAsync()
     {
+        // Refused by the web or by the platform, the form comes back as it was sent, 422, each error by its field.
         if (string.IsNullOrWhiteSpace(Text))
         {
-            Refuse("Write something first.");
+            _refused = Http.Refuse("text", "Write something first.");
             return;
         }
         var created = await Platform.SendAsync(new CreateNote(Id, Tenant, Text), Http.RequestAborted);
-        if (created.Error is { Kind: ErrorKind.Validation } refused)
+        if (!created.IsSuccess)
         {
-            Refuse(refused.Message);
+            // A validation failure refuses the form; any other fails the render, as OrFail does.
+            _refused = Http.Refuse(created.Error);
             return;
         }
-        _saved = created.OrFail();
-        Http.Response.HxToast("Saved.");
-    }
-
-    private void Refuse(string error)
-    {
-        _error = error;
-        Http.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+        _saved = created.Value;
+        Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
+            .Trigger(NoteEvents.Saved, new NoteSaved(_saved.Id, _saved.Text, _saved.CreatedAt));
     }
 }
 ```
@@ -798,15 +862,19 @@ else
 
     [Parameter] public string? Text { get; set; }
 
-    [Parameter] public string? Error { get; set; }
+    [Parameter] public FormRefusal? Refused { get; set; }
+
+    // The text's own error, or what the platform said of the whole when it named no field.
+    private string? Error => Refused is null ? null : Refused.For("text") ?? Refused.Message;
 }
 ```
 <!-- end-snippet -->
 
-- **The post fragment answers each case:** a success the form fresh, a validation failure the form again with its
-  error (from the platform's `Error`: `Message`, and each field's in `Fields`, an
-  `IReadOnlyDictionary<string, IReadOnlyList<string>>` by the field's path) and 422, and any other failure `.OrFail()`,
-  as `LeveeResults.Failure(error)`. An endpoint of the app's own (a post from elsewhere) answers the same way with
+- **The post fragment answers each case:** a success the form fresh; a refusal the form again, 422, through
+  `Http.Refuse(error)` (a platform's validation failure, its `Fields` each error by the field's path) or
+  `Http.Refuse("text", "Write something first.")` (the web's own), whose `FormRefusal` the form reads,
+  `Refused.For("text")` beside its field; any other failure fails the render, as `.OrFail()` does,
+  `LeveeResults.Failure(error)`. An endpoint of the app's own (a post from elsewhere) answers the same way with
   `LeveeResults.Answer(result, ok, invalid)` and `LeveeResults.Invalid<TForm>()`.
 - **A failure, to htmx,** is the problem (`application/problem+json`) at its kind's status, which `<levee-failure>`
   shows with its trace. Signed out, the page reloads so the sign-in takes over. **To a whole page** it's the status
@@ -878,8 +946,8 @@ directory and the certificate in their arguments; anything else a web reads is s
   ([LEVEE025](rules.md#levee025-a-web-renders-on-the-server-statically)), no scoped CSS
   ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)), every tag its element and every
   element its tag ([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)), htmx
-  wired by its components to typed fragments, never by hand, and each fragment's route one its URL can be written for,
-  each value a parameter
+  wired by its components to typed fragments and to the page's stream, never by hand, each fragment's route one its URL
+  can be written for, each value a parameter, and each event a response raises typed for an element
   ([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments);
   [the decision](decisions/web-htmx-is-typed.md)), and the scripts' rules, LEVEE026 and LEVEE028 to LEVEE033, above. In
   Levee's Vite plugin, as Vite serves and `vite build` and `dotnet publish` bundle: the scripts' rules again, and a
@@ -904,6 +972,7 @@ directory and the certificate in their arguments; anything else a web reads is s
   Host's (`JwtBearer`); `ForwardCredentials` forwards the access token the sign-in saved, and the platform makes the
   caller from it ([Signing in](#signing-in)). Development's stand-in is Levee's, and holds only there.
 - **Where Vite runs, and how long it may take:** [`LeveeWebOptions`](reference/options.md#leveeweboptions).
+- **A live page's burst:** `LeveeWebOptions.LiveCoalesce`, how long a stream waits for changes that come together.
 - **View transitions and prefetch:** on, `LeveeWebOptions.ViewTransitions` and `LeveeWebOptions.Prefetch` (`None`,
   `Conservative`, `Moderate`, `Eager`); one swap's `transition:false`, one link's `data-no-prefetch`.
 - **What an element owns:** its class's `static owns`, or `data-client-owned` on the markup, per element.

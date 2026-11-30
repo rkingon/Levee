@@ -29,9 +29,10 @@ hold only a project that references it.
 - **Styles.** Tailwind v4 through Vite's plugin, scanning the web's `.razor` files, with a theme of roles over variables
   the server emits so one stylesheet serves every brand; scoped CSS (`.razor.css`) is refused, since Tailwind never
   sees it.
-- **Live pages.** A page follows a subscription by signals: one stream per page, each `IChangeSignals` signal an event
-  that elements re-fetch on, so the server stays the one source of what's shown. Content that streams as it's made
-  comes as HTML fragments over server-sent events.
+- **Live pages.** A page follows a subscription: one stream per page, which renders what changed on the server as the
+  page's caller and pushes it, so the server stays the one source of what's shown; a region whose fragment the stream
+  can't render as it is fetches itself again on a signal. Content that streams as it's made comes as HTML over
+  server-sent events.
 - **The web's rules.** Razor and C# in .NET (an interactive render mode, `.razor.css`, a tag with no element, an
   element no markup uses); TypeScript, CSS and the bundle in Levee's Vite plugin, shipped inside the NuGet package so
   nothing ships to npm (a module's top-level side effect, `customElements.define` by hand, shadow DOM, an element that
