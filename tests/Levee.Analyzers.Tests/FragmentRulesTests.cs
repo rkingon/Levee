@@ -438,4 +438,95 @@ public sealed class FragmentRulesTests
 
         Assert.StartsWith(says, Assert.Single(Messages(output)), StringComparison.Ordinal);
     }
+
+    // --- LEVEE036: what a component shows is loaded before it renders ---
+
+    private const string Loads = """
+        namespace App.Web.Components
+        {
+            public sealed record Notes(int Count);
+
+            [global::Levee.Web.Fragment("/notes")]
+            public partial class NoteList : global::Microsoft.AspNetCore.Components.ComponentBase
+            {
+                private Notes? _notes;
+
+                protected override async global::System.Threading.Tasks.Task OnInitializedAsync()
+                {
+                    await global::System.Threading.Tasks.Task.Yield();
+                    _notes = new Notes(3);
+                }
+
+                protected override void BuildRenderTree(global::Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder) =>
+                    builder.AddContent(0, _notes!.Count);
+            }
+
+            public partial class NoteCount : global::Microsoft.AspNetCore.Components.LayoutComponentBase
+            {
+                protected override global::System.Threading.Tasks.Task OnParametersSetAsync() => global::System.Threading.Tasks.Task.CompletedTask;
+            }
+        }
+        """;
+
+    [Fact]
+    public async Task A_component_that_awaits_before_its_render_is_refused_where_it_overrides()
+    {
+        var output = await Web(razor: new Dictionary<string, string> { ["/app/App.Web/obj/NoteList.razor.g.cs"] = Loads });
+
+        var errors = output.Errors.Where(d => d.Id == "LEVEE036").Select(d => d.GetMessage(CultureInfo.InvariantCulture)).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(2, errors.Count);
+        Assert.StartsWith("NoteCount overrides OnParametersSetAsync, which static rendering doesn't wait for before it renders", errors[0], StringComparison.Ordinal);
+        Assert.StartsWith("NoteList overrides OnInitializedAsync, which static rendering doesn't wait for before it renders", errors[1], StringComparison.Ordinal);
+        Assert.Equal("/app/App.Web/obj/NoteList.razor.g.cs", output.Errors.First(d => d.Id == "LEVEE036").Location.GetLineSpan().Path);
+    }
+
+    [Fact]
+    public async Task A_component_that_loads_first_or_sends_nothing_builds_clean()
+    {
+        var output = await Web(Files(("Components/NoteList.razor", "@attribute [Fragment(\"/notes\")]\n@inherits Fragment<Notes>\n<p>@Data.Count</p>")), razor: new Dictionary<string, string>
+        {
+            ["/app/App.Web/obj/NoteList.razor.g.cs"] = """
+                namespace App.Web.Components
+                {
+                    using Levee;
+                    using System.Threading;
+                    using System.Threading.Tasks;
+
+                    public sealed record Notes(int Count);
+
+                    [global::Levee.Web.Fragment("/notes")]
+                    public partial class NoteList : global::Levee.Web.Fragment<Notes>
+                    {
+                        protected override Task<Result<Notes>> LoadAsync(CancellationToken ct) => Task.FromResult<Result<Notes>>(new Notes(3));
+
+                        protected override void BuildRenderTree(global::Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder) =>
+                            builder.AddContent(0, Data.Count);
+                    }
+
+                    public partial class Greeting : global::Microsoft.AspNetCore.Components.ComponentBase
+                    {
+                        private string _said = "";
+
+                        protected override void OnInitialized() => _said = "Hello";
+
+                        protected override void BuildRenderTree(global::Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder) =>
+                            builder.AddContent(0, _said);
+
+                        // Not ComponentBase's: a method of the same name of its own.
+                        public Task OnInitializedAsync(int times) => Task.CompletedTask;
+                    }
+                }
+                """,
+        });
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task Without_LeveeWeb_a_component_is_held_to_none_of_it()
+    {
+        var output = await Web(razor: new Dictionary<string, string> { ["/app/App.Web/obj/NoteList.razor.g.cs"] = Loads.Replace("[global::Levee.Web.Fragment(\"/notes\")]", "", StringComparison.Ordinal) }, levee: false);
+
+        Assert.DoesNotContain(output.Errors, d => d.Id == "LEVEE036");
+    }
 }

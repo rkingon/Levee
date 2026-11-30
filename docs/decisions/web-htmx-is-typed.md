@@ -14,8 +14,8 @@ success, and `HxButton` sends one thing and morphs its region. LEVEE035 refuses 
 `hx-patch`, `hx-delete`, `hx-target`, `hx-trigger`, `hx-select` and `hx-swap` written by hand, but `hx-target="this"`,
 `hx-target="closest x-tag"` naming an element of the web's, and, beside `sse-swap`, a swap that keeps the element; and a
 fragment's route the URL can't be written for, or a value with no `[Parameter]` a route carries. A fragment gets its
-data in `OnInitializedAsync` through the `LeveeClient`, and fails with `.OrFail()`, answered as
-`LeveeResults.Failure(error)`.
+data through the `LeveeClient` before it renders ([`Fragment<TData>`'s `LoadAsync`](web-fragments-load-first.md)), and
+fails as `.OrFail()` does, answered as `LeveeResults.Failure(error)`.
 
 **Why:** a trial's bugs came from the strings, not from htmx: an `hx-swap="morph"` on the element that fetched morphed it
 into the fragment, which has no `hx-get`, so the list stopped refreshing; and focus after a 422 went to the body, because

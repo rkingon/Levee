@@ -168,25 +168,20 @@ public sealed class LiveTests
 }
 
 /// <summary>A fragment as a web writes one: it sends through the client as the request's caller, the HttpContext cascaded to it.</summary>
-public sealed class PushedNotes : ComponentBase
+public sealed class PushedNotes : Fragment<IReadOnlyList<NoteView>>
 {
-    [CascadingParameter] public HttpContext Http { get; set; } = null!;
-
     [Inject] public LeveeClient Platform { get; set; } = null!;
 
     [Parameter] public string Tenant { get; set; } = "";
 
-    private IReadOnlyList<NoteView> _notes = [];
-
-    protected override async Task OnInitializedAsync() =>
-        _notes = await Platform.SendAsync(new ListNotes(Tenant), Http.RequestAborted).OrFail();
+    protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct) => Platform.SendAsync(new ListNotes(Tenant), ct);
 
     protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.OpenElement(0, "ul");
         builder.AddAttribute(1, "data-tenant", Tenant);
-        foreach (var note in _notes)
+        foreach (var note in Data)
         {
             builder.OpenElement(2, "li");
             builder.AddContent(3, note.Text);

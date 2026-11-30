@@ -486,52 +486,44 @@ internal static partial class GenerateWeb
                     """,
                 [$"{Dir}/Components/PingAnswer.razor"] = $$"""
                     @attribute [Fragment("/ping")]
+                    @inherits Fragment<Pong>
                     @inject LeveeClient Client
 
-                    <p>The platform answered at {{Time("Pong!.At")}}.</p>
+                    <p>The platform answered at {{Time("Data.At")}}.</p>
 
                     @code {
-                        [CascadingParameter] public HttpContext Http { get; set; } = null!;
-
-                        // Given by a component that has it; asked for as a fragment otherwise, its failure the page's <levee-failure>.
-                        [Parameter] public Pong? Pong { get; set; }
-
-                        protected override async Task OnInitializedAsync() =>
-                            Pong ??= await Client.SendAsync(new Ping(), Http.RequestAborted).OrFail();
+                        // Sent as the page's caller before the markup renders, so Data is loaded; its failure is the page's <levee-failure>.
+                        protected override Task<Result<Pong>> LoadAsync(CancellationToken ct) => Client.SendAsync(new Ping(), ct);
                     }
 
                     """,
                 [$"{Dir}/Components/SayHello.razor"] = $$"""
                     @attribute [Fragment("/hello", Method = FragmentMethod.Post)]
+                    @inherits Fragment<Pong>
                     @inject LeveeClient Client
 
-                    <HelloForm Name="@Name" Refused="@_refused" Answered="@_answered" />
+                    @if (Refused is not null)
+                    {
+                        <HelloForm Name="@Name" Refused="@Refused" />
+                    }
+                    else
+                    {
+                        <HelloForm Name="@Name" Answered="@Data" />
+                    }
 
                     @code {
-                        [CascadingParameter] public HttpContext Http { get; set; } = null!;
-
                         // A post's parameters are its form's fields, by name.
                         [Parameter] public string? Name { get; set; }
 
-                        private FormRefusal? _refused;
-                        private Pong? _answered;
-
-                        // A form refused is answered 422, the form again with what's wrong by its field, swapped where it is.
-                        protected override async Task OnInitializedAsync()
+                        // Refused by the web or by the platform (a validation failure), the form comes back 422 with what's wrong by its
+                        // field, swapped where it is; any other failure fails the render, as OrFail does.
+                        protected override async Task<Result<Pong>> LoadAsync(CancellationToken ct)
                         {
                             if (string.IsNullOrWhiteSpace(Name))
                             {
-                                _refused = Http.Refuse("name", "Write your name first.");
-                                return;
+                                return Refuse("name", "Write your name first.");
                             }
-                            var pong = await Client.SendAsync(new Ping(), Http.RequestAborted);
-                            if (!pong.IsSuccess)
-                            {
-                                // A validation failure refuses the form; any other fails the render, as OrFail does.
-                                _refused = Http.Refuse(pong.Error);
-                                return;
-                            }
-                            _answered = pong.Value;
+                            return await Client.SendAsync(new Ping(), ct);
                         }
                     }
 
@@ -550,8 +542,7 @@ internal static partial class GenerateWeb
                         }
                         @if (Answered is not null)
                         {
-                            <p data-focus tabindex="-1">Hello, @Name.</p>
-                            <PingAnswer Pong="Answered" />
+                            <p data-focus tabindex="-1">Hello, @Name. The platform answered at {{Time("Answered.At")}}.</p>
                         }
                         <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Say hello</button>
                     </HxForm>
@@ -744,7 +735,10 @@ internal static partial class GenerateWeb
 
             namespace {{tests}}.Webs;
 
-            /// <summary>The platform on the wire, as a web's typed client reaches it: each operation answered as a test says, each call kept.</summary>
+            /// <summary>
+            /// The platform on the wire, as a web's typed client reaches it: each operation answered as a test says, each call kept.
+            /// It answers late, as a platform does: a stub that answered at once would pass a page that renders before its answer.
+            /// </summary>
             public sealed class StubPlatform : HttpMessageHandler
             {
                 private readonly Dictionary<string, string> _answers = new(StringComparer.Ordinal);
@@ -757,14 +751,15 @@ internal static partial class GenerateWeb
                 /// <summary>What <paramref name="operation"/> answers from now on, as the platform writes it.</summary>
                 public void Answer(string operation, string json) => _answers[operation] = json;
 
-                protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+                protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
                 {
                     var operation = request.RequestUri!.AbsolutePath.Replace("/ops/", "", StringComparison.Ordinal);
                     Sent.Add(operation);
                     Credentials.Add(request.Headers.Authorization?.ToString());
-                    return Task.FromResult(_answers.TryGetValue(operation, out var json)
+                    await Task.Delay(TimeSpan.FromMilliseconds(20), cancellationToken);
+                    return _answers.TryGetValue(operation, out var json)
                         ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") }
-                        : new HttpResponseMessage(HttpStatusCode.NotFound));
+                        : new HttpResponseMessage(HttpStatusCode.NotFound);
                 }
             }
 

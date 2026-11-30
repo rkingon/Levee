@@ -6,15 +6,19 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Levee.Web.Tests;
 
-/// <summary>A platform on the wire, answering what each test gives it, and keeping what it was sent.</summary>
+/// <summary>
+/// A platform on the wire, answering what each test gives it, and keeping what it was sent. It answers late, as a platform
+/// does: one that answered at once would hide a component rendering before its load ended.
+/// </summary>
 internal sealed class FakePlatform(Func<HttpRequestMessage, HttpResponseMessage> answer) : HttpMessageHandler
 {
     public List<HttpRequestMessage> Sent { get; } = [];
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Sent.Add(request);
-        return Task.FromResult(answer(request));
+        await Task.Delay(5, cancellationToken);
+        return answer(request);
     }
 
     public static HttpResponseMessage Events(string body) =>

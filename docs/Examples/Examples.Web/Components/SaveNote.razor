@@ -1,10 +1,11 @@
 @* begin-snippet: web-form *@
 @attribute [Fragment("/{tenant}/notes", Method = FragmentMethod.Post)]
+@inherits Fragment<NoteView>
 @inject LeveeClient Platform
 
-@if (_saved is null)
+@if (Refused is not null)
 {
-    <NoteForm Tenant="@Tenant" Id="@Id" Text="@Text" Refused="@_refused" />
+    <NoteForm Tenant="@Tenant" Id="@Id" Text="@Text" Refused="@Refused" />
 }
 else
 {
@@ -12,8 +13,6 @@ else
 }
 
 @code {
-    [CascadingParameter] public HttpContext Http { get; set; } = null!;
-
     [Parameter] public string Tenant { get; set; } = "";
 
     // A post's other parameters are its form's fields, by name.
@@ -21,27 +20,21 @@ else
 
     [Parameter] public string? Text { get; set; }
 
-    private FormRefusal? _refused;
-    private NoteView? _saved;
-
-    protected override async Task OnInitializedAsync()
+    // Refused by the web or by the platform (a validation failure), the form comes back as it was sent, 422, each error by
+    // its field; any other failure fails the render, as OrFail does.
+    protected override async Task<Result<NoteView>> LoadAsync(CancellationToken ct)
     {
-        // Refused by the web or by the platform, the form comes back as it was sent, 422, each error by its field.
         if (string.IsNullOrWhiteSpace(Text))
         {
-            _refused = Http.Refuse("text", "Write something first.");
-            return;
+            return Refuse("text", "Write something first.");
         }
-        var created = await Platform.SendAsync(new CreateNote(Id, Tenant, Text), Http.RequestAborted);
-        if (!created.IsSuccess)
+        var created = await Platform.SendAsync(new CreateNote(Id, Tenant, Text), ct);
+        if (created.IsSuccess)
         {
-            // A validation failure refuses the form; any other fails the render, as OrFail does.
-            _refused = Http.Refuse(created.Error);
-            return;
+            Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
+                .Trigger(NoteEvents.Saved, new NoteSaved(created.Value.Id, created.Value.Text, created.Value.CreatedAt));
         }
-        _saved = created.Value;
-        Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
-            .Trigger(NoteEvents.Saved, new NoteSaved(_saved.Id, _saved.Text, _saved.CreatedAt));
+        return created;
     }
 }
 @* end-snippet *@

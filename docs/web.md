@@ -110,16 +110,17 @@ A page, its route a template the app's events group by:
 <!-- end-snippet -->
 
 What changes after the first paint is a fragment: a component marked `[Fragment]` at a route of its own, which
-`MapLeveeWeb` maps, sending its operation through the `LeveeClient` as the page's caller. The build writes its URL,
-`NoteList.For(tenant)`, typed as the parameters its route names, which the page's `<HxRegion>` takes:
+`MapLeveeWeb` maps, loading what it shows through the `LeveeClient`, as the page's caller, before it renders. The build
+writes its URL, `NoteList.For(tenant)`, typed as the parameters its route names, which the page's `<HxRegion>` takes:
 
 <!-- snippet: web-fragment -->
 ```razor
 @attribute [Fragment("/{tenant}/notes/list")]
+@inherits Fragment<IReadOnlyList<NoteView>>
 @inject LeveeClient Platform
 
 <ul class="flex flex-col gap-2">
-    @foreach (var note in Notes ?? [])
+    @foreach (var note in Data)
     {
         <li class="rounded-card bg-card p-4 text-card-foreground shadow-card">
             <p>@note.Text</p>
@@ -129,16 +130,11 @@ What changes after the first paint is a fragment: a component marked `[Fragment]
 </ul>
 
 @code {
-    [CascadingParameter] public HttpContext Http { get; set; } = null!;
-
     [Parameter, EditorRequired] public string Tenant { get; set; } = "";
 
-    // Given by a page that already has them; otherwise the fragment asks.
-    [Parameter] public IReadOnlyList<NoteView>? Notes { get; set; }
-
-    // Sent as the page's caller; a failure ends the render, answered as the browser should see it.
-    protected override async Task OnInitializedAsync() =>
-        Notes ??= await Platform.SendAsync(new ListNotes(Tenant), Http.RequestAborted).OrFail();
+    // Sent as the page's caller before the list renders: the markup reads Data, loaded; a failure is answered as the browser should see it.
+    protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct) =>
+        Platform.SendAsync(new ListNotes(Tenant), ct);
 }
 ```
 <!-- end-snippet -->
@@ -176,11 +172,24 @@ A post (`Method = FragmentMethod.Post`) binds its other `[Parameter]`s to its fo
 a `T[]` or an `IReadOnlyList<T>`. The build writes the URL of each as a static `For` on the component, its arguments
 the route's values: `NoteList.For(string tenant)`, `SaveNote.For(string tenant)`.
 
-A fragment gets what it shows itself, in `OnInitializedAsync`, through the `LeveeClient` as the page's caller (the
-`HttpContext` is a cascading parameter, as in any component rendered statically). `.OrFail()` is a result's value, or
-ends the render with its failure, answered as `LeveeResults.Failure(error)` would be: the problem to htmx, which
-`<levee-failure>` shows, the status alone to a whole page. A component a page renders inline (the region's first paint)
-can take what the page already has as a parameter, and ask only when it wasn't given it.
+A fragment loads what it shows before it renders: it derives `Fragment<TData>` (`@inherits
+Fragment<IReadOnlyList<NoteView>>`), whose `LoadAsync` sends through the `LeveeClient` as the page's caller, its route's
+values and a post's fields already set, and its markup reads `Data`, typed, loaded and never null. Static rendering
+doesn't wait for an `OnInitializedAsync` before it renders: a component that awaits there renders once before the await
+ends, so markup reading what it loads reads it unloaded, a 500 against a real platform that a test whose stub answers at
+once never sees. `Fragment<TData>` renders only once the load has ended, and the build refuses the other shape
+([LEVEE036](rules.md#levee036-a-component-loads-what-it-shows-before-it-renders)).
+
+- **A failed load** ends the render, answered as `LeveeResults.Failure(error)` would be: the problem to htmx, which
+  `<levee-failure>` shows, the status alone to a whole page. A load of several sends takes each value with `.OrFail()`,
+  which ends the render the same way (`var notes = await Platform.SendAsync(new ListNotes(Tenant), ct).OrFail();`).
+- **A post's refusal** is its form's `Refused`: a validation failure, the platform's or the web's own
+  (`return Refuse("text", "Write something first.");`), answered 422 ([Failures and 422](#failures-and-422)).
+- **What a live page's stream pushes** renders through the same load, as the page's caller
+  ([Live pages](#live-pages)); so does a fragment a page renders inline, as its region's first paint.
+- **A fragment that sends nothing** (a form the web refuses on its own, a post that only raises an event) stays a plain
+  component, its work in `OnInitialized`, which nothing renders before. The `HttpContext` is a cascading parameter, as in
+  any component rendered statically; `Fragment<TData>` has it as `Http`.
 
 Levee.Web's components wire htmx to a fragment and to the page's stream, and own the target, the trigger and the swap:
 
@@ -814,11 +823,12 @@ it comes back as it was sent, 422, saying what's wrong:
 <!-- snippet: web-form -->
 ```razor
 @attribute [Fragment("/{tenant}/notes", Method = FragmentMethod.Post)]
+@inherits Fragment<NoteView>
 @inject LeveeClient Platform
 
-@if (_saved is null)
+@if (Refused is not null)
 {
-    <NoteForm Tenant="@Tenant" Id="@Id" Text="@Text" Refused="@_refused" />
+    <NoteForm Tenant="@Tenant" Id="@Id" Text="@Text" Refused="@Refused" />
 }
 else
 {
@@ -826,8 +836,6 @@ else
 }
 
 @code {
-    [CascadingParameter] public HttpContext Http { get; set; } = null!;
-
     [Parameter] public string Tenant { get; set; } = "";
 
     // A post's other parameters are its form's fields, by name.
@@ -835,27 +843,21 @@ else
 
     [Parameter] public string? Text { get; set; }
 
-    private FormRefusal? _refused;
-    private NoteView? _saved;
-
-    protected override async Task OnInitializedAsync()
+    // Refused by the web or by the platform (a validation failure), the form comes back as it was sent, 422, each error by
+    // its field; any other failure fails the render, as OrFail does.
+    protected override async Task<Result<NoteView>> LoadAsync(CancellationToken ct)
     {
-        // Refused by the web or by the platform, the form comes back as it was sent, 422, each error by its field.
         if (string.IsNullOrWhiteSpace(Text))
         {
-            _refused = Http.Refuse("text", "Write something first.");
-            return;
+            return Refuse("text", "Write something first.");
         }
-        var created = await Platform.SendAsync(new CreateNote(Id, Tenant, Text), Http.RequestAborted);
-        if (!created.IsSuccess)
+        var created = await Platform.SendAsync(new CreateNote(Id, Tenant, Text), ct);
+        if (created.IsSuccess)
         {
-            // A validation failure refuses the form; any other fails the render, as OrFail does.
-            _refused = Http.Refuse(created.Error);
-            return;
+            Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
+                .Trigger(NoteEvents.Saved, new NoteSaved(created.Value.Id, created.Value.Text, created.Value.CreatedAt));
         }
-        _saved = created.Value;
-        Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
-            .Trigger(NoteEvents.Saved, new NoteSaved(_saved.Id, _saved.Text, _saved.CreatedAt));
+        return created;
     }
 }
 ```
@@ -892,11 +894,13 @@ else
 ```
 <!-- end-snippet -->
 
-- **The post fragment answers each case:** a success the form fresh; a refusal the form again, 422, through
-  `Http.Refuse(error)` (a platform's validation failure, its `Fields` each error by the field's path) or
-  `Http.Refuse("text", "Write something first.")` (the web's own), whose `FormRefusal` the form reads,
+- **The post fragment answers each case:** a success the form fresh; a refusal the form again, 422, its load's
+  validation failure, the platform's (its `Fields` each error by the field's path) or the web's own
+  (`return Refuse("text", "Write something first.")`), as `Refused`, a `FormRefusal` the form reads,
   `Refused.For("text")` beside its field; any other failure fails the render, as `.OrFail()` does,
-  `LeveeResults.Failure(error)`. An endpoint of the app's own (a post from elsewhere) answers the same way with
+  `LeveeResults.Failure(error)`. Refused, it has no `Data`, so its markup asks `Refused` first. A post fragment that
+  sends nothing refuses the same way with `Http.Refuse("text", "...")` in `OnInitialized`, and `Http.Refuse(error)` takes
+  a platform's failure. An endpoint of the app's own (a post from elsewhere) answers the same way with
   `LeveeResults.Answer(result, ok, invalid)` and `LeveeResults.Invalid<TForm>()`.
 - **A failure, to htmx,** is the problem (`application/problem+json`) at its kind's status, which `<levee-failure>`
   shows with its trace. Signed out, the page reloads so the sign-in takes over. **To a whole page** it's the status
@@ -971,7 +975,9 @@ directory and the certificate in their arguments; anything else a web reads is s
   wired by its components to typed fragments and to the page's stream, never by hand, each fragment's route one its URL
   can be written for, each value a parameter, and each event a response raises typed for an element
   ([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments);
-  [the decision](decisions/web-htmx-is-typed.md)), and the scripts' rules, LEVEE026 and LEVEE028 to LEVEE033, above. In
+  [the decision](decisions/web-htmx-is-typed.md)), what a component shows loaded before it renders, never awaited in
+  `OnInitializedAsync` ([LEVEE036](rules.md#levee036-a-component-loads-what-it-shows-before-it-renders);
+  [the decision](decisions/web-fragments-load-first.md)), and the scripts' rules, LEVEE026 and LEVEE028 to LEVEE033, above. In
   Levee's Vite plugin, as Vite serves and `vite build` and `dotnet publish` bundle: the scripts' rules again, and a
   page's budget, LEVEE034, which only a bundle can measure.
 - **At start:** Node.js present and new enough, pnpm (or corepack) when the web's packages are installed, the web's Vite

@@ -10,14 +10,16 @@ namespace Levee.Analyzers;
 /// <summary>
 /// LEVEE035, over the compilation as Razor made it: a component marked [Fragment] has a route the build can write a URL for,
 /// each of its values a [Parameter] the component declares, of a type a route carries, and the URL written
-/// (<see cref="FragmentGenerator"/>); a fragment's URL is never made by hand. Razor's output is generated code, so this
-/// reads generated code, all but Levee's own.
+/// (<see cref="FragmentGenerator"/>); a fragment's URL is never made by hand. LEVEE036: no component overrides the async
+/// lifecycle static rendering renders before (OnInitializedAsync, OnParametersSetAsync); what it shows is loaded by
+/// Fragment&lt;TData&gt;'s LoadAsync. Razor's output is generated code, so this reads generated code, all but Levee's own.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class FragmentAnalyzer : DiagnosticAnalyzer
 {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.FragmentShape, Descriptors.FragmentParameter, Descriptors.FragmentUrlByHand, Descriptors.HxEventShape);
+        ImmutableArray.Create(Descriptors.FragmentShape, Descriptors.FragmentParameter, Descriptors.FragmentUrlByHand, Descriptors.HxEventShape,
+            Descriptors.LoadBeforeRender);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -36,6 +38,10 @@ public sealed class FragmentAnalyzer : DiagnosticAnalyzer
                 start.Compilation.GetTypeByMetadataName("Microsoft.AspNetCore.Components.IComponent"),
                 start.Compilation.GetTypeByMetadataName("System.IParsable`1"));
             start.RegisterSymbolAction(c => OnType(c, known), SymbolKind.NamedType);
+            if (start.Compilation.GetTypeByMetadataName("Microsoft.AspNetCore.Components.ComponentBase") is { } componentBase)
+            {
+                start.RegisterSymbolAction(c => OnLifecycle(c, componentBase), SymbolKind.Method);
+            }
             start.RegisterOperationAction(c => OnInvocation(c, known), OperationKind.Invocation);
             start.RegisterSyntaxNodeAction(OnEventMember, SyntaxKind.VariableDeclarator, SyntaxKind.PropertyDeclaration);
         });
@@ -117,6 +123,29 @@ public sealed class FragmentAnalyzer : DiagnosticAnalyzer
         {
             Shape($"the build couldn't read the [Parameter]s its route names where it reads them (the component's @code block, or a partial class "
                 + $"of its code-behind), so it wrote no {type.Name}.For");
+        }
+    }
+
+    /// <summary>
+    /// An override of ComponentBase's async lifecycle, which static rendering renders the markup before it ends: whatever
+    /// the override awaits, the markup reads unloaded first. Fragment&lt;TData&gt; seals both, so what derives from it never
+    /// gets here.
+    /// </summary>
+    private static void OnLifecycle(SymbolAnalysisContext context, INamedTypeSymbol componentBase)
+    {
+        var method = (IMethodSymbol)context.Symbol;
+        if (!method.IsOverride || method.Name is not ("OnInitializedAsync" or "OnParametersSetAsync") || method.Parameters.Length != 0
+            || method.Locations.FirstOrDefault(l => l.IsInSource) is not { } location || Known.IsLeveeGenerated(location.SourceTree))
+        {
+            return;
+        }
+        for (var overridden = method.OverriddenMethod; overridden is not null; overridden = overridden.OverriddenMethod)
+        {
+            if (SymbolEqualityComparer.Default.Equals(overridden.ContainingType, componentBase))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.LoadBeforeRender, location, method.ContainingType.Name, method.Name));
+                return;
+            }
         }
     }
 

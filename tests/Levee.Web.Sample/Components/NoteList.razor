@@ -1,8 +1,9 @@
 @attribute [Fragment("/notes")]
+@inherits Fragment<IReadOnlyList<NoteView>>
 @inject LeveeClient Platform
 
 <ul id="notes" class="flex flex-col gap-2">
-    @foreach (var note in _notes)
+    @foreach (var note in Data)
     {
         <li class="rounded-card bg-card p-4 text-card-foreground">
             @note.Text
@@ -21,10 +22,6 @@
 </ul>
 
 @code {
-    [CascadingParameter] public HttpContext Http { get; set; } = null!;
-
-    private IReadOnlyList<NoteView> _notes = [];
-
-    protected override async Task OnInitializedAsync() =>
-        _notes = await Platform.SendAsync(new ListNotes("acme"), Http.RequestAborted).OrFail();
+    protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct) =>
+        Platform.SendAsync(new ListNotes("acme"), ct);
 }

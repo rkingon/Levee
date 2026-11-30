@@ -387,6 +387,30 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   (`playwright.ps1 install --with-deps`) and on publish, where `LEVEE_BROWSERS=required` fails a missing one
   ([the decision](docs/decisions/web-browser-scenarios.md)). A dialog is `<dialog closedby="any">` opened by
   `command="show-modal"`, with no script, WebKit included ([the decision](docs/decisions/web-dialog-light-dismiss.md)).
+- **A fragment loads what it shows before it renders.** The scaffold's `/ping` fragment answered 500 against a real Host.
+  Static rendering renders a component that awaits in `OnInitializedAsync` once before the await ends, so its markup
+  (`Pong!.At`) read what hadn't loaded. Its test passed because the stub answered at once. `Levee.Web`'s
+  `Fragment<TData>` is the shape now. `@inherits Fragment<IReadOnlyList<NoteView>>` with
+  `protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct)`, and the markup renders
+  once, after the load, reading `Data`, typed and never null. A failed load ends the render as `.OrFail()` does. In a post
+  fragment a validation failure, the platform's or the web's own (`return Refuse("text", "...")`), is the form's
+  `Refused`, answered 422, as `Http.Refuse` answers it. `Http` is the request, cascaded. A load runs once per component,
+  so a parameter set again waits for it. What a live page's stream pushes renders through the same load. The async
+  lifecycle is sealed on it. A fragment that sends nothing stays a plain component.
+- **LEVEE036** (new), in a project that references `Levee.Web`: an override of `OnInitializedAsync` or
+  `OnParametersSetAsync` on any component is refused, at the `.razor` line. Its `Fix:` is `Fragment<TData>` and its
+  `LoadAsync`, and `OnInitialized` for a component that sends nothing. Levee.Web's sample, the docs' web and
+  `generate web`'s scaffold load first. The scaffold's `StubPlatform` and `Levee.Web.Tests`' platform answer late, so
+  a fragment that renders before its answer fails its test as it would fail a browser. `FragmentAttribute`'s, the web's
+  and a form's briefs name the new shape ([the decision](docs/decisions/web-fragments-load-first.md)).
+- **Every `Fix:` obeys every rule.** LEVEE025's fix for `[StreamRendering]` showed a hand-written
+  `hx-get`/`hx-trigger` region, which LEVEE035 refuses. It's now the typed shape, `<HxRegion Get="@SalesReport.For(Team)">`
+  around a fragment that loads first, and so is LEVEE025's right shape in [the rules](docs/rules.md). `MessageTests`
+  fails on a refused shape in a rule's `Fix:`, the Vite plugin's `rules.json`, a `Levee.Web` brief or a right shape
+  in `docs/rules.md`, naming the rule that refuses it: htmx and SSE attributes by hand, a hand-made `FragmentUrl`,
+  `fetch(` and its kin, `innerHTML` and its kin, `createElement(`, a document or window listener without its signal,
+  `customElements.define(`, scoped CSS or a stylesheet imported from a script, `[StreamRendering]`, an interactive render
+  mode, and an async lifecycle override ([the decision](docs/decisions/every-fix-obeys-every-rule.md)).
 
 ## 0.0.1-alpha.5 (2026-11-29)
 
