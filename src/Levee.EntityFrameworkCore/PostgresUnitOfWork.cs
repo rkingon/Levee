@@ -928,7 +928,7 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
         // credentials carried over by the clone, never enlisted in an ambient transaction.
         var settings = new NpgsqlConnectionStringBuilder(own.ConnectionString) { Enlist = false };
         settings.ApplicationName = $"{settings.ApplicationName}{(string.IsNullOrEmpty(settings.ApplicationName) ? "" : " ")}levee:beside";
-        return new Beside(own.CloneWith(settings.ConnectionString), Schema);
+        return new Beside(own.CloneWith(settings.ConnectionString), Schema, target);
     }
 
     public async Task SweepProcessKeysAsync(string jobs, CancellationToken ct) =>

@@ -37,7 +37,9 @@ the same point and read back with `IBilledSends`.
   the wire refuses a handler of the provider's handing one attempt to it twice, and holds the send id as it holds the key. Both are
   written on a connection beside the operation's: a clone of its own (its database, credentials and search path, and the
   schema of its model), from a pool of its own, so a database chosen per call is the operation's and a pool the
-  operations have filled never holds the record up; through Npgsql itself, past the app's command interceptors, and
+  operations have filled never holds the record up. Before it writes, the clone must resolve the operation's own target
+  (server, database, role, search path): one that doesn't (a connection string listing several hosts, a role or search
+  path a physical connection initializer of the app's sets) refuses the send, unsent, naming the fix; through Npgsql itself, past the app's command interceptors, and
   acknowledged by the writer before anything leaves: it answers the id of the row its insert made, none where a trigger
   skipped it, and the send is refused then. A send whose record can't commit isn't sent, and answers the
   store's failure; an outcome that can't be written leaves the

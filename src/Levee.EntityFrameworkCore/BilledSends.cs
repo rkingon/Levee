@@ -21,7 +21,7 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
 
     public async Task<Error?> SendingAsync(BilledSendStart send, ICallContext? call, CancellationToken ct)
     {
-        var (beside, schema) = Beside(call, send);
+        var (beside, schema, target) = Beside(call, send);
         var connection = (NpgsqlConnection)beside;
         try
         {
@@ -29,7 +29,7 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
             {
                 await connection.OpenAsync(ct);
                 await using var tx = await connection.BeginTransactionAsync(ct);
-                await ScopeAsync(connection, tx, call!.Scope, ct);
+                await ScopeAsync(connection, tx, call!.Scope, target, ct);
                 await using var begin = new NpgsqlCommand($"select {schema}.levee_billed_send_begin($1, $2, $3, $4, $5, $6)", connection, tx)
                 {
                     Parameters =
@@ -58,14 +58,14 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
     {
         try
         {
-            var (beside, schema) = Beside(call, null);
+            var (beside, schema, target) = Beside(call, null);
             var connection = (NpgsqlConnection)beside;
             await using (connection)
             {
                 // The caller's cancellation doesn't reach it: a send cancelled mid-wire is the one whose outcome matters most.
                 await connection.OpenAsync(CancellationToken.None);
                 await using var tx = await connection.BeginTransactionAsync(CancellationToken.None);
-                await ScopeAsync(connection, tx, call!.Scope, CancellationToken.None);
+                await ScopeAsync(connection, tx, call!.Scope, target, CancellationToken.None);
                 await using var close = new NpgsqlCommand($"select {schema}.levee_billed_send_end($1, $2, $3, $4, $5, $6)", connection, tx)
                 {
                     Parameters =
@@ -97,13 +97,31 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
     /// <summary>The scope a send is kept under: a tenant's key, <c>""</c> for an unscoped operation's, null for a platform's.</summary>
     private static string? ScopeOf(WorkScope scope) => scope.Platform ? null : scope.Key ?? "";
 
-    private static async Task ScopeAsync(NpgsqlConnection connection, NpgsqlTransaction tx, WorkScope scope, CancellationToken ct)
+    /// <summary>
+    /// The send's scope for the transaction, once the connection is held to resolve where the operation's own does: the same
+    /// server (address, port, start), database, role and search path, which the operation's isolation check passed.
+    /// </summary>
+    private static async Task ScopeAsync(NpgsqlConnection connection, NpgsqlTransaction tx, WorkScope scope, object operations, CancellationToken ct)
     {
-        await using var set = new NpgsqlCommand("select set_config('levee.scope', $1, true), set_config('levee.platform', $2, true)", connection, tx)
+        await using var set = new NpgsqlCommand("""
+            select inet_server_addr()::text, inet_server_port()::text, pg_postmaster_start_time()::text, current_database()::text, current_user::text,
+              current_setting('search_path')
+            from (select set_config('levee.scope', $1, true), set_config('levee.platform', $2, true)) as scoped
+            """, connection, tx)
         {
             Parameters = { new() { Value = scope.Key ?? "" }, new() { Value = scope.Platform ? "on" : "off" } },
         };
-        await set.ExecuteNonQueryAsync(ct);
+        await using var read = await set.ExecuteReaderAsync(ct);
+        await read.ReadAsync(ct);
+        string? Text(int column) => read.IsDBNull(column) ? null : read.GetString(column);
+        var here = new IsolationTarget(Text(0), Text(1), Text(2)!, Text(3)!, Text(4)!, Text(5)!);
+        if (!here.Equals(operations))
+        {
+            var theirs = (IsolationTarget)operations;
+            throw new InvalidOperationException(BilledSendChecks.Elsewhere.Format(
+                $"{here.Database} as {here.Role} on {here.Address}:{here.Port}, search path {here.SearchPath}",
+                $"{theirs.Database} as {theirs.Role} on {theirs.Address}:{theirs.Port}, search path {theirs.SearchPath}"));
+        }
     }
 
     private static string Outcome(BilledOutcome outcome) => outcome switch
@@ -172,6 +190,10 @@ internal static class BilledSendChecks
     public static readonly RunTimeCheck ReadOutsideOperation = new("Vendor calls",
         "IBilledSends is read outside any operation (its handler or an admission's check), where no scope holds what it reads. "
         + "Fix: read it in an operation's handler, or an IAdmission of it: a tenant's reads its own sends, a platform operation's every scope's.");
+
+    public static readonly RunTimeCheck Elsewhere = new("Vendor calls",
+        "A billed send's record would be written to {0}, where the operation's own transaction is on {1}: the record goes where the operation's data is, so nothing is sent. "
+        + "Fix: name the app's host, database, role and search path in its connection string, not a physical connection initializer or a list of hosts, so a connection made from it reaches what the operation's does.");
 
     public static readonly RunTimeCheck Unacknowledged = new("Vendor calls",
         "{0} {1}'s record, send {2}, wasn't acknowledged by the database, so it isn't sent: something between Levee and its writer answered for it. "

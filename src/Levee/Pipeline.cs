@@ -399,7 +399,9 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// <summary>
     /// A connection of its own, not yet open, to the store and schema this unit's transaction is on, from a pool of its own:
     /// what Levee commits apart from the operation (a billed send's record) goes where the operation's data is, and never
-    /// waits on a connection the operation's own pool may have given out to every caller holding one.
+    /// waits on a connection the operation's own pool may have given out to every caller holding one. Its user holds it to
+    /// <see cref="Beside.Target"/> once it's open: a connection string may resolve elsewhere (another host of several, a
+    /// role or search path an initializer of the app's set on the operation's own).
     /// </summary>
     Beside Beside();
 
@@ -419,8 +421,11 @@ internal interface IUnitOfWork : IAsyncDisposable
     Task CommitAsync(CancellationToken ct);
 }
 
-/// <summary>A connection beside a unit of work's, and the schema Levee's objects are in there.</summary>
-internal sealed record Beside(System.Data.Common.DbConnection Connection, string Schema);
+/// <summary>
+/// A connection beside a unit of work's, the schema Levee's objects are in there, and where the unit's own transaction
+/// resolves names (its server, database, role and search path): what the connection must resolve too before it writes.
+/// </summary>
+internal sealed record Beside(System.Data.Common.DbConnection Connection, string Schema, object Target);
 
 internal enum TransactionOutcome
 {

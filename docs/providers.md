@@ -260,8 +260,10 @@ internal sealed class BilledQuotesHandler(IBilledSends sends) : IOperationHandle
 ```
 <!-- end-snippet -->
 
-The cost is two commits per billed send, on a connection apart from the operation's (its pool counts two while one is
-in flight), and the send waits for the first. A billed send outside any operation's handler (an access policy, an
+The cost is two commits per billed send, on a connection apart from the operation's, made from its connection string
+in a pool of its own, and the send waits for the first. That connection must reach what the operation's does (its
+server, database, role and search path), or the send is refused: name them in the connection string, not a physical
+connection initializer or a list of hosts. A billed send outside any operation's handler (an access policy, an
 admission, a hosted loop, a Tool's own work) has no operation or scope to be held to, so it's refused before anything is
 sent ([run-time checks](reference/run-time-checks.md#vendor-calls)): send it from the handler of the operation that
 needs it. A test of the adapter alone, outside any operation, registers `Levee.Testing`'s in-memory recorder and asserts

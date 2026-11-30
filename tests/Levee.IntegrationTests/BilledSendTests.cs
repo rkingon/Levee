@@ -476,6 +476,35 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal($"meter|reading|probe.meter_read|{ada.Subject}|answered|200|-|true|1", await RowAsync(tenant));
     }
 
+    /// <summary>
+    /// An initializer of the app's sets the search path on each of its connections, which a connection made from its string
+    /// lacks: the record's connection would resolve another target, so the send is refused before anything leaves.
+    /// </summary>
+    [Fact]
+    public async Task A_billed_send_whose_record_would_resolve_another_target_is_never_sent()
+    {
+        using var host = Build(database: services =>
+        {
+            services.AddSingleton(_ => new NpgsqlDataSourceBuilder(postgres.App)
+                .UsePhysicalConnectionInitializer(c => Initialize(c).GetAwaiter().GetResult(), Initialize).Build());
+            services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        });
+        var (tenant, ada) = NewTenant();
+        _wire.Answers("p-1", 1m);
+
+        var read = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadMeter(tenant, "p-1"), ada, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, read.Error?.Code);
+        Assert.Empty(_wire.Sent);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_billed_send where scope = $1", tenant));
+
+        static async Task Initialize(NpgsqlConnection connection)
+        {
+            await using var path = new NpgsqlCommand("set search_path = public", connection);
+            await path.ExecuteNonQueryAsync();
+        }
+    }
+
     /// <summary>A pool of one connection, which the operation holds: the record's connection is from a pool of its own.</summary>
     [Fact]
     public async Task A_billed_send_is_recorded_when_the_operations_pool_is_at_capacity()
