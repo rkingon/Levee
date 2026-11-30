@@ -65,7 +65,8 @@ the same point and read back with `IBilledSends`.
   only while that table names them. In the alpha.5 trial both agents set `levee.platform` by hand in
   their Tool, which nothing in the docs pointed at.
 - A child of a root that is its scope (a firm whose id is the tenant's) is isolated on its key to the root, with no copy
-  of the scope on either table and no `HoldChildToRoot`: the key EF writes holds it, and the start check takes it.
+  of the scope on either table and no `HoldChildToRoot`: the key EF writes holds it, and the start check takes it. A
+  two-tenant test holds each firm's reads and writes to its own staff, through the pipeline and past it.
   The check now also requires each column a child's policy reads to be one of its key's to the root: a child isolated on
   a column of its own that only shares the root's scope column's name (its own `id`, where the root is scoped by its
   `id`) passed before. In the alpha.5 trial an agent added a redundant scope column to its tenant's table and its
@@ -78,8 +79,8 @@ the same point and read back with `IBilledSends`.
   superuser) writes or closes no other scope's send. Its policies are named its own, so an earlier release's grants,
   which read a `levee_scope` policy as an app table's and grant it every write, no longer reach it: `Grants` grants its
   read by name, and a Host with a billed action doesn't start while the role can't read it or may write it past the
-  writers, a column's grant included. A tenant's read names its scope beside row-level security, so `(scope, at)` serves its range rather than
-  every scope's rows filtered, and `(at, id)` serves the platform's; `Grants` grants them, and `AddLeveePostgres` registers the recorder and
+  writers, a column's grant included. A tenant's read names its scope beside row-level security, so `(scope, at)`
+  serves its range rather than every scope's rows filtered, and `(at, id)` serves the platform's; `Grants` grants them, and `AddLeveePostgres` registers the recorder and
   `IBilledSends`. `dotnet levee db schema` and `Levee.Testing`'s database include it.
 - A stale edit refused as its versioned root loads (`store.stale`) is no longer logged by EF Core as a failed query
   (`fail: Microsoft.EntityFrameworkCore.Query[10100]`, with its stack) before Levee's own line: `AddLeveePostgres` gives
