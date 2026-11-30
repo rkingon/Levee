@@ -5,18 +5,19 @@
 <ul id="notes" class="flex flex-col gap-2">
     @foreach (var note in Data)
     {
-        <li class="rounded-card bg-card p-4 text-card-foreground">
+        @* Each row and its buttons by the note's id, so a push inserting a row above morphs each into its own, the focus with it. *@
+        <li id="@($"note-{note.Id}")" class="rounded-card bg-card p-4 text-card-foreground">
             @note.Text
-            @* One button whose label and URL change with the note: a morph brings both, focused or not. *@
+            @* One button whose label and URL change with the note: one id, so a morph brings both to it, focused or not. *@
             @if (note.Pinned)
             {
-                <HxButton Post="@Unpin.For(note.Id)" class="text-sm text-muted-foreground">Unpin</HxButton>
+                <HxButton Post="@Unpin.For(note.Id)" id="@($"note-{note.Id}-pin")" class="text-sm text-muted-foreground">Unpin</HxButton>
             }
             else
             {
-                <HxButton Post="@Pin.For(note.Id)" class="text-sm text-muted-foreground">Pin</HxButton>
+                <HxButton Post="@Pin.For(note.Id)" id="@($"note-{note.Id}-pin")" class="text-sm text-muted-foreground">Pin</HxButton>
             }
-            <HxButton Post="@Archive.For(note.Id)" Confirm="Archive this note?" class="text-sm text-muted-foreground">Archive</HxButton>
+            <HxButton Post="@Archive.For(note.Id)" id="@($"note-{note.Id}-archive")" Confirm="Archive this note?" class="text-sm text-muted-foreground">Archive</HxButton>
         </li>
     }
 </ul>

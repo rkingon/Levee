@@ -344,7 +344,7 @@ public sealed partial class SampleWebTests(BuiltSample built)
         using var response = await client.SendAsync(archive, Ct);
         var after = await response.Content.ReadAsStringAsync(Ct);
 
-        Assert.Contains("""<button type="button" class="text-sm text-muted-foreground" hx-post="/notes/5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10/archive" """
+        Assert.Contains("""<button type="button" id="note-5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10-archive" class="text-sm text-muted-foreground" hx-post="/notes/5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10/archive" """
             + """hx-target="closest [data-levee-region]" hx-swap="morph:innerHTML" hx-ext="morph" hx-confirm="Archive this note?">Archive</button>""", button, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.StartsWith("<ul id=\"notes\"", after.Trim(), StringComparison.Ordinal);

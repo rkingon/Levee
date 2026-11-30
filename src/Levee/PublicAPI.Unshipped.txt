@@ -19,4 +19,5 @@ override Levee.ProductEventUi.ToString() -> string!
 static Levee.ProductEventUi.operator !=(Levee.ProductEventUi? left, Levee.ProductEventUi? right) -> bool
 static Levee.ProductEventUi.operator ==(Levee.ProductEventUi? left, Levee.ProductEventUi? right) -> bool
 const Levee.LeveeErrors.AntiforgeryInvalid = "antiforgery.invalid" -> string!
+const Levee.LeveeErrors.CallerChanged = "live.caller_changed" -> string!
 *REMOVED*Levee.ProductEvent.Ui.get -> System.Text.Json.JsonElement?

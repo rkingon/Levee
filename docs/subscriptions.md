@@ -79,6 +79,9 @@ internal sealed class WatchNotesHandler(IChangeSignals signals, Dispatcher dispa
   When one no longer holds, the stream ends. So does a recheck that finds another subject, or the same one scoped
   elsewhere (a session switched to another tenant): the stream runs as the caller who opened it, in that scope. A busy
   stream doesn't put its recheck off.
+- **Through a web,** the credential the platform rechecks is the one the web's stream opened with; the web rechecks the
+  browser's own sign-in on the same interval, and ends the stream when it's someone else or no one
+  ([Live pages](web.md#live-pages)).
 - **A reader that stops** stops the handler: its cancellation reaches the handler, and its `finally` runs.
 - **Traced:** its opening and each recheck are spans, saying what refused them ([Telemetry](telemetry.md#operation-spans)).
 

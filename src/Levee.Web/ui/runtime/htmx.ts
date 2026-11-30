@@ -62,9 +62,11 @@ export function reopenedStreams(): (url: string) => EventSource {
 }
 
 /**
- * A live page's stream: one per page. Ended for good (`levee:closed`, the caller signed out or lost access), it's closed
- * rather than opened again, and the failure is shown by the layout's `<levee-failure>`; ended otherwise, the browser opens
- * it again and the page reads it whole.
+ * A live page's stream: one per page. Asked who the browser is signed in as now (`levee:recheck`), it answers with its
+ * cookies, at the URL the server sent. Ended for good (`levee:closed`), it's closed rather than opened again: the browser's
+ * caller changed since the page opened (signed out, or someone else), and the page loads again as whoever it is; or the
+ * caller lost access, and the failure is shown by the layout's `<levee-failure>`. Ended otherwise, the browser opens it
+ * again and the page reads it whole.
  */
 function followLive(): void {
   (htmx as unknown as { createEventSource: (url: string) => EventSource }).createEventSource = reopenedStreams();
@@ -74,6 +76,11 @@ function followLive(): void {
     const element = event.target;
     if (followed.has(source)) return;
     followed.add(source);
+    source.addEventListener('levee:recheck', (message) => {
+      const asked = new URL((message as MessageEvent<string>).data, document.baseURI);
+      if (asked.origin !== location.origin) return;
+      void fetch(asked, { credentials: 'same-origin', cache: 'no-store' }).catch(() => undefined);
+    });
     source.addEventListener('levee:closed', (message) => {
       source.close();
       let problem: unknown = null;
@@ -81,6 +88,10 @@ function followLive(): void {
         problem = JSON.parse((message as MessageEvent<string>).data);
       } catch {
         problem = null;
+      }
+      if ((problem as { code?: unknown } | null)?.code === 'live.caller_changed') {
+        location.reload();
+        return;
       }
       (element instanceof Element ? element : document).dispatchEvent(new CustomEvent('levee:failed', { bubbles: true, detail: problem }));
     });

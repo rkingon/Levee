@@ -1,1 +1,4 @@
 #nullable enable
+Levee.Testing.AccessRequests
+const Levee.Testing.AccessRequests.Name = "access.test" -> string!
+static Levee.Testing.AccessRequests.For(string! access, Levee.Principal! principal, Levee.WorkScope! scope) -> Levee.AccessRequest!

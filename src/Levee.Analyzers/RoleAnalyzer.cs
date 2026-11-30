@@ -162,14 +162,16 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
     private static readonly string[] Retries = ["Polly"];
 
     /// <summary>
-    /// ASP.NET Core's shared framework and what it brings (its auth handlers' token libraries among them), what a process
-    /// exports its own telemetry with, and the Levee packages a web is written against.
+    /// ASP.NET Core's shared framework and what it brings (its auth handlers' token libraries, and the BCL's own out-of-band
+    /// packages those take, Microsoft.Bcl.Cryptography among them), what a process exports its own telemetry with, and the
+    /// Levee packages a web is written against.
     /// </summary>
     private static bool WebFramework(string name) =>
         name is "Microsoft.AspNetCore" or "Microsoft.JSInterop" or "Microsoft.Net.Http.Headers" or "Levee.Client" or "Levee.Web" or "OpenTelemetry"
         || name.StartsWith("Microsoft.AspNetCore.", StringComparison.Ordinal)
         || name.StartsWith("Microsoft.Extensions.", StringComparison.Ordinal)
         || name.StartsWith("Microsoft.IdentityModel.", StringComparison.Ordinal)
+        || name.StartsWith("Microsoft.Bcl.", StringComparison.Ordinal)
         || name.StartsWith("OpenTelemetry.", StringComparison.Ordinal);
 
     private static bool ReachesData(string name) =>

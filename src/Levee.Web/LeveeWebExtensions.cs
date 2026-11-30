@@ -109,6 +109,12 @@ public static class LeveeWebApplicationExtensions
             }
         });
         FragmentEndpoints.Map(app, typeof(TApp).Assembly);
+        // A live page's browser answering who it's signed in as now; open to anyone, so one signed out can say so.
+        app.MapGet(LiveCaller.RecheckPath, (string token, HttpContext http) =>
+        {
+            LiveCaller.Answer(token, http.User);
+            return Results.NoContent();
+        }).AllowAnonymous().ExcludeFromDescription();
         return app.MapRazorComponents<TApp>();
     }
 }

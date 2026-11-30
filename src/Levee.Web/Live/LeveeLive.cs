@@ -92,7 +92,9 @@ public static class LeveeLive
     /// <see cref="LeveeResults.Failure(Error)"/>. Ended for a reason that may pass (the platform out of reach), the browser
     /// opens it again and is sent <paramref name="onChange"/> once it follows, for what changed meanwhile; ended for good (the
     /// caller signed out or lost access, a recheck's refusal), its last event is <c>levee:closed</c> with the problem, and
-    /// the browser doesn't open it again.
+    /// the browser doesn't open it again. Held to the browser's caller as well as to its credential: it won't open as anyone
+    /// but whom the page was rendered for, and every <see cref="LeveeWebOptions.LiveRecheck"/> it asks the browser who's
+    /// signed in there now, ending with <see cref="LeveeErrors.CallerChanged"/> when it's someone else or no one.
     /// </summary>
     public static IResult Live<TItem>(this LeveeClient client, ISubscription<TItem> subscription, params LiveEvent[] onChange)
     {
@@ -138,6 +140,13 @@ public static class LeveeLive
             // Kestrel waits for open requests as it stops, and a stream never finishes on its own.
             var stopping = httpContext.RequestServices.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None;
             using var ended = CancellationTokenSource.CreateLinkedTokenSource(httpContext.RequestAborted, stopping);
+            // Opened again after the browser's sign-in changed, it isn't opened as whoever the page wasn't rendered for.
+            if (httpContext.Request.Query.TryGetValue(LiveCaller.Key, out var page)
+                && LiveCaller.Changed(page.ToString(), LiveCaller.Of(httpContext.User)) is { } changed)
+            {
+                await TypedResults.ServerSentEvents(Last(changed, httpContext)).ExecuteAsync(httpContext);
+                return;
+            }
             var opened = await client.SubscribeAsync(subscription, ended.Token);
             if (!opened.IsSuccess)
             {
@@ -176,7 +185,14 @@ public static class LeveeLive
                 batch.AddRange(onChange!.Select(made =>
                     new Pending(made, made.Kind == LiveEventKind.Push && showed.TryGetValue(made.Event.Name, out var digest) ? digest : null)));
             }
-            await using var items = stream.GetAsyncEnumerator(ct);
+            // The browser's sign-in can change under the credential the stream opened with: asked who it is as it goes. No one
+            // signed in sees only what anyone may, so there's nothing to stop showing them.
+            var caller = LiveCaller.Of(http.User);
+            var recheckAt = caller is null ? DateTimeOffset.MaxValue : DateTimeOffset.UtcNow + options.LiveRecheck;
+            (string Token, Task<Error?> Answered)? asked = null;
+            // Ended here as well as by the request (a recheck unanswered, a caller changed), the read under way stops with it.
+            using var reading = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            await using var items = stream.GetAsyncEnumerator(reading.Token);
             var next = items.MoveNextAsync().AsTask();
             try
             {
@@ -184,12 +200,48 @@ public static class LeveeLive
                 {
                     CatchUp();
                     var wait = batch.Count > 0 ? flushAt - DateTimeOffset.UtcNow : options.LiveKeepAlive;
+                    if (recheckAt - DateTimeOffset.UtcNow < wait)
+                    {
+                        wait = recheckAt - DateTimeOffset.UtcNow;
+                    }
                     using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     var timer = Task.Delay(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, idle.Token);
-                    var woke = caughtUp ? await Task.WhenAny(next, timer) : await Task.WhenAny(next, timer, stream.Followed);
+                    List<Task> waits = [next, timer];
+                    if (!caughtUp)
+                    {
+                        waits.Add(stream.Followed);
+                    }
+                    if (asked is { } waiting)
+                    {
+                        waits.Add(waiting.Answered);
+                    }
+                    var woke = await Task.WhenAny(waits);
                     if (woke == stream.Followed)
                     {
                         await idle.CancelAsync();
+                        continue;
+                    }
+                    if (asked is { } answered && woke == answered.Answered)
+                    {
+                        await idle.CancelAsync();
+                        asked = null;
+                        if (await answered.Answered is { } changed)
+                        {
+                            yield return Closing(changed, http)!.Value;
+                            yield break;
+                        }
+                        continue;
+                    }
+                    if (woke == timer && !ct.IsCancellationRequested && DateTimeOffset.UtcNow >= recheckAt)
+                    {
+                        // Unanswered since the last: ended, so the browser opens it again, and its opening checks who it is.
+                        if (asked is not null)
+                        {
+                            yield break;
+                        }
+                        asked = LiveCaller.Ask(caller!);
+                        recheckAt = DateTimeOffset.UtcNow + options.LiveRecheck;
+                        yield return new SseItem<string>($"{http.Request.PathBase}{LiveCaller.RecheckPath}?token={asked.Value.Token}", LiveCaller.RecheckEvent);
                         continue;
                     }
                     if (woke != next)
@@ -275,7 +327,12 @@ public static class LeveeLive
             }
             finally
             {
-                // The enumerator isn't disposed under a read still running: the request's end has cancelled it.
+                if (asked is { } unanswered)
+                {
+                    LiveCaller.Forget(unanswered.Token);
+                }
+                // The enumerator isn't disposed under a read still running.
+                await reading.CancelAsync();
                 try
                 {
                     await next;
@@ -339,6 +396,13 @@ public static class LeveeLive
 
         /// <summary>An event to send; for a push sent as the stream catches up, the digest of what the page showed, which it isn't sent again for.</summary>
         private readonly record struct Pending(LiveEvent Event, string? Showed);
+
+        /// <summary>A stream that says only why it won't go on.</summary>
+        private static async IAsyncEnumerable<SseItem<string>> Last(Error error, HttpContext http)
+        {
+            await Task.CompletedTask;
+            yield return Closing(error, http)!.Value;
+        }
 
         /// <summary>A failure's last event: none for one that may pass, so the browser opens the stream again; <c>levee:closed</c> for one that won't.</summary>
         private static SseItem<string>? Closing(Error error, HttpContext http) =>

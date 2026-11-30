@@ -33,6 +33,12 @@ internal sealed class BrowserPlatform : HttpMessageHandler
     /// <summary>How many times the list was read: the page's, and each stream's as it follows.</summary>
     public int Listed => Volatile.Read(ref _listed);
 
+    /// <summary>Whom each read of the list was for, as the web forwarded its caller ("" for no one), in order.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<string> ListedFor { get; } = [];
+
+    /// <summary>Whom each stream opened was for.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<string> WatchedFor { get; } = [];
+
     /// <summary>Each stream's opening held until <see cref="ReleaseStreams"/>: what changes meanwhile, no stream hears.</summary>
     public void HoldStreams() => _held = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -49,6 +55,7 @@ internal sealed class BrowserPlatform : HttpMessageHandler
         switch (request.RequestUri!.AbsolutePath)
         {
             case "/ops/notes.watch/events":
+                WatchedFor.Enqueue(request.Headers.Authorization?.Parameter ?? "");
                 _watching.TrySetResult();
                 if (_held is { } held)
                 {
@@ -64,6 +71,7 @@ internal sealed class BrowserPlatform : HttpMessageHandler
                 _opened.TrySetResult();
                 return new(HttpStatusCode.OK) { Content = new StreamContent(pipe.Reader.AsStream()) { Headers = { ContentType = new("text/event-stream") } } };
             case "/ops/notes.list":
+                ListedFor.Enqueue(request.Headers.Authorization?.Parameter ?? "");
                 Interlocked.Increment(ref _listed);
                 await Task.Delay(ListDelay, cancellationToken);
                 lock (_gate)

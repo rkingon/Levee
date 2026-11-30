@@ -422,4 +422,37 @@ describe("a live page's stream", () => {
       ['/acme/notes/live?levee-reopened=1', true],
     ]);
   });
+
+  it("answers a recheck with the browser's cookies, and loads the page again once its caller changed", async () => {
+    configureHtmx();
+    render('<div id="live"></div>');
+    const live = document.getElementById('live');
+    const source = new EventTarget();
+    source.close = () => { source.closed = true; };
+    live.dispatchEvent(new CustomEvent('htmx:sseOpen', { bubbles: true, detail: { source } }));
+    const fetched = [];
+    const fetch = globalThis.fetch;
+    globalThis.fetch = (url, init) => { fetched.push([String(url), init?.credentials]); return Promise.resolve(new Response(null, { status: 204 })); };
+    const reload = location.reload;
+    let reloaded = 0;
+    location.reload = () => { reloaded++; };
+    const failed = [];
+    const heard = (event) => failed.push(event.detail?.code);
+    document.addEventListener('levee:failed', heard);
+    try {
+      source.dispatchEvent(new MessageEvent('levee:recheck', { data: '/_levee/live/recheck?token=t1' }));
+      source.dispatchEvent(new MessageEvent('levee:recheck', { data: 'https://elsewhere.test/_levee/live/recheck?token=t2' }));
+      await Promise.resolve();
+      // Each test configures htmx again, so each listener it added hears it: what's said, not how often.
+      assert.deepEqual([...new Set(fetched.map((f) => f.join(' ')))], [`${new URL('/_levee/live/recheck?token=t1', document.baseURI).href} same-origin`]);
+
+      source.dispatchEvent(new MessageEvent('levee:closed', { data: JSON.stringify({ code: 'access.denied' }) }));
+      source.dispatchEvent(new MessageEvent('levee:closed', { data: JSON.stringify({ code: 'live.caller_changed' }) }));
+      assert.deepEqual([[...new Set(failed)], reloaded > 0, source.closed], [['access.denied'], true, true]);
+    } finally {
+      globalThis.fetch = fetch;
+      location.reload = reload;
+      document.removeEventListener('levee:failed', heard);
+    }
+  });
 });

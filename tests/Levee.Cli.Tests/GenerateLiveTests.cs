@@ -57,6 +57,8 @@ public sealed class GenerateLiveTests : IDisposable
         Assert.Contains("Platform.SendAsync(new ListNotes(Tenant), ct);", fragment, StringComparison.Ordinal);
         Assert.Contains("[Parameter, EditorRequired] public string Tenant { get; set; } = \"\";", fragment, StringComparison.Ordinal);
         Assert.Contains("<dt class=\"text-muted-foreground\">Text</dt><dd>@item.Text</dd>", fragment, StringComparison.Ordinal);
+        // Each row by its identity, which the morph matches a pushed row by.
+        Assert.Contains("<li id=\"@($\"notes-{item.Id}\")\" class=", fragment, StringComparison.Ordinal);
         Assert.Contains("<dd><acme-time><time datetime=\"@(item.CreatedAt.ToString(\"O\", CultureInfo.InvariantCulture))\">", fragment, StringComparison.Ordinal);
         var stream = Read("src", "Acme.Billing.Site", "NotesLive.cs");
         Assert.Contains("public static SseEvent Changed { get; } = new(\"notes\");", stream, StringComparison.Ordinal);
@@ -75,6 +77,7 @@ public sealed class GenerateLiveTests : IDisposable
         var test = Read("tests", "Acme.Billing.Tests", "Site", "NotesPageTests.cs");
         Assert.Contains("_platform.Stream(\"notes.watch\", Changes);", test, StringComparison.Ordinal);
         Assert.Contains("Assert.Contains(\"<dd>Text 2</dd>\", stream, StringComparison.Ordinal);", test, StringComparison.Ordinal);
+        Assert.Contains("Assert.Contains(\"id=\\\"notes-00000000-0000-0000-0000-000000000002\\\"\", stream, StringComparison.Ordinal);", test, StringComparison.Ordinal);
         // The stream opened as the page wrote it: a write between the two is pushed as it opens, and nothing when there's none.
         Assert.Contains("A_write_between_the_pages_render_and_its_streams_opening_is_pushed_as_it_opens()", test, StringComparison.Ordinal);
         Assert.Contains("_platform.Stream(\"notes.watch\", Opening);", test, StringComparison.Ordinal);

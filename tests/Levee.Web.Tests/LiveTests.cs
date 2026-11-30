@@ -177,6 +177,137 @@ public sealed class LiveTests
         Assert.Equal("/live?x=1&levee-seen=tally%3At", page.Url("/live?x=1"));
     }
 
+    private static System.Security.Claims.ClaimsPrincipal Member(string subject) =>
+        new(new System.Security.Claims.ClaimsIdentity([new("sub", subject), new("tenant", "acme"), new("exp", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture))], "cookie"));
+
+    [Fact]
+    public void A_caller_is_who_their_claims_say_not_when_their_sign_in_was_refreshed()
+    {
+        Assert.Null(LiveCaller.Of(new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity())));
+        Assert.Equal(LiveCaller.Of(Member("ada")), LiveCaller.Of(new(new System.Security.Claims.ClaimsIdentity([new("tenant", "acme"), new("sub", "ada"), new("exp", "1")], "oidc"))));
+        Assert.NotEqual(LiveCaller.Of(Member("ada")), LiveCaller.Of(Member("bea")));
+        Assert.Null(LiveCaller.Changed(LiveCaller.Of(Member("ada")), LiveCaller.Of(Member("ada"))));
+        Assert.Equal(LeveeErrors.CallerChanged, LiveCaller.Changed(LiveCaller.Of(Member("ada")), null)?.Code);
+    }
+
+    [Theory]
+    [InlineData("bea", "You signed in as someone else since this page opened")]
+    [InlineData(null, "You signed out since this page opened")]
+    public async Task Opened_for_a_page_rendered_for_someone_else_it_ends_saying_why_and_opens_nothing(string? now, string said)
+    {
+        var (body, _, platform) = await Stream(Following, client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)), request =>
+        {
+            request.QueryString = new QueryString($"?{LiveCaller.Key}={LiveCaller.Of(Member("ada"))}");
+            request.HttpContext.User = now is null ? new() : Member(now);
+        });
+
+        Assert.StartsWith("event: levee:closed\ndata: ", body, StringComparison.Ordinal);
+        Assert.Contains("\"code\":\"live.caller_changed\"", body, StringComparison.Ordinal);
+        Assert.Contains(said, body, StringComparison.Ordinal);
+        Assert.Empty(platform.Sent);
+    }
+
+    /// <summary>A stream held open as <paramref name="caller"/>, rechecked every 50 ms, and what it has written so far.</summary>
+    private static async Task<(Task Streaming, Heard Body, CancellationTokenSource Ended, System.IO.Pipelines.Pipe Held)> Held(System.Security.Claims.ClaimsPrincipal caller, string awaited)
+    {
+        var held = new System.IO.Pipelines.Pipe();
+        await held.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes(Following), TestContext.Current.CancellationToken);
+        var platform = new FakePlatform(r => r.RequestUri!.AbsolutePath.EndsWith("/events", StringComparison.Ordinal)
+            ? new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(held.Reader.AsStream()) { Headers = { ContentType = new("text/event-stream") } } }
+            : FakePlatform.Json(NotesJson));
+        var client = platform.Client(LeveeCatalog.Catalog);
+        var http = Http.Context(services: s => s.AddSingleton(client).AddOptions<LeveeWebOptions>().Configure(o => o.LiveRecheck = TimeSpan.FromMilliseconds(50)));
+        http.User = caller;
+        var body = new Heard(awaited);
+        http.Response.Body = body;
+        Showed(NotesJson)(http.Request);
+        var ended = new CancellationTokenSource();
+        http.RequestAborted = ended.Token;
+        return (client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)).ExecuteAsync(http), body, ended, held);
+    }
+
+    private static string Said(Heard body) => System.Text.Encoding.UTF8.GetString(body.ToArray());
+
+    private static string Token(string said) => Regex.Match(said, @"event: levee:recheck\ndata: /_levee/live/recheck\?token=([\w-]+)\n").Groups[1].Value;
+
+    [Fact]
+    public async Task Rechecked_the_browser_signed_in_as_someone_else_ends_the_stream_saying_why()
+    {
+        var (streaming, body, ended, held) = await Held(Member("ada"), "event: levee:recheck");
+        using var _ = ended;
+        await body.Written.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        LiveCaller.Answer(Token(Said(body)), Member("bea"));
+        await streaming.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await held.Writer.CompleteAsync();
+
+        var said = Said(body);
+        Assert.EndsWith("\n\n", said, StringComparison.Ordinal);
+        Assert.Contains("event: levee:closed\ndata: ", said[said.LastIndexOf("event: ", StringComparison.Ordinal)..], StringComparison.Ordinal);
+        Assert.Contains("You signed in as someone else since this page opened", said, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Rechecked_as_the_same_caller_it_goes_on_and_asks_again()
+    {
+        var (streaming, body, ended, held) = await Held(Member("ada"), "event: levee:recheck");
+        await body.Written.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        var first = Token(Said(body));
+
+        LiveCaller.Answer(first, Member("ada"));
+        await Until(() => Regex.Count(Said(body), "event: levee:recheck") >= 2);
+        await ended.CancelAsync();
+        await held.Writer.CompleteAsync();
+        await streaming;
+        ended.Dispose();
+
+        Assert.DoesNotContain("levee:closed", Said(body), StringComparison.Ordinal);
+        Assert.NotEqual(first, Token(Said(body)[(Said(body).IndexOf(first, StringComparison.Ordinal) + first.Length)..]));
+    }
+
+    [Fact]
+    public async Task Unanswered_by_the_next_recheck_it_ends_for_the_browser_to_open_again_and_be_checked_as_it_opens()
+    {
+        var (streaming, body, ended, held) = await Held(Member("ada"), "event: levee:recheck");
+        using var _ = ended;
+
+        await streaming.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await held.Writer.CompleteAsync();
+
+        Assert.Equal(1, Regex.Count(Said(body), "event: levee:recheck"));
+        Assert.DoesNotContain("levee:closed", Said(body), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task No_one_signed_in_sees_what_anyone_may_so_their_stream_asks_nothing()
+    {
+        var (streaming, body, ended, held) = await Held(new(), "event: notes");
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        await ended.CancelAsync();
+        await held.Writer.CompleteAsync();
+        await streaming;
+        ended.Dispose();
+
+        Assert.DoesNotContain("levee:recheck", Said(body), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_pages_stream_url_says_whom_it_was_rendered_for()
+    {
+        var html = await RenderPageAsync(new FakePlatform(_ => FakePlatform.Json(NotesJson)).Client(LeveeCatalog.Catalog), b => b.AddMarkupContent(0, "<ul></ul>"), Member("ada"));
+
+        Assert.Contains($"sse-connect=\"/acme/notes/live?{LiveCaller.Key}={LiveCaller.Of(Member("ada"))}\"", html, StringComparison.Ordinal);
+    }
+
+    private static async Task Until(Func<bool> done)
+    {
+        for (var waited = 0; !done(); waited += 20)
+        {
+            Assert.True(waited < 5_000, "It didn't come.");
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+    }
+
     [Fact]
     public async Task A_change_pushes_its_fragment_rendered_as_the_pages_caller_once_for_a_burst()
     {
@@ -287,7 +418,7 @@ public sealed class LiveTests
     }
 
     /// <summary>A page whose <see cref="HxLive"/> holds one pushed region, its content <paramref name="content"/>.</summary>
-    private static async Task<string> RenderPageAsync(LeveeClient client, RenderFragment? content)
+    private static async Task<string> RenderPageAsync(LeveeClient client, RenderFragment? content, System.Security.Claims.ClaimsPrincipal? caller = null)
     {
         await using var services = new ServiceCollection().AddSingleton(client).BuildServiceProvider();
         await using var renderer = new HtmlRenderer(services, NullLoggerFactory.Instance);
@@ -302,10 +433,19 @@ public sealed class LiveTests
             }
             b.CloseComponent();
         }
-        return await renderer.Dispatcher.InvokeAsync(async () => (await renderer.RenderComponentAsync<HxLive>(ParameterView.FromDictionary(new Dictionary<string, object?>
+        void Live(RenderTreeBuilder b)
         {
-            [nameof(HxLive.Stream)] = "/acme/notes/live",
-            [nameof(HxLive.ChildContent)] = (RenderFragment)Region,
+            b.OpenComponent<HxLive>(0);
+            b.AddComponentParameter(1, nameof(HxLive.Stream), "/acme/notes/live");
+            b.AddComponentParameter(2, nameof(HxLive.ChildContent), (RenderFragment)Region);
+            b.CloseComponent();
+        }
+        // The page's request, as static rendering cascades it.
+        var request = new DefaultHttpContext { User = caller ?? new() };
+        return await renderer.Dispatcher.InvokeAsync(async () => (await renderer.RenderComponentAsync<CascadingValue<HttpContext>>(ParameterView.FromDictionary(new Dictionary<string, object?>
+        {
+            [nameof(CascadingValue<HttpContext>.Value)] = request,
+            [nameof(CascadingValue<HttpContext>.ChildContent)] = (RenderFragment)Live,
         }))).ToHtmlString());
     }
 

@@ -95,6 +95,8 @@ public sealed class GenerateFormTests : IDisposable
 
         var form = Read("src", "Acme.Billing.Site", "Components", "NewNoteForm.razor");
         Assert.Contains("<HxForm Post=\"@NewNote.For(Tenant)\" id=\"new-note\"", form, StringComparison.Ordinal);
+        // Every control by an id of the form's, so a morph keeps the reader's focus on the one it was on.
+        Assert.Contains("<button id=\"new-note-submit\" type=\"submit\"", form, StringComparison.Ordinal);
         Assert.Contains("<input type=\"hidden\" name=\"id\" value=\"@Id\" />", form, StringComparison.Ordinal);
         Assert.Contains("<input id=\"new-note-priority\" name=\"priority\" type=\"number\" step=\"1\" inputmode=\"numeric\" value=\"@Priority\" aria-invalid=\"@(Invalid(\"priority\"))\" aria-describedby=\"new-note-priority-error\"",
             form, StringComparison.Ordinal);

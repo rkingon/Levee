@@ -554,7 +554,7 @@ internal static partial class GenerateForm
                     {
                         <p role="alert" class="text-sm text-destructive">@Whole</p>
                     }
-                {{markup}}    <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">{{GenerateLive.Words(_operation.Name)}}</button>
+                {{markup}}    <button id="{{FormId}}-submit" type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">{{GenerateLive.Words(_operation.Name)}}</button>
                 </HxForm>
 
                 @code {

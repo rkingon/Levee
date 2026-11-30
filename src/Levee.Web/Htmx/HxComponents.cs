@@ -109,6 +109,9 @@ public sealed class HxLive : ComponentBase
     /// <summary>The element's other attributes (<c>class</c>, <c>id</c>); never htmx's, which are the stream's.</summary>
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
+    /// <summary>The page's request, whose caller the stream is held to.</summary>
+    [CascadingParameter] private Microsoft.AspNetCore.Http.HttpContext? Request { get; set; }
+
     private FirstPaint? _page;
 
     // A region's fragment loads after this renders, so the URL is written again once it has.
@@ -124,7 +127,7 @@ public sealed class HxLive : ComponentBase
         builder.OpenElement(0, "div");
         builder.AddMultipleAttributes(1, Hx.Passed(AdditionalAttributes, nameof(HxLive), extends: true));
         builder.AddAttribute(2, "hx-ext", Hx.Extensions(AdditionalAttributes, "sse"));
-        builder.AddAttribute(3, "sse-connect", _page!.Url(Stream));
+        builder.AddAttribute(3, "sse-connect", _page!.Url(Stream, LiveCaller.Of(Request?.User)));
         builder.OpenComponent<CascadingValue<FirstPaint>>(4);
         builder.AddComponentParameter(5, nameof(CascadingValue<FirstPaint>.Value), _page);
         builder.AddComponentParameter(6, nameof(CascadingValue<FirstPaint>.IsFixed), true);

@@ -136,7 +136,8 @@ internal sealed class SamplePage : IAsyncDisposable
     /// <summary>Each request it made, its method and path.</summary>
     public ConcurrentQueue<string> Requests { get; } = [];
 
-    public static async Task<SamplePage> OpenAsync(BuiltSample built, Browsers browsers, string engine, BrowserPlatform? platform = null)
+    public static async Task<SamplePage> OpenAsync(BuiltSample built, Browsers browsers, string engine, BrowserPlatform? platform = null,
+        Action<LeveeWebOptions>? options = null)
     {
         if (built.Skipped is { } why)
         {
@@ -147,7 +148,14 @@ internal sealed class SamplePage : IAsyncDisposable
         var web = new WebApplicationFactory<Program>().WithWebHostBuilder(host =>
         {
             host.UseEnvironment("Production");
-            host.ConfigureTestServices(services => services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => platform));
+            host.ConfigureTestServices(services =>
+            {
+                services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => platform);
+                if (options is not null)
+                {
+                    services.Configure(options);
+                }
+            });
         });
         web.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
         web.StartServer();

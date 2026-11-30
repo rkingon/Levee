@@ -122,7 +122,8 @@ writes its URL, `NoteList.For(tenant)`, typed as the parameters its route names,
 <ul class="flex flex-col gap-2">
     @foreach (var note in Data)
     {
-        <li class="rounded-card bg-card p-4 text-card-foreground shadow-card">
+        @* Its id is the note's, which a push's morph matches the row by. *@
+        <li id="@($"note-{note.Id}")" class="rounded-card bg-card p-4 text-card-foreground shadow-card">
             <p>@note.Text</p>
             <NoteTime At="@note.CreatedAt" />
         </li>
@@ -879,7 +880,24 @@ is the first paint, and the stream pushes the list again when notes change.
   problem: the browser closes it rather than open it again, and `<levee-failure>` shows why. A push whose fragment is
   refused ends it the same way. The platform rechecks an open stream as it does any other
   ([Subscriptions](subscriptions.md#opening-and-rechecking)).
+- **Held to the browser's caller, not only its credential.** The stream keeps the credential it opened with, which the
+  platform rechecks; the browser's sign-in can change under it (signed out, or another member signed in in another tab),
+  which only the browser's next request carries. So `<HxLive>` says on the stream's URL whom the page was rendered for
+  (`levee-caller`, a digest of who their claims say they are), the stream won't open as anyone else, and every
+  `LeveeWebOptions.LiveRecheck` (30 s, the platform's own interval) it asks the browser who's signed in there now
+  (`levee:recheck`, which the runtime answers at `/_levee/live/recheck` with its cookies). Someone else, or no one: its
+  last event is `levee:closed`, `live.caller_changed`, nothing more is read or pushed for whoever it was, and the page
+  loads again as whoever is signed in, or as no one. A browser that doesn't answer before the next recheck has its stream
+  ended, to open again, which checks as it opens. A page rendered for no one is asked nothing: it shows what anyone may.
 - **Kept open through proxies:** an idle stream sends a keep-alive every `LeveeWebOptions.LiveKeepAlive`.
+- **A pushed list's rows have stable ids.** The morph matches what the push brings to what the page holds by `id`, then
+  by position: a row inserted above, with no ids, is matched to the next row's place, and the button the reader focused
+  becomes the new row's, the next Enter pressing it. So each row's id is its identity's, and each control in it is the
+  row's and its own: `<li id="@($"notes-{item.Id}")">`, `<HxButton Post="..." id="@($"notes-{item.Id}-archive")">`. The
+  components take an `id` as written, which the morph keeps the element by, focus and all; a component's attribute
+  takes one expression, so the id is an interpolated string, never `notes-@item.Id`. `generate live`, `generate action`
+  and `generate form` write each, from the row's `Id` (or the first member named for one), and their tests check a push
+  keeps them.
 
 ### Actions on a live list's rows
 
@@ -904,8 +922,9 @@ dotnet levee generate action MarkDone --on Notes --operation MarkNote --set Stat
 - **Its answer is the list read again,** `<NotesList Tenant="@Tenant" />`, as the page's caller: the button's region is
   the list's `<HxRegion>`, which it morphs. The stream pushes the same render when the write's signal comes, so the
   action's answer and the push agree, whichever lands first.
-- **The button,** `<HxButton Post="@Archive.For(Tenant, item.Id, item.Version)">`, at the end of each row of `NotesList`:
-  its URL is the row's, so each push renders it with the version the row has now, and the next press sends that one.
+- **The button,** `<HxButton Post="@Archive.For(Tenant, item.Id, item.Version)" id="@($"notes-{item.Id}-archive")">`,
+  at the end of each row of `NotesList`: its URL is the row's, so each push renders it with the version the row has now,
+  and the next press sends that one; its id is the row's and its own, so focus on it stays on it as rows come and go.
 - **A stale version** (`store.stale`: the note changed since the reader saw it) changes nothing, and is answered as the
   list read again with the row as it is now and why above it, 422, which htmx swaps where it was asked for: the fragment
   returns `Refuse("version", "...")` for it. **A refusal** (the platform's validation failure) is answered the same way
@@ -1077,7 +1096,44 @@ named in the web and read by the Host's own code ([the decision](decisions/web-d
   anywhere else ([startup checks](reference/startup-checks.md#security)): the token is unsigned, whoever a request says it
   is. Outside Development the same places hold the app's own: the web's cookie with OpenID Connect (`SaveTokens`, so the
   same `ForwardCredentials` forwards its access token) and the Host's `JwtBearer` validating it, with
-  `MapInboundClaims = false` so its claims keep the names the mapping reads.
+  `MapInboundClaims = false` so its claims keep the names the mapping reads. Both packages
+  (`Microsoft.AspNetCore.Authentication.OpenIdConnect` in the web, `Microsoft.AspNetCore.Authentication.JwtBearer` in
+  the Host) are ASP.NET Core's, and so is what they bring, so a web takes them without `<LeveeAllowedReferences>`
+  (LEVEE008):
+
+<!-- snippet: web-sign-in -->
+```csharp
+// The sign-in is the app's own: its cookie over the identity provider, saving the access token ForwardAccessToken sends.
+builder.Services.AddAuthentication(options =>
+    {
+        options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
+        options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
+    })
+    .AddCookie()
+    .AddOpenIdConnect(options =>
+    {
+        options.Authority = builder.Configuration["Identity:Authority"];
+        options.ClientId = builder.Configuration["Identity:ClientId"];
+        options.ClientSecret = builder.Configuration["Identity:ClientSecret"];
+        options.ResponseType = "code";
+        options.SaveTokens = true;
+        options.MapInboundClaims = false;
+    });
+```
+<!-- end-snippet -->
+
+<!-- snippet: host-sign-in -->
+```csharp
+// The access token a web's sign-in saved and forwards, validated against the identity provider; its claims keep their names.
+builder.Services.AddAuthentication().AddJwtBearer(options =>
+{
+    options.Authority = builder.Configuration["Identity:Authority"];
+    options.Audience = builder.Configuration["Identity:Audience"];
+    options.MapInboundClaims = false;
+});
+```
+<!-- end-snippet -->
+
 - **No sign-in at all:** a `--public` web, and every web `new` writes for a Host that serves no HTTP, forwards no
   credentials and registers no sign-in.
 

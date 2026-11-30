@@ -32,6 +32,16 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOIN
 builder.Services.AddRestoreLog(); // a record that outlives its operation's rollback
 builder.Services.AddOperatorAdmission(); // an operator's credential, held to the operators the platform keeps
 
+// begin-snippet: host-sign-in
+// The access token a web's sign-in saved and forwards, validated against the identity provider; its claims keep their names.
+builder.Services.AddAuthentication().AddJwtBearer(options =>
+{
+    options.Authority = builder.Configuration["Identity:Authority"];
+    options.Audience = builder.Configuration["Identity:Audience"];
+    options.MapInboundClaims = false;
+});
+// end-snippet
+
 // begin-snippet: host
 builder.Services.AddLeveeOperations(builder.Configuration); // generated: the catalog, the dispatcher, every handler and adapter, ports bound
 builder.Services.AddLeveePostgres<AppDbContext>();          // the unit of work
@@ -43,6 +53,7 @@ builder.Services.AddLeveeOxbow(                            // Oxbow in the opera
 builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the app's authorization
 
 var app = builder.Build();
+app.UseAuthentication();                                    // who the request is, before the pipeline asks
 app.MapLeveeOperations(Authentication.Principal);           // the caller, from the request: the app's authentication
 // end-snippet
 app.Run();
