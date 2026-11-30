@@ -364,6 +364,24 @@ internal sealed class Resend : DelegatingHandler
     }
 }
 
+/// <summary>A cache of the app's, answering every request itself before the wire.</summary>
+internal sealed class Cached(string json) : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
+}
+
+/// <summary>A tracing handler of the app's, stamping an id of its own into a header.</summary>
+internal sealed class Stamps(string header) : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.Headers.Remove(header);
+        request.Headers.Add(header, "trace-1");
+        return base.SendAsync(request, cancellationToken);
+    }
+}
+
 /// <summary>An authentication handler whose own read of its key fails before anything leaves.</summary>
 /// <summary>A handler that answers a rate limit itself, its content's length unmeasurable: what's told can't change it.</summary>
 internal sealed class Throttles : DelegatingHandler
@@ -1018,17 +1036,46 @@ public sealed class ProviderTests : IDisposable
         Assert.Single(_transport.Sent);
     }
 
-    /// <summary>A handler of the app's that resends: what reached the wire once in an attempt stays reached, whatever its resend ends in.</summary>
+    /// <summary>A handler of the app's that resends: one record is one send, so its second handoff of one attempt is refused at the wire.</summary>
     [Fact]
-    public async Task A_billed_action_resent_by_a_handler_of_the_apps_isnt_sent_again_after_its_resends_connection_failure()
+    public async Task A_billed_action_a_handler_of_the_apps_sends_twice_in_one_attempt_is_refused_its_second_send()
     {
-        _transport.Then(HttpStatusCode.BadGateway).Throws(new HttpRequestException(HttpRequestError.ConnectionError))
-            .Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+        var ledger = new Ledger(_transport);
+        _transport.Then(HttpStatusCode.BadGateway).Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
 
-        var quote = await Vendor(more: s => s.ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Resend()))).PriceAsync("p", Ct);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() =>
+            Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger).ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Resend()))).PriceAsync("p", Ct)));
 
-        Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error!.Code);
-        Assert.Equal(2, _transport.Sent.Count);
+        Assert.StartsWith("vendor price is billed, and a handler of the provider's sent one attempt of it to the vendor twice", refused.Message, StringComparison.Ordinal);
+        Assert.Single(_transport.Sent);
+        Assert.Equal((BilledOutcome.Failed, true), Assert.Single(ledger.Ended).End is var end ? (end.Outcome, end.MayHaveReached) : default);
+    }
+
+    /// <summary>A handler of the app's that answers from its cache: nothing reached the vendor, and the record says so.</summary>
+    [Fact]
+    public async Task A_billed_send_a_handler_answers_before_the_wire_is_recorded_unsent()
+    {
+        var ledger = new Ledger(_transport);
+
+        var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)
+            .ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Cached("""{"part_number":"p","price":2}""")))).PriceAsync("p", Ct));
+
+        Assert.True(quote.IsSuccess);
+        Assert.Empty(_transport.Sent);
+        Assert.Equal(new BilledSendEnd(BilledOutcome.Unsent, 200, null, MayHaveReached: false, Attempts: 1), Assert.Single(ledger.Ended).End);
+    }
+
+    /// <summary>A tracing handler of the app's that stamps its own id where the vendor reads the send id: refused at the wire.</summary>
+    [Fact]
+    public async Task A_send_id_a_handler_replaces_is_refused_before_the_wire()
+    {
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(new Ledger(_transport))
+            .ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Stamps("X-Request-Id")))).QuoteAsync("p", Ct)));
+
+        Assert.StartsWith("vendor quote's send id, in X-Request-Id, was changed by a handler of the provider's", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(_transport.Sent);
     }
 
     [Fact]

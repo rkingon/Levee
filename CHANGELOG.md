@@ -29,7 +29,9 @@ the same point and read back with `IBilledSends`.
 - A billed send records itself. A send of a `[ProviderAction(..., Billed = true)]` action from an operation's handler
   commits a record (provider, action, operation, subject, scope, a send id, when) in a unit of work of its own, opened
   under the operation's scope and principal, before anything leaves, and its outcome after: answered with the vendor's
-  status, or failed with Levee's code (a cancellation included), and whether it may have reached the vendor. Both are
+  status, unsent (a handler of the app's answered it before the wire, from its cache), or failed with Levee's code (a
+  cancellation included), and whether it may have reached the vendor. One record is one send: the last handler before
+  the wire refuses a handler of the provider's handing one attempt to it twice, and holds the send id as it holds the key. Both are
   written on a connection beside the operation's: a clone of its own (its database, credentials and search path, and the
   schema of its model), from a pool of its own, so a database chosen per call is the operation's and a pool the
   operations have filled never holds the record up; through Npgsql itself, past the app's command interceptors, and

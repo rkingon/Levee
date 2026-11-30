@@ -107,7 +107,7 @@ public sealed class ProviderRequest
         {
             VendorRecords.Hold(_bodyType);
         }
-        var headers = _headers;
+        KeyValuePair<string, string>? sent = null;
         if (action.SendIdHeader is { } named)
         {
             if (_headers.Any(h => string.Equals(h.Key, named, StringComparison.OrdinalIgnoreCase)))
@@ -116,10 +116,11 @@ public sealed class ProviderRequest
             }
             if (sendId is { } id)
             {
-                headers = [.. _headers, new(named, id.ToString())];
+                sent = new(named, id.ToString());
             }
         }
-        return new(_method, target, baseAddress, headers, Keyed(action, provider), _body is null ? null : JsonSerializer.SerializeToUtf8Bytes(_body, _bodyType!, wire));
+        return new(_method, target, baseAddress, _headers, Keyed(action, provider), _body is null ? null : JsonSerializer.SerializeToUtf8Bytes(_body, _bodyType!, wire),
+            sent);
     }
 
     private KeyValuePair<string, string>? Keyed(ProviderAction action, string provider) => (action.KeyHeader, _key) switch

@@ -22,6 +22,7 @@ internal sealed partial class ProviderCall
     private int _attempts;
     private int _reached;
     private int _status;
+    private int _handoffs;
 
     /// <param name="id">The call's id, as it's logged and traced: a billed send's own id, so its record, its logs and the
     /// vendor's are matched; otherwise its span's.</param>
@@ -64,6 +65,7 @@ internal sealed partial class ProviderCall
     {
         Volatile.Write(ref _reached, 0);
         Volatile.Write(ref _status, 0);
+        Volatile.Write(ref _handoffs, 0);
         return Interlocked.Increment(ref _attempts);
     }
 
@@ -78,6 +80,9 @@ internal sealed partial class ProviderCall
     public bool MayHaveReached => Volatile.Read(ref _reached) == 1;
 
     public void Leaving() => Volatile.Write(ref _reached, 1);
+
+    /// <summary>The current attempt handed to the wire once more: how many times it has been.</summary>
+    public int HandOff() => Interlocked.Increment(ref _handoffs);
 
     public long Timestamp() => _time.GetTimestamp();
 

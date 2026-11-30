@@ -67,7 +67,7 @@ there to write it with.
 - `Elapsed { get; init; } -> System.TimeSpan?`: From its record to its outcome, when its outcome was recorded.
 - `Failure { get; init; } -> string?`: Levee's code for how it failed (`provider.unavailable`, `operation.cancelled`, `internal`), when it did.
 - `Id { get; init; } -> System.Guid`: The send's id, which its logs carry as the call's id.
-- `MayHaveReached { get; init; } -> bool`: Whether the vendor may have received it, and so may bill it: true unless it failed before anything was handed to the wire.
+- `MayHaveReached { get; init; } -> bool`: Whether the vendor may have received it, and so may bill it: true unless nothing of it was handed to the wire.
 - `Operation { get; init; } -> string!`: The operation whose handler sent it.
 - `Outcome { get; init; } -> Levee.BilledOutcome`: How it ended, as far as the app knows.
 - `Provider { get; init; } -> string!`: The provider's name, as `[Provider]` declares it.

@@ -142,10 +142,16 @@ public sealed class ProviderClient<TClient>
             : new BilledSendStart(Guid.CreateVersion7(), _provider.Name, action.Name);
     }
 
-    /// <summary>How a send ended, as its record keeps it: answered when its last attempt was, whatever came of the answer.</summary>
-    private static BilledSendEnd Ended(ProviderCall call, string? failure) => call.Status is { } status
-        ? new BilledSendEnd(BilledOutcome.Answered, status, null, MayHaveReached: true, call.Attempts)
-        : new BilledSendEnd(BilledOutcome.Failed, null, failure ?? LeveeErrors.Internal, call.MayHaveReached, call.Attempts);
+    /// <summary>
+    /// How a send ended, as its record keeps it: answered when its last attempt reached the wire and was answered, whatever came
+    /// of the answer; unsent when a handler of the app's answered it before the wire (from its cache).
+    /// </summary>
+    private static BilledSendEnd Ended(ProviderCall call, string? failure) => (call.Status, call.MayHaveReached) switch
+    {
+        ({ } status, true) => new BilledSendEnd(BilledOutcome.Answered, status, null, MayHaveReached: true, call.Attempts),
+        ({ } status, false) => new BilledSendEnd(BilledOutcome.Unsent, status, null, MayHaveReached: false, call.Attempts),
+        _ => new BilledSendEnd(BilledOutcome.Failed, null, failure ?? LeveeErrors.Internal, call.MayHaveReached, call.Attempts),
+    };
 
     private async Task<Result<TResponse>> ExchangeAsync<TResponse>(ProviderCall call, Func<ProviderReply, Result<TResponse>> read, CancellationToken ct)
     {

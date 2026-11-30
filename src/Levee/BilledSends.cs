@@ -28,7 +28,7 @@ public interface IBilledSends
 /// <param name="Outcome">How it ended, as far as the app knows.</param>
 /// <param name="Status">The vendor's status, when it answered.</param>
 /// <param name="Failure">Levee's code for how it failed (<c>provider.unavailable</c>, <c>operation.cancelled</c>, <c>internal</c>), when it did.</param>
-/// <param name="MayHaveReached">Whether the vendor may have received it, and so may bill it: true unless it failed before anything was handed to the wire.</param>
+/// <param name="MayHaveReached">Whether the vendor may have received it, and so may bill it: true unless nothing of it was handed to the wire.</param>
 /// <param name="Elapsed">From its record to its outcome, when its outcome was recorded.</param>
 public sealed record BilledSend(Guid Id, DateTimeOffset At, string Provider, string Action, string Operation, string Subject, BilledOutcome Outcome,
     int? Status, string? Failure, bool MayHaveReached, TimeSpan? Elapsed);

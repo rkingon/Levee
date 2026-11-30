@@ -172,6 +172,17 @@ internal sealed class ProviderWire : DelegatingHandler
                 $"{call.Provider.Name} {call.Action.Name}'s idempotency key, in {call.Request.Key!.Value.Key}, was changed by a handler of the provider's before it was sent: "
                 + "the vendor would take each attempt as a new act. A provider's handlers authenticate its requests and never touch its key.");
         }
+        if (!call.Request.SendIdHeld(request))
+        {
+            throw new InvalidOperationException(
+                $"{call.Provider.Name} {call.Action.Name}'s send id, in {call.Request.SendId!.Value.Key}, was changed by a handler of the provider's before it was sent: "
+                + "its record and the vendor's would name two sends. A provider's handlers authenticate its requests and never touch its send id.");
+        }
+        // One record, one send: a handler of the app's that sends the attempt again sends a charge nothing records.
+        if (call.HandOff() > 1 && call.Action.Billed)
+        {
+            throw new InvalidOperationException(ProviderChecks.BilledHandedTwice.Format(call.Provider.Name, call.Action.Name));
+        }
         HttpResponseMessage? response = null;
         call.Leaving();
         try

@@ -86,6 +86,10 @@ internal static class ProviderChecks
         + "Fix: send it from the handler of the operation that needs it, through its port; scheduled work is an operation a periodic job sends. "
         + "A test of the adapter alone registers Levee.Testing's recorder, services.AddLeveeBilledSendRecorder(), and asserts what it recorded.");
 
+    public static readonly RunTimeCheck BilledHandedTwice = new("Vendor calls",
+        "{0} {1} is billed, and a handler of the provider's sent one attempt of it to the vendor twice: each is a charge, and one send is recorded. "
+        + "Fix: send each attempt once from the provider's handlers (base.SendAsync once); Levee's retries are the ones that send again, and a billed send only after an attempt that failed before the wire.");
+
     public static readonly RunTimeCheck BilledUnrecordable = new("Vendor calls",
         "{0} {1} is billed, and was sent from {2}'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. "
         + "Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.");

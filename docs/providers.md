@@ -226,8 +226,10 @@ Levee records each send of it, and the app writes no record of its own. Before a
 the action, the operation whose handler sent it, the principal's subject, its scope, a send id, when) commits in a
 transaction of its own, opened under the operation's scope and principal; a send whose record can't commit is never
 sent, and answers the store's failure (`store.unavailable`). After the call, its outcome commits the same way: answered
-(with the vendor's status), or failed (with Levee's code), and whether it may have reached the vendor (false only when
-every attempt failed before the wire). The operation's rollback takes neither with it, and a process that stops
+(with the vendor's status), unsent (a handler of the app's answered it before the wire, from its cache), or failed (with
+Levee's code), and whether it may have reached the vendor (false only when nothing of it was handed to the wire). One
+record is one send: a handler of the provider's that hands an attempt to the wire a second time, or changes its send id,
+is refused there, before it leaves. The operation's rollback takes neither with it, and a process that stops
 mid-send leaves its record with no outcome, read back as `BilledOutcome.Unknown` that may have reached the vendor. The
 send id is the call's id in the logs, and goes to the vendor in `SendIdHeader` where the action names one.
 
