@@ -151,14 +151,23 @@ internal static partial class GenerateAction
         private readonly ContractTypes _contracts;
         private readonly string? _confirm;
         private readonly IReadOnlyList<Filled> _filled;
+
+        /// <summary>The operation's member that carries the version its caller saw, and the row's member it's filled from.</summary>
+        private readonly ContractTypes.Member? _expected;
         private readonly ContractTypes.Member? _version;
 
         public Action(WebApp app, GenerateLive.Web web, string name, LivePage page, ContractTypes.Type operation, ContractTypes contracts, IReadOnlyList<string> sets, string? confirm)
         {
             (_app, _web, _name, _page, _operation, _contracts, _confirm) = (app, web, name, page, operation, contracts, confirm);
             Samples = new(contracts);
+            _expected = operation.ExpectedVersion;
+            if (operation.Versioned && _expected is null)
+            {
+                throw new CliException($"{operation.Name} is an IVersionedOperation, but none of its record's parameters is the version its caller saw (ExpectedVersion), so its button can't send the row's; "
+                    + "nothing was written. Fix: declare it as one, uint ExpectedVersion, or map one to it: uint IVersionedOperation.ExpectedVersion => <YourVersionMember>;");
+            }
             _filled = Fill(sets);
-            _version = Version();
+            _version = _expected is null ? null : _filled.First(f => f.Member == _expected).Row;
         }
 
         public Samples Samples { get; }
@@ -172,7 +181,6 @@ internal static partial class GenerateAction
         /// <summary>Each member filled, or the refusal that names the one that can't be.</summary>
         private List<Filled> Fill(IReadOnlyList<string> sets)
         {
-            var versionKey = _operation.Versioned ? _operation.VersionKey ?? "Version" : null;
             var given = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var set in sets)
             {
@@ -182,10 +190,10 @@ internal static partial class GenerateAction
                 {
                     throw new CliException($"--set {set} names no member of {_operation.Name}; nothing was written. Fix: --set Member=Value, one of {Said(_operation.Positional!)}.");
                 }
-                if (member.Name == versionKey)
+                if (member == _expected)
                 {
                     throw new CliException($"--set {member.Name} gives every row's button one version, which is no reader's; nothing was written. Fix: leave it out: "
-                        + $"{_operation.Name} is held to the version the reader saw, which the button sends from the row ({_page.Item.Name}'s {member.Name}).");
+                        + $"{_operation.Name} is held to the version the reader saw, which the button sends from the row ({_page.Item.Name}'s Version).");
                 }
                 given[member.Name] = Literal(member, set[(at + 1)..]);
             }
@@ -196,12 +204,13 @@ internal static partial class GenerateAction
                 {
                     filled.Add(new(member, "set", value));
                 }
-                else if (_page.Route.FirstOrDefault(r => string.Equals(r.Name, member.Name, StringComparison.OrdinalIgnoreCase) && r.Type == member.Type) is { } route)
+                else if (member != _expected && _page.Route.FirstOrDefault(r => string.Equals(r.Name, member.Name, StringComparison.OrdinalIgnoreCase) && r.Type == member.Type) is { } route)
                 {
                     filled.Add(new(member, "route", route.Name));
                 }
+                // The version the reader saw is the row's Version, whatever the operation names it.
                 else if ((_page.Item.Members.FirstOrDefault(m => m.Name == member.Name && m.Type == member.Type)
-                    ?? (member.Name == versionKey ? _page.Item.Members.FirstOrDefault(m => m.Name == "Version" && m.Type == member.Type) : null)) is { } row)
+                    ?? (member == _expected ? _page.Item.Members.FirstOrDefault(m => m.Name == "Version" && m.Type == member.Type) : null)) is { } row)
                 {
                     if (!Carried.Contains(row.Type))
                     {
@@ -215,7 +224,7 @@ internal static partial class GenerateAction
                     }
                     filled.Add(new(member, "row", Row: row));
                 }
-                else if (member.Name == versionKey)
+                else if (member == _expected)
                 {
                     throw Unversioned(member);
                 }
@@ -225,29 +234,30 @@ internal static partial class GenerateAction
                 }
                 else
                 {
+                    // Suggested only where --set writes the member's type, so the suggestion is one it takes.
+                    var set = Settable(member) ? $"--set {member.Name}=<YourValue> for one every row's button sends, " : "";
                     throw new CliException($"{_operation.Name}'s {member.Type} {member.Name} is neither the page's route ({Said(_page.Route)}) nor a member of {_page.Item.Name} the row has "
                         + $"({Said(_page.Item.Members)}), so a row's button can't fill it; nothing was written. Fix: name it as {_page.Item.Name} does, "
-                        + $"--set {member.Name}=<YourValue> for one every row's button sends, or give it a default in {_operation.Name}.");
+                        + $"{set}or give it a default in {_operation.Name}.");
                 }
             }
             return filled;
         }
 
-        /// <summary>The row's member the version the reader saw is read from, for a versioned operation; refused when the row has none.</summary>
-        private ContractTypes.Member? Version()
+        private CliException Unversioned(ContractTypes.Member version)
         {
-            if (!_operation.Versioned)
-            {
-                return null;
-            }
-            var key = _operation.VersionKey ?? "Version";
-            return _filled.FirstOrDefault(f => f.Member.Name == key && f.From == "row")?.Row
-                ?? throw Unversioned(_operation.Positional!.FirstOrDefault(m => m.Name == key) ?? new("uint", key));
+            var item = _page.Item.Name;
+            var other = _page.Item.Members.FirstOrDefault(m => m.Name == "Version");
+            return new(other is null
+                ? $"{_operation.Name} is held to the version its caller saw ({version.Name}), which its button sends from the row, but {item} has no {version.Type} Version; "
+                    + $"nothing was written. Fix: add {version.Type} Version to {item}, the version its read answers with (the root's), then run this again."
+                : $"{_operation.Name} is held to the version its caller saw ({version.Name}), which its button sends from the row's Version, but {item}'s Version is a {other.Type}, "
+                    + $"not a {version.Type}; nothing was written. Fix: declare it {version.Type} Version in {item}, the version its read answers with (the root's), then run this again.");
         }
 
-        private CliException Unversioned(ContractTypes.Member version) =>
-            new($"{_operation.Name} is held to the version its caller saw ({version.Name}), which its button sends from the row, but {_page.Item.Name} has no {version.Type} {version.Name}; "
-                + $"nothing was written. Fix: add {version.Type} {version.Name} to {_page.Item.Name}, the version its read answers with (the root's), then run this again.");
+        private bool Settable(ContractTypes.Member member) =>
+            member.Type.TrimEnd('?') is "string" or "bool" or "int" or "long" or "short" or "uint" or "ulong" or "ushort" or "byte" or "decimal" or "double" or "float" or "Guid"
+            || _contracts.Find(member.Type)?.Kind == "enum";
 
         /// <summary>A value every row's button sends, as C# writes it in the operation's member's type.</summary>
         private string Literal(ContractTypes.Member member, string value)
@@ -362,7 +372,7 @@ internal static partial class GenerateAction
                     protected override async Task<Result<{{result}}>> LoadAsync(CancellationToken ct)
                     {
                         var sent = await {{send}};
-                        return sent.Error is { Code: LeveeErrors.Stale } ? Refuse({{JsonSerializer.Serialize(GenerateLive.Argument(_filled.First(f => f.Row == _version).Member))}}, {{JsonSerializer.Serialize(Stale)}}) : sent;
+                        return sent.Error is { Code: LeveeErrors.Stale } ? Refuse({{JsonSerializer.Serialize(GenerateLive.Argument(_expected!))}}, {{JsonSerializer.Serialize(Stale)}}) : sent;
                     }
                 """;
             return $$"""

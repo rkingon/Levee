@@ -55,8 +55,14 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
         /// <summary>The member its scope key reads, for a record that's an IScopedOperation.</summary>
         public string? ScopeKey => Regex.Match(Body, @"ScopeKey\s*=>\s*(\w+)") is { Success: true } key ? key.Groups[1].Value : null;
 
-        /// <summary>The member its expected version reads, for a record that's an IVersionedOperation: Version, by convention.</summary>
-        public string? VersionKey => Regex.Match(Body, @"ExpectedVersion\s*=>\s*(\w+)") is { Success: true } key ? key.Groups[1].Value : null;
+        /// <summary>
+        /// The positional member that carries the version its caller saw: the one <c>ExpectedVersion</c> reads, however it's
+        /// implemented (<c>uint IVersionedOperation.ExpectedVersion =&gt; Seen;</c>, a getter returning it), or the member
+        /// named <c>ExpectedVersion</c> (implementing it as it's declared, or by name on a record that isn't versioned).
+        /// </summary>
+        public Member? ExpectedVersion =>
+            (VersionRead().Match(Body) is { Success: true } read ? Positional?.FirstOrDefault(m => m.Name == read.Groups[1].Value) : null)
+            ?? Positional?.FirstOrDefault(m => m.Name == "ExpectedVersion");
 
         public bool Versioned => Regex.IsMatch(Bases, @"(?<!\w)IVersionedOperation\b");
 
@@ -210,6 +216,9 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
         }
         return null;
     }
+
+    [GeneratedRegex(@"\bExpectedVersion\s*(?:=>|\{\s*get\s*(?:=>|\{\s*return\b))\s*(?:this\s*\.\s*)?(\w+)")]
+    private static partial Regex VersionRead();
 
     [GeneratedRegex(@"^namespace\s+([\w.]+)", RegexOptions.Multiline)]
     private static partial Regex FileNamespace();
