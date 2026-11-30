@@ -1,0 +1,534 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Npgsql;
+
+namespace Levee.Cli;
+
+/// <summary>
+/// The database <c>dotnet levee dev</c> provisions for the Hosts it runs in Development with no <c>ConnectionStrings:Postgres</c>
+/// of their own: a Postgres in Docker named for the app (<c>levee-&lt;app&gt;-dev</c>), its data in a volume of that name, kept
+/// between runs on a port remembered as dev's others are; set up as production's owner sets one up, by the steps Levee.Testing
+/// runs (<see cref="OwnerSetup"/>), the app's migrations applied as the app applies them; and each Host given the connection
+/// strings of the app's role and the jobs role, never the owner's. A connection string a Host has is always its own.
+/// </summary>
+internal static partial class DevDatabase
+{
+    /// <summary>As Levee.Testing runs it, so dev and the pipeline test see one Postgres.</summary>
+    public const string Image = "postgres:17-alpine";
+
+    public const string AppRole = "app";
+
+    public const string JobsRole = "jobs";
+
+    /// <summary>The settings dev gives a Host, as the scaffold reads them.</summary>
+    public const string Postgres = "Postgres";
+
+    public const string Jobs = "Jobs";
+
+    private const string Owner = "postgres";
+
+    private const string Schema = "public";
+
+    /// <summary>Where a port is looked for first: past a Postgres the machine runs itself.</summary>
+    internal const int FirstPort = 5433;
+
+    private const int LastPort = 5499;
+
+    /// <summary>The container and its volume, named for the app, and the database in it.</summary>
+    internal sealed record Names(string Container, string Database);
+
+    internal static Names For(string app)
+    {
+        var words = Regex.Split(app.ToLowerInvariant(), "[^a-z0-9]+").Where(w => w.Length > 0).ToList();
+        return new($"levee-{string.Join('-', words)}-dev", string.Join('_', words) is { Length: > 0 } db && char.IsAsciiLetter(db[0]) ? db : $"app_{string.Join('_', words)}");
+    }
+
+    /// <summary>A migration of the app's: its id, the project it's in, and whether it makes what dev otherwise makes before it.</summary>
+    internal sealed record Migration(string Id, string Project, bool AddsLeveeSchema, bool InstallsJobs);
+
+    /// <summary>What provisioning reads of the app: whether it runs jobs, its Tool, its migrations, and whether dotnet ef is its tool.</summary>
+    internal sealed record App(string Name, bool Jobs, string? Tool, IReadOnlyList<Migration> Migrations, bool DotnetEf);
+
+    internal static App Read(string root)
+    {
+        var name = Directory.GetFiles(root, "*.slnx").Concat(Directory.GetFiles(root, "*.sln")).Select(Path.GetFileNameWithoutExtension).First()!;
+        var projects = Sources(root, "*.csproj").ToList();
+        var tools = Files.ProjectsOf(root, "Tool");
+        var tool = tools.Count > 0 ? tools[0] : null;
+        var manifest = Path.Combine(root, ".config", "dotnet-tools.json");
+        return new(name,
+            Jobs: projects.Any(p => File.ReadAllText(p).Contains("Include=\"Levee.Oxbow\"", StringComparison.Ordinal)),
+            tool,
+            [.. Sources(root, "*.cs").Select(f => (File: f, Text: File.ReadAllText(f))).Select(f => (f.File, f.Text, Id: MigrationId().Match(f.Text)))
+                .Where(f => f.Id.Success)
+                .Select(f => new Migration(f.Id.Groups[1].Value, ProjectOf(f.File, root),
+                    f.Text.Contains("AddLeveeSchema(", StringComparison.Ordinal), f.Text.Contains("OxbowSchema.GetMigrations", StringComparison.Ordinal)))
+                .OrderBy(m => m.Id, StringComparer.Ordinal)],
+            DotnetEf: File.Exists(manifest) && File.ReadAllText(manifest).Contains("\"dotnet-ef\"", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static IEnumerable<string> Sources(string root, string pattern) =>
+        Directory.EnumerateFiles(root, pattern, SearchOption.AllDirectories)
+            .Where(f => !Path.GetRelativePath(root, f).Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj" or "node_modules" or ".git"));
+
+    private static string ProjectOf(string file, string root)
+    {
+        for (var dir = Path.GetDirectoryName(file); dir is not null && dir.Length >= root.Length; dir = Path.GetDirectoryName(dir))
+        {
+            if (Directory.GetFiles(dir, "*.csproj").FirstOrDefault() is { } project)
+            {
+                return project;
+            }
+        }
+        throw new CliException($"{file} is a migration in no project. Fix: keep a migration in the project its context is in.");
+    }
+
+    [GeneratedRegex(@"\[Migration\(""([^""]+)""\)\]")]
+    private static partial Regex MigrationId();
+
+    /// <summary>
+    /// The settings dev gives each Host it runs: <see cref="Postgres"/> where the Host has none of its own (and, for an app
+    /// with jobs, <see cref="Jobs"/> where it has none either), in Development alone. A Host with its own is left out.
+    /// </summary>
+    internal static IReadOnlyDictionary<Dev.Runnable, IReadOnlyList<string>> Unset(IReadOnlyList<Dev.Runnable> chosen, bool jobs, Func<string, string?> environment) =>
+        chosen.Where(r => !r.Web && Development(r.Project, environment) && Configured(r.Project, Postgres, environment) is null)
+            .ToDictionary(r => r, r => (IReadOnlyList<string>)[Postgres, .. jobs && Configured(r.Project, Jobs, environment) is null ? [Jobs] : Array.Empty<string>()]);
+
+    /// <summary>Settings the Host's appsettings.json names, empty, that dev doesn't make (a separate context's own role's): for the developer to set.</summary>
+    internal static IReadOnlyList<string> Others(string project, Func<string, string?> environment) =>
+        [.. Json(Path.Combine(Path.GetDirectoryName(project)!, "appsettings.json")) is { } settings
+            && settings.RootElement.TryGetProperty("ConnectionStrings", out var strings) && strings.ValueKind == JsonValueKind.Object
+            ? strings.EnumerateObject().Select(s => s.Name).Where(n => n is not Postgres and not Jobs && Configured(project, n, environment) is null)
+            : []];
+
+    /// <summary>Where a Host's <c>ConnectionStrings:<paramref name="name"/></c> is set, as its run in Development reads it; null where it isn't.</summary>
+    internal static string? Configured(string project, string name, Func<string, string?> environment)
+    {
+        var variable = $"ConnectionStrings__{name}";
+        if (!string.IsNullOrWhiteSpace(environment(variable)))
+        {
+            return $"the environment's {variable}";
+        }
+        if (!string.IsNullOrWhiteSpace(LaunchVariables(project).GetValueOrDefault(variable)))
+        {
+            return $"launchSettings.json's {variable}";
+        }
+        var dir = Path.GetDirectoryName(project)!;
+        if (Secrets(project) is { } secrets && !string.IsNullOrWhiteSpace(Setting(secrets, name)))
+        {
+            return "its user secrets";
+        }
+        foreach (var file in new[] { "appsettings.Development.json", "appsettings.json" })
+        {
+            if (Json(Path.Combine(dir, file)) is { } json && !string.IsNullOrWhiteSpace(Setting(json, name)))
+            {
+                return file;
+            }
+        }
+        return null;
+    }
+
+    private static bool Development(string project, Func<string, string?> environment) =>
+        string.Equals(environment("ASPNETCORE_ENVIRONMENT") ?? environment("DOTNET_ENVIRONMENT")
+            ?? LaunchVariables(project).GetValueOrDefault("ASPNETCORE_ENVIRONMENT") ?? "Development", "Development", StringComparison.OrdinalIgnoreCase);
+
+    private static string? Setting(JsonDocument json, string name)
+    {
+        var root = json.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+        if (root.TryGetProperty($"ConnectionStrings:{name}", out var flat) && flat.ValueKind == JsonValueKind.String)
+        {
+            return flat.GetString();
+        }
+        return root.TryGetProperty("ConnectionStrings", out var strings) && strings.ValueKind == JsonValueKind.Object
+            && strings.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    }
+
+    /// <summary>The first launch profile's environment, which dotnet watch runs the Host with.</summary>
+    private static Dictionary<string, string> LaunchVariables(string project)
+    {
+        var variables = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (Json(Path.Combine(Path.GetDirectoryName(project)!, "Properties", "launchSettings.json")) is { } json
+            && json.RootElement.TryGetProperty("profiles", out var profiles) && profiles.ValueKind == JsonValueKind.Object
+            && profiles.EnumerateObject().FirstOrDefault(p => p.Value.TryGetProperty("commandName", out var c) && c.GetString() == "Project") is { Value.ValueKind: JsonValueKind.Object } profile
+            && profile.Value.TryGetProperty("environmentVariables", out var set) && set.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var each in set.EnumerateObject().Where(v => v.Value.ValueKind == JsonValueKind.String))
+            {
+                variables[each.Name] = each.Value.GetString()!;
+            }
+        }
+        return variables;
+    }
+
+    private static JsonDocument? Secrets(string project)
+    {
+        if (UserSecretsId().Match(File.ReadAllText(project)) is not { Success: true } id)
+        {
+            return null;
+        }
+        var file = OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "UserSecrets", id.Groups[1].Value, "secrets.json")
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".microsoft", "usersecrets", id.Groups[1].Value, "secrets.json");
+        return Json(file);
+    }
+
+    [GeneratedRegex(@"<UserSecretsId>\s*([^<\s]+)\s*</UserSecretsId>")]
+    private static partial Regex UserSecretsId();
+
+    private static JsonDocument? Json(string file)
+    {
+        if (!File.Exists(file))
+        {
+            return null;
+        }
+        try
+        {
+            return JsonDocument.Parse(File.ReadAllText(file), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    // --- The container. ---
+
+    /// <summary>The <c>docker</c> CLI: its exit code and everything it said.</summary>
+    internal interface IDocker
+    {
+        Task<(int Code, string Said)> RunAsync(IReadOnlyList<string> args, CancellationToken ct);
+    }
+
+    /// <summary>A container as <c>docker inspect</c> says it is: running or not, and the host port its Postgres is published on.</summary>
+    internal sealed record Container(bool Running, int? Port);
+
+    internal static Container? Inspected(int code, string said)
+    {
+        if (code != 0)
+        {
+            return null;
+        }
+        using var json = JsonDocument.Parse(said);
+        var container = json.RootElement[0];
+        var running = container.GetProperty("State").GetProperty("Running").GetBoolean();
+        int? port = container.GetProperty("HostConfig").TryGetProperty("PortBindings", out var bindings) && bindings.ValueKind == JsonValueKind.Object
+            && bindings.TryGetProperty("5432/tcp", out var postgres) && postgres.ValueKind == JsonValueKind.Array && postgres.GetArrayLength() > 0
+            && int.TryParse(postgres[0].GetProperty("HostPort").GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var p) ? p : null;
+        return new(running, port);
+    }
+
+    /// <summary>The port a new container is published on: the one remembered while it's free, else the first free one from <see cref="FirstPort"/>.</summary>
+    internal static int Port(int? remembered, IReadOnlyCollection<int> taken, Func<int, bool> free) =>
+        remembered is { } last && !taken.Contains(last) && free(last) ? last
+            : Enumerable.Range(FirstPort, LastPort - FirstPort + 1).FirstOrDefault(p => !taken.Contains(p) && p != remembered && free(p)) is var found and > 0 ? found
+            : throw new CliException($"No port from {FirstPort} to {LastPort} is free for the app's Postgres. Fix: stop what holds them, or set ConnectionStrings:Postgres for the Host.");
+
+    /// <summary>What the container did as dev started it, and the port it's on.</summary>
+    internal sealed record Started(int Port, string Did);
+
+    /// <summary>
+    /// The app's container, running: made (its volume with it) when there's none, started when it's stopped, made again on
+    /// another port, its volume kept, when the port it was published on is taken. With <paramref name="reset"/>, the
+    /// container and its volume are removed first, so it starts empty.
+    /// </summary>
+    internal static async Task<Started> StartAsync(IDocker docker, Names names, bool reset, Func<int?, int> port, CancellationToken ct)
+    {
+        var (info, said) = await docker.RunAsync(["info", "--format", "{{.ServerVersion}}"], ct);
+        if (info != 0)
+        {
+            throw new CliException(DockerDown(said));
+        }
+        if (reset)
+        {
+            await docker.RunAsync(["rm", "--force", names.Container], ct);
+            await docker.RunAsync(["volume", "rm", "--force", names.Container], ct);
+        }
+        var inspected = await docker.RunAsync(["inspect", names.Container], ct);
+        var container = Inspected(inspected.Code, inspected.Said);
+        if (container is { Running: true, Port: { } running })
+        {
+            return new(running, "running");
+        }
+        if (container is { Port: { } stopped })
+        {
+            var start = await docker.RunAsync(["start", names.Container], ct);
+            if (start.Code == 0)
+            {
+                return new(stopped, "started");
+            }
+            // The port it was made with is taken now: a container's port is fixed when it's made, and its volume outlives it.
+            await docker.RunAsync(["rm", "--force", names.Container], ct);
+            var moved = port(stopped);
+            await RunAsync(docker, names, moved, ct);
+            return new(moved, $"made again on {moved.ToString(CultureInfo.InvariantCulture)}, its data kept, since {stopped.ToString(CultureInfo.InvariantCulture)} was taken");
+        }
+        if (container is not null)
+        {
+            throw new CliException($"A container named {names.Container} is there, but its Postgres isn't published on a port. Fix: dotnet levee dev --reset-database "
+                + "removes it and its volume and starts the app's afresh; or rename that one (docker rename).");
+        }
+        var chosen = port(null);
+        await RunAsync(docker, names, chosen, ct);
+        return new(chosen, reset ? "made afresh" : "made");
+    }
+
+    private static async Task RunAsync(IDocker docker, Names names, int port, CancellationToken ct)
+    {
+        var (code, said) = await docker.RunAsync(Create(names, port), ct);
+        if (code != 0)
+        {
+            throw new CliException($"docker couldn't start {names.Container} (exit {code.ToString(CultureInfo.InvariantCulture)}): {said.Trim()}\n"
+                + "Fix: correct what it says (a port another container holds, an image it couldn't pull), then run dotnet levee dev again; or set ConnectionStrings:Postgres for the Host.");
+        }
+    }
+
+    /// <summary>
+    /// The container's <c>docker run</c>: published on the loopback alone, its data in a volume named for it, the owner's
+    /// password the development one, since nothing off the machine reaches it.
+    /// </summary>
+    internal static IReadOnlyList<string> Create(Names names, int port) =>
+    [
+        "run", "--detach", "--name", names.Container,
+        "--publish", $"127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}:5432",
+        "--volume", $"{names.Container}:/var/lib/postgresql/data",
+        "--env", $"POSTGRES_PASSWORD={OwnerSetup.Password}", "--env", $"POSTGRES_DB={names.Database}",
+        "--label", "levee.dev=postgres",
+        Image,
+    ];
+
+    internal const string DockerFix = "Fix: start Docker (Docker Desktop, or colima start) and run dotnet levee dev again; or set ConnectionStrings:Postgres "
+        + "(and ConnectionStrings:Jobs) for the Host, as the app's role (dotnet levee db schema, the app's migrations, dotnet levee db grants), "
+        + "which dev then uses; or dotnet levee dev --no-database, and the Host refuses to start until it's set.";
+
+    internal static string DockerMissing() =>
+        "dotnet levee dev starts a Postgres for the app in Docker, since a Host it runs has no ConnectionStrings:Postgres, and docker isn't on the PATH. " + DockerFix;
+
+    internal static string DockerDown(string said) =>
+        $"dotnet levee dev starts a Postgres for the app in Docker, since a Host it runs has no ConnectionStrings:Postgres, and Docker isn't running ({said.Trim()}). " + DockerFix;
+
+    /// <summary>The docker CLI, refused with <see cref="DockerMissing"/> when it isn't on the PATH.</summary>
+    internal sealed class Cli : IDocker
+    {
+        public async Task<(int Code, string Said)> RunAsync(IReadOnlyList<string> args, CancellationToken ct)
+        {
+            var start = new ProcessStartInfo("docker");
+            foreach (var arg in args)
+            {
+                start.ArgumentList.Add(arg);
+            }
+            if (!Available())
+            {
+                throw new CliException(DockerMissing());
+            }
+            // An image pulled for the first time is the slow one.
+            var ran = await Child.RunAsync(start, Child.Build, ct);
+            return (ran.Code, args[0] == "inspect" ? ran.Output : ran.Said);
+        }
+
+        private static bool? _available;
+
+        private static bool Available()
+        {
+            if (_available is { } known)
+            {
+                return known;
+            }
+            try
+            {
+                using var docker = Process.Start(new ProcessStartInfo("docker", "--version") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
+                docker.WaitForExit(TimeSpan.FromSeconds(30));
+                return (_available = true).Value;
+            }
+            catch (Win32Exception)
+            {
+                return (_available = false).Value;
+            }
+        }
+    }
+
+    // --- The database, as its owner. ---
+
+    /// <summary>The database as its owner reaches it.</summary>
+    internal interface IOwner
+    {
+        /// <summary>Waits until the database answers: a container just made takes a few seconds to initialize.</summary>
+        Task ReadyAsync(CancellationToken ct);
+
+        Task<OwnerState> StateAsync(CancellationToken ct);
+
+        Task ExecuteAsync(string sql, CancellationToken ct);
+
+        /// <summary>The tables no policy of Levee's holds (isolated, shared), Levee's, Oxbow's and EF's own aside, by schema-qualified name.</summary>
+        Task<IReadOnlyList<string>> UnheldAsync(CancellationToken ct);
+    }
+
+    internal sealed class Npgsql(string owner) : IOwner
+    {
+        public async Task ReadyAsync(CancellationToken ct)
+        {
+            var until = DateTime.UtcNow + TimeSpan.FromSeconds(90);
+            while (true)
+            {
+                try
+                {
+                    await using var connection = new NpgsqlConnection(owner);
+                    await connection.OpenAsync(ct);
+                    await using var command = new NpgsqlCommand("select 1", connection);
+                    await command.ExecuteScalarAsync(ct);
+                    return;
+                }
+                catch (Exception e) when (e is NpgsqlException or System.IO.IOException && DateTime.UtcNow < until)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
+                }
+            }
+        }
+
+        public Task<OwnerState> StateAsync(CancellationToken ct) => OwnerSetup.StateAsync(owner, Schema, ct);
+
+        public Task ExecuteAsync(string sql, CancellationToken ct) => OwnerSetup.ExecuteAsync(owner, sql, ct);
+
+        public async Task<IReadOnlyList<string>> UnheldAsync(CancellationToken ct)
+        {
+            await using var connection = new NpgsqlConnection(owner);
+            await connection.OpenAsync(ct);
+            await using var command = new NpgsqlCommand("""
+                select case when n.nspname = 'public' then c.relname else n.nspname || '.' || c.relname end
+                from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\_%'
+                  and c.relname not like 'levee\_%' and c.relname not like 'oxbow\_%' and c.relname <> '__EFMigrationsHistory'
+                  and not exists (select from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname in ('levee_scope', 'levee_shared_read'))
+                order by 1
+                """, connection);
+            var unheld = new List<string>();
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                unheld.Add(reader.GetString(0));
+            }
+            return unheld;
+        }
+    }
+
+    /// <summary>Runs a process to its end: its exit code, and what it said.</summary>
+    internal delegate Task<(int Code, string Said)> Runs(ProcessStartInfo start, CancellationToken ct);
+
+    /// <summary>What provisioning did, for the one line dev says, and the tables it found no policy on.</summary>
+    internal sealed record Provisioned(IReadOnlyList<string> Did, IReadOnlyList<string> Unheld);
+
+    /// <summary>
+    /// As the owner, in the order production's owner runs it: the app's role and the jobs role, Levee's schema and Oxbow's
+    /// tables (unless the app's migrations make them), the app's migrations (its Tool where it has one, else dotnet ef),
+    /// then the job table named and the roles granted. Each step is safe to run again, so every run brings the database
+    /// up to the app's code: what's made is kept, what's missing is made, a pending migration is applied.
+    /// </summary>
+    internal static async Task<Provisioned> ProvisionAsync(App app, IOwner owner, string connection, string root, Runs run, CancellationToken ct)
+    {
+        await owner.ReadyAsync(ct);
+        var state = await owner.StateAsync(ct);
+        var pending = app.Migrations.Where(m => !state.Applied.Contains(m.Id)).ToList();
+        if (state.LeveeSchema && pending.FirstOrDefault(m => m.AddsLeveeSchema) is { } adds)
+        {
+            throw new CliException($"{adds.Id} makes Levee's schema (AddLeveeSchema), which the app's development database already has: dev made it before any "
+                + "migration of the app's did. Fix: dotnet levee dev --reset-database, which starts it empty, so the migration makes it.");
+        }
+        var leveeByMigration = app.Migrations.Any(m => m.AddsLeveeSchema);
+        var jobsByMigration = app.Migrations.Any(m => m.InstallsJobs);
+        List<string> did = [];
+        await owner.ExecuteAsync(string.Join("\n",
+            OwnerSetup.Roles([AppRole, .. app.Jobs ? [JobsRole] : Array.Empty<string>()]),
+            leveeByMigration ? "" : OwnerSetup.LeveeSchema(state, Schema),
+            app.Jobs && !jobsByMigration ? OwnerSetup.JobsSchema(state) : ""), ct);
+        if (!leveeByMigration)
+        {
+            did.Add(state.LeveeSchema ? "Levee's schema up to date" : "Levee's schema made");
+        }
+        if (app.Jobs && !jobsByMigration)
+        {
+            did.Add(state.JobsVersion == 0 ? "Oxbow's tables installed" : "Oxbow's tables up to date");
+        }
+
+        if (app.Tool is { } tool)
+        {
+            var ran = await run(Child.Dotnet(["run", "--project", tool, "--no-build", "--no-launch-profile"], root,
+                new Dictionary<string, string> { ["ConnectionStrings__Owner"] = connection, ["DOTNET_ENVIRONMENT"] = "Development" }), ct);
+            if (ran.Code != 0)
+            {
+                throw new CliException($"{Path.GetFileNameWithoutExtension(tool)}, run as the database's owner to migrate it, failed (exit {ran.Code.ToString(CultureInfo.InvariantCulture)}):\n"
+                    + $"{ran.Said.TrimEnd()}\nFix: correct what it says, then run dotnet levee dev again.");
+            }
+        }
+        else if (pending.Count > 0)
+        {
+            if (!app.DotnetEf)
+            {
+                throw new CliException($"The app has {Count(pending.Count, "migration")} to apply ({string.Join(", ", pending.Select(m => m.Id))}), and no Tool to apply them "
+                    + "or dotnet ef in its tool manifest. Fix: dotnet tool install dotnet-ef --version \"10.*\", which dev runs as the database's owner "
+                    + "(dotnet ef database update), or a Tool project that migrates (dotnet levee new --tool writes one).");
+            }
+            foreach (var project in pending.Select(m => m.Project).Distinct(StringComparer.Ordinal))
+            {
+                var ran = await run(Child.Dotnet(["ef", "database", "update", "--project", project, "--startup-project", project, "--connection", connection, "--no-build"], root), ct);
+                if (ran.Code != 0)
+                {
+                    throw new CliException($"dotnet ef database update, run as the database's owner for {Path.GetFileNameWithoutExtension(project)}, failed "
+                        + $"(exit {ran.Code.ToString(CultureInfo.InvariantCulture)}):\n{ran.Said.TrimEnd()}\nFix: correct what it says, then run dotnet levee dev again.");
+                }
+            }
+        }
+        var migrated = await owner.StateAsync(ct);
+        var applied = migrated.Applied.Count - state.Applied.Count;
+        did.Add(app.Migrations.Count == 0 && migrated.Applied.Count == 0 ? "no migrations yet"
+            : applied > 0 ? $"{Count(applied, "migration")} applied" : "its migrations applied before");
+        if (app.Jobs && !(migrated.JobsVersion > 0 && migrated.JobsGuard))
+        {
+            throw new CliException(migrated.JobsVersion > 0
+                ? "The app's migrations install Oxbow's tables but don't hold its queue to who enqueues. Fix: after OxbowSchema.GetMigrations, in the same migration, what dotnet levee db jobs-guard prints."
+                : "The app runs jobs (Levee.Oxbow), and its migrations name OxbowSchema.GetMigrations but didn't install Oxbow's tables. Fix: apply them in a migration (migrationBuilder.Sql of each), then what dotnet levee db jobs-guard prints.");
+        }
+        await owner.ExecuteAsync(OwnerSetup.Grants(Schema, AppRole, app.Jobs ? JobsRole : null), ct);
+        did.Add(app.Jobs ? $"{AppRole} and {JobsRole} granted" : $"{AppRole} granted");
+        return new(did, await owner.UnheldAsync(ct));
+    }
+
+    private static string Count(int count, string what) => $"{count.ToString(CultureInfo.InvariantCulture)} {what}{(count == 1 ? "" : "s")}";
+
+    /// <summary>The database's connection string as <paramref name="role"/>: the owner's, or a role's dev made.</summary>
+    internal static string Connection(Names names, int port, string role = Owner) => new NpgsqlConnectionStringBuilder
+    {
+        Host = "127.0.0.1",
+        Port = port,
+        Database = names.Database,
+        Username = role,
+        Password = OwnerSetup.Password,
+    }.ConnectionString;
+
+    /// <summary>What each Host is given: the settings it has none of, as the environment variables its run reads.</summary>
+    internal static IReadOnlyDictionary<string, string> Variables(IReadOnlyList<string> settings, Names names, int port) =>
+        settings.ToDictionary(s => $"ConnectionStrings__{s}", s => Connection(names, port, s == Jobs ? JobsRole : AppRole), StringComparer.Ordinal);
+
+    /// <summary>The one line dev says of the database, and what it found no policy on.</summary>
+    internal static string Said(Names names, Started started, Provisioned provisioned, IReadOnlyCollection<Dev.Runnable> hosts, bool jobs)
+    {
+        var line = $"Postgres: {names.Container} on 127.0.0.1:{started.Port.ToString(CultureInfo.InvariantCulture)}, {started.Did}, migrated ({string.Join(", ", provisioned.Did)}); "
+            + $"{string.Join(" and ", hosts.Select(h => h.Name))} connect{(hosts.Count == 1 ? "s" : "")} as {AppRole}{(jobs ? $", {(hosts.Count == 1 ? "its" : "their")} jobs as {JobsRole}" : "")}. "
+            + "dotnet levee dev --reset-database starts it empty.";
+        if (provisioned.Unheld.Count == 0)
+        {
+            return line;
+        }
+        var width = provisioned.Unheld.Max(t => t.Length);
+        return line + $"\n  {Count(provisioned.Unheld.Count, "table")} {(provisioned.Unheld.Count == 1 ? "has" : "have")} no policy, so the app's role reaches "
+            + $"{(provisioned.Unheld.Count == 1 ? "it" : "none of them")}, and the Host refuses to start on one its context maps. Levee can't know which rows are one scope's: "
+            + "the app declares it, in the migration that creates the table (EnableScopeIsolation for a tenant's rows, ShareAcrossScopes for rows every scope "
+            + "reads). Fix: write the one each needs there; these print its SQL:"
+            + string.Concat(provisioned.Unheld.Select(t => $"\n    {t.PadRight(width)}  dotnet levee db isolate {t} <scope column>   or   dotnet levee db share {t}"));
+    }
+}

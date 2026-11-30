@@ -33,6 +33,18 @@ internal static partial class Dev
             throw new CliException(problem);
         }
         var installs = Installs(chosen, PackageManager.Runs);
+        var unset = args.Flag("no-database") ? new Dictionary<Runnable, IReadOnlyList<string>>()
+            : DevDatabase.Unset(chosen, DevDatabase.Read(root).Jobs, Environment.GetEnvironmentVariable);
+        var names = DevDatabase.For(Path.GetFileNameWithoutExtension(Directory.GetFiles(root, "*.slnx").Concat(Directory.GetFiles(root, "*.sln")).First()));
+        DevDatabase.Started? database = null;
+        if (unset.Count > 0 || args.Flag("reset-database"))
+        {
+            // Before the build, so a Docker that isn't running fails the run at once, and a container just made initializes meanwhile.
+            var remembered = DevPorts.Remembered(root).TryGetValue(names.Container, out var last) ? last : (int?)null;
+            database = await DevDatabase.StartAsync(new DevDatabase.Cli(), names, args.Flag("reset-database"),
+                moved => DevDatabase.Port(moved ?? remembered, [.. ports.Select(p => p.Port)], DevPorts.Free), ct);
+            DevPorts.Remember(root, names.Container, database.Port);
+        }
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var signals = Signals(stop, output);
@@ -59,8 +71,30 @@ internal static partial class Dev
                 return built.Code;
             }
         }
+        var connections = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
+        if (database is not null && unset.Count > 0)
+        {
+            var app = DevDatabase.Read(root);
+            var owner = DevDatabase.Connection(names, database.Port);
+            var provisioned = await DevDatabase.ProvisionAsync(app, new DevDatabase.Npgsql(owner), owner, root,
+                async (start, token) => await Child.RunAsync(start, Child.Build, token) is var ran ? (ran.Code, ran.Said) : default, stop.Token);
+            output.WriteLine(DevDatabase.Said(names, database, provisioned, [.. unset.Keys], app.Jobs));
+            foreach (var (host, settings) in unset)
+            {
+                connections[host.Project] = DevDatabase.Variables(settings, names, database.Port);
+                if (DevDatabase.Others(host.Project, Environment.GetEnvironmentVariable) is { Count: > 0 } others)
+                {
+                    output.WriteLine($"  {host.Name}'s {string.Join(" and ", others.Select(o => $"ConnectionStrings:{o}"))} {(others.Count == 1 ? "is" : "are")} empty, and dev "
+                        + "provisions only the app's role and the jobs role. Fix: set each to the role it names, in the Host's appsettings.Development.json or its user secrets.");
+                }
+            }
+        }
+        else if (database is not null)
+        {
+            output.WriteLine($"Postgres: {names.Container} {database.Did}, and left empty: every Host dev runs has a ConnectionStrings:Postgres of its own.");
+        }
         output.WriteLine($"Running {string.Join(", ", chosen.Select(r => r.Name))} under dotnet watch; Ctrl+C stops them all.");
-        return await RunAllAsync([.. Commands(ports, root, Variables(Environment.GetEnvironmentVariable)).Select(c => (c.Runnable.Name, c.Start))], output, stop.Token,
+        return await RunAllAsync([.. Commands(ports, root, Variables(Environment.GetEnvironmentVariable), connections).Select(c => (c.Runnable.Name, c.Start))], output, stop.Token,
             () => Say(output, Listening(ports)));
     }
 
@@ -83,20 +117,25 @@ internal static partial class Dev
     /// Each process's <c>dotnet watch</c>, listening on its port (<c>--urls</c>, over what its launch profile says), each web
     /// given the Host's URL as its <see cref="PlatformSetting"/> when dev runs one Host.
     /// </summary>
+    /// <param name="each">What a process is given beside it, by its project: a Host's connection strings to the database dev provisioned.</param>
     internal static IReadOnlyList<(Runnable Runnable, ProcessStartInfo Start)> Commands(IReadOnlyList<DevPorts.Assigned> ports, string root,
-        IReadOnlyDictionary<string, string> environment)
+        IReadOnlyDictionary<string, string> environment, IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? each = null)
     {
         var hosts = ports.Where(p => !p.Runnable.Web).ToList();
         return
         [
             .. ports.Select(p =>
             {
-                var each = new Dictionary<string, string>(environment, StringComparer.Ordinal);
+                var set = new Dictionary<string, string>(environment, StringComparer.Ordinal);
                 if (p.Runnable.Web && hosts.Count == 1)
                 {
-                    each[PlatformVariable] = hosts[0].Url;
+                    set[PlatformVariable] = hosts[0].Url;
                 }
-                return (p.Runnable, Child.Dotnet(["watch", "--project", p.Runnable.Project, "--non-interactive", "--", "--urls", p.Url], root, each));
+                foreach (var (name, value) in each?.GetValueOrDefault(p.Runnable.Project) ?? new Dictionary<string, string>())
+                {
+                    set[name] = value;
+                }
+                return (p.Runnable, Child.Dotnet(["watch", "--project", p.Runnable.Project, "--non-interactive", "--", "--urls", p.Url], root, set));
             }),
         ];
     }

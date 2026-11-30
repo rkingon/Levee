@@ -115,6 +115,19 @@ internal static partial class DevPorts
         {
             ports[Path.GetFileNameWithoutExtension(each.Runnable.Project)] = each.Port;
         }
+        Write(root, ports);
+    }
+
+    /// <summary>Keeps a port of something else dev runs (the app's Postgres, by its container's name), which no project then takes.</summary>
+    internal static void Remember(string root, string name, int port)
+    {
+        var ports = Remembered(root);
+        ports[name] = port;
+        Write(root, ports);
+    }
+
+    private static void Write(string root, Dictionary<string, int> ports)
+    {
         var directory = Path.GetDirectoryName(File(root))!;
         Directory.CreateDirectory(directory);
         System.IO.File.WriteAllText(Path.Combine(directory, ".gitignore"), "# dotnet levee dev's own: never committed.\n*\n");
