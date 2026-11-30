@@ -21,6 +21,45 @@ internal static class Processes
         }
     }
 
+    /// <summary>
+    /// Waits for <paramref name="pid"/> to exit. A killed grandchild's parent is gone, so it's reaped by whoever adopts it,
+    /// when that gets to it: a zombie is dead all the same. No deadline but the test's, so one never killed fails it.
+    /// </summary>
+    public static async Task ExitedAsync(int pid, CancellationToken ct)
+    {
+        while (Running(pid))
+        {
+            await Task.Delay(20, ct);
+        }
+    }
+
+    private static bool Running(int pid)
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            string stat;
+            try
+            {
+                stat = File.ReadAllText($"/proc/{pid}/stat");
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+            // Its state follows its name in parentheses, which may hold anything.
+            return stat[stat.LastIndexOf(')') + 2] is not ('Z' or 'X');
+        }
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
     public static Task<(int Code, string Output)> DotnetAsync(string workingDirectory, IEnumerable<string> args, TimeSpan timeout, CancellationToken ct,
         IReadOnlyDictionary<string, string>? environment = null) =>
         RunAsync(Child.Dotnet(args, workingDirectory, environment), timeout, ct);

@@ -95,13 +95,7 @@ public sealed partial class ScaffoldDevTests
         var running = global::Levee.Cli.Cli.RunAsync(["dev"], said, said, app, ct: stop.Token);
         try
         {
-            using var until = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-            until.CancelAfter(limit);
-            while (!said.Text.Contains("Listening (Ctrl+C", StringComparison.Ordinal) && !running.IsCompleted)
-            {
-                await Task.Delay(500, until.Token);
-            }
-            Assert.False(running.IsCompleted, said.Text);
+            await UntilListening(running, said, limit);
             return said.Text;
         }
         finally

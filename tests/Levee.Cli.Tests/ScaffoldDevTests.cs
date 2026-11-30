@@ -120,15 +120,7 @@ public sealed partial class ScaffoldDevTests : IDisposable
         var running = global::Levee.Cli.Cli.RunAsync(dev, said, said, app, ct: stop.Token);
         try
         {
-            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(Ct))
-            {
-                limit.CancelAfter(_steps.Next("dev"));
-                while (!said.Text.Contains("Listening (Ctrl+C", StringComparison.Ordinal) && !running.IsCompleted)
-                {
-                    await Task.Delay(500, limit.Token);
-                }
-            }
-            Assert.False(running.IsCompleted, said.Text);
+            await UntilListening(running, said, _steps.Next("dev"));
             Assert.Matches($@"Postgres: {DevDatabase.For(_name).Container} on 127\.0\.0\.1:\d+, made, migrated \(Levee's schema made, Oxbow's tables installed", said.Text);
             var host = HostUrl().Match(said.Text).Groups[1].Value;
 
@@ -150,6 +142,55 @@ public sealed partial class ScaffoldDevTests : IDisposable
         {
             await stop.CancelAsync();
             await running;
+        }
+    }
+
+    /// <summary>
+    /// Waits for dev to say every process listens. Past <paramref name="limit"/>, or ended first, the test fails with what dev
+    /// said, the step it was in, and the processes running then: a stall in CI names what it waited on.
+    /// </summary>
+    private static async Task UntilListening(Task<int> running, Said said, TimeSpan limit)
+    {
+        using var until = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        until.CancelAfter(limit);
+        try
+        {
+            while (!said.Text.Contains("Listening (Ctrl+C", StringComparison.Ordinal) && !running.IsCompleted)
+            {
+                await Task.Delay(500, until.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!Ct.IsCancellationRequested)
+        {
+            Assert.Fail($"dev didn't say its processes listen within {limit}, {Step(said.Text)}. What it said:\n{said.Text}\nRunning:\n{ProcessTree()}");
+        }
+        Assert.False(running.IsCompleted, said.Text);
+    }
+
+    /// <summary>The step of dev's a stall is in, by the last of its own lines it said.</summary>
+    private static string Step(string said) =>
+        said.Contains("Running ", StringComparison.Ordinal) ? "its watches running, not yet all listening"
+        : said.Contains("Postgres: ", StringComparison.Ordinal) ? "the database provisioned, its watches not yet started"
+        : said.Contains("dotnet build ", StringComparison.Ordinal) ? "building the solution, or provisioning the database after it"
+        : said.Contains(" install (in ", StringComparison.Ordinal) ? "installing the webs' packages"
+        : "starting the database's container, before any install or build";
+
+    private static string ProcessTree()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return "(not listed on Windows)";
+        }
+        try
+        {
+            using var ps = Process.Start(new ProcessStartInfo("ps", ["-eo", "pid,ppid,stat,etime,args"]) { RedirectStandardOutput = true, UseShellExecute = false })!;
+            var listed = ps.StandardOutput.ReadToEnd();
+            ps.WaitForExit(TimeSpan.FromSeconds(30));
+            return listed;
+        }
+        catch (System.ComponentModel.Win32Exception e)
+        {
+            return $"(ps couldn't run: {e.Message})";
         }
     }
 

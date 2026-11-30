@@ -550,7 +550,8 @@ public sealed class DevTests : IDisposable
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         using var output = new StringWriter();
         var pids = Path.Combine(_dir, "pids");
-        ProcessStartInfo Started(string name) => new("sh", ["-c", $"sleep 30 & echo $! >> {pids}; echo {name} started; wait"]);
+        // Outliving the test, so only the kill ends it.
+        ProcessStartInfo Started(string name) => new("sh", ["-c", $"sleep 300 & echo $! >> {pids}; echo {name} started; wait"]);
 
         var running = Dev.RunAllAsync([("Host", Started("host")), ("Site", Started("site"))], output, stop.Token);
         while (Count(output, "started") < 2)
@@ -565,7 +566,7 @@ public sealed class DevTests : IDisposable
         Assert.Contains("Site | site started", said, StringComparison.Ordinal);
         foreach (var pid in File.ReadAllLines(pids).Select(int.Parse))
         {
-            Assert.Throws<ArgumentException>(() => Process.GetProcessById(pid));
+            await Processes.ExitedAsync(pid, TestContext.Current.CancellationToken);
         }
     }
 
