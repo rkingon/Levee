@@ -352,7 +352,7 @@ ui/src/elements/….ts …. Fix: the file's name is its tag (a lowercase prefix,
 ## LEVEE034: A page's script stays within its budget
 
 ```text wrap
-… loads … KB of script, gzipped, over the web's … KB budget: …. A page loads every element its markup, its layouts, the components it renders and the fragments it loads show, and a web renders on the server, so script that grows is the client rendering. Fix: a web that has to run it in the browser raises its budget, levee({ scriptBudget: n }) in ui/vite.config.ts; otherwise move the heavy element to a page of its own, so only that page loads it, or use a lighter library
+… loads … KB of script, gzipped, over the web's … KB budget: …. A page loads every element its markup, its layouts, the components it renders and the fragments it loads or its stream pushes show, and a web renders on the server, so script that grows is the client rendering. Fix: a web that has to run it in the browser raises its budget, levee({ scriptBudget: n }) in ui/vite.config.ts; otherwise move the heavy element to a page of its own, so only that page loads it, or use a lighter library
 ```
 
 ## LEVEE035: htmx is wired by Levee.Web's components, to typed fragments

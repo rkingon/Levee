@@ -481,25 +481,43 @@ const brought = (via) => (via.length === 0 ? 'its own markup' : via.map((step) =
 const markupComments = /@\*[\s\S]*?\*@|<!--[\s\S]*?-->/g;
 const componentTag = /(?<![\w.])<((?:[A-Za-z_]\w*\.)*([A-Z]\w*))(?=[\s/>])/g;
 const fragmentUrl = /\b([A-Z]\w*)\s*\.\s*For\s*\(/g;
+const followsEvent = /\b(?:Push|Html)\s*=\s*"\s*@?\(?\s*((?:global::)?[\w.]+)/g;
+const pushed = /\bLiveEvent\s*\.\s*Push\s*\(\s*((?:global::)?[\w.]+)\s*,\s*(?:(?:global::)?[\w.]+\.)?([A-Z]\w*)\s*\.\s*For\s*\(/g;
+const rendered = /\bLiveEvent\s*\.\s*Html\s*\(\s*((?:global::)?[\w.]+)\s*,[^;]*?\bRenderAsync\s*<\s*(?:(?:global::)?[\w.]+\.)?([A-Z]\w*)\s*>/g;
+
+/** An event as markup and C# both name it, its type and field: `NoteEvents.Changed`, however qualified. */
+const eventKey = (name) => name.replace(/^global::/, '').split('.').slice(-2).join('.');
 
 /**
  * Each page's tags, each with what brings it in: the page's own markup, its layouts (a component with @Body, or the root
- * with <html>, on every page), every component it renders (`<Name ...>`), and every fragment it loads (`Name.For(...)`:
- * an HxRegion's Get, an HxForm's or HxButton's Post, a URL it renders), and theirs in turn, each component read once. A
- * component is found by its name across the web's markup and its shared projects', every one of that name when several
- * namespaces have it; one no markup defines (Levee.Web's, ASP.NET Core's) brings in nothing.
+ * with <html>, on every page), every component it renders (`<Name ...>`), every fragment it loads (`Name.For(...)`: an
+ * HxRegion's Get, an HxForm's or HxButton's Post, a URL it renders), and what its stream sends a region or a feed that
+ * follows an event (`Push="@NoteEvents.Changed"`, `<HxFeed Html="@ReplyEvents.Written">`), as the web's C# says
+ * (`LiveEvent.Push(NoteEvents.Changed, NoteList.For(...))`, `LiveEvent.Html(ReplyEvents.Written, await
+ * fragments.RenderAsync<Reply>(...))`); and theirs in turn, each component read once. A component is found by its name
+ * across the web's markup and its shared projects', every one of that name when several namespaces have it; one no markup
+ * defines (Levee.Web's, ASP.NET Core's) brings in nothing.
  *
  * @param {{ file: string, text: string }[]} own the web's .razor files, each with its code-behind's text
  * @param {{ file: string, text: string }[]} [shared] the shared Web projects'
+ * @param {{ file: string, text: string }[]} [code] the C# of the web and its shared projects, where a stream says what it sends
  * @returns {Page[]}
  */
-export function pageTags(own, shared = []) {
+export function pageTags(own, shared = [], code = []) {
+  /** @type {Map<string, Step[]>} what the web's streams send for each event */
+  const sent = new Map();
+  const send = (event, step) => sent.set(eventKey(event), [...(sent.get(eventKey(event)) ?? []), step]);
+  for (const { text } of code) {
+    for (const [, event, name] of text.matchAll(pushed)) send(event, { name, kind: 'fragment' });
+    for (const [, event, name] of text.matchAll(rendered)) send(event, { name, kind: 'component' });
+  }
   const components = [...own, ...shared].map((m) => {
     const text = m.text.replace(markupComments, '');
     const name = basename(m.file).replace(/\.razor$/, '').replace(/[^\w]/g, '_');
     const renders = [...text.matchAll(componentTag)].map((t) => ({ name: t[2], kind: 'component' }));
     const loads = [...text.matchAll(fragmentUrl)].map((f) => ({ name: f[1], kind: 'fragment' }));
-    return { file: m.file, name, text, tags: tagsIn(text), uses: [...renders, ...loads] };
+    const follows = [...text.matchAll(followsEvent)].flatMap((f) => sent.get(eventKey(f[1])) ?? []);
+    return { file: m.file, name, text, tags: tagsIn(text), uses: [...renders, ...loads, ...follows] };
   });
   const byName = new Map();
   for (const c of components) byName.set(c.name, [...(byName.get(c.name) ?? []), c]);

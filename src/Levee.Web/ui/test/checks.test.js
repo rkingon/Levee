@@ -233,6 +233,28 @@ describe('LEVEE034: a page over its budget', () => {
     assert.deepEqual(pages, [{ file: 'Pages/Home.razor', tags: [{ tag: 'x-chart', via: [{ name: 'Trend', kind: 'fragment' }, { name: 'Spark', kind: 'component' }] }] }]);
   });
 
+  it("fires for what a live page's stream sends its region and its feed, as the web's C# says", () => {
+    const pages = pageTags(
+      razor({
+        'Pages/Board.razor': '@page "/board"\n<HxLive Stream="/board/live">\n<HxRegion Get="@Tally.For()" Push="@BoardEvents.Changed" />\n</HxLive>',
+        'Pages/Replies.razor': '@page "/replies"\n<HxLive Stream="/replies/live"><HxFeed Html="@ReplyEvents.Written"></HxFeed></HxLive>',
+        'Pages/Quiet.razor': '@page "/quiet"\n<HxLive Stream="/quiet/live"><HxFeed Html="@QuietEvents.Said"></HxFeed></HxLive>',
+        'Tally.razor': '@attribute [Fragment("/board/tally")]\n<p>@Count</p>',
+        'BoardChart.razor': '@attribute [Fragment("/board/chart")]\n<x-chart></x-chart>',
+        'Reply.razor': '<x-chart></x-chart>',
+      }),
+      [],
+      razor({
+        'BoardEndpoints.cs': 'app.MapGet("/board/live", (LeveeClient c) => c.Live(new WatchBoard(), LiveEvent.Push(BoardEvents.Changed, BoardChart.For())));',
+        'ReplyEndpoints.cs': 'c.Live(new WatchReplies(), async (item, _) => LiveEvent.Html(global::Web.ReplyEvents.Written, await fragments.RenderAsync<Reply>(new { Item = item })));',
+      }),
+    );
+    assert.deepEqual(over(pages), [
+      ['LEVEE034', 'Pages/Board.razor', '44.0', 'the entry 32.0 KB, <x-chart> 12.0 KB (fragment BoardChart)'],
+      ['LEVEE034', 'Pages/Replies.razor', '44.0', 'the entry 32.0 KB, <x-chart> 12.0 KB (component Reply)'],
+    ]);
+  });
+
   it('terminates on a cycle of fragments and components', () => {
     const pages = pageTags(razor({
       'Pages/Loop.razor': '@page "/loop"\n<HxRegion Get="@Ping.For()" />',

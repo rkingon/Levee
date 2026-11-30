@@ -332,11 +332,14 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
 - **A page's budget counts what it loads, not only what it writes** (LEVEE034): a page's tags are its own markup's, its
   layouts', and those of every component it renders (by name, across the web and its shared Web projects) and every
   fragment it loads (`Name.For(...)`: an `HxRegion`'s `Get`, an `HxForm`'s or `HxButton`'s `Post`, a URL its markup or
-  code-behind makes), and theirs in turn, each read once, so a cycle ends. A shared project's tags are no longer added
-  to every page; they count where its components are rendered. The message names the page, its total, the budget and
-  the three heaviest tags with what brings each in (`<x-chart> 46.5 KB (fragment NoteActivity)`), and its `Fix:` raises
-  the budget for a web that has to run it, or moves the element to a page of its own, or a lighter library. The docs'
-  web's activity page, whose region loads its chart, now carries Chart.js against the budget, which it raises to 80.
+  code-behind makes), and every one its stream sends a region or a feed that follows an event (`Push="@E"`,
+  `<HxFeed Html="@E">`, matched to the web's `LiveEvent.Push(E, Name.For(...))` or the component its
+  `LiveEvent.Html(E, ...)` renders), and theirs in turn, each read once, so a cycle ends. A shared project's tags are
+  no longer added to every page; they count where its components are rendered. The message names the page, its total,
+  the budget and the three heaviest tags with what brings each in (`<x-chart> 46.5 KB (fragment NoteActivity)`), and its
+  `Fix:` raises the budget for a web that has to run it, or moves the element to a page of its own, or a lighter
+  library. The docs' web's activity page, whose region loads its chart, now carries Chart.js against the budget, which
+  it raises to 80.
 - **`LeveeTheme` is a record**, so a web derives its brand from the app's: `Brand.Theme with { Primary = ... }`. Its
   `Css` is rendered from what it holds each time, never cached across a `with`.
 - **`dotnet levee generate operation`** takes a generic result (`--result IReadOnlyList<NoteView>`, nested ones too),

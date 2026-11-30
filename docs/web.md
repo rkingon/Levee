@@ -421,9 +421,9 @@ connection's signal ([LEVEE033](rules.md#levee033-a-global-listener-ends-with-it
 imported from a script ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)). Each is held
 however the global is reached: `const d = document`, `const get = globalThis.fetch`, `this.ownerDocument`; a package's
 own code, under `node_modules`, isn't held. A page's script, its entry and the elements its tags load (its own, its
-layouts', and those of the components it renders and the fragments it loads), stays within the web's budget
-([LEVEE034](rules.md#levee034-a-pages-script-stays-within-its-budget)), which needs the bundle, so only `vite build`
-(and `dotnet publish`) holds it.
+layouts', and those of the components it renders and the fragments it loads or its stream pushes), stays within the
+web's budget ([LEVEE034](rules.md#levee034-a-pages-script-stays-within-its-budget)), which needs the bundle, so only
+`vite build` (and `dotnet publish`) holds it.
 
 The build runs the script rules over the web's `ui/src` and its shared projects' with Node.js, from the web's installed
 packages (Vite's parser), again only when a script changed. Without Node.js on the build's PATH, or before the
@@ -572,7 +572,7 @@ declare global {
   connected, so a chart isn't destroyed and drawn again. Give what a morph should match an `id` (`order-@note.Id`), so
   it moves the node rather than morphing another into it.
 - **Its weight is the page's:** a library's chunk loads with its element, against the budget of every page that shows
-  it, in its own markup, its layouts, a component it renders or a fragment it loads
+  it, in its own markup, its layouts, a component it renders, or a fragment it loads or its stream pushes
   ([LEVEE034](rules.md#levee034-a-pages-script-stays-within-its-budget)); Chart.js is about 50 KB gzipped, over the
   default 40 on its own, so a web that charts raises it, as this guide's web does for the chart its activity page's
   region loads (`levee({ scriptBudget: 80 })`, above).

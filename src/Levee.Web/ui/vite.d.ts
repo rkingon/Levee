@@ -3,7 +3,7 @@ import type { Plugin } from 'vite';
 export interface LeveeOptions {
   /**
    * The most script one page may load, in KB gzipped: its entry and the elements its tags load, through its layouts,
-   * the components it renders and the fragments it loads. 40 unless set.
+   * the components it renders and the fragments it loads or its stream pushes. 40 unless set.
    */
   readonly scriptBudget?: number;
 }

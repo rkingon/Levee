@@ -26,7 +26,8 @@ const sharedElements = 'virtual:levee/shared-elements';
 
 /**
  * @param {{ scriptBudget?: number }} [options] `scriptBudget`: the most script, in KB gzipped, one page may load (its
- * entry and the elements its tags load, through its layouts, components and fragments), 40 unless the web says otherwise.
+ * entry and the elements its tags load, through its layouts, components, and fragments fetched or pushed), 40 unless the
+ * web says otherwise.
  * @returns {import('vite').Plugin[]}
  */
 export default function levee(options = {}) {
@@ -158,25 +159,31 @@ function elementFiles(project) {
     .map((name) => join(dir, name));
 }
 
-/** Each page's tags, through its layouts, the components it renders and the fragments it loads, the shared projects' too. */
-const pages = (root, shared) => pageTags(razor(resolve(root, '..')), shared.flatMap((project) => razor(project)));
+/** Each page's tags, through its layouts, the components it renders and the fragments it loads or its stream sends it. */
+function pages(root, shared) {
+  const [web, ...theirs] = [resolve(root, '..'), ...shared].map(sources);
+  return pageTags(web.razor, theirs.flatMap((project) => project.razor), [web, ...theirs].flatMap((project) => project.code));
+}
 
-/** A project's .razor files, each with its code-behind's text (X.razor.cs), where a fragment's URL may be made. */
-function razor(project) {
-  const files = [];
+/** A project's .razor files, each with its code-behind's text (X.razor.cs), where a fragment's URL may be made; and its C#. */
+function sources(project) {
+  const razor = [];
+  const code = [];
   const read = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (['bin', 'obj', 'node_modules', 'ui', 'wwwroot'].includes(entry.name) || entry.name.startsWith('.')) continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) read(path);
-      else if (entry.name.endsWith('.razor')) files.push(path);
+      else if (entry.name.endsWith('.razor')) razor.push(path);
+      else if (entry.name.endsWith('.cs')) code.push(path);
     }
   };
   if (existsSync(project)) read(project);
-  return files.map((file) => ({
-    file: relative(process.cwd(), file),
-    text: readFileSync(file, 'utf8') + (existsSync(`${file}.cs`) ? `\n${readFileSync(`${file}.cs`, 'utf8')}` : ''),
-  }));
+  const text = (file) => readFileSync(file, 'utf8');
+  return {
+    razor: razor.map((file) => ({ file: relative(process.cwd(), file), text: text(file) + (existsSync(`${file}.cs`) ? `\n${text(`${file}.cs`)}` : '') })),
+    code: code.map((file) => ({ file: relative(process.cwd(), file), text: text(file) })),
+  };
 }
 
 /** Started by the host (LEVEE_HOST_PID): Vite exits when the host does, however it died, so none is left behind. */
