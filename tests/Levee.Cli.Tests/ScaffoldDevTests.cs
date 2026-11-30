@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -205,7 +206,7 @@ public sealed partial class ScaffoldDevTests : IDisposable
     private static string Proc()
     {
         var listed = new StringBuilder();
-        foreach (var dir in Directory.EnumerateDirectories("/proc").Where(d => int.TryParse(Path.GetFileName(d), out _)).OrderBy(d => int.Parse(Path.GetFileName(d))))
+        foreach (var dir in Directory.EnumerateDirectories("/proc").Where(d => int.TryParse(Path.GetFileName(d), out _)).OrderBy(d => int.Parse(Path.GetFileName(d), CultureInfo.InvariantCulture)))
         {
             try
             {
@@ -224,7 +225,7 @@ public sealed partial class ScaffoldDevTests : IDisposable
                         pipes.Add($"{Path.GetFileName(fd)}{(write ? "w" : "r")}{target[5..]}");
                     }
                 }
-                listed.Append($"{Path.GetFileName(dir)} {fields[1]} {fields[0]} {wchan} [{string.Join(' ', pipes)}] {(command.Length > 300 ? command[..300] : command)}\n");
+                listed.Append(CultureInfo.InvariantCulture, $"{Path.GetFileName(dir)} {fields[1]} {fields[0]} {wchan} [{string.Join(' ', pipes)}] {(command.Length > 300 ? command[..300] : command)}\n");
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
