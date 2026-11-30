@@ -636,6 +636,8 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
 - **`dotnet levee dev`'s build starts no build server** (`-nodeReuse:false --disable-build-servers`, as every other build
   the tool runs): on Linux one it started kept the build's output open, so dev waited on it and never reached its Hosts.
 - **The site's llms check reads a code span that wraps onto the next line as code,** not as prose holding HTML.
+- **The runtime's tests are named** (`node --test test/*.test.js`): a Node whose default pattern takes every file under
+  `test/`, TypeScript included, ran the fixtures' scripts as tests.
 
 ## 0.0.1-alpha.5.1 (2026-11-30)
 

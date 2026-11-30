@@ -4,7 +4,7 @@
   "description": "Levee.Web's runtime and Vite plugin, as a web's build copies them into ui/.levee. Here only to test them; nothing ships to npm.",
   "type": "module",
   "scripts": {
-    "test": "node --test",
+    "test": "node --test test/*.test.js",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {
