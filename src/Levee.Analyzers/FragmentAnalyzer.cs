@@ -40,7 +40,7 @@ public sealed class FragmentAnalyzer : DiagnosticAnalyzer
             start.RegisterSymbolAction(c => OnType(c, known), SymbolKind.NamedType);
             if (start.Compilation.GetTypeByMetadataName("Microsoft.AspNetCore.Components.ComponentBase") is { } componentBase)
             {
-                start.RegisterSymbolAction(c => OnLifecycle(c, componentBase), SymbolKind.Method);
+                start.RegisterOperationBlockAction(c => OnLifecycle(c, componentBase));
             }
             start.RegisterOperationAction(c => OnInvocation(c, known), OperationKind.Invocation);
             start.RegisterSyntaxNodeAction(OnEventMember, SyntaxKind.VariableDeclarator, SyntaxKind.PropertyDeclaration);
@@ -66,7 +66,10 @@ public sealed class FragmentAnalyzer : DiagnosticAnalyzer
         var declared = EventTypes.Read(member, initializer is null ? null : context.SemanticModel.GetOperation(initializer, context.CancellationToken));
         if (declared?.Problem is { } problem)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.HxEventShape, context.Node.GetLocation(), declared.Field, problem));
+            var detail = (member is IFieldSymbol f ? f.Type : ((IPropertySymbol)member).Type) is INamedTypeSymbol { Arity: 1 } made
+                && made.TypeArguments[0] is INamedTypeSymbol { IsRecord: true } record ? record.Name : "<YourDetail>";
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.HxEventShape, context.Node.GetLocation(), declared.Field, problem,
+                member.ContainingType.Name, member.Name, detail, declared.Name ?? "<your-event-name>"));
         }
     }
 
@@ -131,9 +134,12 @@ public sealed class FragmentAnalyzer : DiagnosticAnalyzer
     /// the override awaits, the markup reads unloaded first. Fragment&lt;TData&gt; seals both, so what derives from it never
     /// gets here.
     /// </summary>
-    private static void OnLifecycle(SymbolAnalysisContext context, INamedTypeSymbol componentBase)
+    private static void OnLifecycle(OperationBlockAnalysisContext context, INamedTypeSymbol componentBase)
     {
-        var method = (IMethodSymbol)context.Symbol;
+        if (context.OwningSymbol is not IMethodSymbol method)
+        {
+            return;
+        }
         if (!method.IsOverride || method.Name is not ("OnInitializedAsync" or "OnParametersSetAsync") || method.Parameters.Length != 0
             || method.Locations.FirstOrDefault(l => l.IsInSource) is not { } location || Known.IsLeveeGenerated(location.SourceTree))
         {
@@ -143,10 +149,29 @@ public sealed class FragmentAnalyzer : DiagnosticAnalyzer
         {
             if (SymbolEqualityComparer.Default.Equals(overridden.ContainingType, componentBase))
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.LoadBeforeRender, location, method.ContainingType.Name, method.Name));
+                var (data, client, operation) = Loads(context.OperationBlocks);
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.LoadBeforeRender, location, method.ContainingType.Name, method.Name, data, client, operation));
                 return;
             }
         }
+    }
+
+    /// <summary>
+    /// What the override loads, as its LoadAsync would: the first send it awaits a Result from, its data's type, the client it
+    /// sends through and the operation, written as the component wrote them; what it doesn't send is a placeholder.
+    /// </summary>
+    private static (string Data, string Client, string Operation) Loads(ImmutableArray<IOperation> blocks)
+    {
+        foreach (var send in blocks.SelectMany(b => b.DescendantsAndSelf()).OfType<IInvocationOperation>())
+        {
+            if (send.TargetMethod.Name == "SendAsync" && send.Instance is { } client && send.Arguments.Length > 0
+                && send.TargetMethod.ReturnType is INamedTypeSymbol { Arity: 1 } task && task.TypeArguments[0] is INamedTypeSymbol { Name: "Result", Arity: 1 } result)
+            {
+                return (result.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), client.Syntax.ToString(),
+                    send.Arguments[0].Value.Syntax.ToString());
+            }
+        }
+        return ("<YourData>", "<YourClient>", "new <YourOperation>(<YourInput>)");
     }
 
     /// <summary>What a route carries: text, or a type that reads itself back from text (IParsable&lt;T&gt;: a number, a Guid, a date, a value object).</summary>
@@ -162,7 +187,12 @@ public sealed class FragmentAnalyzer : DiagnosticAnalyzer
         if (invocation.TargetMethod.Name == "FromRoute" && SymbolEqualityComparer.Default.Equals(invocation.TargetMethod.ContainingType, known.Url)
             && !Known.IsLeveeGenerated(invocation.Syntax.SyntaxTree))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.FragmentUrlByHand, invocation.Syntax.GetLocation(), "FragmentUrl.FromRoute"));
+            var component = invocation.Arguments.FirstOrDefault(a => a.Parameter?.Name == "component")?.Value is ITypeOfOperation { TypeOperand: { } of } ? of.Name : "<YourFragment>";
+            var route = invocation.Arguments.FirstOrDefault(a => a.Parameter?.Name == "route")?.Value.ConstantValue is { HasValue: true, Value: string text } ? text : "/<your-route>";
+            var values = invocation.Arguments.FirstOrDefault(a => a.Parameter?.Name == "values")?.Value is IArrayCreationOperation { Initializer: { } handed }
+                ? string.Join(", ", handed.ElementValues.Select(v => (v is IConversionOperation c ? c.Operand : v).Syntax.ToString()))
+                : "<YourRouteValues>";
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.FragmentUrlByHand, invocation.Syntax.GetLocation(), "FragmentUrl.FromRoute", component, route, values));
         }
     }
 }

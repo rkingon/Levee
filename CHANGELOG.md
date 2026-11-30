@@ -84,6 +84,19 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   ([needs](docs/reference/needs.md)).
 
 ### Generator and analyzers
+- A rule's `Fix:` names the developer's own code where the diagnostic knows it, so it pastes and builds: LEVEE025's
+  stream rendering names the component; LEVEE035 the fragment a hand-written URL reaches, its route and the values the
+  markup filled it with (`<HxRegion Get="@TicketList.For(Team)">`), and the fragment `FromRoute` was handed; LEVEE036 the
+  component, the data it loads and the send it awaited (`@inherits Fragment<IReadOnlyList<TicketRow>>` with
+  `LoadAsync(ct) => Platform.SendAsync(new ListTickets(Team), ct)`); LEVEE101 the handler class to write
+  (`internal sealed class CloseTicketHandler : IOperationHandler<CloseTicket, int>`); LEVEE119 the record an anonymous
+  type declares, with its members and the values tracked, and the type a hand-written event name is (`e.Is<CreateOrder>()`);
+  LEVEE023 the action's name, client and key; LEVEE006 the suppressed ids; LEVEE108 the port's setting
+  (`Providers:HomePrices`); LEVEE110 and LEVEE111 the code to declare; LEVEE118 the setup method. The Vite rules name the
+  element's tag, the listener and event written (LEVEE033: `this.on(document, 'keydown', onKey)`), the path main.css
+  imports a stylesheet by (LEVEE026) and the budget the page needs (LEVEE034). What a diagnostic can't know is a
+  placeholder in one form, `<YourFragment>`, `<your-tag>`, never a name from Levee's docs (`ProductList`, `NoteView`,
+  `Team`) or `...` for code ([writing a message](docs/contributing.md#a-rules-message)).
 - A `Web` role (`<LeveeRole>Web</LeveeRole>`): a process serving pages, or the plumbing an app's webs share. It
   references Kernel, Contracts, Client and Web, and only a test or another web references it (LEVEE002). It reaches the
   platform only through `Levee.Client`: `Levee.Http` fails its build (LEVEE002), and so do `Levee.AspNetCore` and

@@ -184,11 +184,12 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         var named = $"{caller?.ContainingType?.Name}.{caller?.Name}";
         if (Acts(caller) is { } acts && acts != ByKey)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyUnneeded, invocation.Syntax.GetLocation(), named));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyUnneeded, invocation.Syntax.GetLocation(), named, ActionName(caller)));
         }
         else if (Sent(invocation, client) is null)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyDiscarded, invocation.Syntax.GetLocation(), named));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyDiscarded, invocation.Syntax.GetLocation(), named, "<yourClient>",
+                invocation.Arguments.FirstOrDefault()?.Value.Syntax.ToString() ?? "<yourSendId>"));
         }
         if (invocation.Arguments.FirstOrDefault()?.Value is not { } key)
         {
@@ -196,7 +197,13 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         }
         if (Refused(key, caller) is var (part, why))
         {
-            context.ReportDiagnostic(Diagnostic.Create(why, part.Syntax.GetLocation(), named, part.Syntax.ToString()));
+            var (owner, member) = part switch
+            {
+                IPropertyReferenceOperation { Property: { ContainingType.TypeKind: not TypeKind.Interface } property } => (property.ContainingType.Name, property.Name),
+                IFieldReferenceOperation { Field: { ContainingType.TypeKind: not TypeKind.Interface } field } => (field.ContainingType.Name, field.Name),
+                _ => ("<YourRequest>", "<YourKey>"),
+            };
+            context.ReportDiagnostic(Diagnostic.Create(why, part.Syntax.GetLocation(), named, part.Syntax.ToString(), owner, member));
         }
         var body = Body(invocation);
         foreach (var parameter in key.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
@@ -296,7 +303,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         }
         if (!Carries(request))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyMissing, invocation.Syntax.GetLocation(), $"{action.ContainingType?.Name}.{action.Name}"));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyMissing, invocation.Syntax.GetLocation(), $"{action.ContainingType?.Name}.{action.Name}",
+                invocation.Instance?.Syntax.ToString() ?? "<yourClient>", ActionName(action)));
         }
     }
 
@@ -485,6 +493,11 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>What <paramref name="method"/> does at the vendor (a value of <c>Levee.Http.Acts</c>), or null when it isn't an action.</summary>
+    /// <summary>The name an action is declared by, [ProviderAction("name", ...)], for a fix that declares it again.</summary>
+    private static string ActionName(ISymbol? method) =>
+        method?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == ActionAttribute)?.ConstructorArguments.FirstOrDefault().Value as string
+            ?? "<your-action>";
+
     private static int? Acts(ISymbol? method) =>
         method?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == ActionAttribute) is { ConstructorArguments.Length: 2 } action
             && action.ConstructorArguments[1].Value is int acts

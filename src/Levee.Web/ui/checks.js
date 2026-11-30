@@ -2,7 +2,7 @@
 // problem names a rule by its descriptor's name in rules.json, written from Levee's analyzers, so the plugin, the build's
 // .NET rules and `dotnet levee explain` say the same thing.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve as resolvePath, sep } from 'node:path';
+import { basename, dirname, join, posix, relative, resolve as resolvePath, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseAst } from 'vite';
 
@@ -44,6 +44,13 @@ function position(code, offset) {
 }
 
 /** What a node says, as the source wrote it: its first line, cut short. */
+/** A node's source as the fix writes it again, when it's one short line; null otherwise, for a placeholder. */
+function whole(code, node) {
+  if (node === undefined || node.type === 'SpreadElement') return null;
+  const text = code.slice(node.start, node.end).trim();
+  return text.length > 0 && text.length <= 60 && !text.includes('\n') ? text : null;
+}
+
 function said(code, node) {
   const text = code.slice(node.start, node.end).split('\n')[0].trim();
   return text.length > 60 ? `${text.slice(0, 57)}...` : text;
@@ -295,6 +302,8 @@ export function checkModule(code, file, what = {}) {
   /** @type {Problem[]} */
   const problems = [];
   const raise = (rule, node, ...args) => problems.push({ rule, file, ...position(code, node.start), args });
+  // The element a fix names, where the module is one's file.
+  const host = typeof what.element === 'string' && tagName.test(what.element) ? `<${what.element}>` : 'the element';
 
   for (const [node, text] of sideEffects(program, code, what.entry === true)) raise('WebSideEffect', node, file, text);
 
@@ -316,11 +325,12 @@ export function checkModule(code, file, what = {}) {
       const method = member?.property.name ?? null;
       if (callee !== null && /^((window|globalThis|self)\.)?customElements\.define$/.test(callee)) {
         const tag = unwrap(node.arguments[0]);
-        raise('WebDefine', node, file, tag?.type === 'Literal' ? `<${tag.value}>` : 'an element');
+        const defined = tag?.type === 'Literal' && typeof tag.value === 'string' ? tag.value : null;
+        raise('WebDefine', node, file, defined !== null ? `<${defined}>` : 'an element', defined ?? '<your-tag>');
       } else if (method !== null && renders.has(method)) {
-        raise('WebRenders', node, file, `calls ${method}`);
+        raise('WebRenders', node, file, `calls ${method}`, host);
       } else if (callee !== null && /^((window|globalThis|self)\.)?document\.(write|writeln)$/.test(callee)) {
-        raise('WebRenders', node, file, `calls ${callee}`);
+        raise('WebRenders', node, file, `calls ${callee}`, host);
       } else if (method !== null && creates.has(method)) {
         creations.push(node);
       } else if (method !== null && inserts.has(method)) {
@@ -329,12 +339,12 @@ export function checkModule(code, file, what = {}) {
           const element = creation(value) ?? (value?.type === 'Identifier' ? made.get(value.name) : undefined);
           if (element === null || element === undefined) continue;
           placed.add(element);
-          raise('WebRenders', node, file, `builds DOM (${said(code, node)}, an element it made with ${said(code, unwrap(element.callee))})`);
+          raise('WebRenders', node, file, `builds DOM (${said(code, node)}, an element it made with ${said(code, unwrap(element.callee))})`, host);
         }
       } else if (callee !== null && fetchName.test(callee)) {
-        raise('WebFetches', node, file, 'calls fetch');
+        raise('WebFetches', node, file, 'calls fetch', host);
       } else if (callee !== null && /^((window|globalThis|self)\.)?navigator\.sendBeacon$/.test(callee)) {
-        raise('WebFetches', node, file, 'calls navigator.sendBeacon');
+        raise('WebFetches', node, file, 'calls navigator.sendBeacon', host);
       } else if (method === 'addEventListener') {
         const target = named(member.object);
         if (target !== null && everywhere.has(target)) {
@@ -345,22 +355,22 @@ export function checkModule(code, file, what = {}) {
               options.type === 'MemberExpression' ||
               (options.type === 'ObjectExpression' &&
                 options.properties.some((p) => p.type === 'SpreadElement' || (p.key?.type === 'Identifier' && p.key.name === 'signal'))));
-          if (!signalled) raise('WebGlobalListener', node, file, target);
+          if (!signalled) raise('WebGlobalListener', node, file, target, whole(code, node.arguments[0]) ?? "'<your-event>'", whole(code, node.arguments[1]) ?? '<yourListener>');
         }
       }
     } else if (node.type === 'NewExpression') {
       const callee = named(node.callee);
-      if (callee !== null && fetches.has(callee.replace(/^(window|globalThis|self)\./, ''))) raise('WebFetches', node, file, `makes a ${callee.replace(/^(window|globalThis|self)\./, '')}`);
-      if (callee === 'DOMParser') raise('WebRenders', node, file, 'parses HTML with a DOMParser');
+      if (callee !== null && fetches.has(callee.replace(/^(window|globalThis|self)\./, ''))) raise('WebFetches', node, file, `makes a ${callee.replace(/^(window|globalThis|self)\./, '')}`, host);
+      if (callee === 'DOMParser') raise('WebRenders', node, file, 'parses HTML with a DOMParser', host);
     } else if (node.type === 'AssignmentExpression') {
       const left = unwrap(node.left);
       if (left?.type === 'MemberExpression' && !left.computed && (left.property.name === 'innerHTML' || left.property.name === 'outerHTML')) {
-        raise('WebRenders', node, file, `sets ${left.property.name}`);
+        raise('WebRenders', node, file, `sets ${left.property.name}`, host);
       }
     } else if ((node.type === 'Identifier' || node.type === 'MemberExpression') && readAsValue(node, parent, bindings)) {
       // The browser's fetch taken as a value (passed on, bound, kept): what calls it fetches all the same.
       const name = named(node);
-      if (name !== null && fetchName.test(name)) raise('WebFetches', node, file, `takes ${said(code, node)}, the browser's fetch,`);
+      if (name !== null && fetchName.test(name)) raise('WebFetches', node, file, `takes ${said(code, node)}, the browser's fetch,`, host);
     } else if (what.imports === true && ['ImportDeclaration', 'ExportAllDeclaration', 'ExportNamedDeclaration', 'ImportExpression'].includes(node.type)) {
       const source = unwrap(node.source);
       if (source?.type === 'Literal' && typeof source.value === 'string' && node.importKind !== 'type' && node.exportKind !== 'type') {
@@ -369,7 +379,7 @@ export function checkModule(code, file, what = {}) {
       }
     }
   });
-  for (const node of creations) if (!placed.has(node)) raise('WebRenders', node, file, `builds DOM with ${said(code, unwrap(node.callee))}`);
+  for (const node of creations) if (!placed.has(node)) raise('WebRenders', node, file, `builds DOM with ${said(code, unwrap(node.callee))}`, host);
 
   if (typeof what.element === 'string') problems.push(...checkElement(program, code, file, what.element));
   return problems;
@@ -378,7 +388,7 @@ export function checkModule(code, file, what = {}) {
 /** An element file's shape: a valid tag for a name, its default export a class extending LeveeElement named for the tag. */
 function checkElement(program, code, file, tag) {
   const problems = [];
-  const expected = tagName.test(tag) ? className(tag) : 'XName';
+  const expected = tagName.test(tag) ? className(tag) : '<YourTag>';
   const raise = (node, wrong) => problems.push({ rule: 'WebElementShape', file, ...position(code, node?.start ?? 0), args: [tag, wrong, expected] });
   if (!tagName.test(tag)) {
     raise(null, `isn't named for a custom element's tag, which is a lowercase prefix, a hyphen and a name`);
@@ -424,7 +434,18 @@ function checkElement(program, code, file, tag) {
 /** A stylesheet imported from a script: Vite would inject it when the script runs, after the page painted without it. */
 export function checkCssImport(source, importer) {
   if (!/\.(css|scss|sass|less|styl|pcss)($|\?)/.test(source) || /[?&](url|raw)\b/.test(source)) return null;
-  return { rule: 'WebScriptCss', file: importer, line: 1, column: 1, args: [importer, source] };
+  return { rule: 'WebScriptCss', file: importer, line: 1, column: 1, args: [importer, source, fromMainCss(source, importer)] };
+}
+
+/** A stylesheet's path as ui/src/main.css imports it: a relative one moved to main.css's directory, a package's as it is. */
+function fromMainCss(source, importer) {
+  const bare = source.replace(/\?.*$/, '');
+  const from = importer.split(sep).join('/');
+  // The importer is the web's (ui/src/...), or the ui's own (src/...) as a check run from ui/ names it.
+  const src = /(^|\/)ui\/src\//.exec(from) ?? /^src\//.exec(from);
+  if (!bare.startsWith('.') || src === null) return bare;
+  const path = posix.relative(from.slice(0, src.index + src[0].length - 1), posix.join(posix.dirname(from), bare));
+  return path.startsWith('.') ? path : `./${path}`;
 }
 
 /** @typedef {{ name: string, kind: 'layout' | 'component' | 'fragment' }} Step what renders a tag on a page, from the page down */
@@ -470,7 +491,7 @@ export function checkBudget(chunks, pages, budget) {
     const heaviest = weighed.slice(0, 3).map(({ tag, via, size }) => `<${tag}> ${kb(size)} KB (${brought(via)})`);
     if (weighed.length > 3) heaviest.push(`${weighed.length - 3} more`);
     const parts = [`the entry ${kb(size(entry))} KB`, ...heaviest].join(', ');
-    problems.push({ rule: 'WebBudget', file: page.file, line: 1, column: 1, args: [page.file, kb(total), String(budget), parts] });
+    problems.push({ rule: 'WebBudget', file: page.file, line: 1, column: 1, args: [page.file, kb(total), String(budget), parts, String(Math.ceil(total / 1024))] });
   }
   return problems;
 }
