@@ -458,7 +458,6 @@ Levee.ProductEvent.SubjectKind.get -> string?
 Levee.ProductEvent.SubjectKind.init -> void
 Levee.ProductEvent.TraceId.get -> string?
 Levee.ProductEvent.TraceId.init -> void
-Levee.ProductEvent.Ui.get -> System.Text.Json.JsonElement?
 Levee.ProductEvent.Ui.init -> void
 Levee.ProductEventAggregate
 Levee.ProductEventAggregate.<Clone>$() -> Levee.ProductEventAggregate!
@@ -722,3 +721,24 @@ virtual Levee.Principal.PrintMembers(System.Text.StringBuilder! builder) -> bool
 ~override Levee.Enqueued.ToString() -> string
 ~override Levee.Unit.Equals(object obj) -> bool
 ~override Levee.Unit.ToString() -> string
+Levee.ProductEvent.Ui.get -> Levee.ProductEventUi?
+Levee.ProductEventUi
+Levee.ProductEventUi.<Clone>$() -> Levee.ProductEventUi!
+Levee.ProductEventUi.Deconstruct(out string! Route, out string? TriggerId, out string? TriggerName, out string? Web) -> void
+Levee.ProductEventUi.Equals(Levee.ProductEventUi? other) -> bool
+Levee.ProductEventUi.ProductEventUi(string! Route, string? TriggerId, string? TriggerName, string? Web) -> void
+Levee.ProductEventUi.Route.get -> string!
+Levee.ProductEventUi.Route.init -> void
+Levee.ProductEventUi.TriggerId.get -> string?
+Levee.ProductEventUi.TriggerId.init -> void
+Levee.ProductEventUi.TriggerName.get -> string?
+Levee.ProductEventUi.TriggerName.init -> void
+Levee.ProductEventUi.Web.get -> string?
+Levee.ProductEventUi.Web.init -> void
+override Levee.ProductEventUi.Equals(object? obj) -> bool
+override Levee.ProductEventUi.GetHashCode() -> int
+override Levee.ProductEventUi.ToString() -> string!
+static Levee.ProductEventUi.operator !=(Levee.ProductEventUi? left, Levee.ProductEventUi? right) -> bool
+static Levee.ProductEventUi.operator ==(Levee.ProductEventUi? left, Levee.ProductEventUi? right) -> bool
+const Levee.LeveeErrors.AntiforgeryInvalid = "antiforgery.invalid" -> string!
+const Levee.LeveeErrors.CallerChanged = "live.caller_changed" -> string!

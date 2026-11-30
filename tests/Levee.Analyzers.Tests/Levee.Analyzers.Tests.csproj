@@ -4,8 +4,12 @@
     <ProjectReference Include="../../src/Levee/Levee.csproj" />
     <!-- The provider client's own assembly, as an adapter references it: its rules read its types by name. -->
     <ProjectReference Include="../../src/Levee.Http/Levee.Http.csproj" />
+    <!-- A web's one way to the platform: its registration's configure is the one HttpClient a web may touch. -->
+    <ProjectReference Include="../../src/Levee.Client/Levee.Client.csproj" />
+    <!-- A web's stack: its rules hold only a project that references it, and read ASP.NET Core's setup by its symbols. -->
+    <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <!-- Built first, so SnippetTests compiles each wrong shape against what its role's example project references. -->
-    <ProjectReference Include="../../docs/Examples/Examples.Contracts/Examples.Contracts.csproj;../../docs/Examples/Examples.Domain/Examples.Domain.csproj;../../docs/Examples/Examples.Application/Examples.Application.csproj;../../docs/Examples/Examples.Adapters/Examples.Adapters.csproj;../../docs/Examples/Examples.Host/Examples.Host.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../docs/Examples/Examples.Contracts/Examples.Contracts.csproj;../../docs/Examples/Examples.Domain/Examples.Domain.csproj;../../docs/Examples/Examples.Application/Examples.Application.csproj;../../docs/Examples/Examples.Adapters/Examples.Adapters.csproj;../../docs/Examples/Examples.Host/Examples.Host.csproj;../../docs/Examples/Examples.Web/Examples.Web.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

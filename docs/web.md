@@ -1,0 +1,1321 @@
+# Webs
+
+## Levee decides
+
+A web is thin: a process that renders pages on the server and reaches the platform only through `Levee.Client`, as the
+browser's caller, owning no data, no handler and no vendor of its own. Every web an app serves (a marketing site, the
+app, an admin) gets the same stack: Razor components rendered statically, htmx with idiomorph, Vite and Tailwind over a
+theme the server emits, and scripts as light-DOM elements, so the server stays the one source of what a page shows and
+every agent writes a page the same way.
+
+## You write
+
+A project of the `Web` role that references `Levee.Web` (`dotnet levee generate web` writes one, building clean):
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <LeveeRole>Web</LeveeRole>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Acme.Notes.Contracts/Acme.Notes.Contracts.csproj" />
+    <PackageReference Include="Levee.Client" />
+    <PackageReference Include="Levee.Web" />
+  </ItemGroup>
+</Project>
+```
+
+Its composition: the web's plumbing, the platform's typed client with the browser's credentials forwarded, and the
+pages mapped after the app's own sign-in:
+
+<!-- snippet: web-compose -->
+```csharp
+// Pages rendered on the server, htmx's antiforgery and fragments, and the web's Vite: run by dotnet watch, built by dotnet publish.
+builder.Services.AddLeveeWeb();
+```
+<!-- end-snippet -->
+
+<!-- snippet: web-client -->
+```csharp
+// The platform is reached only through its typed client, and the signed-in user's token goes with each call.
+builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
+    .AddHttpMessageHandler<ForwardAccessToken>();
+builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
+```
+<!-- end-snippet -->
+
+<!-- snippet: web-map -->
+```csharp
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapNotes();
+// The pages, and what serves them: Vite in Development, its build everywhere else; antiforgery on every request but a GET.
+app.MapLeveeWeb<App>();
+```
+<!-- end-snippet -->
+
+The layout, the root component every page renders inside:
+
+<!-- snippet: web-layout -->
+```razor
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Notes</title>
+    @* The brand's roles before the stylesheet that reads them, so the first paint has both. *@
+    <ThemeVariables Theme="Brand.Theme" />
+    <ViteAssets />
+</head>
+<body class="bg-background font-sans text-foreground">
+    <SiteHeader />
+    <Routes />
+    @* What spans the page is an element in the layout: a response's toast, a failure, focus after a swap. *@
+    <levee-toasts>
+        <ol data-toasts aria-live="polite" class="fixed bottom-4 right-4 flex flex-col gap-2"></ol>
+        <template><li data-toast role="status" class="rounded-card bg-card p-4 text-card-foreground shadow-card"><span data-slot="message"></span> <button type="button" data-dismiss>Dismiss</button></li></template>
+    </levee-toasts>
+    <levee-failure>
+        <div data-failure hidden role="alert" class="fixed top-4 right-4 rounded-card bg-destructive p-4 text-destructive-foreground"><p data-slot="message">Something went wrong. Try again.</p><small data-slot="trace"></small> <button type="button" data-dismiss>Dismiss</button></div>
+    </levee-failure>
+    <levee-focus></levee-focus>
+</body>
+</html>
+```
+<!-- end-snippet -->
+
+A page, its route a template the app's events group by:
+
+<!-- snippet: web-page -->
+```razor
+@page "/{tenant}/notes"
+
+<main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
+    <h1 class="font-heading text-2xl font-semibold">Notes</h1>
+    <NoteForm Tenant="@Tenant" />
+    <x-saved class="text-sm text-muted-foreground"><output></output></x-saved>
+    @* One stream per page. The list is in the first paint, and the stream pushes it again each time notes change. *@
+    <HxLive Stream="@($"/{Tenant}/notes/live")">
+        <HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed">
+            <NoteList Tenant="@Tenant" />
+        </HxRegion>
+    </HxLive>
+</main>
+
+@code {
+    [Parameter] public string Tenant { get; set; } = "";
+}
+```
+<!-- end-snippet -->
+
+What changes after the first paint is a fragment: a component marked `[Fragment]` at a route of its own, which
+`MapLeveeWeb` maps, loading what it shows through the `LeveeClient`, as the page's caller, before it renders. The build
+writes its URL, `NoteList.For(tenant)`, typed as the parameters its route names, which the page's `<HxRegion>` takes:
+
+<!-- snippet: web-fragment -->
+```razor
+@attribute [Fragment("/{tenant}/notes/list")]
+@inherits Fragment<IReadOnlyList<NoteView>>
+@inject LeveeClient Platform
+
+<ul class="flex flex-col gap-2">
+    @foreach (var note in Data)
+    {
+        @* Its id is the note's, which a push's morph matches the row by. *@
+        <li id="@($"note-{note.Id}")" class="rounded-card bg-card p-4 text-card-foreground shadow-card">
+            <p>@note.Text</p>
+            <NoteTime At="@note.CreatedAt" />
+        </li>
+    }
+</ul>
+
+@code {
+    [Parameter, EditorRequired] public string Tenant { get; set; } = "";
+
+    // Sent as the page's caller before the list renders: the markup reads Data, loaded; a failure is answered as the browser should see it.
+    protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct) =>
+        Platform.SendAsync(new ListNotes(Tenant), ct);
+}
+```
+<!-- end-snippet -->
+
+What a page shows, the platform answered: the web holds no state of the app's, and whatever it renders, the operation
+authorized, scoped and audited.
+
+## The stack, and why
+
+- **Razor components, rendered on the server, statically.** One page model, server-side state the platform already
+  holds, and no circuit or WebAssembly: an interactive render mode is a socket per tab and a second way to do everything
+  ([LEVEE025](rules.md#levee025-a-web-renders-on-the-server-statically)).
+- **htmx, with idiomorph,** for what changes after the first paint, wired by Levee.Web's components to the typed URL of
+  a fragment, so what's fetched, where it goes and how it's swapped are never strings
+  ([Fragments](#fragments)); the server answers HTML. A morph keeps what the browser holds (focus, a caret, what the
+  client owns) where a swap would replace it.
+- **Vite,** run by the host in development and built by `dotnet publish`: modules reloaded as they're edited, and hashed
+  files linked from its manifest in production. Nothing ships to npm: the package's runtime and Vite plugin are copied
+  into the web's `ui/.levee` by its build.
+- **Tailwind v4, over a theme of roles.** One stylesheet serves every brand; the markup says what a thing is
+  (`bg-primary`), never what it looks like ([Styles and the theme](#styles-and-the-theme)).
+- **Scripts as elements,** light-DOM custom elements loaded by tag, chosen over attribute-named behaviors and Stimulus by
+  [the web strategies trial](decisions/web-scripts-are-elements.md).
+
+Node.js 20.19 or 22.12 and later is a prerequisite of a web, and so is pnpm (or corepack, which ships with Node.js and
+provides the pnpm the app pins), checked as it starts and as it's published, each with its `Fix:`.
+
+## Fragments
+
+A fragment is a Razor component marked `@attribute [Fragment("/{tenant}/notes/list")]`. `MapLeveeWeb` maps each one in
+the web and in the shared Web projects it references, and renders it alone, whole before it's sent, as
+`LeveeResults.Fragment<T>()` does. Its route's values bind to the `[Parameter]`s of the same names, read back as their
+types (text, a number, a `Guid`, a date, a value object that parses: `IParsable<T>`); a value that doesn't read is a 404.
+A post (`Method = FragmentMethod.Post`) binds its other `[Parameter]`s to its form's fields by name, a repeated field to
+a `T[]` or an `IReadOnlyList<T>`. The build writes the URL of each as a static `For` on the component, its arguments
+the route's values: `NoteList.For(string tenant)`, `SaveNote.For(string tenant)`.
+
+A fragment loads what it shows before it renders: it derives `Fragment<TData>` (`@inherits
+Fragment<IReadOnlyList<NoteView>>`), whose `LoadAsync` sends through the `LeveeClient` as the page's caller, its route's
+values and a post's fields already set, and its markup reads `Data`, typed, loaded and never null. Static rendering
+doesn't wait for an `OnInitializedAsync` before it renders: a component that awaits there renders once before the await
+ends, so markup reading what it loads reads it unloaded, a 500 against a real platform that a test whose stub answers at
+once never sees. `Fragment<TData>` renders only once the load has ended, and the build refuses the other shape
+([LEVEE036](rules.md#levee036-a-component-loads-what-it-shows-before-it-renders)).
+
+- **A failed load** ends the render, answered as `LeveeResults.Failure(error)` would be: the problem to htmx, which
+  `<levee-failure>` shows, the status alone to a whole page. A load of several sends takes each value with `.OrFail()`,
+  which ends the render the same way (`var notes = await Platform.SendAsync(new ListNotes(Tenant), ct).OrFail();`).
+- **A post's refusal** is its form's `Refused`: a validation failure, the platform's or the web's own
+  (`return Refuse("text", "Write something first.");`), answered 422 ([Failures and 422](#failures-and-422)).
+- **What a live page's stream pushes** renders through the same load, as the page's caller
+  ([Live pages](#live-pages)); so does a fragment a page renders inline, as its region's first paint.
+- **A fragment that sends nothing** (a form the web refuses on its own, a post that only raises an event) stays a plain
+  component, its work in `OnInitialized`, which nothing renders before. The `HttpContext` is a cascading parameter, as in
+  any component rendered statically; `Fragment<TData>` has it as `Http`.
+
+Levee.Web's components wire htmx to a fragment and to the page's stream, and own the target, the trigger and the swap:
+
+| Component | Writes | For |
+|---|---|---|
+| `<HxRegion Get="@NoteList.For(Tenant)">` | `hx-get`, `hx-trigger="load"`, `hx-swap="morph:innerHTML"` | a part of the page that fetches itself into itself, so it stays the element that fetches, its trigger with it |
+| `<HxRegion ... Push="@NoteEvents.Changed">` | `sse-swap="notes"` | the same, kept up to date by what its page's stream pushes, the fragment rendered on the server; its content is the first paint, pushed again as the stream opens only if it changed since, and without content its stream fills it as it opens |
+| `<HxRegion ... Live="@NoteEvents.Changed">` | `hx-trigger="sse:notes"` (and `load` without content) | the same, fetched again on its page's stream's signal ([which, when](#live-pages)) |
+| `<HxLive Stream="@($"/{Tenant}/notes/live")">` | `hx-ext="sse"`, `sse-connect` | the page's one stream, which every region and feed inside follows; its URL says what each pushed region's first paint loaded (`levee-seen`) |
+| `<HxFeed Html="@ReplyEvents.Written">` | `sse-swap`, `hx-swap="beforeend"` | an element each piece of HTML the stream makes as it goes is added to the end of (a reply as it's written) |
+| `<HxForm Post="@SaveNote.For(Tenant)">` | `hx-post`, `hx-target="this"`, `hx-swap="outerHTML"` | a form answered in its own place, a 422 as a success; `On="sorted"` sends it on an element's event instead of its submit |
+| `<HxButton Post="@Archive.For(note.Id)" Confirm="...">` | `hx-post`, `hx-target` its region, `hx-swap="morph:innerHTML"` | a button that sends one thing and morphs the region it's in with what that region is after it |
+
+Each is given what isn't htmx's (`class`, `id`); given `hx-get`, `hx-target`, `hx-swap` or `sse-swap` itself, it refuses
+to render, and the build refuses the attribute first
+([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments)). What stays the markup's own
+is `hx-target="this"` and `hx-target="closest x-tag"` naming an element of the web's.
+
+## Events a response raises
+
+What a response tells the page beside its HTML (a toast, that a note was saved) is an event, fired where the request came
+from and bubbling to the document: an `HxEvent<TDetail>`, declared once in the web or its shared Web project, its detail
+a record. The page's stream's events are `SseEvent`s, named once the same way:
+
+<!-- snippet: web-live-event -->
+```csharp
+/// <summary>The notes page's events, named once for the side that sends them and the side that follows them.</summary>
+internal static class NoteEvents
+{
+    /// <summary>The page's stream's: the list, pushed as it changes.</summary>
+    public static SseEvent Changed { get; } = new("notes");
+
+    /// <summary>A response's, to the element that says what was saved.</summary>
+    public static readonly HxEvent<NoteSaved> Saved = new("note-saved");
+}
+
+/// <summary>What a save tells the page: a record of what TypeScript reads as it's sent, typed for it by the build.</summary>
+internal sealed record NoteSaved(Guid Id, string Text, DateTimeOffset At);
+```
+<!-- end-snippet -->
+
+A fragment raises one typed, `Http.Response.Trigger(NoteEvents.Saved, new NoteSaved(...))` (calls add up into one
+`HX-Trigger`), and the build writes each event the web and its shared Web projects declare into `ui/.levee/events.d.ts`,
+its detail's members camelCase as they're sent, so an element's listener is typed by the same declaration:
+
+<!-- snippet: web-event-element -->
+```ts
+import { LeveeElement } from 'levee';
+
+/** Says what the last save wrote: the note-saved event a response raises, its detail typed by the build from NoteSaved. */
+export default class XSaved extends LeveeElement {
+  protected connected(): void {
+    const output = this.querySelector('output');
+    if (output === null) return;
+    this.on(document, 'note-saved', (event) => {
+      const at = new Date(event.detail.at);
+      output.textContent = `Saved "${event.detail.text}" at ${at.toLocaleTimeString(document.documentElement.lang)}.`;
+    });
+  }
+}
+```
+<!-- end-snippet -->
+
+- **A detail is a record** of what TypeScript reads as it's sent: text, a number, a `Guid` or a date (as text), `true` or
+  `false`, a list, a record of the same, any of them nullable. Anything else (an enum, a dictionary, an `object`), a
+  member sent as `target` or `elt` (htmx's own), a detail that isn't a record, or a name that isn't a constant, the build
+  refuses ([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments)). An event with
+  nothing to say is an `HxEvent`, raised with `Trigger(NoteEvents.Cleared)`.
+- **Levee's own** are `LeveeEvents`: a toast is `Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))`,
+  shown by the layout's `<levee-toasts>`, its `Kind` the toast's `data-kind`.
+- **Written as the web compiles,** by Levee's generator and copied into `ui/.levee` with the runtime, never committed:
+  `tsconfig.base.json` includes it, so `tsc` checks a listener against the server's record. The web's build runs that
+  check, once the compile has written the events, so `event.detail.titel` for a record's `Title` fails `dotnet build`,
+  `dotnet levee check` and `dotnet publish` ([Scripts as elements](#scripts-as-elements)).
+
+## Several webs, and the shared Web project
+
+An app has as many webs as it serves, each a project of the `Web` role with its own `ui/`, its own layout and, when it
+looks different, its own `LeveeTheme`. `dotnet levee new` takes the webs an app starts with, and
+`dotnet levee generate web` adds one: its Vite project, a page sending an operation, a form answering a 422, an element,
+and a test rendering them; `dotnet levee generate live` adds a live page to it ([Live pages](#live-pages)),
+`generate action` a button on a live list's rows, and `generate form` a form sending an operation
+([Failures and 422](#failures-and-422)).
+
+What every web of the app shares (the handler that forwards the browser's credentials, the client's registration, a
+component they all render) goes in a Web project of the app's own, a library of the same role that each web references:
+a web references Kernel, Contracts, Client and other Web projects, and only a test or another web references it
+([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)). The first web `generate web` writes also writes it,
+`src/<App>.Web`: the theme, the handler, the page-wide elements in a component (`<PageWide />`), and an element more than
+one web shows, in its own `ui/src/elements`. Each web's Vite loads the shared project's elements by tag beside its own and
+holds them to the same rules, and Tailwind scans its markup; a web's tag resolves against both, and a shared element no
+web shows is refused where it's defined
+([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)). An element one web shows
+stays that web's.
+
+An app's webs are one pnpm workspace: `pnpm-workspace.yaml` at the app's root lists each web's `ui/` (and the shared
+project's, once it has a `package.json` of its own), and the root's `package.json` pins pnpm (`packageManager`), so
+corepack runs that one. One install at the root is every web's, from one `pnpm-lock.yaml` there, committed with the code.
+`generate web` adds each web to it.
+
+A shared element's npm dependency (a date library an element every web shows imports) goes in the shared project's own
+`ui/package.json`, a member of the workspace: `generate web` adds `src/<App>.Web/ui` to it when that file is there (add
+it to `pnpm-workspace.yaml` by hand when the webs are already written), and the install at the root links the package
+where the shared element's import finds it, for each web's Vite and its typecheck alike. A `package.json` doesn't make
+the shared project a web: a web is a project whose `ui/` has a Vite config (`vite.config.ts`), so the shared project's
+elements are still held where they're defined, against the markup of the webs beside it.
+
+Each web's calls say which web sent them: product events' `ui.web` is its application name
+(`IHostEnvironment.ApplicationName`, its assembly's unless it's set), beside the page's route template and the htmx
+trigger ([Product events](events.md#two-sources)).
+
+## The dev loop
+
+One command to a signed-in page: `dotnet levee dev` at the app's root, with Docker running and nothing configured. It
+installs the webs' packages, builds, starts the app's development Postgres and sets it up as its owner would (the roles,
+Levee's schema, Oxbow's tables, the app's migrations, the grants: [Postgres](postgres.md#in-development)), gives the Host
+its connection strings, and runs the Host and every web under `dotnet watch`. Once each listens it lists where; open a
+web, sign in at `/_levee/sign-in` with a subject and a tenant, and a page sends a member's operations through the Host,
+in that tenant, on that database. It says what it did to the database in one line:
+
+```text
+Postgres: levee-acme-billing-dev on 127.0.0.1:5433, made, migrated (Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted); Host connects as app, its jobs as jobs. dotnet levee dev --reset-database starts it empty.
+```
+
+`dotnet watch` on one web is the development command too. In Development the host runs the web's Vite (installing when its
+`node_modules` has no Vite, where its lockfile is, with the manager it names) and serves it from its own origin under
+`/_vite/`, its HMR websocket included: a change to a `.razor` file reloads the page through `dotnet watch`, a change to
+a script or a stylesheet through Vite. Vite's output is the host's log, and it stops with the host. `dotnet levee dev`
+runs every Host and web of the app at once, installing first, once at the root, what any web is missing, so no two
+hosts install the workspace together ([the CLI](reference/cli.md)).
+
+No port is fixed. Each process `dev` runs listens on its own: `--port Site=5101`'s, else the one its
+`launchSettings.json`'s `applicationUrl` names, else the one it had last time (remembered in the app's
+`.levee/dev-ports.json`, which ignores itself) while it's free, else a free one from 5100 up, past what macOS holds
+(AirPlay's 5000 and 7000). A port named on purpose that's taken refuses the run, naming what holds it; a remembered one
+that's taken moves, and the list says so. Each web is given the Host's URL as its `Levee:Platform` (the environment
+variable `Levee__Platform`), and once every process listens, `dev` lists where to open each. The scaffold's
+`applicationUrl` is `http://127.0.0.1:0`: a project run alone (`dotnet watch` on it) takes a free port and logs it, and
+a web run alone without `Levee:Platform` set refuses to start, saying to set it (`"Levee": { "Platform": "..." }` in
+`appsettings.Development.json`) or run `dotnet levee dev`.
+
+The setting is in Levee's own section because every environment variable a build runs with is an MSBuild property too:
+a web given a bare `Platform`, MSBuild's CPU platform, builds into `bin/http:/localhost:5100/` and doesn't start. No
+variable `dev` sets is named as a property MSBuild or the SDK reads.
+
+What fails before it listens is reported at once, apart from the lines around it: the project, its exit code (an
+HRESULT in hex too) and its last 20 lines but an exception's frames, with a `Fix:`. A web or Host whose app exits
+under its watch before it listened, or whose build fails, leaves the rest running, since the watch builds and starts it
+again on the save that fixes it. A `dotnet watch` that itself ends before its process listened stops the rest, and
+`dev` exits with its code, since nothing would start it again. One that ends after it listened is said, and the rest
+go on.
+
+`dotnet levee check` runs beside `dev`: its builds go to `bin/levee-check` and `obj/levee-check`, so they never race the
+watches' builds of the same projects in `bin` and `obj`.
+
+The lockfile is the nearest from the web's `ui/` up to the app's root (the directory with its solution), and names the
+manager: `pnpm-lock.yaml` pnpm's, `package-lock.json` npm's, `yarn.lock` yarn's, so an app on npm keeps it; with none,
+pnpm. Development installs as you would by hand (`pnpm install`), bringing the lockfile up to date with a web just
+added; a publish installs exactly what it says.
+
+`dotnet publish` builds the assets: the package's `LeveeWebBuildUi` target installs from the lockfile
+(`pnpm install --frozen-lockfile` at the root, once for every web a build publishes), checks the web's TypeScript
+(`tsc --noEmit -p ui/tsconfig.json`, since Vite strips types without checking them) and runs the web's own
+`vite build` into `wwwroot/dist`, whose files are named for their content and served cached for good. A Dockerfile with
+a Node stage of its own sets `LeveeWebSkipUi=true` and copies `wwwroot/dist` in; that stage installs at the root, from
+its `package.json`, `pnpm-workspace.yaml` and `pnpm-lock.yaml` (`corepack enable`, then
+`pnpm install --frozen-lockfile`). Outside Development, a web starts only with Vite's manifest, its entries and every
+file they link ([startup checks](reference/startup-checks.md#webs)). Where Vite runs, its port and how long the host
+waits for it are [`LeveeWebOptions`](reference/options.md#leveeweboptions).
+
+The Vite project, `ui/` beside the project file:
+
+<!-- snippet: web-vite -->
+```ts
+import tailwindcss from '@tailwindcss/vite';
+import { defineConfig } from 'vite';
+import levee from './.levee/vite.js';
+
+// Levee's plugin, copied into ui/.levee by the build: the entries, the runtime as 'levee', and the scripts' rules.
+export default defineConfig({ plugins: [levee({ scriptBudget: 80 }), tailwindcss()] });
+```
+<!-- end-snippet -->
+
+`ui/src/main.ts` imports the runtime and nothing else (`import 'levee';`); `ui/src/main.css` imports the theme
+(`@import "../.levee/theme.css";`). They're the web's one script entry and one stylesheet, which `<ViteAssets />` links on
+every page.
+
+## Scripts as elements
+
+A page's script is an element: a file of `ui/src/elements` named for its tag, default-exporting a class that extends
+`LeveeElement`, around markup the server rendered:
+
+<!-- snippet: web-element -->
+```ts
+import { LeveeElement } from 'levee';
+
+const units: readonly (readonly [Intl.RelativeTimeFormatUnit, number])[] = [['day', 86_400], ['hour', 3_600], ['minute', 60], ['second', 1]];
+
+/** The time the server rendered, said relative to now ("3 minutes ago") while the page is open; the server's text without script. */
+export default class XAgo extends LeveeElement {
+  // It rewrites the server's text, so a morph that brings the list up to date leaves what it wrote.
+  static override readonly owns = 'children';
+
+  protected connected(): void {
+    const time = this.querySelector('time');
+    const at = Date.parse(time?.dateTime ?? '');
+    if (time === null || Number.isNaN(at)) return;
+    const relative = new Intl.RelativeTimeFormat(document.documentElement.lang, { numeric: 'auto' });
+    const say = (): void => {
+      const seconds = Math.round((at - Date.now()) / 1000);
+      const [unit, size] = units.find(([, size]) => Math.abs(seconds) >= size) ?? ['second', 1];
+      time.textContent = relative.format(Math.round(seconds / size), unit);
+    };
+    say();
+    // Ends with the connection: a swap that takes the element away stops it.
+    this.every(30_000, say);
+  }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: web-element-markup -->
+```razor
+@* The server renders the time; <x-ago> says it relative to now, and owns what it wrote, so a morph leaves it. *@
+<x-ago class="text-sm text-muted-foreground">
+    <time datetime="@At.ToString("O", CultureInfo.InvariantCulture)">@At.ToString("u", CultureInfo.InvariantCulture)</time>
+</x-ago>
+```
+<!-- end-snippet -->
+
+- **The loader** is the only thing that defines an element: it loads a tag's module the first time a page shows it,
+  however the tag arrived (the first paint, a swap, a cloned template, a history restore, a morph that moves it). A tag
+  with the web's elements' prefix and no file is a typo, refused by the build
+  ([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)); a web's first element
+  can name its prefix beforehand with `<LeveeElementPrefix>`.
+- **Its type is the build's.** Every element the web shows, its own and its shared Web projects', is declared by each
+  build in `ui/.levee/elements.d.ts`, its tag typed as its file's class
+  (`'x-ago': InstanceType<typeof import('../src/elements/x-ago').default>`), which `tsconfig.base.json` includes: so
+  `document.querySelector('x-ago')` is an `XAgo`, in an element and in any other script, a misspelled tag in
+  `querySelector<'x-agp'>` fails `tsc`, and an element file declares nothing of its own
+  ([LEVEE030](rules.md#levee030-an-element-file-default-exports-its-element-named-for-its-tag)).
+- **A connection's work ends with it.** `connected(signal)` runs each time the element joins the page, and everything it
+  sets up through `this.on`, `this.every`, `this.later` and `this.observe`, or with `signal`, ends when it leaves. A morph
+  that only moves it isn't leaving: where the browser has `moveBefore`, which the morph uses, the connection is kept
+  (`connectedMoveCallback`); where it doesn't, the move ends it and `connected` runs again.
+- **A morph keeps what the client owns.** One policy for every element: the attributes its `data-client-owned` names
+  (`hidden aria-expanded`), or its children when it names `children`, are left as the browser has them; the server
+  renders the rest. An element that owns something whatever its markup says declares it in its class,
+  `static override readonly owns = 'children'`, which it writes into its `data-client-owned` as it connects
+  ([Libraries in an element](#libraries-in-an-element)). What the reader is typing is theirs too: the control they're in
+  (an input, a textarea, a select, an editable element) keeps its value; everything else on it, and on a focused button
+  or link (its label, its URL), is the server's.
+- **What spans the page is an element in the layout:** `<levee-toasts>` (a response's `LeveeEvents.Toast`), `<levee-failure>` (a
+  request refused, or a live page closed) and `<levee-focus>` (focus after a swap), each filled from markup the layout
+  renders.
+
+What an element never does, each refused with its LEVEE id by the web's `dotnet build` (so `dotnet levee check`, and
+the editor's build) and by Levee's Vite plugin as it serves and bundles: work at its
+module's top level ([LEVEE028](rules.md#levee028-a-webs-module-only-declares)), `customElements.define` by hand
+([LEVEE029](rules.md#levee029-elements-are-defined-only-by-levees-loader)), a file not shaped as its tag
+([LEVEE030](rules.md#levee030-an-element-file-default-exports-its-element-named-for-its-tag)), HTML of its own or a
+shadow root ([LEVEE031](rules.md#levee031-an-element-enhances-markup-never-renders-its-own)), a fetch htmx didn't make
+([LEVEE032](rules.md#levee032-an-element-fetches-only-through-htmx)), a document or window listener without its
+connection's signal ([LEVEE033](rules.md#levee033-a-global-listener-ends-with-its-connection)), or a stylesheet
+imported from a script ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)). Each is held
+however the global is reached: `const d = document`, `const get = globalThis.fetch`, `this.ownerDocument`; a package's
+own code, under `node_modules`, isn't held. A page's script, its entry and the elements its tags load (its own, its
+layouts', and those of the components it renders and the fragments it loads or its stream pushes), stays within the
+web's budget ([LEVEE034](rules.md#levee034-a-pages-script-stays-within-its-budget)), which needs the bundle, so only
+`vite build` (and `dotnet publish`) holds it.
+
+The build runs the script rules over the web's `ui/src` and its shared projects' with Node.js, from the web's installed
+packages (Vite's parser), again only when a script changed. Without Node.js on the build's PATH, or before the
+packages are installed, it warns that they didn't run (`LeveeWebScripts`) and says how to fix it, and
+`dotnet levee check` isn't green until they have; `<LeveeWebCheckScripts>false</LeveeWebCheckScripts>` turns them off
+for a web whose scripts something else holds (its own `vite build` in CI).
+
+The same build typechecks them: `tsc --noEmit -p ui/tsconfig.json`, with the web's own TypeScript from its packages,
+after the compile has written the web's events (`ui/.levee/events.d.ts`) and its elements (`ui/.levee/elements.d.ts`),
+so a listener is held to the record the server sends now and a queried element to its class. Each error is TypeScript's,
+at its file and line
+(`x-saved.ts(6,39): error TS2551: Property 'titel' does not exist on type '{ readonly title: string; }'. Did you mean 'title'?`),
+with no LEVEE id; `dotnet levee check` lists them beside Levee's findings and isn't green until they're gone, and
+`dotnet publish` runs it before `vite build`. It runs again only when what it reads changed (the scripts,
+`ui/tsconfig.json`, the events, the elements), is turned off with the script rules, and, like them, warns
+(`LeveeWebScripts`) when it can't run: no `typescript` among the web's packages, or no `ui/tsconfig.json`. The
+scaffold's `tsconfig.json` extends `.levee/tsconfig.base.json`, which is `strict` (with `noUncheckedIndexedAccess` and
+`exactOptionalPropertyTypes`), and an event's detail is typed member by member, so a misspelled member is an error, not
+an `any`.
+
+## Libraries in an element
+
+A library that runs in the browser (a chart, a sortable list, a date picker) is an element's: imported by its file,
+started in `connected(signal)` on the markup the server rendered, and stopped as the signal aborts. What it builds or
+changes, a morph would bring back to the server's markup, so the element says what's its own.
+
+A library that draws what the server can't (Chart.js on a canvas) owns its element's children, and the server sends what
+changes through an attribute the element observes:
+
+<!-- snippet: web-chart -->
+```ts
+import { BarController, BarElement, CategoryScale, Chart, LinearScale } from 'chart.js';
+import { LeveeElement } from 'levee';
+
+interface Point {
+  readonly label: string;
+  readonly value: number;
+}
+
+const points = (element: HTMLElement): readonly Point[] => JSON.parse(element.dataset['points'] ?? '[]') as Point[];
+
+/** A bar chart of the points the server rendered in data-points, drawn by Chart.js on the canvas the server rendered. */
+export default class XChart extends LeveeElement {
+  // Chart.js sizes and draws the canvas: a morph that brings the page up to date leaves it, and brings data-points instead.
+  static override readonly owns = 'children';
+
+  static readonly observedAttributes = ['data-points'];
+
+  #chart: Chart<'bar'> | null = null;
+
+  protected connected(signal: AbortSignal): void {
+    // Chart.js's registry is global and registering again changes nothing, so it's done as the element starts, never at
+    // the module's top level (LEVEE028).
+    Chart.register(BarController, BarElement, CategoryScale, LinearScale);
+    const canvas = this.querySelector('canvas');
+    if (canvas === null) return;
+    const drawn = points(this);
+    const chart = new Chart(canvas, {
+      type: 'bar',
+      data: { labels: drawn.map((p) => p.label), datasets: [{ data: drawn.map((p) => p.value) }] },
+      options: { animation: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? false : {} },
+    });
+    this.#chart = chart;
+    signal.addEventListener('abort', () => {
+      chart.destroy();
+      this.#chart = null;
+    });
+  }
+
+  /** The server's newer points, from a morph: the same chart, redrawn. */
+  attributeChangedCallback(): void {
+    const chart = this.#chart;
+    if (chart === null) return;
+    const drawn = points(this);
+    chart.data.labels = drawn.map((p) => p.label);
+    const [series] = chart.data.datasets;
+    if (series !== undefined) series.data = drawn.map((p) => p.value);
+    chart.update();
+  }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: web-chart-markup -->
+```razor
+@* The server renders the points and the canvas; <x-chart> draws them, and a morph brings it newer points. *@
+<x-chart data-points="@Points" class="block h-64">
+    <canvas role="img" aria-label="Notes written each day"></canvas>
+</x-chart>
+```
+<!-- end-snippet -->
+
+A library that rearranges what the server rendered (SortableJS reordering a list) owns nothing: it sends what the reader
+did at once, through htmx, so what the server renders next is what the reader made. An attribute it leaves on the
+server's markup is named where it is (`data-client-owned="draggable"` on each item):
+
+<!-- snippet: web-sortable -->
+```ts
+import { htmx, LeveeElement } from 'levee';
+import Sortable from 'sortablejs';
+
+/**
+ * A list the reader reorders by dragging, around the list the server rendered inside a form: each drop sends the order
+ * (the form's fields, as the list now holds them) with htmx, so what the server renders next is the order the reader made.
+ */
+export default class XSortable extends LeveeElement {
+  protected connected(signal: AbortSignal): void {
+    const list = this.querySelector('ul, ol');
+    const form = this.closest('form');
+    if (!(list instanceof HTMLElement) || form === null) return;
+    const sortable = Sortable.create(list, { animation: 150, onEnd: () => htmx.trigger(form, 'sorted') });
+    signal.addEventListener('abort', () => sortable.destroy());
+  }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: web-sortable-markup -->
+```razor
+@* Each drop posts the order (On: the event that sends it). Sortable leaves draggable on the item it moved, which the item names, so a morph leaves it. *@
+<HxForm Post="@OrderNotes.For(Tenant)" On="sorted">
+    <x-sortable class="block">
+        <ul class="flex flex-col gap-2">
+            @foreach (var note in Notes)
+            {
+                <li id="order-@note.Id" data-client-owned="draggable" class="cursor-grab rounded-card bg-card p-4 text-card-foreground">
+                    <input type="hidden" name="id" value="@note.Id" />@note.Text
+                </li>
+            }
+        </ul>
+    </x-sortable>
+</HxForm>
+```
+<!-- end-snippet -->
+
+- **A library's global setup** (`Chart.register`, a locale, a plugin) runs in `connected`, where it's harmless to repeat,
+  never at the module's top level, which LEVEE028 refuses: a module loads whenever a page first needs it, so its top
+  level runs at no time the page chose. Setup that isn't harmless to repeat belongs to an element in the layout.
+- **What the element owns,** its class declares: `static override readonly owns = 'children'` for what the library
+  builds inside it, or the attributes it sets on itself (`'hidden aria-expanded'`). The element writes it into its
+  `data-client-owned` as it connects, so a morph leaves it; the attributes the server still renders (`data-points`)
+  reach the element through `observedAttributes`.
+- **Said in development:** a morph about to put back what a script changed inside an element that doesn't own it (a
+  canvas's size, a node a library added, text it wrote) is said in the console, once per element, naming the element and
+  what changed. A swap's own changes aren't a script's.
+- **A move keeps the library,** where the browser has `moveBefore`: a morph that reorders a list keeps each element
+  connected, so a chart isn't destroyed and drawn again. Give what a morph should match an `id` (`order-@note.Id`), so
+  it moves the node rather than morphing another into it.
+- **Its weight is the page's:** a library's chunk loads with its element, against the budget of every page that shows
+  it, in its own markup, its layouts, a component it renders, or a fragment it loads or its stream pushes
+  ([LEVEE034](rules.md#levee034-a-pages-script-stays-within-its-budget)); Chart.js is about 50 KB gzipped, over the
+  default 40 on its own, so a web that charts raises it, as this guide's web does for the chart its activity page's
+  region loads (`levee({ scriptBudget: 80 })`, above).
+
+## Styles and the theme
+
+A brand is a `LeveeTheme`: every role required, so one left out doesn't compile, each color light and, when it changes,
+dark:
+
+<!-- snippet: web-theme -->
+```csharp
+// The brand, as the roles every page's markup is styled by (bg-primary, rounded-card); a role left out doesn't compile.
+public static LeveeTheme Theme { get; } = new()
+{
+    Background = new ThemeColor("#ffffff", "#0b0b0f"),
+    Foreground = new ThemeColor("#111827", "#f3f4f6"),
+    Muted = "#f3f4f6",
+    MutedForeground = "#6b7280",
+    Card = new ThemeColor("#ffffff", "#16161d"),
+    CardForeground = new ThemeColor("#111827", "#f3f4f6"),
+    Primary = "#4f46e5",
+    PrimaryForeground = "#ffffff",
+    Secondary = "#e5e7eb",
+    SecondaryForeground = "#111827",
+    Accent = "#eef2ff",
+    AccentForeground = "#3730a3",
+    Destructive = "#b91c1c",
+    DestructiveForeground = "#ffffff",
+    Border = "#e5e7eb",
+    Input = "#d1d5db",
+    Ring = "#6366f1",
+    RadiusControl = "0.5rem",
+    RadiusCard = "0.75rem",
+    FontSans = "ui-sans-serif, system-ui, sans-serif",
+};
+```
+<!-- end-snippet -->
+
+`<ThemeVariables>` writes it into the layout's head as CSS variables (`--theme-color-primary`), before the stylesheet,
+so the first paint has every role. Levee's `theme.css` maps Tailwind's theme onto them with Tailwind's defaults removed:
+`bg-primary`, `text-muted-foreground`, `rounded-card` and `shadow-card` produce what the brand says, and a palette color
+(`bg-blue-500`) produces nothing. One stylesheet serves every brand, so a tenant's brand is another `LeveeTheme`. A
+`LeveeTheme` is a record: a web that differs from the app's brand in a role or two derives its own,
+`Brand.Theme with { Primary = new ThemeColor("#0f766e", "#14b8a6") }`, and keeps the rest. A role
+of the app's own (`chart-1`) goes in `Colors`, mapped in `main.css`'s `@theme` as `theme.css` maps these.
+
+A component's styles are Tailwind's classes in its markup; what a class can't say goes in `ui/src/main.css`. Scoped CSS
+(`Component.razor.css`) is refused, since Tailwind never sees it
+([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)). An element is inline, as the browser
+makes it, until its tag or `main.css` says otherwise (`<x-ago class="block">`).
+
+## Menus, tooltips and disclosures
+
+What HTML does natively takes no element: an element is for what HTML can't do. A menu, a hint the reader opens, a
+panel a button shows, is a `popover` its button opens with `popovertarget`: the browser opens it, puts it above the page,
+closes it on Escape or a click elsewhere, and returns focus to the button. CSS anchor positioning places it against the
+button, with no script: the button names itself an anchor (`style="anchor-name: --account-menu"`), the popover names it
+(`style="position-anchor: --account-menu"`) and is `anchored`, the theme's utility that puts it below the button and
+flips it where it doesn't fit. Where anchor positioning isn't supported, the popover stays where the browser puts one,
+centred over the page, and works the same.
+
+<!-- snippet: web-menu -->
+```razor
+@* A menu: the browser opens it from its button, closes it on Escape or a click elsewhere, and keeps it above the page. *@
+<button type="button" popovertarget="account-menu" style="anchor-name: --account-menu"
+        class="rounded-control border border-input px-3 py-1">Account</button>
+<nav id="account-menu" popover style="position-anchor: --account-menu"
+     class="anchored rounded-card bg-card p-2 text-card-foreground shadow-card">
+    <ul class="flex flex-col gap-1">
+        <li><a href="/settings" class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Settings</a></li>
+        @* A link that does something as it's followed is never fetched ahead of it. *@
+        <li><a href="/sign-out" data-no-prefetch class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Sign out</a></li>
+    </ul>
+</nav>
+```
+<!-- end-snippet -->
+
+A tooltip is a toggletip, a hint its button opens, so it works by touch and keyboard as well as by pointer:
+
+<!-- snippet: web-toggletip -->
+```razor
+@* A hint the reader opens: a popover shown against its button, light-dismissed, with no script. *@
+<button type="button" popovertarget="sync-hint" aria-label="About syncing" style="anchor-name: --sync-hint"
+        class="rounded-full border border-border px-2 text-sm text-muted-foreground">?</button>
+<p id="sync-hint" popover style="position-anchor: --sync-hint"
+   class="anchored max-w-xs rounded-card bg-card p-2 text-sm text-card-foreground shadow-card">
+    Notes save as you send them, and every open page shows them at once.
+</p>
+```
+<!-- end-snippet -->
+
+- **A disclosure** (more of a card, a section's details) is `<details>` and `<summary>`; **a dialog** that takes the page
+  is `<dialog closedby="any">`, which its button opens with `commandfor` and `command="show-modal"`, and Escape or a
+  click outside it closes, with no script, in WebKit as elsewhere ([the decision](decisions/web-dialog-light-dismiss.md)).
+- **Each popover's id is the page's,** and so is its anchor's name: one per menu, written with the record it belongs to
+  where a list repeats it (`--note-@note.Id`).
+- **A morph keeps it open:** whether a popover is open isn't an attribute, so a morph that keeps its node leaves it as
+  the reader has it.
+
+## htmx's defaults
+
+The runtime configures htmx once, for every web:
+
+- **Nothing a response carries runs as code:** `allowEval` and `allowScriptTags` off, and Levee's own morph extension,
+  since idiomorph's evaluates its configuration.
+- **A response's status decides its swap:** a 2xx or 3xx is swapped, a 204 isn't; a 422 is swapped where it was asked
+  for, as a form refused ([Failures and 422](#failures-and-422)); any other 4xx or 5xx isn't, and the layout's
+  `<levee-failure>` shows it.
+- **History comes from the server:** back and forward fetch the page again (`historyCacheSize` 0), since a snapshot can
+  hold what's no longer so, or a token from before a sign-in.
+- **A swapped element works at once:** `defaultSettleDelay` 0, so what's typed straight away isn't missed.
+- **An element's `hx-*` is its own:** attribute inheritance is off, so no `hx-target` or `hx-swap` comes from a
+  container it happens to sit in. `hx-ext` is still inherited.
+- **A morph is scoped:** `hx-ext="morph"` where one is used, which `HxRegion` and `HxButton` write with
+  `morph:innerHTML`; a morph with no extension around it is said in the console, and refused in development.
+- **A swap is a view transition** where the browser has them (`globalViewTransitions`), but for a reader who asked for
+  less motion ([Moving between pages](#moving-between-pages)); one cut short, by a newer swap or a navigation, is no page
+  error.
+
+The server's side of the conversation is `HtmxRequestExtensions` (`IsHtmx`, `WantsFragment`, `HtmxTrigger`) and
+`HtmxResponseExtensions` (`Trigger`, [typed](#events-a-response-raises); `HxRetarget`, `HxReswap`, `HxLocation`,
+`HxRedirect`, `HxRefresh`, `HxPushUrl`, `HxReplaceUrl`).
+
+## Moving between pages
+
+Two things the browser does for a web that asks, on by default, with nothing for a page to write:
+
+- **What changes, cross-fades.** Every swap htmx makes (a morph, a boosted navigation, a fragment) runs as a view
+  transition (`document.startViewTransition`) where the browser has one, and a navigation from one page to another does
+  too, by `@view-transition { navigation: auto; }`, which `<ViteAssets />` writes inline as the head's first rule: the
+  page a navigation arrives at has to have opted in by its first render, or Chromium skips the transition the page it
+  left started, so the opt-in is never a stylesheet's, which may not have loaded by then. Neither runs for a reader
+  whose system asks for less motion (`prefers-reduced-motion`), and a browser without them changes the page at once, as
+  before. One swap that shouldn't animate (a list a stream refreshes every second) says `transition:false` in its
+  `hx-swap`; a web turns them all off with `LeveeWebOptions.ViewTransitions`, and `<ViteAssets />` then writes no
+  opt-in, only `<meta name="levee-view-transitions" content="off">` for the runtime.
+- **The next page is fetched as the reader reaches for it.** `<ViteAssets />` writes the page's speculation rules: a
+  same-origin link is prefetched as the pointer rests on it, or it's pressed (`moderate`), so the page it goes to is
+  there by the click. Never a link marked `data-no-prefetch` or inside one, which is how a link that does something as
+  it's followed (a sign-out) says so, nor one htmx sends with another verb (`hx-post`, `hx-delete`) or boosts, whose
+  fetch a prefetched navigation can't serve. `LeveeWebOptions.Prefetch` turns it off, or makes it `Conservative` (as
+  it's pressed) or `Eager`.
+
+A Content-Security-Policy that limits inline scripts allows the rules with `'inline-speculation-rules'` in its
+`script-src`.
+
+## A page that waits on the platform
+
+A page is sent at once. What it shows that waits on the platform (a report, a chart, a count) is a region that asks for
+itself once the page is shown, saying so until it's answered: an `HxRegion` with what it says meanwhile, its fragment
+sending the operation ([Fragments](#fragments)):
+
+<!-- snippet: web-waits -->
+```razor
+@page "/{tenant}/activity"
+
+<main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
+    <h1 class="font-heading text-2xl font-semibold">Activity</h1>
+    @* The page is sent at once; what waits on the platform asks for itself once it's shown, and says so until it's answered. *@
+    <HxRegion Get="@NoteActivity.For(Tenant)" class="rounded-card bg-card p-4 text-card-foreground">
+        <p class="text-muted-foreground">Counting notes...</p>
+    </HxRegion>
+</main>
+
+@code {
+    [Parameter] public string Tenant { get; set; } = "";
+}
+```
+<!-- end-snippet -->
+
+Blazor's streaming rendering (`[StreamRendering]`) is refused in a web
+([LEVEE025](rules.md#levee025-a-web-renders-on-the-server-statically)): the page it sends holds what it rendered
+before its first await, and the rest comes after `</html>` as an update only Blazor's script applies, which a Levee web
+doesn't load, so the page would show its placeholder for good, and so would a boosted navigation to it. A fragment
+(a `[Fragment]`, `LeveeResults.Fragment<T>()`, `Fragments.RenderAsync<T>()`) is always rendered whole, whatever it awaits
+([the decision](decisions/web-stream-rendering.md)).
+
+## Live pages
+
+A page follows a subscription over one stream, opened as the page's caller. Each time the subscription says something
+changed, the stream renders the fragment a region shows, on the server, as the page's caller, and pushes it; the region
+morphs it in, with no fetch of its own.
+
+Start from what `dotnet levee generate live` writes, the whole of it in one web, building clean and tested:
+
+```sh
+dotnet levee generate operation notes.watch WatchNotes --subscription --result NoteView --scoped-by Tenant --access member --summary "..."
+dotnet levee generate operation notes.list ListNotes --result "IReadOnlyList<NoteView>" --scoped-by Tenant --access member --summary "..."
+dotnet levee generate live Notes --from WatchNotes          # --web Site when the app has more than one
+```
+
+- **The list,** `NotesList` (`Fragment<IReadOnlyList<NoteView>>` at `/notes/{tenant}/list`), loading the list operation
+  that takes what the subscription takes, each item's members shown plainly to restyle. None is refused with the
+  command that writes it: the page's first paint and every push load the same read, as the page's caller, so the list
+  is an operation of its own rather than the subscription's opening read, which would open a stream per render.
+- **The stream,** `NotesLive` (its `SseEvent`, `Changed`, and `MapNotesLive()`, mapped in `Program.cs` before the
+  pages): `/notes/{tenant}/stream`, pushing the list on each change, as below.
+- **The page,** `/notes/{tenant}`: the list its first paint, inside an `<HxRegion Push>` inside the page's `<HxLive>`.
+- **A test** in the app's tests: the page renders the list; its stream, opened as the page wrote it, sends nothing when
+  nothing changed, pushes the list again for a change the stubbed platform streams, and for a write between the page's
+  render and the stream's opening.
+  Its fixtures are each item as the platform writes it, a value for every member the contract language allows (a
+  nullable one too, a list one item, a nested record, a choice's first case, a value object's primitive); a member it
+  can't make one of (a value object held to a pattern, a type Contracts doesn't declare) is a method the fixture calls,
+  named for the member and throwing until it's written, which the command's output names.
+
+The subscription's positional members are the page's route (text, a `Guid`, an `int`, a `long`); one that takes more
+(a filter) is refused, a page written by hand that follows a signal instead (below). The handlers are left to write:
+the subscription's watch, read, follow ([Subscriptions](subscriptions.md)) and the list's read; a write that signals
+what the subscription watches is what makes the page change. The endpoint it maps, as the docs' web writes it:
+
+<!-- snippet: web-live -->
+```csharp
+// One stream per page, as its caller: each change renders the list as the page's caller and pushes it.
+app.MapGet("/{tenant}/notes/live", (string tenant, LeveeClient platform) =>
+    platform.Live(new WatchNotes(tenant), LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant))));
+```
+<!-- end-snippet -->
+
+The page opens it once, `<HxLive Stream="...">`, and a region inside follows its event,
+`<HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed">`, as [the page above](#you-write) does: its content
+is the first paint, and the stream pushes the list again when notes change.
+
+- **Current from the moment it opens.** What the subscription yields as it opens (its handler's read of what is, before
+  it follows its signals) is skipped, up to where the platform says it follows
+  ([`following`](subscriptions.md#over-http)); a handler that watches no signals is following from its first item. The
+  page's first paint says on the stream's URL what each pushed region's fragment loaded (`levee-seen`, a digest of its
+  data, written by `<HxLive>` once the region's fragment has loaded), and once the subscription follows, the stream
+  renders each pushed fragment and sends it only if its data isn't what the page showed: a write that committed after
+  the page rendered and before the stream opened is shown, and nothing is sent when nothing did. It costs one render of
+  the fragment per open, as the page's caller. A pushed region with no content is filled by that same push, rather than
+  fetched beside the stream, whose fetch could read what's older than the stream's opening; a region that follows a
+  signal is signalled once, as it fetches what the stream can't render
+  ([the decision](decisions/web-fragments-pushed-over-the-stream.md)).
+- **A burst is one push.** Changes that come within `LeveeWebOptions.LiveCoalesce` (20 ms) of the first are sent once:
+  one render, one swap, however many notes a write touched.
+- **Push, or fetch again.** A region's fragment is pushed when its URL is the page's for as long as the page is open (its
+  route's values, the page's own). One whose fragment depends on what the reader changes after the page loaded (a filter,
+  a page of results) follows a signal instead, `LiveEvent.Changed(NoteEvents.Changed)` and
+  `<HxRegion ... Live="@NoteEvents.Changed">`, and fetches itself again with its own URL: a round trip more per change.
+  Both are rendered as the page's caller, and cost the server one render per open page per change.
+- **HTML made as it goes** (a reply as it's written) is `LiveEvent.Html(event, html)`, rendered with
+  `Fragments.RenderAsync<T>()` from each item, `client.Live(subscription, item => ...)`, and added to the end of an
+  `<HxFeed Html="@event">`. Every item is sent, those it opens with too: the feed shows only what the stream sends.
+- **One stream per page,** which every live element on it shares; a page that opens more is said in the console in
+  development.
+- **Ended for a reason that may pass** (the platform out of reach), the browser opens it again after
+  `LeveeWebOptions.LiveRetry`, and the page is brought up to date once it follows, since what changed meanwhile isn't
+  known: a push, or a signal.
+- **Ended for good** (the caller signed out or lost access, at a recheck), its last event is `levee:closed` with the
+  problem: the browser closes it rather than open it again, and `<levee-failure>` shows why. A push whose fragment is
+  refused ends it the same way. The platform rechecks an open stream as it does any other
+  ([Subscriptions](subscriptions.md#opening-and-rechecking)).
+- **Held to the browser's caller, not only its credential.** The stream keeps the credential it opened with, which the
+  platform rechecks; the browser's sign-in can change under it (signed out, or another member signed in in another tab),
+  which only the browser's next request carries. So `<HxLive>` says on the stream's URL whom the page was rendered for
+  (`levee-caller`, a digest of who their claims say they are), the stream won't open as anyone else, and every
+  `LeveeWebOptions.LiveRecheck` (30 s, the platform's own interval) it asks the browser who's signed in there now
+  (`levee:recheck`, which the runtime answers at `/_levee/live/recheck` with its cookies). Someone else, or no one: its
+  last event is `levee:closed`, `live.caller_changed`, nothing more is read or pushed for whoever it was, and the page
+  loads again as whoever is signed in, or as no one. A browser that doesn't answer before the next recheck has its stream
+  ended, to open again, which checks as it opens. A page rendered for no one is asked nothing: it shows what anyone may.
+- **Kept open through proxies:** an idle stream sends a keep-alive every `LeveeWebOptions.LiveKeepAlive`.
+- **A pushed list's rows have stable ids.** The morph matches what the push brings to what the page holds by `id`, then
+  by position: a row inserted above, with no ids, is matched to the next row's place, and the button the reader focused
+  becomes the new row's, the next Enter pressing it. So each row's id is its identity's, and each control in it is the
+  row's and its own: `<li id="@($"notes-{item.Id}")">`, `<HxButton Post="..." id="@($"notes-{item.Id}-archive")">`. The
+  components take an `id` as written, which the morph keeps the element by, focus and all; a component's attribute
+  takes one expression, so the id is an interpolated string, never `notes-@item.Id`. `generate live`, `generate action`
+  and `generate form` write each, from the row's `Id` (or the first member named for one), and their tests check a push
+  keeps them.
+
+### Actions on a live list's rows
+
+A button on each row (archive it, mark it done, set its status) holds four things at once: the version the reader saw,
+the post's answer, the change it signals, and the list the stream pushes after it. `dotnet levee generate action`
+writes them as one shape, over a page `generate live` wrote:
+
+```sh
+dotnet levee generate action Archive --on Notes --operation ArchiveNote --confirm "Archive this note?"
+dotnet levee generate action MarkDone --on Notes --operation MarkNote --set State=Done
+```
+
+- **The post fragment,** `Archive` (`Fragment<TResult>` at `/notes/{tenant}/{id:guid}/{version}/archive`), sending the
+  operation as the page's caller. Its input is filled from the page's route (`Tenant`), the row (each member the row
+  has by name: `Id`), each `--set` (an enum, a bool, a number, text or a `Guid` every row's button sends) or its
+  default. The version its caller saw is the row's `Version`, whatever the operation names it: the member its
+  `ExpectedVersion` reads (`uint IVersionedOperation.ExpectedVersion => Version;`, or a getter returning another
+  member), the positional `uint ExpectedVersion` that implements it as it's declared, or, on an operation that isn't
+  versioned, a member named `ExpectedVersion`. What none of them fills is refused, naming the member, with its `Fix:`
+  (suggesting `--set` only for a member `--set` writes); so is a row value no URL carries, a versioned operation whose
+  row has no `Version` of its type, and a `--set` of the version, which would be no reader's.
+- **Its answer is the list read again,** `<NotesList Tenant="@Tenant" />`, as the page's caller: the button's region is
+  the list's `<HxRegion>`, which it morphs. The stream pushes the same render when the write's signal comes, so the
+  action's answer and the push agree, whichever lands first.
+- **The button,** `<HxButton Post="@Archive.For(Tenant, item.Id, item.Version)" id="@($"notes-{item.Id}-archive")">`,
+  at the end of each row of `NotesList`: its URL is the row's, so each push renders it with the version the row has now,
+  and the next press sends that one; its id is the row's and its own, so focus on it stays on it as rows come and go.
+- **A stale version** (`store.stale`: the note changed since the reader saw it) changes nothing, and is answered as the
+  list read again with the row as it is now and why above it, 422, which htmx swaps where it was asked for: the fragment
+  returns `Refuse("version", "...")` for it. **A refusal** (the platform's validation failure) is answered the same way
+  with the platform's message, as `Http.Refuse` answers a form. Any other failure is the page's `<levee-failure>`.
+- **A test** in the app's tests: the button sends the row's identity and version and is answered with the list read
+  again, the change it makes is pushed with the button at the row's new version, a stale version answers the row as it
+  is now, and a refusal what the platform said. Its `StubPlatform` refuses an operation (`Refuse(operation, error)`) and
+  keeps what each was sent (`Inputs`).
+
+A button whose operation takes what no row has (a filter, a text the reader types) is a form instead
+([Failures and 422](#failures-and-422)), which `generate form` writes.
+
+## Failures and 422
+
+A form is an `HxForm` posting to a fragment, and is answered in its own place. Refused by the web or by the platform,
+it comes back as it was sent, 422, saying what's wrong. Start from what `dotnet levee generate form` writes, building
+clean and tested:
+
+```sh
+dotnet levee generate form NewNote --operation CreateNote --on Notes   # --web Site when the app has more than one
+```
+
+- **The post fragment,** `NewNote` (`Fragment<TResult>` at the page's route and `/new-note`), sending the operation as
+  the page's caller. Its input is the page's route (`Tenant`; its scope is never a field), each `--set`, and a field per
+  member the reader types, by its type: text an input, a number one of `type="number"`, a date, a time or an instant
+  their own (a `datetime-local` read as UTC), a `bool` a checkbox, an enum a select, a value object that parses text
+  (`static bool TryParse(string? text, out T value)`, an `email` or `uri` `Format` its input's type) an input. A
+  `Guid Id` is the form's own, hidden, fresh each time it's shown and kept across a 422, so a form sent twice is the
+  operation's own conflict. A member with a default no field takes is left to it; any other member is refused, with
+  its `Fix:`, and so is an operation held to a version, which a blank form has none of (a row's action sends one).
+- **Each field read as text,** then as its member's type: one that doesn't read is refused beside it, with what was
+  typed kept, before anything is sent.
+- **The form,** `NewNoteForm` (an `HxForm`), each field named by the key the platform names its member by, so a
+  refusal marks it: `Refused.For("text")` matches the handler's `text` or `Text`, and `$.text`, the path of an input
+  the platform couldn't read. A refusal naming no field it shows is said above it.
+- **Done,** it raises `NewNoteEvents.Sent`, an `HxEvent<NewNoteSent>` carrying what was sent (an enum or a value object
+  as its text), and a toast, and answers the form fresh. An element listens with
+  `this.on(document, 'new-note-sent', ...)`, typed by the build ([Events a response raises](#events-a-response-raises)).
+- **On the page** `--on` names: after an existing page's heading, or a new page whose route carries the operation's
+  scope (`/notes/{tenant}`). Without `--on` it's placed nowhere, and the command says what to put where.
+- **A test** in the app's tests: a valid submit sends the operation, each field by its key, and raises the event; a
+  refused one answers 422 with the error beside its field and what was typed kept; and each key the platform may refuse
+  a member by marks its field.
+
+What it writes is the shape below, which a form written by hand keeps:
+
+<!-- snippet: web-form -->
+```razor
+@attribute [Fragment("/{tenant}/notes", Method = FragmentMethod.Post)]
+@inherits Fragment<NoteView>
+@inject LeveeClient Platform
+
+@if (Refused is not null)
+{
+    <NoteForm Tenant="@Tenant" Id="@Id" Text="@Text" Refused="@Refused" />
+}
+else
+{
+    <NoteForm Tenant="@Tenant" />
+}
+
+@code {
+    [Parameter] public string Tenant { get; set; } = "";
+
+    // A post's other parameters are its form's fields, by name.
+    [Parameter] public Guid Id { get; set; }
+
+    [Parameter] public string? Text { get; set; }
+
+    // Refused by the web or by the platform (a validation failure), the form comes back as it was sent, 422, each error by
+    // its field; any other failure fails the render, as OrFail does.
+    protected override async Task<Result<NoteView>> LoadAsync(CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(Text))
+        {
+            return Refuse("text", "Write something first.");
+        }
+        var created = await Platform.SendAsync(new CreateNote(Id, Tenant, Text), ct);
+        if (created.IsSuccess)
+        {
+            Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
+                .Trigger(NoteEvents.Saved, new NoteSaved(created.Value.Id, created.Value.Text, created.Value.CreatedAt));
+        }
+        return created;
+    }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: web-form-markup -->
+```razor
+@* Posts to SaveNote, and is answered in its own place: the form again, refused or fresh. *@
+<HxForm Post="@SaveNote.For(Tenant)" class="flex flex-col gap-2">
+    @* The note's id, kept across a 422: sent twice, it conflicts rather than writes a second note. *@
+    <input type="hidden" name="id" value="@Id" />
+    <label for="note-text" class="text-sm font-medium">Note</label>
+    <textarea id="note-text" name="text" aria-invalid="@(Error is null ? "false" : "true")" aria-describedby="note-text-error"
+              class="rounded-control border border-input bg-background p-2">@Text</textarea>
+    @if (Error is not null)
+    {
+        <p id="note-text-error" class="text-sm text-destructive">@Error</p>
+    }
+    <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Save</button>
+</HxForm>
+
+@code {
+    [Parameter, EditorRequired] public string Tenant { get; set; } = "";
+
+    [Parameter] public Guid Id { get; set; } = Guid.NewGuid();
+
+    [Parameter] public string? Text { get; set; }
+
+    [Parameter] public FormRefusal? Refused { get; set; }
+
+    // The text's own error, or what the platform said of the whole when it named no field.
+    private string? Error => Refused is null ? null : Refused.For("text") ?? Refused.Message;
+}
+```
+<!-- end-snippet -->
+
+- **The post fragment answers each case:** a success the form fresh; a refusal the form again, 422, its load's
+  validation failure, the platform's (its `Fields` each error by the field's path) or the web's own
+  (`return Refuse("text", "Write something first.")`), as `Refused`, a `FormRefusal` the form reads,
+  `Refused.For("text")` beside its field; any other failure fails the render, as `.OrFail()` does,
+  `LeveeResults.Failure(error)`. Refused, it has no `Data`, so its markup asks `Refused` first. A post fragment that
+  sends nothing refuses the same way with `Http.Refuse("text", "...")` in `OnInitialized`, and `Http.Refuse(error)` takes
+  a platform's failure. An endpoint of the app's own (a post from elsewhere) answers the same way with
+  `LeveeResults.Answer(result, ok, invalid)` and `LeveeResults.Invalid<TForm>()`.
+- **A failure, to htmx,** is the problem (`application/problem+json`) at its kind's status, which `<levee-failure>`
+  shows with its trace. Signed out, the page reloads so the sign-in takes over. **To a whole page** it's the status
+  alone, for the app's status pages (`UseStatusCodePagesWithReExecute`).
+- **Focus follows the refusal:** `<levee-focus>` moves to the first field marked `aria-invalid="true"` in the form the
+  answer brought, whose description is its error: the element htmx settled, never the form the swap took away.
+- **A form sent twice is written once:** the note's id is the form's, rendered with it and kept across a 422, so a
+  second submit of the same note is the operation's own conflict. A transient failure is the `LeveeClient`'s to retry,
+  under the idempotency key it keeps across attempts ([A typed client](clients.md#a-typed-client)); a retry wrapped
+  around it sends the write again under another key.
+
+## Signing in
+
+The web holds its user's session, and the platform decides who they are. The web signs its user in (its own cookie,
+over the app's identity provider) and keeps the access token the sign-in saved; `ForwardCredentials`, in the shared Web
+project, sends it with each platform call as a bearer token (`await http.GetTokenAsync("access_token")`) when the
+caller signed in, and nothing when they didn't, so what anyone may do goes through as no one, with or without an
+identity provider configured. The Host authenticates the token and makes the principal (`Authentication.Principal`, a
+`Member` of the token's tenant, as the scaffold writes it). No web decides who anyone is, and a browser never sends the
+platform a credential of its own.
+
+Before the identity provider is wired, Development has a stand-in for both sides, which `generate web` and `new` write.
+The mechanism is Levee's; what a caller is (a subject and a tenant, an org and a workspace, a subject alone) is the app's,
+named in the web and read by the Host's own code ([the decision](decisions/web-development-sign-in.md)):
+
+- **The web:** `AddAuthentication().AddLeveeDevelopmentSignIn(fields)` and `app.MapLeveeDevelopmentSignIn()`.
+  `/_levee/sign-in` asks for each field, no password, and signs you in with a cookie holding a Development token that
+  carries them, which `ForwardCredentials` forwards as it would the provider's. Each field is a claim the Host reads,
+  named as the identity provider's token names it: the scaffold's are `new("sub", "Subject", "ada")` and
+  `new("tenant", "Tenant", "acme")` (a name, a label, what the form holds before you type). A field left empty is
+  left out; none at all is the form again. `POST /_levee/sign-out` signs out. The cookie is named for the web
+  (`.Levee.DevelopmentSignIn.<ApplicationName>`): an app's webs all run on localhost in development, where a browser
+  sends each the cookies the others set, so signing into one never signs you out of another.
+- **The Host:** `AddAuthentication().AddLeveeDevelopment()` and `app.UseAuthentication()` before `MapLeveeOperations`:
+  a Development token is the caller, each field a claim of its name. The delegate `MapLeveeOperations` takes makes the
+  principal from the claims, the same delegate production's token goes through, so an app with another shape changes
+  the web's fields and its `Authentication.Principal` together. An org's workspace, say, is
+  `AddLeveeDevelopmentSignIn(new("sub", "Subject"), new("org", "Organization"), new("workspace", "Workspace"))` on
+  the web and a principal made from the claims `sub`, `org` and `workspace` on the Host; an app with no tenants asks
+  for `sub` alone.
+- **Only in Development.** Each is registered behind `builder.Environment.IsDevelopment()`, and each refuses to start
+  anywhere else ([startup checks](reference/startup-checks.md#security)): the token is unsigned, whoever a request says it
+  is. Outside Development the same places hold the app's own: the web's cookie with OpenID Connect (`SaveTokens`, so the
+  same `ForwardCredentials` forwards its access token) and the Host's `JwtBearer` validating it, with
+  `MapInboundClaims = false` so its claims keep the names the mapping reads. Both packages
+  (`Microsoft.AspNetCore.Authentication.OpenIdConnect` in the web, `Microsoft.AspNetCore.Authentication.JwtBearer` in
+  the Host) are ASP.NET Core's, and so is what they bring, so a web takes them without `<LeveeAllowedReferences>`
+  (LEVEE008):
+
+<!-- snippet: web-sign-in -->
+```csharp
+// The sign-in is the app's own: its cookie over the identity provider, saving the access token ForwardAccessToken sends.
+builder.Services.AddAuthentication(options =>
+    {
+        options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
+        options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
+    })
+    .AddCookie()
+    .AddOpenIdConnect(options =>
+    {
+        options.Authority = builder.Configuration["Identity:Authority"];
+        options.ClientId = builder.Configuration["Identity:ClientId"];
+        options.ClientSecret = builder.Configuration["Identity:ClientSecret"];
+        options.ResponseType = "code";
+        options.SaveTokens = true;
+        options.MapInboundClaims = false;
+    });
+```
+<!-- end-snippet -->
+
+<!-- snippet: host-sign-in -->
+```csharp
+// The access token a web's sign-in saved and forwards, validated against the identity provider; its claims keep their names.
+builder.Services.AddAuthentication().AddJwtBearer(options =>
+{
+    options.Authority = builder.Configuration["Identity:Authority"];
+    options.Audience = builder.Configuration["Identity:Audience"];
+    options.MapInboundClaims = false;
+});
+```
+<!-- end-snippet -->
+
+- **No sign-in at all:** a `--public` web, and every web `new` writes for a Host that serves no HTTP, forwards no
+  credentials and registers no sign-in.
+
+## Antiforgery
+
+Every request that isn't a GET carries the page's antiforgery token, whatever it binds: `<ViteAssets />` writes it into a
+meta tag, and the runtime sends it as a header on each request htmx makes. A plain form (no htmx) carries it as
+Blazor's `<AntiforgeryToken />`. Without it, or with one no longer valid, the request is refused 400,
+`antiforgery.invalid` ([error codes](reference/errors.md)), and nothing it would have sent reaches the platform.
+
+- **A sign-in mid-page** hands the page a token for its new caller: `HttpContext.RotateAntiforgery(user)` in the
+  endpoint that signed in, so the next request isn't refused.
+- **A post from elsewhere** (a payment provider's return) is an endpoint that says so, `DisableAntiforgery()`.
+- **Each web's cookie is its own,** `.Levee.Antiforgery.<ApplicationName>` (`IHostEnvironment.ApplicationName`), so two
+  webs on localhost, whose key rings differ, never read each other's token. A web that names the cookie itself
+  (`AddAntiforgery(o => o.Cookie.Name = ...)`) keeps its name.
+- **The key ring** that protects the tokens and the sign-in's cookie is the web's own state, kept where it composes,
+  so every instance reads the same keys and a restart doesn't sign anyone out:
+
+<!-- snippet: web-key-ring -->
+```csharp
+// The key ring is the framework's own state (antiforgery, cookies), not the app's: the web keeps it itself.
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(builder.Configuration["Keys:Directory"]!))
+    .ProtectKeysWithCertificate(X509CertificateLoader.LoadPkcs12FromFile(builder.Configuration["Keys:Certificate"]!, builder.Configuration["Keys:Password"]));
+```
+<!-- end-snippet -->
+
+`PersistKeysTo*`, `ProtectKeysWith*` and `UnprotectKeysWithAnyCertificate` (a certificate rotated out) may make the
+directory and the certificate in their arguments; anything else a web reads is still held
+([LEVEE012](rules.md#levee012-the-core-and-a-web-do-no-io-of-their-own)).
+
+## When not to use Levee.Web
+
+Levee.Web renders on the server, and that suits what most screens are: forms, lists, dashboards, live status. Each one
+shows what the platform answered and sends what the reader did, and the server stays the one source of what a page
+shows. Some screens don't fit that. An editor-heavy screen has rich local state, and every keystroke changes a large
+model the browser holds (a document editor, a diagram, a spreadsheet). A round trip per change is too slow for it, and a
+morph would fight it. Such a screen takes one of two shapes:
+
+- **An island in an element,** inside a Levee web. A component library (Preact, React, Lit) renders the screen into
+  the element's children, which the element owns (`static override readonly owns = 'children'`), so a morph leaves
+  them. The element mounts it in `connected(signal)` and unmounts it as the signal aborts. Everything around the island
+  stays server-rendered: the page, the form that saves it, the list it came from.
+- **A separate frontend,** a project of the `Web` role that doesn't reference `Levee.Web` (a Vite and React app, served
+  by its own host). It's still thin: the role holds its references, its packages and its I/O, so it reaches the
+  platform only through `Levee.Client`. `Levee.Web`'s rules don't apply, since it references nothing they hold.
+
+An island is the element's own: it starts from what the server rendered, a field of the form it's in, writes its model
+back to that field, and the form saves it with htmx:
+
+<!-- snippet: web-island -->
+```ts
+import { LeveeElement } from 'levee';
+import { h, render } from 'preact';
+import { useState } from 'preact/hooks';
+
+interface Props {
+  readonly initial: readonly string[];
+  readonly changed: (paragraphs: readonly string[]) => void;
+}
+
+/** The island's own model: paragraphs the reader adds and edits, held in the browser as they type. */
+function Paragraphs({ initial, changed }: Props) {
+  const [paragraphs, setParagraphs] = useState(initial);
+  const update = (next: readonly string[]): void => {
+    setParagraphs(next);
+    changed(next);
+  };
+  return h('div', { class: 'flex flex-col gap-2' }, [
+    ...paragraphs.map((text, index) =>
+      h('textarea', {
+        key: index,
+        value: text,
+        'aria-label': `Paragraph ${index + 1}`,
+        class: 'rounded-control border border-input bg-background p-2',
+        onInput: (event) => update(paragraphs.map((p, i) => (i === index ? (event.currentTarget as HTMLTextAreaElement).value : p))),
+      }),
+    ),
+    h('button', { type: 'button', class: 'self-start text-sm text-primary', onClick: () => update([...paragraphs, '']) }, 'Add a paragraph'),
+  ]);
+}
+
+/**
+ * An island: a screen whose every keystroke changes a model the browser holds, rendered by Preact into the children the
+ * element owns. It starts from the field the server rendered, writes back to it, and the form it's in saves it with htmx.
+ */
+export default class XEditor extends LeveeElement {
+  // Preact renders what's inside, so a morph that brings the page up to date leaves it as the reader has it.
+  static override readonly owns = 'children';
+
+  protected connected(signal: AbortSignal): void {
+    const field = this.querySelector('textarea[name]');
+    const island = this.querySelector<HTMLElement>('[data-island]');
+    if (!(field instanceof HTMLTextAreaElement) || island === null) return;
+    field.hidden = true;
+    const changed = (paragraphs: readonly string[]): void => {
+      field.value = paragraphs.join('\n\n');
+    };
+    render(h(Paragraphs, { initial: field.value.split(/\n{2,}/), changed }), island);
+    // Unmounted with the connection: a swap that takes the element away ends the island with it.
+    signal.addEventListener('abort', () => render(null, island));
+  }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: web-island-markup -->
+```razor
+@* The server renders the field and the form; <x-editor> mounts the island over the field, and the form saves what it wrote. *@
+<HxForm Post="@SaveNote.For(Tenant)" class="flex flex-col gap-2">
+    <input type="hidden" name="id" value="@Id" />
+    <x-editor class="block">
+        <textarea name="text" aria-label="Note" class="rounded-control border border-input bg-background p-2"></textarea>
+        <div data-island></div>
+    </x-editor>
+    <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Save</button>
+</HxForm>
+```
+<!-- end-snippet -->
+
+- **LEVEE031 holds the web's own code, not a library's.** An element never writes HTML or builds DOM itself
+  (`innerHTML`, `document.createElement`). What a library renders into children the element owns is the library's, as
+  Chart.js's canvas is, and it escapes what it renders. The island's components describe what to render (`h('textarea',
+  ...)`), and Preact makes it.
+- **The other rules still hold the island.** It fetches nothing of its own (LEVEE032): it starts from what the server
+  rendered and saves through the form htmx posts. Its library's weight counts against the budget of every page that
+  shows it (LEVEE034). This one is about 6 KB gzipped, Preact and its hooks included. React with its DOM renderer is
+  45 KB or more, over the default budget on its own, so a web that takes it raises the budget on purpose.
+- **Keep the island small.** Only the part where every keystroke matters is the island: the editor, not the page around
+  it, its navigation or its save. A screen that grows islands until little is left server-rendered is the second shape,
+  and is better written as one.
+
+## What holds it
+
+- **The `Web` role, whatever a web renders with:** its references are Kernel, Contracts, Client and other webs, never
+  Application, Domain, an adapter, `Levee.Http`, `Levee.AspNetCore` or `Levee.Mcp`
+  ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)); its packages are an allowlist of what serving
+  pages takes, so a vendor's SDK, EF Core, Npgsql or Polly fails the build
+  ([LEVEE008](rules.md#levee008-the-core-and-a-web-reference-only-the-packages-they-may)); it does no I/O of its own but
+  the key ring ([LEVEE012](rules.md#levee012-the-core-and-a-web-do-no-io-of-their-own)). Why: [a web is a driving
+  adapter](decisions/a-web-is-a-driving-adapter.md).
+- **`Levee.Web`'s rules, in a project that references it.** In the build: static rendering, never streamed
+  ([LEVEE025](rules.md#levee025-a-web-renders-on-the-server-statically)), no scoped CSS
+  ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)), every tag its element and every
+  element its tag ([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)), htmx
+  wired by its components to typed fragments and to the page's stream, never by hand, each fragment's route one its URL
+  can be written for, each value a parameter, and each event a response raises typed for an element
+  ([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments);
+  [the decision](decisions/web-htmx-is-typed.md)), what a component shows loaded before it renders, never awaited in
+  `OnInitializedAsync` ([LEVEE036](rules.md#levee036-a-component-loads-what-it-shows-before-it-renders);
+  [the decision](decisions/web-fragments-load-first.md)), the scripts' rules, LEVEE026 and LEVEE028 to LEVEE033, and
+  the web's TypeScript, `tsc` against the events the build wrote, above; `dotnet publish` checks its TypeScript again
+  before `vite build`. In Levee's Vite plugin, as Vite serves and `vite build` and `dotnet publish` bundle: the scripts'
+  rules again, and a page's budget, LEVEE034, which only a bundle can measure.
+- **At start:** Node.js present and new enough, pnpm (or corepack) when the web's packages are installed, the web's Vite
+  project where it's looked for, and, outside Development,
+  Vite's manifest with every file it links ([startup checks](reference/startup-checks.md#webs)); and no Development
+  sign-in, on the web or the Host, outside Development ([startup checks](reference/startup-checks.md#security)).
+- **In the browser:** a tag with no element, a morph with no extension and a page with more than one stream are said in
+  the console, and in development, a morph putting back what a script changed in an element that doesn't own it. The
+  class names a web's markup uses aren't checked against the theme yet
+  ([open](decisions/web-design-system-class-check.md)). Levee's own tests hold the runtime in Chromium, Firefox and
+  WebKit ([the decision](decisions/web-browser-scenarios.md)).
+
+## Your choice
+
+- **The theme:** each web's `LeveeTheme`, and a role of the app's own in `Colors`.
+- **The budget:** `levee({ scriptBudget: n })` in `vite.config.ts`, raised only for what has to run in the browser.
+- **The prefix:** a web's elements' tags (`x-` by default, as its files name them; `<LeveeElementPrefix>` before its
+  first).
+- **The sign-in:** the authentication handler is the app's (a cookie, OpenID Connect saving its tokens), and so is the
+  Host's (`JwtBearer`); `ForwardCredentials` forwards the access token the sign-in saved, and the platform makes the
+  caller from it ([Signing in](#signing-in)). Development's stand-in is Levee's, and holds only there; what it asks for
+  is the app's.
+- **Where Vite runs, and how long it may take:** [`LeveeWebOptions`](reference/options.md#leveeweboptions).
+- **A live page's burst:** `LeveeWebOptions.LiveCoalesce`, how long a stream waits for changes that come together.
+- **View transitions and prefetch:** on, `LeveeWebOptions.ViewTransitions` and `LeveeWebOptions.Prefetch` (`None`,
+  `Conservative`, `Moderate`, `Eager`); one swap's `transition:false`, one link's `data-no-prefetch`.
+- **What an element owns:** its class's `static owns`, or `data-client-owned` on the markup, per element.
+- **The package manager:** pnpm, as Levee writes it; an app that commits npm's or yarn's lockfile instead is installed
+  with that manager ([the decision](decisions/web-packages-are-one-pnpm-workspace.md)).
+- **Another stack:** a web that renders with something else (React, Razor Pages) holds the `Web` role all the same, its
+  references, packages and I/O; `Levee.Web`'s rules hold only a project that references it
+  ([When not to use Levee.Web](#when-not-to-use-leveeweb)).
+
+## Not here
+
+- [A web with more than one Vite entry](decisions/web-one-script-and-one-stylesheet.md): one script and one
+  stylesheet; a page's own script is an element, its own styles Tailwind's classes or `main.css`.
+- [A web's element tags checked across every project that renders its markup](decisions/web-markup-checked-in-the-webs-own-razor.md):
+  an element lives with the markup that shows it, in the web whose `ui/` builds it.
+- [A default `display: block` for every element](decisions/web-element-display-default.md): say it on the tag, or in
+  `main.css`.
+- [A page streamed as it renders](decisions/web-stream-rendering.md): the page is sent at once, and what waits on the
+  platform is a region that asks for itself (`<HxRegion Get="@...">`).
+- [A tooltip shown on hover, with no script](decisions/web-hover-tooltips.md): a toggletip, a popover its button opens;
+  `title` for a plain hint.
+- [An editor-heavy screen rendered in the browser](decisions/web-editor-heavy-screens.md): an island in an element
+  that owns its children, or a separate frontend under the `Web` role
+  ([When not to use Levee.Web](#when-not-to-use-leveeweb)).

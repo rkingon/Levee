@@ -219,6 +219,17 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Conflict)]
     public const string IdempotencyReplayed = "idempotency.replayed";
 
+    /// <summary>A web refused a request that isn't a GET without its page's antiforgery token, or with one no longer valid (a sign-in since): reload the page.</summary>
+    [LeveeCode(ErrorKind.Validation, Web = true)]
+    public const string AntiforgeryInvalid = "antiforgery.invalid";
+
+    /// <summary>
+    /// A web ended a live page's stream because the browser's caller isn't the one the page was opened as: signed out, or
+    /// signed in as someone else since. The page loads again as whoever is signed in now.
+    /// </summary>
+    [LeveeCode(ErrorKind.Unauthenticated, Web = true)]
+    public const string CallerChanged = "live.caller_changed";
+
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, Cancelled, NotImplemented,
@@ -232,6 +243,12 @@ public static class LeveeErrors
 internal sealed class LeveeCodeAttribute(ErrorKind kind) : Attribute
 {
     public ErrorKind Kind { get; } = kind;
+
+    /// <summary>
+    /// A web answers it, never an operation: it stays out of <see cref="LeveeErrors.All"/>, so no operation counts as
+    /// declaring it and no catalog lists it.
+    /// </summary>
+    public bool Web { get; init; }
 }
 
 public readonly record struct Unit

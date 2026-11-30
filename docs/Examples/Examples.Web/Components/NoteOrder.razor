@@ -1,0 +1,21 @@
+@* begin-snippet: web-sortable-markup *@
+@* Each drop posts the order (On: the event that sends it). Sortable leaves draggable on the item it moved, which the item names, so a morph leaves it. *@
+<HxForm Post="@OrderNotes.For(Tenant)" On="sorted">
+    <x-sortable class="block">
+        <ul class="flex flex-col gap-2">
+            @foreach (var note in Notes)
+            {
+                <li id="order-@note.Id" data-client-owned="draggable" class="cursor-grab rounded-card bg-card p-4 text-card-foreground">
+                    <input type="hidden" name="id" value="@note.Id" />@note.Text
+                </li>
+            }
+        </ul>
+    </x-sortable>
+</HxForm>
+@* end-snippet *@
+
+@code {
+    [Parameter, EditorRequired] public string Tenant { get; set; } = "";
+
+    [Parameter, EditorRequired] public IReadOnlyList<NoteView> Notes { get; set; } = [];
+}

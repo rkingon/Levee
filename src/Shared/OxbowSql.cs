@@ -32,9 +32,35 @@ internal static class OxbowSql
     public const string SystemSetting = "levee.system";
     public const string CallerScopeSetting = "levee.caller_scope";
 
-    /// <summary>Oxbow's tables, then <see cref="Guard"/>: what <c>dotnet levee db schema --jobs</c> installs.</summary>
-    public static string Sql =>
-        string.Join("\n", OxbowSchema.GetMigrations(0).Select(m => $"-- Oxbow schema version {m.Version}\n{m.Sql}")) + "\n" + Guard();
+    /// <summary>
+    /// Oxbow's tables, then <see cref="Guard"/>: what <c>dotnet levee db schema --jobs</c> installs. Safe to run again: each of
+    /// Oxbow's migrations runs only where the version Oxbow records is below it, so tables at this release's version are
+    /// left as they are and older ones are migrated up to it.
+    /// </summary>
+    public static string Sql => Migrations() + "\n" + Guard();
+
+    private static string Migrations()
+    {
+        var steps = OxbowSchema.GetMigrations(0).Select(m => m.Sql.Contains("$oxbow$", StringComparison.Ordinal) || m.Sql.Contains("$levee$", StringComparison.Ordinal)
+            ? throw new InvalidOperationException($"Oxbow's schema version {m.Version} holds a dollar quote Levee wraps it in.")
+            : $"""
+                if installed < {m.Version} then
+                  -- Oxbow schema version {m.Version}
+                  execute $oxbow${m.Sql}$oxbow$;
+                end if;
+              """);
+        // Read dynamically: a plpgsql expression naming the table is planned whole, so a missing one would fail it.
+        return $"""
+            do $levee$
+            declare installed int := 0;
+            begin
+              if to_regclass('public.oxbow_migration') is not null then
+                execute 'select coalesce(max(version), 0) from public.oxbow_migration' into installed;
+              end if;
+            {string.Join("\n", steps)}
+            end $levee$;
+            """;
+    }
 
     /// <summary>
     /// What holds the app's role to enqueuing, on Oxbow's installed tables, as the owner: after Oxbow's migrations, wherever
@@ -227,7 +253,7 @@ internal static class OxbowSql
         create policy levee_oxbow_worker on public.{prefix}job to {jobs} using (true) with check (true);
         """);
 
-    /// <summary>Oxbow's tables, the guard, and the job table named for processes' keys: <c>LeveeJobsSchema.Create</c>, and <c>db schema --jobs</c>.</summary>
+    /// <summary>Oxbow's tables, the guard, and the job table named for processes' keys, safe to rerun: <c>LeveeJobsSchema.Create</c>, and <c>db schema --jobs</c>.</summary>
     public static string Create(string schema)
     {
         Named(schema, nameof(schema));

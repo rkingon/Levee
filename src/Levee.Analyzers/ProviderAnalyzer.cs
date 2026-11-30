@@ -8,7 +8,8 @@ namespace Levee.Analyzers;
 
 /// <summary>
 /// LEVEE023: a vendor is called only through its typed provider client. In an Adapter or Infrastructure project nothing
-/// holds or uses a type that sends HTTP, but a provider's registration setting its client's properties; a
+/// holds or uses a type that sends HTTP, but a provider's registration setting its client's properties (in a Web, LEVEE012:
+/// nothing does, but the LeveeClient's registration setting its client's); a
 /// <c>ProviderClient&lt;T&gt;</c> sends only from one of the declared actions of a <c>T</c> it names (a type parameter
 /// names none), the compiler naming the action; no two actions share a method's or an action's name; a keyed action sends
 /// a request that carries its key, written in the send and made of what it was handed, and no other action sends one; and a vendor's
@@ -35,7 +36,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     private const int ByKey = 2;
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.RawHttp, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.KeyMissing,
+        ImmutableArray.Create(Descriptors.RawHttp, Descriptors.WebIo, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.KeyMissing,
             Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyFresh, Descriptors.KeyRewritten, Descriptors.KeyShared, Descriptors.KeyCulture);
 
     public override void Initialize(AnalysisContext context)
@@ -49,7 +50,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             {
                 return;
             }
-            if (role is Role.Adapter or Role.Infrastructure)
+            if (role is Role.Adapter or Role.Infrastructure or Role.Web)
             {
                 var http = new Http(start.Compilation);
                 start.RegisterOperationAction(c => Known.Unless(c, () => http.OnUsed(c, role)),
@@ -72,7 +73,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     /// The client a provider's registration configures, set (<c>http =&gt; http.BaseAddress = ...</c>): a property of the
     /// parameter of the lambda handed to <c>AddLeveeProvider</c>'s <c>configure</c>. Anything else done with it (a call) is a use.
     /// </summary>
-    private static bool Configures(IPropertyReferenceOperation property)
+    private static bool Configures(IPropertyReferenceOperation property, Role role)
     {
         if (Unwrapped(property.Instance) is not IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.AnonymousFunction } lambda })
         {
@@ -83,7 +84,9 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             if (at is IAnonymousFunctionOperation function && SymbolEqualityComparer.Default.Equals(function.Symbol, lambda))
             {
                 return function.Parent is IDelegateCreationOperation { Parent: IArgumentOperation { Parameter.Name: "configure", Parent: IInvocationOperation registration } }
-                    && registration.TargetMethod.Name == "AddLeveeProvider" && registration.TargetMethod.ContainingType.ToDisplayString() == Registration;
+                    && (registration.TargetMethod.Name, registration.TargetMethod.ContainingType.ToDisplayString()) == (role == Role.Web
+                        ? ("AddLeveeClient", "Levee.Client.LeveeClientServiceCollectionExtensions")
+                        : ("AddLeveeProvider", Registration));
             }
         }
         return false;
@@ -181,11 +184,12 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         var named = $"{caller?.ContainingType?.Name}.{caller?.Name}";
         if (Acts(caller) is { } acts && acts != ByKey)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyUnneeded, invocation.Syntax.GetLocation(), named));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyUnneeded, invocation.Syntax.GetLocation(), named, ActionName(caller)));
         }
         else if (Sent(invocation, client) is null)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyDiscarded, invocation.Syntax.GetLocation(), named));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyDiscarded, invocation.Syntax.GetLocation(), named, "<yourClient>",
+                invocation.Arguments.FirstOrDefault()?.Value.Syntax.ToString() ?? "<yourSendId>"));
         }
         if (invocation.Arguments.FirstOrDefault()?.Value is not { } key)
         {
@@ -193,7 +197,13 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         }
         if (Refused(key, caller) is var (part, why))
         {
-            context.ReportDiagnostic(Diagnostic.Create(why, part.Syntax.GetLocation(), named, part.Syntax.ToString()));
+            var (owner, member) = part switch
+            {
+                IPropertyReferenceOperation { Property: { ContainingType.TypeKind: not TypeKind.Interface } property } => (property.ContainingType.Name, property.Name),
+                IFieldReferenceOperation { Field: { ContainingType.TypeKind: not TypeKind.Interface } field } => (field.ContainingType.Name, field.Name),
+                _ => ("<YourRequest>", "<YourKey>"),
+            };
+            context.ReportDiagnostic(Diagnostic.Create(why, part.Syntax.GetLocation(), named, part.Syntax.ToString(), owner, member));
         }
         var body = Body(invocation);
         foreach (var parameter in key.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
@@ -293,7 +303,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         }
         if (!Carries(request))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyMissing, invocation.Syntax.GetLocation(), $"{action.ContainingType?.Name}.{action.Name}"));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyMissing, invocation.Syntax.GetLocation(), $"{action.ContainingType?.Name}.{action.Name}",
+                invocation.Instance?.Syntax.ToString() ?? "<yourClient>", ActionName(action)));
         }
     }
 
@@ -482,6 +493,11 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>What <paramref name="method"/> does at the vendor (a value of <c>Levee.Http.Acts</c>), or null when it isn't an action.</summary>
+    /// <summary>The name an action is declared by, [ProviderAction("name", ...)], for a fix that declares it again.</summary>
+    private static string ActionName(ISymbol? method) =>
+        method?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == ActionAttribute)?.ConstructorArguments.FirstOrDefault().Value as string
+            ?? "<your-action>";
+
     private static int? Acts(ISymbol? method) =>
         method?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == ActionAttribute) is { ConstructorArguments.Length: 2 } action
             && action.ConstructorArguments[1].Value is int acts
@@ -544,16 +560,20 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
                 IObjectCreationOperation { Type: INamedTypeSymbol type } when Sends(type) => $"new {type.Name}",
                 IInvocationOperation i => Member(i.TargetMethod, i.TargetMethod.ReturnType),
                 IMethodReferenceOperation m => Member(m.Method, m.Method.ReturnType),
-                IPropertyReferenceOperation p when !Configures(p) => Member(p.Property, p.Property.Type),
+                IPropertyReferenceOperation p when !Configures(p, role) => Member(p.Property, p.Property.Type),
                 IFieldReferenceOperation f => Member(f.Field, f.Field.Type),
                 IEventReferenceOperation e => Member(e.Event, e.Event.Type),
                 _ => null,
             };
             if (used is not null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.RawHttp, context.Operation.Syntax.GetLocation(), used, role));
+                context.ReportDiagnostic(Raw(role, context.Operation.Syntax.GetLocation(), used));
             }
         }
+
+        // A web reaches no vendor, so what it sends is its own I/O, not a provider client bypassed.
+        private static Diagnostic Raw(Role role, Location location, string used) =>
+            role == Role.Web ? Diagnostic.Create(Descriptors.WebIo, location, used) : Diagnostic.Create(Descriptors.RawHttp, location, used, role);
 
         /// <summary>A member of a sender's, an extension over one, or one that hands one back: named as its owner's.</summary>
         private string? Member(ISymbol member, ITypeSymbol result)
@@ -581,7 +601,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             {
                 if (Held(heldType) is { } raw && symbol.Locations.FirstOrDefault() is { IsInSource: true } location && !Known.IsLeveeGenerated(location.SourceTree))
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.RawHttp, location, $"{type.Name}.{symbol.Name}, a {raw.Name},", role));
+                    context.ReportDiagnostic(Raw(role, location, $"{type.Name}.{symbol.Name}, a {raw.Name},"));
                 }
             }
         }

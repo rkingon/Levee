@@ -54,9 +54,12 @@ internal static class Probe
     /// <param name="Exe">An executable, not a library.</param>
     /// <param name="WarningsAsErrors">TreatWarningsAsErrors, as the solution builds: a compiler warning (a null dereference) is an error.</param>
     /// <param name="Files">More files of the project beside the source, each at its path.</param>
+    /// <param name="AdditionalFiles">The project's additional files by path (its .razor markup, a web's element files), as the build gives the analyzers and the generators.</param>
+    /// <param name="Razor">C# as Razor generates it from the project's markup, by path: compiled and analyzed, but seen by no other generator, as Razor's output isn't.</param>
     public sealed record Settings(string Role, IReadOnlyDictionary<string, string>? Properties = null, IReadOnlyList<string>? NoWarn = null,
         bool Documented = false, IReadOnlyDictionary<string, string>? Config = null, bool Exe = false, string? Path = null, bool WarningsAsErrors = false,
-        IReadOnlyDictionary<string, string>? Files = null);
+        IReadOnlyDictionary<string, string>? Files = null, IReadOnlyDictionary<string, string>? AdditionalFiles = null,
+        IReadOnlyDictionary<string, string>? Razor = null);
 
     public static async Task<Output> CompileAsync(Settings settings, string source, string assembly = "Probe", params MetadataReference[] references)
     {
@@ -75,10 +78,12 @@ internal static class Probe
             properties["LeveeRole"] = settings.Role;
         }
         var options = new BuildOptions(properties, settings.Config ?? new Dictionary<string, string>());
-        CSharpGeneratorDriver.Create([new OperationGenerator().AsSourceGenerator()], optionsProvider: options, parseOptions: parse)
+        ImmutableArray<AdditionalText> additional = [.. (settings.AdditionalFiles ?? new Dictionary<string, string>()).Select(f => (AdditionalText)new Additional(f.Key, f.Value))];
+        CSharpGeneratorDriver.Create([new OperationGenerator().AsSourceGenerator(), new FragmentGenerator().AsSourceGenerator(), new EventGenerator().AsSourceGenerator()], additional, parse, options)
             .RunGeneratorsAndUpdateCompilation(compilation, out var generated, out var generatorErrors);
+        generated = generated.AddSyntaxTrees((settings.Razor ?? new Dictionary<string, string>()).Select(f => CSharpSyntaxTree.ParseText(f.Value, parse, path: f.Key)));
         var analyzers = Analyzers;
-        var analyzed = await generated.WithAnalyzers([.. analyzers], new AnalyzerOptions([], options)).GetAllDiagnosticsAsync();
+        var analyzed = await generated.WithAnalyzers([.. analyzers], new AnalyzerOptions(additional, options)).GetAllDiagnosticsAsync();
         return new Output(generated, [.. generatorErrors.Concat(analyzed).Where(d => d.Severity == DiagnosticSeverity.Error)]);
     }
 
@@ -86,6 +91,14 @@ internal static class Probe
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         return references.Where(r => r is not PortableExecutableReference { FilePath: { } path } || seen.Add(Path.GetFileName(path)));
+    }
+
+    private sealed class Additional(string path, string text) : AdditionalText
+    {
+        public override string Path { get; } = path;
+
+        public override Microsoft.CodeAnalysis.Text.SourceText GetText(CancellationToken cancellationToken = default) =>
+            Microsoft.CodeAnalysis.Text.SourceText.From(text);
     }
 
     private sealed class BuildOptions(IReadOnlyDictionary<string, string> properties, IReadOnlyDictionary<string, string> config) : AnalyzerConfigOptionsProvider

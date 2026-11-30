@@ -1,0 +1,12 @@
+@attribute [Fragment("/notes/{id:guid}/unpin", Method = FragmentMethod.Post)]
+@inherits Fragment<Unit>
+@inject LeveeClient Platform
+
+<NoteList />
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    protected override Task<Result<Unit>> LoadAsync(CancellationToken ct) =>
+        Platform.SendAsync(new PinNote("acme", Id, Pinned: false), ct);
+}

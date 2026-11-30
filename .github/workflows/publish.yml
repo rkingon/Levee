@@ -28,6 +28,10 @@ jobs:
       - run: dotnet test tests/Levee.Analyzers.Tests -c Release --no-build
       - run: dotnet test tests/Levee.Cli.Tests -c Release --no-build
       - run: dotnet test tests/Levee.Docs.Tests -c Release --no-build
+      - run: pwsh tests/Levee.Web.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium firefox webkit
+      - run: dotnet test tests/Levee.Web.Tests -c Release --no-build
+        env:
+          LEVEE_BROWSERS: required
       - run: dotnet test tests/Sample/Sample.Tests -c Release --no-build
       - run: dotnet test tests/Levee.IntegrationTests -c Release --no-build
       - run: dotnet test docs/Examples/Examples.Tests -c Release --no-build

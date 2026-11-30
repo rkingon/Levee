@@ -29,7 +29,7 @@ public sealed class CodeRules : DiagnosticAnalyzer
         "CreateAsyncScope", "CreateInstance", "GetServiceOrCreateInstance", "CreateFactory");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.WallClock, Descriptors.Transaction, Descriptors.ScopeSetting, Descriptors.ServiceLocation, Descriptors.SideConnection, Descriptors.OperationConnection, Descriptors.HandlerClock, Descriptors.HelperClock,
+        ImmutableArray.Create(Descriptors.WallClock, Descriptors.WebWallClock, Descriptors.Transaction, Descriptors.ScopeSetting, Descriptors.ServiceLocation, Descriptors.SideConnection, Descriptors.OperationConnection, Descriptors.HandlerClock, Descriptors.HelperClock,
             Descriptors.SeparateContextReach, Descriptors.ByName, Descriptors.Reflected, Descriptors.SignalByHand, Descriptors.ProcessSends, Descriptors.PrincipalMade, Descriptors.PrincipalHeld, Descriptors.ProjectionCaller,
             Descriptors.OwnerRun, Descriptors.CatalogByHand, Descriptors.StoredShape, Descriptors.JobQueueReach, Descriptors.OxbowChannel);
 
@@ -55,6 +55,8 @@ public sealed class CodeRules : DiagnosticAnalyzer
             start.RegisterSyntaxNodeAction(OnGeneratedAttributeWritten, SyntaxKind.Attribute);
             start.RegisterSymbolAction(OnProcess, SymbolKind.NamedType);
             start.RegisterSymbolAction(c => OnHandlerClock(c, role), SymbolKind.NamedType);
+            // A Client's or a Web's principal goes nowhere: it holds no dispatcher, and the platform makes the caller from the
+            // credentials it forwards.
             if (role is Role.Kernel or Role.Contracts or Role.Domain or Role.Application or Role.Adapter or Role.Projection)
             {
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnPrincipalMade(c, role)), OperationKind.ObjectCreation, OperationKind.With);
@@ -103,7 +105,7 @@ public sealed class CodeRules : DiagnosticAnalyzer
         };
         if (clock)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WallClock, context.Operation.Syntax.GetLocation(), $"{property.ContainingType!.Name}.{property.Name}"));
+            context.ReportDiagnostic(Diagnostic.Create(role == Role.Web ? Descriptors.WebWallClock : Descriptors.WallClock, context.Operation.Syntax.GetLocation(), $"{property.ContainingType!.Name}.{property.Name}"));
         }
         else if (ReflectionProperties.Contains(property.Name) && owner is "System.Type" or "System.Reflection.TypeInfo")
         {
@@ -1010,7 +1012,7 @@ public sealed class CodeRules : DiagnosticAnalyzer
         // CreateVersion7() with no time of its own reads the wall clock.
         if (method.Name == "CreateVersion7" && method.Parameters.Length == 0 && method.ContainingType.ToDisplayString() == "System.Guid")
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WallClock, context.Operation.Syntax.GetLocation(), "Guid.CreateVersion7()"));
+            context.ReportDiagnostic(Diagnostic.Create(role == Role.Web ? Descriptors.WebWallClock : Descriptors.WallClock, context.Operation.Syntax.GetLocation(), "Guid.CreateVersion7()"));
             return;
         }
         if (role != Role.Tool && ((TransactionMembers.Contains(method.Name) && IsPersistence(method.ContainingType))

@@ -74,7 +74,7 @@ internal static class ContractLanguage
     {
         Shape.Record => null,
         Shape.Value => $"names {name} as a case, which is a value object: the wire writes a case as an object carrying its $type, and a value "
-            + "object is one scalar. Fix: make the case a plain positional record holding the value, record X(V Value)",
+            + "object is one scalar. Fix: make the case a plain positional record holding the value, record <YourCase>(<YourValue> Value)",
         Shape.Enum => $"names {name} as a case, which is an enum. Fix: make the case a plain positional record",
         _ => $"names {name} as a case, which is itself a choice. Fix: name each of its records as a case of this one",
     };
@@ -92,7 +92,7 @@ internal static class ContractLanguage
         if (flags)
         {
             return "is [Flags]: the wire would write a combination of its members as their names joined by commas, which no catalog shows and no "
-                + "caller can name. Fix: a set of them is a list of a plain enum, List<X>";
+                + "caller can name. Fix: a set of them is a list of a plain enum, List<<YourEnum>>";
         }
         if (attribute is not null)
         {
@@ -126,11 +126,11 @@ internal static class ContractLanguage
         }
         if (choice)
         {
-            return "retires a name, but a choice's cases own the members. Fix: retire the name on the record of the case that had it, " + Retirement("score");
+            return "retires a name, but a choice's cases own the members. Fix: retire the name on the record of the case that had it, " + Retirement("<your-old-name>");
         }
         if (retired.Any(string.IsNullOrWhiteSpace))
         {
-            return "retires a blank name, which no member was written under. Fix: name the wire name the removed member had, " + Retirement("score");
+            return "retires a blank name, which no member was written under. Fix: name the wire name the removed member had, " + Retirement("<your-old-name>");
         }
         foreach (var name in retired)
         {

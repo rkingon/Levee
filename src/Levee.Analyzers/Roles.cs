@@ -16,6 +16,7 @@ internal enum Role
     Composition,
     Host,
     Client,
+    Web,
     Projection,
     Tool,
     Test,
@@ -44,16 +45,18 @@ internal static class Roles
         [Role.Host] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure, Role.Composition,
             Role.Client, Role.Projection),
         [Role.Client] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Client),
+        // A process serving pages, beside Client: it reaches the platform over the wire, and shares plumbing with other webs.
+        [Role.Web] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Client, Role.Web),
         // An app's own public API: it sees the contract and reaches the application only through the dispatcher.
         [Role.Projection] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Projection),
         // A process run as the database's owner (migrations, role bootstrap): it sees what a Host does, nothing sees it.
         [Role.Tool] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure, Role.Composition),
         [Role.Test] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure, Role.Composition,
-            Role.Host, Role.Client, Role.Projection, Role.Tool, Role.Test, Role.TestSupport),
+            Role.Host, Role.Client, Role.Web, Role.Projection, Role.Tool, Role.Test, Role.TestSupport),
         // What several test projects share (fixtures, fakes, a harness): held to no code rule, as a test isn't, and
         // referenced by tests alone, so nothing that ships can carry it.
         [Role.TestSupport] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure,
-            Role.Composition, Role.Host, Role.Client, Role.Projection, Role.Tool, Role.TestSupport),
+            Role.Composition, Role.Host, Role.Client, Role.Web, Role.Projection, Role.Tool, Role.TestSupport),
     }.ToImmutableDictionary();
 
     /// <summary>What each role holds, beside what it may reference: the roles reference page is read from both.</summary>
@@ -68,6 +71,7 @@ internal static class Roles
         [Role.Composition] = "The composition root hosts share: settings bound into records, hosted services, the generated catalog. Optional: without one, the Host is the root.",
         [Role.Host] = "A process: it composes (or takes the Composition project's) and drives. It names nothing of Application's or Domain's. A Host that sees no Application (it calls one through an SDK) composes nothing.",
         [Role.Client] = "Thin consumers over the wire, through `Levee.Client`.",
+        [Role.Web] = "A process serving pages, or the plumbing several webs share. Reaches the platform only through `Levee.Client`: no `Levee.Http`, `Levee.AspNetCore` or `Levee.Mcp` (LEVEE002); packages only of ASP.NET Core's, `Levee.Client`'s and OpenTelemetry's, and pure libraries allowed by name (LEVEE008); no I/O of its own but data protection's key ring (LEVEE012). Composes its own process; sees no Application, so drives none.",
         [Role.Projection] = "The app's own public API: routes it designs (resources, versions), mapped onto operations and sent through the `Dispatcher`, failing through `LeveeProblems`. It can't see Application, Domain or adapters, so it holds no logic of theirs. A Host or Composition maps it, supplying the caller as a delegate (`MapSharedNote(http => ...)`, as `MapLeveeOperations` takes one): a Projection makes no principal (LEVEE021), even for a link's token, which the delegate turns into a principal scoped to what it opens.",
         [Role.Tool] = "A process run as the database's owner: migrations, the role bootstrap. Owns its transaction (LEVEE004 doesn't apply); otherwise held like a Host, but binds only the ports it references, as a test does, and needs the setting only of a port it resolves. One that sends the app's operations references the Composition and calls its registration (`AddX`) alone, never its mapping (`MapX`): a Composition that maps a Projection is still the Tool's to reference, so long as the Tool names nothing of the Projection's (LEVEE002, which holds what the Tool's own code names: a Composition method that maps on its behalf isn't seen). Nothing references it (LEVEE017).",
         [Role.Test] = "Also a composition root.",
@@ -84,19 +88,25 @@ internal static class Roles
     /// <summary>The roles that are the app's core: pure, no I/O, nothing past the BCL and abstractions.</summary>
     public static bool IsInner(Role role) => role is Role.Kernel or Role.Contracts or Role.Domain or Role.Application;
 
-    /// <summary>The roles that compose: they alone may take the system clock and locate services.</summary>
-    public static bool Composes(Role role) => role is Role.Composition or Role.Host or Role.Tool;
+    /// <summary>
+    /// The roles that compose: they alone may take the system clock and locate services. A Web composes its own process,
+    /// though there's no application in it to compose.
+    /// </summary>
+    public static bool Composes(Role role) => role is Role.Composition or Role.Host or Role.Tool or Role.Web;
 
     /// <summary>
     /// The roles that may reference Levee.Http: an adapter calls a vendor, Infrastructure holds what several share, and what
-    /// composes them sees it through them. The core and a client reach no vendor; a Projection reaches only the dispatcher.
+    /// composes them sees it through them. The core, a client and a web reach no vendor; a Projection reaches only the dispatcher.
     /// </summary>
     public static bool MayReachVendors(Role role) =>
         role is Role.Adapter or Role.Infrastructure or Role.Composition or Role.Host or Role.Tool || IsTest(role);
     /// <summary>What a Tool may have among its references, through a Composition, so long as it names nothing of it (LEVEE002).</summary>
     public static bool ToolMayCarry(Role role) => role is Role.Client or Role.Projection;
 
-    /// <summary>The processes: they drive the application only through the dispatcher (LEVEE013).</summary>
+    /// <summary>
+    /// The processes: they drive the application only through the dispatcher (LEVEE013). A Web drives none: it sees no
+    /// Application, and sends over the wire.
+    /// </summary>
     public static bool Drives(Role role) => role is Role.Host or Role.Tool;
 
     public static string? Declared(AnalyzerConfigOptions options) =>
@@ -128,7 +138,8 @@ internal static class Known
 {
     /// <summary>Levee's own generated output, by where the generator puts it: everything else generated is held to the rules.</summary>
     public static bool IsLeveeGenerated(SyntaxTree? tree) =>
-        tree?.FilePath.Replace('\\', '/').Contains("Levee.Analyzers.OperationGenerator/") == true;
+        tree?.FilePath.Replace('\\', '/') is { } path
+        && (path.Contains("Levee.Analyzers.OperationGenerator/") || path.Contains("Levee.Analyzers.FragmentGenerator/") || path.Contains("Levee.Analyzers.EventGenerator/"));
 
     // .NET's own source generators, each assembly with its generator types. Their output silences warnings wholesale (the
     // regex generator's is a bare #pragma warning disable) and holds none of the app's code.

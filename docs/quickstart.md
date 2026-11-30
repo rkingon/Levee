@@ -30,10 +30,32 @@ What the app is made of beyond a project per role is a flag each:
 | `--no-jobs` | No Oxbow: no queue worked, no `Levee.Oxbow`, the pipeline test's Postgres without Oxbow's tables. |
 | `--composition` | A Composition project: the registration every Host shares (`Add<Name>(services, configuration)`), the access policy in it. Without one, the Host is the root. |
 | `--tool` | A Tool project: the process that migrates as the database's owner. |
+| `--web NAME` | A web, `src/<Name>.<NAME>`, written as `dotnet levee generate web` writes one; once per web (`--web Site --web Admin`). The first also writes `src/<Name>.Web`, what the webs share, and the app's pnpm workspace (`pnpm-workspace.yaml`, and `package.json` pinning pnpm, at its root), which each web joins. A web needs Node.js 20.19 or 22.12 and later, and pnpm (or corepack), to run, not to build. |
 | `--output DIR` | Where, if not `./<Name>`. A directory in use is refused before anything is written. |
 | `--package-source SOURCE` | A feed beside nuget.org (a local one, as trials use), written to the app's `nuget.config`. |
 | `--no-build` | Write the app only; `dotnet tool restore && dotnet build` later. A restore or build that fails leaves the app in place and names the command to rerun. |
 | `--ask`, `--defaults` | On a terminal, `new` with no name asks each choice, naming its flag, then prints the command that says it all; `--ask` asks though the name was given. It never asks without a terminal (an agent, CI), or with `--defaults`. |
+
+## One command to a signed-in page
+
+With Docker running, an app made with a web (`--web Portal`) is one command from a page:
+
+```sh
+dotnet levee dev
+```
+
+It builds the app, starts a Postgres for it in Docker (`levee-acme-billing-dev`, kept between runs), sets that database up
+as its owner would, then runs the Host and each web under `dotnet watch`, the Host connected as the app's role. Open the
+web it lists, sign in at `/_levee/sign-in` with any subject and tenant (Development's stand-in for the app's identity
+provider, asking for the claims the scaffold's Host reads, the app's to change), and its pages send operations as that
+member. Nothing needs configuring first: a Host with no
+`ConnectionStrings:Postgres` gets the development database, one that has its own keeps it, and outside Development a Host
+with none refuses to start, saying which setting to set ([Postgres](postgres.md#in-development)).
+
+The scaffold has no migration yet, so that first `dev` makes Levee's schema and Oxbow's tables itself. The app's first
+migration still starts with `migrationBuilder.AddLeveeSchema()`, as production needs, then its tables and their policies
+([Migrations](postgres.md#migrations)); the next `dotnet levee dev` applies it over the database it made, keeping what's
+in it: `AddLeveeSchema` makes only what's missing.
 
 ## The CLI
 
@@ -66,7 +88,8 @@ dotnet levee db grants app_role --jobs-role jobs_role   # the runtime role's gra
 `app_role` and `jobs_role` are two logins the owner creates first, neither a superuser nor bypassing row-level
 security, owning nothing: the Host connects as the first (`ConnectionStrings:Postgres`), and Oxbow works the queue as
 the second (`ConnectionStrings:Jobs`), a credential only a process that works queues holds
-([the jobs role](jobs.md#the-jobs-role)).
+([the jobs role](jobs.md#the-jobs-role)). In development `dotnet levee dev` runs all of this for you, as `app` and
+`jobs`; these are for the database the app deploys to.
 
 When you need them:
 
@@ -74,6 +97,12 @@ When you need them:
 - **A vendor's adapter** starts from the port it implements, declared first in Application
   ([Vendor calls](providers.md#you-write)); then `dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads`
   previews it, and `--write` writes it.
+- **A web** (a site, an admin): `dotnet levee generate web Site` writes one, reaching the platform only through its typed
+  client, with its Vite project, its pages and their tests (`--public` for a site no one signs in to); then
+  `dotnet levee dev` runs every Host and web at once under `dotnet watch` ([Webs](web.md)).
+- **A live page** follows a subscription: `dotnet levee generate live Notes --from WatchNotes` writes the list, the stream
+  pushing it as the subscription says it changed, the page and its test, in the app's web
+  ([Live pages](web.md#live-pages)).
 
 [The CLI reference](reference/cli.md) has every command and option.
 
@@ -110,6 +139,7 @@ A build the tool starts that stalls is killed, and the command fails with what i
 | `Levee.Oxbow` | Oxbow enlisted in Levee's unit of work: every job inserted in the operation's transaction, and operations themselves as jobs. |
 | `Levee.AspNetCore` | Levee's catalog over HTTP: every operation at POST /ops/{name}, no logic of its own. |
 | `Levee.Client` | A typed client for a Levee platform's /ops: send an operation, get its Result, over HTTP, typed by a Contracts project's catalog. |
+| `Levee.Web` | A web's plumbing: Razor components rendered on the server, htmx with idiomorph, Vite run by dotnet watch and built by dotnet publish, a theme the server emits, live pages over a subscription, and scripts as light-DOM elements, held by rules in the build and in Vite. |
 | `Levee.Http` | Outbound provider calls for a Levee platform's adapters: a typed client per vendor through IHttpClientFactory, each action safe to repeat by nature or by the vendor's idempotency key, so retries are Levee's, the vendor's failures as Levee's, and an event per attempt. |
 | `Levee.Mcp` | Levee's catalog over MCP: a tool per operation, through the dispatcher, no logic of its own. |
 | `Levee.Cli` | dotnet levee: print an agent's brief, scaffold a Levee app, generate operations and vendors' adapters, list and publish the catalog and hold the build to it, print the database's schema and grants. |
@@ -117,5 +147,6 @@ A build the tool starts that stalls is killed, and the command fails with what i
 <!-- end-generated -->
 
 `MapLeveeOperations` (`/ops`) is the platform's own surface, for its own clients and agents, which reach it through
-`Levee.Client` ([Clients, catalog & MCP](clients.md)). A public API, with routes, versions and a contract outside customers
-rely on, is the app's to design, in a `Projection` project ([The shape of an app](shape.md#roles)).
+`Levee.Client` ([Clients, catalog & MCP](clients.md)), as a web's pages do ([Webs](web.md)). A public API, with routes,
+versions and a contract outside customers rely on, is the app's to design, in a `Projection` project
+([The shape of an app](shape.md#roles)).

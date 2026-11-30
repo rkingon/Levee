@@ -1,0 +1,24 @@
+@* begin-snippet: web-fragment *@
+@attribute [Fragment("/{tenant}/notes/list")]
+@inherits Fragment<IReadOnlyList<NoteView>>
+@inject LeveeClient Platform
+
+<ul class="flex flex-col gap-2">
+    @foreach (var note in Data)
+    {
+        @* Its id is the note's, which a push's morph matches the row by. *@
+        <li id="@($"note-{note.Id}")" class="rounded-card bg-card p-4 text-card-foreground shadow-card">
+            <p>@note.Text</p>
+            <NoteTime At="@note.CreatedAt" />
+        </li>
+    }
+</ul>
+
+@code {
+    [Parameter, EditorRequired] public string Tenant { get; set; } = "";
+
+    // Sent as the page's caller before the list renders: the markup reads Data, loaded; a failure is answered as the browser should see it.
+    protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct) =>
+        Platform.SendAsync(new ListNotes(Tenant), ct);
+}
+@* end-snippet *@

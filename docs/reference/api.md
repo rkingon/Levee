@@ -294,6 +294,8 @@ there to write it with.
 
 - `static All { get; } -> System.Collections.Generic.IReadOnlySet<string!>!`
 - `const AnswersOnce = "operation.answers_once" -> string!`: The operation answers once, subscribed to as if it streamed: send it.
+- `const AntiforgeryInvalid = "antiforgery.invalid" -> string!`: A web refused a request that isn't a GET without its page's antiforgery token, or with one no longer valid (a sign-in since): reload the page.
+- `const CallerChanged = "live.caller_changed" -> string!`: A web ended a live page's stream because the browser's caller isn't the one the page was opened as: signed out, or signed in as someone else since. The page loads again as whoever is signed in now.
 - `const CallerUnconfirmed = "caller.unconfirmed" -> string!`: A stream's caller couldn't be confirmed as it was rechecked (an identity lookup that failed or timed out): open it again.
 - `const CallerUnscoped = "scope.caller" -> string!`: A caller-scoped operation's caller carries no scope.
 - `const Cancelled = "operation.cancelled" -> string!`: The caller cancelled before the operation ended: it was rolled back. What `IOperationOutcome` is told.
@@ -544,7 +546,7 @@ there to write it with.
 - `Subject { get; init; } -> string?`: The principal's subject: a surrogate id, never a person's name or address.
 - `SubjectKind { get; init; } -> string?`: `user`, `anonymous`, `system` or `operator`, as the principal declares (`Principal.Kind`).
 - `TraceId { get; init; } -> string?`
-- `Ui { get; init; } -> System.Text.Json.JsonElement?`: Reserved for the page and the element a request came from, once Levee serves pages; null until then.
+- `Ui { get; init; } -> Levee.ProductEventUi?`: For an operation a web sent through `Levee.Client`: the page and the element it came from, as the web says. Asserted by the client, so analytics alone: nothing authorizes, scopes or decides by it. Null when no web sent it, or what was sent wasn't well-formed.
 
 **`Levee.ProductEventAggregate`**: An aggregate a committed write saved: its table, its id, and its version as the write found it (null when the write added it) and left it (null when it removed it). Events aren't delivered in the order they committed: one aggregate's are put in order by these, each write's `ProductEventAggregate.VersionFrom` the `ProductEventAggregate.VersionTo` of the one before it.
 
@@ -580,6 +582,14 @@ there to write it with.
 
 - `Committed = 0 -> Levee.ProductEventSource`: The audit: written in the write's own transaction, complete and replayable.
 - `Observed = 1 -> Levee.ProductEventSource`: The process: buffered, best effort.
+
+**`Levee.ProductEventUi`**: The web, the page and the element an operation was sent from, as the web that sent it says: the same facts in every app, each a value a report groups by, never what the user sent. Asserted by the client, which may say anything, so it's analytics alone: nothing authorizes, scopes or decides by it, and what isn't well-formed is dropped, never the call's failure.
+
+- `ProductEventUi(string! Route, string? TriggerId, string? TriggerName, string? Web) -> void`
+- `Route { get; init; } -> string!`: The route template of the web's page (`/orders/{id}`), never its path or query, which carry what the user sent.
+- `TriggerId { get; init; } -> string?`: The `id` of the element that sent the request (htmx's `HX-Trigger`), when it has one.
+- `TriggerName { get; init; } -> string?`: The `name` of the element that sent the request (htmx's `HX-Trigger-Name`), when it has one.
+- `Web { get; init; } -> string?`: The web that sent it, by its application name (`IHostEnvironment.ApplicationName`, its assembly's unless it's set: `Acme.Admin`), so an app's webs are told apart.
 
 **`Levee.ProductEventsRejectedException`**: Thrown by a drain that will never take some of a batch's events (a payload its receiver refuses, whatever it's sent): those are recorded (`levee_event_rejected`), counted (`levee.events.rejected`) and skipped, and the rest is sent again. Anything else a drain throws is transient: the batch is sent again, with backoff, until it's taken, and nothing is ever skipped for it.
 
@@ -686,7 +696,7 @@ there to write it with.
 
 **`Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions`**
 
-- `static AddLeveeSchema(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`
+- `static AddLeveeSchema(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the app's first migration: `LeveeSchema.Create`, whether or not the database has Levee's schema already (`dotnet levee dev` makes it before the app has a migration).
 - `static EnableScopeIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration that creates `table`: see `LeveeSchema.Isolation`.
 - `static HoldChildToRoot(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! key, string! root, string! rootKey, string! column) -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration that creates a child table, after its isolation: see `LeveeSchema.ChildOf`.
 - `static MakeAppendOnly(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`
@@ -712,7 +722,7 @@ there to write it with.
 - `static AppendOnly(string! table, string! schema = "public") -> string!`: Refuses every update and delete on `table`, whoever asks.
 - `const AuditTable = "levee_audit" -> string!`
 - `static ChildOf(string! table, string! key, string! root, string! rootKey, string! column) -> string!`: Holds a child row's scope to its root's: a key from `table`'s (`key`, `column`) to `root`'s (`rootKey`, `column`), deleted with it, so a child under a root is always the root's scope and loads whenever it does. Beside the child table's own `LeveeSchema.Isolation` on `column`, the same policy as its root's; both are checked as the app starts. The root gets the unique key it needs once, however many child tables it holds.
-- `static Create(string! schema = "public") -> string!`: Run once by the schema's owner, before anything uses Levee: in a migration, `LeveeMigrationBuilderExtensions.AddLeveeSchema`.
+- `static Create(string! schema = "public") -> string!`: Run by the schema's owner, before anything uses Levee: in a migration, `LeveeMigrationBuilderExtensions.AddLeveeSchema`. Safe to run again: what's there is kept, never dropped or rewritten, and what's missing is made, so on an installation of this release it changes nothing, and on one from an earlier release it does what `LeveeSchema.Upgrade` does.
 - `static DrainGrants(string! role, string! schema = "public") -> string!`: What a drain's role may reach, run by the owner after `LeveeSchema.Grants`: the audit and the aggregates it names, every scope's (a policy of their own, for this role alone), its place in it (`levee_event_cursor`) and what it rejected for good (`levee_event_rejected`), and nothing else. Like `LeveeSchema.Grants`, it resets the role to that list (whatever it held from before, in any schema, is revoked), and refuses one that would still reach more, so it's run again on a role reused from an earlier setup. A role of its own, never the app's runtime role, which reads one scope at a time, nor the jobs role, which reaches none of the app's tables: a drain reads every scope's audit. It writes nothing of the app's and reads none of its tables.
 - `static Grants(string! role, string! schema = "public") -> string!`: What the app's runtime role may reach, run by the owner: exactly the tables row-level security holds, a policy of this installation's on each (`LeveeSchema.Isolation`, `LeveeSchema.Shared`), and nothing else. A table without one is unreachable, not refused later: whatever names it (an unmapped table, raw SQL, another schema) is denied by Postgres. It resets the role to that list (a grant of the role's from before, in any schema, is revoked) and names the role, so a table isolated afterwards, by a later migration, is granted as its policy is made. The audit it reads, and adds to only through `levee_audit_write`, at the transaction's time. Run before any grant of the app's own (Oxbow's, a table with a policy of its own), which it would revoke.
 - `static Isolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!`: Row-level security on `table`: an operation sees and writes only rows whose `column` is its scope; a platform operation, every row. Forced, so even the table's owner is held to it. `schema` is where Levee's functions are. A policy over more than one column is written by hand over `levee_scope()`.
@@ -720,7 +730,7 @@ there to write it with.
 - `static Shared(string! table, string! schema = "public") -> string!`: Row-level security on a table every scope reads (plans, countries, feature flags), which only a platform operation writes. Every table the app's context maps has a policy, this one or `LeveeSchema.Isolation`: one with none is refused before the first operation, so a forgotten policy fails closed instead of opening the table to every tenant.
 - `static Sql { get; } -> string!`: Levee's objects in `public`: `LeveeSchema.Create`.
 - `static SweepExpiredKeys(string! schema = "public") -> string!`: Removes the keys whose lifetime has passed, every scope's: run by the owner, on a schedule of the app's own. A key past its lifetime is claimed afresh whether or not this has run; this only keeps the table small. A process's step's key has none: Levee's jobs sweep it once its process's job is gone.
-- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), and the record of each billed vendor send (0.0.1-alpha.5.1). Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
+- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), and the page and element a web says a write came from (0.0.1-alpha.6). Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
 
 **`Levee.EntityFrameworkCore.LeveeSeparateContextServiceCollectionExtensions`**
 
@@ -732,6 +742,11 @@ there to write it with.
 - `SeparateContextAttribute(string! library) -> void`
 
 ## Levee.AspNetCore
+
+**`Levee.AspNetCore.LeveeDevelopmentAuthentication`**
+
+- `static AddLeveeDevelopment(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: Development's stand-in for the Host's own authentication: a request whose bearer token a web's Development sign-in made (`AddLeveeDevelopmentSignIn`) is its caller, each value the web's form asked a claim of its name, as the identity provider's token would carry it; the delegate `MapLeveeOperations` takes makes the principal from them. Any other request is left to the app's schemes. The Host refuses to start outside Development with it registered.
+- `const Scheme = "LeveeDevelopment" -> string!`: The scheme's name, the default one in Development unless the app names another.
 
 **`Levee.AspNetCore.LeveeEndpointRouteBuilderExtensions`**
 
@@ -765,7 +780,7 @@ there to write it with.
 
 **`Levee.Oxbow.LeveeJobsSchema`**: Oxbow's side of Levee's schema, as `LeveeSchema` gives Levee's own: Oxbow's tables, what holds the app's role to enqueuing on them, and the two roles' grants, for the owner's migrations or a Tool to run. The one definition `dotnet levee db` prints, so an app's Tool runs this rather than a copy of what the tool once printed, which a Levee upgrade wouldn't refresh.
 
-- `static Create(string! schema = "public") -> string!`: Oxbow's tables, Levee's guard on them, and the job table named for processes' keys: run by the owner after `LeveeSchema.Create(schema)`, in the same migration, as `dotnet levee db schema --jobs` prints both.
+- `static Create(string! schema = "public") -> string!`: Oxbow's tables, Levee's guard on them, and the job table named for processes' keys: run by the owner after `LeveeSchema.Create(schema)`, in the same migration, as `dotnet levee db schema --jobs` prints both. Safe to run again, as `LeveeSchema.Create` is: each of Oxbow's migrations runs only where the version Oxbow records is below it, so tables already installed are kept, and older ones are migrated to this release's version.
 - `static Grants(string! app, string! jobs, string! schema = "public") -> string!`: What `app`, the runtime role, may do on the queue (enqueue, and see only what its own transaction enqueued) and what `jobs`, the role that works it, may: run right after `LeveeSchema.Grants(app, schema)`, which resets the app's role and would revoke these, in the same transaction.
 - `static Upgrade(string! schema = "public") -> string!`: Levee's guard on Oxbow's tables, and the job table named for processes' keys, brought up to this release: safe to run again, after `LeveeSchema.Upgrade(schema)` and before the grants. Oxbow's own tables move by Oxbow's migrations (`OxbowSchema.GetMigrations`), run before this.
 
@@ -879,6 +894,10 @@ there to write it with.
 
 ## Levee.Testing
 
+**`Levee.Testing.AccessRequests`**: What the dispatcher asks an app's `IAccessPolicy`, for the policy's own tests: the policy is the app's, so no rule of Levee's can know its tenancy, and its tests are what fail when a grant stops comparing the caller's tenant with the scope.
+
+- `static For(string! access, Levee.Principal! principal, Levee.WorkScope! scope) -> Levee.AccessRequest!`: A request for an operation declaring `access`, sent by `principal` in `scope`: a tenant's (`new WorkScope("acme", ReadOnly: true)`), every tenant's (`new WorkScope(null, ReadOnly: true)`) or no one's (`new WorkScope(null, ReadOnly: true) { Unscoped = true }`). A read-only scope is a read's, any other a write's.
+
 **`Levee.Testing.AdapterOperation`**: An operation's handler, as a test of an adapter alone runs one: what an adapter's keyed or state-changing vendor actions are sent from in production (an `Effects.External` operation's handler), so its test sends them over a faked wire as production does, its key held as there. Levee.Testing is a test's alone (LEVEE002), so nothing that ships runs code this way.
 
 - `static Enter(Levee.Effects effects = Levee.Effects.Write | Levee.Effects.External) -> System.IDisposable!`: Runs what follows, until disposed, as the handler of an operation declaring `effects`, sent by the system in no tenant's scope: a billed send is recorded under it by `AddLeveeBilledSendRecorder`'s recorder.
@@ -912,7 +931,7 @@ there to write it with.
 - `JobsRole { get; init; } -> string!`: With `LeveePostgresOptions.Jobs`, the role Oxbow's worker connects as: no superuser, owning nothing, reaching none of the app's tables.
 - `JobsSchema { get; init; } -> bool`: With `LeveePostgresOptions.Jobs`, whether Oxbow's tables are run before `LeveePostgresOptions.Migrate`, as `dotnet levee db schema --jobs` prints them. Off when the app's own migrations or Tool install them, whichever installs Levee's.
 - `LeveePostgresOptions() -> void`
-- `LeveeSchema { get; init; } -> bool`: Whether Levee's schema is run before `LeveePostgresOptions.Migrate`, as `dotnet levee db schema` prints it. Off when the app's own migrations add it (`migrationBuilder.AddLeveeSchema()`), as they do in production.
+- `LeveeSchema { get; init; } -> bool`: Whether Levee's schema is run before `LeveePostgresOptions.Migrate`, as `dotnet levee db schema` prints it. Off when the app's own migrations add it (`migrationBuilder.AddLeveeSchema()`), as they do in production; on, they still may, since it's made again harmlessly.
 - `Migrate { get; init; } -> System.Func<string!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>?`: The app's schema, run as the owner after Levee's: its migrations (`Database.MigrateAsync`), given the owner's connection string.
 - `Role { get; init; } -> string!`: The role the app connects as: no superuser, no bypassing row-level security, owning nothing.
 - `Schema { get; init; } -> string!`: The schema Levee's objects are in, as production has them (`LeveeSchema.Create(schema)`): its grants follow.

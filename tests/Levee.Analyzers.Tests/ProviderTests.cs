@@ -42,6 +42,7 @@ public sealed class ProviderTests
     [InlineData("Domain", true)]
     [InlineData("Application", true)]
     [InlineData("Client", true)]
+    [InlineData("Web", true)]
     [InlineData("Projection", true)]
     [InlineData("Adapter", false)]
     [InlineData("Infrastructure", false)]

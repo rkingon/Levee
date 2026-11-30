@@ -1,0 +1,28 @@
+@* begin-snippet: web-form-markup *@
+@* Posts to SaveNote, and is answered in its own place: the form again, refused or fresh. *@
+<HxForm Post="@SaveNote.For(Tenant)" class="flex flex-col gap-2">
+    @* The note's id, kept across a 422: sent twice, it conflicts rather than writes a second note. *@
+    <input type="hidden" name="id" value="@Id" />
+    <label for="note-text" class="text-sm font-medium">Note</label>
+    <textarea id="note-text" name="text" aria-invalid="@(Error is null ? "false" : "true")" aria-describedby="note-text-error"
+              class="rounded-control border border-input bg-background p-2">@Text</textarea>
+    @if (Error is not null)
+    {
+        <p id="note-text-error" class="text-sm text-destructive">@Error</p>
+    }
+    <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Save</button>
+</HxForm>
+
+@code {
+    [Parameter, EditorRequired] public string Tenant { get; set; } = "";
+
+    [Parameter] public Guid Id { get; set; } = Guid.NewGuid();
+
+    [Parameter] public string? Text { get; set; }
+
+    [Parameter] public FormRefusal? Refused { get; set; }
+
+    // The text's own error, or what the platform said of the whole when it named no field.
+    private string? Error => Refused is null ? null : Refused.For("text") ?? Refused.Message;
+}
+@* end-snippet *@

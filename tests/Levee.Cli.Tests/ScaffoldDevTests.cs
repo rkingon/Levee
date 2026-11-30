@@ -1,0 +1,224 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Levee.Cli.Tests;
+
+/// <summary>
+/// A fresh scaffold with two webs, run by <c>dotnet levee dev</c> with nothing configured: dev provisions its database in
+/// Docker, and the Host it starts answers a member's operation through the pipeline, as the app's role, on Levee's packages
+/// packed from this build. Skipped without Docker.
+/// </summary>
+[Collection(ScaffoldBuilds.Name)]
+public sealed partial class ScaffoldDevTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("levee-dev-scaffold-").FullName;
+
+    // Its own app name, so its container and volume are no other run's.
+    private readonly string _name = $"Acme.Dev{Guid.NewGuid().ToString("N")[..8]}";
+
+#if DEBUG
+    private const string Configuration = "Debug";
+#else
+    private const string Configuration = "Release";
+#endif
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    internal const int Timeout = 35 * 60_000;
+
+    // dev's own steps: the webs' install, the solution's build on a cold cache, three watches building and starting.
+    internal static Steps Plan() => new(Timeout, ("pack", TimeSpan.FromMinutes(4)), ("dev", TimeSpan.FromMinutes(15)), ("operation", TimeSpan.FromMinutes(1)));
+
+    private readonly Steps _steps = Plan();
+
+    public void Dispose()
+    {
+        var container = DevDatabase.For(_name).Container;
+        foreach (var args in new[] { new[] { "rm", "--force", container }, ["volume", "rm", "--force", container] })
+        {
+            try
+            {
+                using var docker = Process.Start(new ProcessStartInfo("docker", args) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
+                docker.WaitForExit(TimeSpan.FromMinutes(1));
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+            }
+        }
+        Directory.Delete(_dir, recursive: true);
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(dir!.FullName, "Levee.slnx")))
+        {
+            dir = dir.Parent;
+        }
+        return dir.FullName;
+    }
+
+    private static async Task Edit(string path, string from, string to)
+    {
+        var text = await File.ReadAllTextAsync(path, Ct);
+        Assert.Contains(from, text, StringComparison.Ordinal);
+        await File.WriteAllTextAsync(path, text.Replace(from, to, StringComparison.Ordinal), Ct);
+    }
+
+    private static async Task Levee(string directory, params string[] args)
+    {
+        using var said = new StringWriter();
+        Assert.True(await global::Levee.Cli.Cli.RunAsync(args, said, said, directory, ct: Ct) == 0, said.ToString());
+    }
+
+    [Fact(Timeout = Timeout)]
+    public async Task Dev_with_nothing_configured_provisions_the_database_and_the_Host_answers_a_members_operation()
+    {
+        if (Docker() is { } why)
+        {
+            Assert.Skip($"dev provisions the app's database in Docker: {why}.");
+        }
+        var version = $"0.0.0-dev-{Guid.NewGuid():N}";
+        var packages = Path.Combine(_dir, "packages");
+        var pack = await Processes.DotnetAsync(RepoRoot(), ["pack", "Levee.slnx", "-c", Configuration, "--no-build", $"-p:Version={version}", "-o", packages, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], _steps.Next("pack"), Ct);
+        Assert.True(pack.Code == 0, pack.Output);
+
+        await Levee(_dir, "new", _name, "--web", "Portal", "--web", "Admin", "--package-source", packages, "--no-build");
+        var app = Path.Combine(_dir, _name);
+        var scaffolded = global::Levee.Cli.Cli.Version;
+        await Edit(Path.Combine(app, "Directory.Packages.props"), $"Version=\"{scaffolded}\"", $"Version=\"{version}\"");
+        // Every restore of the app, the watches' included, into the run's own folder, everything else from the machine's.
+        var machine = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        await Edit(Path.Combine(app, "nuget.config"), "<packageSources>", $"""
+            <config><add key="globalPackagesFolder" value="{Path.Combine(_dir, "restored")}" /></config>
+              <fallbackPackageFolders><add key="machine" value="{machine}" /></fallbackPackageFolders>
+              <packageSources>
+            """);
+        // A member's operation, scoped to their tenant, answering from its transaction on the database.
+        await File.WriteAllTextAsync(Path.Combine(app, "src", $"{_name}.Contracts", "Health", "Greeting.cs"),
+            $"namespace {_name}.Contracts.Health;\n\npublic sealed record Greeting(string Text, DateTimeOffset At);\n", Ct);
+        await Levee(app, "generate", "operation", "health.greet", "Greet", "--result", "Greeting", "--scoped-by", "Tenant", "--access", "member", "--summary", "Greets a tenant's member.");
+        await File.WriteAllTextAsync(Path.Combine(app, "src", $"{_name}.Application", "Health", "GreetHandler.cs"), $$"""
+            using Levee;
+            using {{_name}}.Contracts.Health;
+
+            namespace {{_name}}.Application.Health;
+
+            internal sealed class GreetHandler : IOperationHandler<Greet, Greeting>
+            {
+                public Task<Result<Greeting>> HandleAsync(Greet operation, OperationContext context, CancellationToken ct) =>
+                    Task.FromResult<Result<Greeting>>(new Greeting($"Hello {context.Principal.Subject} of {context.Scope.Key}", context.Now));
+            }
+
+            """, Ct);
+
+        // Without Node.js and pnpm, the Host alone: the webs' Vite is what needs them.
+        string[] dev = Node() is null ? ["dev"] : ["dev", "Host"];
+        var said = new Said();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var running = global::Levee.Cli.Cli.RunAsync(dev, said, said, app, ct: stop.Token);
+        try
+        {
+            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(Ct))
+            {
+                limit.CancelAfter(_steps.Next("dev"));
+                while (!said.Text.Contains("Listening (Ctrl+C", StringComparison.Ordinal) && !running.IsCompleted)
+                {
+                    await Task.Delay(500, limit.Token);
+                }
+            }
+            Assert.False(running.IsCompleted, said.Text);
+            Assert.Matches($@"Postgres: {DevDatabase.For(_name).Container} on 127\.0\.0\.1:\d+, made, migrated \(Levee's schema made, Oxbow's tables installed", said.Text);
+            var host = HostUrl().Match(said.Text).Groups[1].Value;
+
+            using var http = new HttpClient { BaseAddress = new Uri(host), Timeout = _steps.Next("operation") };
+            var token = "levee-dev." + Convert.ToBase64String(Encoding.UTF8.GetBytes("""{"sub":"ada","tenant":"acme"}""")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/ops/health.greet") { Content = new StringContent("""{"tenant":"acme"}""", Encoding.UTF8, "application/json") };
+            request.Headers.Authorization = new("Bearer", token);
+            using var answered = await http.SendAsync(request, Ct);
+            var body = await answered.Content.ReadAsStringAsync(Ct);
+            Assert.True(answered.IsSuccessStatusCode, $"{(int)answered.StatusCode}: {body}\n{said.Text}");
+            Assert.Contains("Hello ada of acme", body, StringComparison.Ordinal);
+
+            using var other = new HttpRequestMessage(HttpMethod.Post, "/ops/health.greet") { Content = new StringContent("""{"tenant":"globex"}""", Encoding.UTF8, "application/json") };
+            other.Headers.Authorization = new("Bearer", token);
+            using var refused = await http.SendAsync(other, Ct);
+            Assert.Equal(403, (int)refused.StatusCode);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await running;
+        }
+    }
+
+    [GeneratedRegex(@"\n  Host +(http://localhost:\d+)")]
+    private static partial Regex HostUrl();
+
+    /// <summary>Why Docker can't run a container here, or null when it can.</summary>
+    private static string? Docker()
+    {
+        try
+        {
+            using var docker = Process.Start(new ProcessStartInfo("docker", ["info", "--format", "{{.ServerVersion}}"]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
+            var said = docker.StandardError.ReadToEnd();
+            return docker.WaitForExit(TimeSpan.FromSeconds(30)) && docker.ExitCode == 0 ? null : $"docker info failed ({said.Trim()})";
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return "docker isn't on the PATH";
+        }
+    }
+
+    private static string? Node()
+    {
+        try
+        {
+            using var node = Process.Start(new ProcessStartInfo("node", "--version") { RedirectStandardOutput = true, UseShellExecute = false })!;
+            var version = node.StandardOutput.ReadToEnd();
+            node.WaitForExit();
+            return Dev.NodeProblem(version) is { } problem ? problem
+                : global::Levee.Web.Vite.PackageManager.Runs("pnpm") || global::Levee.Web.Vite.PackageManager.Runs("corepack") ? null : "no pnpm or corepack";
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return "Node.js isn't on the PATH";
+        }
+    }
+
+    /// <summary>What dev says, from every process it runs at once, read while it runs.</summary>
+    private sealed class Said : TextWriter
+    {
+        private readonly StringBuilder _text = new();
+
+        public override Encoding Encoding => Encoding.UTF8;
+
+        public string Text
+        {
+            get
+            {
+                lock (_text)
+                {
+                    return _text.ToString();
+                }
+            }
+        }
+
+        public override void Write(char value)
+        {
+            lock (_text)
+            {
+                _text.Append(value);
+            }
+        }
+
+        public override void Write(string? value)
+        {
+            lock (_text)
+            {
+                _text.Append(value);
+            }
+        }
+    }
+}

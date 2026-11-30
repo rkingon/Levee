@@ -15,8 +15,8 @@ internal sealed record CatalogChange(string? Operation, bool Breaking, string Me
 
 /// <summary>
 /// The published catalog against the build's. An operation's name, access, scope and effects are what a caller and a job
-/// call it by; its input and result are what's written on one side of the deploy and read on the other, judged by
-/// <see cref="Exchange"/>. A product event's name is what a report downstream is keyed by, and its members are written by
+/// call it by, and its version precondition what refuses a client's stale edit; its input and result are what's written
+/// on one side of the deploy and read on the other, judged by <see cref="Exchange"/>. A product event's name is what a report downstream is keyed by, and its members are written by
 /// the platform and read downstream, as an operation's result is.
 /// </summary>
 internal static class CatalogDiff
@@ -107,6 +107,14 @@ internal static class CatalogDiff
                 ? $"{declared}: a repeat is less safe than it promised, and a client retries it, and a job runs at least once, by that promise. "
                     + "Fix: an operation of its own for the new effects, beside this one."
                 : $"{declared}: a repeat is at least as safe as it promised.");
+        }
+        if (was.Versioned != now.Versioned)
+        {
+            Change(was.Versioned, was.Versioned
+                ? "no longer held to the version its caller saw (IVersionedOperation). A client built on it sends the version its reader saw so a stale edit is refused "
+                    + $"store.stale; now a stale edit is applied over the one it never saw. Fix: keep {now.Type} an IVersionedOperation<<YourRootId>>, its ExpectedVersion "
+                    + "the version the caller saw; an edit not held to one is an operation of its own, beside this one."
+                : "now held to the version its caller saw (IVersionedOperation): a stale edit is refused store.stale, which a client reads by its kind.");
         }
         if (was.Summary != now.Summary)
         {

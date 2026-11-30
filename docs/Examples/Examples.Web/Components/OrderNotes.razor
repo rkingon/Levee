@@ -1,0 +1,20 @@
+@attribute [Fragment("/{tenant}/notes/order", Method = FragmentMethod.Post)]
+@inherits Fragment<IReadOnlyList<NoteView>>
+@inject LeveeClient Platform
+
+@* The list in the order the reader made, as the server renders it next. *@
+<NoteOrder Tenant="@Tenant" Notes="@Data" />
+
+@code {
+    [Parameter] public string Tenant { get; set; } = "";
+
+    // Each item's hidden id, in the order the list holds them.
+    [Parameter] public IReadOnlyList<Guid> Id { get; set; } = [];
+
+    protected override async Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct)
+    {
+        var notes = await Platform.SendAsync(new ListNotes(Tenant), ct).OrFail();
+        var at = Id.Select((id, index) => (id, index)).ToDictionary(p => p.id, p => p.index);
+        return notes.OrderBy(note => at.GetValueOrDefault(note.Id, int.MaxValue)).ToList();
+    }
+}

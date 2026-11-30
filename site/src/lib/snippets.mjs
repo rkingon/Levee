@@ -1,5 +1,5 @@
-// A page's code is compiled code: named regions of docs/Examples, pulled into the page wherever it says
-// `<!-- snippet: name -->`. The page keeps a copy between that and `<!-- end-snippet -->`, so it reads whole on GitHub and in
+// A page's code is compiled code: named regions of docs/Examples (C#, a web's Razor and its TypeScript), pulled into the
+// page wherever it says `<!-- snippet: name -->`. The page keeps a copy between that and `<!-- end-snippet -->`, so it reads whole on GitHub and in
 // `dotnet levee explain`; `npm run snippets` refreshes the copies, `npm test` fails on a stale one, and the site's build
 // always reads the source.
 import fs from 'node:fs';
@@ -8,13 +8,22 @@ import { read, root } from './source.mjs';
 
 export const examples = 'docs/Examples';
 
-const begin = /^\s*\/\/ begin-snippet: ([a-z0-9-]+)\s*$/;
-const end = /^\s*\/\/ end-snippet\s*$/;
+// `// begin-snippet: name` in C# and TypeScript, `@* begin-snippet: name *@` in Razor.
+const begin = /^\s*(?:\/\/|@\*) begin-snippet: ([a-z0-9-]+)(?: \*@)?\s*$/;
+const end = /^\s*(?:\/\/|@\*) end-snippet(?: \*@)?\s*$/;
+
+/** The fence each example's language is shown in. */
+const languages = { '.cs': 'csharp', '.razor': 'razor', '.ts': 'ts' };
+
+// What a build writes or copies in (a web's packages, Levee's runtime in ui/.levee, Vite's output) is no example's.
+const skipped = (name) => ['bin', 'obj', 'node_modules', 'wwwroot'].includes(name) || name.startsWith('.');
 
 function files(dir) {
 	return fs
 		.readdirSync(path.join(root, dir), { withFileTypes: true })
-		.flatMap((e) => (e.isDirectory() ? (['bin', 'obj'].includes(e.name) ? [] : files(`${dir}/${e.name}`)) : e.name.endsWith('.cs') ? [`${dir}/${e.name}`] : []));
+		.flatMap((e) =>
+			e.isDirectory() ? (skipped(e.name) ? [] : files(`${dir}/${e.name}`)) : path.extname(e.name) in languages ? [`${dir}/${e.name}`] : [],
+		);
 }
 
 function dedent(lines) {
@@ -55,7 +64,7 @@ export function snippets() {
 				if (!open) throw new Error(`${file}:${i + 1}: end-snippet with no snippet open.`);
 				const outside = unbuilt(file, projects);
 				if (outside) throw new Error(`Snippet ${open.name}: ${outside}`);
-				found.set(open.name, { file, code: dedent(lines.slice(open.from, i)) });
+				found.set(open.name, { file, code: dedent(lines.slice(open.from, i)), language: languages[path.extname(file)] });
 				open = undefined;
 			}
 		});
@@ -67,7 +76,7 @@ export function snippets() {
 const marker = /^<!-- snippet: ([a-z0-9-]+) -->$/;
 const closing = '<!-- end-snippet -->';
 
-export const block = (code) => '```csharp\n' + code + '\n```';
+export const block = (code, language = 'csharp') => '```' + language + '\n' + code + '\n```';
 
 /**
  * The markdown with each snippet's copy made the source's. `strip` drops the markers too, for the site. A page naming a
@@ -87,7 +96,8 @@ export function expand(markdown, source, all = snippets(), { strip = false } = {
 		// The copy already there, if any, is replaced whole.
 		const next = lines.findIndex((l, j) => j > i && (l === closing || marker.test(l)));
 		if (next >= 0 && lines[next] === closing) i = next;
-		out.push(...(strip ? [block(snippet.code)] : [`<!-- snippet: ${named[1]} -->`, block(snippet.code), closing]));
+		const code = block(snippet.code, snippet.language);
+		out.push(...(strip ? [code] : [`<!-- snippet: ${named[1]} -->`, code, closing]));
 	}
 	return out.join('\n');
 }

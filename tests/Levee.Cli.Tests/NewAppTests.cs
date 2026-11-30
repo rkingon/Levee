@@ -31,21 +31,22 @@ public sealed class NewAppTests : IDisposable
     [Fact]
     public async Task On_a_terminal_a_missing_name_asks_each_choice_with_its_flag_then_prints_the_command_that_says_it_all()
     {
-        // A name refused, then taken; Enter for the defaults it keeps.
-        var answers = string.Join('\n', "acme", "Acme.Billing", "both", "n", "y", "", "", "", "n") + "\n";
+        // A name refused, then taken; a web refused, then taken; Enter for the defaults it keeps.
+        var answers = string.Join('\n', "acme", "Acme.Billing", "both", "n", "y", "", "site", "Site", "", "", "n") + "\n";
 
         var (code, output, error) = await Run(new StringReader(answers), "new");
 
         Assert.Equal((0, ""), (code, error));
         foreach (var asked in new[] { "(<Name>)", "(--surface) [http]", "(--jobs | --no-jobs) [Y/n]", "(--composition) [y/N]", "(--tool) [y/N]",
-            $"(--output) [.{Path.DirectorySeparatorChar}Acme.Billing]", "(--package-source) [none]", "(--no-build skips) [Y/n]", "Expected PascalCase segments" })
+            "(--web) [none]", "Expected none, or PascalCase names", $"(--output) [.{Path.DirectorySeparatorChar}Acme.Billing]", "(--package-source) [none]", "(--no-build skips) [Y/n]", "Expected PascalCase segments" })
         {
             Assert.Contains(asked, output, StringComparison.Ordinal);
         }
-        Assert.Contains($"The same, without the questions:\n  dotnet tool exec Levee.Cli@{Version} new Acme.Billing --surface both --no-jobs --composition --no-build\n",
+        Assert.Contains($"The same, without the questions:\n  dotnet tool exec Levee.Cli@{Version} new Acme.Billing --surface both --no-jobs --composition --web Site --no-build\n",
             output.ReplaceLineEndings("\n"), StringComparison.Ordinal);
         Assert.Contains("builder.Services.AddAcmeBilling(builder.Configuration);", Read("Acme.Billing", "src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("app.MapMcp(\"/mcp\");", Read("Acme.Billing", "src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(_dir, "Acme.Billing", "src", "Acme.Billing.Site", "Acme.Billing.Site.csproj")));
         Assert.DoesNotContain("Oxbow", Read("Acme.Billing", "src", "Acme.Billing.Composition", "AcmeBillingComposition.cs"), StringComparison.Ordinal);
         Assert.False(Directory.Exists(Path.Combine(_dir, "Acme.Billing", "src", "Acme.Billing.Tool")));
     }
@@ -57,7 +58,7 @@ public sealed class NewAppTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_dir, "Ledger", "keep.txt"), "mine", TestContext.Current.CancellationToken);
 
         // The default directory is in use, so it's asked again.
-        var (code, output, _) = await Run(new StringReader(string.Join('\n', "", "", "", "Elsewhere", "", "n") + "\n"),
+        var (code, output, _) = await Run(new StringReader(string.Join('\n', "", "", "", "", "Elsewhere", "", "n") + "\n"),
             "new", "Ledger", "--ask", "--surface", "mcp", "--tool");
 
         Assert.Equal(0, code);

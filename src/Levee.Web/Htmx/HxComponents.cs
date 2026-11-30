@@ -1,0 +1,296 @@
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Rendering;
+
+namespace Levee.Web;
+
+/// <summary>
+/// An element that shows a fragment, fetched into itself on load, and kept up to date by its live page's stream: the HTML
+/// the stream pushes for <see cref="Push"/>, or fetched again on the signal <see cref="Live"/> names. It morphs what comes
+/// into its children (<c>morph:innerHTML</c>), so it stays the element that fetches and follows; what the client owns
+/// inside survives the morph. Its content (<see cref="ChildContent"/>) is the first paint: a placeholder until the fragment
+/// arrives or, on a live region, what the page already has, which the stream sends again as it opens only when it changed
+/// since. A pushed region with no content is filled by its stream as it opens, rather than fetched.
+/// </summary>
+public sealed class HxRegion : ComponentBase
+{
+    /// <summary>The attribute that marks a region, which an <see cref="HxButton"/> inside it targets.</summary>
+    internal const string Marker = "data-levee-region";
+
+    /// <summary>The fragment it shows: <c>Get="@NoteList.For(Tenant)"</c>.</summary>
+    [Parameter, EditorRequired] public FragmentUrl Get { get; set; }
+
+    /// <summary>
+    /// The live page's event whose HTML it morphs in, the fragment rendered by the stream as it changes
+    /// (<c>LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant))</c>); the stream is its <see cref="HxLive"/>'s.
+    /// </summary>
+    [Parameter] public SseEvent? Push { get; set; }
+
+    /// <summary>
+    /// The live page's event it fetches itself again on (<c>LiveEvent.Changed(NoteEvents.Changed)</c>), where the stream
+    /// can't render its fragment as it is; the stream is its <see cref="HxLive"/>'s.
+    /// </summary>
+    [Parameter] public SseEvent? Live { get; set; }
+
+    /// <summary>What it shows first.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>The element's other attributes (<c>class</c>, <c>id</c>); never htmx's, which are the region's.</summary>
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    /// <summary>The first paint of the <see cref="HxLive"/> it's in, told what its content loaded.</summary>
+    [CascadingParameter] private FirstPaint? Page { get; set; }
+
+    private FragmentLoad? _load;
+
+    protected override void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        var url = Hx.Url(Get, FragmentMethod.Get, nameof(HxRegion), nameof(Get));
+        if (Push is not null && Live is not null)
+        {
+            throw new InvalidOperationException("<HxRegion> is given Push and Live: it follows its stream one way, the HTML the stream pushes (Push) or a signal it fetches again on (Live).");
+        }
+        // Content is what the page has now; without it, a placeholder, so it asks once it's shown. A pushed one in a live page
+        // doesn't: what it would fetch could be older than the stream's opening, which pushes it once it follows.
+        var trigger = (Live, Push, ChildContent) switch
+        {
+            ({ } live, _, null) => $"load, sse:{live.Name}",
+            ({ } live, _, _) => $"sse:{live.Name}",
+            (null, { }, { }) => null,
+            (null, { }, null) when Page is not null => null,
+            _ => "load",
+        };
+        if (Push is { } shown && ChildContent is not null && Page is { } page)
+        {
+            _load ??= new FragmentLoad(Get.Component, digest => page.Showed(shown, digest));
+        }
+        builder.OpenElement(0, "div");
+        builder.AddMultipleAttributes(1, Hx.Passed(AdditionalAttributes, nameof(HxRegion), extends: true));
+        if (trigger is not null)
+        {
+            builder.AddAttribute(2, "hx-get", url);
+            builder.AddAttribute(3, "hx-trigger", trigger);
+        }
+        if (Push is { } push)
+        {
+            builder.AddAttribute(4, "sse-swap", push.Name);
+        }
+        builder.AddAttribute(5, "hx-swap", "morph:innerHTML");
+        builder.AddAttribute(6, "hx-ext", Hx.Extensions(AdditionalAttributes, "morph"));
+        builder.AddAttribute(7, Marker, true);
+        if (_load is not null)
+        {
+            builder.OpenComponent<CascadingValue<FragmentLoad>>(8);
+            builder.AddComponentParameter(9, nameof(CascadingValue<FragmentLoad>.Value), _load);
+            builder.AddComponentParameter(10, nameof(CascadingValue<FragmentLoad>.IsFixed), true);
+            builder.AddComponentParameter(11, nameof(CascadingValue<FragmentLoad>.ChildContent), ChildContent);
+            builder.CloseComponent();
+        }
+        else
+        {
+            builder.AddContent(12, ChildContent);
+        }
+        builder.CloseElement();
+    }
+}
+
+/// <summary>
+/// A live page's one stream: the element whose <c>sse-connect</c> opens <see cref="Stream"/>, the endpoint answering
+/// <c>LeveeClient.Live(...)</c>, which every <see cref="HxRegion"/> and <see cref="HxFeed"/> inside it follows. Its URL
+/// carries what each pushed region's first paint loaded, so the stream sends it again as it opens only if it changed since.
+/// </summary>
+public sealed class HxLive : ComponentBase
+{
+    /// <summary>The stream's path, the page's own route's values in it: <c>Stream="@($"/{Tenant}/notes/live")"</c>.</summary>
+    [Parameter, EditorRequired] public string Stream { get; set; } = "";
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>The element's other attributes (<c>class</c>, <c>id</c>); never htmx's, which are the stream's.</summary>
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    /// <summary>The page's request, whose caller the stream is held to.</summary>
+    [CascadingParameter] private Microsoft.AspNetCore.Http.HttpContext? Request { get; set; }
+
+    private FirstPaint? _page;
+
+    // A region's fragment loads after this renders, so the URL is written again once it has.
+    protected override void OnInitialized() => _page = new FirstPaint(() => _ = InvokeAsync(StateHasChanged));
+
+    protected override void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        if (!Stream.StartsWith('/') || Stream.StartsWith("//", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"<HxLive>'s Stream is '{Stream}': give it the path of the web's own stream endpoint, Stream=\"@($\"/{{Tenant}}/notes/live\")\".");
+        }
+        builder.OpenElement(0, "div");
+        builder.AddMultipleAttributes(1, Hx.Passed(AdditionalAttributes, nameof(HxLive), extends: true));
+        builder.AddAttribute(2, "hx-ext", Hx.Extensions(AdditionalAttributes, "sse"));
+        builder.AddAttribute(3, "sse-connect", _page!.Url(Stream, LiveCaller.Of(Request?.User)));
+        builder.OpenComponent<CascadingValue<FirstPaint>>(4);
+        builder.AddComponentParameter(5, nameof(CascadingValue<FirstPaint>.Value), _page);
+        builder.AddComponentParameter(6, nameof(CascadingValue<FirstPaint>.IsFixed), true);
+        builder.AddComponentParameter(7, nameof(CascadingValue<FirstPaint>.ChildContent), ChildContent);
+        builder.CloseComponent();
+        builder.CloseElement();
+    }
+}
+
+/// <summary>
+/// An element that HTML made as its live page's stream goes (a reply as it's written, <c>LiveEvent.Html</c>) is added to the
+/// end of (<c>beforeend</c>), each event's as it comes. Its content is what the page has so far.
+/// </summary>
+public sealed class HxFeed : ComponentBase
+{
+    /// <summary>The live page's event whose HTML it adds: <c>Html="@ReplyEvents.Written"</c>.</summary>
+    [Parameter, EditorRequired] public SseEvent Html { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>The element's other attributes (<c>class</c>, <c>id</c>, <c>role="log"</c>); never htmx's, which are the feed's.</summary>
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    protected override void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        if (Html.Name is null)
+        {
+            throw new InvalidOperationException("<HxFeed>'s Html is unset: give it the stream's event, Html=\"@ReplyEvents.Written\".");
+        }
+        builder.OpenElement(0, "div");
+        builder.AddMultipleAttributes(1, Hx.Passed(AdditionalAttributes, nameof(HxFeed), extends: false));
+        builder.AddAttribute(2, "sse-swap", Html.Name);
+        builder.AddAttribute(3, "hx-swap", "beforeend");
+        builder.AddContent(4, ChildContent);
+        builder.CloseElement();
+    }
+}
+
+/// <summary>
+/// A form that posts to a fragment and is answered in its own place: the answer replaces it (<c>outerHTML</c>), a refusal
+/// (422, the form again, each error by its field, <c>aria-invalid="true"</c>) as a success is, and focus goes to the first
+/// field the new form marks invalid.
+/// </summary>
+public sealed class HxForm : ComponentBase
+{
+    /// <summary>The fragment it posts to, marked <c>[Fragment(..., Method = FragmentMethod.Post)]</c>: <c>Post="@SaveNote.For(Tenant)"</c>.</summary>
+    [Parameter, EditorRequired] public FragmentUrl Post { get; set; }
+
+    /// <summary>
+    /// The event that sends it, when it isn't its submit: one an element inside fires (<c>htmx.trigger(form, 'sorted')</c> on a drop).
+    /// </summary>
+    [Parameter] public string? On { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>The form's other attributes (<c>class</c>, <c>id</c>); never htmx's, which are the form's.</summary>
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    protected override void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        var url = Hx.Url(Post, FragmentMethod.Post, nameof(HxForm), nameof(Post));
+        builder.OpenElement(0, "form");
+        builder.AddMultipleAttributes(1, Hx.Passed(AdditionalAttributes, nameof(HxForm), extends: false));
+        builder.AddAttribute(2, "hx-post", url);
+        builder.AddAttribute(3, "hx-target", "this");
+        builder.AddAttribute(4, "hx-swap", "outerHTML");
+        if (On is not null)
+        {
+            builder.AddAttribute(8, "hx-trigger", new SseEvent(On).Name);
+        }
+        // Static rendering gives a form without one the page's own URL, which no fragment is.
+        builder.AddAttribute(5, "method", "post");
+        builder.AddAttribute(6, "action", url);
+        builder.AddContent(7, ChildContent);
+        builder.CloseElement();
+    }
+}
+
+/// <summary>
+/// A button that sends one thing (its fragment's route says what) and morphs the <see cref="HxRegion"/> it's in with the
+/// answer, which is that region's content as it is after it: an archive, a vote, a retry.
+/// </summary>
+public sealed class HxButton : ComponentBase
+{
+    /// <summary>The fragment it posts to, marked <c>[Fragment(..., Method = FragmentMethod.Post)]</c>: <c>Post="@ArchiveNote.For(Tenant, note.Id)"</c>.</summary>
+    [Parameter, EditorRequired] public FragmentUrl Post { get; set; }
+
+    /// <summary>A question the browser asks first (<c>hx-confirm</c>); sent only when it's answered yes.</summary>
+    [Parameter] public string? Confirm { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>The button's other attributes (<c>class</c>, <c>disabled</c>); never htmx's, which are the button's.</summary>
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    protected override void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        var url = Hx.Url(Post, FragmentMethod.Post, nameof(HxButton), nameof(Post));
+        builder.OpenElement(0, "button");
+        builder.AddAttribute(1, "type", "button");
+        builder.AddMultipleAttributes(2, Hx.Passed(AdditionalAttributes, nameof(HxButton), extends: true));
+        builder.AddAttribute(3, "hx-post", url);
+        builder.AddAttribute(4, "hx-target", $"closest [{HxRegion.Marker}]");
+        builder.AddAttribute(5, "hx-swap", "morph:innerHTML");
+        builder.AddAttribute(6, "hx-ext", Hx.Extensions(AdditionalAttributes, "morph"));
+        if (Confirm is { Length: > 0 } confirm)
+        {
+            builder.AddAttribute(7, "hx-confirm", confirm);
+        }
+        builder.AddContent(8, ChildContent);
+        builder.CloseElement();
+    }
+}
+
+/// <summary>What the components share: the URL they take, checked, and attributes passed through that leave htmx's alone.</summary>
+internal static class Hx
+{
+    /// <summary>What a component writes itself, and LEVEE035 refuses written by hand.</summary>
+    private static readonly HashSet<string> Owned = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "hx-get", "hx-post", "hx-put", "hx-patch", "hx-delete", "hx-target", "hx-trigger", "hx-select", "hx-swap", "sse-connect", "sse-swap",
+    };
+
+    public static string Url(FragmentUrl url, FragmentMethod method, string component, string parameter)
+    {
+        if (url.Path is null)
+        {
+            throw new InvalidOperationException($"<{component}>'s {parameter} is unset: give it the fragment's URL, {parameter}=\"@NoteList.For(Tenant)\".");
+        }
+        if (url.Method != method)
+        {
+            throw new InvalidOperationException($"<{component}> {(method == FragmentMethod.Get ? "fetches" : "posts to")} {url.Path}, a fragment marked "
+                + $"Method = FragmentMethod.{url.Method}: a region fetches a Get fragment, a form or a button posts to a Post one.");
+        }
+        return url.Path;
+    }
+
+    /// <summary>The attributes a component was given, refused when they're htmx's own.</summary>
+    /// <param name="extends">Whether the component writes hx-ext itself (<see cref="Extensions"/>), so the one given is merged there.</param>
+    public static IEnumerable<KeyValuePair<string, object>> Passed(IReadOnlyDictionary<string, object>? attributes, string component, bool extends)
+    {
+        if (attributes is null)
+        {
+            return [];
+        }
+        foreach (var name in attributes.Keys)
+        {
+            if (Owned.Contains(name.StartsWith("data-", StringComparison.OrdinalIgnoreCase) ? name[5..] : name))
+            {
+                throw new InvalidOperationException($"<{component}> is given {name}, which it writes itself: its fragment's URL says what it asks for, and it targets and swaps as it's made to.");
+            }
+        }
+        return attributes.Where(a => !extends || !string.Equals(a.Key, "hx-ext", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The extensions an element names besides the one it needs: <c>hx-ext</c> adds up.</summary>
+    public static string Extensions(IReadOnlyDictionary<string, object>? attributes, string needed)
+    {
+        var given = attributes?.FirstOrDefault(a => string.Equals(a.Key, "hx-ext", StringComparison.OrdinalIgnoreCase)).Value?.ToString();
+        var names = (given ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Where(n => n != needed);
+        return string.Join(", ", names.Prepend(needed));
+    }
+}

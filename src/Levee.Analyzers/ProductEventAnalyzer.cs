@@ -82,9 +82,38 @@ public sealed class ProductEventAnalyzer : DiagnosticAnalyzer
         };
         if (improvised is { } found)
         {
-            report(Diagnostic.Create(Descriptors.EventImprovised, context.Operation.Syntax.GetLocation(), found.What, found.Why));
+            var (name, members, values) = Declaration(tracked, context.Operation);
+            var receiver = (context.Operation as IInvocationOperation)?.Instance?.Syntax.ToString() ?? "context";
+            report(Diagnostic.Create(Descriptors.EventImprovised, context.Operation.Syntax.GetLocation(), found.What, found.Why, name, members, receiver, values));
         }
     }
+
+    /// <summary>
+    /// The record the fix declares and what it's made of: an anonymous type's members and the values handed it, a record's
+    /// own name and parameters; what the build can't read is a placeholder.
+    /// </summary>
+    private static (string Name, string Members, string Values) Declaration(ITypeSymbol tracked, IOperation track)
+    {
+        if (tracked is INamedTypeSymbol { IsAnonymousType: true } anonymous)
+        {
+            var properties = anonymous.GetMembers().OfType<IPropertySymbol>().ToList();
+            var members = string.Join(", ", properties.Select(p => $"{p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} {p.Name}"));
+            var handed = (track as IInvocationOperation)?.Arguments.Select(a => Unconverted(a.Value)).OfType<IAnonymousObjectCreationOperation>().FirstOrDefault();
+            var values = handed is null
+                ? "<YourValues>"
+                : string.Join(", ", handed.Initializers.Select(i => i is ISimpleAssignmentOperation set ? set.Value.Syntax.ToString() : i.Syntax.ToString()));
+            return ("<YourEvent>", members.Length == 0 ? "<YourMembers>" : members, values);
+        }
+        if (tracked is INamedTypeSymbol { IsRecord: true } record && !Known.IsOperation(record)
+            && record.InstanceConstructors.Where(c => !(c.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type, record))).OrderByDescending(c => c.Parameters.Length).FirstOrDefault() is { } primary)
+        {
+            var members = string.Join(", ", primary.Parameters.Select(p => $"{p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} {p.Name}"));
+            return (record.Name, members.Length == 0 ? "<YourMembers>" : members, "<YourValues>");
+        }
+        return ("<YourEvent>", "<YourMembers>", "<YourValues>");
+    }
+
+    private static IOperation Unconverted(IOperation value) => value is IConversionOperation conversion ? Unconverted(conversion.Operand) : value;
 
     private static void OnComparison(OperationAnalysisContext context, INamedTypeSymbol productEvent)
     {
@@ -103,13 +132,19 @@ public sealed class ProductEventAnalyzer : DiagnosticAnalyzer
         };
         if (named is not null && name is not null)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Kinds.Contains(named) ? Descriptors.EventKindByName : Descriptors.EventByName,
-                context.Operation.Syntax.GetLocation(), named, name));
+            var receiver = Receiver(named, context.Operation);
+            if (Kinds.Contains(named.Property.Name))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.EventKindByName, context.Operation.Syntax.GetLocation(), named.Property.Name, name, receiver));
+                return;
+            }
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.EventByName, context.Operation.Syntax.GetLocation(), named.Property.Name, name,
+                receiver, Named(context.Compilation, name) ?? "<YourOperation>"));
         }
     }
 
     /// <summary>Which of ProductEvent's names one of the values is, and the text another is, when both are there.</summary>
-    private static (string? Named, string? Text) Compared(IReadOnlyList<IOperation> values, INamedTypeSymbol productEvent)
+    private static (IPropertyReferenceOperation? Named, string? Text) Compared(IReadOnlyList<IOperation> values, INamedTypeSymbol productEvent)
     {
         var named = values.Select(v => Property(v, productEvent)).FirstOrDefault(n => n is not null);
         var text = values.Select(v => Strip(v).ConstantValue).FirstOrDefault(c => c is { HasValue: true, Value: string }).Value as string;
@@ -134,7 +169,7 @@ public sealed class ProductEventAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>What a constant pattern tests: a member a property pattern names, or the value an <c>is</c> or a switch reads, through <c>and</c>, <c>or</c> and <c>not</c>.</summary>
-    private static string? Matched(IPatternOperation pattern, INamedTypeSymbol productEvent)
+    private static IPropertyReferenceOperation? Matched(IPatternOperation pattern, INamedTypeSymbol productEvent)
     {
         IOperation at = pattern;
         while (at.Parent is IBinaryPatternOperation or INegatedPatternOperation)
@@ -151,12 +186,70 @@ public sealed class ProductEventAnalyzer : DiagnosticAnalyzer
         };
     }
 
-    /// <summary>The property, Operation, Event or SubjectKind, when the value reads that property of a <see cref="Levee.ProductEvent"/>.</summary>
-    private static string? Property(IOperation value, INamedTypeSymbol productEvent) =>
-        Strip(value) is IPropertyReferenceOperation { Property: { } property } && (Names.Contains(property.Name) || Kinds.Contains(property.Name))
+    /// <summary>
+    /// What the event was read from, as the code names it: the instance of a member read, or the value a pattern tests (its
+    /// own instance is the pattern's input, written nowhere).
+    /// </summary>
+    private static string Receiver(IPropertyReferenceOperation named, IOperation at)
+    {
+        if (named.Instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput })
+        {
+            for (var parent = at; parent is not null; parent = parent.Parent)
+            {
+                var tested = parent switch
+                {
+                    IIsPatternOperation test => test.Value,
+                    ISwitchExpressionOperation choice => choice.Value,
+                    ISwitchOperation choice => choice.Value,
+                    _ => null,
+                };
+                if (tested is { Syntax: { } value })
+                {
+                    return value.ToString();
+                }
+            }
+            return "<yourEvent>";
+        }
+        return named.Instance is { Syntax: { } of } and not IConditionalAccessInstanceOperation ? of.ToString() : "<yourEvent>";
+    }
+
+    /// <summary>The read of Operation, Event or SubjectKind, when the value reads that property of a <see cref="Levee.ProductEvent"/>.</summary>
+    private static IPropertyReferenceOperation? Property(IOperation value, INamedTypeSymbol productEvent) =>
+        Strip(value) is IPropertyReferenceOperation { Property: { } property } read && (Names.Contains(property.Name) || Kinds.Contains(property.Name))
             && SymbolEqualityComparer.Default.Equals(property.ContainingType, productEvent)
-            ? property.Name
+            ? read
             : null;
+
+    /// <summary>The operation or [ProductEvent] record an event's name is: by its catalog name, its event's name, or its type's.</summary>
+    private static string? Named(Compilation compilation, string name)
+    {
+        var pending = new Stack<INamespaceSymbol>([compilation.GlobalNamespace]);
+        while (pending.Count > 0)
+        {
+            var at = pending.Pop();
+            foreach (var space in at.GetNamespaceMembers())
+            {
+                if (!(at.IsGlobalNamespace && space.Name is "System" or "Microsoft" or "Internal" or "Windows"))
+                {
+                    pending.Push(space);
+                }
+            }
+            foreach (var type in at.GetTypeMembers())
+            {
+                foreach (var attribute in type.GetAttributes())
+                {
+                    var declared = attribute.ConstructorArguments.FirstOrDefault().Value as string;
+                    var display = attribute.AttributeClass?.ToDisplayString();
+                    if ((display == Known.OperationAttribute && declared == name)
+                        || (display == Known.ProductEventAttribute && (declared == name || (declared is null && type.Name == name))))
+                    {
+                        return type.Name;
+                    }
+                }
+            }
+        }
+        return null;
+    }
 
     private static IOperation Strip(IOperation value)
     {

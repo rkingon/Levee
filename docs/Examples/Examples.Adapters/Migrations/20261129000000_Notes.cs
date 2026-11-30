@@ -11,7 +11,7 @@ public sealed class Notes : Migration
     // begin-snippet: postgres-migration
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.AddLeveeSchema(); // Levee's functions and its audit, once
+        migrationBuilder.AddLeveeSchema(); // Levee's functions and its audit, made where they're missing
         migrationBuilder.CreateTable("notes", table => new
         {
             Id = table.Column<Guid>(type: "uuid"),

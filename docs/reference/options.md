@@ -58,6 +58,25 @@ How one drain reads the audit and its share of what's observed.
 | `RetryWindow` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How long after its first send a call is still sent again. A write's key is the platform's for its `LeveeOptions.IdempotencyKeyLifetime` (24 hours, from just before its commit), so a window well inside that is what makes a retry find the first result rather than write again. |
 | `IdempotencyKeys` | `bool` | `true` | Whether each write carries an idempotency key. Off for a client that sends as no one (what anyone may do), whose caller the platform can't tell apart from anyone else's, so it holds no key: its writes are sent once, never retried. |
 
+## Levee.Web
+
+### LeveeWebOptions
+
+A web's settings. Each has the conventional default: a web sets none of them unless it moves away from it.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Ui` | `string` | `"ui"` | The web's Vite project, relative to its content root. |
+| `RunVite` | `bool` | `true` | Whether the host runs the web's Vite in Development. Off, it proxies a Vite you run yourself on `VitePort`. |
+| `VitePort` | `int` |  | The port Vite's dev server listens on, which the host proxies; 0 picks a free one as the host starts. |
+| `ViteStartTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(90)` | How long the host waits for Vite to listen, a first install included, before it refuses to start. |
+| `LiveKeepAlive` | `TimeSpan` | `TimeSpan.FromSeconds(15)` | How often an idle live page's stream sends something, so a proxy doesn't close it. |
+| `LiveRetry` | `TimeSpan` | `TimeSpan.FromSeconds(2)` | How long a browser waits to open a live page's stream again after it ended for a reason that may pass. |
+| `LiveCoalesce` | `TimeSpan` | `TimeSpan.FromMilliseconds(20)` | How long a live page's stream waits after a change for others that come with it (a burst of writes), so the page is sent one push or one signal for them all. |
+| `LiveRecheck` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How often a live page's stream asks the browser who's signed in there now, as the platform rechecks the stream's own caller (`LeveeOptions.SubscriptionRecheck`): signed out, or signed in as someone else, the stream ends and the page loads again as whoever is. A browser that doesn't answer before the next has its stream ended, to open again as it is. |
+| `ViewTransitions` | `bool` | `true` | Whether a swap (a morph, a boosted navigation) and a navigation between pages animate as a view transition, where the browser has them and the reader hasn't asked for less motion. Off, every page and swap changes at once. |
+| `Prefetch` | `Prefetch` | `Prefetch.Moderate` | How early the browser fetches the page a same-origin link goes to, before it's followed (Speculation Rules). Never a link marked `data-no-prefetch` (or inside one), nor one htmx sends or boosts. |
+
 ## Levee.Http
 
 ### ProviderOptions
@@ -98,7 +117,7 @@ What `StartAsync` sets up, beyond Levee's own schema and grants.
 | `Image` | `string` | `"postgres:17-alpine"` | The image, as production runs it. |
 | `Role` | `string` | `"app"` | The role the app connects as: no superuser, no bypassing row-level security, owning nothing. |
 | `Database` | `string` | `"postgres"` | The database, by the name the app's own owner SQL uses for it (`grant connect on database app`). |
-| `LeveeSchema` | `bool` | `true` | Whether Levee's schema is run before `Migrate`, as `dotnet levee db schema` prints it. Off when the app's own migrations add it (`migrationBuilder.AddLeveeSchema()`), as they do in production. |
+| `LeveeSchema` | `bool` | `true` | Whether Levee's schema is run before `Migrate`, as `dotnet levee db schema` prints it. Off when the app's own migrations add it (`migrationBuilder.AddLeveeSchema()`), as they do in production; on, they still may, since it's made again harmlessly. |
 | `Jobs` | `bool` |  | For an app that registers `AddLeveeOxbow`: Oxbow's tables unless `JobsSchema` is off, and the grants `dotnet levee db grants <role> --jobs-role <jobs_role>` prints: the app's role enqueues, and `JobsRole`, a login of its own (`Jobs`), works the queue. |
 | `JobsRole` | `string` | `"jobs"` | With `Jobs`, the role Oxbow's worker connects as: no superuser, owning nothing, reaching none of the app's tables. |
 | `JobsSchema` | `bool` | `true` | With `Jobs`, whether Oxbow's tables are run before `Migrate`, as `dotnet levee db schema --jobs` prints them. Off when the app's own migrations or Tool install them, whichever installs Levee's. |

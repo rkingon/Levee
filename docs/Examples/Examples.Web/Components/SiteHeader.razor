@@ -1,0 +1,27 @@
+<header class="flex items-center justify-between gap-4 border-b border-border p-4">
+    <a href="/" class="font-heading font-semibold">Notes</a>
+    <div class="flex items-center gap-2">
+        @* begin-snippet: web-toggletip *@
+        @* A hint the reader opens: a popover shown against its button, light-dismissed, with no script. *@
+        <button type="button" popovertarget="sync-hint" aria-label="About syncing" style="anchor-name: --sync-hint"
+                class="rounded-full border border-border px-2 text-sm text-muted-foreground">?</button>
+        <p id="sync-hint" popover style="position-anchor: --sync-hint"
+           class="anchored max-w-xs rounded-card bg-card p-2 text-sm text-card-foreground shadow-card">
+            Notes save as you send them, and every open page shows them at once.
+        </p>
+        @* end-snippet *@
+        @* begin-snippet: web-menu *@
+        @* A menu: the browser opens it from its button, closes it on Escape or a click elsewhere, and keeps it above the page. *@
+        <button type="button" popovertarget="account-menu" style="anchor-name: --account-menu"
+                class="rounded-control border border-input px-3 py-1">Account</button>
+        <nav id="account-menu" popover style="position-anchor: --account-menu"
+             class="anchored rounded-card bg-card p-2 text-card-foreground shadow-card">
+            <ul class="flex flex-col gap-1">
+                <li><a href="/settings" class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Settings</a></li>
+                @* A link that does something as it's followed is never fetched ahead of it. *@
+                <li><a href="/sign-out" data-no-prefetch class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Sign out</a></li>
+            </ul>
+        </nav>
+        @* end-snippet *@
+    </div>
+</header>

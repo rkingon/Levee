@@ -16,7 +16,7 @@ internal static class VendorBodies
     public const string Refusal =
         "a vendor's body is one of its records, written as an object whose members the provider's strict wire holds the vendor to (required, and null only where declared), "
         + "and this holds it to nothing of its own. Fix: declare the body as a record class of the vendor's, its members as the vendor names them "
-        + "(internal sealed record AcmeQuote(string Part, string? Note)), and send or read that; a body with nothing to read is Unit";
+        + "(internal sealed record <YourVendorBody>(<YourMembers>)), and send or read that; a body with nothing to read is Unit";
 
     /// <summary>
     /// Whether a body of the type <paramref name="name"/> (its full name) is one: <see cref="Unit"/>, or a record class

@@ -1,0 +1,546 @@
+using System.Security.Claims;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Levee.Client;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using WebSample.Contracts;
+
+namespace Levee.Web.Tests;
+
+/// <summary>
+/// A live page follows a subscription through the platform's client: what it yields as it opens is skipped, what changed
+/// since the page's first paint is pushed once it follows (and nothing when nothing did), and what changes after is pushed,
+/// rendered as the page's caller, or signalled, once for a burst.
+/// </summary>
+public sealed class LiveTests
+{
+    private static readonly SseEvent Notes = new("notes");
+
+    private static readonly FragmentUrl List = FragmentUrl.FromRoute(typeof(PushedNotes), "/{tenant}/notes", FragmentMethod.Get, "acme");
+
+    private const string Following = "event: following\ndata:\n\n";
+
+    private const string NotesJson = """[{"id":"5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"Ship it","createdAt":"2026-11-29T09:00:00Z"}]""";
+
+    private const string WrittenSinceJson = """[{"id":"5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"Ship it","createdAt":"2026-11-29T09:00:00Z"},{"id":"9a2e0c1b-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"Written since","createdAt":"2026-11-29T09:05:00Z"}]""";
+
+    /// <summary>What a page whose list loaded <paramref name="json"/> says it showed, on its stream's URL.</summary>
+    private static Action<HttpRequest> Showed(string json) => request => request.QueryString = new QueryString(
+        $"?{FirstPaint.Key}={Uri.EscapeDataString($"notes:{FirstPaint.Digest<IReadOnlyList<NoteView>>(JsonSerializer.Deserialize<List<NoteView>>(json, LeveeJson.Options)!)}")}");
+
+    private static async Task<(string Body, HttpContext Http, FakePlatform Platform)> Stream(string events, Func<LeveeClient, IResult> live,
+        Action<HttpRequest>? request = null, Func<HttpRequestMessage, HttpResponseMessage>? answer = null)
+    {
+        var platform = new FakePlatform(r => r.RequestUri!.AbsolutePath.EndsWith("/events", StringComparison.Ordinal)
+            ? FakePlatform.Events(events)
+            : answer?.Invoke(r) ?? FakePlatform.Json(NotesJson));
+        var client = platform.Client(LeveeCatalog.Catalog);
+        var http = Http.Context(services: s => s.AddSingleton(client).AddOptions<LeveeWebOptions>().Configure(o => o.LiveRetry = TimeSpan.FromSeconds(5)));
+        request?.Invoke(http.Request);
+        await live(client).ExecuteAsync(http);
+        return (Http.Body(http), http, platform);
+    }
+
+    private static string Note(string text) =>
+        $"data: {{\"id\":\"{Guid.NewGuid()}\",\"text\":\"{text}\",\"createdAt\":\"2026-11-29T09:00:00Z\"}}\n\n";
+
+    private static int Count(string body, string what) => Regex.Count(body, Regex.Escape(what));
+
+    [Fact]
+    public async Task Opened_by_a_page_that_shows_what_is_it_sends_nothing()
+    {
+        var (body, http, platform) = await Stream("event: keepalive\ndata:\n\n" + Note("1") + Note("2") + Following,
+            client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)), Showed(NotesJson));
+
+        Assert.Equal("text/event-stream", http.Response.ContentType);
+        Assert.Contains("retry: 5000", body, StringComparison.Ordinal);
+        // An id, which the browser sends back as it opens the stream again itself.
+        Assert.Contains("id: levee", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("event: notes", body, StringComparison.Ordinal);
+        // What it opened with is skipped; the list is read once, as it follows, to know the page is current.
+        Assert.Equal(["/ops/notes.watch/events", "/ops/notes.list"], platform.Sent.Select(r => r.RequestUri!.AbsolutePath));
+    }
+
+    [Fact]
+    public async Task What_committed_between_the_pages_render_and_the_streams_opening_is_pushed_once_it_follows()
+    {
+        var (body, _, _) = await Stream(Note("1") + Following, client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)),
+            Showed(NotesJson), answer: _ => FakePlatform.Json(WrittenSinceJson));
+
+        Assert.Equal(1, Count(body, "event: notes"));
+        Assert.Contains("<li>Written since</li>", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_page_that_says_nothing_of_what_it_showed_is_pushed_once_as_the_stream_follows()
+    {
+        var (body, _, _) = await Stream(Note("1") + Following, client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)));
+
+        Assert.Equal(1, Count(body, "event: notes"));
+    }
+
+    [Fact]
+    public async Task Catching_up_and_a_change_that_comes_with_it_are_one_push()
+    {
+        var (body, _, platform) = await Stream(Note("1") + Following + Note("2"), client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)),
+            Showed(NotesJson));
+
+        // The change sends it, whatever the page showed: one render, one push.
+        Assert.Equal(1, Count(body, "event: notes"));
+        Assert.Equal(["/ops/notes.watch/events", "/ops/notes.list"], platform.Sent.Select(r => r.RequestUri!.AbsolutePath));
+    }
+
+    [Fact]
+    public async Task Following_with_no_item_still_catches_the_page_up()
+    {
+        // The platform's stream held open after it follows, with nothing more to say.
+        var held = new System.IO.Pipelines.Pipe();
+        await held.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes(Note("1") + Following), TestContext.Current.CancellationToken);
+        var platform = new FakePlatform(r => r.RequestUri!.AbsolutePath.EndsWith("/events", StringComparison.Ordinal)
+            ? new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(held.Reader.AsStream()) { Headers = { ContentType = new("text/event-stream") } } }
+            : FakePlatform.Json(WrittenSinceJson));
+        var client = platform.Client(LeveeCatalog.Catalog);
+        var http = Http.Context(services: s => s.AddSingleton(client));
+        var body = new Heard("event: notes");
+        http.Response.Body = body;
+        Showed(NotesJson)(http.Request);
+        using var ended = new CancellationTokenSource();
+        http.RequestAborted = ended.Token;
+
+        var streaming = client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)).ExecuteAsync(http);
+        await body.Written.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await ended.CancelAsync();
+        await held.Writer.CompleteAsync();
+        await streaming;
+
+        Assert.Contains("<li>Written since</li>", Http.Body(http), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_pages_first_paint_says_on_its_streams_url_what_its_pushed_region_loaded()
+    {
+        var platform = new FakePlatform(_ => FakePlatform.Json(NotesJson));
+        var html = await RenderPageAsync(platform.Client(LeveeCatalog.Catalog), b =>
+        {
+            b.OpenComponent<PushedNotes>(0);
+            b.AddComponentParameter(1, nameof(PushedNotes.Tenant), "acme");
+            b.CloseComponent();
+        });
+
+        var digest = FirstPaint.Digest<IReadOnlyList<NoteView>>(JsonSerializer.Deserialize<List<NoteView>>(NotesJson, LeveeJson.Options)!);
+        Assert.Contains($"sse-connect=\"/acme/notes/live?levee-seen=notes%3A{digest}\"", html, StringComparison.Ordinal);
+        Assert.Contains("<ul data-tenant=\"acme\"><li>Ship it</li></ul>", html, StringComparison.Ordinal);
+        Assert.Single(platform.Sent);
+    }
+
+    [Fact]
+    public async Task A_region_whose_content_isnt_its_fragment_says_nothing_so_its_stream_pushes_it()
+    {
+        var html = await RenderPageAsync(new FakePlatform(_ => FakePlatform.Json(NotesJson)).Client(LeveeCatalog.Catalog), b => b.AddMarkupContent(0, "<ul></ul>"));
+
+        Assert.Contains("sse-connect=\"/acme/notes/live\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_pushed_region_with_no_content_on_a_live_page_is_filled_by_its_stream_not_fetched()
+    {
+        var html = await RenderPageAsync(new FakePlatform(_ => FakePlatform.Json(NotesJson)).Client(LeveeCatalog.Catalog), null);
+
+        Assert.Contains("<div sse-swap=\"notes\" hx-swap=\"morph:innerHTML\" hx-ext=\"morph\" data-levee-region></div>", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_digest_is_of_the_data_as_the_wire_writes_it()
+    {
+        IReadOnlyList<NoteView> one = JsonSerializer.Deserialize<List<NoteView>>(NotesJson, LeveeJson.Options)!;
+        IReadOnlyList<NoteView> again = JsonSerializer.Deserialize<List<NoteView>>(NotesJson, LeveeJson.Options)!;
+        IReadOnlyList<NoteView> two = JsonSerializer.Deserialize<List<NoteView>>(WrittenSinceJson, LeveeJson.Options)!;
+
+        Assert.Equal(FirstPaint.Digest(one), FirstPaint.Digest(again));
+        Assert.NotEqual(FirstPaint.Digest(one), FirstPaint.Digest(two));
+        Assert.Equal(new Dictionary<string, string> { ["notes"] = "abc", ["a:b"] = "def" }, FirstPaint.Read(new(["notes:abc", "a:b:def", "nothing", "empty:"])));
+    }
+
+    [Fact]
+    public void Regions_following_one_event_that_showed_different_data_leave_it_unsaid()
+    {
+        var page = new FirstPaint(() => { });
+
+        page.Showed(Notes, "a");
+        page.Showed(new SseEvent("tally"), "t");
+        Assert.Equal("/live?levee-seen=notes%3Aa&levee-seen=tally%3At", page.Url("/live"));
+        page.Showed(Notes, "b");
+        Assert.Equal("/live?x=1&levee-seen=tally%3At", page.Url("/live?x=1"));
+    }
+
+    private static ClaimsPrincipal Member(string subject) =>
+        new(new ClaimsIdentity([new("sub", subject), new("tenant", "acme"), new("exp", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture))], "cookie"));
+
+    [Fact]
+    public void A_caller_is_who_their_claims_say_not_when_their_sign_in_was_refreshed()
+    {
+        Assert.Null(LiveCaller.Of(new ClaimsPrincipal(new ClaimsIdentity())));
+        Assert.Equal(LiveCaller.Of(Member("ada")), LiveCaller.Of(new(new ClaimsIdentity([new("tenant", "acme"), new("sub", "ada"), new("exp", "1")], "oidc"))));
+        Assert.NotEqual(LiveCaller.Of(Member("ada")), LiveCaller.Of(Member("bea")));
+        // Signed in by an identity that isn't the principal's first.
+        Assert.Equal(LiveCaller.Of(Member("ada")), LiveCaller.Of(new ClaimsPrincipal([new ClaimsIdentity(), .. Member("ada").Identities])));
+        Assert.Null(LiveCaller.Changed(LiveCaller.Of(Member("ada")), LiveCaller.Of(Member("ada"))));
+        Assert.Equal(LeveeErrors.CallerChanged, LiveCaller.Changed(LiveCaller.Of(Member("ada")), null)?.Code);
+    }
+
+    [Theory]
+    [InlineData("bea", "You signed in as someone else since this page opened")]
+    [InlineData(null, "You signed out since this page opened")]
+    public async Task Opened_for_a_page_rendered_for_someone_else_it_ends_saying_why_and_opens_nothing(string? now, string said)
+    {
+        var (body, _, platform) = await Stream(Following, client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)), request =>
+        {
+            request.QueryString = new QueryString($"?{LiveCaller.Key}={LiveCaller.Of(Member("ada"))}");
+            request.HttpContext.User = now is null ? new() : Member(now);
+        });
+
+        Assert.StartsWith("event: levee:closed\ndata: ", body, StringComparison.Ordinal);
+        Assert.Contains("\"code\":\"live.caller_changed\"", body, StringComparison.Ordinal);
+        Assert.Contains(said, body, StringComparison.Ordinal);
+        Assert.Empty(platform.Sent);
+    }
+
+    /// <summary>A stream held open as <paramref name="caller"/>, rechecked every 50 ms, and what it has written so far.</summary>
+    private static async Task<(Task Streaming, Heard Body, CancellationTokenSource Ended, System.IO.Pipelines.Pipe Held)> Held(ClaimsPrincipal caller, string awaited)
+    {
+        var held = new System.IO.Pipelines.Pipe();
+        await held.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes(Following), TestContext.Current.CancellationToken);
+        var platform = new FakePlatform(r => r.RequestUri!.AbsolutePath.EndsWith("/events", StringComparison.Ordinal)
+            ? new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(held.Reader.AsStream()) { Headers = { ContentType = new("text/event-stream") } } }
+            : FakePlatform.Json(NotesJson));
+        var client = platform.Client(LeveeCatalog.Catalog);
+        var http = Http.Context(services: s => s.AddSingleton(client).AddOptions<LeveeWebOptions>().Configure(o => o.LiveRecheck = TimeSpan.FromMilliseconds(50)));
+        http.User = caller;
+        var body = new Heard(awaited);
+        http.Response.Body = body;
+        Showed(NotesJson)(http.Request);
+        var ended = new CancellationTokenSource();
+        http.RequestAborted = ended.Token;
+        return (client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)).ExecuteAsync(http), body, ended, held);
+    }
+
+    private static string Said(Heard body) => System.Text.Encoding.UTF8.GetString(body.ToArray());
+
+    private static string Token(string said) => Regex.Match(said, @"event: levee:recheck\ndata: /_levee/live/recheck\?token=([\w-]+)\n").Groups[1].Value;
+
+    [Fact]
+    public async Task Rechecked_the_browser_signed_in_as_someone_else_ends_the_stream_saying_why()
+    {
+        var (streaming, body, ended, held) = await Held(Member("ada"), "event: levee:recheck");
+        using var _ = ended;
+        await body.Written.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        LiveCaller.Answer(Token(Said(body)), Member("bea"));
+        await streaming.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await held.Writer.CompleteAsync();
+
+        var said = Said(body);
+        Assert.EndsWith("\n\n", said, StringComparison.Ordinal);
+        Assert.Contains("event: levee:closed\ndata: ", said[said.LastIndexOf("event: ", StringComparison.Ordinal)..], StringComparison.Ordinal);
+        Assert.Contains("You signed in as someone else since this page opened", said, StringComparison.Ordinal);
+    }
+
+    /// <summary>A subscription that never pauses puts off neither a recheck nor the end an answer brings.</summary>
+    [Fact]
+    public async Task A_busy_stream_is_rechecked_on_time_and_sends_nothing_once_its_caller_changed()
+    {
+        var (streaming, body, ended, held) = await Held(Member("ada"), "event: levee:recheck");
+        using var _ = ended;
+        using var busy = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var writing = Task.Run(async () =>
+        {
+            while (!busy.IsCancellationRequested)
+            {
+                // As fast as it's read: an item is always waiting.
+                await held.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat(Note("busy"), 64))), CancellationToken.None);
+            }
+        }, CancellationToken.None);
+        await body.Written.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        var asked = Said(body);
+        LiveCaller.Answer(Token(asked), Member("bea"));
+        await streaming.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await busy.CancelAsync();
+        await writing;
+        await held.Writer.CompleteAsync();
+
+        var said = Said(body);
+        var closed = said.IndexOf("event: levee:closed", StringComparison.Ordinal);
+        Assert.True(closed > 0, said);
+        Assert.DoesNotContain("event: ", said[(closed + 1)..], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Rechecked_as_the_same_caller_it_goes_on_and_asks_again()
+    {
+        var (streaming, body, ended, held) = await Held(Member("ada"), "event: levee:recheck");
+        await body.Written.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        var first = Token(Said(body));
+
+        LiveCaller.Answer(first, Member("ada"));
+        await Until(() => Regex.Count(Said(body), "event: levee:recheck") >= 2);
+        await ended.CancelAsync();
+        await held.Writer.CompleteAsync();
+        await streaming;
+        ended.Dispose();
+
+        Assert.DoesNotContain("levee:closed", Said(body), StringComparison.Ordinal);
+        Assert.NotEqual(first, Token(Said(body)[(Said(body).IndexOf(first, StringComparison.Ordinal) + first.Length)..]));
+    }
+
+    [Fact]
+    public async Task Unanswered_by_the_next_recheck_it_ends_for_the_browser_to_open_again_and_be_checked_as_it_opens()
+    {
+        var (streaming, body, ended, held) = await Held(Member("ada"), "event: levee:recheck");
+        using var _ = ended;
+
+        await streaming.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await held.Writer.CompleteAsync();
+
+        Assert.Equal(1, Regex.Count(Said(body), "event: levee:recheck"));
+        Assert.DoesNotContain("levee:closed", Said(body), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task No_one_signed_in_sees_what_anyone_may_so_their_stream_asks_nothing()
+    {
+        var (streaming, body, ended, held) = await Held(new(), "event: notes");
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        await ended.CancelAsync();
+        await held.Writer.CompleteAsync();
+        await streaming;
+        ended.Dispose();
+
+        Assert.DoesNotContain("levee:recheck", Said(body), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_pages_stream_url_says_whom_it_was_rendered_for()
+    {
+        var html = await RenderPageAsync(new FakePlatform(_ => FakePlatform.Json(NotesJson)).Client(LeveeCatalog.Catalog), b => b.AddMarkupContent(0, "<ul></ul>"), Member("ada"));
+
+        Assert.Contains($"sse-connect=\"/acme/notes/live?{LiveCaller.Key}={LiveCaller.Of(Member("ada"))}\"", html, StringComparison.Ordinal);
+    }
+
+    private static async Task Until(Func<bool> done)
+    {
+        for (var waited = 0; !done(); waited += 20)
+        {
+            Assert.True(waited < 5_000, "It didn't come.");
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task A_change_pushes_its_fragment_rendered_as_the_pages_caller_once_for_a_burst()
+    {
+        var (body, _, platform) = await Stream(Note("1") + Following + Note("2") + Note("3") + Note("4"),
+            client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)));
+
+        Assert.Equal(1, Count(body, "event: notes"));
+        Assert.Matches(@"event: notes\ndata: <ul data-tenant=""acme""><li>Ship it</li></ul>\n\n", body);
+        Assert.Equal(["/ops/notes.watch/events", "/ops/notes.list"], platform.Sent.Select(r => r.RequestUri!.AbsolutePath));
+    }
+
+    [Fact]
+    public async Task A_change_signals_a_region_that_fetches_itself_again_once_for_a_burst()
+    {
+        var (body, _, _) = await Stream(Note("1") + Following + Note("2") + Note("3"),
+            client => client.Live(new WatchNotes("acme"), LiveEvent.Changed(Notes)));
+
+        Assert.Equal(1, Count(body, "event: notes\ndata: notes\n\n"));
+    }
+
+    [Fact]
+    public async Task Opened_again_it_brings_the_page_up_to_date_once_with_what_it_missed()
+    {
+        var (body, _, _) = await Stream(Note("1") + Note("2") + Following,
+            client => client.Live(new WatchNotes("acme"), LiveEvent.Changed(Notes)), request => request.Headers["Last-Event-ID"] = "levee");
+        var (reopened, _, _) = await Stream(Note("1") + Following,
+            client => client.Live(new WatchNotes("acme"), LiveEvent.Changed(Notes)), request => request.QueryString = new QueryString("?levee-reopened=1"));
+
+        Assert.Equal(1, Count(body, "event: notes"));
+        Assert.Equal(1, Count(reopened, "event: notes"));
+    }
+
+    [Fact]
+    public async Task A_stream_whose_handler_watches_nothing_follows_from_its_first_item()
+    {
+        var (body, _, _) = await Stream(Following + Note("1"), client => client.Live(new WatchNotes("acme"), LiveEvent.Changed(Notes)));
+
+        Assert.Equal(1, Count(body, "event: notes"));
+    }
+
+    [Fact]
+    public async Task Html_made_as_it_streams_is_sent_for_every_item_the_ones_it_opens_with_too_each_as_it_came()
+    {
+        var (body, _, _) = await Stream(Note("7") + Following + Note("8"), client => client.Live(new WatchNotes("acme"), note => LiveEvent.Html(Notes, $"<li>{note.Text}</li>")));
+
+        Assert.Contains("event: notes\ndata: <li>7</li>\n\n", body, StringComparison.Ordinal);
+        Assert.Contains("event: notes\ndata: <li>8</li>\n\n", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_signal_with_no_key_still_carries_data_so_a_browser_dispatches_it()
+    {
+        Assert.Equal("notes", LiveEvent.Changed(Notes).Data);
+        Assert.Equal("5", LiveEvent.Changed(Notes, "5").Data);
+        Assert.Throws<ArgumentException>(() => LiveEvent.Changed(default));
+    }
+
+    [Fact]
+    public void A_push_is_of_a_fragment_a_region_fetches()
+    {
+        var post = FragmentUrl.FromRoute(typeof(PushedNotes), "/{tenant}/notes", FragmentMethod.Post, "acme");
+
+        Assert.Throws<InvalidOperationException>(() => LiveEvent.Push(Notes, post));
+        Assert.Throws<InvalidOperationException>(() => LiveEvent.Push(Notes, default));
+    }
+
+    [Fact]
+    public async Task A_push_whose_fragment_is_refused_closes_the_stream_for_good_with_its_problem()
+    {
+        var refused = FakePlatform.Refused(Error.Forbidden("access.tenant", "Not your tenant."));
+
+        var (body, _, _) = await Stream(Following + Note("1"), client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)), answer: _ => refused);
+
+        Assert.DoesNotContain("event: notes", body, StringComparison.Ordinal);
+        Assert.Equal("access.tenant", JsonDocument.Parse(Closed(body)).RootElement.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task A_refusal_mid_stream_closes_it_for_good_with_its_problem()
+    {
+        var refused = FakePlatform.Problem(Error.Forbidden("access.tenant", "Not your tenant."));
+
+        var (body, _, _) = await Stream(Following + Note("1") + $"event: error\ndata: {refused}\n\n", client => client.Live(new WatchNotes("acme"), LiveEvent.Changed(Notes)));
+
+        Assert.Equal("access.tenant", JsonDocument.Parse(Closed(body)).RootElement.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task A_failure_that_may_pass_ends_the_stream_so_the_browser_opens_it_again()
+    {
+        var down = FakePlatform.Problem(Error.Unavailable(LeveeErrors.StoreUnavailable, "Down."));
+
+        var (body, _, _) = await Stream($"event: error\ndata: {down}\n\n", client => client.Live(new WatchNotes("acme"), LiveEvent.Changed(Notes)));
+
+        Assert.DoesNotContain("levee:closed", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Refused_as_it_opens_it_answers_as_a_failure()
+    {
+        var platform = new FakePlatform(_ => FakePlatform.Refused(Error.Unauthenticated("Sign in first.")));
+        var http = Http.Context();
+
+        await platform.Client(LeveeCatalog.Catalog).Live(new WatchNotes("acme"), LiveEvent.Changed(Notes)).ExecuteAsync(http);
+
+        Assert.Equal(401, http.Response.StatusCode);
+        Assert.Equal("", Http.Body(http));
+    }
+
+    /// <summary>A page whose <see cref="HxLive"/> holds one pushed region, its content <paramref name="content"/>.</summary>
+    private static async Task<string> RenderPageAsync(LeveeClient client, RenderFragment? content, ClaimsPrincipal? caller = null)
+    {
+        await using var services = new ServiceCollection().AddSingleton(client).BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(services, NullLoggerFactory.Instance);
+        void Region(RenderTreeBuilder b)
+        {
+            b.OpenComponent<HxRegion>(0);
+            b.AddComponentParameter(1, nameof(HxRegion.Get), List);
+            b.AddComponentParameter(2, nameof(HxRegion.Push), (SseEvent?)Notes);
+            if (content is not null)
+            {
+                b.AddComponentParameter(3, nameof(HxRegion.ChildContent), content);
+            }
+            b.CloseComponent();
+        }
+        void Live(RenderTreeBuilder b)
+        {
+            b.OpenComponent<HxLive>(0);
+            b.AddComponentParameter(1, nameof(HxLive.Stream), "/acme/notes/live");
+            b.AddComponentParameter(2, nameof(HxLive.ChildContent), (RenderFragment)Region);
+            b.CloseComponent();
+        }
+        // The page's request, as static rendering cascades it.
+        var request = new DefaultHttpContext { User = caller ?? new() };
+        return await renderer.Dispatcher.InvokeAsync(async () => (await renderer.RenderComponentAsync<CascadingValue<HttpContext>>(ParameterView.FromDictionary(new Dictionary<string, object?>
+        {
+            [nameof(CascadingValue<HttpContext>.Value)] = request,
+            [nameof(CascadingValue<HttpContext>.ChildContent)] = (RenderFragment)Live,
+        }))).ToHtmlString());
+    }
+
+    /// <summary>A response's body that says when <paramref name="awaited"/> has been written to it.</summary>
+    private sealed class Heard(string awaited) : MemoryStream
+    {
+        private readonly TaskCompletionSource _written = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Lock _gate = new();
+
+        public Task Written => _written.Task;
+
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            lock (_gate)
+            {
+                base.Write(buffer.ToArray(), 0, buffer.Length);
+                if (System.Text.Encoding.UTF8.GetString(GetBuffer(), 0, (int)Length).Contains(awaited, StringComparison.Ordinal))
+                {
+                    _written.TrySetResult();
+                }
+            }
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            Write(buffer.AsSpan(offset, count));
+            return Task.CompletedTask;
+        }
+    }
+
+    private static string Closed(string body) =>
+        body[(body.IndexOf("event: levee:closed\ndata: ", StringComparison.Ordinal) + "event: levee:closed\ndata: ".Length)..].Split('\n')[0];
+}
+
+/// <summary>A fragment as a web writes one: it sends through the client as the request's caller, the HttpContext cascaded to it.</summary>
+public sealed class PushedNotes : Fragment<IReadOnlyList<NoteView>>
+{
+    [Inject] public LeveeClient Platform { get; set; } = null!;
+
+    [Parameter] public string Tenant { get; set; } = "";
+
+    protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct) => Platform.SendAsync(new ListNotes(Tenant), ct);
+
+    protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.OpenElement(0, "ul");
+        builder.AddAttribute(1, "data-tenant", Tenant);
+        foreach (var note in Data)
+        {
+            builder.OpenElement(2, "li");
+            builder.AddContent(3, note.Text);
+            builder.CloseElement();
+        }
+        builder.CloseElement();
+    }
+}

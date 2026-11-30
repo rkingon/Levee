@@ -1,0 +1,367 @@
+using System.Diagnostics;
+
+namespace Levee.Cli.Tests;
+
+/// <summary>
+/// The database dev provisions, over a Docker and a Postgres that are fakes: which Hosts it's for, the container's name,
+/// port and the commands that make and start it, and the owner's steps on a database fresh and on one provisioned before.
+/// </summary>
+public sealed class DevDatabaseTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("levee-dev-db-").FullName;
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static readonly DevDatabase.Names Names = DevDatabase.For("Acme.Desk");
+
+    private Dev.Runnable Host(string? appsettings = null, string? development = null, string name = "Host")
+    {
+        var dir = Path.Combine(_dir, "src", $"Acme.Desk.{name}");
+        Directory.CreateDirectory(dir);
+        var project = Path.Combine(dir, $"Acme.Desk.{name}.csproj");
+        File.WriteAllText(project, "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><PropertyGroup><LeveeRole>Host</LeveeRole></PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(dir, "appsettings.json"), appsettings ?? """{ "ConnectionStrings": { "Postgres": "", "Jobs": "" } }""");
+        if (development is not null)
+        {
+            File.WriteAllText(Path.Combine(dir, "appsettings.Development.json"), development);
+        }
+        return new(name, project, Web: false);
+    }
+
+    [Fact]
+    public void The_container_and_its_volume_are_named_for_the_app()
+    {
+        Assert.Equal(new DevDatabase.Names("levee-acme-desk-dev", "acme_desk"), Names);
+        Assert.Equal(new DevDatabase.Names("levee-billing2-dev", "billing2"), DevDatabase.For("Billing2"));
+    }
+
+    [Fact]
+    public void A_Host_without_a_connection_string_of_its_own_is_given_the_apps_and_the_jobs_roles_and_one_with_its_own_keeps_it()
+    {
+        var bare = Host();
+        var own = Host(development: """{ "ConnectionStrings": { "Postgres": "Host=db;Username=app" } }""", name: "Ops");
+        var site = new Dev.Runnable("Site", Path.Combine(_dir, "src", "Acme.Desk.Site", "Acme.Desk.Site.csproj"), Web: true);
+        string? None(string _) => null;
+
+        var unset = DevDatabase.Unset([bare, own, site], jobs: true, None);
+
+        Assert.Equal([bare], unset.Keys);
+        Assert.Equal(["Postgres", "Jobs"], unset[bare]);
+        Assert.Equal(["Postgres"], DevDatabase.Unset([bare], jobs: false, None)[bare]);
+        Assert.Empty(DevDatabase.Unset([bare], jobs: true, v => v == "ConnectionStrings__Postgres" ? "Host=db" : null));
+        Assert.Empty(DevDatabase.Unset([bare], jobs: true, v => v == "ASPNETCORE_ENVIRONMENT" ? "Production" : null));
+        Assert.Equal(["Postgres"], DevDatabase.Unset([bare], jobs: true, v => v == "ConnectionStrings__Jobs" ? "Host=db;Username=jobs" : null)[bare]);
+    }
+
+    [Fact]
+    public void A_connection_string_it_doesnt_make_is_named_for_the_developer_to_set()
+    {
+        var host = Host("""{ "ConnectionStrings": { "Postgres": "", "Identity": "" } }""");
+
+        Assert.Equal(["Identity"], DevDatabase.Others(host.Project, _ => null));
+    }
+
+    [Fact]
+    public void Its_port_is_the_one_remembered_while_its_free_else_the_first_free_past_5432()
+    {
+        Assert.Equal(5440, DevDatabase.Port(5440, [], _ => true));
+        Assert.Equal(5434, DevDatabase.Port(5440, [5433], p => p != 5440));
+        Assert.Equal(5433, DevDatabase.Port(null, [5100, 5101], _ => true));
+        Assert.Equal(5435, DevDatabase.Port(null, [5434], p => p != 5433));
+    }
+
+    private sealed class Docker(Dictionary<string, (int Code, string Said)> answers) : DevDatabase.IDocker
+    {
+        public List<string> Ran { get; } = [];
+
+        public Task<(int Code, string Said)> RunAsync(IReadOnlyList<string> args, CancellationToken ct)
+        {
+            Ran.Add(string.Join(' ', args));
+            return Task.FromResult(answers.GetValueOrDefault(args[0] == "volume" ? "volume" : args[0], (0, "")));
+        }
+    }
+
+    private static string Inspect(bool running, int port) =>
+        $$"""[{ "State": { "Running": {{(running ? "true" : "false")}} }, "HostConfig": { "PortBindings": { "5432/tcp": [{ "HostIp": "127.0.0.1", "HostPort": "{{port}}" }] } } }]""";
+
+    private const string Run = "run --detach --name levee-acme-desk-dev --publish 127.0.0.1:5433:5432 --volume levee-acme-desk-dev:/var/lib/postgresql/data "
+        + "--env POSTGRES_PASSWORD=levee --env POSTGRES_DB=acme_desk --label levee.dev=postgres postgres:17-alpine";
+
+    [Fact]
+    public async Task With_no_container_it_makes_one_on_the_loopback_its_data_in_a_volume_named_for_it()
+    {
+        var docker = new Docker(new() { ["inspect"] = (1, "Error: No such object") });
+
+        var started = await DevDatabase.StartAsync(docker, Names, reset: false, _ => 5433, Ct);
+
+        Assert.Equal(new DevDatabase.Started(5433, "made"), started);
+        Assert.Equal(["info --format {{.ServerVersion}}", "inspect levee-acme-desk-dev", Run], docker.Ran);
+    }
+
+    [Fact]
+    public async Task A_running_container_is_kept_a_stopped_one_started_and_one_whose_port_is_taken_made_again_its_volume_kept()
+    {
+        var running = new Docker(new() { ["inspect"] = (0, Inspect(running: true, 5440)) });
+        var stopped = new Docker(new() { ["inspect"] = (0, Inspect(running: false, 5440)) });
+        var taken = new Docker(new() { ["inspect"] = (0, Inspect(running: false, 5440)), ["start"] = (1, "port is already allocated") });
+
+        Assert.Equal(new DevDatabase.Started(5440, "running"), await DevDatabase.StartAsync(running, Names, reset: false, _ => 5433, Ct));
+        Assert.Equal(new DevDatabase.Started(5440, "started"), await DevDatabase.StartAsync(stopped, Names, reset: false, _ => 5433, Ct));
+        var moved = await DevDatabase.StartAsync(taken, Names, reset: false, last => last == 5440 ? 5433 : 0, Ct);
+
+        Assert.Equal(2, running.Ran.Count);
+        Assert.Equal("start levee-acme-desk-dev", stopped.Ran[^1]);
+        Assert.Equal(5433, moved.Port);
+        Assert.Contains("its data kept, since 5440 was taken", moved.Did, StringComparison.Ordinal);
+        Assert.Equal(["rm --force levee-acme-desk-dev", Run], taken.Ran[^2..]);
+        Assert.DoesNotContain(taken.Ran, r => r.StartsWith("volume", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Reset_removes_the_container_and_its_volume_first()
+    {
+        var docker = new Docker(new() { ["inspect"] = (1, "Error: No such object") });
+
+        var started = await DevDatabase.StartAsync(docker, Names, reset: true, _ => 5433, Ct);
+
+        Assert.Equal("made afresh", started.Did);
+        Assert.Equal(["rm --force levee-acme-desk-dev", "volume rm --force levee-acme-desk-dev", "inspect levee-acme-desk-dev", Run], docker.Ran[1..]);
+    }
+
+    [Fact]
+    public async Task Docker_not_running_fails_the_run_with_its_fix()
+    {
+        var docker = new Docker(new() { ["info"] = (1, "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?") });
+
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.StartAsync(docker, Names, reset: false, _ => 5433, Ct));
+
+        Assert.Contains("Docker isn't running (Cannot connect to the Docker daemon", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: start Docker (Docker Desktop, or colima start) and run dotnet levee dev again; or set ConnectionStrings:Postgres", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("dotnet levee dev --no-database", refused.Message, StringComparison.Ordinal);
+        Assert.Single(docker.Ran);
+    }
+
+    /// <summary>A database that does what the owner's SQL says, as far as provisioning reads it back.</summary>
+    private sealed class Owner(OwnerState state, params string[] unheld) : DevDatabase.IOwner
+    {
+        public OwnerState State { get; set; } = state;
+
+        public List<string> Ran { get; } = [];
+
+        public Task ReadyAsync(CancellationToken ct) => Task.CompletedTask;
+
+        public Task<OwnerState> StateAsync(CancellationToken ct) => Task.FromResult(State);
+
+        public Task ExecuteAsync(string sql, CancellationToken ct)
+        {
+            Ran.Add(sql);
+            State = State with
+            {
+                LeveeSchema = State.LeveeSchema || sql.Contains("create table if not exists public.levee_audit", StringComparison.Ordinal),
+                JobsVersion = sql.Contains("-- Oxbow schema version", StringComparison.Ordinal) ? Oxbow.OxbowSchema.LatestVersion : State.JobsVersion,
+                JobsGuard = State.JobsGuard || sql.Contains("levee_oxbow_enqueue", StringComparison.Ordinal),
+            };
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<string>> UnheldAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>(unheld);
+    }
+
+    private const string Connection = "Host=127.0.0.1;Port=5433;Database=acme_desk;Username=postgres;Password=levee";
+
+    private static DevDatabase.App App(string? tool = "/app/src/Acme.Desk.Tool/Acme.Desk.Tool.csproj", bool dotnetEf = false, params DevDatabase.Migration[] migrations) =>
+        new("Acme.Desk", Jobs: true, tool, migrations, dotnetEf);
+
+    [Fact]
+    public async Task A_fresh_database_gets_the_roles_Levees_schema_and_Oxbows_tables_then_the_Tools_migrations_as_the_owner_then_the_grants()
+    {
+        var owner = new Owner(OwnerState.Empty);
+        var ran = new List<ProcessStartInfo>();
+
+        var provisioned = await DevDatabase.ProvisionAsync(App(), owner, Connection, "/app", (start, _) =>
+        {
+            ran.Add(start);
+            owner.State = owner.State with { Applied = new HashSet<string>(["20261129000000_Init"]) };
+            return Task.FromResult((0, "Migrated."));
+        }, Ct);
+
+        Assert.Equal(2, owner.Ran.Count);
+        var before = owner.Ran[0];
+        Assert.True(before.IndexOf("create role app", StringComparison.Ordinal) < before.IndexOf("create role jobs", StringComparison.Ordinal), before);
+        Assert.Contains("alter role app login password 'levee' nosuperuser nobypassrls nocreaterole nocreatedb;", before, StringComparison.Ordinal);
+        Assert.Contains("revoke create on schema public from public;", before, StringComparison.Ordinal);
+        Assert.Contains("create table if not exists public.levee_audit", before, StringComparison.Ordinal);
+        Assert.Contains("-- Oxbow schema version 1", before, StringComparison.Ordinal);
+        var tool = Assert.Single(ran);
+        Assert.Equal(["run", "--project", "/app/src/Acme.Desk.Tool/Acme.Desk.Tool.csproj", "--no-build", "--no-launch-profile"], tool.ArgumentList);
+        Assert.Equal(Connection, tool.Environment["ConnectionStrings__Owner"]);
+        Assert.Contains("insert into public.levee_process_job_table", owner.Ran[1], StringComparison.Ordinal);
+        Assert.Contains("'app'", owner.Ran[1], StringComparison.Ordinal);
+        Assert.Equal(["Levee's schema made", "Oxbow's tables installed", "1 migration applied", "app and jobs granted"], provisioned.Did);
+    }
+
+    [Fact]
+    public async Task Run_again_on_what_it_made_it_runs_the_same_steps_which_make_only_whats_missing_and_grants_again()
+    {
+        var owner = new Owner(OwnerState.Empty);
+        Task<(int, string)> Tool(ProcessStartInfo start, CancellationToken ct) => Task.FromResult((0, "Migrated."));
+        await DevDatabase.ProvisionAsync(App(), owner, Connection, "/app", Tool, Ct);
+        var first = owner.Ran.ToList();
+        owner.Ran.Clear();
+
+        var again = await DevDatabase.ProvisionAsync(App(), owner, Connection, "/app", Tool, Ct);
+
+        Assert.Equal(first, owner.Ran);
+        Assert.Equal(["Levee's schema up to date", "Oxbow's tables up to date", "no migrations yet", "app and jobs granted"], again.Did);
+    }
+
+    [Fact]
+    public async Task Without_a_Tool_pending_migrations_are_applied_by_dotnet_ef_as_the_owner_and_only_those()
+    {
+        var owner = new Owner(OwnerState.Empty with { Applied = new HashSet<string>(["1_Init"]) });
+        var ran = new List<ProcessStartInfo>();
+        var migrations = new[] { new DevDatabase.Migration("1_Init", "/app/src/A/A.csproj", false, false), new DevDatabase.Migration("2_Notes", "/app/src/B/B.csproj", false, false) };
+
+        await DevDatabase.ProvisionAsync(App(tool: null, dotnetEf: true, migrations), owner, Connection, "/app", (start, _) =>
+        {
+            ran.Add(start);
+            return Task.FromResult((0, ""));
+        }, Ct);
+
+        var ef = Assert.Single(ran);
+        Assert.Equal(["ef", "database", "update", "--project", "/app/src/B/B.csproj", "--startup-project", "/app/src/B/B.csproj", "--connection", Connection, "--no-build"], ef.ArgumentList);
+        var none = new List<ProcessStartInfo>();
+        owner.State = owner.State with { Applied = new HashSet<string>(["1_Init", "2_Notes"]) };
+        await DevDatabase.ProvisionAsync(App(tool: null, dotnetEf: true, migrations), owner, Connection, "/app", (start, _) =>
+        {
+            none.Add(start);
+            return Task.FromResult((0, ""));
+        }, Ct);
+        Assert.Empty(none);
+    }
+
+    [Fact]
+    public async Task Pending_migrations_with_no_way_to_apply_them_are_refused_with_the_fix()
+    {
+        var app = App(tool: null, dotnetEf: false, new DevDatabase.Migration("1_Init", "/app/src/A/A.csproj", false, false));
+
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(app, new Owner(OwnerState.Empty), Connection, "/app", (_, _) => Task.FromResult((0, "")), Ct));
+
+        Assert.Contains("1 migration to apply (1_Init)", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: dotnet tool install dotnet-ef --version \"10.*\"", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task What_the_apps_migrations_make_dev_leaves_to_them_and_one_pending_where_dev_made_it_first_is_applied()
+    {
+        var app = App(tool: null, dotnetEf: true, new DevDatabase.Migration("1_Init", "/app/src/A/A.csproj", AddsLeveeSchema: true, InstallsJobs: true));
+        var owner = new Owner(OwnerState.Empty);
+
+        await DevDatabase.ProvisionAsync(app, owner, Connection, "/app", (_, _) =>
+        {
+            owner.State = owner.State with { LeveeSchema = true, JobsVersion = Oxbow.OxbowSchema.LatestVersion, JobsGuard = true, Applied = new HashSet<string>(["1_Init"]) };
+            return Task.FromResult((0, ""));
+        }, Ct);
+
+        Assert.DoesNotContain("levee_audit", owner.Ran[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("Oxbow schema version", owner.Ran[0], StringComparison.Ordinal);
+        // dev made both before the app had a migration: AddLeveeSchema and LeveeJobsSchema.Create make them again harmlessly.
+        var made = new Owner(OwnerState.Empty with { LeveeSchema = true, JobsVersion = Oxbow.OxbowSchema.LatestVersion, JobsGuard = true });
+        var ran = new List<ProcessStartInfo>();
+        var provisioned = await DevDatabase.ProvisionAsync(app, made, Connection, "/app", (start, _) =>
+        {
+            ran.Add(start);
+            made.State = made.State with { Applied = new HashSet<string>(["1_Init"]) };
+            return Task.FromResult((0, ""));
+        }, Ct);
+        Assert.Equal("ef", Assert.Single(ran).ArgumentList[0]);
+        Assert.Contains("1 migration applied", provisioned.Did);
+    }
+
+    [Fact]
+    public async Task What_the_apps_Tool_makes_as_the_owner_dev_leaves_to_it()
+    {
+        var tool = Directory.CreateDirectory(Path.Combine(_dir, "src", "Acme.Desk.Tool")).FullName;
+        File.WriteAllText(Path.Combine(_dir, "Acme.Desk.slnx"), "<Solution />");
+        File.WriteAllText(Path.Combine(tool, "Acme.Desk.Tool.csproj"), "<Project><PropertyGroup><LeveeRole>Tool</LeveeRole></PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(tool, "Owner.cs"), "internal static class Owner { public static string Sql => LeveeSchema.Create() + LeveeJobsSchema.Create(); }");
+        var app = DevDatabase.Read(_dir) with { Jobs = true };
+        var owner = new Owner(OwnerState.Empty);
+
+        await DevDatabase.ProvisionAsync(app, owner, Connection, _dir, (_, _) =>
+        {
+            owner.State = owner.State with { LeveeSchema = true, JobsVersion = Oxbow.OxbowSchema.LatestVersion, JobsGuard = true };
+            return Task.FromResult((0, "Migrated."));
+        }, Ct);
+
+        Assert.True(app.ToolMakesLeveeSchema && app.ToolInstallsJobs);
+        Assert.DoesNotContain("levee_audit", owner.Ran[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("Oxbow schema version", owner.Ran[0], StringComparison.Ordinal);
+        Assert.Contains("create role jobs", owner.Ran[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_table_no_policy_holds_is_named_with_the_command_for_each_never_a_guess()
+    {
+        var provisioned = await DevDatabase.ProvisionAsync(App(), new Owner(OwnerState.Empty, "notes", "billing.invoices"), Connection, "/app",
+            (_, _) => Task.FromResult((0, "")), Ct);
+
+        var said = DevDatabase.Said(Names, new DevDatabase.Started(5433, "made"), provisioned, [new Dev.Runnable("Host", "/app/Host.csproj", false)], jobs: true);
+
+        Assert.StartsWith("Postgres: levee-acme-desk-dev on 127.0.0.1:5433, made, migrated (Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted); "
+            + "Host connects as app, its jobs as jobs.", said, StringComparison.Ordinal);
+        Assert.Contains("2 tables have no policy", said, StringComparison.Ordinal);
+        Assert.Contains("notes             dotnet levee db isolate notes <scope column>   or   dotnet levee db share notes", said, StringComparison.Ordinal);
+        Assert.Contains("billing.invoices  dotnet levee db isolate billing.invoices <scope column>", said, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Each_Host_dev_provisions_for_is_given_its_connection_strings_and_a_web_none()
+    {
+        var host = new Dev.Runnable("Host", "/app/src/Acme.Host/Acme.Host.csproj", Web: false);
+        var site = new Dev.Runnable("Site", "/app/src/Acme.Site/Acme.Site.csproj", Web: true);
+        var ports = DevPorts.Assign([host, site], new Dictionary<string, int>(), _ => null, new Dictionary<string, int>(), _ => true, _ => null);
+        var each = new Dictionary<string, IReadOnlyDictionary<string, string>> { [host.Project] = DevDatabase.Variables(["Postgres", "Jobs"], Names, 5433) };
+
+        var commands = Dev.Commands(ports, "/app", new Dictionary<string, string>(), each);
+
+        Assert.Equal("Host=127.0.0.1;Port=5433;Database=acme_desk;Username=app;Password=levee", commands[0].Start.Environment["ConnectionStrings__Postgres"]);
+        Assert.Equal("Host=127.0.0.1;Port=5433;Database=acme_desk;Username=jobs;Password=levee", commands[0].Start.Environment["ConnectionStrings__Jobs"]);
+        Assert.False(commands[1].Start.Environment.ContainsKey("ConnectionStrings__Postgres"));
+    }
+
+    [Fact]
+    public void Its_port_is_remembered_beside_the_projects_and_no_project_takes_it()
+    {
+        DevPorts.Remember(_dir, Names.Container, 5433);
+        var host = new Dev.Runnable("Host", Path.Combine(_dir, "Acme.Host.csproj"), Web: false);
+
+        var ports = DevPorts.Assign([host], new Dictionary<string, int>(), _ => null, DevPorts.Remembered(_dir), _ => true, _ => null);
+
+        Assert.Equal(5433, DevPorts.Remembered(_dir)[Names.Container]);
+        Assert.NotEqual(5433, ports[0].Port);
+    }
+
+    [Fact]
+    public void The_app_is_read_from_its_files_its_jobs_its_tool_and_its_migrations()
+    {
+        File.WriteAllText(Path.Combine(_dir, "Acme.Desk.slnx"), "<Solution />");
+        var adapters = Directory.CreateDirectory(Path.Combine(_dir, "src", "Acme.Desk.Adapters", "Migrations")).Parent!.FullName;
+        File.WriteAllText(Path.Combine(adapters, "Acme.Desk.Adapters.csproj"), "<Project><ItemGroup><PackageReference Include=\"Levee.Oxbow\" /></ItemGroup></Project>");
+        File.WriteAllText(Path.Combine(adapters, "Migrations", "20261129000000_Init.cs"), """
+            [DbContext(typeof(AppDbContext))]
+            [Migration("20261129000000_Init")]
+            public partial class Init : Migration { protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.AddLeveeSchema(); }
+            """);
+        Directory.CreateDirectory(Path.Combine(adapters, "obj"));
+        File.WriteAllText(Path.Combine(adapters, "obj", "Copy.cs"), "[Migration(\"20261129000000_Copy\")]");
+
+        var app = DevDatabase.Read(_dir);
+
+        Assert.Equal(("Acme.Desk", true, null, false), (app.Name, app.Jobs, app.Tool, app.DotnetEf));
+        var migration = Assert.Single(app.Migrations);
+        Assert.Equal(new DevDatabase.Migration("20261129000000_Init", Path.Combine(adapters, "Acme.Desk.Adapters.csproj"), AddsLeveeSchema: true, InstallsJobs: false), migration);
+    }
+}

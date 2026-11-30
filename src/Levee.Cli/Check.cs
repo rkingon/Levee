@@ -74,6 +74,7 @@ internal static partial class Check
         // The compiler's error log is the one record of what a suppression silenced: the build output omits it.
         var logs = Directory.CreateTempSubdirectory("levee-check-");
         var unfinished = new ConcurrentDictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        var unscripted = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         try
         {
             await InOrderAsync(projects, Math.Max(1, Environment.ProcessorCount / 2), async project =>
@@ -86,6 +87,10 @@ internal static partial class Check
                 if (Unfinished(analyzed, text) is { } errors)
                 {
                     unfinished[Path.GetFileNameWithoutExtension(project)] = errors;
+                }
+                if (ScriptsUnchecked(text) is { } why)
+                {
+                    unscripted[Path.GetFileNameWithoutExtension(project)] = why;
                 }
             });
             foreach (var errorLog in logs.EnumerateFiles("*.sarif"))
@@ -108,12 +113,14 @@ internal static partial class Check
             .ThenBy(f => f.File, StringComparer.Ordinal).ThenBy(f => f.Line).ToList();
         // A project that doesn't compile fails its analyzed build too: it's named once, as broken.
         var incomplete = unfinished.Where(p => !broken.Contains(p.Key)).OrderBy(p => p.Key, StringComparer.Ordinal).ToList();
+        var scriptless = unscripted.Where(p => !broken.Contains(p.Key)).OrderBy(p => p.Key, StringComparer.Ordinal).ToList();
         if (args.Flag("json"))
         {
             List<Entry> entries = [
                 .. distinct.Select(f => new Entry(f.Rule, f.Project, f.File, f.Line, f.Message, f.Suppressed, Incomplete: false)),
                 .. broken.Select(p => new Entry(null, p, null, null, "Doesn't compile, analyzers aside, so its findings and those of the projects that reference it aren't all here.", null, Incomplete: true)),
                 .. incomplete.Select(p => new Entry(null, p.Key, null, null, Unanalyzed(p.Value), null, Incomplete: true)),
+                .. scriptless.Select(p => new Entry(null, p.Key, null, null, p.Value, null, Incomplete: true)),
                 .. uncompared.Select(p => new Entry(null, p.Project, p.Catalog, null, p.Uncompared!, null, Incomplete: true)),
                 .. unrecorded.SelectMany(p => p.Changes.Select(c => new Entry(CatalogRule, p.Project, p.Catalog, null, Diff.Line(c), null, Incomplete: false, c.Breaking))),
             ];
@@ -142,6 +149,10 @@ internal static partial class Check
                 }
             }
         }
+        foreach (var (project, unrun) in scriptless)
+        {
+            await output.WriteLineAsync($"{project}: {unrun}");
+        }
         foreach (var p in uncompared)
         {
             await output.WriteLineAsync($"{Path.GetRelativePath(root, p.Catalog)}: not compared. {p.Uncompared}");
@@ -150,7 +161,7 @@ internal static partial class Check
         {
             await Diff.WriteAsync(p.Changes, Path.GetRelativePath(root, p.Catalog), Diff.WriteCommand(Path.GetRelativePath(root, p.ProjectFile)), output);
         }
-        if (distinct.Count == 0 && broken.Count == 0 && incomplete.Count == 0 && unrecorded.Count == 0 && uncompared.Count == 0)
+        if (distinct.Count == 0 && broken.Count == 0 && incomplete.Count == 0 && scriptless.Count == 0 && unrecorded.Count == 0 && uncompared.Count == 0)
         {
             await output.WriteLineAsync($"No LEVEE findings in {projects.Count} projects."
                 + (published.Count == 0 ? "" : $" The catalog the build serves is the one published ({string.Join(", ", published.Select(p => Path.GetRelativePath(root, p.Catalog)))})."));
@@ -160,6 +171,7 @@ internal static partial class Check
             .. unrecorded.Select(p => $"{Path.GetRelativePath(root, p.Catalog)} doesn't record {Diff.Count(p.Changes.Count)} the build makes"
                 + (p.Changes.Count(c => c.Breaking) is var breaking and > 0 ? $" ({breaking} breaking)" : "")),
             .. uncompared.Select(p => $"{Path.GetRelativePath(root, p.Catalog)} wasn't compared with the build"),
+            .. scriptless.Select(p => $"{p.Key}'s script rules didn't run"),
         ];
         if (distinct.Count == 0 && broken.Count == 0 && incomplete.Count == 0)
         {
@@ -190,9 +202,14 @@ internal static partial class Check
         }
         // An agent reads the last line as the verdict: a suppression is a rule still broken, so it's never "done".
         List<string> why = [];
-        if (distinct.Count > 0)
+        var typed = distinct.Count(f => TypeScript(f.Rule));
+        if (distinct.Count > typed)
         {
-            why.Add($"{distinct.Count} rule{(distinct.Count == 1 ? " is" : "s are")} still broken");
+            why.Add($"{distinct.Count - typed} rule{(distinct.Count - typed == 1 ? " is" : "s are")} still broken");
+        }
+        if (typed > 0)
+        {
+            why.Add($"a web's TypeScript has {typed} error{(typed == 1 ? "" : "s")}");
         }
         if (broken.Count > 0)
         {
@@ -209,11 +226,15 @@ internal static partial class Check
     /// <summary>
     /// Runs each project once the projects it references are done, at most <paramref name="parallel"/> at once. An analyzed
     /// build rewrites its outputs (the apphost is deleted and made again), and a project referencing it copies those: built
-    /// side by side, the copy finds nothing there (MSB3030) and the check comes back incomplete.
+    /// side by side, the copy finds nothing there (MSB3030) and the check comes back incomplete. Two projects referencing one
+    /// with static web assets (the app's shared Web project) never run at once: each one's build writes that project's asset
+    /// cache (rpswa.dswa.cache.json), even with --no-dependencies, and the second finds it held by the first.
     /// </summary>
     internal static async Task InOrderAsync(IReadOnlyList<string> projects, int parallel, Func<string, Task> run)
     {
         var references = projects.ToDictionary(p => p, p => ReferencesOf(p).Where(projects.Contains).ToList(), StringComparer.Ordinal);
+        var assets = references.Values.SelectMany(r => r).Distinct(StringComparer.Ordinal).Where(StaticWebAssets)
+            .ToDictionary(p => p, _ => new SemaphoreSlim(1), StringComparer.Ordinal);
         using var slots = new SemaphoreSlim(parallel);
         var started = new Dictionary<string, Task>(StringComparer.Ordinal);
         var visited = new HashSet<string>(StringComparer.Ordinal);
@@ -224,18 +245,45 @@ internal static partial class Check
         async Task RunAsync(string project)
         {
             await Task.WhenAll(references[project].Select(Start).ToList());
-            await slots.WaitAsync();
+            // Taken in one order, and before a slot, so no two wait on each other and none holds a slot while it waits.
+            var held = references[project].Where(assets.ContainsKey).Order(StringComparer.Ordinal).Select(p => assets[p]).ToList();
+            foreach (var each in held)
+            {
+                await each.WaitAsync();
+            }
             try
             {
-                await run(project);
+                await slots.WaitAsync();
+                try
+                {
+                    await run(project);
+                }
+                finally
+                {
+                    slots.Release();
+                }
             }
             finally
             {
-                slots.Release();
+                held.ForEach(h => h.Release());
             }
         }
-        await Task.WhenAll(projects.Select(Start).ToList());
+        try
+        {
+            await Task.WhenAll(projects.Select(Start).ToList());
+        }
+        finally
+        {
+            foreach (var each in assets.Values)
+            {
+                each.Dispose();
+            }
+        }
     }
+
+    /// <summary>Whether a project's SDK gives it static web assets, which a project referencing it builds into that project's obj.</summary>
+    private static bool StaticWebAssets(string project) =>
+        System.Xml.Linq.XDocument.Load(project).Root?.Attribute("Sdk")?.Value is "Microsoft.NET.Sdk.Razor" or "Microsoft.NET.Sdk.Web" or "Microsoft.NET.Sdk.BlazorWebAssembly";
 
     // Read from the file, not evaluated: a reference an import adds isn't ordered, and one under a condition that's off is.
     private static IEnumerable<string> ReferencesOf(string project) =>
@@ -265,7 +313,7 @@ internal static partial class Check
             // One catalog that can't be read (edited by hand, built by another Levee) is named, not the end of every finding.
             try
             {
-                var built = CatalogCommand.Read(await CatalogCommand.BuildAsync(project, noBuild: true, ct));
+                var built = CatalogCommand.Read(await CatalogCommand.BuildAsync(project, noBuild: true, ct, Apart));
                 published.Add(new(project, catalog, CatalogDiff.Of(await File.ReadAllTextAsync(catalog, ct), catalog, built)));
             }
             catch (CliException e)
@@ -303,12 +351,12 @@ internal static partial class Check
     {
         foreach (var rule in findings.GroupBy(f => f.Rule))
         {
-            var hint = $" (dotnet levee explain {rule.Key})";
-            await output.WriteLineAsync($"{rule.Key} ({rule.Count()}){hint}");
+            var hint = TypeScript(rule.Key) ? "" : $" (dotnet levee explain {rule.Key})";
+            await output.WriteLineAsync($"{rule.Key} ({rule.Count()}){(TypeScript(rule.Key) ? ", a web's TypeScript (tsc --noEmit -p ui/tsconfig.json)" : hint)}");
             foreach (var f in rule)
             {
                 var where = f.File is null ? "" : $"{Path.GetRelativePath(root, f.File)}{(f.Line is { } line ? $":{line}" : "")}: ";
-                var message = f.Message.EndsWith(hint, StringComparison.Ordinal) ? f.Message[..^hint.Length] : f.Message;
+                var message = hint.Length > 0 && f.Message.EndsWith(hint, StringComparison.Ordinal) ? f.Message[..^hint.Length] : f.Message;
                 await output.WriteLineAsync(f.Suppressed is { } reason
                     ? $"  {f.Project}  {where}{message}{Environment.NewLine}      suppressed: {reason}"
                     : $"  {f.Project}  {where}{message}");
@@ -372,7 +420,19 @@ internal static partial class Check
         return null;
     }
 
-    /// <summary>The LEVEE errors in a build's output, one per diagnostic however often the build repeats it.</summary>
+    /// <summary>
+    /// Why a web's script rules didn't run in its build (Levee.Web's LeveeWebCheckScripts: no Node.js, or no packages to parse
+    /// with), or null when they ran: a check that didn't hold them isn't green.
+    /// </summary>
+    internal static string? ScriptsUnchecked(string buildOutput) =>
+        buildOutput.Split('\n').Select(line => ScriptsWarning().Match(line.Trim())).FirstOrDefault(m => m.Success)?.Groups["message"].Value;
+
+    [GeneratedRegex(@"warning LeveeWebScripts: (?<message>.*?)" + Project)]
+    private static partial Regex ScriptsWarning();
+
+    private static bool TypeScript(string rule) => rule.StartsWith("TS", StringComparison.Ordinal);
+
+    /// <summary>The LEVEE errors and a web's TypeScript errors in a build's output, one per diagnostic however often the build repeats it.</summary>
     internal static IEnumerable<Finding> Parse(string buildOutput) =>
         buildOutput.Split('\n')
             .Select(line => Diagnostic().Match(line.Trim()))
@@ -419,10 +479,11 @@ internal static partial class Check
     // A multi-target project's diagnostics name it with the target they came from: [App.csproj::TargetFramework=net10.0].
     private const string Project = @"\s*\[(?<project>[^\]]+?\.csproj)(?:::[^\]]*)?\]$";
 
-    [GeneratedRegex(@"\berror (?!LEVEE)[A-Z]+\d+:.*?" + Project)]
+    [GeneratedRegex(@"\berror (?!LEVEE|TS\d)[A-Z]+\d+:.*?" + Project)]
     private static partial Regex OtherError();
 
-    [GeneratedRegex(@"^(?:(?<file>[^:(]+(?::[^:(]+)?)(?:\((?<line>\d+),\d+\))?\s*:\s*)?error (?<rule>LEVEE\d+): (?<message>.*?)" + Project)]
+    // A web's TypeScript errors (Levee.Web's LeveeWebCheckTypes) are findings beside Levee's: the web's scripts are the app's code.
+    [GeneratedRegex(@"^(?:(?<file>[^:(]+(?::[^:(]+)?)(?:\((?<line>\d+),\d+\))?\s*:\s*)?error (?<rule>LEVEE\d+|TS\d+): (?<message>.*?)" + Project)]
     private static partial Regex Diagnostic();
 
     // MSBuild's canonical error, with or without a code: "file(1,2): error CA1822:", "CSC : error CS0006:", "error MSB1009:".
@@ -435,9 +496,17 @@ internal static partial class Check
     private static Task<(bool Ok, string Output)> DotnetAsync(CancellationToken ct, params string[] arguments) =>
         DotnetAsync(new Dictionary<string, string>(), ct, arguments);
 
+    /// <summary>
+    /// Where check's builds put what they make, apart from a running <c>dotnet levee dev</c>'s watches, which build the same
+    /// projects into bin and obj and hold files there while they do: bin/levee-check and obj/levee-check, restored there too.
+    /// The SDK keeps only the base paths it's given out of a project's items, so the usual bin and obj are kept out by hand.
+    /// </summary>
+    internal static readonly string[] Apart =
+        ["-p:BaseOutputPath=bin/levee-check/", "-p:BaseIntermediateOutputPath=obj/levee-check/", "-p:DefaultItemExcludesInProjectFolder=\"bin/**;obj/**\""];
+
     private static async Task<(bool Ok, string Output)> DotnetAsync(IReadOnlyDictionary<string, string> environment, CancellationToken ct, params string[] arguments)
     {
-        var ran = await Child.RunAsync(Child.Dotnet([.. arguments, .. Child.NoBuildServers], environment: environment), Child.Build, ct);
+        var ran = await Child.RunAsync(Child.Dotnet([.. arguments, .. Child.NoBuildServers, .. Apart], environment: environment), Child.Build, ct);
         return (ran.Code == 0, ran.Said);
     }
 }

@@ -15,6 +15,11 @@ Every project that references Levee declares one, or the build fails (LEVEE001):
 
 Every project in the app declares a role: one without Levee that a Levee project references fails the build.
 
+A Web is a process serving pages, beside Client: an app has as many as it serves (a site, the app, an admin), sharing
+their plumbing through a Web project of its own. It references Kernel, Contracts, Client and other webs (LEVEE002),
+packages only of ASP.NET Core's, `Levee.Client`'s and OpenTelemetry's, and pure libraries it allows by name (LEVEE008),
+and does no I/O of its own (LEVEE012): what a page shows, the platform answered, through `Levee.Client`.
+
 Outside the app's own projects, Kernel, Contracts, Domain and Application reference nothing but the BCL,
 `Microsoft.Extensions.*.Abstractions` and `Levee` (LEVEE008). Configuration isn't theirs: the Composition project binds settings into plain records, and Application
 takes the record. What Application's handlers share (a store holding several repositories, a calculation over ports) is

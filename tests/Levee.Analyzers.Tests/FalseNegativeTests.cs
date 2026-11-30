@@ -57,7 +57,7 @@ public sealed class FalseNegativeTests
         Assert.Equal(refused ? ["LEVEE113"] : [], output.Ids.Distinct());
         if (refused)
         {
-            Assert.Contains("request.Scope.Key == m.Tenant", Message(output, "LEVEE113"), StringComparison.Ordinal);
+            Assert.Contains("request.Scope.Key == m.<YourTenant>", Message(output, "LEVEE113"), StringComparison.Ordinal);
         }
     }
 

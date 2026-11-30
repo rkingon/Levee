@@ -1,6 +1,9 @@
 using System.Globalization;
 using System.Reflection;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Levee.Analyzers.Tests;
 
@@ -60,10 +63,51 @@ public sealed class MessageTests
         var messages = Rules.Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture)).ToList();
 
         Assert.Contains(messages, m => m.Contains("in a Projection project", StringComparison.Ordinal)
-            && m.Contains("MapSharedNote(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller)", StringComparison.Ordinal)
-            && m.Contains("a LinkPrincipal for that one note", StringComparison.Ordinal));
+            && m.Contains("<YourMapExtension>(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller)", StringComparison.Ordinal)
+            && m.Contains("a principal of the app's own for that one link (<YourLinkPrincipal>)", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("which a Tool may not use", StringComparison.Ordinal)
-            && m.Contains("call the Composition's registration alone (AddX), never its mapping (MapX)", StringComparison.Ordinal));
+            && m.Contains("call only the Composition's registration, its extension on IServiceCollection (services.<YourRegistration>()), never its mapping (app.<YourMapping>())", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("LEVEE012", "does I/O of its own in a Web project")]
+    [InlineData("LEVEE008", "which reaches the database or the queue")]
+    public void A_webs_own_IO_is_told_to_send_through_its_client(string id, string saying)
+    {
+        var fix = Fix(id, saying);
+
+        Assert.StartsWith("Fix: ", fix, StringComparison.Ordinal);
+        Assert.Contains("through the LeveeClient", fix, StringComparison.Ordinal);
+        Assert.Contains("services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>)", fix, StringComparison.Ordinal);
+        Assert.Contains("a DelegatingHandler added to what that returns", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_webs_package_is_told_where_a_vendor_a_pure_library_and_a_browser_script_go()
+    {
+        var fix = Fix("LEVEE008", "a web is ASP.NET Core");
+
+        Assert.Contains("a port in Application, implemented by an Adapter, and the web sends the operation whose handler takes it through the LeveeClient", fix, StringComparison.Ordinal);
+        Assert.Contains("(no I/O, like Markdig or Humanizer) goes in <LeveeAllowedReferences>", fix, StringComparison.Ordinal);
+        Assert.Contains("a browser script (Stripe.js) is the page's, outside this rule", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_web_that_serves_the_catalog_is_told_it_is_a_Host()
+    {
+        var fix = Fix("LEVEE002", "projects the catalog through an in-process Dispatcher");
+
+        Assert.Contains("a web reaches the platform through Levee.Client", fix, StringComparison.Ordinal);
+        Assert.Contains("a process that serves /ops or MCP is a Host", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_web_is_named_where_it_reaches_the_platform_and_takes_the_clock()
+    {
+        Assert.Contains("a Client or a Web reaches the application only by sending its operations through the LeveeClient", Fix("LEVEE002", "it may reference only"),
+            StringComparison.Ordinal);
+        Assert.Contains("a Client or a Web sends the operation whose handler takes that port", Fix("LEVEE002", "Levee.Http, the provider client"), StringComparison.Ordinal);
+        Assert.Contains("Only Composition, a Host, a Tool or a Web uses TimeProvider.System", Fix("LEVEE003", "uses TimeProvider.System"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -106,11 +150,11 @@ public sealed class MessageTests
         var missing = Fix("LEVEE023", "isn't written in the send with one");
 
         // A key of the thing's id alone makes every send about it one act: the second is answered as the first.
-        Assert.StartsWith("Fix: take the key as a parameter of the action, a send id naming the one send it's for (WithIdempotencyKey(sendId))", made, StringComparison.Ordinal);
-        Assert.Contains("(WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends", made, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: take the key as a parameter of the action, a send id naming the one send it's for (string sendId, then WithIdempotencyKey(sendId))", made, StringComparison.Ordinal);
+        Assert.Contains("(string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends", made, StringComparison.Ordinal);
         Assert.Contains("the entity's id alone only for an action meant once per entity, ever", made, StringComparison.Ordinal);
         Assert.Contains("the action's other parameters", made, StringComparison.Ordinal);
-        Assert.Contains("vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey(sendId), ct)", missing, StringComparison.Ordinal);
+        Assert.Contains("{1}.SendAsync(ProviderRequest.Post(\"<your-path>\", <yourBody>).WithIdempotencyKey(<yourSendId>), ct)", missing, StringComparison.Ordinal);
         Assert.DoesNotContain("orderId", made + missing, StringComparison.Ordinal);
     }
 
@@ -120,7 +164,7 @@ public sealed class MessageTests
         var fix = Fix("LEVEE023", "which it {2}");
 
         Assert.StartsWith("Fix: take a key's parameters by value and never write them or their members in the action", fix, StringComparison.Ordinal);
-        Assert.Contains("WithIdempotencyKey(sendId)", fix, StringComparison.Ordinal);
+        Assert.Contains("WithIdempotencyKey({1})", fix, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -129,8 +173,8 @@ public sealed class MessageTests
         var fix = Fix("LEVEE023", "which may read another each run");
 
         Assert.StartsWith("Fix: take the stable key as a parameter", fix, StringComparison.Ordinal);
-        Assert.Contains("public sealed record Charge(string SendId)", fix, StringComparison.Ordinal);
-        Assert.Contains("WithIdempotencyKey(charge.SendId)", fix, StringComparison.Ordinal);
+        Assert.Contains("public sealed record {2}(string {3})", fix, StringComparison.Ordinal);
+        Assert.Contains("so {1} reads one (WithIdempotencyKey({1}))", fix, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -147,8 +191,8 @@ public sealed class MessageTests
     {
         var fix = Fix("LEVEE119", "context.Track is handed");
 
-        Assert.StartsWith("Fix: declare it in Contracts, [ProductEvent] public sealed record FirstInvoiceSent(Guid InvoiceId, int Cents)", fix, StringComparison.Ordinal);
-        Assert.Contains("context.Track(new FirstInvoiceSent(invoice.Id, invoice.Cents))", fix, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: declare it in Contracts, [ProductEvent] public sealed record {2}({3})", fix, StringComparison.Ordinal);
+        Assert.Contains("{4}.Track(new {2}({5}))", fix, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -156,8 +200,599 @@ public sealed class MessageTests
     {
         var fix = Fix("LEVEE119", "a name written by hand");
 
-        Assert.StartsWith("Fix: ask by type, e.Is<IssueInvoice>()", fix, StringComparison.Ordinal);
-        Assert.Contains("o.Filter.On<IssueInvoice>()", fix, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: ask by type, {2}.Is<{3}>()", fix, StringComparison.Ordinal);
+        Assert.Contains("o.Filter.On<{3}>()", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_webs_rules_name_the_conventional_shape()
+    {
+        Assert.Contains("export default class <YourTag> extends LeveeElement", Fix("LEVEE025", "makes this web interactive"), StringComparison.Ordinal);
+        Assert.Contains("a component marked [Fragment(\"/<your-route>\")]) that <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> fetches", Fix("LEVEE025", "makes this web interactive"), StringComparison.Ordinal);
+        Assert.Contains("app.MapLeveeWeb<App>()", Fix("LEVEE025", "Razor Pages or MVC view"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: render {1} at once, its stream rendering gone", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
+        Assert.Contains("<HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"><p>Loading</p></HxRegion>", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
+        Assert.Contains("@inherits Fragment<<YourData>> and its LoadAsync", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
+        Assert.Contains("ui/src/main.css, under @layer components", Fix("LEVEE026", "is scoped CSS"), StringComparison.Ordinal);
+        Assert.Contains("@import \"{2}\";", Fix("LEVEE026", "a stylesheet, from a script"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: add ui/src/elements/{0}.ts (in the app's shared Web project when more than one web shows it), export default class {2} extends LeveeElement", Fix("LEVEE027", "nothing ever defines it"), StringComparison.Ordinal);
+        Assert.Contains("connected(signal)", Fix("LEVEE028"), StringComparison.Ordinal);
+        Assert.Contains("this.on({1}, {2}, {3})", Fix("LEVEE033", "outlives the element and"), StringComparison.Ordinal);
+        Assert.Contains("{1}.addEventListener({2}, {3}, {{ signal: this.signal }})", Fix("LEVEE033", "outlives the element and"), StringComparison.Ordinal);
+        Assert.Contains("as a parameter (signal: AbortSignal) and pass it, {1}.addEventListener({2}, {3}, {{ signal }})", Fix("LEVEE033", "outside an element"), StringComparison.Ordinal);
+        Assert.Contains("htmx.ajax('get', this.dataset.url!, {{ target: this }}) (import {{ htmx }} from 'levee')", Fix("LEVEE032", "an element that fetches"), StringComparison.Ordinal);
+        Assert.Contains("htmx.ajax('post', this.dataset.url!, {{ target: this }}) (import {{ htmx }} from 'levee')", Fix("LEVEE032", "an element that sends"), StringComparison.Ordinal);
+        Assert.Contains("Method = FragmentMethod.Post", Fix("LEVEE032", "an element that sends"), StringComparison.Ordinal);
+        Assert.Contains("<HxLive Stream=\"@<YourStreamUrl>\"> around the page", Fix("LEVEE032", "an element that opens a stream"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: a web that has to run it in the browser raises its budget, levee({{ scriptBudget: {4} }}) in ui/vite.config.ts", Fix("LEVEE034"), StringComparison.Ordinal);
+        Assert.Contains("move the heavy element to a page of its own, so only that page loads it, or use a lighter library", Fix("LEVEE034"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_component_that_awaits_before_it_renders_is_told_to_load_first()
+    {
+        var fix = Fix("LEVEE036");
+
+        Assert.StartsWith("Fix: derive Fragment<TData> and load in LoadAsync, which ends before the one render", fix, StringComparison.Ordinal);
+        Assert.Contains("in {0}: @inherits Fragment<{2}> with protected override Task<Result<{2}>> LoadAsync(CancellationToken ct) => {3}.SendAsync({4}, ct)", fix, StringComparison.Ordinal);
+        Assert.Contains("the markup reads Data, never null", fix, StringComparison.Ordinal);
+        Assert.Contains("a post's validation failure (or return Refuse(\"<your-field>\", \"<your-message>\")) is its form's Refused, 422", fix, StringComparison.Ordinal);
+        Assert.Contains("a component that sends nothing does its work in OnInitialized", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Htmx_by_hand_is_told_which_component_writes_it_and_what_stays_the_markups()
+    {
+        var fix = Fix("LEVEE035", "write it, to the URL the build writes for the fragment it asks for");
+
+        Assert.Contains("<HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> fetches a fragment into itself (its content the first paint; Push=\"@<YourEvent>\" morphs in what its page's stream pushes", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxForm Post=\"@<YourFragment>.For(<YourRouteValues>)\"> posts its fields and is answered in its own place", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxButton Post=\"@<YourFragment>.For(<YourRouteValues>)\"> sends one thing and morphs its region, each to a fragment marked Method = FragmentMethod.Post", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxLive Stream=\"@<YourStreamUrl>\"> opens the page's one stream (sse-connect)", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxFeed Html=\"@<YourEvent>\"> adds what it streams (sse-swap)", fix, StringComparison.Ordinal);
+
+        // A request's Fix shows the one component that sends what its fragment answers, and only that one.
+        var get = Fix("LEVEE035", "let <HxRegion> write it");
+        Assert.Contains("<HxRegion Get=\"@{2}.For({4})\"> fetches into itself", get, StringComparison.Ordinal);
+        Assert.DoesNotContain("<HxForm", get, StringComparison.Ordinal);
+        Assert.DoesNotContain("<HxButton", get, StringComparison.Ordinal);
+        Assert.Contains("<HxForm Post=\"@{2}.For({4})\"> posts its fields", Fix("LEVEE035", "let <HxForm> write it"), StringComparison.Ordinal);
+        Assert.DoesNotContain("<HxRegion Get", Fix("LEVEE035", "let <HxForm> write it"), StringComparison.Ordinal);
+        Assert.Contains("<HxButton Post=\"@{2}.For({4})\"> sends one thing", Fix("LEVEE035", "let <HxButton> write it"), StringComparison.Ordinal);
+        var either = Fix("LEVEE035", "let Levee.Web's components write it, posting to");
+        Assert.Contains("<HxForm Post=\"@{2}.For({4})\"> where it sends a form's fields", either, StringComparison.Ordinal);
+        Assert.Contains("<HxButton Post=\"@{2}.For({4})\"> where it sends one thing", either, StringComparison.Ordinal);
+        Assert.DoesNotContain("<HxRegion Get", either, StringComparison.Ordinal);
+        Assert.Contains("<HxLive Stream=\"{2}\">", Fix("LEVEE035", "let <HxLive> open it"), StringComparison.Ordinal);
+        Assert.Contains("public static readonly SseEvent <YourEvent> = new(\"{2}\")", Fix("LEVEE035", "follow the stream's event"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: remove {1}", Fix("LEVEE035", "which writes its own request"), StringComparison.Ordinal);
+        Assert.All(Rules.Where(r => r.Id == "LEVEE035" && r.MessageFormat.ToString(CultureInfo.InvariantCulture).Contains(" by hand: htmx wired by strings", StringComparison.Ordinal)),
+            r => Assert.Contains("yours to write are hx-target=\"this\" and hx-target=\"closest x-tag\"", r.MessageFormat.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void An_event_the_build_cant_type_is_told_its_declaration_and_how_its_raised()
+    {
+        var fix = Fix("LEVEE035", "declares an HxEvent");
+
+        Assert.StartsWith("Fix: declare it once, made from its name, its detail a record of what TypeScript reads as it's sent", fix, StringComparison.Ordinal);
+        Assert.Contains("public static readonly HxEvent<{4}> {3} = new(\"{5}\");", fix, StringComparison.Ordinal);
+        Assert.Contains("Http.Response.Trigger({2}.{3}, new {4}(<YourValues>))", fix, StringComparison.Ordinal);
+        Assert.Contains("ui/.levee/events.d.ts", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_fragment_the_build_cant_write_a_url_for_is_told_its_conventional_shape()
+    {
+        Assert.Contains("@attribute [Fragment(\"/{{<yourValue>}}/<your-path>\")] with [Parameter] public string <YourValue> {{ get; set; }} = \"\"; the build writes {0}.For(<yourValue>)", Fix("LEVEE035", "so the build can't write its URL"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: declare it on the component itself, by that name, as a type a route carries: [Parameter] public string {3} {{ get; set; }}", Fix("LEVEE035", "'s route names"), StringComparison.Ordinal);
+        Assert.Contains("value object that parses, IParsable<T>", Fix("LEVEE035", "'s route names"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: call the URL the build writes for the fragment, {1}.For({3}), on the component marked [Fragment(\"{2}\")]", Fix("LEVEE035", "makes a fragment's URL by hand"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Every_rule_Vites_plugin_raises_is_tagged_for_it_and_none_the_compiler_raises_is()
+    {
+        var vite = Rules.Where(r => r.CustomTags.Contains("LeveeVite")).Select(r => r.Id).Distinct().Order(StringComparer.Ordinal);
+
+        Assert.Equal(["LEVEE026", "LEVEE028", "LEVEE029", "LEVEE030", "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034"], vite);
+        var analyzed = typeof(OperationGenerator).Assembly.GetTypes()
+            .Where(t => !t.IsAbstract && typeof(Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer).IsAssignableFrom(t))
+            .SelectMany(t => ((Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer)Activator.CreateInstance(t)!).SupportedDiagnostics);
+        Assert.DoesNotContain(analyzed, d => d.CustomTags.Contains("LeveeVite"));
+    }
+
+    [Fact]
+    public void A_libraries_setup_at_a_modules_top_level_is_told_to_go_in_the_connected_hook()
+    {
+        var fix = Fix("LEVEE028");
+
+        // The library's own calls (Chart.register) are rules.md's to show: a Fix's code is what pasted builds.
+        Assert.Contains("a library's setup (its register or extend call) is work too, done in the connected hook of the element that uses the library, where registering again is a no-op", fix, StringComparison.Ordinal);
+        Assert.DoesNotContain("Chart.register", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_webs_retries_say_the_client_retries_under_one_key_and_a_wrapped_retry_writes_twice()
+    {
+        var message = Rules.Single(r => r.Id == "LEVEE008" && r.MessageFormat.ToString(CultureInfo.InvariantCulture).Contains("which retries HTTP calls", StringComparison.Ordinal))
+            .MessageFormat.ToString(CultureInfo.InvariantCulture);
+
+        Assert.Contains("the LeveeClient already retries a transient failure itself, every attempt under the one idempotency key it keeps for the call", message, StringComparison.Ordinal);
+        Assert.Contains("sends the write again as a call of its own, under another key, and it's written twice", message, StringComparison.Ordinal);
+        Assert.Contains("Fix: remove {0} (and Microsoft.Extensions.Http.Resilience, which brings it)", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_webs_wall_clock_names_a_webs_own_id_and_a_form_rendered_with_it()
+    {
+        var fix = Fix("LEVEE003", "in a web");
+
+        Assert.Contains("Guid.CreateVersion7(TimeProvider.System.GetUtcNow())", fix, StringComparison.Ordinal);
+        Assert.Contains("a TimeProvider taken through the constructor", fix, StringComparison.Ordinal);
+        Assert.Contains("a form's id is rendered by the server with the form (a hidden input) and kept across a 422, so a resubmit conflicts", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_element_that_declares_its_own_tag_is_told_the_build_declares_it()
+    {
+        var shape = Fix("LEVEE030", "{1}. Fix:");
+        var declared = Fix("LEVEE030", "by hand");
+
+        Assert.StartsWith("Fix: delete its HTMLElementTagNameMap, and the declare global block around it once nothing else is in it; the build declares every element the web shows, its own and its shared Web projects', in ui/.levee/elements.d.ts", declared, StringComparison.Ordinal);
+        Assert.Contains("so document.querySelector('{0}') is typed {1} already", declared, StringComparison.Ordinal);
+        Assert.Contains("the build types document.querySelector('{0}') as {2}", shape, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_element_that_builds_dom_is_told_to_clone_the_servers_template()
+    {
+        var fix = Fix("LEVEE031");
+
+        Assert.Contains("never a shadow root or an element made with document.createElement", fix, StringComparison.Ordinal);
+        Assert.Contains("in its connected hook, this.append(this.querySelector('template')!.content.cloneNode(true))", fix, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Shapes a rule refuses, as they'd be written: an instruction showing one sends whoever follows it to the next build
+    /// error, and they stop trusting the rest. What a rule allows (hx-target="this", an addEventListener given its signal) and
+    /// a shape named only to say it's not (no @rendermode) aren't matches.
+    /// </summary>
+    private static readonly (string Rule, Regex Shape)[] Refused =
+    [
+        ("LEVEE035", new(@"\b(data-)?hx-(get|post|put|patch|delete|trigger|select|swap)\s*=")),
+        ("LEVEE035", new(@"\b(data-)?hx-target\s*=\s*[""'](?!this[""']|closest [a-z]+-[a-z0-9-]+[""'])")),
+        ("LEVEE035", new(@"\bsse-(connect|swap)\s*=")),
+        ("LEVEE035", new(@"FragmentUrl\.FromRoute\(")),
+        ("LEVEE032", new(@"(?<![\w.])fetch\(|\bnew (XMLHttpRequest|EventSource|WebSocket)\(|sendBeacon\(")),
+        ("LEVEE031", new(@"\.(innerHTML|outerHTML)\b|insertAdjacentHTML\(|document\.write\(|new DOMParser\(|attachShadow\(|createElement\(")),
+        ("LEVEE033", new(@"\b(document|window|globalThis)(\.body)?\.addEventListener\((?![^)]*\bsignal\b)")),
+        ("LEVEE029", new(@"customElements\.define\(")),
+        ("LEVEE030", new(@"\binterface\s+HTMLElementTagNameMap\b")),
+        ("LEVEE026", new(@"\w\.razor\.css\b|(?<!@)\bimport\s+['""][^'""]+\.css['""]")),
+        ("LEVEE025", new(@"\[StreamRendering(\(true\))?\]|@rendermode\s+\w|blazor\.(web|server|webassembly)\.js[""']|\bAddInteractive\w+\(|RenderMode\.Interactive")),
+        ("LEVEE036", new(@"override\s+(async\s+)?Task\s+On(Initialized|ParametersSet)Async|\bin On(Initialized|ParametersSet)Async\b")),
+    ];
+
+    private static IEnumerable<string> RefusedIn(string text) =>
+        Refused.Where(r => r.Shape.IsMatch(text)).Select(r => $"{r.Rule}'s {r.Shape.Match(text).Value}");
+
+    public static TheoryData<string, string> Fixes()
+    {
+        var fixes = new TheoryData<string, string>();
+        foreach (var rule in Rules)
+        {
+            var message = rule.MessageFormat.ToString(CultureInfo.InvariantCulture);
+            var at = message.IndexOf("Fix: ", StringComparison.Ordinal);
+            fixes.Add($"{rule.Id}: {message[..Math.Min(message.Length, 60)]}", at < 0 ? "" : message[at..]);
+        }
+        // What Levee's Vite plugin says, the descriptors' messages as the build writes them for it.
+        using var plugin = JsonDocument.Parse(File.ReadAllText(Path.Combine(Root(), "src", "Levee.Web", "ui", "rules.json")));
+        foreach (var rule in plugin.RootElement.EnumerateObject())
+        {
+            var message = rule.Value.GetProperty("message").GetString()!;
+            fixes.Add($"rules.json's {rule.Name}", message[message.IndexOf("Fix: ", StringComparison.Ordinal)..]);
+        }
+        // What dotnet levee brief tells an agent to write in a web.
+        foreach (var brief in typeof(global::Levee.Web.LeveeResults).Assembly.GetTypes().SelectMany(t => t.GetCustomAttributesData())
+            .Where(a => a.AttributeType.FullName == "Levee.BriefAttribute"))
+        {
+            fixes.Add($"the brief {brief.ConstructorArguments[0].Value}", (string)brief.NamedArguments.Single(a => a.MemberName == "Shape").TypedValue.Value!);
+        }
+        return fixes;
+    }
+
+    [Theory]
+    [MemberData(nameof(Fixes))]
+    public void A_fix_shows_no_shape_another_rule_refuses(string fix, string text)
+    {
+        Assert.True(!RefusedIn(text).Any(), $"{fix} shows {string.Join(", ", RefusedIn(text))}: {text}");
+    }
+
+    /// <summary>
+    /// Every Fix the build writes: each descriptor's, and each a report site writes into a message's hole (a generator's
+    /// LEVEE104, a port's LEVEE108, an adapter's LEVEE011), read from the analyzers' source as the literals that follow
+    /// "Fix: " up to the end of the expression they're joined in.
+    /// </summary>
+    public static TheoryData<string, string> Instructions()
+    {
+        var fixes = new TheoryData<string, string>();
+        foreach (var rule in Rules)
+        {
+            var message = rule.MessageFormat.ToString(CultureInfo.InvariantCulture);
+            if (message.IndexOf("Fix: ", StringComparison.Ordinal) is var at and >= 0)
+            {
+                fixes.Add($"{rule.Id}: {message[..Math.Min(message.Length, 60)]}", message[at..]);
+            }
+        }
+        var analyzers = Path.Combine(Root(), "src", "Levee.Analyzers");
+        var compiled = Regex.Matches(File.ReadAllText(Path.Combine(analyzers, "Levee.Analyzers.csproj")), @"<Compile Include=""(?<path>[^""]+)""")
+            .Select(m => Path.GetFullPath(Path.Combine(analyzers, m.Groups["path"].Value)));
+        foreach (var file in Directory.GetFiles(analyzers, "*.cs").Where(f => Path.GetFileName(f) != "Descriptors.cs").Concat(compiled).Order(StringComparer.Ordinal))
+        {
+            var source = File.ReadAllText(file);
+            foreach (Match fix in Regex.Matches(source, @"Fix: (?<first>(?:[^""\\]|\\.)*)""(?<rest>(?:\s*\+\s*\$?""(?:[^""\\]|\\.)*"")*)"))
+            {
+                var text = "Fix: " + fix.Groups["first"].Value + string.Concat(Regex.Matches(fix.Groups["rest"].Value, @"\$?""(?<part>(?:[^""\\]|\\.)*)""").Select(p => p.Groups["part"].Value));
+                var line = source[..fix.Index].Count(c => c == '\n') + 1;
+                fixes.Add($"{Path.GetFileName(file)}:{line}", Regex.Unescape(text));
+            }
+        }
+        return fixes;
+    }
+
+    /// <summary>
+    /// The names Levee's docs write their examples in: every type docs/Examples declares, each component and element it has,
+    /// and the few a guide names that no example declares. A Fix that shows one sends whoever pastes it to a type they don't
+    /// have. App and Routes are Blazor's own, every web's.
+    /// </summary>
+    private static readonly Lazy<HashSet<string>> ExampleNames = new(() =>
+    {
+        var examples = Path.Combine(Root(), "docs", "Examples");
+        var names = new HashSet<string>(StringComparer.Ordinal) { "ProductList", "ProductEvents", "SalesReport", "SalesView", "SharedNote", "LinkPrincipal", "FirstInvoiceSent", "IssueInvoice", "AcmeQuote", "Deadlines" };
+        foreach (var file in Directory.EnumerateFiles(examples, "*.*", SearchOption.AllDirectories).Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+            && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal) && !f.Contains("node_modules", StringComparison.Ordinal)))
+        {
+            if (file.EndsWith(".cs", StringComparison.Ordinal))
+            {
+                names.UnionWith(Regex.Matches(File.ReadAllText(file), @"\b(?:class|record|struct|interface|enum)\s+(?:class\s+|struct\s+)?(?<name>[A-Z]\w*)").Select(m => m.Groups["name"].Value));
+            }
+            else if (file.EndsWith(".razor", StringComparison.Ordinal) || (file.EndsWith(".ts", StringComparison.Ordinal) && Path.GetFileName(Path.GetDirectoryName(file)) == "elements"))
+            {
+                names.Add(Path.GetFileNameWithoutExtension(file));
+            }
+        }
+        names.ExceptWith(["App", "Routes", "_Imports"]);
+        return names;
+    });
+
+    [Theory]
+    [MemberData(nameof(Instructions))]
+    public void A_fix_names_no_docs_example_and_writes_no_code_as_an_ellipsis(string fix, string text)
+    {
+        // A name read through another (Effects.Write) is that type's member, not the example of the name.
+        var named = ExampleNames.Value.Where(n => Regex.IsMatch(text, $@"(?<![\w.-]){Regex.Escape(n)}(?![\w-])")).ToList();
+
+        Assert.True(named.Count == 0, $"{fix} names {string.Join(", ", named)}, from Levee's docs: {text}");
+        Assert.True(!text.Contains("...", StringComparison.Ordinal) && !text.Contains('…', StringComparison.Ordinal), $"{fix} writes an ellipsis: {text}");
+    }
+
+    [Fact]
+    public void The_scan_finds_the_fixes_and_the_names_it_holds_them_to()
+    {
+        var fixes = Instructions().Select(row => row.Data.Item1).ToList();
+
+        // A report site's fix, joined across lines, and the docs' own names, so the check above can't pass by reading nothing.
+        Assert.Contains(fixes, f => f.StartsWith("OperationGenerator.cs:", StringComparison.Ordinal));
+        Assert.Contains(fixes, f => f.StartsWith("ContractLanguage.cs:", StringComparison.Ordinal));
+        Assert.Contains(Instructions(), row => row.Data.Item2.Contains("<Your Event Name>", StringComparison.Ordinal));
+        Assert.Contains("NoteView", ExampleNames.Value);
+        Assert.Contains("NoteList", ExampleNames.Value);
+        Assert.Contains("x-chart", ExampleNames.Value);
+    }
+
+    // --- A fix as a real diagnostic shows it, its names the developer's: pasted, it builds clean under every rule ---
+
+    private static string Shown(Diagnostic diagnostic)
+    {
+        var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
+        return message[message.IndexOf("Fix: ", StringComparison.Ordinal)..];
+    }
+
+    /// <summary>The part of a fix the pattern names, which must be there and hold no placeholder the developer didn't fill.</summary>
+    private static string Pasted(string fix, string pattern, params (string Placeholder, string Name)[] filled)
+    {
+        var match = Regex.Match(fix, pattern);
+        Assert.True(match.Success, $"/{pattern}/ isn't in: {fix}");
+        var code = filled.Aggregate(match.Groups["code"].Value, (text, f) => text.Replace(f.Placeholder, f.Name, StringComparison.Ordinal));
+        Assert.DoesNotMatch(@"<[Yy]our", code);
+        Assert.Empty(RefusedIn(code));
+        return code;
+    }
+
+    private static Task<Probe.Output> Compile(string role, string code, params MetadataReference[] more) =>
+        Probe.CompileAsync(role, "using System;\nusing System.Collections.Generic;\nusing Levee;\n" + code, "App." + role,
+            [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, .. more]);
+
+    [Fact]
+    public async Task A_missing_handlers_fix_is_the_class_that_handles_it()
+    {
+        const string Operation = """
+            namespace App;
+            [Operation("tickets.close", "anyone", Platform = true, Internal = true)]
+            public sealed record CloseTicket(Guid Id) : IOperation<int>;
+            """;
+        var refused = await Compile("Test", Operation);
+
+        var handler = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE101")), @"add (?<code>internal sealed class CloseTicketHandler : IOperationHandler<CloseTicket, int>) in Application");
+        var output = await Compile("Test", Operation + "\n" + handler
+            + " { public System.Threading.Tasks.Task<Result<int>> HandleAsync(CloseTicket operation, OperationContext context, System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<Result<int>>(1); }");
+
+        Assert.Empty(output.Errors);
+    }
+
+    private const string Events = """
+        namespace App;
+        [Operation("orders.create", "member", Unscoped = true)] public sealed record CreateOrder : IOperation<int>;
+        """;
+
+    [Fact]
+    public async Task An_improvised_events_fix_declares_its_members_and_tracks_its_values()
+    {
+        const string Billing = """
+            namespace App.Application;
+            internal static class Billing
+            {
+                public static void Paid(OperationContext context, Guid invoice) => {0};
+            }
+            """;
+        var contracts = await Compile("Contracts", Events);
+        var refused = await Compile("Application", Billing.Replace("{0}", "context.Track(new { InvoiceId = invoice, Cents = 100 })", StringComparison.Ordinal), contracts.Reference());
+
+        var fix = Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE119"));
+        var record = Pasted(fix, @"(?<code>\[ProductEvent\] public sealed record <YourEvent>\(Guid InvoiceId, int Cents\))", ("<YourEvent>", "InvoicePaid"));
+        var track = Pasted(fix, @"(?<code>context\.Track\(new <YourEvent>\(invoice, 100\)\))", ("<YourEvent>", "InvoicePaid"));
+        contracts = await Compile("Contracts", Events + "\n" + record + ";");
+        var output = await Compile("Application", Billing.Replace("{0}", track, StringComparison.Ordinal), contracts.Reference());
+
+        Assert.Empty(contracts.Errors);
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task An_events_name_compared_by_hands_fix_asks_by_the_type_that_name_is()
+    {
+        const string Drain = """
+            namespace App.Adapters;
+            internal static class Drain
+            {
+                public static bool Created(ProductEvent e) => {0};
+            }
+            """;
+        var contracts = await Compile("Contracts", Events);
+        var refused = await Compile("Adapter", Drain.Replace("{0}", "e.Operation == \"orders.create\"", StringComparison.Ordinal), contracts.Reference());
+
+        var asked = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE119")), @"ask by type, (?<code>e\.Is<CreateOrder>\(\))");
+        var output = await Compile("Adapter", Drain.Replace("{0}", asked, StringComparison.Ordinal), contracts.Reference());
+
+        Assert.Empty(output.Errors);
+    }
+
+    private const string Tickets = """
+        namespace App
+        {
+            public sealed record TicketRow(System.Guid Id, string Title);
+            [Levee.Operation("tickets.list", "member", Unscoped = true)]
+            public sealed record ListTickets(string Team) : Levee.IOperation<System.Collections.Generic.IReadOnlyList<TicketRow>>;
+        }
+        """;
+
+    private const string TicketView = """
+        namespace App.Web.Components
+        {
+            using System.Collections.Generic;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using App;
+            using Levee;
+            using Levee.Client;
+            using Microsoft.AspNetCore.Components;
+
+            public partial class TicketView : {base}
+            {
+                [Inject] public LeveeClient Platform { get; set; } = default!;
+                [Parameter] public string Team { get; set; } = "";
+                {body}
+                protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder) => builder.AddContent(0, {read});
+            }
+        }
+        """;
+
+    [Fact]
+    public async Task A_component_that_awaits_its_loads_fix_loads_what_it_sent_for()
+    {
+        var contracts = await Compile("Contracts", Tickets);
+        var refused = await FragmentRulesTests.Web(razor: new Dictionary<string, string>
+        {
+            ["/app/App.Web/obj/TicketView.razor.g.cs"] = TicketView.Replace("{base}", "ComponentBase", StringComparison.Ordinal)
+                .Replace("{body}", "private int _count; protected override async Task OnInitializedAsync() { var tickets = await Platform.SendAsync(new ListTickets(Team), CancellationToken.None); _count = tickets.IsSuccess ? 1 : 0; }", StringComparison.Ordinal)
+                .Replace("{read}", "_count", StringComparison.Ordinal),
+        }, more: contracts.Reference());
+
+        var fix = Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE036"));
+        var data = Pasted(fix, @"in TicketView: @inherits Fragment<(?<code>IReadOnlyList<TicketRow>)> with");
+        var load = Pasted(fix, @"with (?<code>protected override Task<Result<IReadOnlyList<TicketRow>>> LoadAsync\(CancellationToken ct\) => Platform\.SendAsync\(new ListTickets\(Team\), ct\));");
+        var output = await FragmentRulesTests.Web(razor: new Dictionary<string, string>
+        {
+            ["/app/App.Web/obj/TicketView.razor.g.cs"] = TicketView.Replace("{base}", $"global::Levee.Web.Fragment<{data}>", StringComparison.Ordinal)
+                .Replace("{body}", load + ";", StringComparison.Ordinal).Replace("{read}", "Data.Count", StringComparison.Ordinal),
+        }, more: contracts.Reference());
+
+        Assert.Empty(output.Errors);
+    }
+
+    private const string TicketList = """
+        namespace App.Web.Components
+        {
+            [global::Levee.Web.Fragment("/{team}/tickets")]
+            public partial class TicketList
+            {
+                [global::Microsoft.AspNetCore.Components.Parameter] public string Team { get; set; } = "";
+            }
+        }
+        """;
+
+    private static readonly Dictionary<string, string> TicketRazor = new()
+    {
+        ["/app/App.Web/obj/TicketList.razor.g.cs"] = "namespace App.Web.Components { public partial class TicketList : global::Microsoft.AspNetCore.Components.ComponentBase { } }",
+    };
+
+    /// <summary>
+    /// What a trial pasted: a Fix that showed a form posting to a GET fragment built, and was answered 405. The Fix a real
+    /// diagnostic shows is pasted, built, and rendered: the component it names sends the request its fragment answers.
+    /// </summary>
+    [Theory]
+    [InlineData("<div hx-get=\"/@Team/tickets\"></div>", "Get", "HxRegion")]
+    [InlineData("<div hx-post=\"/@Team/tickets\" hx-swap=\"outerHTML\"></div>", "Get", "HxRegion")]
+    [InlineData("<form hx-post=\"/@Team/tickets\"></form>", "Post", "HxForm")]
+    [InlineData("<button hx-get=\"/@Team/tickets\"></button>", "Post", "HxButton")]
+    [InlineData("<div hx-post=\"/@Team/tickets\"></div>", "Post", "HxForm")]
+    public async Task Htmx_by_hands_fix_sends_the_request_its_fragment_answers_with_the_values_the_markup_wrote(string markup, string method, string component)
+    {
+        const string Page = "@page \"/{team}\"\n{0}\n@code { [Parameter] public string Team { get; set; } = \"\"; }";
+        var page = new Dictionary<string, string>(TicketRazor)
+        {
+            ["/app/App.Web/obj/Tickets.razor.g.cs"] = """
+                namespace App.Web.Components.Pages
+                {
+                    using App.Web.Components;
+                    public partial class Tickets : global::Microsoft.AspNetCore.Components.ComponentBase
+                    {
+                        [global::Microsoft.AspNetCore.Components.Parameter] public string Team { get; set; } = "";
+                        public object Url => {0};
+                    }
+                }
+                """,
+        };
+        var fragment = method == "Post" ? TicketList.Replace("\")]", "\", Method = global::Levee.Web.FragmentMethod.Post)]", StringComparison.Ordinal) : TicketList;
+        var refused = await FragmentRulesTests.Web(FragmentRulesTests.Files(("Components/Pages/Tickets.razor", Page.Replace("{0}", markup, StringComparison.Ordinal))),
+            FragmentRulesTests.Program + fragment, page.ToDictionary(p => p.Key, p => p.Value.Replace("{0}", "\"\"", StringComparison.Ordinal)));
+
+        // Each attribute's Fix, a request's and a swap's beside it, leads with the same component, and shows none that sends another method.
+        var fixes = refused.Errors.Where(d => d.Id == "LEVEE035").Select(Shown).ToList();
+        Assert.NotEmpty(fixes);
+        const string Wired = @"<(?<component>Hx(?:Region|Form|Button)) (?<parameter>Get|Post)=""@(?<code>TicketList\.For\(Team\))"">";
+        var shown = fixes.Select(f => Regex.Match(f, Wired)).ToList();
+        Assert.All(shown, s => Assert.Equal(component, s.Groups["component"].Value));
+        Assert.All(fixes.SelectMany(f => Regex.Matches(f, Wired)), m => Assert.Equal(method, m.Groups["parameter"].Value));
+        Assert.All(fixes, f => Assert.Contains(method == "Post" ? "[Fragment(\"/{team}/tickets\", Method = FragmentMethod.Post)]" : "[Fragment(\"/{team}/tickets\")]", f, StringComparison.Ordinal));
+        var url = Pasted(fixes[0], @"<Hx(?:Region|Form|Button) (?:Get|Post)=""@(?<code>TicketList\.For\(Team\))"">");
+        var output = await FragmentRulesTests.Web(
+            FragmentRulesTests.Files(("Components/Pages/Tickets.razor", Page.Replace("{0}", $"<{component} {shown[0].Groups["parameter"].Value}=\"@{url}\"></{component}>", StringComparison.Ordinal))),
+            FragmentRulesTests.Program + fragment, page.ToDictionary(p => p.Key, p => p.Value.Replace("{0}", url, StringComparison.Ordinal)));
+        Assert.Empty(output.Errors);
+
+        var html = await Rendered(output, "App.Web.Components.Pages.Tickets", component, shown[0].Groups["parameter"].Value);
+        Assert.Contains($"hx-{method.ToLowerInvariant()}=\"/acme/tickets\"", html, StringComparison.Ordinal);
+    }
+
+    /// <summary>The page's URL, as the pasted expression makes it for team acme, given to the pasted component and rendered.</summary>
+    private static async Task<string> Rendered(Probe.Output output, string page, string component, string parameter)
+    {
+        using var image = new MemoryStream();
+        Assert.True(output.Compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        image.Position = 0;
+        var images = new System.Runtime.Loader.AssemblyLoadContext("pasted", isCollectible: true);
+        try
+        {
+            var made = Activator.CreateInstance(images.LoadFromStream(image).GetType(page, throwOnError: true)!)!;
+            made.GetType().GetProperty("Team")!.SetValue(made, "acme");
+            var url = made.GetType().GetProperty("Url")!.GetValue(made)!;
+            var type = typeof(global::Levee.Web.HxRegion).Assembly.GetType($"Levee.Web.{component}", throwOnError: true)!;
+            await using var renderer = new Microsoft.AspNetCore.Components.Web.HtmlRenderer(
+                new ServiceCollection().BuildServiceProvider(), Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance);
+            return await renderer.Dispatcher.InvokeAsync(async () => (await renderer.RenderComponentAsync(type,
+                Microsoft.AspNetCore.Components.ParameterView.FromDictionary(new Dictionary<string, object?> { [parameter] = url }))).ToHtmlString());
+        }
+        finally
+        {
+            images.Unload();
+        }
+    }
+
+    [Fact]
+    public async Task A_fragment_url_made_by_hands_fix_calls_that_fragments_For_with_its_values()
+    {
+        const string Links = """
+            namespace App.Web.Components
+            {
+                public static class Links
+                {
+                    public static global::Levee.Web.FragmentUrl Tickets(string team) => {0};
+                }
+            }
+            """;
+        var refused = await FragmentRulesTests.Web(source: FragmentRulesTests.Program + TicketList
+            + Links.Replace("{0}", "global::Levee.Web.FragmentUrl.FromRoute(typeof(TicketList), \"/{team}/tickets\", global::Levee.Web.FragmentMethod.Get, team)", StringComparison.Ordinal),
+            razor: TicketRazor);
+
+        var url = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE035")), @"for the fragment, (?<code>TicketList\.For\(team\)), on the component marked \[Fragment\(""/\{team\}/tickets""\)\]");
+        var output = await FragmentRulesTests.Web(source: FragmentRulesTests.Program + TicketList + Links.Replace("{0}", url, StringComparison.Ordinal), razor: TicketRazor);
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public void A_rules_right_shape_is_one_no_rule_refuses()
+    {
+        var rules = File.ReadAllText(Path.Combine(Root(), "docs", "rules.md"));
+        var shown = new List<string>();
+        foreach (Match block in Regex.Matches(rules, @"^```\w*\n(?<code>.*?)^```", RegexOptions.Multiline | RegexOptions.Singleline))
+        {
+            var right = true;
+            var part = new List<string>();
+            foreach (var line in block.Groups["code"].Value.Split('\n'))
+            {
+                // A block that shows both says which is which in a comment opening the line: // Wrong, @* Right *@.
+                if (Regex.Match(line, @"^\s*(//|@\*|/\*|<!--|#)\s*(?<which>Wrong|Right)\b") is { Success: true } marker)
+                {
+                    right = marker.Groups["which"].Value == "Right";
+                    continue;
+                }
+                if (right)
+                {
+                    part.Add(line);
+                }
+            }
+            shown.AddRange(RefusedIn(string.Join('\n', part)).Select(r => $"{r} in {block.Value[..Math.Min(block.Value.Length, 80)]}"));
+        }
+
+        Assert.Empty(shown);
+    }
+
+    [Fact]
+    public void The_scan_finds_what_it_holds_fixes_to()
+    {
+        // The shapes a trial met in a Fix, and the ones the rules allow, so the scan above can't pass by finding nothing.
+        Assert.Contains(RefusedIn("""<section hx-get="/fragment" hx-trigger="load">"""), r => r.StartsWith("LEVEE035", StringComparison.Ordinal));
+        Assert.Contains(RefusedIn("@attribute [StreamRendering]"), r => r.StartsWith("LEVEE025", StringComparison.Ordinal));
+        Assert.Contains(RefusedIn("document.addEventListener('keydown', onKey)"), r => r.StartsWith("LEVEE033", StringComparison.Ordinal));
+        Assert.Contains(RefusedIn("protected override async Task OnInitializedAsync() =>"), r => r.StartsWith("LEVEE036", StringComparison.Ordinal));
+        Assert.Contains(RefusedIn("it sends through an @inject'ed LeveeClient in OnInitializedAsync"), r => r.StartsWith("LEVEE036", StringComparison.Ordinal));
+        Assert.Contains(RefusedIn("this.innerHTML = html; const r = await fetch(url);"), r => r.StartsWith("LEVEE031", StringComparison.Ordinal));
+        Assert.Contains(RefusedIn("const r = await fetch(url);"), r => r.StartsWith("LEVEE032", StringComparison.Ordinal));
+        Assert.Contains(RefusedIn("Notes.razor.css"), r => r.StartsWith("LEVEE026", StringComparison.Ordinal));
+        Assert.Empty(RefusedIn("""yours to write are hx-target="this" and hx-target="closest x-tag"; document.addEventListener('t', f, { signal }); htmx.ajax('get', url, { target }); no @rendermode, no blazor.web.js; morph:innerHTML; (sse-connect)"""));
+    }
+
+    private static string Root()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(dir!.FullName, "Levee.slnx")))
+        {
+            dir = dir.Parent;
+        }
+        return dir.FullName;
     }
 
     [Fact]
@@ -165,7 +800,7 @@ public sealed class MessageTests
     {
         var fix = Fix("LEVEE119", "a kind written by hand");
 
-        Assert.StartsWith("Fix: ask by Levee's enum, e.By(SubjectKind.Operator) (or !e.By(...))", fix, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: ask by Levee's enum, {2}.By(SubjectKind.Operator) (or !{2}.By(SubjectKind.Operator))", fix, StringComparison.Ordinal);
         Assert.Contains("to leave a kind out of a drain altogether (the company's own staff), o.Filter.WithoutSubjects(SubjectKind.Operator)", fix, StringComparison.Ordinal);
         Assert.Contains("never a flag of the app's own", fix, StringComparison.Ordinal);
     }

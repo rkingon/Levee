@@ -27,7 +27,7 @@ public static partial class LeveeOxbowServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         // Enqueuing alone needs no jobs role: Oxbow reads its schema's version on the app's, and runs nothing.
-        services.AddKeyedSingleton(LeveeOxbow.JobsDataSource, (sp, _) => jobs is null ? sp.GetRequiredService<NpgsqlDataSource>() : jobs(sp));
+        services.AddKeyedSingleton(LeveeOxbow.JobsDataSource, (sp, _) => Connected(jobs, sp));
         services.AddSingleton(new LeveeOxbowRoles(Works: jobs is not null));
         services.AddSingleton(sp => OxbowTables(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value));
         // Before any hosted service starts, Oxbow's included, which would otherwise work the queue as whatever role it was handed.
@@ -45,6 +45,24 @@ public static partial class LeveeOxbowServiceCollectionExtensions
             })
             .AddTransactionAccessor<LeveeTransactionAccessor>()
             .AddInsertMiddleware<LeveeEnqueue>(ServiceLifetime.Scoped);
+    }
+
+    /// <summary>
+    /// Oxbow's data source, made as its worker is, which is before any of the Host's start checks: an unset connection string
+    /// is refused here, naming the setting, rather than as the argument Npgsql's builder found missing.
+    /// </summary>
+    private static NpgsqlDataSource Connected(Func<IServiceProvider, NpgsqlDataSource>? jobs, IServiceProvider services)
+    {
+        try
+        {
+            return jobs is null ? services.GetRequiredService<NpgsqlDataSource>() : jobs(services);
+        }
+        catch (ArgumentException refused)
+        {
+            throw new InvalidOperationException(jobs is null
+                ? JobsRoleChecks.NoConnection.Format("the app's role's, which a process that works no queue enqueues on", refused.Message, "ConnectionStrings:Postgres")
+                : JobsRoleChecks.NoConnection.Format("the jobs role's", refused.Message, "ConnectionStrings:Jobs"), refused);
+        }
     }
 
     /// <summary>How often the keys of processes whose jobs have completed are removed.</summary>

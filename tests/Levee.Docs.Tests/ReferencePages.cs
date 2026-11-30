@@ -44,6 +44,29 @@ internal static partial class ReferencePages
         return text.ToString();
     }
 
+    /// <summary>
+    /// The rules Levee.Web's Vite plugin raises, by their descriptor's name: what it reads to say each one, so its messages are
+    /// the descriptors' and explain's.
+    /// </summary>
+    public static string ViteRules()
+    {
+        var rules = new System.Text.Json.Nodes.JsonObject();
+        foreach (var field in typeof(Levee.Analyzers.OperationGenerator).Assembly.GetType("Levee.Analyzers.Descriptors", throwOnError: true)!
+            .GetFields(BindingFlags.Public | BindingFlags.Static).OrderBy(f => f.Name, StringComparer.Ordinal))
+        {
+            if (field.GetValue(null) is DiagnosticDescriptor d && d.CustomTags.Contains("LeveeVite"))
+            {
+                rules[field.Name] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["id"] = d.Id,
+                    ["title"] = d.Title.ToString(CultureInfo.InvariantCulture),
+                    ["message"] = d.MessageFormat.ToString(CultureInfo.InvariantCulture),
+                };
+            }
+        }
+        return rules.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) + "\n";
+    }
+
     private static string Says(string format, string id)
     {
         var message = Holes(format);
@@ -130,7 +153,8 @@ internal static partial class ReferencePages
             Every process the tool starts runs within a time: {Minutes(Levee.Cli.Child.Build)} for each restore or build, {Minutes(Levee.Cli.Child.Evaluate)} for
             each evaluation. One that doesn't finish is killed with everything it started, and the command fails naming it and
             everything it said. The limits are each process's, not the command's: `new`, `catalog`, `diff` and `generate adapter`
-            build, and `check` builds the app once, then each project.
+            build, `check` builds the app once, then each project, and `dev` builds it once. `dev`'s watches are the exception:
+            they run until it's stopped.
 
             """);
         foreach (var command in Levee.Cli.Cli.Commands)
@@ -174,7 +198,7 @@ internal static partial class ReferencePages
 
     // --- Error codes. ---
 
-    public sealed record Code(string Name, string Value, ErrorKind? Kind, string? Means);
+    public sealed record Code(string Name, string Value, ErrorKind? Kind, string? Means, bool Web);
 
     public static IReadOnlyList<Code> Codes()
     {
@@ -182,7 +206,8 @@ internal static partial class ReferencePages
         var summaries = docs.Descendants("member").ToDictionary(m => (string)m.Attribute("name")!, m => m.Element("summary"), StringComparer.Ordinal);
         return [.. typeof(LeveeErrors).GetFields(BindingFlags.Public | BindingFlags.Static).Where(f => f.IsLiteral)
             .Select(f => new Code(f.Name, (string)f.GetRawConstantValue()!, f.GetCustomAttribute<LeveeCodeAttribute>()?.Kind,
-                summaries.GetValueOrDefault($"F:Levee.LeveeErrors.{f.Name}") is { } summary ? Xml(summary) : null))];
+                summaries.GetValueOrDefault($"F:Levee.LeveeErrors.{f.Name}") is { } summary ? Xml(summary) : null,
+                f.GetCustomAttribute<LeveeCodeAttribute>()?.Web == true))];
     }
 
     public static string Errors()
@@ -200,13 +225,29 @@ internal static partial class ReferencePages
             |---|---|---|---|---|
 
             """);
-        foreach (var code in Codes().OrderBy(c => c.Value, StringComparer.Ordinal))
-        {
-            var kind = code.Kind!.Value;
-            var transient = Transient(kind, code.Value);
-            text.Append(CultureInfo.InvariantCulture, $"| `{code.Value}` | {kind} | {ProblemView.StatusOf(kind)} | {transient} | {Cell(code.Means!)} |\n");
-        }
+        Rows(text, Codes().Where(c => !c.Web));
+        text.Append("""
+
+            ## A web's own
+
+            What a `Levee.Web` web answers a browser with itself, never an operation: no catalog lists them.
+
+            | Code | Kind | HTTP | Transient | What it means |
+            |---|---|---|---|---|
+
+            """);
+        Rows(text, Codes().Where(c => c.Web));
         return text.ToString();
+
+        void Rows(StringBuilder into, IEnumerable<Code> codes)
+        {
+            foreach (var code in codes.OrderBy(c => c.Value, StringComparer.Ordinal))
+            {
+                var kind = code.Kind!.Value;
+                var transient = Transient(kind, code.Value);
+                into.Append(CultureInfo.InvariantCulture, $"| `{code.Value}` | {kind} | {ProblemView.StatusOf(kind)} | {transient} | {Cell(code.Means!)} |\n");
+            }
+        }
     }
 
     /// <summary>What <see cref="Error.Transient"/> answers for a failure of the code's kind: what jobs and clients act on.</summary>

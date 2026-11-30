@@ -1,0 +1,62 @@
+{
+  "WebBudget": {
+    "id": "LEVEE034",
+    "title": "A page's script stays within its budget",
+    "message": "{0} loads {1} KB of script, gzipped, over the web's {2} KB budget: {3}. A page loads every element its markup, its layouts, the components it renders and the fragments it loads or its stream pushes show, and a web renders on the server, so script that grows is the client rendering. Fix: a web that has to run it in the browser raises its budget, levee({{ scriptBudget: {4} }}) in ui/vite.config.ts; otherwise move the heavy element to a page of its own, so only that page loads it, or use a lighter library (dotnet levee explain LEVEE034)"
+  },
+  "WebDefine": {
+    "id": "LEVEE029",
+    "title": "Elements are defined only by Levee's loader",
+    "message": "{0} defines {1} by hand (customElements.define), which loads its module on every page and races the loader. Fix: name the file for its tag, ui/src/elements/{2}.ts, and default-export its class: the loader defines it the first time a page shows the tag {2} (dotnet levee explain LEVEE029)"
+  },
+  "WebElementShape": {
+    "id": "LEVEE030",
+    "title": "An element file default-exports its element, named for its tag",
+    "message": "ui/src/elements/{0}.ts {1}. Fix: the file's name is its tag (a lowercase prefix, a hyphen and a name), and it holds export default class {2} extends LeveeElement (import {{ LeveeElement }} from 'levee'), whose connected(signal) does its work; the build types document.querySelector('{0}') as {2} (dotnet levee explain LEVEE030)"
+  },
+  "WebElementTypes": {
+    "id": "LEVEE030",
+    "title": "An element file default-exports its element, named for its tag",
+    "message": "ui/src/elements/{0}.ts declares its tag in HTMLElementTagNameMap by hand, which nothing holds to the file: another class or a tag gone stale there still compiles. Fix: delete its HTMLElementTagNameMap, and the declare global block around it once nothing else is in it; the build declares every element the web shows, its own and its shared Web projects', in ui/.levee/elements.d.ts, so document.querySelector('{0}') is typed {1} already (dotnet levee explain LEVEE030)"
+  },
+  "WebFetches": {
+    "id": "LEVEE032",
+    "title": "An element fetches only through htmx",
+    "message": "{0} {1}: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders, a fragment (a component marked [Fragment(\"/<your-route>\")]): <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> around {2}, kept up to date by its live page's stream (Push=\"@<YourEvent>\"); or, where the element decides when, the URL the server rendered on it (data-url=\"@<YourFragment>.For(<YourRouteValues>)\") and, in its connected hook, htmx.ajax('get', this.dataset.url!, {{ target: this }}) (import {{ htmx }} from 'levee') (dotnet levee explain LEVEE032)"
+  },
+  "WebGlobalListener": {
+    "id": "LEVEE033",
+    "title": "A global listener ends with its connection",
+    "message": "{0} listens on {1} without the connection's signal, so the listener outlives the element and is added again each time it connects. Fix: this.on({1}, {2}, {3}) in the element, which ends it with the connection, or pass the connection's signal: {1}.addEventListener({2}, {3}, {{ signal: this.signal }}) (dotnet levee explain LEVEE033)"
+  },
+  "WebModuleListener": {
+    "id": "LEVEE033",
+    "title": "A global listener ends with its connection",
+    "message": "{0} listens on {1} without a connection's signal, outside an element, so the listener outlives the element that set it up and is added again each time it connects. Fix: take the signal of the connection that calls it as a parameter (signal: AbortSignal) and pass it, {1}.addEventListener({2}, {3}, {{ signal }}), the element calling it from its connected(signal); or listen in the element itself, this.on({1}, {2}, {3}) (dotnet levee explain LEVEE033)"
+  },
+  "WebRenders": {
+    "id": "LEVEE031",
+    "title": "An element enhances markup, never renders its own",
+    "message": "{0} {1}: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in {2}'s markup, as a <template> the element clones in its connected hook, this.append(this.querySelector('template')!.content.cloneNode(true)), setting text with textContent; or fetch it as a fragment (a component marked [Fragment(\"/<your-route>\")], in <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\">); light DOM only, never a shadow root or an element made with document.createElement (dotnet levee explain LEVEE031)"
+  },
+  "WebScriptCss": {
+    "id": "LEVEE026",
+    "title": "A web's styles are Tailwind's, linked in the head",
+    "message": "{0} imports {1}, a stylesheet, from a script: Vite injects it when the script runs, after the page painted without it. Fix: import it from ui/src/main.css (@import \"{2}\";), which <ViteAssets /> links in the head (dotnet levee explain LEVEE026)"
+  },
+  "WebSends": {
+    "id": "LEVEE032",
+    "title": "An element fetches only through htmx",
+    "message": "{0} {1}: an element that sends decides what the page shows after from data the server didn't render. Fix: let htmx post to a fragment that does it and renders what's so after (a component marked [Fragment(\"/<your-route>\", Method = FragmentMethod.Post)]): <HxForm Post=\"@<YourFragment>.For(<YourRouteValues>)\"> around {2}'s fields, answered in its own place, or <HxButton Post=\"@<YourFragment>.For(<YourRouteValues>)\"> for one thing, which morphs the <HxRegion> it's in; or, where the element decides when, the URL the server rendered on it (data-url=\"@<YourFragment>.For(<YourRouteValues>)\") and, in its connected hook, htmx.ajax('post', this.dataset.url!, {{ target: this }}) (import {{ htmx }} from 'levee') (dotnet levee explain LEVEE032)"
+  },
+  "WebSideEffect": {
+    "id": "LEVEE028",
+    "title": "A web's module only declares",
+    "message": "{0} runs {1} as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone. Fix: a module holds imports, its element's class, and pure helpers and constants; do the work in the element's connected(signal), where it ends with the connection, its state a field of the element's class, and what every page needs is an element in the layout; a library's setup (its register or extend call) is work too, done in the connected hook of the element that uses the library, where registering again is a no-op; only src/main.ts imports a module for its effects (import 'levee';) (dotnet levee explain LEVEE028)"
+  },
+  "WebStreams": {
+    "id": "LEVEE032",
+    "title": "An element fetches only through htmx",
+    "message": "{0} {1}: an element that opens a stream decides what the page shows from data the server didn't render. Fix: let htmx follow the page's one stream, what it sends rendered on the server: <HxLive Stream=\"@<YourStreamUrl>\"> around the page, the path of the web's stream endpoint, and inside it <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\" Push=\"@<YourEvent>\"> around {2}, which morphs in the fragment the stream pushes, or <HxFeed Html=\"@<YourEvent>\">, which adds each one's HTML to its end (dotnet levee explain LEVEE032)"
+  }
+}

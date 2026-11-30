@@ -99,11 +99,13 @@ internal static partial class CatalogCommand
     /// <param name="Refusals">What the access policy and admissions may refuse it with, before it runs: every operation's alike.</param>
     /// <param name="Types">Every named type its input and result reach, by name.</param>
     /// <param name="Event">What its product events are called where it isn't its name, or that it's none; null, and not written, when it's its name.</param>
+    /// <param name="Versioned">Held to the version its caller saw (<c>IVersionedOperation</c>), so a stale edit is refused; written only when it is.</param>
     internal sealed record OperationView(string Name, string Access, [property: JsonConverter(typeof(CatalogNames.EffectsJson))] Effects Effects,
         Idempotency Idempotency, bool Platform, OperationScope Scope, bool Internal, bool Streams,
         bool Handled, string Summary, string Type, TypeRef Result, bool Replayable, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals,
         [property: JsonPropertyOrder(1)] IReadOnlyDictionary<string, TypeShape> Types,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OperationEvent? Event = null)
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OperationEvent? Event = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Versioned = false)
     {
         /// <summary>The name its product events go by downstream, or null when it's none.</summary>
         [JsonIgnore]
@@ -408,7 +410,8 @@ internal static partial class CatalogCommand
             errors,
             refusals,
             contract.Types.OrderBy(t => t.Key, StringComparer.Ordinal).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal),
-            EventOf(type, name));
+            EventOf(type, name),
+            type.GetInterfaces().Any(t => t.FullName == "Levee.IVersionedOperation"));
     }
 
     private static List<Restore> Restored(string depsJson, IReadOnlyList<string> folders)
@@ -545,12 +548,13 @@ internal static partial class CatalogCommand
     }
 
     /// <summary>Builds the project (unless told not to): its assembly, and the package folders its restore resolved.</summary>
-    internal static async Task<Build> BuildAsync(string project, bool noBuild, CancellationToken ct)
+    /// <param name="properties">Arguments the build was made with that move what it reads (<see cref="Check.Apart"/>).</param>
+    internal static async Task<Build> BuildAsync(string project, bool noBuild, CancellationToken ct, IReadOnlyList<string>? properties = null)
     {
         // -getProperty alone only evaluates; with a target it reports the properties after running it, as JSON for two.
         string[] args = noBuild
-            ? ["msbuild", project, .. Child.NoNodeReuse]
-            : ["build", project, "-t:Build", .. Child.NoBuildServers];
+            ? ["msbuild", project, .. Child.NoNodeReuse, .. properties ?? []]
+            : ["build", project, "-t:Build", .. Child.NoBuildServers, .. properties ?? []];
         var ran = await Child.RunAsync(Child.Dotnet([.. args, "-getProperty:TargetPath", "-getProperty:ProjectAssetsFile", "-nologo"]),
             noBuild ? Child.Evaluate : Child.Build, ct);
         var (path, assets) = ran.Code == 0 ? Properties(ran.Output) : (null, null);

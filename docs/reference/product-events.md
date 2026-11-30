@@ -33,7 +33,7 @@ One fact about the platform, as a drain receives it: an operation that committed
 | `duration_ms` | `double?` | How long an observed call took; null for a committed one, which the audit doesn't time. |
 | `http` | `ProductEventHttp?` | For an operation sent over Levee's own HTTP endpoints: the route template (never its path), method and status it was answered with. A request that never reached the dispatcher is no product event, only telemetry. |
 | `app_version` | `string?` | The release that wrote it (`AppVersion`). |
-| `ui` | `JsonElement?` | Reserved for the page and the element a request came from, once Levee serves pages; null until then. |
+| `ui` | `ProductEventUi?` | For an operation a web sent through `Levee.Client`: the page and the element it came from, as the web says. Asserted by the client, so analytics alone: nothing authorizes, scopes or decides by it. Null when no web sent it, or what was sent wasn't well-formed. |
 
 ## ProductEventAggregate
 
@@ -56,3 +56,14 @@ An operation's request: its route template (`/ops/{name}`, never the path a call
 | `route` | `string` | The route template that answered. |
 | `method` | `string` | The request's method. |
 | `status` | `int` | The status it was answered with. |
+
+## ProductEventUi
+
+The web, the page and the element an operation was sent from, as the web that sent it says: the same facts in every app, each a value a report groups by, never what the user sent. Asserted by the client, which may say anything, so it's analytics alone: nothing authorizes, scopes or decides by it, and what isn't well-formed is dropped, never the call's failure.
+
+| Field | Type | What it holds |
+|---|---|---|
+| `route` | `string` | The route template of the web's page (`/orders/{id}`), never its path or query, which carry what the user sent. |
+| `trigger_id` | `string?` | The `id` of the element that sent the request (htmx's `HX-Trigger`), when it has one. |
+| `trigger_name` | `string?` | The `name` of the element that sent the request (htmx's `HX-Trigger-Name`), when it has one. |
+| `web` | `string?` | The web that sent it, by its application name (`IHostEnvironment.ApplicationName`, its assembly's unless it's set: `Acme.Admin`), so an app's webs are told apart. |

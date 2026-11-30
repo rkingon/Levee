@@ -35,3 +35,12 @@ A transient failure may succeed if the same call is made later: jobs and `LeveeC
 | `store.stale` | Conflict | 409 | no | An update or delete found no row to change: another write changed it first (a concurrency token), or it isn't the operation's scope's (row-level security hides it). Nothing was written; repeating it as it is can't help. |
 | `store.unavailable` | Unavailable | 503 | yes | The store couldn't be reached, or timed out: try again. |
 | `unauthenticated` | Unauthenticated | 401 | no | The call has no caller the platform can confirm: no credentials, or ones it doesn't accept. |
+
+## A web's own
+
+What a `Levee.Web` web answers a browser with itself, never an operation: no catalog lists them.
+
+| Code | Kind | HTTP | Transient | What it means |
+|---|---|---|---|---|
+| `antiforgery.invalid` | Validation | 400 | no | A web refused a request that isn't a GET without its page's antiforgery token, or with one no longer valid (a sign-in since): reload the page. |
+| `live.caller_changed` | Unauthenticated | 401 | no | A web ended a live page's stream because the browser's caller isn't the one the page was opened as: signed out, or signed in as someone else since. The page loads again as whoever is signed in now. |

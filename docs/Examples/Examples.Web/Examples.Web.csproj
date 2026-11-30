@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- What Levee.Web's package gives a web, as a project reference doesn't: its props and targets. -->
+  <Import Project="../../../src/Levee.Web/build/Levee.Web.props" />
+  <PropertyGroup>
+    <LeveeRole>Web</LeveeRole>
+    <!-- Its scripts are held by its tests' vite build, so the solution builds before its packages are installed. -->
+    <LeveeWebCheckScripts>false</LeveeWebCheckScripts>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Examples.Contracts/Examples.Contracts.csproj" />
+    <ProjectReference Include="../../../src/Levee.Client/Levee.Client.csproj" />
+    <ProjectReference Include="../../../src/Levee.Web/Levee.Web.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
+  </ItemGroup>
+  <Import Project="../../../src/Levee.Web/build/Levee.Web.targets" />
+</Project>

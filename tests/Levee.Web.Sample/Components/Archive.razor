@@ -1,0 +1,13 @@
+@attribute [Fragment("/notes/{id:guid}/archive", Method = FragmentMethod.Post)]
+@inherits Fragment<Unit>
+@inject LeveeClient Platform
+
+@* What the button's region is after it: the list again, without the note. *@
+<NoteList />
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    protected override Task<Result<Unit>> LoadAsync(CancellationToken ct) =>
+        Platform.SendAsync(new ArchiveNote("acme", Id), ct);
+}

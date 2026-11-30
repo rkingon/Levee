@@ -1,6 +1,4 @@
-using System.Data.Common;
 using Levee.EntityFrameworkCore;
-using Npgsql;
 using Testcontainers.PostgreSql;
 
 namespace Levee.Testing;
@@ -19,7 +17,8 @@ public sealed record LeveePostgresOptions
 
     /// <summary>
     /// Whether Levee's schema is run before <see cref="Migrate"/>, as <c>dotnet levee db schema</c> prints it. Off when the
-    /// app's own migrations add it (<c>migrationBuilder.AddLeveeSchema()</c>), as they do in production.
+    /// app's own migrations add it (<c>migrationBuilder.AddLeveeSchema()</c>), as they do in production; on, they still may,
+    /// since it's made again harmlessly.
     /// </summary>
     public bool LeveeSchema { get; init; } = true;
 
@@ -103,14 +102,12 @@ public sealed class LeveePostgres : IAsyncDisposable
         {
             var owner = container.GetConnectionString();
             var role = options.Role;
-            // The role's password is the test's alone: the container lives as long as the run.
+            var jobsRole = options.Jobs ? options.JobsRole : null;
+            // Its roles' password is the test's alone: the container lives as long as the run.
             await ExecuteAsync(owner, $"""
-                create role {Quote(role)} login password 'levee' nosuperuser nobypassrls nocreaterole nocreatedb;
-                {(options.Jobs ? $"create role {Quote(options.JobsRole)} login password 'levee' nosuperuser nobypassrls nocreaterole nocreatedb;" : "")}
-                revoke create on schema public from public;
-                do $$ begin execute format('revoke temporary on database %I from public', current_database()); end $$;
-                {(options.LeveeSchema ? $"create schema if not exists {Quote(options.Schema)};\n{EntityFrameworkCore.LeveeSchema.Create(options.Schema)}" : "")}
-                {(options.Jobs && options.JobsSchema ? OxbowSql.Sql : "")}
+                {OwnerSetup.Roles([role, .. jobsRole is null ? Array.Empty<string>() : [jobsRole]])}
+                {(options.LeveeSchema ? OwnerSetup.LeveeSchema(options.Schema) : "")}
+                {(options.Jobs && options.JobsSchema ? OwnerSetup.JobsSchema() : "")}
                 """, ct).ConfigureAwait(false);
             if (options.Migrate is { } migrate)
             {
@@ -118,29 +115,22 @@ public sealed class LeveePostgres : IAsyncDisposable
             }
             await ExecuteAsync(owner, options.Sql ?? "", ct).ConfigureAwait(false);
             // Named before Oxbow's grants would fail on a table they can't find.
-            if (options.Jobs && await OxbowInstalledAsync(owner, ct).ConfigureAwait(false) is var (tables, guard) && !(tables && guard))
+            if (options.Jobs && await OwnerSetup.StateAsync(owner, options.Schema, ct).ConfigureAwait(false) is { } migrated
+                && !(migrated.JobsVersion > 0 && migrated.JobsGuard))
             {
-                throw new InvalidOperationException(tables ? TestingChecks.JobsWithoutGuard.Format() : TestingChecks.JobsWithoutTables.Format());
+                throw new InvalidOperationException(migrated.JobsVersion > 0 ? TestingChecks.JobsWithoutGuard.Format() : TestingChecks.JobsWithoutTables.Format());
             }
-            // Oxbow's job table named for processes' keys, whoever made the tables (Levee here, or the app's migrations).
-            if (options.Jobs)
-            {
-                await ExecuteAsync(owner, EntityFrameworkCore.LeveeSchema.DefaultJobTable(options.Schema), ct).ConfigureAwait(false);
-            }
-            var grants = EntityFrameworkCore.LeveeSchema.Grants(role, options.Schema, options.Jobs ? OxbowSql.Grants(role, Quote(options.JobsRole), options.Schema) : null);
-            await ExecuteAsync(owner, $"{grants}\n{options.Grants}", ct).ConfigureAwait(false);
+            await ExecuteAsync(owner, $"{OwnerSetup.Grants(options.Schema, role, jobsRole)}\n{options.Grants}", ct).ConfigureAwait(false);
             string? drain = null;
             if (options.DrainRole is { } drainRole)
             {
                 await ExecuteAsync(owner, $"""
-                    create role {Quote(drainRole)} login password 'levee' nosuperuser nobypassrls nocreaterole nocreatedb;
+                    {OwnerSetup.Roles(drainRole)}
                     {EntityFrameworkCore.LeveeSchema.DrainGrants(drainRole, options.Schema)}
                     """, ct).ConfigureAwait(false);
-                drain = new NpgsqlConnectionStringBuilder(owner) { Username = drainRole, Password = "levee" }.ConnectionString;
+                drain = OwnerSetup.As(owner, drainRole);
             }
-            var app = new NpgsqlConnectionStringBuilder(owner) { Username = role, Password = "levee" }.ConnectionString;
-            var jobs = options.Jobs ? new NpgsqlConnectionStringBuilder(owner) { Username = options.JobsRole, Password = "levee" }.ConnectionString : null;
-            return new LeveePostgres(container, app, jobs, drain);
+            return new LeveePostgres(container, OwnerSetup.As(owner, role), jobsRole is null ? null : OwnerSetup.As(owner, jobsRole), drain);
         }
         catch
         {
@@ -154,32 +144,5 @@ public sealed class LeveePostgres : IAsyncDisposable
 
     public ValueTask DisposeAsync() => _container.DisposeAsync();
 
-    private static async Task ExecuteAsync(string connectionString, string sql, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(sql))
-        {
-            return;
-        }
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(ct).ConfigureAwait(false);
-        await using DbCommand command = new NpgsqlCommand(sql, connection);
-        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-    }
-
-    /// <summary>Whether Oxbow's tables are there, and held to who enqueues.</summary>
-    private static async Task<(bool Tables, bool Guard)> OxbowInstalledAsync(string owner, CancellationToken ct)
-    {
-        await using var connection = new NpgsqlConnection(owner);
-        await connection.OpenAsync(ct).ConfigureAwait(false);
-        await using DbCommand command = new NpgsqlCommand(
-            "select to_regclass('public.oxbow_job') is not null, to_regprocedure('public.levee_oxbow_enqueue()') is not null", connection);
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        await reader.ReadAsync(ct).ConfigureAwait(false);
-        return (reader.GetBoolean(0), reader.GetBoolean(1));
-    }
-
-    private static string Quote(string identifier) =>
-        System.Text.RegularExpressions.Regex.IsMatch(identifier, "^[a-z_][a-z0-9_]{0,62}$")
-            ? identifier
-            : throw new ArgumentException($"\"{identifier}\" isn't a Postgres identifier.", nameof(identifier));
+    private static Task ExecuteAsync(string connectionString, string sql, CancellationToken ct) => OwnerSetup.ExecuteAsync(connectionString, sql, ct);
 }

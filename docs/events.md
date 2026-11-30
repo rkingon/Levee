@@ -131,7 +131,19 @@ Product events are facts about operations, so an HTTP request isn't one: an oper
 carries its route template and the status it was answered with on its own event, beside `entry: http`, and a request that
 never reached the dispatcher is telemetry. A job's or a process's event says how its enqueuer was established
 (`credential`), kept with the job as it's enqueued, and that it came by `job`, or by `process` for an operation a
-process sent. `app_version` is the release that wrote the
+process sent.
+
+An operation a web sent through `Levee.Client` carries the web, the page and the element it came from on its event's
+`ui`: the web's application name (`web`, `IHostEnvironment.ApplicationName`, so an app's webs are told apart), the page's
+route template (`/orders/{id}`, never its path or query, which carry what the user sent) and the htmx trigger's `id` and
+`name` (`HX-Trigger`, `HX-Trigger-Name`), the same facts in every app. `Levee.Web` sets them for each request it serves,
+and the client sends them as one header, `Levee-Ui`; a stream opened from a page carries them on its opening. They're
+the client's word, which the platform can't check, so they're analytics alone: nothing authorizes, scopes or decides by
+them. Each is bounded and checked as it arrives (a route that isn't a template drops the whole, a trigger or a web that
+isn't a name drops that one), and what isn't well-formed is dropped, never the call's failure. A member the platform
+doesn't know is ignored, so a newer web's header reaches an older platform without failing.
+A committed write keeps them on its audit record (`ui`), so `ui` is null on every record from before alpha.6 and on any
+call no web sent. `app_version` is the release that wrote the
 event, kept on the audit record as a fact of when it happened: the event's schema version, so a consumer reading an old
 event knows the contract it was written under after that contract has changed.
 
@@ -308,5 +320,6 @@ and under what name (`[ProductEvent]`), and the events of the app's own. Who a c
   app's own store, fanned out outside the app.
 - [An event by name and a bag of properties](decisions/a-string-named-track.md): a `[ProductEvent]` record.
 - [An event per HTTP request](decisions/http-requests-as-product-events.md): the route and status on the operation's event.
-- [Events from the page, and the `ui` field](decisions/ui-events-and-the-ui-field.md): open, for `Levee.Web`.
+- [Events from the page, and the `ui` field](decisions/ui-events-and-the-ui-field.md): the page and element on the
+  operation's event, never a fact of its own; a page's event is tracked by the operation it sends.
 - [A drain that writes to S3](decisions/an-s3-drain.md): open, a package of its own.

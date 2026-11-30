@@ -71,6 +71,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
         var (descriptor, input) = found.Value;
         var body = System.Text.Encoding.UTF8.GetBytes(input.GetRawText());
         var key = descriptor.ReadOnly || !_options.IdempotencyKeys ? null : Guid.CreateVersion7().ToString();
+        var ui = UiOrigin.Header;
         var retries = descriptor.MayTryAgain(writesHeld: key is not null) ? _options.Retries : 0;
         var answered = await WithRetriesAsync<object?>(retries, async () =>
         {
@@ -80,6 +81,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
             {
                 request.Headers.Add("Idempotency-Key", key);
             }
+            UiOrigin.Stamp(request, ui);
             using var deadline = Deadline(ct);
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (await ReadWholeAsync(response, deadline, ct) is { } stalled)
@@ -124,13 +126,14 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
             return found.Error;
         }
         var (descriptor, input) = found.Value;
+        var ui = UiOrigin.Header;
         var opened = await WithRetriesAsync<HttpResponseMessage>(_options.Retries, async () =>
         {
             // The open is held to the client's timeout, not the stream it opens.
             using var deadline = Deadline(ct);
-            var response = await http.SendAsync(
-                new HttpRequestMessage(HttpMethod.Get, $"{Path(descriptor.Name)}/events?input={Uri.EscapeDataString(input.GetRawText())}"),
-                HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            var request = new HttpRequestMessage(HttpMethod.Get, $"{Path(descriptor.Name)}/events?input={Uri.EscapeDataString(input.GetRawText())}");
+            UiOrigin.Stamp(request, ui);
+            var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (response.IsSuccessStatusCode && Is(response, "text/event-stream"))
             {
                 return Result<HttpResponseMessage>.Success(response);
@@ -277,12 +280,26 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
     private readonly HttpResponseMessage _response;
     private readonly OperationDescriptor _descriptor;
     private int _read;
+    private readonly TaskCompletionSource _following = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     internal LeveeSubscription(HttpResponseMessage response, OperationDescriptor descriptor)
     {
         _response = response;
         _descriptor = descriptor;
     }
+
+    /// <summary>
+    /// Whether the platform said its handler has sent what is and follows what changes: an item read once this is true is
+    /// one that changed since the stream opened, any before it the subscription's opening read. A web whose page already
+    /// shows what is skips those (Levee.Web's live pages).
+    /// </summary>
+    internal bool Following => _following.Task.IsCompleted;
+
+    /// <summary>
+    /// Done once the platform says so (<see cref="Following"/>), while the stream is read: what a reader that brings its page
+    /// up to date as the subscription starts following waits on, since no item need come with it.
+    /// </summary>
+    internal Task Followed => _following.Task;
 
     public ValueTask DisposeAsync()
     {
@@ -313,6 +330,11 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
                 catch (Exception e) when (e is IOException or HttpRequestException && !ct.IsCancellationRequested)
                 {
                     throw new OperationFailedException(LeveeClient.Unreachable($"{_descriptor.Name}'s stream broke off: {e.Message}"));
+                }
+                if (items.Current.EventType == "following")
+                {
+                    _following.TrySetResult();
+                    continue;
                 }
                 // An item is a message, the stream's end an error; any other event (a keepalive) carries neither.
                 if (items.Current.EventType is SseParser.EventTypeDefault or "error")
@@ -353,6 +375,46 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
         }
         var read = ContractWire.ReadResult(_descriptor, wire, LeveeClient.Unreachable);
         return read.IsSuccess ? (TItem)read.Value! : throw new OperationFailedException(read.Error);
+    }
+}
+
+/// <summary>
+/// The page and element the calls in this async flow are sent from, set by a web for each request it serves (<c>Levee.Web</c>,
+/// from its <c>HttpContext</c>), and sent with each call as one header, which the platform keeps on the operation's product
+/// event (<see cref="ProductEvent.Ui"/>). Internal: no app sets it, and it's analytics alone, since the platform can't tell
+/// what a client asserts from what's so.
+/// </summary>
+internal static class UiOrigin
+{
+    private static readonly AsyncLocal<string?> Current = new();
+
+    /// <summary>The header the calls in this flow carry: null when none was set, or what was set wasn't well-formed.</summary>
+    public static string? Header => Current.Value;
+
+    /// <summary>
+    /// From here until it's disposed, every call in this async flow says it came from <paramref name="web"/> (its application
+    /// name), <paramref name="route"/>'s page (its template, never its path) and the element htmx names (<c>HX-Trigger</c>,
+    /// <c>HX-Trigger-Name</c>). Checked as the platform checks it: a route that isn't a template sets nothing, a trigger or a
+    /// web that isn't a name is left out.
+    /// </summary>
+    public static IDisposable Use(string? web, string? route, string? triggerId, string? triggerName)
+    {
+        var before = Current.Value;
+        Current.Value = UiFacts.Of(route, triggerId, triggerName, web) is { } ui ? UiFacts.Write(ui) : null;
+        return new Restore(before);
+    }
+
+    public static void Stamp(HttpRequestMessage request, string? header)
+    {
+        if (header is not null)
+        {
+            request.Headers.TryAddWithoutValidation(UiFacts.Header, header);
+        }
+    }
+
+    private sealed class Restore(string? before) : IDisposable
+    {
+        public void Dispose() => Current.Value = before;
     }
 }
 

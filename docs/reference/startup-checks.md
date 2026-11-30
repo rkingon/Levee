@@ -289,6 +289,12 @@ Oxbow's queue isn't held to who enqueues: …. Fix: as the owner, run what dotne
 The jobs role … reaches the app's tables (…), where Oxbow's worker needs only its own: a job's operation runs through the pipeline as the app's role. Fix: revoke them from … (revoke all on <table> from …); it holds Oxbow's grants alone.
 ```
 
+### No connection
+
+```text wrap
+Oxbow's data source, …, has no database to connect to: its connection string is unset or names no server (…), so the Host doesn't start. Fix: in Development, run dotnet levee dev, which starts a Postgres for the app in Docker, migrates it as the owner and sets ConnectionStrings:Postgres and ConnectionStrings:Jobs for each Host it runs; elsewhere, set …, a login granted by what dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role> prints.
+```
+
 ### No jobs role
 
 ```text wrap
@@ -337,6 +343,12 @@ This process works Oxbow's queue or periodic jobs (…) but was given no jobs ro
 
 ```text wrap
 … is configured with UseInternalServiceProvider, a provider of EF's services the app built: Levee's guard and aggregate interceptors can't be added to it, and what it holds runs unchecked. Fix: remove UseInternalServiceProvider and let EF build its own; an interceptor goes in the context's options (AddInterceptors), where Levee checks it.
+```
+
+### No connection
+
+```text wrap
+… has no database to connect to: its connection string is unset or names no server (…), so the Host doesn't start. Fix: in Development, run dotnet levee dev, which starts a Postgres for the app in Docker, migrates it as the owner and sets ConnectionStrings:Postgres (and ConnectionStrings:Jobs) for each Host it runs; elsewhere, set ConnectionStrings:Postgres to the app's role, which the owner makes with what dotnet levee db schema prints, the app's migrations and what dotnet levee db grants prints.
 ```
 
 ### No guard
@@ -443,6 +455,14 @@ A drain named … is registered already: each drain's cursor is its name's. Fix:
 The drain … has no connection string, so it can't read the audit. Fix: set o.ConnectionString to the drain role's, a role of its own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).
 ```
 
+## Security
+
+### Outside development
+
+```text wrap
+… is registered in …, outside Development: it signs in whoever a request says it is, with no password. Fix: register it only where builder.Environment.IsDevelopment(), as the scaffold does, and the app's own sign-in everywhere else: a web's cookie with OpenID Connect saving its tokens (SaveTokens, so ForwardCredentials forwards the access token either one holds), and a Host's JwtBearer validating them.
+```
+
 ## Vendor calls
 
 ### Key header unkeyed
@@ -473,4 +493,78 @@ The drain … has no connection string, so it can't read the audit. Fix: set o.C
 
 ```text wrap
 ….… names a send id header, …, and isn't billed: a send id is what a billed send is recorded under. Fix: declare it [ProviderAction(..., Billed = true, SendIdHeader = "…")] if the vendor bills each send, or take SendIdHeader off.
+```
+
+## Webs
+
+### Asset missing
+
+```text wrap
+The web's Vite manifest (…) links …, which isn't in …: a page would ask for it and get a 404. Fix: deploy wwwroot/dist whole, as the publish that wrote the manifest built it.
+```
+
+### Entry missing
+
+```text wrap
+The web's Vite manifest (…) has no …, an entry <ViteAssets> links on every page. Fix: keep the web's entries where levee() builds them, ui/src/main.ts and ui/src/main.css, and publish again.
+```
+
+### Fragment unbound
+
+```text wrap
+… is a fragment ([Fragment("…")]) whose route names {…}, but the component …, so MapLeveeWeb can't render it. Fix: declare it on the component, by that name, as a type a route carries (text, a number, a Guid, a date, a value object that parses, IParsable<T>): [Parameter] public string Team { get; set; } = ""; LEVEE035 refuses this in the build.
+```
+
+### Install failed
+
+```text wrap
+… in … exited with …, so the web's Vite has no packages to run (its output is in the host's log above). Fix: run it yourself in … to see why; the lockfile (…) is what's installed, so commit the one it writes.
+```
+
+### Manifest missing
+
+```text wrap
+This web has no Vite manifest at …, so <ViteAssets> has nothing to link and its pages would load without their scripts and styles. Fix: publish it with dotnet publish, which runs the web's Vite build (ui/ to wwwroot/dist) through Levee.Web's LeveeWebBuildUi target; a deploy that builds elsewhere copies wwwroot/dist, its .vite/manifest.json included.
+```
+
+### Node missing
+
+```text wrap
+This web runs its Vite with Node.js, which isn't on the PATH the host runs with (…). Fix: install Node.js 22 LTS (https://nodejs.org) and start dotnet watch from a shell that finds node; Vite needs Node.js 20.19 or 22.12 and later.
+```
+
+### Node too old
+
+```text wrap
+This web runs its Vite with Node.js …, older than Vite supports. Fix: install Node.js 22 LTS (https://nodejs.org); Vite needs Node.js 20.19 or 22.12 and later.
+```
+
+### Pnpm missing
+
+```text wrap
+This web's packages are pnpm's (…), and neither pnpm nor corepack, which provides it, is on the PATH the host runs with, so its Vite can't be installed. Fix: run corepack enable (corepack ships with Node.js 22 and 24; npm install -g corepack adds it to a later one), or install pnpm 10 (npm install -g pnpm@10), then start dotnet watch again.
+```
+
+### Ui missing
+
+```text wrap
+This web runs in Development, where the host runs its Vite, but … has no package.json. Fix: the web's Vite project is ui/ beside its project file (package.json, its lockfile, vite.config.ts with levee() from ./.levee/vite.js, src/main.ts and src/main.css), or set LeveeWebOptions.Ui to where it is; LeveeWebOptions.RunVite = false runs it yourself.
+```
+
+### Vite exited
+
+```text wrap
+The web's Vite exited with … before it listened on … (its output is in the host's log above). Fix: run node … in … to see why; a port in use is LeveeWebOptions.VitePort, 0 for a free one.
+```
+
+### Vite not installed
+
+```text wrap
+… has no node_modules/vite after its install, so the web's Vite can't run. Fix: add vite to ui/package.json's devDependencies (… add -D vite in ui/) and commit the lockfile.
+```
+
+### Vite slow
+
+```text wrap
+The web's Vite didn't listen on … within …. Fix: see its output in the host's log above; a first install or a cold dependency optimization can take longer, which LeveeWebOptions.ViteStartTimeout allows.
 ```

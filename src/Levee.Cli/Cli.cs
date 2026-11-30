@@ -36,13 +36,25 @@ internal static class Cli
         new(["dotnet levee brief"],
             "What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule's fix. This version's, from the tool itself.",
             Done((_, _, output) => Brief.Run(output))),
-        new(["dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [--tool] [--output DIR]",
+        new(["dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [--tool] [--web NAME]... [--output DIR]",
              "                       [--package-source SOURCE] [--no-build] [--ask | --defaults]"],
-            "An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project and a Tool project. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.",
+            "An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project, a Tool project, and a web for each --web, each written as generate web writes it (as --public, with no sign-in, when the Host serves no HTTP). On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.",
             (a, call) => NewApp.RunAsync(a, call.Directory, call.Output, call.Error, call.Terminal, call.Cancelled)),
+        new(["dotnet levee generate web <Name> [--public]"],
+            "A web of the app, src/<App>.<Name>: a process serving pages that reaches the platform only through Levee.Client (its catalog, and a DelegatingHandler forwarding the token the caller's sign-in saved, when they signed in, Development's sign-in at /_levee/sign-in until the app's own, its fields (sub and tenant) the claims the Host's Authentication reads; --public, none, for a site with no sign-in), Levee.Web, its Vite project with an element, a page sending health.ping, a form answering a 422, and a test of its pages against a stubbed platform; a live page is generate live's. The first web also writes src/<App>.Web, what the app's webs share: the theme, the handler forwarding credentials, the page-wide elements, and elements more than one web shows. Each web's ui/ joins the app's pnpm workspace (pnpm-workspace.yaml and package.json at its root, pinning pnpm), one install and one pnpm-lock.yaml for every web. Refuses a name that's taken, writing nothing.",
+            (a, call) => GenerateWeb.RunAsync(a, call.Directory, call.Output)),
+        new(["dotnet levee generate live <Page> --from SUBSCRIPTION [--web NAME] [--list OPERATION]"],
+            "A live page in a web (the app's one, or --web's) following a subscription Contracts declares, its positional members the page's route (string, Guid, int or long): a list fragment, <Page>List (Fragment<IReadOnlyList<TItem>>, each item's members shown plainly), loading the list operation that takes what the subscription takes (an IOperation<IReadOnlyList<TItem>>; --list names one, and none is refused with the command that writes it); the page's stream, <Page>Live, opening the subscription through LeveeClient as the page's caller and pushing the list rendered again on each change (LiveEvent.Push: a burst one push, what it opens with skipped), mapped in Program.cs; the page, the list its first paint, <HxLive> opening the stream and <HxRegion Push=...> morphing each push in; and a test in the app's tests of the first paint and a push, against the stubbed platform. Refuses a page, component or class name that's taken, writing nothing.",
+            (a, call) => GenerateLive.RunAsync(a, call.Directory, call.Output)),
+        new(["dotnet levee generate action <Name> --on PAGE --operation OPERATION [--set MEMBER=VALUE]... [--confirm QUESTION] [--web NAME]"],
+            "A button on each row of a live page generate live wrote, sending one operation as the page's caller: a post fragment, <Name> (Fragment<TResult>), its input filled from the page's route, the row (each member the row has by name, and the version the reader saw, the row's Version, into the member ExpectedVersion reads, however the operation declares it: an IVersionedOperation's, or one named ExpectedVersion) and each --set (an enum, a bool, a number, text or a Guid every row's button sends), or left to its default; answering the list read again, as the page's stream pushes it, so the two agree; a stale version (store.stale) answered as that list with the row as it is now and why nothing was done, and a refusal as that list and the platform's message, each 422. The <HxButton> (--confirm asks first) goes at the end of each row of <Page>List, its URL the row's, so each push renders it as the row is now; and a test in the app's tests of the send, the push and a stale version, against the stubbed platform, whose StubPlatform now refuses (Refuse(operation, error)) and keeps each input (Inputs). Refuses a member it can't fill, a row value no URL carries, a versioned operation whose row has no Version of its type, a --set of the version, and a name that's taken, each with its Fix, writing nothing.",
+            (a, call) => GenerateAction.RunAsync(a, call.Directory, call.Output)),
+        new(["dotnet levee generate form <Name> --operation OPERATION [--on PAGE] [--set MEMBER=VALUE]... [--web NAME]"],
+            "A form in a web (the app's one, or --web's) sending one operation Contracts declares, as the page's caller: a post fragment, <Name> (Fragment<TResult>), and its form, <Name>Form (an HxForm), a field per member the reader types (text; a number, a date or a time by its input's type; a bool a checkbox; an enum a select; a value object that parses text; a Guid Id the form's own, hidden, fresh each time and kept across a 422), each named by the key the platform reads that member by; the members the page's route carries (its scope among them) and each --set (an enum, a bool, a number, text or a Guid) aren't fields, and one with a default no field takes is left to it. A field that doesn't read as its type, and what the platform refuses (a validation failure, by the key it names a member by: as its handler names it, or $.member), answers the form again, 422, what was typed kept, each error beside its field (aria-invalid, aria-describedby, so <levee-focus> moves to the first), what names no field above it. Done, it raises <Name>Events.Sent, an HxEvent<<Name>Sent> carrying what was sent, which an element listens for, and a toast, and answers the form fresh. --on places it on a page: after an existing page's heading, or on a new page whose route carries the operation's scope. A test in the app's tests: a valid submit sends the operation and raises the event, a refused one answers 422 beside its field with what was typed kept, and each key the platform refuses a member by marks its field. Refuses an operation held to a version (a row's action sends one), a member it can't fill, the operation's scope where no route carries it, and a name that's taken, each with its Fix, writing nothing.",
+            (a, call) => GenerateForm.RunAsync(a, call.Directory, call.Output)),
         new(["dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)",
-             "                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...]"],
-            "The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects.",
+             "                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...] [--subscription]"],
+            "The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects. --result names what it answers: a type (NoteView) or a generic of types (IReadOnlyList<NoteView>), each the app hasn't declared written as a record. --subscription writes a subscription instead (ISubscription<TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.",
             Done((a, dir, output) => GenerateOperation.Write(a, dir, output))),
         new(["dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads [--billed] [--write]",
              "                              [--project ADAPTERS] [--tests TESTS] [--no-build]"],
@@ -62,8 +74,11 @@ internal static class Cli
         new(["dotnet levee diff [PROJECT] [--no-build] [--json]"],
             "The project's build (by default, the app's one Host) against the catalog.json beside it: fails on every change it doesn't record, naming each that strands a client or a queued job, with its fix.",
             Coded(Diff.RunAsync)),
+        new(["dotnet levee dev [NAME...] [--port NAME=PORT]... [--no-build] [--no-database | --reset-database]"],
+            "Every Host and web of the app (or those named, as Site or Acme.Billing.Site) under dotnet watch at once, after one build of the solution: each line prefixed with its project, each web's host running its own Vite on a port it picks, Ctrl+C stopping them all with everything they started. Each listens on its own port: --port's, else the one its launchSettings.json's applicationUrl names (http://127.0.0.1:0, as the scaffold writes it, names none), else the one it had last time (remembered in the app's .levee/dev-ports.json) while it's free, else a free one from 5100 up; a port named on purpose that's taken refuses the run, saying what holds it, and a remembered one moves, saying so. Each web is given the Host's URL as its Levee:Platform (the variable Levee__Platform: none dev sets is named as an MSBuild property, which every variable a build runs with is), and once every process listens, dev lists where. A process that fails before it listens is reported at once, its last lines together: one whose app exited or whose build failed under its watch, which the watch starts again on the save that fixes it, while the rest go on; or one whose watch ended, which stops them all. Node.js is checked first when a web runs, and a web's packages missing are installed once, at the app's root (its pnpm workspace; pnpm, or corepack, to install them). A Host it runs in Development with no ConnectionStrings:Postgres of its own is given a database: a Postgres in Docker named for the app (levee-<app>-dev), its data in a volume of that name, kept between runs on a port remembered beside the others (from 5433 up); made as production's owner makes one, every run (the app's role app and the jobs role jobs, Levee's schema and Oxbow's tables unless the app's migrations make them, the app's migrations by its Tool, else by dotnet ef, as the owner, then the grants), each step safe to run again; and given ConnectionStrings:Postgres and, with jobs, ConnectionStrings:Jobs, as those roles. A table no policy holds is named, with the commands that print its policy. Docker not running fails the run with its fix; a connection string a Host has is its own; --no-database provisions none; --reset-database removes the container and its volume first. Its watches run until it's stopped.",
+            (a, call) => Dev.RunAsync(a, call.Directory, call.Output, call.Error, call.Cancelled)),
         new(["dotnet levee check [DIRECTORY] [--json]"],
-            "Every LEVEE rule the app breaks or suppresses, project by project: compiles everything once without the analyzers, then analyzes each project alone, so one project's errors never hide another's, though a project failing the generator's rules stops those that reference it from compiling. A project that publishes catalog.json is held to it, as diff holds it. Green only with no finding, no suppression (each still fails it), no catalog change unrecorded or left uncompared, and every project compiled and analyzed in full: one that doesn't compile, or whose analyzed build fails on anything but a LEVEE rule, is named as incomplete (--json: an entry with \"incomplete\": true and no rule).",
+            "Every LEVEE rule the app breaks or suppresses, project by project: compiles everything once without the analyzers, then analyzes each project alone, so one project's errors never hide another's, though a project failing the generator's rules stops those that reference it from compiling. A project that publishes catalog.json is held to it, as diff holds it. Green only with no finding, no suppression (each still fails it), no catalog change unrecorded or left uncompared, and every project compiled and analyzed in full: one that doesn't compile, or whose analyzed build fails on anything but a LEVEE rule, is named as incomplete (--json: an entry with \"incomplete\": true and no rule). Its builds go to bin/levee-check and obj/levee-check, so it runs beside dev's watches, which build into bin and obj.",
             Coded(Check.RunAsync)),
         new(["dotnet levee explain [LEVEEnnn]"],
             "A rule's why, the shape it refuses and the shape to write instead; every rule, without an id.",
@@ -88,8 +103,27 @@ internal static class Cli
                 : $"dotnet levee {args[0]} is one of: {string.Join(", ", named.Select(c => string.Join(' ', c.Name)))}.");
     }
 
-    public static string Usage { get; } = "Usage:\n" + string.Concat(Commands.Select(c =>
-        string.Concat(c.Synopsis.Select(line => $"  {line}\n")) + string.Concat(Wrap(c.Summary, 110).Select(line => $"      {line}\n"))));
+    public static string Usage { get; } = "Usage:\n" + string.Concat(Commands.Select(Described));
+
+    private static string Described(Command c) =>
+        string.Concat(c.Synopsis.Select(line => $"  {line}\n")) + string.Concat(Wrap(c.Summary, 110).Select(line => $"      {line}\n"));
+
+    /// <summary>
+    /// The commands <c>--help</c> (or <c>-h</c>) asks about, by the words before it: one command's, or each a first word names
+    /// (<c>generate --help</c>); null when it isn't asked for. Never an option's value: <c>--summary --help</c> is a summary.
+    /// </summary>
+    internal static string? Help(string[] args)
+    {
+        var asked = Array.FindIndex(args, a => a is "--help" or "-h");
+        if (asked < 1 || (args[asked - 1].StartsWith("--", StringComparison.Ordinal) && !Args.IsFlag(args[asked - 1][2..])))
+        {
+            return null;
+        }
+        var words = args.Take(asked).TakeWhile(a => !a.StartsWith('-')).ToList();
+        var named = Commands.Where(c => c.Name[0] == words[0]).ToList();
+        var chosen = named.Where(c => c.Name.Count == 1 || (words.Count > 1 && words[1] == c.Name[1])).ToList();
+        return named.Count == 0 ? null : "Usage:\n" + string.Concat((chosen.Count > 0 ? chosen : named).Select(Described));
+    }
 
     private static IEnumerable<string> Wrap(string text, int width)
     {
@@ -124,6 +158,11 @@ internal static class Cli
             await output.WriteLineAsync(Usage);
             return args.Length == 0 ? 2 : 0;
         }
+        if (Help(args) is { } help)
+        {
+            await output.WriteLineAsync(help);
+            return 0;
+        }
         try
         {
             return await Find(args).Run(Args.Parse(args.Skip(1)), new Call(workingDirectory, output, error, terminal, ct));
@@ -142,9 +181,9 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "json", "no-build", "write", "billed",
-        "no-jobs", "composition", "tool", "ask", "defaults"];
+        "no-jobs", "composition", "tool", "ask", "defaults", "public", "subscription", "no-database", "reset-database"];
     private readonly List<string> _positionals = [];
-    private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<string>> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
 
     public static Args Parse(IEnumerable<string> tokens)
@@ -165,7 +204,11 @@ internal sealed class Args
             }
             else if (e.MoveNext())
             {
-                args._options[name] = e.Current;
+                if (!args._options.TryGetValue(name, out var values))
+                {
+                    args._options[name] = values = [];
+                }
+                values.Add(e.Current);
             }
             else
             {
@@ -175,12 +218,22 @@ internal sealed class Args
         return args;
     }
 
+    /// <summary>Whether <c>--name</c> is a flag, taking no value.</summary>
+    public static bool IsFlag(string name) => Flags.Contains(name);
+
     public int Count => _positionals.Count;
 
     public string Positional(int index, string what) =>
         index < _positionals.Count ? _positionals[index] : throw new CliException($"Missing {what}. See dotnet levee help.");
 
-    public string? Option(string name) => _options.GetValueOrDefault(name);
+    /// <summary>The option's value; the last, when it's given more than once.</summary>
+    public string? Option(string name) => _options.GetValueOrDefault(name)?[^1];
+
+    /// <summary>Every value of an option given once per value (<c>--web Site --web Admin</c>), in order.</summary>
+    public IReadOnlyList<string> Options(string name) => _options.GetValueOrDefault(name) ?? [];
+
+    /// <summary>The positional arguments from <paramref name="start"/> on.</summary>
+    public IReadOnlyList<string> Positionals(int start) => [.. _positionals.Skip(start)];
 
     public string Required(string name, string why) => Option(name) ?? throw new CliException($"--{name} is required: {why}.");
 
@@ -199,7 +252,7 @@ internal static class Files
                 return dir.FullName;
             }
         }
-        throw new CliException($"No solution at or above {start}: run this inside a Levee app.");
+        throw new CliException($"No solution at or above {start}. Fix: run this inside a Levee app, where its .slnx is.");
     }
 
     /// <summary>The app's projects of <paramref name="role"/>, by their <c>LeveeRole</c>.</summary>

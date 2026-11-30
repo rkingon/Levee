@@ -1,0 +1,19 @@
+@* begin-snippet: web-page *@
+@page "/{tenant}/notes"
+
+<main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
+    <h1 class="font-heading text-2xl font-semibold">Notes</h1>
+    <NoteForm Tenant="@Tenant" />
+    <x-saved class="text-sm text-muted-foreground"><output></output></x-saved>
+    @* One stream per page. The list is in the first paint, and the stream pushes it again each time notes change. *@
+    <HxLive Stream="@($"/{Tenant}/notes/live")">
+        <HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed">
+            <NoteList Tenant="@Tenant" />
+        </HxRegion>
+    </HxLive>
+</main>
+
+@code {
+    [Parameter] public string Tenant { get; set; } = "";
+}
+@* end-snippet *@

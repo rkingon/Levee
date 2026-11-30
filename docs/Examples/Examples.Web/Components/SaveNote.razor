@@ -1,0 +1,40 @@
+@* begin-snippet: web-form *@
+@attribute [Fragment("/{tenant}/notes", Method = FragmentMethod.Post)]
+@inherits Fragment<NoteView>
+@inject LeveeClient Platform
+
+@if (Refused is not null)
+{
+    <NoteForm Tenant="@Tenant" Id="@Id" Text="@Text" Refused="@Refused" />
+}
+else
+{
+    <NoteForm Tenant="@Tenant" />
+}
+
+@code {
+    [Parameter] public string Tenant { get; set; } = "";
+
+    // A post's other parameters are its form's fields, by name.
+    [Parameter] public Guid Id { get; set; }
+
+    [Parameter] public string? Text { get; set; }
+
+    // Refused by the web or by the platform (a validation failure), the form comes back as it was sent, 422, each error by
+    // its field; any other failure fails the render, as OrFail does.
+    protected override async Task<Result<NoteView>> LoadAsync(CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(Text))
+        {
+            return Refuse("text", "Write something first.");
+        }
+        var created = await Platform.SendAsync(new CreateNote(Id, Tenant, Text), ct);
+        if (created.IsSuccess)
+        {
+            Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
+                .Trigger(NoteEvents.Saved, new NoteSaved(created.Value.Id, created.Value.Text, created.Value.CreatedAt));
+        }
+        return created;
+    }
+}
+@* end-snippet *@

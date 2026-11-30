@@ -1,0 +1,27 @@
+@attribute [Fragment("/notes", Method = FragmentMethod.Post)]
+
+<NoteForm Text="@(_refused is null ? "" : Text)" Refused="@_refused" />
+
+@code {
+    [CascadingParameter] public HttpContext Http { get; set; } = null!;
+
+    [Parameter] public string? Text { get; set; }
+
+    private FormRefusal? _refused;
+
+    protected override void OnInitialized()
+    {
+        if (string.IsNullOrWhiteSpace(Text))
+        {
+            _refused = Http.Refuse("text", "Write something first.");
+            return;
+        }
+        if (Text.Length > 140)
+        {
+            _refused = Http.Refuse("text", "Keep it to 140 characters.");
+            return;
+        }
+        Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
+            .Trigger(NoteEvents.Saved, new NoteSaved(Text, Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length, ["sample"], null));
+    }
+}

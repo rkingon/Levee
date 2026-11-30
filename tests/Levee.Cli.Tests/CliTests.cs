@@ -173,6 +173,191 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task Check_fails_on_a_webs_TypeScript_error_a_listener_reading_what_its_event_doesnt_carry()
+    {
+        var repo = RepoRoot();
+        var packages = Path.Combine(repo, "src", "Levee.Web", "ui", "node_modules");
+        if (NodeMissing() is { } why)
+        {
+            Assert.Skip($"A web's TypeScript is checked with Node.js: {why}.");
+        }
+        if (!Directory.Exists(packages))
+        {
+            var installed = await Processes.RunAsync(new System.Diagnostics.ProcessStartInfo("npm", ["ci", "--no-audit", "--no-fund"]) { WorkingDirectory = Path.GetDirectoryName(packages)! },
+                TimeSpan.FromMinutes(3), TestContext.Current.CancellationToken);
+            Assert.True(installed.Code == 0, installed.Output);
+        }
+        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
+        string Built(string project) => Path.Combine(repo, "src", project, "bin", configuration, "net10.0", $"{project}.dll");
+        var analyzers = Path.Combine(repo, "src", "Levee.Analyzers", "bin", configuration, "netstandard2.0", "Levee.Analyzers.dll");
+        var site = Path.Combine(_dir, "Site");
+        var ui = Directory.CreateDirectory(Path.Combine(site, "ui", "src", "lib")).Parent!.Parent!.FullName;
+        File.WriteAllText(Path.Combine(site, "Site.csproj"), $"""
+            <Project Sdk="Microsoft.NET.Sdk.Web">
+              <Import Project="{repo}/src/Levee/build/Levee.props" />
+              <Import Project="{repo}/src/Levee.Web/build/Levee.Web.props" />
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework><LeveeRole>Web</LeveeRole></PropertyGroup>
+              <ItemGroup>
+                <Reference Include="Levee" HintPath="{Built("Levee")}" />
+                <Reference Include="Levee.Client" HintPath="{Built("Levee.Client")}" />
+                <Reference Include="Levee.Web" HintPath="{Built("Levee.Web")}" />
+                <Analyzer Include="{analyzers}" />
+              </ItemGroup>
+              <Import Project="{repo}/src/Levee/build/Levee.targets" />
+              <Import Project="{repo}/src/Levee.Web/build/Levee.Web.targets" />
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(site, "Program.cs"), """
+            public static class Program { public static void Main() { } }
+
+            public static class SiteEvents { public static readonly Levee.Web.HxEvent<Saved> Saved = new("note-saved"); }
+
+            public sealed record Saved(string Title);
+            """);
+        File.WriteAllText(Path.Combine(ui, "package.json"), """{ "type": "module" }""");
+        File.WriteAllText(Path.Combine(ui, "vite.config.ts"), "export default {};\n");
+        File.WriteAllText(Path.Combine(ui, "tsconfig.json"), """{ "extends": "./.levee/tsconfig.base.json", "include": ["src"] }""");
+        Directory.CreateSymbolicLink(Path.Combine(ui, "node_modules"), packages);
+        var said = Path.Combine(ui, "src", "lib", "said.ts");
+        File.WriteAllText(said, "export const said = (event: DocumentEventMap['note-saved']): string => `Saved ${event.detail.titel}.`;\n");
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"), """<Solution><Project Path="Site/Site.csproj" /></Solution>""");
+
+        var (code, output, _) = await Run(_dir, "check", _dir);
+        var (jsonCode, json, _) = await Run(_dir, "check", _dir, "--json");
+
+        Assert.True(code == 1, output);
+        Assert.Contains("TS2551 (1), a web's TypeScript (tsc --noEmit -p ui/tsconfig.json)", output, StringComparison.Ordinal);
+        Assert.Contains("  Site  Site/ui/src/lib/said.ts:1: Property 'titel' does not exist on type '{ readonly title: string; }'. Did you mean 'title'?", output, StringComparison.Ordinal);
+        Assert.Equal("Not on Levee yet: a web's TypeScript has 1 error. The app is on Levee when this check is green.", output.TrimEnd().Split('\n')[^1].TrimEnd());
+        Assert.Equal(1, jsonCode);
+        using var entries = System.Text.Json.JsonDocument.Parse(json);
+        var finding = Assert.Single(entries.RootElement.EnumerateArray());
+        Assert.Equal(("TS2551", "Site", false), (finding.GetProperty("rule").GetString(), finding.GetProperty("project").GetString(), finding.GetProperty("incomplete").GetBoolean()));
+
+        File.WriteAllText(said, File.ReadAllText(said).Replace("titel", "title", StringComparison.Ordinal));
+        var (green, greenOutput, _) = await Run(_dir, "check", _dir);
+
+        Assert.True(green == 0, greenOutput);
+        Assert.Equal("No LEVEE findings in 1 projects.", greenOutput.Trim());
+    }
+
+    private static string? NodeMissing()
+    {
+        try
+        {
+            using var node = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("node", "--version") { RedirectStandardOutput = true, UseShellExecute = false })!;
+            node.WaitForExit();
+            return node.ExitCode == 0 ? null : $"node --version exited {node.ExitCode}";
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return "Node.js isn't on the PATH";
+        }
+    }
+
+    [Fact]
+    public async Task Check_builds_apart_from_the_bin_and_obj_a_running_dev_builds_into_and_reads_nothing_of_theirs_or_their_references()
+    {
+        var repo = RepoRoot();
+        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
+        var analyzers = Path.Combine(repo, "src", "Levee.Analyzers", "bin", configuration, "netstandard2.0", "Levee.Analyzers.dll");
+        string Project(string name, string sdk, string role, params string[] references)
+        {
+            var dir = Path.Combine(_dir, name);
+            Directory.CreateDirectory(Path.Combine(dir, "wwwroot"));
+            var items = string.Concat(references.Select(r => $"""<ProjectReference Include="../{r}/{r}.csproj" />"""));
+            File.WriteAllText(Path.Combine(dir, $"{name}.csproj"), $"""
+                <Project Sdk="{sdk}">
+                  <Import Project="{repo}/src/Levee/build/Levee.props" />
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework><LeveeRole>{role}</LeveeRole></PropertyGroup>
+                  <ItemGroup>
+                    <Reference Include="Levee" HintPath="{Path.Combine(AppContext.BaseDirectory, "Levee.dll")}" />
+                    <Analyzer Include="{analyzers}" />
+                    {items}
+                  </ItemGroup>
+                  <Import Project="{repo}/src/Levee/build/Levee.targets" />
+                </Project>
+                """);
+            File.WriteAllText(Path.Combine(dir, "wwwroot", $"{name.ToLowerInvariant()}.css"), "body { margin: 0; }");
+            return dir;
+        }
+        // Webs and the library of static web assets they reference, as an app's webs and its shared Web project: a web's
+        // build writes the library's asset cache, which a running watch held, and so does check's build of each other web.
+        string[] projects = [Project("Shared", "Microsoft.NET.Sdk.Razor", "Infrastructure"),
+            .. new[] { "Site", "Admin", "Portal", "Ops" }.Select(web => Project(web, "Microsoft.NET.Sdk.Web", "Adapter", "Shared"))];
+        File.WriteAllText(Path.Combine(projects[0], "Marker.cs"), "namespace Shared; public static class Marker;");
+        foreach (var web in projects[1..])
+        {
+            File.WriteAllText(Path.Combine(web, "Program.cs"), "public static class Program { public static void Main() { } }");
+        }
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"),
+            $"<Solution>{string.Concat(projects.Select(p => $"""<Project Path="{Path.GetFileName(p)}/{Path.GetFileName(p)}.csproj" />"""))}</Solution>");
+        var built = await Processes.DotnetAsync(_dir, ["build", "App.slnx", "-nologo", "-v:q", .. Child.NoBuildServers], TimeSpan.FromMinutes(3), TestContext.Current.CancellationToken);
+        Assert.True(built.Code == 0, built.Output);
+        Dictionary<string, DateTime> Usual() => projects
+            .SelectMany(p => Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories)
+                .Where(f => f.StartsWith(Path.Combine(p, "bin"), StringComparison.Ordinal) || f.StartsWith(Path.Combine(p, "obj"), StringComparison.Ordinal)))
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}levee-check{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .ToDictionary(f => f, File.GetLastWriteTimeUtc, StringComparer.Ordinal);
+        var before = Usual();
+
+        var (code, output, _) = await Run(_dir, "check", _dir);
+
+        Assert.True(code == 0 && output.StartsWith("No LEVEE findings in 5 projects", StringComparison.Ordinal), output);
+        Assert.Equal(before, Usual());
+        foreach (var project in projects)
+        {
+            var name = Path.GetFileName(project);
+            Assert.True(File.Exists(Path.Combine(project, "bin", "levee-check", "Debug", "net10.0", $"{name}.dll")), name);
+            Assert.True(File.Exists(Path.Combine(project, "obj", "levee-check", "project.assets.json")), name);
+        }
+    }
+
+    [Fact]
+    public async Task Projects_referencing_one_with_static_web_assets_are_analyzed_one_at_a_time()
+    {
+        string Project(string name, string? sdk, params string[] references)
+        {
+            var path = Path.Combine(_dir, name, $"{name}.csproj");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var items = string.Concat(references.Select(r => $"""<ProjectReference Include="..\{r}\{r}.csproj" />"""));
+            File.WriteAllText(path, sdk is null ? $"<Project><ItemGroup>{items}</ItemGroup></Project>" : $"""<Project Sdk="{sdk}"><ItemGroup>{items}</ItemGroup></Project>""");
+            return path;
+        }
+        List<string> projects = [Project("Web", "Microsoft.NET.Sdk.Razor"), Project("Contracts", null), Project("Site", "Microsoft.NET.Sdk.Web", "Web", "Contracts"),
+            Project("Admin", "Microsoft.NET.Sdk.Web", "Web", "Contracts"), Project("Application", null, "Contracts"), Project("Adapters", null, "Contracts")];
+        var running = new HashSet<string>(StringComparer.Ordinal);
+        var overlapped = false;
+        var sideBySide = new TaskCompletionSource();
+
+        await Levee.Cli.Check.InOrderAsync(projects, parallel: 4, async project =>
+        {
+            var name = Path.GetFileNameWithoutExtension(project);
+            lock (running)
+            {
+                running.Add(name);
+                overlapped |= running.IsSupersetOf(["Site", "Admin"]);
+                if (running.IsSupersetOf(["Application", "Adapters"]))
+                {
+                    sideBySide.TrySetResult();
+                }
+            }
+            // Sharing only Contracts, which has no static web assets, they still run at once: each waits to see the other.
+            if (name is "Application" or "Adapters")
+            {
+                await sideBySide.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+            }
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+            lock (running)
+            {
+                running.Remove(name);
+            }
+        });
+
+        Assert.False(overlapped);
+    }
+
+    [Fact]
     public async Task Explain_prints_a_rule_and_lists_them_all()
     {
         var (code, output, _) = await Run(_dir, "explain", "levee004");
@@ -287,6 +472,105 @@ public sealed class CliTests : IDisposable
         Assert.Contains("using Acme.Contracts.OrderLines;", Read("Acme", "src", "Acme.Application", "Orders", "LastLineHandler.cs"), StringComparison.Ordinal);
         await Run(app, "generate", "operation", "orders.notes", "OrderNotes", "--access", "member", "--summary", "Two\nlines.", "--scoped-by", "Tenant");
         Assert.Contains("Summary = \"Two\\nlines.\"", Read("Acme", "src", "Acme.Contracts", "Orders", "OrderNotes.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Generate_answers_with_a_generic_of_the_apps_types_declaring_only_what_isnt_there()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+        var app = Path.Combine(_dir, "Acme");
+
+        var (code, _, error) = await Run(app, "generate", "operation", "notes.list", "ListNotes", "--access", "member", "--summary", "A tenant's notes.",
+            "--scoped-by", "Tenant", "--result", "IReadOnlyList<NoteView>");
+        var (again, _, _) = await Run(app, "generate", "operation", "authors.notes", "AuthorNotes", "--access", "member", "--summary", "Each author's notes.",
+            "--scoped-by", "Tenant", "--result", "IReadOnlyDictionary<Guid, IReadOnlyList<NoteView>>");
+
+        Assert.True((code, again) == (0, 0), error);
+        var contract = Read("Acme", "src", "Acme.Contracts", "Notes", "ListNotes.cs");
+        Assert.Contains("public sealed record NoteView();", contract, StringComparison.Ordinal);
+        Assert.Contains("public sealed record ListNotes(string Tenant) : IOperation<IReadOnlyList<NoteView>>, IScopedOperation", contract, StringComparison.Ordinal);
+        Assert.DoesNotContain("record IReadOnlyList", contract, StringComparison.Ordinal);
+        Assert.Contains("IOperationHandler<ListNotes, IReadOnlyList<NoteView>>", Read("Acme", "src", "Acme.Application", "Notes", "ListNotesHandler.cs"), StringComparison.Ordinal);
+        var other = Read("Acme", "src", "Acme.Contracts", "Authors", "AuthorNotes.cs");
+        Assert.DoesNotContain("record ", other.Replace("public sealed record AuthorNotes", "", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("using Acme.Contracts.Notes;", other, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("IReadOnlyList<")]
+    [InlineData("List<NoteView>>")]
+    [InlineData("IReadOnlyList<NoteView,>")]
+    [InlineData("noteView")]
+    [InlineData("Product View")]
+    public void A_result_that_isnt_a_type_is_refused(string result) => Assert.Null(Levee.Cli.GenerateOperation.TypeNames(result));
+
+    [Fact]
+    public async Task Generate_a_subscription_its_handler_watching_reading_then_following()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+        var app = Path.Combine(_dir, "Acme");
+
+        var (code, _, error) = await Run(app, "generate", "operation", "notes.watch", "WatchNotes", "--access", "member", "--summary", "A tenant's notes, then each as it changes.",
+            "--scoped-by", "Tenant", "--subscription", "--result", "NoteView");
+
+        Assert.True(code == 0, error);
+        var contract = Read("Acme", "src", "Acme.Contracts", "Notes", "WatchNotes.cs");
+        Assert.Contains("""[Operation("notes.watch", "member", Summary = "A tenant's notes, then each as it changes.")]""", contract, StringComparison.Ordinal);
+        Assert.Contains("public sealed record WatchNotes(string Tenant) : ISubscription<NoteView>, IScopedOperation", contract, StringComparison.Ordinal);
+        var handler = Read("Acme", "src", "Acme.Application", "Notes", "WatchNotesHandler.cs");
+        Assert.Contains("internal sealed class WatchNotesHandler(IChangeSignals signals) : ISubscriptionHandler<WatchNotes, NoteView>", handler, StringComparison.Ordinal);
+        Assert.Contains("public async IAsyncEnumerable<NoteView> SubscribeAsync(WatchNotes subscription, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)", handler, StringComparison.Ordinal);
+        Assert.True(handler.IndexOf("signals.WatchAsync(\"notes.changed\", ct)", StringComparison.Ordinal) < handler.IndexOf("ReadAsync(subscription, null", StringComparison.Ordinal), handler);
+        Assert.Contains("await foreach (var change in changes.WithCancellation(ct))", handler, StringComparison.Ordinal);
+        Assert.Contains("ReadAsync(subscription, change.Key, context, ct)", handler, StringComparison.Ordinal);
+        Assert.Contains("Effects.Read", Read("Acme", "tests", "Acme.Tests", "Notes", "WatchNotesTests.cs"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("--writes", "--idempotency", "none", "--result", "NoteView")]
+    [InlineData("--result", "IReadOnlyList<NoteView>")]
+    [InlineData]
+    public async Task Generate_refuses_a_subscription_that_writes_streams_a_list_or_names_no_item(params string[] options)
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+
+        var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), ["generate", "operation", "notes.watch", "WatchNotes", "--access", "member", "--summary", "s",
+            "--scoped-by", "Tenant", "--subscription", .. options]);
+
+        Assert.Equal(1, code);
+        Assert.NotEmpty(error);
+        Assert.False(Directory.Exists(Path.Combine(_dir, "Acme", "src", "Acme.Contracts", "Notes")));
+    }
+
+    public static TheoryData<string[]> EveryCommand() => [.. Levee.Cli.Cli.Commands.Select(c => c.Name.ToArray())];
+
+    [Theory]
+    [MemberData(nameof(EveryCommand))]
+    public async Task Every_commands_help_prints_its_usage_and_runs_nothing(string[] command)
+    {
+        foreach (var asked in new[] { "--help", "-h" })
+        {
+            var (code, output, error) = await Run(_dir, [.. command, asked]);
+
+            Assert.Equal((0, ""), (code, error));
+            Assert.StartsWith($"Usage:\n  dotnet levee {string.Join(' ', command)}", output.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        }
+        Assert.Empty(Directory.GetFileSystemEntries(_dir));
+    }
+
+    [Fact]
+    public async Task A_commands_first_word_alone_with_help_prints_each_it_names_and_an_options_value_is_never_help()
+    {
+        var (code, output, _) = await Run(_dir, "generate", "--help");
+        var (asValue, _, error) = await Run(_dir, "generate", "operation", "notes.add", "AddNote", "--summary", "--help");
+
+        Assert.Equal(0, code);
+        Assert.Contains("dotnet levee generate web", output, StringComparison.Ordinal);
+        Assert.Contains("dotnet levee generate operation", output, StringComparison.Ordinal);
+        Assert.Contains("dotnet levee generate adapter", output, StringComparison.Ordinal);
+        Assert.Contains("dotnet levee generate live", output, StringComparison.Ordinal);
+        Assert.Equal(1, asValue);
+        Assert.Contains("--access is required", error, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -785,7 +1069,7 @@ public sealed class CliTests : IDisposable
         var isolate = (await Run(_dir, "db", "isolate", "notes", "tenant_id", "--type", "uuid")).Output;
         var grants = (await Run(_dir, "db", "grants", "app", "--jobs-role", "jobs")).Output;
 
-        Assert.Contains("create table public.levee_audit", schema, StringComparison.Ordinal);
+        Assert.Contains("create table if not exists public.levee_audit", schema, StringComparison.Ordinal);
         // Oxbow's tables only with --jobs (the schema names Oxbow's job table for processes' keys only where it's there).
         Assert.DoesNotMatch(@"(?i)create\s+table\s+(if\s+not\s+exists\s+)?(public\.)?oxbow_", schema);
         Assert.Matches(@"(?i)create\s+table\s+(if\s+not\s+exists\s+)?(public\.)?oxbow_job\b", withJobs);
@@ -793,7 +1077,7 @@ public sealed class CliTests : IDisposable
         Assert.Contains("create trigger levee_oxbow_enqueue before insert on public.oxbow_job", withJobs, StringComparison.Ordinal);
         Assert.Contains("create trigger levee_oxbow_enqueue", (await Run(_dir, "db", "jobs-guard")).Output, StringComparison.Ordinal);
         Assert.Contains("\"tenant_id\" = nullif(public.levee_scope(), '')::uuid", isolate, StringComparison.Ordinal);
-        Assert.Contains("create table elsewhere.levee_audit", (await Run(_dir, "db", "schema", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
+        Assert.Contains("create table if not exists elsewhere.levee_audit", (await Run(_dir, "db", "schema", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
         Assert.Contains("grant usage on schema elsewhere to app", (await Run(_dir, "db", "grants", "app", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
         Assert.Contains("then 'grant select on %s to app'", grants, StringComparison.Ordinal);
         Assert.DoesNotContain("commit;", grants, StringComparison.Ordinal);
@@ -897,6 +1181,38 @@ public sealed class CheckTests
 
         Assert.Null(Levee.Cli.Check.Unfinished(succeeded: true, ""));
         Assert.Null(Levee.Cli.Check.Unfinished(succeeded: false, $"{Finding}\n\nBuild FAILED.\n\n{Finding}\n    0 Warning(s)\n    1 Error(s)"));
+    }
+
+    [Fact]
+    public void A_webs_script_rules_found_are_findings_and_rules_that_didnt_run_say_why()
+    {
+        const string Output = """
+            /app/src/App.Site/ui/src/elements/x-load.ts(6,10): error LEVEE032: ui/src/elements/x-load.ts calls fetch: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch (dotnet levee explain LEVEE032) [/app/src/App.Site/App.Site.csproj]
+            /levee/build/Levee.Web.targets(70,5): warning LeveeWebScripts: This web's script rules (LEVEE026, LEVEE028 to LEVEE033) didn't run: they run on Node.js, which isn't on the PATH the build runs with. Fix: install Node.js [/app/src/App.Admin/App.Admin.csproj]
+            """;
+
+        Assert.Equal(new Levee.Cli.Check.Finding("LEVEE032", "App.Site", "/app/src/App.Site/ui/src/elements/x-load.ts", 6,
+            "ui/src/elements/x-load.ts calls fetch: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch (dotnet levee explain LEVEE032)"),
+            Assert.Single(Levee.Cli.Check.Parse(Output)));
+        Assert.StartsWith("This web's script rules (LEVEE026, LEVEE028 to LEVEE033) didn't run: they run on Node.js", Levee.Cli.Check.ScriptsUnchecked(Output), StringComparison.Ordinal);
+        Assert.Null(Levee.Cli.Check.ScriptsUnchecked(Output.Split('\n')[0]));
+    }
+
+    [Fact]
+    public void A_webs_TypeScript_errors_are_findings_of_a_complete_analysis_not_a_broken_build()
+    {
+        const string Output = """
+            /app/src/App.Site/ui/src/elements/x-saved.ts(6,39): error TS2551: Property 'titel' does not exist on type '{ readonly title: string; }'. Did you mean 'title'? [/app/src/App.Site/App.Site.csproj]
+            /app/src/App.Site/ui/tsconfig.json: error TS18003: No inputs were found in config file. [/app/src/App.Site/App.Site.csproj]
+            """;
+
+        Assert.Equal([
+            new Levee.Cli.Check.Finding("TS2551", "App.Site", "/app/src/App.Site/ui/src/elements/x-saved.ts", 6,
+                "Property 'titel' does not exist on type '{ readonly title: string; }'. Did you mean 'title'?"),
+            new Levee.Cli.Check.Finding("TS18003", "App.Site", "/app/src/App.Site/ui/tsconfig.json", null, "No inputs were found in config file."),
+        ], Levee.Cli.Check.Parse(Output));
+        Assert.Null(Levee.Cli.Check.Unfinished(succeeded: false, Output));
+        Assert.Empty(Levee.Cli.Check.Broken(Output));
     }
 
     [Fact]

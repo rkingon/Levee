@@ -62,7 +62,9 @@ to all of it.
 ## Code on a page is compiled
 
 A page's C# is a named region of `docs/Examples`, a project per role built in the solution with Levee's analyzers and
-warnings as errors, so code the build would refuse can't be shown as right:
+warnings as errors, so code the build would refuse can't be shown as right. A web's Razor and TypeScript are too, in
+`Examples.Web` (`@* begin-snippet: name *@` in Razor, `// begin-snippet: name` in TypeScript, whose Vite build
+`Levee.Web.Tests` runs), each fenced in its language:
 
 ```csharp
 // begin-snippet: operation-handler
@@ -91,6 +93,31 @@ clean in its role, nullable on and every warning an error as the solution builds
 the page says why it's wrong. Code that isn't C# an app compiles (a shell
 session, SQL, an `.editorconfig`) stays a plain fenced block; C# in a written guide, a start page or the README that
 isn't a snippet fails `npm test`, and so does a snippet in a file no project of the solution builds.
+
+## A rule's message
+
+A message is the instructions an agent pastes from: what's wrong, then `Fix:` and the conventional shape, as code it can
+write in its own app. So the Fix names what the diagnostic knows, the developer's own: the report site hands the message
+the type, member, fragment and its route, element, tag, action or operation it found (`TicketView`, `TicketList.For(Team)`,
+`this.on(document, 'keydown', onKey)`), and a Vite rule's `args` the same.
+
+What it can't know is a placeholder, in one form: angle brackets around a name beginning `Your`, cased as what goes there
+(`<YourFragment>`, `<YourRouteValues>`, `<your-tag>`, `<your-route>`, `<yourClient>`). It doesn't compile, so nothing
+pasted with one in it builds by accident. A Fix never shows a name from Levee's docs (`ProductList`, `NoteView`, `Team`)
+and never writes `...` or `…` for code: both build in the docs' app and nowhere else. A type's own parameter, as the API
+declares it (`Fragment<TData>`, `IAdapters<TPort>`), names the API, not code to paste.
+
+A Fix must fit the code it fixes, not just compile: pasted, it does what the code meant. Where the diagnostic knows
+enough to choose (the fragment's method, the element a request is on, whether a listener is in an element), the Fix shows
+the one shape that fits, never a list with the wrong one first; a choice the code can't settle is said as when each
+applies. Its code declares what it uses where it's pasted (`this.signal` in an element, `import { htmx } from 'levee'`),
+or is a placeholder. A secondary pattern (a library's own call, what's enhancing rather than rendering) is the rule's
+section in `docs/rules.md`, not the message's.
+
+`MessageTests` holds every Fix to this, the descriptors' and those a report site writes into a hole, and pastes the Fix a
+real diagnostic shows for a set of rules back into the code to show it builds clean, and, for LEVEE035, renders the
+pasted component to show it sends the request its fragment answers; `checks.test.js` does the same for the Vite rules,
+type-checking what it pasted against the runtime's types with `tsc`.
 
 ## Generated pages
 

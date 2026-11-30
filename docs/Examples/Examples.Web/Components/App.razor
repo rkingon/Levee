@@ -1,0 +1,26 @@
+@* begin-snippet: web-layout *@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Notes</title>
+    @* The brand's roles before the stylesheet that reads them, so the first paint has both. *@
+    <ThemeVariables Theme="Brand.Theme" />
+    <ViteAssets />
+</head>
+<body class="bg-background font-sans text-foreground">
+    <SiteHeader />
+    <Routes />
+    @* What spans the page is an element in the layout: a response's toast, a failure, focus after a swap. *@
+    <levee-toasts>
+        <ol data-toasts aria-live="polite" class="fixed bottom-4 right-4 flex flex-col gap-2"></ol>
+        <template><li data-toast role="status" class="rounded-card bg-card p-4 text-card-foreground shadow-card"><span data-slot="message"></span> <button type="button" data-dismiss>Dismiss</button></li></template>
+    </levee-toasts>
+    <levee-failure>
+        <div data-failure hidden role="alert" class="fixed top-4 right-4 rounded-card bg-destructive p-4 text-destructive-foreground"><p data-slot="message">Something went wrong. Try again.</p><small data-slot="trace"></small> <button type="button" data-dismiss>Dismiss</button></div>
+    </levee-failure>
+    <levee-focus></levee-focus>
+</body>
+</html>
+@* end-snippet *@

@@ -69,7 +69,7 @@ internal static partial class GenerateAdapter
                 : """<PackageReference Include="Levee.Http" />"""));
             if (packages is not null)
             {
-                plan.Edit(packages, AddPackageVersion);
+                plan.Edit(packages, text => AddPackageVersion(text, "Levee.Http"));
             }
         }
         if (tests is not null)
@@ -868,7 +868,7 @@ internal static partial class GenerateAdapter
     private static string Relative(string from, string to) => Path.GetRelativePath(from, to).Replace(Path.DirectorySeparatorChar, '/');
 
     /// <summary>The Directory.Packages.props the project's versions come from, if they're central.</summary>
-    private static string? Central(string project, string root)
+    internal static string? Central(string project, string root)
     {
         for (var dir = new DirectoryInfo(Path.GetDirectoryName(project)!); dir is not null; dir = dir.Parent)
         {
@@ -884,10 +884,8 @@ internal static partial class GenerateAdapter
         return null;
     }
 
-    /// <summary>Levee.Http at Levee's own version: the packages move together.</summary>
-    private static string AddPackageVersion(string text) => AddPackageVersion(text, "Levee.Http");
-
-    private static string AddPackageVersion(string text, string package)
+    /// <summary>One of Levee's packages at Levee's own version: the packages move together.</summary>
+    internal static string AddPackageVersion(string text, string package)
     {
         if (text.Contains($"""<PackageVersion Include="{package}" """, StringComparison.Ordinal))
         {
@@ -898,7 +896,7 @@ internal static partial class GenerateAdapter
             : AddItem(text, "PackageVersion", $"""<PackageVersion Include="{package}" Version="{Cli.Version}" />""");
     }
 
-    private static string LeveeVersion(string csproj) => LeveePackageReference().Match(csproj) is { Success: true } m ? m.Groups[1].Value : Cli.Version;
+    internal static string LeveeVersion(string csproj) => LeveePackageReference().Match(csproj) is { Success: true } m ? m.Groups[1].Value : Cli.Version;
 
     /// <summary>The item added after the last of its kind, or in an item group of its own.</summary>
     internal static string AddItem(string text, string kind, string item)

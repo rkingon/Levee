@@ -133,7 +133,7 @@ public sealed class ScaffoldOneLineTests : IDisposable
         Assert.Contains("notes.create", said["dotnet levee catalog"], StringComparison.Ordinal);
 
         // The shaped app holds to its published catalog, and its Host, composed by the Composition project and working no
-        // queue, sends the scaffold's operation through the pipeline as the app's role (Docker).
+        // queue, sends the scaffold's operation through the pipeline as the app's role (Docker), and its policy's tests pass.
         var shaped = Path.Combine(work, "Acme.Shaped");
         var brief = await Processes.DotnetAsync(shaped, ["levee", "brief"], _steps.Next("brief"), Ct, environment);
         Assert.True(brief.Code == 0, brief.Output);
@@ -142,9 +142,9 @@ public sealed class ScaffoldOneLineTests : IDisposable
         Assert.True(diff.Code == 0, diff.Output);
         var results = Path.Combine(_dir, "results.xml");
         var tests = await Processes.DotnetAsync(shaped, [Path.Combine(shaped, "tests", "Acme.Shaped.Tests", "bin", "Debug", "net10.0", "Acme.Shaped.Tests.dll"),
-            "-class", "Acme.Shaped.Tests.Health.PingTests", "-xml", results], _steps.Next("pipeline test"), Ct);
+            "-class", "Acme.Shaped.Tests.Health.PingTests", "-class", "Acme.Shaped.Tests.AccessPolicyTests", "-xml", results], _steps.Next("pipeline test"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
-        var test = Assert.Single(XDocument.Load(results).Descendants("test"));
-        Assert.Equal("Pass", (string?)test.Attribute("result"));
+        // The policy's own tests, where the Composition project holds it.
+        Assert.Equal(Enumerable.Repeat("Pass", 6), XDocument.Load(results).Descendants("test").Select(t => (string?)t.Attribute("result")));
     }
 }

@@ -20,12 +20,12 @@ public sealed class ScaffoldPipelineTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    internal const int Timeout = 35 * 60_000;
+    internal const int Timeout = 40 * 60_000;
 
     // Generous for a cold runner, which restores what the machine's cache lacks; a hang fails with what was said, not a stuck job.
     internal static Steps Plan() => new(Timeout,
-        ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(10)), ("pipeline test", TimeSpan.FromMinutes(4)),
-        ("rebuild", TimeSpan.FromMinutes(4)), ("pipeline test", TimeSpan.FromMinutes(4)));
+        ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(10)), ("pipeline test", TimeSpan.FromMinutes(4)), ("policy test", TimeSpan.FromMinutes(1)),
+        ("rebuild", TimeSpan.FromMinutes(4)), ("pipeline test", TimeSpan.FromMinutes(4)), ("policy test", TimeSpan.FromMinutes(1)));
 
     private readonly Steps _steps = Plan();
 
@@ -107,6 +107,15 @@ public sealed class ScaffoldPipelineTests : IDisposable
         Assert.Equal(("Ping_answers_with_the_platforms_time_through_the_pipeline_as_the_apps_role", "Pass"),
             ((string?)ran.Attribute("method"), (string?)ran.Attribute("result")));
 
+        var policy = Path.Combine(_dir, "policy.xml");
+        var granted = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
+            "-class", "Acme.Billing.Tests.AccessPolicyTests", "-xml", policy], _steps.Next("policy test"), Ct);
+        Assert.True(granted.Code == 0, granted.Output);
+        Assert.Equal(5, XDocument.Load(policy).Descendants("test").Count(t => (string?)t.Attribute("result") == "Pass"));
+
+        // The policy is the app's, so no rule sees a member's grant lose its tenant comparison: its own tests do.
+        await Edit(Path.Combine(app, "src", "Acme.Billing.Host", "AccessPolicy.cs"),
+            "request.Scope is { Platform: false, Key: { } tenant } && tenant == member.Tenant", "request.Scope is { Platform: false, Key: not null }");
         // A code health.ping doesn't declare, through a helper LEVEE110 doesn't follow: the build passes it, and the
         // fixture's RefuseUndeclaredErrors fails the test, naming it, where production would only log it.
         await Write(Path.Combine(app, "src", "Acme.Billing.Application", "Health", "PingHandler.cs"), """
@@ -133,6 +142,11 @@ public sealed class ScaffoldPipelineTests : IDisposable
             "-class", "Acme.Billing.Tests.Health.PingTests"], _steps.Next("pipeline test"), Ct);
         Assert.NotEqual(0, refused.Code);
         Assert.Contains("health.ping failed with 'health.closed', which it doesn't declare", refused.Output, StringComparison.Ordinal);
+        var ungranted = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
+            "-class", "Acme.Billing.Tests.AccessPolicyTests", "-xml", policy], _steps.Next("policy test"), Ct);
+        Assert.NotEqual(0, ungranted.Code);
+        Assert.Equal(["A_member_is_refused_another_tenants_scope"], XDocument.Load(policy).Descendants("test").Where(t => (string?)t.Attribute("result") == "Fail")
+            .Select(t => (string?)t.Attribute("method")));
     }
 }
 
