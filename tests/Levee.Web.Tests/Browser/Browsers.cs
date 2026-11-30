@@ -13,7 +13,8 @@ namespace Levee.Web.Tests.Browser;
 
 /// <summary>
 /// Playwright's three engines, each launched once, the first time a test asks for it. One that isn't installed skips its
-/// tests, saying how to install it; where <c>LEVEE_BROWSERS=required</c> (CI), it fails them.
+/// tests, saying how to install it; where <c>LEVEE_BROWSERS=required</c> (CI), it fails them. So does one whose clicks
+/// don't land where they're sent (<see cref="MisclickedAsync"/>).
 /// </summary>
 public sealed class Browsers : IAsyncLifetime
 {
@@ -23,6 +24,7 @@ public sealed class Browsers : IAsyncLifetime
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<string, IBrowser> _launched = [];
+    private readonly Dictionary<string, string?> _misclicked = [];
     private IPlaywright? _playwright;
 
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
@@ -36,7 +38,20 @@ public sealed class Browsers : IAsyncLifetime
             if (!_launched.TryGetValue(engine, out var browser))
             {
                 browser = await _playwright[engine].LaunchAsync();
+                _misclicked[engine] = await MisclickedAsync(browser);
                 _launched[engine] = browser;
+            }
+            if (_misclicked[engine] is { } landed)
+            {
+                var why = $"Playwright's {engine} delivers a click sent to (200,100) at ({landed}), on a blank page: its input is mis-mapped on this "
+                    + "machine, so every click misses and fails as \"<html> intercepts pointer events\", whatever the page does. It's the harness, not the "
+                    + "page. Seen in WebKit on macOS, which maps its off-screen headless window's points through the screen configuration it reads at "
+                    + "launch, wrong once the display has been off a while, unattended. Fix: wake the display (`caffeinate -u -t 1`) and run again.";
+                if (Required)
+                {
+                    Assert.Fail(why);
+                }
+                Assert.Skip(why);
             }
             return browser;
         }
@@ -49,6 +64,25 @@ public sealed class Browsers : IAsyncLifetime
         finally
         {
             _gate.Release();
+        }
+    }
+
+    /// <summary>Where a click sent to (200,100) lands, or null where it lands there.</summary>
+    private static async Task<string?> MisclickedAsync(IBrowser browser)
+    {
+        var page = await browser.NewPageAsync();
+        try
+        {
+            await page.EvaluateAsync("""
+                () => { window.landed = new Promise(heard => addEventListener('mousedown', e => heard(`${e.clientX},${e.clientY}`), { once: true })); }
+                """);
+            await page.Mouse.ClickAsync(200, 100);
+            var landed = await page.EvaluateAsync<string>("() => Promise.race([window.landed, new Promise(none => setTimeout(() => none('nowhere'), 2000))])");
+            return landed == "200,100" ? null : landed;
+        }
+        finally
+        {
+            await page.Context.CloseAsync();
         }
     }
 
