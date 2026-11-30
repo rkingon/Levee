@@ -1,18 +1,19 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace Levee.EntityFrameworkCore;
 
 /// <summary>
-/// Each billed send's record and outcome, each committed in a unit of work of its own (a DI scope of its own, so a context and
-/// a connection apart from the operation's), opened under the operation's scope and principal: its operation's rollback
-/// never takes the record with it, and row-level security holds it to that scope.
+/// Each billed send's record and outcome, each committed in a transaction of its own on a connection beside the operation's
+/// (<see cref="IUnitOfWork.Beside"/>): the operation's own database and schema, whatever chose them, in a pool of its own,
+/// so its rollback never takes the record and its pool, however full, never holds the record up. Written through Npgsql
+/// itself, never EF's interceptable commands, under the operation's scope, and acknowledged by the writer, so a send leaves
+/// only once its own record is there.
 /// </summary>
-internal sealed partial class PostgresBilledSendLedger<TContext>(IServiceScopeFactory scopes, ILoggerFactory logs) : IBilledSendLedger
-    where TContext : DbContext
+internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IBilledSendLedger
 {
     private readonly ILogger _log = logs.CreateLogger("Levee.Http");
 
@@ -20,51 +21,116 @@ internal sealed partial class PostgresBilledSendLedger<TContext>(IServiceScopeFa
 
     public async Task<Error?> SendingAsync(BilledSendStart send, ICallContext? call, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(call);
-        await using var owned = OwnedScope.Of(scopes, _log, $"{call.Descriptor.Name}'s billed send");
-        var factory = owned.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
+        var (beside, schema) = Beside(call, send);
+        var connection = (NpgsqlConnection)beside;
         try
         {
-            await using var unit = await factory.BeginAsync(call.Scope with { ReadOnly = false }, call.Principal, Unwitnessed.Instance, ct);
-            var db = owned.ServiceProvider.GetRequiredService<TContext>();
-            await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create(
-                $"select {Schema(db)}.levee_billed_send_begin({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}})",
-                send.Id, call.Scope.Key, call.Principal.Subject, call.Descriptor.Name, send.Provider, send.Action), ct);
-            await unit.CommitAsync(ct);
-            return null;
+            await using (connection)
+            {
+                await connection.OpenAsync(ct);
+                await using var tx = await connection.BeginTransactionAsync(ct);
+                await ScopeAsync(connection, tx, call!.Scope, ct);
+                await using var begin = new NpgsqlCommand($"select {schema}.levee_billed_send_begin($1, $2, $3, $4, $5, $6)", connection, tx)
+                {
+                    Parameters =
+                    {
+                        new() { Value = send.Id }, new() { Value = (object?)ScopeOf(call.Scope) ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
+                        new() { Value = call.Principal.Subject }, new() { Value = call.Descriptor.Name }, new() { Value = send.Provider }, new() { Value = send.Action },
+                    },
+                };
+                if (await begin.ExecuteScalarAsync(ct) is not Guid recorded || recorded != send.Id)
+                {
+                    throw new InvalidOperationException(BilledSendChecks.Unacknowledged.Format(send.Provider, send.Action, send.Id));
+                }
+                await tx.CommitAsync(ct);
+                return null;
+            }
         }
-        catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested) && factory.Classify(e) is { } refused)
+        catch (NpgsqlException e) when (!(ct.IsCancellationRequested) && (e.IsTransient || e is not PostgresException))
         {
-            return refused;
+            // Unreached, or out of connections: nothing was sent, and trying again may help. One whose COMMIT went unanswered may
+            // have committed, and then reads as unknown, never as sent.
+            return Error.Unavailable(LeveeErrors.StoreUnavailable, $"{send.Provider} {send.Action}'s billed send couldn't be recorded, so it wasn't sent; try again.");
         }
     }
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "An outcome lost leaves its send unknown, logged; the vendor's answer stands.")]
     public async Task SentAsync(Guid id, BilledSendEnd end, ICallContext? call)
     {
-        ArgumentNullException.ThrowIfNull(call);
         try
         {
-            await using var owned = OwnedScope.Of(scopes, _log, $"{call.Descriptor.Name}'s billed send");
-            // The caller's cancellation doesn't reach it: a send cancelled mid-wire is the one whose outcome matters most.
-            await using var unit = await owned.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
-                .BeginAsync(call.Scope with { ReadOnly = false }, call.Principal, Unwitnessed.Instance, CancellationToken.None);
-            var db = owned.ServiceProvider.GetRequiredService<TContext>();
-            await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create(
-                $"select {Schema(db)}.levee_billed_send_end({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}})",
-                id, end.Outcome == BilledOutcome.Answered ? "answered" : "failed", end.Status, end.Failure, end.MayHaveReached, end.Attempts), CancellationToken.None);
-            await unit.CommitAsync(CancellationToken.None);
+            var (beside, schema) = Beside(call, null);
+            var connection = (NpgsqlConnection)beside;
+            await using (connection)
+            {
+                // The caller's cancellation doesn't reach it: a send cancelled mid-wire is the one whose outcome matters most.
+                await connection.OpenAsync(CancellationToken.None);
+                await using var tx = await connection.BeginTransactionAsync(CancellationToken.None);
+                await ScopeAsync(connection, tx, call!.Scope, CancellationToken.None);
+                await using var close = new NpgsqlCommand($"select {schema}.levee_billed_send_end($1, $2, $3, $4, $5, $6)", connection, tx)
+                {
+                    Parameters =
+                    {
+                        new() { Value = id }, new() { Value = Outcome(end.Outcome) },
+                        new() { Value = (object?)end.Status ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Integer },
+                        new() { Value = (object?)end.Failure ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
+                        new() { Value = end.MayHaveReached }, new() { Value = end.Attempts },
+                    },
+                };
+                var closed = await close.ExecuteScalarAsync(CancellationToken.None) is true;
+                await tx.CommitAsync(CancellationToken.None);
+                if (!closed)
+                {
+                    Tell(() => LogNotClosed(_log, id, call.Descriptor.Name));
+                }
+            }
         }
         catch (Exception e)
         {
-            LogOutcomeLost(_log, e, id, call.Descriptor.Name);
+            Tell(() => LogOutcomeLost(_log, e, id, call?.Descriptor.Name ?? "(none)"));
         }
     }
 
-    private static string Schema(DbContext db) => db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
+    private static Beside Beside(ICallContext? call, BilledSendStart? send) =>
+        (call as OperationContext)?.Unit?.Beside()
+            ?? throw new InvalidOperationException(BilledSendChecks.NoUnit.Format(send?.Provider ?? "A provider", send?.Action ?? "billed send", call?.Descriptor.Name ?? "(none)"));
+
+    /// <summary>The scope a send is kept under: a tenant's key, <c>""</c> for an unscoped operation's, null for a platform's.</summary>
+    private static string? ScopeOf(WorkScope scope) => scope.Platform ? null : scope.Key ?? "";
+
+    private static async Task ScopeAsync(NpgsqlConnection connection, NpgsqlTransaction tx, WorkScope scope, CancellationToken ct)
+    {
+        await using var set = new NpgsqlCommand("select set_config('levee.scope', $1, true), set_config('levee.platform', $2, true)", connection, tx)
+        {
+            Parameters = { new() { Value = scope.Key ?? "" }, new() { Value = scope.Platform ? "on" : "off" } },
+        };
+        await set.ExecuteNonQueryAsync(ct);
+    }
+
+    private static string Outcome(BilledOutcome outcome) => outcome switch
+    {
+        BilledOutcome.Answered => "answered",
+        BilledOutcome.Unsent => "unsent",
+        _ => "failed",
+    };
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A log line never fails the send it tells of.")]
+    private static void Tell(Action tell)
+    {
+        try
+        {
+            tell();
+        }
+        catch (Exception)
+        {
+            // Lost: the vendor's answer stands.
+        }
+    }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Billed send {Send}'s outcome wasn't recorded (operation {Operation}): it reads as unknown, as if it may have reached the vendor")]
     private static partial void LogOutcomeLost(ILogger logger, Exception exception, Guid send, string operation);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Billed send {Send}'s outcome closed no record (operation {Operation}): it isn't this scope's, or was closed already")]
+    private static partial void LogNotClosed(ILogger logger, Guid send, string operation);
 }
 
 /// <summary>The billed sends, read in the operation's own transaction, so row-level security holds them to its scope.</summary>
@@ -84,7 +150,7 @@ internal sealed class PostgresBilledSends<TContext>(TContext db) : IBilledSends
             order by at, id
             """, from.ToUniversalTime(), to.ToUniversalTime())).ToListAsync(ct);
         return [.. rows.Select(r => new BilledSend(r.Id, r.At, r.Provider, r.Action, r.Operation, r.Subject,
-            r.Outcome switch { "answered" => BilledOutcome.Answered, "failed" => BilledOutcome.Failed, _ => BilledOutcome.Unknown },
+            r.Outcome switch { "answered" => BilledOutcome.Answered, "failed" => BilledOutcome.Failed, "unsent" => BilledOutcome.Unsent, _ => BilledOutcome.Unknown },
             r.Status, r.Failure, r.Outcome is null || (r.MayHaveReached ?? true), r.ElapsedMs is { } ms ? TimeSpan.FromMilliseconds(ms) : null))];
     }
 
@@ -94,6 +160,14 @@ internal sealed class PostgresBilledSends<TContext>(TContext db) : IBilledSends
 
 internal static class BilledSendChecks
 {
+    public static readonly RunTimeCheck Unacknowledged = new("Vendor calls",
+        "{0} {1}'s record, send {2}, wasn't acknowledged by the database, so it isn't sent: something between Levee and its writer answered for it. "
+        + "Fix: let nothing intercept Levee's billed-send writer (levee_billed_send_begin), and run Levee's schema and grants as released.");
+
+    public static readonly RunTimeCheck NoUnit = new("Vendor calls",
+        "{0} {1} is billed, and was sent from {2}'s handler, which runs in no unit of work Levee records beside (a subscription's). "
+        + "Fix: send it from an operation's handler: a subscription reads, and a lookup it needs is an operation it sends.");
+
     public static readonly StartupCheck NotInstalled = new("Vendor calls",
         "{0} billed, and {1}: each billed send is recorded there before it's sent, so the app doesn't start. "
         + "Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants "

@@ -3,6 +3,7 @@ Levee.BilledOutcome
 Levee.BilledOutcome.Answered = 1 -> Levee.BilledOutcome
 Levee.BilledOutcome.Failed = 2 -> Levee.BilledOutcome
 Levee.BilledOutcome.Unknown = 0 -> Levee.BilledOutcome
+Levee.BilledOutcome.Unsent = 3 -> Levee.BilledOutcome
 Levee.BilledSend
 Levee.BilledSend.<Clone>$() -> Levee.BilledSend!
 Levee.BilledSend.Action.get -> string!

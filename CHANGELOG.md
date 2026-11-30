@@ -29,8 +29,12 @@ the same point and read back with `IBilledSends`.
 - A billed send records itself. A send of a `[ProviderAction(..., Billed = true)]` action from an operation's handler
   commits a record (provider, action, operation, subject, scope, a send id, when) in a unit of work of its own, opened
   under the operation's scope and principal, before anything leaves, and its outcome after: answered with the vendor's
-  status, or failed with Levee's code (a cancellation included), and whether it may have reached the vendor. A send
-  whose record can't commit isn't sent, and answers the store's failure; an outcome that can't be written leaves the
+  status, or failed with Levee's code (a cancellation included), and whether it may have reached the vendor. Both are
+  written on a connection beside the operation's: a clone of its own (its database, credentials and search path, and the
+  schema of its model), from a pool of its own, so a database chosen per call is the operation's and a pool the
+  operations have filled never holds the record up; through Npgsql itself, past the app's command interceptors, and
+  acknowledged by the writer before anything leaves. A send whose record can't commit isn't sent, and answers the
+  store's failure; an outcome that can't be written leaves the
   send `Unknown`, logged at Warning. Neither the operation's rollback nor a crash mid-send loses the record. The send id
   is the call's id in its logs and span, and goes to the vendor in `SendIdHeader` where the action names one
   (`[ProviderAction(..., Billed = true, SendIdHeader = "X-Request-Id")]`); a send id header on an action that isn't
@@ -59,7 +63,10 @@ the same point and read back with `IBilledSends`.
   staff's to fit the shape `ChildOf` takes.
 - `LeveeSchema.Create`/`Upgrade` add `levee_billed_send`, forced row-level security held to the scope, which the runtime
   role reads and adds to only through `levee_billed_send_begin` (stamped with the transaction's time) and
-  `levee_billed_send_end` (an outcome set once); `Grants` grants them, and `AddLeveePostgres` registers the recorder and
+  `levee_billed_send_end` (an outcome set once, answering whether it closed one). A tenant's sends are kept under its
+  key, an unscoped operation's under `''`, a platform operation's under null, which only the platform reads or writes;
+  each writer holds itself to its transaction's scope whoever owns it, so an owner above row-level security (a
+  superuser) writes or closes no other scope's send; `Grants` grants them, and `AddLeveePostgres` registers the recorder and
   `IBilledSends`. `dotnet levee db schema` and `Levee.Testing`'s database include it.
 - A stale edit refused as its versioned root loads (`store.stale`) is no longer logged by EF Core as a failed query
   (`fail: Microsoft.EntityFrameworkCore.Query[10100]`, with its stack) before Levee's own line: `AddLeveePostgres` gives

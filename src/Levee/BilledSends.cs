@@ -44,6 +44,9 @@ public enum BilledOutcome
 
     /// <summary>It failed without an answer; <see cref="BilledSend.MayHaveReached"/> says whether it may have been received.</summary>
     Failed,
+
+    /// <summary>Answered before anything reached the wire (a handler of the app's, from its cache): the vendor never received it.</summary>
+    Unsent,
 }
 
 /// <summary>

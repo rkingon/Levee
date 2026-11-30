@@ -101,6 +101,8 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
 
     public Task SweepProcessKeysAsync(string jobs, CancellationToken ct) => Task.CompletedTask;
 
+    public Beside Beside() => throw new NotSupportedException("The fake store keeps nothing beside an operation.");
+
     public void Audit(AuditEntry entry) => _pending.Add(entry);
 
     public Task CommitAsync(CancellationToken ct)

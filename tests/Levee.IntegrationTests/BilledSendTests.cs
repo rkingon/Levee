@@ -17,6 +17,16 @@ using Sample.Domain;
 
 namespace Levee.IntegrationTests;
 
+/// <summary>Suppresses every command that names Levee's billed-send writers, as a command interceptor of an app's could.</summary>
+internal sealed class SuppressesBilledSends : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+{
+    public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> NonQueryExecutingAsync(System.Data.Common.DbCommand command,
+        Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+        CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(command.CommandText.Contains("levee_billed_send", StringComparison.Ordinal)
+            ? Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>.SuppressWithResult(1) : result);
+}
+
 /// <summary>A vendor that bills each reading it answers, and answers an echo for free.</summary>
 [Provider("meter")]
 internal sealed class MeterApi(ProviderClient<MeterApi> meter)
@@ -82,6 +92,18 @@ public sealed record ListBilledSends(string Tenant) : IOperation<IReadOnlyList<B
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+[Operation("probe.meter_read_unscoped", "system", Unscoped = true)]
+public sealed record ReadMeterUnscoped(string Point) : IOperation<decimal>;
+
+[Operation("probe.meter_read_across", "system", Platform = true)]
+public sealed record ReadMeterAcross(string Point) : IOperation<decimal>;
+
+[Operation("probe.billed_sends_unscoped", "system", Unscoped = true)]
+public sealed record ListUnscopedBilledSends : IOperation<IReadOnlyList<BilledSendView>>;
+
+[Operation("probe.billed_sends_across", "system", Platform = true)]
+public sealed record ListEveryBilledSend : IOperation<IReadOnlyList<BilledSendView>>;
+
 public sealed record BilledSendView(Guid Id, string Provider, string Action, string Operation, string Subject, string Outcome, int? Status, string? Failure,
     bool MayHaveReached);
 
@@ -107,11 +129,37 @@ internal sealed class EchoMeterHandler(MeterApi meter) : IOperationHandler<EchoM
         (await meter.EchoAsync(operation.Point, ct)).Map(r => r.Value);
 }
 
+internal sealed class ReadMeterUnscopedHandler(MeterApi meter) : IOperationHandler<ReadMeterUnscoped, decimal>
+{
+    public async Task<Result<decimal>> HandleAsync(ReadMeterUnscoped operation, OperationContext context, CancellationToken ct) =>
+        (await meter.ReadAsync(operation.Point, ct)).Map(r => r.Value);
+}
+
+internal sealed class ReadMeterAcrossHandler(MeterApi meter) : IOperationHandler<ReadMeterAcross, decimal>
+{
+    public async Task<Result<decimal>> HandleAsync(ReadMeterAcross operation, OperationContext context, CancellationToken ct) =>
+        (await meter.ReadAsync(operation.Point, ct)).Map(r => r.Value);
+}
+
+internal sealed class ListUnscopedBilledSendsHandler(IBilledSends sends) : IOperationHandler<ListUnscopedBilledSends, IReadOnlyList<BilledSendView>>
+{
+    public async Task<Result<IReadOnlyList<BilledSendView>>> HandleAsync(ListUnscopedBilledSends operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<BilledSendView>>.Success(ListBilledSendsHandler.Views(await sends.ListAsync(DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue, ct)));
+}
+
+internal sealed class ListEveryBilledSendHandler(IBilledSends sends) : IOperationHandler<ListEveryBilledSend, IReadOnlyList<BilledSendView>>
+{
+    public async Task<Result<IReadOnlyList<BilledSendView>>> HandleAsync(ListEveryBilledSend operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<BilledSendView>>.Success(ListBilledSendsHandler.Views(await sends.ListAsync(DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue, ct)));
+}
+
 internal sealed class ListBilledSendsHandler(IBilledSends sends) : IOperationHandler<ListBilledSends, IReadOnlyList<BilledSendView>>
 {
     public async Task<Result<IReadOnlyList<BilledSendView>>> HandleAsync(ListBilledSends operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<BilledSendView>>.Success([.. (await sends.ListAsync(DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue, ct))
-            .Select(s => new BilledSendView(s.Id, s.Provider, s.Action, s.Operation, s.Subject, s.Outcome.ToString(), s.Status, s.Failure, s.MayHaveReached))]);
+        Result<IReadOnlyList<BilledSendView>>.Success(Views(await sends.ListAsync(DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue, ct)));
+
+    public static IReadOnlyList<BilledSendView> Views(IReadOnlyList<BilledSend> sends) =>
+        [.. sends.Select(s => new BilledSendView(s.Id, s.Provider, s.Action, s.Operation, s.Subject, s.Outcome.ToString(), s.Status, s.Failure, s.MayHaveReached))];
 }
 
 /// <summary>Every billed send recorded by Levee.Http, as the app's own role, whatever its operation and its call came to.</summary>
@@ -123,12 +171,26 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
 
     public void Dispose() => _wire.Dispose();
 
-    private IHost Build(string? app = null)
+    private IHost Build(string? app = null, Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor? interceptor = null, Action<IServiceCollection>? database = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "list";
-        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(app ?? postgres.App));
-        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        if (database is not null)
+        {
+            database(builder.Services);
+        }
+        else
+        {
+            builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(app ?? postgres.App));
+            builder.Services.AddDbContext<SampleDbContext>((sp, o) =>
+            {
+                o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>());
+                if (interceptor is not null)
+                {
+                    o.AddInterceptors(interceptor);
+                }
+            });
+        }
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
         builder.Services.AddLeveeOxbow(postgres.JobsSource);
@@ -241,6 +303,111 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
 
         var send = Assert.Single(sends.Value);
         Assert.Equal(("Unknown", true), (send.Outcome, send.MayHaveReached));
+    }
+
+    [Fact]
+    public async Task A_tenants_an_unscoped_operations_and_the_platforms_sends_are_read_apart()
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var system = new SystemPrincipal("meter-reader");
+        _wire.Answers("p-1", 1m).Answers("p-2", 2m).Answers("p-3", 3m);
+        await dispatcher.SendAsync(new ReadMeter(tenant, "p-1"), ada, Ct);
+        await dispatcher.SendAsync(new ReadMeterUnscoped("p-2"), system, Ct);
+        await dispatcher.SendAsync(new ReadMeterAcross("p-3"), system, Ct);
+        var ids = _wire.Sent.Select(s => Guid.Parse(s.SendId!)).ToArray();
+
+        var tenants = (await dispatcher.SendAsync(new ListBilledSends(tenant), ada, Ct)).Value.Select(v => v.Id).Intersect(ids);
+        var unscoped = (await dispatcher.SendAsync(new ListUnscopedBilledSends(), system, Ct)).Value.Select(v => v.Id).Intersect(ids);
+        var every = (await dispatcher.SendAsync(new ListEveryBilledSend(), system, Ct)).Value.Select(v => v.Id).Intersect(ids);
+
+        Assert.Equal([ids[0]], tenants);
+        Assert.Equal([ids[1]], unscoped);
+        Assert.Equal(ids.Order(), every.Order());
+        Assert.Equal("''", await postgres.TextAsync("select quote_nullable(scope) from levee_billed_send where id = $1", ids[1]));
+        Assert.Equal("NULL", await postgres.TextAsync("select quote_nullable(scope) from levee_billed_send where id = $1", ids[2]));
+    }
+
+    /// <summary>The writers as the fixture installs them, owned by a superuser, whom row-level security doesn't hold: they hold themselves.</summary>
+    [Fact]
+    public async Task Writers_owned_by_a_role_above_row_level_security_hold_themselves_to_the_transactions_scope()
+    {
+        var (tenant, _) = NewTenant();
+        var (theirs, platform) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        async Task<object?> AsAppAsync(string scope, string platformOn, string sql)
+        {
+            await using var tx = await app.BeginTransactionAsync(Ct);
+            await using var set = new NpgsqlCommand($"select set_config('levee.scope', '{scope}', true), set_config('levee.platform', '{platformOn}', true)", app, tx);
+            await set.ExecuteNonQueryAsync(Ct);
+            await using var run = new NpgsqlCommand(sql, app, tx);
+            var answer = await run.ExecuteScalarAsync(Ct);
+            await tx.CommitAsync(Ct);
+            return answer;
+        }
+        await AsAppAsync("someone-else", "off", $"select levee_billed_send_begin('{theirs}', 'someone-else', 'ada', 'probe.meter_read', 'meter', 'reading')");
+        await AsAppAsync("", "on", $"select levee_billed_send_begin('{platform}', null, 'ops', 'probe.meter_read_across', 'meter', 'reading')");
+
+        var stray = await Assert.ThrowsAsync<PostgresException>(() =>
+            AsAppAsync(tenant, "off", $"select levee_billed_send_begin(gen_random_uuid(), 'someone-else', 'ada', 'probe.meter_read', 'meter', 'reading')"));
+        var closedTheirs = await AsAppAsync(tenant, "off", $"select levee_billed_send_end('{theirs}', 'answered', 200, null, true, 1)");
+        var closedPlatforms = await AsAppAsync("", "off", $"select levee_billed_send_end('{platform}', 'answered', 200, null, true, 1)");
+
+        Assert.Equal("True", await postgres.TextAsync("select r.rolsuper from pg_roles r join pg_proc p on p.proowner = r.oid where p.proname = 'levee_billed_send_begin'"));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, stray.SqlState);
+        Assert.Equal((false, false), ((bool)closedTheirs!, (bool)closedPlatforms!));
+        Assert.Equal(2, await postgres.CountAsync("select count(*) from levee_billed_send where id = any($1) and outcome is null", new[] { theirs, platform }));
+    }
+
+    /// <summary>A command interceptor of the app's own suppresses whatever names the writer: the record is Levee's, written past EF.</summary>
+    [Fact]
+    public async Task A_billed_sends_record_is_written_past_the_apps_own_command_interceptors()
+    {
+        using var host = Build(interceptor: new SuppressesBilledSends());
+        var (tenant, ada) = NewTenant();
+        _wire.Answers("p-1", 1m);
+
+        var read = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadMeter(tenant, "p-1"), ada, Ct);
+
+        Assert.True(read.IsSuccess, read.Error?.Message);
+        Assert.Equal($"meter|reading|probe.meter_read|{ada.Subject}|answered|200|-|true|1", await RowAsync(tenant));
+    }
+
+    /// <summary>A context whose database is chosen per DI scope, each scope the next of two: the operation's is the one its record is kept in.</summary>
+    [Fact]
+    public async Task A_billed_send_is_recorded_in_the_operations_own_database_whatever_another_scope_would_choose()
+    {
+        var other = await postgres.DatabaseAsync("billed_elsewhere");
+        var choices = 0;
+        using var host = Build(database: services => services.AddDbContext<SampleDbContext>(o =>
+            o.UseNpgsql(Interlocked.Increment(ref choices) % 2 == 1 ? postgres.App : other)));
+        var (tenant, ada) = NewTenant();
+        _wire.Answers("p-1", 1m);
+
+        var read = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadMeter(tenant, "p-1"), ada, Ct);
+
+        Assert.True(read.IsSuccess, read.Error?.Message);
+        Assert.Equal($"meter|reading|probe.meter_read|{ada.Subject}|answered|200|-|true|1", await RowAsync(tenant));
+    }
+
+    /// <summary>A pool of one connection, which the operation holds: the record's connection is from a pool of its own.</summary>
+    [Fact]
+    public async Task A_billed_send_is_recorded_when_the_operations_pool_is_at_capacity()
+    {
+        using var host = Build(new NpgsqlConnectionStringBuilder(postgres.App) { MaxPoolSize = 2, Timeout = 3 }.ConnectionString);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        for (var i = 0; i < 6; i++)
+        {
+            _wire.Answers($"p-{i}", i);
+        }
+
+        var reads = await Task.WhenAll(Enumerable.Range(0, 6).Select(i => dispatcher.SendAsync(new ReadMeter(tenant, $"p-{i}"), ada, Ct)));
+
+        Assert.All(reads, r => Assert.True(r.IsSuccess, r.Error?.Message));
+        Assert.Equal(6, await postgres.CountAsync("select count(*) from levee_billed_send where scope = $1 and outcome = 'answered'", tenant));
     }
 
     [Fact]

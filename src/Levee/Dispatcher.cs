@@ -896,7 +896,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 unit.Name(named);
             }
-            var context = new OperationContext(principal, descriptor, scope, Now());
+            var context = new OperationContext(principal, descriptor, scope, Now()) { Unit = unit };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             foreach (var admission in services.ServiceProvider.GetServices<IAdmission>())
             {

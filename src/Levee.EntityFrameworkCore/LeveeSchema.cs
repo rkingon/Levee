@@ -118,7 +118,7 @@ public static class LeveeSchema
               operation text not null,
               provider text not null,
               action text not null,
-              outcome text check (outcome in ('answered', 'failed')),
+              outcome text check (outcome in ('answered', 'failed', 'unsent')),
               status integer,
               failure text,
               may_have_reached boolean,
@@ -128,30 +128,51 @@ public static class LeveeSchema
             create index if not exists {BilledSendTable}_scope_at on {schema}.{BilledSendTable} (scope, at);
             alter table {schema}.{BilledSendTable} enable row level security;
             alter table {schema}.{BilledSendTable} force row level security;
-            -- An unscoped operation's sends are its own to read, as they're its own to close: no tenant reads them.
+            -- The scope a send is recorded in: the transaction's own, null for a platform operation's.
+            create or replace function {schema}.levee_billed_send_scope() returns text language sql stable
+              as $$ select case when {schema}.levee_platform() then null else {schema}.levee_scope() end $$;
+            -- A tenant's sends are its scope's; an unscoped operation's are kept under '' (its scope), apart from a platform
+            -- operation's, kept under null, which only the platform reads or writes.
             drop policy if exists levee_scope on {schema}.{BilledSendTable};
-            create policy levee_scope on {schema}.{BilledSendTable} for select
-              using ({schema}.levee_platform() or scope is not distinct from nullif({schema}.levee_scope(), ''));
+            drop policy if exists levee_billed_send_read on {schema}.{BilledSendTable};
+            create policy levee_billed_send_read on {schema}.{BilledSendTable} for select
+              using ({schema}.levee_platform() or scope = {schema}.levee_scope());
             drop policy if exists levee_billed_send_insert on {schema}.{BilledSendTable};
             create policy levee_billed_send_insert on {schema}.{BilledSendTable} for insert
-              with check ({schema}.levee_platform() or scope is not distinct from nullif({schema}.levee_scope(), ''));
+              with check (scope is not distinct from {schema}.levee_billed_send_scope());
             drop policy if exists levee_billed_send_update on {schema}.{BilledSendTable};
             create policy levee_billed_send_update on {schema}.{BilledSendTable} for update
-              using ({schema}.levee_platform() or scope is not distinct from nullif({schema}.levee_scope(), ''))
-              with check ({schema}.levee_platform() or scope is not distinct from nullif({schema}.levee_scope(), ''));
+              using (scope is not distinct from {schema}.levee_billed_send_scope())
+              with check (scope is not distinct from {schema}.levee_billed_send_scope());
             {Admit($"{schema}.{BilledSendTable}", schema, "select")}
-            create or replace function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text)
-              returns void language sql security definer set search_path = {schema}, pg_temp
-              as $$ insert into {schema}.{BilledSendTable} (id, at, scope, subject, operation, provider, action)
-                    values (p_id, now(), p_scope, p_subject, p_operation, p_provider, p_action) $$;
-            -- Once: an outcome recorded is never changed, and a send of another scope's is never reached.
-            create or replace function {schema}.levee_billed_send_end(p_id uuid, p_outcome text, p_status integer, p_failure text, p_may_have_reached boolean,
+            -- Each writer holds itself to the transaction's scope, whoever owns it: an owner above row-level security (a
+            -- superuser, one that bypasses it) would otherwise write and close any scope's send.
+            drop function if exists {schema}.levee_billed_send_begin(uuid, text, text, text, text, text);
+            create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text)
+              returns uuid language plpgsql security definer set search_path = {schema}, pg_temp
+              as $$
+              declare v_scope text := {schema}.levee_billed_send_scope();
+              begin
+                if p_scope is distinct from v_scope then
+                  raise exception 'A billed send is recorded in its own transaction''s scope, not %', coalesce(p_scope, 'every scope''s') using errcode = '42501';
+                end if;
+                insert into {schema}.{BilledSendTable} (id, at, scope, subject, operation, provider, action)
+                  values (p_id, now(), v_scope, p_subject, p_operation, p_provider, p_action);
+                return p_id;
+              end $$;
+            -- Once: an outcome recorded is never changed, and a send of another scope's is never reached. Answers whether it closed one.
+            drop function if exists {schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer);
+            create function {schema}.levee_billed_send_end(p_id uuid, p_outcome text, p_status integer, p_failure text, p_may_have_reached boolean,
               p_attempts integer)
-              returns void language sql security definer set search_path = {schema}, pg_temp
-              as $$ update {schema}.{BilledSendTable}
-                    set outcome = p_outcome, status = p_status, failure = p_failure, may_have_reached = p_may_have_reached, attempts = p_attempts,
-                      ended_at = clock_timestamp()
-                    where id = p_id and outcome is null $$;
+              returns boolean language plpgsql security definer set search_path = {schema}, pg_temp
+              as $$
+              begin
+                update {schema}.{BilledSendTable}
+                  set outcome = p_outcome, status = p_status, failure = p_failure, may_have_reached = p_may_have_reached, attempts = p_attempts,
+                    ended_at = clock_timestamp()
+                  where id = p_id and outcome is null and scope is not distinct from {schema}.levee_billed_send_scope();
+                return found;
+              end $$;
             revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text) from public;
             revoke all on function {schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) from public;
             do $levee$
@@ -600,7 +621,11 @@ public static class LeveeSchema
                 execute 'grant execute on function {schema}.levee_idempotency_complete(text, text, text, text), '
                   || '{schema}.levee_idempotency_sweep_processes(regclass) to {role}';
               end if;
-              -- An installation from before alpha.5.1 records no billed send until the owner upgrades it, and refuses one.
+              -- An installation from before alpha.5.1 records no billed send until the owner upgrades it, and refuses one. Its
+              -- record is read by the role and written only through the writers: its policies are its own, not an app table's.
+              if to_regclass('{schema}.{BilledSendTable}') is not null then
+                execute 'grant select on {schema}.{BilledSendTable} to {role}';
+              end if;
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text)') is not null then
                 execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';

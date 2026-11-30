@@ -57,6 +57,7 @@ there to write it with.
 - `Answered = 1 -> Levee.BilledOutcome`: The vendor answered, with `BilledSend.Status`.
 - `Failed = 2 -> Levee.BilledOutcome`: It failed without an answer; `BilledSend.MayHaveReached` says whether it may have been received.
 - `Unknown = 0 -> Levee.BilledOutcome`: No outcome was recorded: still in flight, or the process stopped (or its outcome's write failed) after it was recorded. It may have reached the vendor.
+- `Unsent = 3 -> Levee.BilledOutcome`: Answered before anything reached the wire (a handler of the app's, from its cache): the vendor never received it.
 
 **`Levee.BilledSend`**: One billed send: its id (sent to the vendor in the action's `SendIdHeader`, where it names one), when it was recorded, which action of which provider, the operation and the principal's subject it was sent for, and how it ended.
 

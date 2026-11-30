@@ -27,6 +27,9 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     public OperationDescriptor Descriptor { get; } = descriptor;
     public WorkScope Scope { get; } = scope;
 
+    /// <summary>The unit of work the handler runs in, for what Levee records beside it (a billed send); null outside a handler's.</summary>
+    internal IUnitOfWork? Unit { get; set; }
+
     /// <summary>The operation's one time, at the store's precision (microseconds), so what's written reads back equal.</summary>
     public DateTimeOffset Now { get; } = now;
 
@@ -394,6 +397,13 @@ internal interface IUnitOfWork : IAsyncDisposable
     void Keep(IdempotencyKey key, string? result);
 
     /// <summary>
+    /// A connection of its own, not yet open, to the store and schema this unit's transaction is on, from a pool of its own:
+    /// what Levee commits apart from the operation (a billed send's record) goes where the operation's data is, and never
+    /// waits on a connection the operation's own pool may have given out to every caller holding one.
+    /// </summary>
+    Beside Beside();
+
+    /// <summary>
     /// Removes, in this transaction, the keys processes in the job table <paramref name="jobs"/> kept for their steps' writes,
     /// once each one's job has completed or is gone.
     /// </summary>
@@ -408,6 +418,9 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// </summary>
     Task CommitAsync(CancellationToken ct);
 }
+
+/// <summary>A connection beside a unit of work's, and the schema Levee's objects are in there.</summary>
+internal sealed record Beside(System.Data.Common.DbConnection Connection, string Schema);
 
 internal enum TransactionOutcome
 {

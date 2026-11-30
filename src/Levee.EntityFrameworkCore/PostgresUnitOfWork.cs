@@ -31,7 +31,7 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IChangeSignals, PostgresSignals<TContext>>();
         services.AddScoped<IAggregateHistory, PostgresAggregateHistory<TContext>>();
         services.AddScoped<IBilledSends, PostgresBilledSends<TContext>>();
-        services.AddSingleton<IBilledSendLedger, PostgresBilledSendLedger<TContext>>();
+        services.TryAddSingleton<IBilledSendLedger, PostgresBilledSendLedger>();
         services.ConfigureDbContext<TContext>(o => o.AddInterceptors(OutsideOperationGuard.Instance, Aggregates.Instance)
             .ReplaceService<Microsoft.EntityFrameworkCore.Storage.IExceptionDetector, LeveeExceptionDetector>());
         // The guard is on TContext alone: a second context would reach the database around every operation.
@@ -920,6 +920,16 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
     private (IdempotencyKey Key, string? Result)? _kept;
 
     public void Keep(IdempotencyKey key, string? result) => _kept = (key, result);
+
+    public Beside Beside()
+    {
+        var own = (NpgsqlConnection)db.Database.GetDbConnection();
+        // Its own pool, keyed by its own connection string: the same server, database, role and search path as this one's, the
+        // credentials carried over by the clone, never enlisted in an ambient transaction.
+        var settings = new NpgsqlConnectionStringBuilder(own.ConnectionString) { Enlist = false };
+        settings.ApplicationName = $"{settings.ApplicationName}{(string.IsNullOrEmpty(settings.ApplicationName) ? "" : " ")}levee:beside";
+        return new Beside(own.CloneWith(settings.ConnectionString), Schema);
+    }
 
     public async Task SweepProcessKeysAsync(string jobs, CancellationToken ct) =>
         await db.Database.ExecuteSqlAsync(System.Runtime.CompilerServices.FormattableStringFactory.Create(
