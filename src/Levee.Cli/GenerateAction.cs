@@ -11,7 +11,7 @@ namespace Levee.Cli;
 /// version.
 /// </summary>
 [Brief("A button on each row of a live list (archive it, mark it done, set its status)",
-    Shape = "Start from dotnet levee generate action Archive --on Notes --operation ArchiveNote, over a live page generate live wrote: a post fragment sending the operation as the page's caller, its input filled from the page's route, the row (its id, and the version the reader saw for an IVersionedOperation) and --set, answering the list read again, which is what the stream pushes too; a stale version or a refusal answers that list, 422, saying why above it. The <HxButton Post=\"@Archive.For(Tenant, item.Id, item.Version)\"> goes inside the list's row, so each push renders it with the row's version as it is now.",
+    Shape = "Start from dotnet levee generate action Archive --on Notes --operation ArchiveNote, over a live page generate live wrote: a post fragment sending the operation as the page's caller, its input filled from the page's route, the row (its id, and the version the reader saw, the row's Version, into the member an IVersionedOperation's ExpectedVersion reads, whatever it's named) and --set, answering the list read again, which is what the stream pushes too; a stale version or a refusal answers that list, 422, saying why above it. The <HxButton Post=\"@Archive.For(Tenant, item.Id, item.Version)\"> goes inside the list's row, so each push renders it with the row's version as it is now.",
     Doc = "docs/web.md#Actions on a live list's rows")]
 internal static partial class GenerateAction
 {
@@ -255,33 +255,10 @@ internal static partial class GenerateAction
                     + $"not a {version.Type}; nothing was written. Fix: declare it {version.Type} Version in {item}, the version its read answers with (the root's), then run this again.");
         }
 
-        private bool Settable(ContractTypes.Member member) =>
-            member.Type.TrimEnd('?') is "string" or "bool" or "int" or "long" or "short" or "uint" or "ulong" or "ushort" or "byte" or "decimal" or "double" or "float" or "Guid"
-            || _contracts.Find(member.Type)?.Kind == "enum";
+        private bool Settable(ContractTypes.Member member) => GenerateAction.Settable(_contracts, member);
 
-        /// <summary>A value every row's button sends, as C# writes it in the operation's member's type.</summary>
-        private string Literal(ContractTypes.Member member, string value)
-        {
-            var type = member.Type.TrimEnd('?');
-            var declared = _contracts.Find(type);
-            if (declared?.Kind == "enum")
-            {
-                return declared.Values.Contains(value)
-                    ? $"{type}.{value}"
-                    : throw new CliException($"--set {member.Name}={value} isn't a {type}; nothing was written. Fix: one of {string.Join(", ", declared.Values)}.");
-            }
-            var literal = type switch
-            {
-                "string" => JsonSerializer.Serialize(value),
-                "bool" when value is "true" or "false" => value,
-                "int" or "long" or "short" or "uint" or "ulong" or "ushort" or "byte" when long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _) => value,
-                "decimal" or "double" or "float" when decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out _) => value + (type == "decimal" ? "m" : type == "float" ? "f" : ""),
-                "Guid" when Guid.TryParse(value, out var id) => $"Guid.Parse(\"{id}\")",
-                _ => null,
-            };
-            return literal ?? throw new CliException($"--set {member.Name}={value} isn't a {member.Type} this writes; nothing was written. Fix: a value of an enum, a bool, a number, "
-                + $"text or a Guid; for any other, write the button by hand (docs/web.md#actions-on-a-live-lists-rows).");
-        }
+        private string Literal(ContractTypes.Member member, string value) =>
+            GenerateAction.Literal(_contracts, member, value, "write the button by hand (docs/web.md#actions-on-a-live-lists-rows)");
 
         public void Plan(GenerateAdapter.Plan plan)
         {
@@ -562,6 +539,35 @@ internal static partial class GenerateAction
 
         /// <summary>A sample's JSON as a URL carries it: text unquoted, a number as it is.</summary>
         private static string Plain(string json) => JsonDocument.Parse(json).RootElement is { ValueKind: JsonValueKind.String } text ? text.GetString()! : json;
+    }
+
+    /// <summary>Whether <c>--set</c> writes a value of the member's type, so a refusal may suggest it.</summary>
+    internal static bool Settable(ContractTypes contracts, ContractTypes.Member member) =>
+        member.Type.TrimEnd('?') is "string" or "bool" or "int" or "long" or "short" or "uint" or "ulong" or "ushort" or "byte" or "decimal" or "double" or "float" or "Guid"
+        || contracts.Find(member.Type)?.Kind == "enum";
+
+    /// <summary>A <c>--set</c> value, as C# writes it in the operation's member's type; <paramref name="byHand"/> is the Fix for a type it doesn't write.</summary>
+    internal static string Literal(ContractTypes contracts, ContractTypes.Member member, string value, string byHand)
+    {
+        var type = member.Type.TrimEnd('?');
+        var declared = contracts.Find(type);
+        if (declared?.Kind == "enum")
+        {
+            return declared.Values.Contains(value)
+                ? $"{type}.{value}"
+                : throw new CliException($"--set {member.Name}={value} isn't a {type}; nothing was written. Fix: one of {string.Join(", ", declared.Values)}.");
+        }
+        var literal = type switch
+        {
+            "string" => JsonSerializer.Serialize(value),
+            "bool" when value is "true" or "false" => value,
+            "int" or "long" or "short" or "uint" or "ulong" or "ushort" or "byte" when long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _) => value,
+            "decimal" or "double" or "float" when decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out _) => value + (type == "decimal" ? "m" : type == "float" ? "f" : ""),
+            "Guid" when Guid.TryParse(value, out var id) => $"Guid.Parse(\"{id}\")",
+            _ => null,
+        };
+        return literal ?? throw new CliException($"--set {member.Name}={value} isn't a {member.Type} this writes; nothing was written. Fix: a value of an enum, a bool, a number, "
+            + $"text or a Guid; for any other, {byHand}.");
     }
 
     private static string Said(IReadOnlyList<ContractTypes.Member> members) => members.Count == 0 ? "nothing" : string.Join(", ", members.Select(m => $"{m.Type} {m.Name}"));
