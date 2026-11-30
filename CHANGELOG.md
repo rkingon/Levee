@@ -73,7 +73,10 @@ the same point and read back with `IBilledSends`.
   two roles' grants on the queue, run after Levee's in one transaction. `dotnet levee db schema --jobs`, `db jobs-guard`
   and `db grants --jobs-role` print from the same definitions. In the alpha.5 trial both agents embedded what the tool
   printed as SQL resources in their Tool, which a Levee upgrade wouldn't refresh, since the definition was internal.
-  `db jobs-guard` now names the job table for processes' keys too, where Levee's schema is there.
+  `db jobs-guard` now names the job table for processes' keys too, where Levee's schema is there. `Grants` refuses a
+  role Postgres reads as someone else (`public`, which is every login, `current_user`, `session_user`, a `pg_` role),
+  and checks as it runs that both roles are logins of their own before granting anything; `db grants --jobs-role public`
+  says so instead of printing grants to every login.
 
 ### Levee.Testing
 - `AdapterOperation.Enter()` runs what follows as an External operation's handler, so a test of an adapter alone sends

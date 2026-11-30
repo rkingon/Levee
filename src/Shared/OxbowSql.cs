@@ -241,15 +241,47 @@ internal static class OxbowSql
         return Guard() + "\n" + ProcessJobTable(schema);
     }
 
-    /// <summary><see cref="Grants"/> for two roles named as Postgres writes them unquoted, never one role twice.</summary>
+    /// <summary>
+    /// <see cref="Grants"/> for two roles named as Postgres writes them unquoted, never one role twice nor a name Postgres
+    /// reads as a role specification (<c>public</c> is every login), and checked as the statement runs to be two login roles.
+    /// </summary>
     public static string Granted(string app, string jobs, string schema)
     {
         Named(app, nameof(app));
         Named(jobs, nameof(jobs));
         Named(schema, nameof(schema));
-        return app == jobs
-            ? throw new ArgumentException($"{app} can't be both: the app's role only enqueues, and the jobs role works the queue. Fix: a login of its own for the jobs role.", nameof(jobs))
-            : Grants(app, jobs, schema);
+        Role(app, nameof(app));
+        Role(jobs, nameof(jobs));
+        if (app == jobs)
+        {
+            throw new ArgumentException($"{app} can't be both: the app's role only enqueues, and the jobs role works the queue. Fix: a login of its own for the jobs role.", nameof(jobs));
+        }
+        return $"""
+            do $levee_roles$
+            begin
+              if not exists (select 1 from pg_catalog.pg_roles where rolname = '{app}' and rolcanlogin) then
+                raise exception 'The app''s role {app} isn''t a login role here'
+                  using hint = 'Fix: create role {app} login, a role of its own that owns nothing, then run the grants again.';
+              end if;
+              if not exists (select 1 from pg_catalog.pg_roles where rolname = '{jobs}' and rolcanlogin) then
+                raise exception 'The jobs role {jobs} isn''t a login role here'
+                  using hint = 'Fix: create role {jobs} login, a role of its own apart from the app''s, then run the grants again.';
+              end if;
+            end $levee_roles$;
+            {Grants(app, jobs, schema)}
+            """;
+    }
+
+    // What Postgres reads in a role's place as something else: every login, the session's own, or a reserved role.
+    private static readonly string[] Specifications = ["public", "current_user", "session_user", "current_role", "user", "none", "all"];
+
+    private static void Role(string name, string parameter)
+    {
+        if (Specifications.Contains(name, StringComparer.Ordinal) || name.StartsWith("pg_", StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"\"{name}\" isn't a role a grant can name: Postgres reads it as {(name == "public" ? "every login" : "a role specification or a reserved role")}. "
+                + "Fix: name the login role of its own the queue is granted to.", parameter);
+        }
     }
 
     // Where Levee's schema is there: the sweep of processes' keys reads only a job table the owner named.

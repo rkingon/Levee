@@ -54,7 +54,33 @@ public sealed class JobsSchemaTests
         Assert.Equal(1L, await count.ExecuteScalarAsync(ct));
     }
 
+    [Fact]
+    public async Task Grants_refuse_a_role_that_isnt_a_login_of_its_own_before_granting_anything()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var container = new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
+        await container.StartAsync(ct);
+        await using var connection = new NpgsqlConnection(container.GetConnectionString());
+        await connection.OpenAsync(ct);
+        await using (var setup = new NpgsqlCommand("create role app login password 'app'; create role queue_group nologin;\n" + LeveeSchema.Create() + "\n" + LeveeJobsSchema.Create(), connection))
+        {
+            await setup.ExecuteNonQueryAsync(ct);
+        }
+        await using var grants = new NpgsqlCommand(LeveeJobsSchema.Grants("app", "queue_group"), connection);
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => grants.ExecuteNonQueryAsync(ct));
+
+        Assert.Equal("The jobs role queue_group isn't a login role here", refused.MessageText);
+        await using var granted = new NpgsqlCommand("select count(*) from pg_policy where polname = 'levee_oxbow_worker'", connection);
+        Assert.Equal(0L, await granted.ExecuteScalarAsync(ct));
+    }
+
     [Theory]
+    [InlineData("app", "public")]
+    [InlineData("public", "jobs")]
+    [InlineData("current_user", "jobs")]
+    [InlineData("app", "session_user")]
+    [InlineData("app", "pg_read_all_data")]
     [InlineData("app", "app")]
     [InlineData("App", "jobs")]
     [InlineData("app", "jobs; drop table notes")]
