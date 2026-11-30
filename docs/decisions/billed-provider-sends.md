@@ -12,7 +12,11 @@ the operation's scope and principal; after it, its outcome (answered with a stat
 reached the vendor). The app reads them back through `IBilledSends`, held to its scope. The send id goes to the vendor in
 the action's `SendIdHeader`, where it names one. Levee sends a billed action again within the call only after an attempt
 that failed before the wire; one handed to the wire is answered, transient, for its caller to decide. `Billed` goes on
-any kind, `ByKey` included. No rule.
+any kind, `ByKey` included. No rule. What's held is one recorded call per attempt, its send id the same on every
+physical request of it: beneath every handler, .NET's own handler sends a request without a body again on a new
+connection when a pooled one closed before answering, which Levee can't turn off, and the vendor then receives one
+attempt twice under one send id. Reconciliation matches the vendor's bill by send id; a vendor that bills a transport's
+resend twice under one id is the one case the record can't prevent.
 
 **Why:** In alpha.4.1 the record was the app's: an internal operation of its own, dispatched from Composition before the
 call. Leaving it out compiled, and so did writing it after the vendor answered: in the alpha.5 trial one agent recorded
@@ -29,4 +33,6 @@ against a database without the record's table and writers, as it doesn't start a
 than refusing at the first billed send. No rule, because nothing in the code says a
 vendor bills, so leaving `Billed` off compiles whatever Levee holds, and the docs carry it. Not a fourth kind, which would
 hold an action to one send across every runner: a billed send's repeat costs, it doesn't act twice. What a send costs is
-apart from what it does: a vendor may hold a charge to its key and still bill each request.
+apart from what it does: a vendor may hold a charge to its key and still bill each request. A connection's failure isn't
+taken as proof nothing left, for the same reason .NET resends: a pooled connection that closed under a send may have
+carried it, so its failure is answered, never sent again within the call.
