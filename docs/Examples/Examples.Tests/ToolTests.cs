@@ -8,6 +8,28 @@ public sealed class ToolTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    /// <summary>A queue an earlier Oxbow made: the Tool takes it to this release's version before Levee's guard goes over it.</summary>
+    [Fact]
+    public async Task The_tool_brings_an_earlier_oxbows_queue_up_to_this_release_first()
+    {
+        await using var container = new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
+        await container.StartAsync(Ct);
+        var owner = container.GetConnectionString();
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(Ct);
+        var earlier = Oxbow.OxbowSchema.LatestVersion - 1;
+        await using (var setup = new NpgsqlCommand("create role app login password 'app' nosuperuser nobypassrls; create role jobs login password 'jobs' nosuperuser nobypassrls;\n"
+            + string.Join("\n", Oxbow.OxbowSchema.GetMigrations(0, earlier).Select(m => m.Sql)), connection))
+        {
+            await setup.ExecuteNonQueryAsync(Ct);
+        }
+
+        await OwnerWork.RunAsync(owner, "app", "jobs", [], Ct);
+
+        await using var version = new NpgsqlCommand("select max(version) from oxbow_migration", connection);
+        Assert.Equal(Oxbow.OxbowSchema.LatestVersion, (int)(await version.ExecuteScalarAsync(Ct))!);
+    }
+
     [Fact]
     public async Task The_tool_sets_up_a_fresh_database_seeds_its_first_operator_and_runs_again_as_a_deploy()
     {

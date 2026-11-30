@@ -98,7 +98,7 @@ the same point and read back with `IBilledSends`.
   and `db grants --jobs-role` print from the same definitions. In the alpha.5 trial both agents embedded what the tool
   printed as SQL resources in their Tool, which a Levee upgrade wouldn't refresh, since the definition was internal.
   `db jobs-guard` now names the job table for processes' keys too, where Levee's schema is there. The docs' Tool makes
-  Oxbow's side the first time and upgrades it after, and a test runs it against a fresh database, twice, as deploys do. `Grants` refuses a
+  Oxbow's side the first time and upgrades it after (Oxbow's own pending migrations first, then Levee's guard), and a test runs it against a fresh database, twice, as deploys do. `Grants` refuses a
   role Postgres reads as someone else (`public`, which is every login, `current_user`, `session_user`, a `pg_` role),
   and checks as it runs that both roles are logins of their own before granting anything; `db grants --jobs-role public`
   says so instead of printing grants to every login.
