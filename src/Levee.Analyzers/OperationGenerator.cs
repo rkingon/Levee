@@ -280,7 +280,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
             if (name is not null && string.IsNullOrWhiteSpace(name))
             {
                 Report("its [ProductEvent] name is empty, and downstream reports are keyed by it. Fix: name it as the reports call it, "
-                    + "[ProductEvent(\"Invoice Issued\")], or leave the name out for the type's own (an operation's: its catalog name)");
+                    + "[ProductEvent(\"<Your Event Name>\")], or leave the name out for the type's own (an operation's: its catalog name)");
                 continue;
             }
             if (Known.IsOperation(type))
@@ -307,7 +307,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
                 || type.ContainingType is not null || ShapeOf(type) != ContractLanguage.Shape.Record)
             {
                 Report($"a product event is a public sealed record of its members, top-level and not generic, which the catalog names by its type and the audit writes as an object. "
-                    + $"Fix: declare it as [ProductEvent] public sealed record {type.Name}(...), its members its parameters");
+                    + $"Fix: declare it as [ProductEvent] public sealed record {type.Name}(<YourMembers>), its members its parameters");
                 continue;
             }
             if (Untyped(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), "") is { } untyped)
@@ -327,7 +327,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
             foreach (var (type, _) in named.Skip(1))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.MalformedEvent, type.Locations.FirstOrDefault() ?? Location.None, type.ToDisplayString(),
-                    $"its event is named '{named.Key}', as {named.First().Type.ToDisplayString()}'s is, so downstream can't tell them apart. Fix: give each its own name, [ProductEvent(\"...\")]"));
+                    $"its event is named '{named.Key}', as {named.First().Type.ToDisplayString()}'s is, so downstream can't tell them apart. Fix: give each its own name, [ProductEvent(\"<Your Event Name>\")]"));
             }
         }
         return [.. declared.GroupBy(d => d.Name, StringComparer.Ordinal).Select(g => g.First().Type)];
@@ -402,7 +402,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
             if (count != 1)
             {
                 context.ReportDiagnostic(count == 0
-                    ? Diagnostic.Create(Descriptors.MissingHandler, op.Location, op.Name, op.Type.ToDisplayString())
+                    ? Missing(op)
                     : Diagnostic.Create(Descriptors.DuplicateHandler, op.Location, op.Name, op.Type.ToDisplayString(), count));
             }
         }
@@ -503,7 +503,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
             if (why is not null)
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.AdapterSetup, method.Locations.FirstOrDefault() ?? Location.None,
-                    $"{method.ContainingType.Name}.{method.Name}", why));
+                    $"{method.ContainingType.Name}.{method.Name}", why, method.Name));
                 continue;
             }
             found.Add((method, parameters[1].Type.NullableAnnotation == NullableAnnotation.Annotated));
@@ -568,7 +568,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
             if (count != 1)
             {
                 context.ReportDiagnostic(count == 0
-                    ? Diagnostic.Create(Descriptors.MissingHandler, op.Location, op.Name, op.Type.ToDisplayString())
+                    ? Missing(op)
                     : Diagnostic.Create(Descriptors.DuplicateHandler, op.Location, op.Name, op.Type.ToDisplayString(), count));
             }
         }
@@ -790,7 +790,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
                 var named = mine.Where(a => a.Name is not null).ToList();
                 problem = setting is not null ? "a set (Many) is served by every adapter, so no setting chooses one. Fix: remove SelectedBy, or drop Many if one adapter serves at a time"
                     : Known.DefaultAdapter(port) is { } fallback ? $"a set (Many) is served by every adapter, so there's no one adapter for Default '{fallback}' to stand in for. Fix: remove Default, or drop Many and add SelectedBy if one adapter serves at a time"
-                    : named.Count > 0 && named.Count < mine.Count ? "a routed set names every adapter, or none. Fix: name each [Adapter(\"...\")], or none of them"
+                    : named.Count > 0 && named.Count < mine.Count ? "a routed set names every adapter, or none. Fix: name each [Adapter(\"<your-adapter>\")], or none of them"
                     : named.GroupBy(a => a.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } twice ? $"two adapters are named '{twice.Key}'. Fix: give each a distinct name"
                     : null;
                 if (problem is not null)
@@ -815,20 +815,20 @@ public sealed class OperationGenerator : IIncrementalGenerator
             }
             if (setting is null && Known.DefaultAdapter(port) is not null)
             {
-                problem = "it has a Default but no SelectedBy, so there's no setting for it to stand in for. Fix: add [Port(SelectedBy = \"Section:Key\")], or drop Default";
+                problem = $"it has a Default but no SelectedBy, so there's no setting for it to stand in for. Fix: add [Port(SelectedBy = \"Providers:{Short(port)}\")], or drop Default";
             }
             else if (setting is null)
             {
-                problem = mine.Count > 1 ? $"{mine.Count} adapters, and nothing chooses between them. Fix: add [Port(SelectedBy = \"Section:Key\")] and name each [Adapter(\"...\")]; if all serve at once, declare [Port(Many = true)]"
-                    : mine[0].Name is { } named ? $"its adapter is named '{named}', but no setting chooses it. Fix: add [Port(SelectedBy = \"Section:Key\")], or drop the name if it's the only adapter there will be" : null;
+                problem = mine.Count > 1 ? $"{mine.Count} adapters, and nothing chooses between them. Fix: add [Port(SelectedBy = \"Providers:{Short(port)}\")] and name each [Adapter(\"<your-adapter>\")]; if all serve at once, declare [Port(Many = true)]"
+                    : mine[0].Name is { } named ? $"its adapter is named '{named}', but no setting chooses it. Fix: add [Port(SelectedBy = \"Providers:{Short(port)}\")], or drop the name if it's the only adapter there will be" : null;
             }
             else if (string.IsNullOrWhiteSpace(setting))
             {
-                problem = "SelectedBy is empty. Fix: name the configuration key that chooses the adapter, like Providers:HomePrices";
+                problem = $"SelectedBy is empty. Fix: name the configuration key that chooses the adapter, like Providers:{Short(port)}";
             }
             else if (mine.Any(a => string.IsNullOrWhiteSpace(a.Name)))
             {
-                problem = $"{setting} chooses its adapter, so each needs a name. Fix: name every adapter, [Adapter(\"...\")], with the value {setting} takes";
+                problem = $"{setting} chooses its adapter, so each needs a name. Fix: name every adapter, [Adapter(\"<your-adapter>\")], with the value {setting} takes";
             }
             else if (mine.GroupBy(a => a.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } twice)
             {
@@ -940,7 +940,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
             return declared is null
                 ? (here, "is written by a converter of its own, which no schema can read. Fix: say what it writes on the type, [ValueObject(typeof(string))] (with Format or Pattern if it has one)")
                 : !converted
-                    ? (here, "is a [ValueObject] with no converter of its own. Fix: put the converter that writes it as that scalar on the type, [JsonConverter(typeof(...))] beside [ValueObject]")
+                    ? (here, "is a [ValueObject] with no converter of its own. Fix: put the converter that writes it as that scalar on the type, [JsonConverter(typeof(<YourConverter>))] beside [ValueObject]")
                     : declared.ConstructorArguments.FirstOrDefault().Value is ITypeSymbol wire
                         && (wire is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : wire) is var scalar
                         ? scalar.TypeKind == TypeKind.Enum
@@ -1016,7 +1016,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
         if (positional.GroupBy(p => ContractShape.WireName(named, p), StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { } collide)
         {
             return (here, $"writes {string.Join(" and ", collide.Select(p => p.Name))} under one name, {collide.Key}, which the wire reads whatever its case, so "
-                + "it can't tell them apart. Fix: give each member a wire name of its own ([property: JsonPropertyName(...)])");
+                + "it can't tell them apart. Fix: give each member a wire name of its own ([property: JsonPropertyName(\"<your-wire-name>\")])");
         }
         if (ContractLanguage.RetiredProblem(choice: false, ContractShape.Retired(named), [.. positional.Select(p => (p.Name, ContractShape.WireName(named, p)))]) is { } retired)
         {
@@ -1656,6 +1656,18 @@ public sealed class OperationGenerator : IIncrementalGenerator
         $"[assembly: global::Levee.LeveeServes({string.Join(", ", operations.OrderBy(o => o.Name, StringComparer.Ordinal).Select(o => $"typeof({o.Type.ToDisplayString(Global)})"))})]";
 
     private static string Identifier(string name) => new(name.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray());
+
+    /// <summary>A port's name as its setting's key says it: IHomePrices is chosen by Providers:HomePrices.</summary>
+    private static string Short(INamedTypeSymbol port) =>
+        port.Name.Length > 1 && port.Name[0] == 'I' && char.IsUpper(port.Name[1]) ? port.Name.Substring(1) : port.Name;
+
+    /// <summary>LEVEE101, naming the handler the operation needs as it's declared, so the fix is the class to write.</summary>
+    private static Diagnostic Missing(OperationModel op)
+    {
+        var result = op.Result.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        var handler = op.Streams ? $"ISubscriptionHandler<{op.Type.Name}, {result}>" : $"IOperationHandler<{op.Type.Name}, {result}>";
+        return Diagnostic.Create(Descriptors.MissingHandler, op.Location, op.Name, op.Type.ToDisplayString(), op.Type.Name, handler);
+    }
 
     private sealed record OperationModel(INamedTypeSymbol Type, ITypeSymbol Result, string Name, string Access, string Summary, int Effects,
         int Idempotency, bool Platform, bool Internal, bool Streams, List<string> Metadata, List<string> Errors, bool CallerScoped, bool Unscoped,

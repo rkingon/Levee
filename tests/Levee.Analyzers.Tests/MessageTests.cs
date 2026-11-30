@@ -62,10 +62,10 @@ public sealed class MessageTests
         var messages = Rules.Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture)).ToList();
 
         Assert.Contains(messages, m => m.Contains("in a Projection project", StringComparison.Ordinal)
-            && m.Contains("MapSharedNote(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller)", StringComparison.Ordinal)
-            && m.Contains("a LinkPrincipal for that one note", StringComparison.Ordinal));
+            && m.Contains("<YourMapExtension>(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller)", StringComparison.Ordinal)
+            && m.Contains("a principal of the app's own for that one link (<YourLinkPrincipal>)", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("which a Tool may not use", StringComparison.Ordinal)
-            && m.Contains("call the Composition's registration alone (AddX), never its mapping (MapX)", StringComparison.Ordinal));
+            && m.Contains("call only the Composition's registration, its extension on IServiceCollection (services.<YourRegistration>()), never its mapping (app.<YourMapping>())", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -77,7 +77,7 @@ public sealed class MessageTests
 
         Assert.StartsWith("Fix: ", fix, StringComparison.Ordinal);
         Assert.Contains("through the LeveeClient", fix, StringComparison.Ordinal);
-        Assert.Contains("services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform)", fix, StringComparison.Ordinal);
+        Assert.Contains("services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>)", fix, StringComparison.Ordinal);
         Assert.Contains("a DelegatingHandler added to what that returns", fix, StringComparison.Ordinal);
     }
 
@@ -149,11 +149,11 @@ public sealed class MessageTests
         var missing = Fix("LEVEE023", "isn't written in the send with one");
 
         // A key of the thing's id alone makes every send about it one act: the second is answered as the first.
-        Assert.StartsWith("Fix: take the key as a parameter of the action, a send id naming the one send it's for (WithIdempotencyKey(sendId))", made, StringComparison.Ordinal);
-        Assert.Contains("(WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends", made, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: take the key as a parameter of the action, a send id naming the one send it's for (string sendId, then WithIdempotencyKey(sendId))", made, StringComparison.Ordinal);
+        Assert.Contains("(string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends", made, StringComparison.Ordinal);
         Assert.Contains("the entity's id alone only for an action meant once per entity, ever", made, StringComparison.Ordinal);
         Assert.Contains("the action's other parameters", made, StringComparison.Ordinal);
-        Assert.Contains("vendor.SendAsync(ProviderRequest.Post(\"charges\", charge).WithIdempotencyKey(sendId), ct)", missing, StringComparison.Ordinal);
+        Assert.Contains("{1}.SendAsync(ProviderRequest.Post(\"<your-path>\", <yourBody>).WithIdempotencyKey(<yourSendId>), ct)", missing, StringComparison.Ordinal);
         Assert.DoesNotContain("orderId", made + missing, StringComparison.Ordinal);
     }
 
@@ -163,7 +163,7 @@ public sealed class MessageTests
         var fix = Fix("LEVEE023", "which it {2}");
 
         Assert.StartsWith("Fix: take a key's parameters by value and never write them or their members in the action", fix, StringComparison.Ordinal);
-        Assert.Contains("WithIdempotencyKey(sendId)", fix, StringComparison.Ordinal);
+        Assert.Contains("WithIdempotencyKey({1})", fix, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -172,8 +172,8 @@ public sealed class MessageTests
         var fix = Fix("LEVEE023", "which may read another each run");
 
         Assert.StartsWith("Fix: take the stable key as a parameter", fix, StringComparison.Ordinal);
-        Assert.Contains("public sealed record Charge(string SendId)", fix, StringComparison.Ordinal);
-        Assert.Contains("WithIdempotencyKey(charge.SendId)", fix, StringComparison.Ordinal);
+        Assert.Contains("public sealed record {2}(string {3})", fix, StringComparison.Ordinal);
+        Assert.Contains("so {1} reads one (WithIdempotencyKey({1}))", fix, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -190,8 +190,8 @@ public sealed class MessageTests
     {
         var fix = Fix("LEVEE119", "context.Track is handed");
 
-        Assert.StartsWith("Fix: declare it in Contracts, [ProductEvent] public sealed record FirstInvoiceSent(Guid InvoiceId, int Cents)", fix, StringComparison.Ordinal);
-        Assert.Contains("context.Track(new FirstInvoiceSent(invoice.Id, invoice.Cents))", fix, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: declare it in Contracts, [ProductEvent] public sealed record {2}({3})", fix, StringComparison.Ordinal);
+        Assert.Contains("{4}.Track(new {2}({5}))", fix, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -199,24 +199,25 @@ public sealed class MessageTests
     {
         var fix = Fix("LEVEE119", "is compared to");
 
-        Assert.StartsWith("Fix: ask by type, e.Is<IssueInvoice>()", fix, StringComparison.Ordinal);
-        Assert.Contains("o.Filter.On<IssueInvoice>()", fix, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: ask by type, {2}.Is<{3}>()", fix, StringComparison.Ordinal);
+        Assert.Contains("o.Filter.On<{3}>()", fix, StringComparison.Ordinal);
     }
 
     [Fact]
     public void A_webs_rules_name_the_conventional_shape()
     {
-        Assert.Contains("export default class XName extends LeveeElement", Fix("LEVEE025", "makes this web interactive"), StringComparison.Ordinal);
-        Assert.Contains("a component marked [Fragment(\"/route\")]) that <HxRegion Get=\"@Name.For(...)\"> fetches", Fix("LEVEE025", "makes this web interactive"), StringComparison.Ordinal);
+        Assert.Contains("export default class <YourTag> extends LeveeElement", Fix("LEVEE025", "makes this web interactive"), StringComparison.Ordinal);
+        Assert.Contains("a component marked [Fragment(\"/<your-route>\")]) that <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> fetches", Fix("LEVEE025", "makes this web interactive"), StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeWeb<App>()", Fix("LEVEE025", "Razor Pages or MVC view"), StringComparison.Ordinal);
-        Assert.Contains("<HxRegion Get=\"@SalesReport.For(Team)\"><p>Counting...</p></HxRegion>", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
-        Assert.Contains("@inherits Fragment<SalesView> and its LoadAsync", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: render {1} at once, its stream rendering gone", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
+        Assert.Contains("<HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"><p>Loading</p></HxRegion>", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
+        Assert.Contains("@inherits Fragment<<YourData>> and its LoadAsync", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
         Assert.Contains("ui/src/main.css, under @layer components", Fix("LEVEE026", "is scoped CSS"), StringComparison.Ordinal);
-        Assert.Contains("@import \"./money.css\";", Fix("LEVEE026", "a stylesheet, from a script"), StringComparison.Ordinal);
+        Assert.Contains("@import \"{2}\";", Fix("LEVEE026", "a stylesheet, from a script"), StringComparison.Ordinal);
         Assert.StartsWith("Fix: add ui/src/elements/{0}.ts (in the app's shared Web project when more than one web shows it), export default class {2} extends LeveeElement", Fix("LEVEE027", "nothing ever defines it"), StringComparison.Ordinal);
         Assert.Contains("connected(signal)", Fix("LEVEE028"), StringComparison.Ordinal);
-        Assert.Contains("this.on({1}, 'type', listener)", Fix("LEVEE033"), StringComparison.Ordinal);
-        Assert.StartsWith("Fix: a web that has to run it in the browser raises its budget, levee({{ scriptBudget: n }}) in ui/vite.config.ts", Fix("LEVEE034"), StringComparison.Ordinal);
+        Assert.Contains("this.on({1}, {2}, {3})", Fix("LEVEE033"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: a web that has to run it in the browser raises its budget, levee({{ scriptBudget: {4} }}) in ui/vite.config.ts", Fix("LEVEE034"), StringComparison.Ordinal);
         Assert.Contains("move the heavy element to a page of its own, so only that page loads it, or use a lighter library", Fix("LEVEE034"), StringComparison.Ordinal);
     }
 
@@ -226,9 +227,9 @@ public sealed class MessageTests
         var fix = Fix("LEVEE036");
 
         Assert.StartsWith("Fix: derive Fragment<TData> and load in LoadAsync, which ends before the one render", fix, StringComparison.Ordinal);
-        Assert.Contains("protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct) => Platform.SendAsync(new ListNotes(Tenant), ct)", fix, StringComparison.Ordinal);
+        Assert.Contains("in {0}: @inherits Fragment<{2}> with protected override Task<Result<{2}>> LoadAsync(CancellationToken ct) => {3}.SendAsync({4}, ct)", fix, StringComparison.Ordinal);
         Assert.Contains("the markup reads Data, never null", fix, StringComparison.Ordinal);
-        Assert.Contains("a post's validation failure (or return Refuse(\"text\", \"...\")) is its form's Refused, 422", fix, StringComparison.Ordinal);
+        Assert.Contains("a post's validation failure (or return Refuse(\"<your-field>\", \"<your-message>\")) is its form's Refused, 422", fix, StringComparison.Ordinal);
         Assert.Contains("a component that sends nothing does its work in OnInitialized", fix, StringComparison.Ordinal);
     }
 
@@ -237,13 +238,13 @@ public sealed class MessageTests
     {
         var fix = Fix("LEVEE035", "by hand: htmx wired by strings");
 
-        Assert.StartsWith("Fix: let Levee.Web's components write it, to the URL the build writes for a fragment (a component marked [Fragment(\"/{{team}}/products/list\")], ProductList.For(team))", fix, StringComparison.Ordinal);
-        Assert.Contains("<HxRegion Get=\"@ProductList.For(Team)\"> fetches into itself (its content the first paint; Push=\"@ProductEvents.Changed\" morphs in what its page's stream pushes", fix, StringComparison.Ordinal);
-        Assert.Contains("<HxForm Post=\"@SaveNote.For(Tenant)\"> posts and is answered in its own place", fix, StringComparison.Ordinal);
-        Assert.Contains("<HxButton Post=\"@ArchiveNote.For(Tenant, note.Id)\"> sends one thing and morphs its region", fix, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: let Levee.Web's components write it, to the URL the build writes for {2}, the fragment marked [Fragment(\"{3}\")], {2}.For({4})", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxRegion Get=\"@{2}.For({4})\"> fetches into itself (its content the first paint; Push=\"@<YourEvent>\" morphs in what its page's stream pushes", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxForm Post=\"@{2}.For({4})\"> posts and is answered in its own place", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxButton Post=\"@{2}.For({4})\"> sends one thing and morphs its region", fix, StringComparison.Ordinal);
         Assert.Contains("yours to write are hx-target=\"this\" and hx-target=\"closest x-tag\"", fix, StringComparison.Ordinal);
-        Assert.Contains("<HxLive Stream=\"@($\"/{{Team}}/products/live\")\"> opens the page's one stream (sse-connect)", fix, StringComparison.Ordinal);
-        Assert.Contains("<HxFeed Html=\"@event\"> adds what it streams (sse-swap)", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxLive Stream=\"@<YourStreamUrl>\"> opens the page's one stream (sse-connect)", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxFeed Html=\"@<YourEvent>\"> adds what it streams (sse-swap)", fix, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -252,18 +253,18 @@ public sealed class MessageTests
         var fix = Fix("LEVEE035", "declares an HxEvent");
 
         Assert.StartsWith("Fix: declare it once, made from its name, its detail a record of what TypeScript reads as it's sent", fix, StringComparison.Ordinal);
-        Assert.Contains("public static readonly HxEvent<NoteSaved> Saved = new(\"note-saved\");", fix, StringComparison.Ordinal);
-        Assert.Contains("Http.Response.Trigger(NoteEvents.Saved, new NoteSaved(...))", fix, StringComparison.Ordinal);
+        Assert.Contains("public static readonly HxEvent<{4}> {3} = new(\"{5}\");", fix, StringComparison.Ordinal);
+        Assert.Contains("Http.Response.Trigger({2}.{3}, new {4}(<YourValues>))", fix, StringComparison.Ordinal);
         Assert.Contains("ui/.levee/events.d.ts", fix, StringComparison.Ordinal);
     }
 
     [Fact]
     public void A_fragment_the_build_cant_write_a_url_for_is_told_its_conventional_shape()
     {
-        Assert.Contains("@attribute [Fragment(\"/{{team}}/products/list\")] with [Parameter] public string Team {{ get; set; }} = \"\"", Fix("LEVEE035", "so the build can't write its URL"), StringComparison.Ordinal);
+        Assert.Contains("@attribute [Fragment(\"/{{<yourValue>}}/<your-path>\")] with [Parameter] public string <YourValue> {{ get; set; }} = \"\"; the build writes {0}.For(<yourValue>)", Fix("LEVEE035", "so the build can't write its URL"), StringComparison.Ordinal);
         Assert.StartsWith("Fix: declare it on the component itself, by that name, as a type a route carries: [Parameter] public string {3} {{ get; set; }}", Fix("LEVEE035", "'s route names"), StringComparison.Ordinal);
         Assert.Contains("value object that parses, IParsable<T>", Fix("LEVEE035", "'s route names"), StringComparison.Ordinal);
-        Assert.StartsWith("Fix: call the URL the build writes for the fragment, ProductList.For(team)", Fix("LEVEE035", "makes a fragment's URL by hand"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: call the URL the build writes for the fragment, {1}.For({3}), on the component marked [Fragment(\"{2}\")]", Fix("LEVEE035", "makes a fragment's URL by hand"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -283,7 +284,7 @@ public sealed class MessageTests
     {
         var fix = Fix("LEVEE028");
 
-        Assert.Contains("Chart.register(...) or dayjs.extend(...) goes in the connected hook of the element that uses it, where registering again is a no-op", fix, StringComparison.Ordinal);
+        Assert.Contains("Chart.register or dayjs.extend goes in the connected hook of the element that uses it, where registering again is a no-op", fix, StringComparison.Ordinal);
     }
 
     [Fact]

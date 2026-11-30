@@ -87,7 +87,7 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
                 }
                 else if (Views.Contains(name))
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebViews, invocation.Syntax.GetLocation(), $"{name}()"));
+                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebViews, invocation.Syntax.GetLocation(), $"{name}()", "<YourPage>"));
                 }
                 break;
             case IPropertyReferenceOperation { Property: { ContainingType.Name: "RenderMode" } property } reference
@@ -110,7 +110,7 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
                 && attribute.ApplicationSyntaxReference is { } syntax)
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebStreamRendering,
-                    Location.Create(syntax.SyntaxTree, syntax.Span), context.Symbol.Name));
+                    Location.Create(syntax.SyntaxTree, syntax.Span), context.Symbol.Name, context.Symbol.Name));
             }
         }
     }
@@ -122,7 +122,7 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
             && string.Equals(text, text.ToLowerInvariant(), StringComparison.Ordinal) && !Known.IsLeveeGenerated(context.Operation.Syntax.SyntaxTree))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.HtmxByHand, context.Operation.Syntax.GetLocation(),
-                $"A string in {Path.GetFileName(context.Operation.Syntax.SyntaxTree.FilePath)}", $"\"{text}\""));
+                [$"A string in {Path.GetFileName(context.Operation.Syntax.SyntaxTree.FilePath)}", $"\"{text}\"", .. NoFragment]));
         }
     }
 
@@ -139,7 +139,7 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
         }
         if (name.EndsWith(".cshtml", StringComparison.OrdinalIgnoreCase))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebViews, Whole(path), name));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebViews, Whole(path), name, Path.GetFileNameWithoutExtension(name)));
             return;
         }
         if (Markup.IsElement(path))
@@ -163,7 +163,7 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
         }
         foreach (Match streamed in StreamRendering.Matches(source))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebStreamRendering, At(path, text, streamed), name));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebStreamRendering, At(path, text, streamed), name, Path.GetFileNameWithoutExtension(name)));
         }
         foreach (Match script in BlazorScript.Matches(source))
         {
@@ -172,11 +172,11 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
         foreach (var (element, attribute) in Htmx.ByHand(source, web.Prefixes))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.HtmxByHand, At(path, text, attribute.Start, attribute.End - attribute.Start),
-                $"{name}'s <{element}>", source.Substring(attribute.Start, attribute.End - attribute.Start)));
+                [$"{name}'s <{element}>", source.Substring(attribute.Start, attribute.End - attribute.Start), .. Reached(context.Compilation, attribute.Value)]));
         }
         foreach (Match quoted in Htmx.Quoted.Matches(source))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.HtmxByHand, At(path, text, quoted), $"A string in {name}", quoted.Value));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.HtmxByHand, At(path, text, quoted), [$"A string in {name}", quoted.Value, .. NoFragment]));
         }
         foreach (Match found in Tag.Matches(source))
         {
@@ -185,6 +185,85 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
             if (!Reserved.Contains(tag) && web.Prefixes.Contains(prefix) && !web.Elements.Contains(tag))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebTagWithoutElement, At(path, text, found), tag, prefix, ClassName(tag)));
+            }
+        }
+    }
+
+    /// <summary>LEVEE035's fragment, its route and its URL's values, where what was written by hand names none.</summary>
+    private static readonly object[] NoFragment = ["<YourFragment>", "/<your-route>", "<YourRouteValues>"];
+
+    /// <summary>
+    /// The fragment a URL written by hand reaches, for LEVEE035's fix to name: its type, its route, and the values the URL
+    /// fills its For with, a segment written <c>@Team</c> or <c>@(note.Id)</c> as that expression and a literal one as text.
+    /// </summary>
+    private static object[] Reached(Compilation compilation, string? url)
+    {
+        var path = url?.Trim().Split('?', '#')[0] ?? "";
+        if (!path.StartsWith("/", StringComparison.Ordinal) || compilation.GetTypeByMetadataName("Levee.Web.FragmentAttribute") is not { } marker)
+        {
+            return NoFragment;
+        }
+        var written = path.Substring(1).Split('/');
+        foreach (var (type, route) in Fragments(compilation.GlobalNamespace, marker))
+        {
+            var segments = route.Substring(1).Split('/');
+            if (segments.Length != written.Length)
+            {
+                continue;
+            }
+            var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var matches = true;
+            for (var i = 0; i < segments.Length && matches; i++)
+            {
+                if (segments[i].StartsWith("{", StringComparison.Ordinal) && segments[i].EndsWith("}", StringComparison.Ordinal))
+                {
+                    values[segments[i].Substring(1, segments[i].Length - 2).Split(':')[0]] = written[i];
+                }
+                else
+                {
+                    matches = string.Equals(segments[i], written[i], StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            if (!matches)
+            {
+                continue;
+            }
+            var parameters = type.GetMembers("For").OfType<IMethodSymbol>().FirstOrDefault(m => m.IsStatic)?.Parameters.Select(p => (p.Name, (ITypeSymbol?)p.Type))
+                ?? values.Keys.Select(k => (k, (ITypeSymbol?)null));
+            var arguments = parameters.Select(p => values.TryGetValue(p.Item1, out var value) ? Argument(value, p.Item2) : "<YourRouteValues>");
+            return [type.Name, route, string.Join(", ", arguments)];
+        }
+        return NoFragment;
+    }
+
+    /// <summary>A URL's segment as C#: <c>@Team</c> is Team, <c>@(note.Id)</c> is note.Id, and literal text a string where the For takes one.</summary>
+    private static string Argument(string segment, ITypeSymbol? type) =>
+        segment.StartsWith("@(", StringComparison.Ordinal) && segment.EndsWith(")", StringComparison.Ordinal) ? segment.Substring(2, segment.Length - 3)
+        : segment.StartsWith("@", StringComparison.Ordinal) ? segment.Substring(1)
+        : type is null || type.SpecialType == SpecialType.System_String ? Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(segment, quote: true)
+        : $"<Your{type.Name}>";
+
+    /// <summary>Every [Fragment] component the web can reach, its own and its shared Web projects', with its route.</summary>
+    private static IEnumerable<(INamedTypeSymbol Type, string Route)> Fragments(INamespaceSymbol root, INamedTypeSymbol marker)
+    {
+        var pending = new Stack<INamespaceOrTypeSymbol>([root]);
+        while (pending.Count > 0)
+        {
+            var at = pending.Pop();
+            if (at is INamespaceSymbol space)
+            {
+                foreach (var inner in space.GetNamespaceMembers().Where(n => !(space.IsGlobalNamespace && n.Name is "System" or "Microsoft" or "Internal" or "Windows")))
+                {
+                    pending.Push(inner);
+                }
+            }
+            foreach (var type in at.GetTypeMembers())
+            {
+                if (type.GetAttributes().FirstOrDefault(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, marker))?.ConstructorArguments.FirstOrDefault().Value is string route
+                    && route.StartsWith("/", StringComparison.Ordinal))
+                {
+                    yield return (type, route);
+                }
             }
         }
     }
