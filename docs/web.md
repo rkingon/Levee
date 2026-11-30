@@ -441,7 +441,9 @@ app.MapPost("/{tenant}/notes", async (string tenant, [FromForm] Guid id, [FromFo
 <!-- end-snippet -->
 
 - **`LeveeResults.Answer(result, ok, invalid)`** answers a success through `ok`, a validation failure through `invalid`
-  (the form again, its error from the platform's `Error`), and any other failure as `LeveeResults.Failure(error)`.
+  (the form again, its error from the platform's `Error`: `Message`, and each field's in `Fields`, an
+  `IReadOnlyDictionary<string, IReadOnlyList<string>>` by the field's path), and any other failure as
+  `LeveeResults.Failure(error)`.
 - **A failure, to htmx,** is the problem (`application/problem+json`) at its kind's status, which `<levee-failure>`
   shows with its trace. Signed out, the page reloads so the sign-in takes over. **To a whole page** it's the status
   alone, for the app's status pages (`UseStatusCodePagesWithReExecute`).

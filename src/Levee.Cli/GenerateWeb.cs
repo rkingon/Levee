@@ -466,6 +466,8 @@ internal static partial class GenerateWeb
                         <meta charset="utf-8" />
                         <meta name="viewport" content="width=device-width, initial-scale=1" />
                         <title>{App.Name}: {Name}</title>
+                        @* No icon until the brand has one: the browser asks for no /favicon.ico, which nothing serves. *@
+                        <link rel="icon" href="data:," />
                         <ThemeVariables Theme="Brand.Theme" />
                         <ViteAssets />
                     </head>

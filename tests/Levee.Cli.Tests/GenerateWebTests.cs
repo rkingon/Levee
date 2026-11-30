@@ -51,6 +51,8 @@ public sealed class GenerateWebTests : IDisposable
         Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "ui", "src", "elements", "acme-count.ts")));
         Assert.Contains("<acme-time><time", Read("src", "Acme.Billing.Admin", "Components", "PingAnswer.razor"), StringComparison.Ordinal);
         Assert.Contains("<PageWide />", Read("src", "Acme.Billing.Site", "Components", "App.razor"), StringComparison.Ordinal);
+        // A fresh web's console has no 404: the browser asks for no /favicon.ico.
+        Assert.Contains("<link rel=\"icon\" href=\"data:,\" />", Read("src", "Acme.Billing.Site", "Components", "App.razor"), StringComparison.Ordinal);
         Assert.Contains(".AddHttpMessageHandler<ForwardCredentials>()", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("public sealed class ForwardCredentials", Read("src", "Acme.Billing.Web", "ForwardCredentials.cs"), StringComparison.Ordinal);
         Assert.Contains("node_modules/", Read(".gitignore"), StringComparison.Ordinal);
@@ -102,6 +104,19 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Equal(root, Read("package.json"));
         Assert.Contains("update  pnpm-workspace.yaml", output, StringComparison.Ordinal);
         Assert.Contains("commit pnpm-lock.yaml, at the app's root", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_shared_projects_own_packages_join_the_workspace_with_the_next_web()
+    {
+        await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--no-build");
+        await File.WriteAllTextAsync(Path.Combine(App, "src", "Acme.Billing.Web", "ui", "package.json"), """{ "name": "acme-billing-web", "private": true }""",
+            TestContext.Current.CancellationToken);
+
+        var (code, _, error) = await Run(App, "generate", "web", "Admin");
+
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal("packages:\n  - src/Acme.Billing.Site/ui\n  - src/Acme.Billing.Web/ui\n  - src/Acme.Billing.Admin/ui\n", Read("pnpm-workspace.yaml"));
     }
 
     [Fact]

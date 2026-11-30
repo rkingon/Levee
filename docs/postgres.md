@@ -119,6 +119,42 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
 `tests/Levee.IntegrationTests/PostgresFixture.cs` is the whole setup, run against Postgres 16 and 17 in CI; `Levee.Testing`
 runs the same for an app's own tests ([Testing](testing.md)).
 
+## Migrations
+
+A migration is EF Core's, written by `dotnet ef` from the context in the Adapters project and run as the owner. Once per
+app, the tool, pinned beside `levee.cli` in the app's tool manifest, and EF's design package in the Adapters project,
+where the context is:
+
+```sh
+dotnet tool install dotnet-ef --version "10.*"                                     # .config/dotnet-tools.json, restored with dotnet tool restore
+dotnet add src/Acme.Billing.Adapters package Microsoft.EntityFrameworkCore.Design  # PrivateAssets="all": the tool's, never the app's
+```
+
+`dotnet ef` makes the context without starting the Host (whose composition needs the runtime role's connection), from a
+design-time factory beside it:
+
+<!-- snippet: postgres-design-time -->
+```csharp
+// For dotnet ef alone: a migration is written from the model, with no database, so nothing connects here.
+internal sealed class DesignTimeAppDbContext : IDesignTimeDbContextFactory<AppDbContext>
+{
+    public AppDbContext CreateDbContext(string[] args) => new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql("Host=localhost").Options);
+}
+```
+<!-- end-snippet -->
+
+Then each change to the model is a migration, with the policy of each table it adds written into it
+(`EnableScopeIsolation`, as [above](#you-write); the first also `AddLeveeSchema()`):
+
+```sh
+dotnet ef migrations add Notes --project src/Acme.Billing.Adapters --startup-project src/Acme.Billing.Adapters
+```
+
+It's applied as the owner, never the runtime role, which can't create what it only uses: the app's Tool project
+(`dotnet levee new --tool`, `ConnectionStrings__Owner=... dotnet run --project src/Acme.Billing.Tool`, which runs
+`MigrateAsync`), or `dotnet ef database update --connection "<the owner's>"` by hand, then the runtime role's grants
+again (`dotnet levee db grants`) for the tables it added. `Levee.Testing` applies them the same way for a test.
+
 ## The runtime role
 
 The app connects as a role that is no superuser, owns nothing and doesn't bypass row-level security, granted only what
