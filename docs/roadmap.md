@@ -10,12 +10,23 @@ What's planned for the next releases; each item becomes a decision in `docs/deci
 
 Fixes from the alpha.5 published trial.
 
-- **A billed send records itself.** A `[ProviderAction(..., Billed = true)]` send is recorded by Levee.Http, not the
-  app: before the wire, an attempt row (provider, action, operation, scope, subject, a send id) committed in a unit of
-  work of its own, under the operation's scope; after it, the outcome (answered, failed, may have reached the vendor);
-  read back for reconciliation. Trials have recorded it only once the vendor answered (alpha.3, alpha.3.1) or rebuilt the
-  shape from Levee's source (alpha.5), and leaving it out compiles. The general shape, a record that outlives its
-  operation's rollback (an internal operation sent from Composition), gets a compiled example beside it.
+- **A billed send records itself:** built, [its decision](decisions/billed-provider-sends.md). A
+  `[ProviderAction(..., Billed = true)]` send from an operation's handler commits its record before it leaves, in a
+  transaction of its own under the operation's scope, and its outcome after; `IBilledSends` reads them back, and
+  `SendIdHeader` sends the id to the vendor. One outside any handler is refused (a test of an adapter alone records it
+  with `Levee.Testing`'s recorder), and a Host with a billed action doesn't start until the database has the record.
+- **A record that outlives its operation's rollback, compiled:** docs, [its decision](decisions/vendor-call-record-as-internal-operation.md).
+  An internal operation a Composition class sends as the system, the caller's subject in its input, with an example
+  and a test in `docs/Examples`.
+- **A link's route in the Host:** open, [its decision](decisions/link-route-in-the-host.md); the docs say the token
+  is the caller's principal, in a Host too.
+- **A send id made where it's sent:** open, [its decision](decisions/key-made-where-its-sent.md); the docs say the
+  operation that decides to send makes it, and their own example does.
+- **A stale refusal isn't logged as a failed query:** built.
+- **The brief's unlisted needs are Levee's gaps, not features to leave out:** built.
+- **Product events lead with what's already there:** built; staff left out by `WithoutSubjects(SubjectKind.Operator)`,
+  and LEVEE119 refuses a subject's kind compared by its text.
+- **An API reference:** built, generated from each package's public API and XML docs.
 
 ## 0.0.1-alpha.6
 
