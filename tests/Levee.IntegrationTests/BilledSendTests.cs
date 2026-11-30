@@ -163,6 +163,23 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal(sendId, await postgres.TextAsync("select id::text from levee_billed_send where scope = $1", tenant));
     }
 
+    /// <summary>A lookup is a read in the catalog, whatever its vendor bills: the record is Levee's write, in a transaction of its own.</summary>
+    [Fact]
+    public async Task A_read_only_operation_makes_a_billed_read_and_its_record_commits()
+    {
+        using var host = Build();
+        var (tenant, ada) = NewTenant();
+        _wire.Answers("p-1", 2.5m);
+        var descriptor = host.Services.GetRequiredService<OperationCatalog>().Find(typeof(ReadMeter))!;
+
+        var read = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadMeter(tenant, "p-1"), ada, Ct);
+
+        Assert.True(descriptor.ReadOnly);
+        Assert.Equal(Effects.Read, descriptor.Effects);
+        Assert.Equal(2.5m, read.Value);
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_billed_send where scope = $1 and outcome = 'answered'", tenant));
+    }
+
     [Fact]
     public async Task A_billed_send_stays_recorded_when_its_operation_rolls_back()
     {

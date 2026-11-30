@@ -40,7 +40,9 @@ the same point and read back with `IBilledSends`.
   to. A Host that registers a billed action doesn't start until the database has the record's table and writers, granted
   to the runtime role (a startup check). Each billed send costs two commits, on a connection apart from the operation's. In the
   alpha.5 trial, one agent recorded each billed lookup only once the vendor answered, so a crash between the charge and
-  the record lost it, and leaving the record out compiled.
+  the record lost it, and leaving the record out compiled. An operation that only reads (`Effects.Read`, read-only in
+  Postgres) makes a billed `Acts.Reads` send and its record commits: a lookup stays a read in the catalog, where the
+  alpha.5 trial's agent declared its price lookup a write for its own ledger's sake.
 
 ### Levee.EntityFrameworkCore
 - `LeveeSchema.Create`/`Upgrade` add `levee_billed_send`, forced row-level security held to the scope, which the runtime
