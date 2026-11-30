@@ -491,6 +491,32 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   holds a web's own code, and what a library renders into children the element owns is the library's. The docs' web
   shows one, `<x-editor>` over Preact (about 6 KB gzipped), compiled and built with the rest
   ([the decision](docs/decisions/web-editor-heavy-screens.md)).
+- **`dotnet levee dev` provisions a development database.** A fresh two-web scaffold started under `dev` died with
+  `ArgumentNullException (Host)` on its empty connection strings, and reaching a first page meant the owner's SQL, two
+  logins, the schema, migrations and grants by hand. Now a Host `dev` runs in Development with no
+  `ConnectionStrings:Postgres` of its own gets a Postgres in Docker named for the app (`levee-<app>-dev`, its data in a
+  volume of that name, on `127.0.0.1` at a port from 5433 up remembered in `.levee/dev-ports.json`), set up every run as
+  its owner sets one up, by the steps `Levee.Testing` runs (now one definition): the roles `app` and `jobs`, Levee's
+  schema made or upgraded and Oxbow's tables installed or migrated (unless the app's migrations make them), the app's
+  migrations by its Tool or else `dotnet ef database update` (only those pending), then the job table and the grants.
+  Each Host is given `ConnectionStrings__Postgres` and, with jobs, `ConnectionStrings__Jobs` as those roles; one line
+  says what was done. A table no policy holds is listed with `db isolate`'s and `db share`'s commands, never isolated
+  by guess. Docker missing or not running fails the run with its `Fix:`; a connection string a Host has is its own;
+  `--no-database` opts out and `--reset-database` removes the container and its volume first
+  ([Postgres](docs/postgres.md#in-development), [the decision](docs/decisions/dev-provisions-a-database.md)).
+- **A Host with no connection string refuses to start with a `Fix:`** naming `ConnectionStrings:Postgres` or
+  `ConnectionStrings:Jobs`, pointing at `dotnet levee dev` in Development and the `db` commands elsewhere, rather than
+  Npgsql's `ArgumentNullException`: the context's connection is checked with the rest at start
+  (Levee.EntityFrameworkCore's `NoConnection`), and Oxbow's data source as it's made, before any start check, since its
+  worker is made first (Levee.Oxbow's). The scaffold reads an unset connection string as empty rather than throwing as
+  it composes, so the start's refusal is the one message.
+- **`dotnet levee check` beside two webs.** A web's analyzed build writes its shared Web project's static web assets
+  cache (`rpswa.dswa.cache.json`, in `obj/levee-check`), even with `--no-dependencies`, so two webs analyzed at once
+  raced on it and one came back incomplete. Projects that reference one with static web assets are analyzed one at a
+  time; the rest still run side by side. Its test holds every project's usual `bin` and `obj` untouched, the shared
+  library's included.
+- `dotnet levee dev` runs from the app's real path, as `check` does: through a link (macOS's `/tmp` and `/var`) Razor
+  named a web's components by a path the build didn't share, and its webs didn't compile.
 
 ## 0.0.1-alpha.5.1 (2026-11-30)
 

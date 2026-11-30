@@ -307,7 +307,18 @@ trigger ([Product events](events.md#two-sources)).
 
 ## The dev loop
 
-`dotnet watch` on the web is the development command. In Development the host runs the web's Vite (installing when its
+One command to a signed-in page: `dotnet levee dev` at the app's root, with Docker running and nothing configured. It
+installs the webs' packages, builds, starts the app's development Postgres and sets it up as its owner would (the roles,
+Levee's schema, Oxbow's tables, the app's migrations, the grants: [Postgres](postgres.md#in-development)), gives the Host
+its connection strings, and runs the Host and every web under `dotnet watch`. Once each listens it lists where; open a
+web, sign in at `/_levee/sign-in` with a subject and a tenant, and a page sends a member's operations through the Host,
+in that tenant, on that database. It says what it did to the database in one line:
+
+```text
+Postgres: levee-acme-billing-dev on 127.0.0.1:5433, made, migrated (Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted); Host connects as app, its jobs as jobs. dotnet levee dev --reset-database starts it empty.
+```
+
+`dotnet watch` on one web is the development command too. In Development the host runs the web's Vite (installing when its
 `node_modules` has no Vite, where its lockfile is, with the manager it names) and serves it from its own origin under
 `/_vite/`, its HMR websocket included: a change to a `.razor` file reloads the page through `dotnet watch`, a change to
 a script or a stylesheet through Vite. Vite's output is the host's log, and it stops with the host. `dotnet levee dev`

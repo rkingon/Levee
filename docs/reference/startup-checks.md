@@ -292,7 +292,7 @@ The jobs role … reaches the app's tables (…), where Oxbow's worker needs onl
 ### No connection
 
 ```text wrap
-Oxbow's data source, …, has no database to connect to: its connection string is unset or names no server (…), so the Host doesn't start. Fix: in Development, run dotnet levee dev, which starts a Postgres for the app in Docker, migrates it as the owner and sets ConnectionStrings:Postgres and ConnectionStrings:Jobs for each Host it runs; elsewhere, set …, a login granted by what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.
+Oxbow's data source, …, has no database to connect to: its connection string is unset or names no server (…), so the Host doesn't start. Fix: in Development, run dotnet levee dev, which starts a Postgres for the app in Docker, migrates it as the owner and sets ConnectionStrings:Postgres and ConnectionStrings:Jobs for each Host it runs; elsewhere, set …, a login granted by what dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role> prints.
 ```
 
 ### No jobs role
