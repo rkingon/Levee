@@ -227,8 +227,9 @@ of the audit still moves its cursor.
 - `Committed()` or `Observed()`: by source. A committed-only drain has no buffer at all.
 - `Outcomes(ProductEventOutcome.Ok, ...)`.
 - `WithoutSubjects(SubjectKind.Operator)`: not what the platform's own operators did (the company's staff, acting in a
-  customer's scope), as their principal declares them (`Principal.Kind`); an event no principal ran is kept. Never
-  `e.SubjectKind != "operator"`, which LEVEE119 refuses, and never a flag of the app's own on its records.
+  customer's scope), as their principal declares them (`Principal.Kind`, which the app's operator principal overrides);
+  an event no principal ran is kept. A drain of the operators' work alone asks `Where(e => e.By(SubjectKind.Operator))`.
+  Never `e.SubjectKind == "operator"`, which LEVEE119 refuses, and never a flag of the app's own on its records.
 - `Where(e => ...)`: the app's own condition (a scope), asking `e.Is<CreateNote>()`, never comparing `e.Operation` to a
   name.
 

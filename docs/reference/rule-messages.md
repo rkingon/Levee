@@ -402,5 +402,5 @@ ProductEvent.… is compared to "…", a name written by hand: a typo compiles, 
 ```
 
 ```text wrap
-ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, and the filter it's in keeps or leaves out everything without a word. Fix: select by Levee's enum on the drain, o.Filter.WithoutSubjects(SubjectKind.Operator), which leaves out the platform's own operators (the company's staff) as their principal declares them, never a flag of the app's own
+ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, and the filter it's in keeps or leaves out everything without a word. Fix: ask by Levee's enum, e.By(SubjectKind.Operator) (or !e.By(...)), as the principal declares it, never a flag of the app's own; to leave a kind out of a drain altogether (the company's own staff), o.Filter.WithoutSubjects(SubjectKind.Operator)
 ```

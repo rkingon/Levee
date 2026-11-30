@@ -34,6 +34,7 @@ Levee.BilledSend.Subject.init -> void
 Levee.DrainFilter.WithoutSubjects(params Levee.SubjectKind[]! kinds) -> Levee.DrainFilter!
 Levee.IBilledSends
 Levee.IBilledSends.ListAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!>!
+Levee.ProductEvent.By(Levee.SubjectKind kind) -> bool
 override Levee.BilledSend.Equals(object? obj) -> bool
 override Levee.BilledSend.GetHashCode() -> int
 override Levee.BilledSend.ToString() -> string!

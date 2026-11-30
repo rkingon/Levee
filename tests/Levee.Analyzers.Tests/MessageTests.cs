@@ -165,7 +165,8 @@ public sealed class MessageTests
     {
         var fix = Fix("LEVEE119", "a kind written by hand");
 
-        Assert.StartsWith("Fix: select by Levee's enum on the drain, o.Filter.WithoutSubjects(SubjectKind.Operator)", fix, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: ask by Levee's enum, e.By(SubjectKind.Operator) (or !e.By(...))", fix, StringComparison.Ordinal);
+        Assert.Contains("to leave a kind out of a drain altogether (the company's own staff), o.Filter.WithoutSubjects(SubjectKind.Operator)", fix, StringComparison.Ordinal);
         Assert.Contains("never a flag of the app's own", fix, StringComparison.Ordinal);
     }
 

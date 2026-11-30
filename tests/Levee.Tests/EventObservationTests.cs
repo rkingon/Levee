@@ -320,6 +320,10 @@ public sealed class EventObservationTests
         Assert.All(new[] { "user", "anonymous", "system", null }, kind => Assert.True(filter.Takes(By(kind))));
         Assert.True(new DrainFilter().Takes(By("operator")));
         Assert.True(filter.Takes(By("operator") with { Kind = ObservedFacts.DroppedKind }));
+        Assert.True(By("operator").By(SubjectKind.Operator));
+        Assert.False(By("user").By(SubjectKind.Operator));
+        Assert.False(By(null).By(SubjectKind.User));
+        Assert.True(new DrainFilter().Where(e => e.By(SubjectKind.Operator)).Takes(By("operator")));
     }
 
     [Fact]

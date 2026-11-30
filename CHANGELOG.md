@@ -8,14 +8,17 @@ Until then, a Host that registers a `[ProviderAction(..., Billed = true)]` actio
 `LeveeSchema.Upgrade` and the grants; one built but never started refuses its first operation the same way, answered
 `internal`, before anything is sent. A billed send from outside any operation's handler (an access policy, an admission,
 a hosted loop, a Tool) is now refused: send it from the handler of the operation that needs it. A test of an adapter
-alone that sends one registers `services.AddLeveeBilledSendRecorder()` (`Levee.Testing`). An app that recorded its billed
+alone that sends one registers `services.AddLeveeBilledSendRecorder()` (`Levee.Testing`). A drain's predicate that
+compares `ProductEvent.SubjectKind` to text (`e.SubjectKind == "operator"`) now fails the build (LEVEE119): ask
+`e.By(SubjectKind.Operator)`, or leave the kind out with `o.Filter.WithoutSubjects(...)`. An app that recorded its billed
 sends itself (an internal operation sent from Composition before the call) can drop that record: Levee's is written at
 the same point and read back with `IBilledSends`.
 
 ### Levee
 - `DrainFilter.WithoutSubjects(SubjectKind.Operator)` leaves the platform's own operators (the company's staff) out of a
-  drain, as their principal declares them; an event no principal ran is kept. LEVEE119 refuses `ProductEvent.SubjectKind`
-  compared to a kind's text, with that as its fix, as it refuses an operation's name compared by hand. The events guide
+  drain, as their principal declares them; an event no principal ran is kept. `ProductEvent.By(SubjectKind.Operator)`
+  asks it of one event, either way. LEVEE119 refuses `ProductEvent.SubjectKind` compared to a kind's text, with those as
+  its fix, as it refuses an operation's name compared by hand. The events guide
   and the brief lead with what's already there: every operation is its event, `Track` only for a milestone, staff left
   out by their kind. In the alpha.5 trial one agent tracked events restating its operations, filtered its warehouse to
   them alone (so no operation reached it) and kept a flag of its own to leave staff out; the other compared the kind's

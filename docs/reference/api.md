@@ -517,6 +517,7 @@ there to write it with.
 - `Aggregates { get; init; } -> System.Collections.Generic.IReadOnlyList<Levee.ProductEventAggregate!>!`: The aggregates a committed write saved.
 - `AppVersion { get; init; } -> string?`: The release that wrote it (`LeveeOptions.AppVersion`).
 - `At { get; init; } -> System.DateTimeOffset`: When: the time of a committed write's transaction, or an observed call's start.
+- `By(Levee.SubjectKind kind) -> bool`: Whether a principal of `kind` ran it (`SubjectKind.Operator`, the platform's own staff): what a drain's predicate asks, either way, instead of comparing `ProductEvent.SubjectKind`'s text. An event no principal ran is by none.
 - `Credential { get; init; } -> string?`: How the principal was established (`CredentialKind`): `none`, `session`, `api_key`, `token`. A job's is its enqueuer's.
 - `DurationMs { get; init; } -> double?`: How long an observed call took; null for a committed one, which the audit doesn't time.
 - `Entry { get; init; } -> string?`: What dispatched it: `http`, `mcp`, `job`, `process`, `operation` (another's handler), `subscription` (a stream's handler), `check` (an access policy or admission), or `app` (the app's own code).

@@ -109,6 +109,13 @@ public sealed record ProductEvent
     /// </summary>
     public bool Is<T>()
         where T : class => EventFacts.Is(this, typeof(T));
+
+    /// <summary>
+    /// Whether a principal of <paramref name="kind"/> ran it (<see cref="SubjectKind.Operator"/>, the platform's own staff):
+    /// what a drain's predicate asks, either way, instead of comparing <see cref="SubjectKind"/>'s text. An event no principal
+    /// ran is by none.
+    /// </summary>
+    public bool By(Levee.SubjectKind kind) => SubjectKind == EventFacts.Name(kind);
 }
 
 /// <summary>Where a product event was read from.</summary>

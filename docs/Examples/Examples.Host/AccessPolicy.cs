@@ -7,7 +7,11 @@ namespace Examples.Host;
 // Public, as a principal the Host's tests send as is.
 public sealed record Member(string Subject, string Tenant) : Principal(Subject);
 
-internal sealed record Operator(string Subject) : Principal(Subject);
+internal sealed record Operator(string Subject) : Principal(Subject)
+{
+    // The company's own staff: what their work is recorded as, and left out of a drain of what customers did.
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
 
 internal static class Authentication
 {
