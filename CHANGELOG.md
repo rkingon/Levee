@@ -52,6 +52,11 @@ the same point and read back with `IBilledSends`.
   is otherwise refused.
 
 ### Levee.Cli
+- The brief, its Needs page and the scaffold's `AGENTS.md` say a need the brief doesn't list is Levee's gap, not the
+  app's: build every feature, a feature the index doesn't name in its words (an email, a text message) is most often a
+  need it does (a vendor's API over HTTP), and one with no shape is built from the shapes there are and named as a gap.
+  They used to say "name it as a gap rather than build one", which an agent in the alpha.5 trial read as leaving the
+  app's emails unsent.
 - `dotnet levee generate adapter --billed` writes a test that registers the recorder and asserts each send was recorded
   as answered, and adds `Levee.Testing` to the Test project where it isn't referenced.
 - `dotnet levee brief`, its Needs page and the scaffold's `AGENTS.md` ask for the shape as Levee writes it: each need's

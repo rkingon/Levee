@@ -28,6 +28,18 @@ internal static partial class Brief
         .Single(a => a.Key == "LeveeSource").Value!;
 
     /// <summary>
+    /// What a need the brief doesn't list means, said alike wherever an agent starts: Levee has no shape for it, not that the
+    /// app goes without it. An agent read "name it as a gap rather than build one" as leaving a feature out.
+    /// </summary>
+    public const string Unlisted = """
+        The brief lists Levee's shapes, not the app's features: build everything the app needs. A feature the index doesn't
+        name in its own words (an email, a text message, a payment) is most often a need it does name (a vendor's API over
+        HTTP, work after a commit); one with no shape at all is still built, from the shapes there are (an operation, a port
+        and its adapter, a job), and its missing shape named as Levee's gap. Never leave a feature out because the brief
+        doesn't name it, nor build a framework's kind of shape (a pipeline, a ledger, a dispatcher) around it.
+        """;
+
+    /// <summary>
     /// The brief's one ask beyond its shapes, said alike wherever an agent starts (the brief, its page, a scaffold's
     /// AGENTS.md): many ways compile, and only the conventional one is the same in every app.
     /// </summary>
@@ -115,9 +127,10 @@ internal static partial class Brief
 
             Read this before designing anything. Every need an app meets is indexed first, with the shape Levee has for it;
             each then has an entry with that shape in full and where it's documented, then every rule the build holds, with
-            its fix. A need not listed has no shape in Levee yet: name it as a gap rather than build one. This is the brief
-            of the version the app pins, so it changes when the tool does. Every page and rule, as one markdown file:
-            {Site}llms-full.txt
+            its fix. This is the brief of the version the app pins, so it changes when the tool does. Every page and rule, as
+            one markdown file: {Site}llms-full.txt
+
+            {Unlisted}
 
             {Idiomatic(Source)}
 

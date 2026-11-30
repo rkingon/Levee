@@ -70,9 +70,10 @@ internal static partial class ReferencePages
 
             {Marker("each [Brief] in Levee's packages and the tool")}
 
-            What `dotnet levee brief` prints, as a page: each need an app meets, what to write for it, and where it's documented. A
-            need not listed has no shape in Levee yet: name it as a gap rather than build one. Inside an app, the pinned tool's
-            `dotnet levee brief` is the version the app is on.
+            What `dotnet levee brief` prints, as a page: each need an app meets, what to write for it, and where it's documented.
+            Inside an app, the pinned tool's `dotnet levee brief` is the version the app is on.
+
+            {Brief.Unlisted}
 
             {Brief.Idiomatic("this version's tag of https://github.com/rkingon/Levee.")}
 

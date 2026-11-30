@@ -2,9 +2,14 @@
 
 <!-- generated from each [Brief] in Levee's packages and the tool by tests/Levee.Docs.Tests: LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it. -->
 
-What `dotnet levee brief` prints, as a page: each need an app meets, what to write for it, and where it's documented. A
-need not listed has no shape in Levee yet: name it as a gap rather than build one. Inside an app, the pinned tool's
-`dotnet levee brief` is the version the app is on.
+What `dotnet levee brief` prints, as a page: each need an app meets, what to write for it, and where it's documented.
+Inside an app, the pinned tool's `dotnet levee brief` is the version the app is on.
+
+The brief lists Levee's shapes, not the app's features: build everything the app needs. A feature the index doesn't
+name in its own words (an email, a text message, a payment) is most often a need it does name (a vendor's API over
+HTTP, work after a commit); one with no shape at all is still built, from the shapes there are (an operation, a port
+and its adapter, a job), and its missing shape named as Levee's gap. Never leave a feature out because the brief
+doesn't name it, nor build a framework's kind of shape (a pipeline, a ledger, a dispatcher) around it.
 
 Write each need in the shape it names, as Levee's own code writes it: its types, its names, the project it lives in
 and how it's wired, never an equivalent of your own. The build refuses many wrong shapes, not all, so one that
