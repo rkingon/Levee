@@ -35,7 +35,15 @@ public sealed class BuiltSample : IAsyncLifetime
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed partial class SampleWebTests(BuiltSample built) : IClassFixture<BuiltSample>
+/// <summary>The tests of the sample web, its build made once for all of them, and the browsers that open it.</summary>
+[CollectionDefinition(Name)]
+public sealed class SampleWeb : ICollectionFixture<BuiltSample>, ICollectionFixture<Browser.Browsers>
+{
+    public const string Name = "The sample web";
+}
+
+[Collection(SampleWeb.Name)]
+public sealed partial class SampleWebTests(BuiltSample built)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

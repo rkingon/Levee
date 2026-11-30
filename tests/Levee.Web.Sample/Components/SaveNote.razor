@@ -16,6 +16,11 @@
             _refused = Http.Refuse("text", "Write something first.");
             return;
         }
+        if (Text.Length > 140)
+        {
+            _refused = Http.Refuse("text", "Keep it to 140 characters.");
+            return;
+        }
         Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
             .Trigger(NoteEvents.Saved, new NoteSaved(Text, Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length, ["sample"], null));
     }

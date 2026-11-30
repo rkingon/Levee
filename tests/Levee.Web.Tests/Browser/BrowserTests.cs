@@ -1,0 +1,196 @@
+using Microsoft.Playwright;
+using WebSample.Contracts;
+using static Microsoft.Playwright.Assertions;
+
+namespace Levee.Web.Tests.Browser;
+
+/// <summary>
+/// The sample web in Chromium, Firefox and WebKit, served over HTTP as it runs: the runtime's morph policy, its live page,
+/// its 422 and focus, its view transitions, and what HTML does with no script, as a browser does them.
+/// </summary>
+[Collection(SampleWeb.Name)]
+public sealed class BrowserTests(BuiltSample built, Browsers browsers)
+{
+    private Task<SamplePage> OpenAsync(string engine, BrowserPlatform? platform = null) => SamplePage.OpenAsync(built, browsers, engine, platform);
+
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_focused_button_whose_action_changes_takes_the_label_and_URL_a_click_and_a_push_bring(string engine)
+    {
+        await using var sample = await OpenAsync(engine);
+        var page = sample.Page;
+        var id = sample.Platform.First;
+        await page.GotoAsync("/");
+        var pin = page.Locator($"#notes button[hx-post='/notes/{id}/pin']");
+        await Expect(pin).ToHaveTextAsync("Pin");
+        await sample.Platform.Opened;
+
+        await pin.FocusAsync();
+        Assert.EndsWith($"/notes/{id}/pin", await PostedAsync(page, () => page.Keyboard.PressAsync("Enter")), StringComparison.Ordinal);
+        var focused = page.Locator("#notes button:focus");
+        await Expect(focused).ToHaveTextAsync("Unpin");
+        await Expect(focused).ToHaveAttributeAsync("hx-post", $"/notes/{id}/unpin");
+
+        await sample.Platform.ChangeElsewhereAsync(notes => notes[0] = notes[0] with { Pinned = false });
+        await Expect(focused).ToHaveTextAsync("Pin");
+        await Expect(focused).ToHaveAttributeAsync("hx-post", $"/notes/{id}/pin");
+
+        await sample.Platform.ChangeElsewhereAsync(notes => notes[0] = notes[0] with { Pinned = true });
+        await Expect(focused).ToHaveTextAsync("Unpin");
+        // What it sends is the URL the push brought, not the one it was first bound to.
+        Assert.EndsWith($"/notes/{id}/unpin", await PostedAsync(page, () => page.Keyboard.PressAsync("Enter")), StringComparison.Ordinal);
+        await Expect(focused).ToHaveTextAsync("Pin");
+        Assert.Empty(sample.Thrown);
+        Assert.Empty(sample.Logged);
+    }
+
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_fragment_whose_platform_call_is_slow_is_shown_whole_once_it_answers(string engine)
+    {
+        await using var sample = await OpenAsync(engine, new BrowserPlatform { ListDelay = TimeSpan.FromSeconds(2) });
+        var page = sample.Page;
+        var region = page.Locator("[data-levee-region]");
+
+        var answered = page.WaitForResponseAsync(r => r.Request.Method == "GET" && new Uri(r.Url).AbsolutePath == "/notes");
+        await page.GotoAsync("/");
+        await Expect(region).ToBeEmptyAsync();
+        var response = await answered;
+        var fragment = (await response.TextAsync()).Trim();
+
+        Assert.Equal(200, response.Status);
+        Assert.StartsWith("<ul id=\"notes\"", fragment, StringComparison.Ordinal);
+        Assert.EndsWith("</ul>", fragment, StringComparison.Ordinal);
+        Assert.DoesNotContain("blazor-ssr", fragment, StringComparison.Ordinal);
+        await Expect(region.Locator("> ul#notes > li")).ToHaveCountAsync(1);
+        await Expect(region).ToContainTextAsync("Ship it");
+        await Expect(page.Locator("[data-failure]")).ToBeHiddenAsync();
+        Assert.Empty(sample.Thrown);
+        Assert.Empty(sample.Logged);
+    }
+
+    [Theory(Skip = "A post fragment renders its region's fragment as its own call starts, so a slow write answers with the list from before it: fixed by fragments that load first (alpha.6's Load step)."),
+        MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_post_fragment_whose_platform_call_is_slow_answers_with_what_its_call_did(string engine)
+    {
+        await using var sample = await OpenAsync(engine, new BrowserPlatform { PinDelay = TimeSpan.FromSeconds(1) });
+        var page = sample.Page;
+        await page.GotoAsync("/");
+        var answered = page.WaitForResponseAsync(r => r.Request.Method == "POST");
+
+        await page.Locator("#notes button[hx-post$='/pin']").ClickAsync();
+
+        Assert.Equal(200, (await answered).Status);
+        await Expect(page.Locator("#notes button", new() { HasText = "Unpin" })).ToBeVisibleAsync();
+        Assert.Empty(sample.Thrown);
+        Assert.Empty(sample.Logged);
+    }
+
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_push_into_an_open_page_updates_it_with_no_fetch_of_its_own(string engine)
+    {
+        await using var sample = await OpenAsync(engine);
+        var page = sample.Page;
+        await page.GotoAsync("/");
+        await Expect(page.Locator("#notes > li")).ToHaveCountAsync(1);
+        await sample.Platform.Opened;
+        var before = sample.Requests.Count;
+
+        await sample.Platform.ChangeElsewhereAsync(notes => notes.Add(new NoteView(Guid.NewGuid(), "Written in another tab", DateTimeOffset.UtcNow)));
+
+        await Expect(page.Locator("#notes > li")).ToHaveCountAsync(2);
+        await Expect(page.Locator("#notes")).ToContainTextAsync("Written in another tab");
+        Assert.Empty(sample.Requests.Skip(before));
+        Assert.Empty(sample.Thrown);
+        Assert.Empty(sample.Logged);
+    }
+
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_form_refused_keeps_what_was_typed_and_focuses_the_invalid_field(string engine)
+    {
+        await using var sample = await OpenAsync(engine);
+        var page = sample.Page;
+        await page.GotoAsync("/");
+        var typed = string.Join(' ', Enumerable.Repeat("much too long", 12));
+        await page.Locator("#text").FillAsync(typed);
+
+        var refused = page.WaitForResponseAsync(r => r.Request.Method == "POST" && new Uri(r.Url).AbsolutePath == "/notes");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Save" }).ClickAsync();
+
+        Assert.Equal(422, (await refused).Status);
+        var field = page.Locator("#text");
+        await Expect(field).ToHaveAttributeAsync("aria-invalid", "true");
+        await Expect(field).ToBeFocusedAsync();
+        await Expect(field).ToHaveValueAsync(typed);
+        await Expect(page.Locator("#text-error")).ToHaveTextAsync("Keep it to 140 characters.");
+        Assert.Empty(sample.Thrown);
+        // The browser's own note of the refusal's status is all it logs.
+        Assert.All(sample.Logged, line => Assert.Contains("422", line, StringComparison.Ordinal));
+    }
+
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_navigation_that_cuts_a_swaps_view_transition_short_is_no_page_error(string engine)
+    {
+        await using var sample = await OpenAsync(engine);
+        var page = sample.Page;
+        var id = sample.Platform.First;
+        await page.GotoAsync("/");
+        await Expect(page.Locator($"#notes button[hx-post='/notes/{id}/pin']")).ToBeVisibleAsync();
+        // A boosted navigation started as the swap's transition starts, so the navigation's own transition skips it.
+        await page.EvaluateAsync("""
+            () => document.addEventListener('htmx:beforeTransition', () => document.querySelector('a[hx-boost]').click(), { once: true })
+            """);
+
+        var navigated = page.WaitForResponseAsync(r => r.Request.Method == "GET" && new Uri(r.Url).AbsolutePath == "/");
+        await page.Locator($"#notes button[hx-post='/notes/{id}/pin']").ClickAsync();
+        await navigated;
+
+        await Expect(page.Locator("#notes button", new() { HasText = "Unpin" })).ToBeVisibleAsync();
+        await page.WaitForTimeoutAsync(500);
+        Assert.Empty(sample.Thrown);
+        Assert.Empty(sample.Logged);
+    }
+
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_menu_and_a_dialog_open_and_close_as_HTML_says_with_no_script(string engine)
+    {
+        await using var sample = await OpenAsync(engine);
+        var page = sample.Page;
+        await page.GotoAsync("/");
+        var menu = page.Locator("#page-menu");
+        var opens = page.GetByRole(AriaRole.Button, new() { Name = "Menu" });
+
+        await opens.ClickAsync();
+        await Expect(menu).ToBeVisibleAsync();
+        await page.Keyboard.PressAsync("Escape");
+        await Expect(menu).ToBeHiddenAsync();
+        await opens.ClickAsync();
+        await Expect(menu).ToBeVisibleAsync();
+        await page.Locator("h1").ClickAsync();
+        await Expect(menu).ToBeHiddenAsync();
+
+        var about = page.Locator("#about");
+        var shows = page.GetByRole(AriaRole.Button, new() { Name = "About" });
+        await shows.ClickAsync();
+        await Expect(about).ToBeVisibleAsync();
+        Assert.True(await about.EvaluateAsync<bool>("dialog => dialog.matches(':modal')"));
+        // closedby="any": a click outside it, on its backdrop, closes it; so does Escape, and its own button.
+        var box = (await about.BoundingBoxAsync())!;
+        await page.Mouse.ClickAsync(box.X + box.Width + 20, box.Y + box.Height + 20);
+        await Expect(about).ToBeHiddenAsync();
+        await shows.ClickAsync();
+        await page.Keyboard.PressAsync("Escape");
+        await Expect(about).ToBeHiddenAsync();
+        await shows.ClickAsync();
+        await about.GetByRole(AriaRole.Button, new() { Name = "Close" }).ClickAsync();
+        await Expect(about).ToBeHiddenAsync();
+        Assert.Empty(sample.Thrown);
+        Assert.Empty(sample.Logged);
+    }
+
+    /// <summary>The URL `act` made the page post to.</summary>
+    private static async Task<string> PostedAsync(IPage page, Func<Task> act)
+    {
+        var posted = page.WaitForRequestAsync(r => r.Method == "POST");
+        await act();
+        return (await posted).Url;
+    }
+}

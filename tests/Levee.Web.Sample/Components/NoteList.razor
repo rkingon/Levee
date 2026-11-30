@@ -6,6 +6,15 @@
     {
         <li class="rounded-card bg-card p-4 text-card-foreground">
             @note.Text
+            @* One button whose label and URL change with the note: a morph brings both, focused or not. *@
+            @if (note.Pinned)
+            {
+                <HxButton Post="@Unpin.For(note.Id)" class="text-sm text-muted-foreground">Unpin</HxButton>
+            }
+            else
+            {
+                <HxButton Post="@Pin.For(note.Id)" class="text-sm text-muted-foreground">Pin</HxButton>
+            }
             <HxButton Post="@Archive.For(note.Id)" Confirm="Archive this note?" class="text-sm text-muted-foreground">Archive</HxButton>
         </li>
     }
