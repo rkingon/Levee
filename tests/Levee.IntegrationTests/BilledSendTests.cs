@@ -483,7 +483,8 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
     [Fact]
     public async Task A_billed_send_whose_record_would_resolve_another_target_is_never_sent()
     {
-        using var host = Build(database: services =>
+        using var logs = new Logs();
+        using var host = Build(logs: logs, database: services =>
         {
             services.AddSingleton(_ => new NpgsqlDataSourceBuilder(postgres.App)
                 .UsePhysicalConnectionInitializer(c => Initialize(c).GetAwaiter().GetResult(), Initialize).Build());
@@ -495,6 +496,7 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
         var read = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadMeter(tenant, "p-1"), ada, Ct);
 
         Assert.Equal(LeveeErrors.Internal, read.Error?.Code);
+        Assert.Contains(logs.Entries, e => e.Exception?.Message.Contains("its search path is \"$user\", public, not public", StringComparison.Ordinal) == true);
         Assert.Empty(_wire.Sent);
         Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_billed_send where scope = $1", tenant));
 
@@ -502,6 +504,31 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
         {
             await using var path = new NpgsqlCommand("set search_path = public", connection);
             await path.ExecuteNonQueryAsync();
+        }
+    }
+
+    /// <summary>An initializer of the app's sets the session's time zone and date style: the same server, its start the same instant.</summary>
+    [Fact]
+    public async Task A_billed_send_is_recorded_when_the_apps_sessions_keep_another_time_zone()
+    {
+        using var host = Build(database: services =>
+        {
+            services.AddSingleton(_ => new NpgsqlDataSourceBuilder(postgres.App)
+                .UsePhysicalConnectionInitializer(c => Initialize(c).GetAwaiter().GetResult(), Initialize).Build());
+            services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        });
+        var (tenant, ada) = NewTenant();
+        _wire.Answers("p-1", 1m);
+
+        var read = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadMeter(tenant, "p-1"), ada, Ct);
+
+        Assert.True(read.IsSuccess, read.Error?.Message);
+        Assert.Equal($"meter|reading|probe.meter_read|{ada.Subject}|answered|200|-|true|1", await RowAsync(tenant));
+
+        static async Task Initialize(NpgsqlConnection connection)
+        {
+            await using var zone = new NpgsqlCommand("set timezone = 'Pacific/Kiritimati'; set datestyle = 'German, DMY'", connection);
+            await zone.ExecuteNonQueryAsync();
         }
     }
 

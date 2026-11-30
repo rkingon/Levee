@@ -104,7 +104,7 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
     private static async Task ScopeAsync(NpgsqlConnection connection, NpgsqlTransaction tx, WorkScope scope, object operations, CancellationToken ct)
     {
         await using var set = new NpgsqlCommand("""
-            select inet_server_addr()::text, inet_server_port()::text, pg_postmaster_start_time()::text, current_database()::text, current_user::text,
+            select inet_server_addr()::text, inet_server_port()::text, extract(epoch from pg_postmaster_start_time())::text, current_database()::text, current_user::text,
               current_setting('search_path')
             from (select set_config('levee.scope', $1, true), set_config('levee.platform', $2, true)) as scoped
             """, connection, tx)
@@ -115,12 +115,17 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
         await read.ReadAsync(ct);
         string? Text(int column) => read.IsDBNull(column) ? null : read.GetString(column);
         var here = new IsolationTarget(Text(0), Text(1), Text(2)!, Text(3)!, Text(4)!, Text(5)!);
-        if (!here.Equals(operations))
+        var theirs = (IsolationTarget)operations;
+        // The server's start as an instant (its epoch), never as text, which follows the session's TimeZone and DateStyle.
+        var differs = new (string Field, string? Here, string? Theirs)[]
+            {
+                ("server", $"{here.Address}:{here.Port}", $"{theirs.Address}:{theirs.Port}"), ("server's start", here.Started, theirs.Started),
+                ("database", here.Database, theirs.Database), ("role", here.Role, theirs.Role), ("search path", here.SearchPath, theirs.SearchPath),
+            }
+            .Where(f => !string.Equals(f.Here, f.Theirs, StringComparison.Ordinal)).ToList();
+        if (differs.Count > 0)
         {
-            var theirs = (IsolationTarget)operations;
-            throw new InvalidOperationException(BilledSendChecks.Elsewhere.Format(
-                $"{here.Database} as {here.Role} on {here.Address}:{here.Port}, search path {here.SearchPath}",
-                $"{theirs.Database} as {theirs.Role} on {theirs.Address}:{theirs.Port}, search path {theirs.SearchPath}"));
+            throw new InvalidOperationException(BilledSendChecks.Elsewhere.Format(string.Join("; ", differs.Select(f => $"its {f.Field} is {f.Here}, not {f.Theirs}"))));
         }
     }
 
@@ -192,7 +197,7 @@ internal static class BilledSendChecks
         + "Fix: read it in an operation's handler, or an IAdmission of it: a tenant's reads its own sends, a platform operation's every scope's.");
 
     public static readonly RunTimeCheck Elsewhere = new("Vendor calls",
-        "A billed send's record would be written to {0}, where the operation's own transaction is on {1}: the record goes where the operation's data is, so nothing is sent. "
+        "A billed send's record would be written somewhere else than the operation's own transaction is ({0}): the record goes where the operation's data is, so nothing is sent. "
         + "Fix: name the app's host, database, role and search path in its connection string, not a physical connection initializer or a list of hosts, so a connection made from it reaches what the operation's does.");
 
     public static readonly RunTimeCheck Unacknowledged = new("Vendor calls",
