@@ -40,6 +40,11 @@ the same point and read back with `IBilledSends`.
   role reads and adds to only through `levee_billed_send_begin` (stamped with the transaction's time) and
   `levee_billed_send_end` (an outcome set once); `Grants` grants them, and `AddLeveePostgres` registers the recorder and
   `IBilledSends`. `dotnet levee db schema` and `Levee.Testing`'s database include it.
+- A stale edit refused as its versioned root loads (`store.stale`) is no longer logged by EF Core as a failed query
+  (`fail: Microsoft.EntityFrameworkCore.Query[10100]`, with its stack) before Levee's own line: `AddLeveePostgres` gives
+  the context an `IExceptionDetector` that takes that refusal, alone, for what EF logs a cancelled query as. Any other
+  exception a query throws is logged as before. Every app logged an error on an ordinary conflict, as the alpha.5 trial's
+  two did.
 
 ### Levee.Testing
 - `services.AddLeveeBilledSendRecorder()` records billed vendor sends in memory, in place of the database's record, and

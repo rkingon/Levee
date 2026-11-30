@@ -32,7 +32,8 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IAggregateHistory, PostgresAggregateHistory<TContext>>();
         services.AddScoped<IBilledSends, PostgresBilledSends<TContext>>();
         services.AddSingleton<IBilledSendLedger, PostgresBilledSendLedger<TContext>>();
-        services.ConfigureDbContext<TContext>(o => o.AddInterceptors(OutsideOperationGuard.Instance, Aggregates.Instance));
+        services.ConfigureDbContext<TContext>(o => o.AddInterceptors(OutsideOperationGuard.Instance, Aggregates.Instance)
+            .ReplaceService<Microsoft.EntityFrameworkCore.Storage.IExceptionDetector, LeveeExceptionDetector>());
         // The guard is on TContext alone: a second context would reach the database around every operation.
         services.AddSingleton<IValidateOptions<OneContext>>(provider =>
             new OneContextValidation(services, typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>(), Validated.Log(provider)));

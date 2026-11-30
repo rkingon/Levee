@@ -858,7 +858,7 @@ internal sealed class Aggregates : SaveChangesInterceptor, IMaterializationInter
     [System.Diagnostics.CodeAnalysis.DoesNotReturn]
     private static void Stale(Unit unit, Identity named, uint version)
     {
-        var stale = new DbUpdateConcurrencyException(
+        var stale = new StaleRootException(
             $"{named.Type.ClrType.Name} was at version {version} when it was seen, not {unit.Expected}, the one its caller saw: it changed since.");
         unit.Failure ??= ExceptionDispatchInfo.Capture(stale);
         throw stale;
@@ -1731,3 +1731,21 @@ internal readonly record struct AuditedAggregate(string Relation, string Id)
 /// changed, removed), and each property that write set, from what to what, as stored; a secret or personal one by its marker.
 /// </summary>
 internal sealed record AuditedPart(AuditedAggregate Root, string Relation, string Id, string Change, string Changes);
+
+/// <summary>
+/// A versioned root seen at another version than its caller's, refused as it loads: an ordinary conflict, answered
+/// <c>store.stale</c>, never a failure of the query it was read by.
+/// </summary>
+internal sealed class StaleRootException(string message) : DbUpdateConcurrencyException(message);
+
+/// <summary>
+/// EF's own judgment of a cancellation (its internal detector's, which Npgsql keeps), and Levee's stale refusal with it, so
+/// EF logs that as it logs a cancelled query: otherwise every exception a query's enumeration throws is logged at Error,
+/// with its stack, as a failure of the query (Query[10100]), which a conflict every app meets isn't. Every other exception
+/// is judged as EF judges it, so a real query failure is logged as before.
+/// </summary>
+internal sealed class LeveeExceptionDetector : Microsoft.EntityFrameworkCore.Storage.IExceptionDetector
+{
+    public bool IsCancellation(Exception exception, CancellationToken cancellationToken = default) =>
+        exception is OperationCanceledException or StaleRootException || cancellationToken.IsCancellationRequested;
+}

@@ -529,7 +529,7 @@ public sealed class ConcurrencyTests(PostgresFixture postgres) : IClassFixture<P
         }
 
         Assert.Null(await LoadAsync(version));
-        Assert.IsType<DbUpdateConcurrencyException>(await LoadAsync(version - 1));
+        Assert.IsAssignableFrom<DbUpdateConcurrencyException>(await LoadAsync(version - 1));
     }
 
     [Fact]
