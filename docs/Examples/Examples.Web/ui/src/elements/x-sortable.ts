@@ -15,10 +15,4 @@ export default class XSortable extends LeveeElement {
     signal.addEventListener('abort', () => sortable.destroy());
   }
 }
-
-declare global {
-  interface HTMLElementTagNameMap {
-    'x-sortable': XSortable;
-  }
-}
 // end-snippet

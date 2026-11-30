@@ -48,10 +48,4 @@ export default class XChart extends LeveeElement {
     chart.update();
   }
 }
-
-declare global {
-  interface HTMLElementTagNameMap {
-    'x-chart': XChart;
-  }
-}
 // end-snippet

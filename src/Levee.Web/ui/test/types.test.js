@@ -11,13 +11,14 @@ const levee = dirname(here);
 const made = [];
 after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
-/** A web's ui/ with Levee's .levee as its build copies it in, these packages' node_modules, and its own files. */
+/** A web's ui/ with Levee's .levee as its build copies it in (declaring no element), these packages' node_modules, and its own files. */
 function ui(files, { packages = true } = {}) {
   const dir = join(mkdtempSync(join(tmpdir(), 'levee-types-')), 'ui');
   made.push(dirname(dir));
   mkdirSync(join(dir, '.levee'), { recursive: true });
   cpSync(join(levee, 'runtime'), join(dir, '.levee', 'runtime'), { recursive: true });
   cpSync(join(levee, 'tsconfig.base.json'), join(dir, '.levee', 'tsconfig.base.json'));
+  writeFileSync(join(dir, '.levee', 'elements.d.ts'), 'export {};\n');
   if (packages) symlinkSync(join(levee, 'node_modules'), join(dir, 'node_modules'), 'junction');
   writeFileSync(join(dir, 'package.json'), '{ "type": "module" }');
   for (const [path, text] of Object.entries(files)) {

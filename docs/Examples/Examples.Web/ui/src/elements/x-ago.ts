@@ -23,10 +23,4 @@ export default class XAgo extends LeveeElement {
     this.every(30_000, say);
   }
 }
-
-declare global {
-  interface HTMLElementTagNameMap {
-    'x-ago': XAgo;
-  }
-}
 // end-snippet

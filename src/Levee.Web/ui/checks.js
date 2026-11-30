@@ -423,7 +423,10 @@ export function checkModule(code, file, what = {}) {
   return problems;
 }
 
-/** An element file's shape: a valid tag for a name, its default export a class extending LeveeElement named for the tag. */
+/**
+ * An element file's shape: a valid tag for a name, its default export a class extending LeveeElement named for the tag, and
+ * no HTMLElementTagNameMap of its own, which the build writes for every element (ui/.levee/elements.d.ts).
+ */
 function checkElement(program, code, file, tag) {
   const problems = [];
   const expected = tagName.test(tag) ? className(tag) : '<YourTag>';
@@ -459,11 +462,8 @@ function checkElement(program, code, file, tag) {
     }
   }
   walk(program, (node) => {
-    if (node.type === 'TSInterfaceDeclaration' && node.id.name === 'HTMLElementTagNameMap') {
-      for (const member of node.body.body) {
-        const key = member.key?.type === 'Literal' ? member.key.value : member.key?.name;
-        if (typeof key === 'string' && key !== tag) raise(member, `declares <${key}> in HTMLElementTagNameMap, where it's <${tag}>`);
-      }
+    if (node.type === 'TSModuleDeclaration' && node.global === true && node.body?.body?.some((s) => s.type === 'TSInterfaceDeclaration' && s.id.name === 'HTMLElementTagNameMap')) {
+      problems.push({ rule: 'WebElementTypes', file, ...position(code, node.start), args: [tag, expected] });
     }
   });
   return problems;

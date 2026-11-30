@@ -131,6 +131,12 @@ public sealed class ScaffoldWebTests : IDisposable
         // Its build lists the shared project for levee() and Tailwind, and hands the shared project the webs' markup for LEVEE027.
         Assert.Contains("Acme.Billing.Web", await File.ReadAllTextAsync(Path.Combine(app, "src", "Acme.Billing.Site", "ui", ".levee", "shared.json"), Ct), StringComparison.Ordinal);
         Assert.Contains("<acme-time>", await File.ReadAllTextAsync(Path.Combine(app, "src", "Acme.Billing.Web", "obj", Configuration, "net10.0", "levee-webs.markup"), Ct), StringComparison.Ordinal);
+        // And declares every element a web shows, its own and the shared project's, with no declaration in an element's file.
+        var elements = await File.ReadAllTextAsync(Path.Combine(app, "src", "Acme.Billing.Admin", "ui", ".levee", "elements.d.ts"), Ct);
+        Assert.Contains("    'acme-count': InstanceType<typeof import('../src/elements/acme-count').default>;\n", elements, StringComparison.Ordinal);
+        Assert.Contains("    'acme-time': InstanceType<typeof import('../../../Acme.Billing.Web/ui/src/elements/acme-time').default>;\n", elements, StringComparison.Ordinal);
+        Assert.DoesNotContain(Directory.GetFiles(app, "*.ts", SearchOption.AllDirectories).Where(f => f.Contains(Path.Combine("ui", "src", "elements", ""), StringComparison.Ordinal)),
+            f => File.ReadAllText(f).Contains("HTMLElementTagNameMap", StringComparison.Ordinal));
 
         var results = Path.Combine(_dir, "results.xml");
         var tests = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
@@ -157,6 +163,9 @@ public sealed class ScaffoldWebTests : IDisposable
         Assert.True(File.Exists(Path.Combine(app, "pnpm-lock.yaml")));
         Assert.False(File.Exists(Path.Combine(admin, "ui", "pnpm-lock.yaml")));
         Assert.Contains("didn't run: its packages aren't installed", build.Output, StringComparison.Ordinal);
+        // A shared element queried by its tag is its class, which only the build's declaration says.
+        var element = Directory.GetFiles(Path.Combine(admin, "ui", "src", "elements"), "*-count.ts").Single();
+        await Edit(element, "this.on(field, 'input', show);", "this.on(field, 'input', show);\n    const time: LeveeElement | null = document.querySelector('acme-time');\n    output.hidden = time === null;");
         // Installed, the web's build holds its scripts and the shared project's to the rules.
         var rebuilt = await Processes.DotnetAsync(admin, ["build", "-c", Configuration, "--no-restore", "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], _steps.Next("rebuild"), Ct,
             new Dictionary<string, string> { ["NUGET_PACKAGES"] = Path.Combine(_dir, "restored") });
@@ -183,12 +192,14 @@ public sealed class ScaffoldWebTests : IDisposable
 
             public sealed record Saved(string Title);
             """, Ct);
-        var element = Directory.GetFiles(Path.Combine(admin, "ui", "src", "elements"), "*-count.ts").Single();
         await Edit(element, "this.on(field, 'input', show);", "this.on(field, 'input', show);\n    this.on(document, 'admin-saved', (event) => { output.textContent = event.detail.titel; });");
+        // And a tag misspelled where it's asked for by its type.
+        await Edit(element, "document.querySelector('acme-time')", "document.querySelector<'acme-tme'>('acme-tme')");
         var mistyped = await Processes.DotnetAsync(admin, ["build", "-c", Configuration, "--no-restore", "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], _steps.Next("mistyped build"), Ct,
             new Dictionary<string, string> { ["NUGET_PACKAGES"] = Path.Combine(_dir, "restored") });
         Assert.NotEqual(0, mistyped.Code);
         Assert.Matches(@"-count\.ts\(\d+,\d+\): error TS2551: Property 'titel' does not exist on type '\{ readonly title: string; \}'\. Did you mean 'title'\?", mistyped.Output);
+        Assert.Matches(@"-count\.ts\(\d+,\d+\): error TS2344: ", mistyped.Output);
         var unshipped = await Processes.DotnetAsync(admin, ["msbuild", "-t:LeveeWebBuildUi", $"-p:Configuration={Configuration}", "-nologo", "-v:m", "-nodeReuse:false"], _steps.Next("mistyped vite build"), Ct);
         Assert.NotEqual(0, unshipped.Code);
         Assert.Contains("error TS2551: Property 'titel' does not exist", unshipped.Output, StringComparison.Ordinal);

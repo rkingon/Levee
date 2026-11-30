@@ -419,7 +419,12 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebElementShape = Rule(
         "LEVEE030", "An element file default-exports its element, named for its tag",
-        "ui/src/elements/{0}.ts {1}. Fix: the file's name is its tag (a lowercase prefix, a hyphen and a name), and it holds export default class {2} extends LeveeElement (import {{ LeveeElement }} from 'levee'), whose connected(signal) does its work; declare global {{ interface HTMLElementTagNameMap {{ '{0}': {2} }} }} types querySelector('{0}')",
+        "ui/src/elements/{0}.ts {1}. Fix: the file's name is its tag (a lowercase prefix, a hyphen and a name), and it holds export default class {2} extends LeveeElement (import {{ LeveeElement }} from 'levee'), whose connected(signal) does its work; the build types document.querySelector('{0}') as {2}",
+        Vite);
+
+    public static readonly DiagnosticDescriptor WebElementTypes = Rule(
+        "LEVEE030", "An element file default-exports its element, named for its tag",
+        "ui/src/elements/{0}.ts declares its tag in HTMLElementTagNameMap by hand, which nothing holds to the file: another class or a tag gone stale there still compiles. Fix: delete its declare global block; the build declares every element the web shows, its own and its shared Web projects', in ui/.levee/elements.d.ts, so document.querySelector('{0}') is typed {1} already",
         Vite);
 
     public static readonly DiagnosticDescriptor WebRenders = Rule(

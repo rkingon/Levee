@@ -1052,15 +1052,26 @@ export default class XMoney extends LeveeElement { ... }
 
 ## LEVEE030: An element file default-exports its element, named for its tag
 
-An element file is `ui/src/elements/<tag>.ts`, its name a custom element's (a lowercase prefix, a hyphen and a name), and
-it default-exports one class extending `LeveeElement` from `'levee'`, named for its tag (`x-money` is `XMoney`). The base
-class owns `connectedCallback` and `disconnectedCallback`: it opens each connection's `AbortController` and ends it, so an
-element that overrides them leaks what it set up. `HTMLElementTagNameMap` names the tag the file is. Raised by the web's `dotnet build` (and so `dotnet levee check`) and by Levee's Vite plugin.
+An element file is `ui/src/elements/<tag>.ts`, its name a custom element's (a lowercase prefix, a hyphen and a name),
+and it default-exports one class extending `LeveeElement` from `'levee'`, named for its tag (`x-money` is `XMoney`). The
+base class owns `connectedCallback` and `disconnectedCallback`: it opens each connection's `AbortController` and ends
+it, so an element that overrides them leaks what it set up. Its type is the build's: every element the web shows, its
+own and its shared Web projects', is declared in `ui/.levee/elements.d.ts`
+(`'x-money': InstanceType<typeof import('../src/elements/x-money').default>`), so `document.querySelector('x-money')` is
+an `XMoney`. A `declare global { interface HTMLElementTagNameMap { ... } }` in the file is refused: nothing holds it to
+the file, so another class or a tag gone stale there compiles. Raised by the web's `dotnet build` (and so
+`dotnet levee check`) and by Levee's Vite plugin.
 
 ```ts
 // Wrong: in ui/src/elements/x-money.ts
 export class Money extends HTMLElement {
   connectedCallback() { this.addEventListener('input', format); }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'x-money': Money;
+  }
 }
 
 // Right
@@ -1069,12 +1080,6 @@ import { LeveeElement } from 'levee';
 export default class XMoney extends LeveeElement {
   protected connected(): void {
     this.on(this, 'input', () => this.#format());
-  }
-}
-
-declare global {
-  interface HTMLElementTagNameMap {
-    'x-money': XMoney;
   }
 }
 ```

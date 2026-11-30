@@ -13,9 +13,3 @@ export default class XHello extends LeveeElement {
     });
   }
 }
-
-declare global {
-  interface HTMLElementTagNameMap {
-    'x-hello': XHello;
-  }
-}
