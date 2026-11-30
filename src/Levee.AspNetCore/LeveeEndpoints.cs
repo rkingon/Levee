@@ -298,6 +298,10 @@ public static class LeveeEndpointRouteBuilderExtensions
     Shape = "A Projection project: routes mapped onto operations sent through the Dispatcher, failing through LeveeProblems, the caller a delegate the Host or Composition supplies (MapX(http => ...)).",
     Index = "a Projection project's routes onto the `Dispatcher`, failing through `LeveeProblems`",
     Doc = "LEVEE021")]
+[Brief("A page or route reached by a link that carries its own token (a note's share link, a receipt opened from an email)",
+    Shape = "A Projection route whose caller is a delegate the Host or Composition supplies (MapSharedNote(http => ...)): the delegate verifies the token and makes a principal scoped to what it opens (an IScopedPrincipal naming that one record), and the access policy grants that principal that one thing. Never a route, in the Host or anywhere, sending an operation as a SystemPrincipal or AnonymousPrincipal with the token in its input for the handler to check: only sign-in sends a credential in its input, since establishing the caller is what it does.",
+    Index = "a Projection route, the token turned into a principal by the delegate where the app composes; never a `SystemPrincipal` and the token in the input",
+    Doc = "LEVEE021")]
 public static class LeveeProblems
 {
     public static int Status(ErrorKind kind) => ProblemView.StatusOf(kind);

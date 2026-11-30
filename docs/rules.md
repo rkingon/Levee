@@ -635,6 +635,13 @@ endpoints.MapSharedNote(http => ShareLinks.PrincipalAsync(http));
 LinkPrincipal link => request.Input is GetSharedNote shared && shared.Note == link.Note ? null : Error.Forbidden(...),
 ```
 
+The same holds a route of the Host's own, which no rule checks there, since a Host makes principals: a link's route in
+the Host reads the token, makes the `LinkPrincipal` there (or through the same delegate), and sends as it. A
+`SystemPrincipal` (or an `AnonymousPrincipal`) sending `GetSharedNote(token)` for the handler to compare authenticates in
+the operation, past the access policy, and reads a tenant's record as the system for anyone holding a string. Sign-in is
+the one route whose credential is the operation's input: establishing who the caller is is what it does, and every later
+request carries the principal it issued ([why this isn't a rule](decisions/link-route-in-the-host.md)).
+
 ## LEVEE022: Change signals go only through IChangeSignals
 
 `IChangeSignals` raises a change signal on Postgres's `levee_signals` channel, with the operation's transaction and in

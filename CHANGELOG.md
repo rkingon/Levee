@@ -56,6 +56,11 @@ the same point and read back with `IBilledSends`.
   those examples before writing, with nothing pointing it there.
 
 ### Documentation
+- A route reached by a link carrying its own token (a note's share link) has a brief entry, and LEVEE021's page
+  says the shape holds in a Host's own route too: the token is made a principal scoped to what it opens, where the app
+  authenticates, never a `SystemPrincipal` sending the token in the input for the handler to check. In the alpha.5 trial
+  an agent mapped such a page in its Host that way, where no rule fires since a Host makes principals; why it isn't
+  a rule yet (a sign-in route is the same shape in the code) is [an open decision](docs/decisions/link-route-in-the-host.md).
 - A record that outlives its operation's rollback has a compiled example and a section of its own
   ([Operations](docs/operations.md#a-record-that-outlives-its-operations-rollback)): a restore of notes records its
   attempt first, through an interface of Application's that a Composition class implements by sending an internal

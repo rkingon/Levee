@@ -26,6 +26,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A library that keeps tables of its own (OpenIddict, an identity store)](#a-library-that-keeps-tables-of-its-own-openiddict-an-identity-store) → `[SeparateContext("Library")]`, registered with `AddLeveeSeparateContext<T>`
 - [A live screen](#a-live-screen) → `IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription; an `ISubscription<TItem>` and its `ISubscriptionHandler`
 - [A nightly run over thousands of rows](#a-nightly-run-over-thousands-of-rows) → Oxbow's `AddPeriodicJob`, sending an operation that starts an `IProcess<TInput>` per tenant
+- [A page or route reached by a link that carries its own token (a note's share link, a receipt opened from an email)](#a-page-or-route-reached-by-a-link-that-carries-its-own-token-a-notes-share-link-a-receipt-opened-from-an-email) → a Projection route, the token turned into a principal by the delegate where the app composes; never a `SystemPrincipal` and the token in the input
 - [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → a Projection project's routes onto the `Dispatcher`, failing through `LeveeProblems`
 - [A record of each billed vendor call, to reconcile against the vendor's invoice](#a-record-of-each-billed-vendor-call-to-reconcile-against-the-vendors-invoice) → `IBilledSends.ListAsync(from, to, ct)` in a handler: Levee.Http records each billed send itself
 - [A record of how every operation ended, a refusal included](#a-record-of-how-every-operation-ended-a-refusal-included) → an `IOperationOutcome`, keeping what it keeps through an operation
@@ -105,6 +106,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### A nightly run over thousands of rows
 
 - `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob, in Composition) whose worker sends an internal, platform operation as a SystemPrincipal; that operation starts an IProcess&lt;TInput> per tenant, so each retries and resumes on its own. Never a hosted loop, which runs on every node. ([Jobs & processes: Scheduled work](../jobs.md#scheduled-work))
+
+### A page or route reached by a link that carries its own token (a note's share link, a receipt opened from an email)
+
+- `LeveeProblems`: A Projection route whose caller is a delegate the Host or Composition supplies (MapSharedNote(http => ...)): the delegate verifies the token and makes a principal scoped to what it opens (an IScopedPrincipal naming that one record), and the access policy grants that principal that one thing. Never a route, in the Host or anywhere, sending an operation as a SystemPrincipal or AnonymousPrincipal with the token in its input for the handler to check: only sign-in sends a credential in its input, since establishing the caller is what it does. ([LEVEE021](../rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes))
 
 ### A public API of the app's own design (routes, versions)
 
