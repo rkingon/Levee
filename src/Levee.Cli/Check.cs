@@ -277,7 +277,7 @@ internal static partial class Check
             // One catalog that can't be read (edited by hand, built by another Levee) is named, not the end of every finding.
             try
             {
-                var built = CatalogCommand.Read(await CatalogCommand.BuildAsync(project, noBuild: true, ct));
+                var built = CatalogCommand.Read(await CatalogCommand.BuildAsync(project, noBuild: true, ct, Apart));
                 published.Add(new(project, catalog, CatalogDiff.Of(await File.ReadAllTextAsync(catalog, ct), catalog, built)));
             }
             catch (CliException e)
@@ -457,9 +457,17 @@ internal static partial class Check
     private static Task<(bool Ok, string Output)> DotnetAsync(CancellationToken ct, params string[] arguments) =>
         DotnetAsync(new Dictionary<string, string>(), ct, arguments);
 
+    /// <summary>
+    /// Where check's builds put what they make, apart from a running <c>dotnet levee dev</c>'s watches, which build the same
+    /// projects into bin and obj and hold files there while they do: bin/levee-check and obj/levee-check, restored there too.
+    /// The SDK keeps only the base paths it's given out of a project's items, so the usual bin and obj are kept out by hand.
+    /// </summary>
+    internal static readonly string[] Apart =
+        ["-p:BaseOutputPath=bin/levee-check/", "-p:BaseIntermediateOutputPath=obj/levee-check/", "-p:DefaultItemExcludesInProjectFolder=\"bin/**;obj/**\""];
+
     private static async Task<(bool Ok, string Output)> DotnetAsync(IReadOnlyDictionary<string, string> environment, CancellationToken ct, params string[] arguments)
     {
-        var ran = await Child.RunAsync(Child.Dotnet([.. arguments, .. Child.NoBuildServers], environment: environment), Child.Build, ct);
+        var ran = await Child.RunAsync(Child.Dotnet([.. arguments, .. Child.NoBuildServers, .. Apart], environment: environment), Child.Build, ct);
         return (ran.Code == 0, ran.Said);
     }
 }
