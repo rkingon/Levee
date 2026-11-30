@@ -115,6 +115,11 @@ public sealed partial class SampleWebTests(BuiltSample built)
             Assert.Contains(never, excluded, StringComparison.Ordinal);
         }
         Assert.DoesNotContain("levee-view-transitions", head, StringComparison.Ordinal);
+        // The opt-in a navigation's transition needs on the page it arrives at, first in the head: never a stylesheet's, which
+        // may not have loaded by the page's first render.
+        Assert.StartsWith("<style>@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}</style><meta name=\"levee-antiforgery\"",
+            head[head.IndexOf("<style>@media", StringComparison.Ordinal)..], StringComparison.Ordinal);
+        Assert.True(head.IndexOf("@view-transition", StringComparison.Ordinal) < head.IndexOf("<link rel=\"stylesheet\"", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -130,8 +135,8 @@ public sealed partial class SampleWebTests(BuiltSample built)
 
         var head = page[..page.IndexOf("</head>", StringComparison.Ordinal)];
         Assert.DoesNotContain("speculationrules", head, StringComparison.Ordinal);
-        // After the stylesheet whose @view-transition it undoes, so it wins.
-        Assert.Matches("""main-[\w-]+\.css" />.*<meta name="levee-view-transitions" content="off" /><style>@view-transition\{navigation:none\}</style>""", head);
+        Assert.Contains("""<meta name="levee-view-transitions" content="off" />""", head, StringComparison.Ordinal);
+        Assert.DoesNotContain("@view-transition", head, StringComparison.Ordinal);
     }
 
     [Fact]

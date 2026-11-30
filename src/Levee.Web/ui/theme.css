@@ -106,17 +106,6 @@
 }
 
 /*
-  A navigation from page to page cross-fades where the browser can (a swap's transition is the runtime's, through htmx),
-  never for a reader who asked for less motion. A web that turns them off (LeveeWebOptions.ViewTransitions) gets the rule
-  that undoes this from <ViteAssets />.
-*/
-@media (prefers-reduced-motion: no-preference) {
-  @view-transition {
-    navigation: auto;
-  }
-}
-
-/*
   A popover placed against the control that opens it (popovertarget), with no script: the control names itself an anchor
   (style="anchor-name: --account") and the popover, marked anchored, names it (style="position-anchor: --account"). Below
   the control, flipped above or to the other side where it doesn't fit. Where CSS anchor positioning isn't supported, the

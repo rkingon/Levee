@@ -49,11 +49,12 @@ public sealed class ViteAssets : IComponent
     private string Markup()
     {
         var head = new StringBuilder();
+        ViewTransitions(head, Options.Value);
         head.Append(CultureInfo.InvariantCulture, $"<meta name=\"levee-antiforgery\" content=\"{Encoded(Antiforgery.GetAntiforgeryToken()?.Value ?? "")}\" data-header=\"{LeveeAntiforgery.Header}\" />");
         if (Environment.IsDevelopment())
         {
             Link(head, "stylesheet", ViteLayout.DevBase + ViteLayout.Styles);
-            Navigation(head, Options.Value);
+            Prefetching(head, Options.Value);
             Script(head, ViteLayout.DevBase + "@vite/client");
             Script(head, ViteLayout.DevBase + ViteLayout.Script);
             return head.ToString();
@@ -65,7 +66,7 @@ public sealed class ViteAssets : IComponent
         {
             Link(head, "stylesheet", href);
         }
-        Navigation(head, Options.Value);
+        Prefetching(head, Options.Value);
         foreach (var href in script.Preloads)
         {
             Link(head, "modulepreload", href);
@@ -75,15 +76,19 @@ public sealed class ViteAssets : IComponent
     }
 
     /// <summary>
-    /// What moving between pages does: a web that turned view transitions off says so to the runtime, and undoes the
-    /// stylesheet's <c>@view-transition</c>, after it, so it wins; the links a page prefetches, as speculation rules.
+    /// A navigation between pages cross-fades: the page a navigation arrives at has to have opted in by its first render, or
+    /// Chromium skips the transition the page it left started, so the opt-in is inline and first, never in a stylesheet that
+    /// may not have loaded. Not for a reader who asked for less motion. A web that turned them off says so to the runtime,
+    /// which then starts none for a swap.
     /// </summary>
-    private static void Navigation(StringBuilder head, LeveeWebOptions options)
+    private static void ViewTransitions(StringBuilder head, LeveeWebOptions options) =>
+        head.Append(options.ViewTransitions
+            ? "<style>@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}</style>"
+            : "<meta name=\"levee-view-transitions\" content=\"off\" />");
+
+    /// <summary>The links a page prefetches, as speculation rules.</summary>
+    private static void Prefetching(StringBuilder head, LeveeWebOptions options)
     {
-        if (!options.ViewTransitions)
-        {
-            head.Append("<meta name=\"levee-view-transitions\" content=\"off\" /><style>@view-transition{navigation:none}</style>");
-        }
         if (options.Prefetch != Prefetch.None)
         {
             head.Append(CultureInfo.InvariantCulture, $"<script type=\"speculationrules\">{SpeculationRules(options.Prefetch)}</script>");
