@@ -40,10 +40,10 @@ A web of the app, src/&lt;App>.&lt;Name>: a process serving pages that reaches t
 
 ```sh
 dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)
-                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...]
+                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...] [--subscription]
 ```
 
-The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects.
+The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects. --result names what it answers: a type (ProductView) or a generic of types (IReadOnlyList&lt;ProductView>), each the app hasn't declared written as a record. --subscription writes a subscription instead (ISubscription&lt;TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.
 
 ## generate adapter
 

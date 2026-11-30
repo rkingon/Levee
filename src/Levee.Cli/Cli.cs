@@ -44,8 +44,8 @@ internal static class Cli
             "A web of the app, src/<App>.<Name>: a process serving pages that reaches the platform only through Levee.Client (its catalog, and a DelegatingHandler forwarding the caller's credentials; --public, none, for a site with no sign-in), Levee.Web, its Vite project with an element, a page sending health.ping, a form answering a 422, a live page when Contracts has a subscription, and a test of its pages against a stubbed platform. The first web also writes src/<App>.Web, what the app's webs share: the theme, the handler forwarding credentials, the page-wide elements, and elements more than one web shows. Each web's ui/ joins the app's pnpm workspace (pnpm-workspace.yaml and package.json at its root, pinning pnpm), one install and one pnpm-lock.yaml for every web. Refuses a name that's taken, writing nothing.",
             (a, call) => GenerateWeb.RunAsync(a, call.Directory, call.Output)),
         new(["dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)",
-             "                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...]"],
-            "The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects.",
+             "                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...] [--subscription]"],
+            "The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects. --result names what it answers: a type (ProductView) or a generic of types (IReadOnlyList<ProductView>), each the app hasn't declared written as a record. --subscription writes a subscription instead (ISubscription<TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.",
             Done((a, dir, output) => GenerateOperation.Write(a, dir, output))),
         new(["dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads [--billed] [--write]",
              "                              [--project ADAPTERS] [--tests TESTS] [--no-build]"],
@@ -94,8 +94,27 @@ internal static class Cli
                 : $"dotnet levee {args[0]} is one of: {string.Join(", ", named.Select(c => string.Join(' ', c.Name)))}.");
     }
 
-    public static string Usage { get; } = "Usage:\n" + string.Concat(Commands.Select(c =>
-        string.Concat(c.Synopsis.Select(line => $"  {line}\n")) + string.Concat(Wrap(c.Summary, 110).Select(line => $"      {line}\n"))));
+    public static string Usage { get; } = "Usage:\n" + string.Concat(Commands.Select(Described));
+
+    private static string Described(Command c) =>
+        string.Concat(c.Synopsis.Select(line => $"  {line}\n")) + string.Concat(Wrap(c.Summary, 110).Select(line => $"      {line}\n"));
+
+    /// <summary>
+    /// The commands <c>--help</c> (or <c>-h</c>) asks about, by the words before it: one command's, or each a first word names
+    /// (<c>generate --help</c>); null when it isn't asked for. Never an option's value: <c>--summary --help</c> is a summary.
+    /// </summary>
+    internal static string? Help(string[] args)
+    {
+        var asked = Array.FindIndex(args, a => a is "--help" or "-h");
+        if (asked < 1 || (args[asked - 1].StartsWith("--", StringComparison.Ordinal) && !Args.IsFlag(args[asked - 1][2..])))
+        {
+            return null;
+        }
+        var words = args.Take(asked).TakeWhile(a => !a.StartsWith('-')).ToList();
+        var named = Commands.Where(c => c.Name[0] == words[0]).ToList();
+        var chosen = named.Where(c => c.Name.Count == 1 || (words.Count > 1 && words[1] == c.Name[1])).ToList();
+        return named.Count == 0 ? null : "Usage:\n" + string.Concat((chosen.Count > 0 ? chosen : named).Select(Described));
+    }
 
     private static IEnumerable<string> Wrap(string text, int width)
     {
@@ -130,6 +149,11 @@ internal static class Cli
             await output.WriteLineAsync(Usage);
             return args.Length == 0 ? 2 : 0;
         }
+        if (Help(args) is { } help)
+        {
+            await output.WriteLineAsync(help);
+            return 0;
+        }
         try
         {
             return await Find(args).Run(Args.Parse(args.Skip(1)), new Call(workingDirectory, output, error, terminal, ct));
@@ -148,7 +172,7 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "json", "no-build", "write", "billed",
-        "no-jobs", "composition", "tool", "ask", "defaults", "public"];
+        "no-jobs", "composition", "tool", "ask", "defaults", "public", "subscription"];
     private readonly List<string> _positionals = [];
     private readonly Dictionary<string, List<string>> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -184,6 +208,9 @@ internal sealed class Args
         }
         return args;
     }
+
+    /// <summary>Whether <c>--name</c> is a flag, taking no value.</summary>
+    public static bool IsFlag(string name) => Flags.Contains(name);
 
     public int Count => _positionals.Count;
 

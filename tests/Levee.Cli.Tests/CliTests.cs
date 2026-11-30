@@ -290,6 +290,104 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task Generate_answers_with_a_generic_of_the_apps_types_declaring_only_what_isnt_there()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+        var app = Path.Combine(_dir, "Acme");
+
+        var (code, _, error) = await Run(app, "generate", "operation", "products.list", "ListProducts", "--access", "member", "--summary", "A shop's products.",
+            "--scoped-by", "Shop", "--result", "IReadOnlyList<ProductView>");
+        var (again, _, _) = await Run(app, "generate", "operation", "orders.by_product", "OrdersByProduct", "--access", "member", "--summary", "Orders by product.",
+            "--scoped-by", "Shop", "--result", "IReadOnlyDictionary<Guid, IReadOnlyList<ProductView>>");
+
+        Assert.True((code, again) == (0, 0), error);
+        var contract = Read("Acme", "src", "Acme.Contracts", "Products", "ListProducts.cs");
+        Assert.Contains("public sealed record ProductView();", contract, StringComparison.Ordinal);
+        Assert.Contains("public sealed record ListProducts(string Shop) : IOperation<IReadOnlyList<ProductView>>, IScopedOperation", contract, StringComparison.Ordinal);
+        Assert.DoesNotContain("record IReadOnlyList", contract, StringComparison.Ordinal);
+        Assert.Contains("IOperationHandler<ListProducts, IReadOnlyList<ProductView>>", Read("Acme", "src", "Acme.Application", "Products", "ListProductsHandler.cs"), StringComparison.Ordinal);
+        var other = Read("Acme", "src", "Acme.Contracts", "Orders", "OrdersByProduct.cs");
+        Assert.DoesNotContain("record ", other.Replace("public sealed record OrdersByProduct", "", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("using Acme.Contracts.Products;", other, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("IReadOnlyList<")]
+    [InlineData("List<ProductView>>")]
+    [InlineData("IReadOnlyList<ProductView,>")]
+    [InlineData("productView")]
+    [InlineData("Product View")]
+    public void A_result_that_isnt_a_type_is_refused(string result) => Assert.Null(Levee.Cli.GenerateOperation.TypeNames(result));
+
+    [Fact]
+    public async Task Generate_a_subscription_its_handler_watching_reading_then_following()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+        var app = Path.Combine(_dir, "Acme");
+
+        var (code, _, error) = await Run(app, "generate", "operation", "products.watch", "WatchProducts", "--access", "member", "--summary", "A shop's products, then each as it changes.",
+            "--scoped-by", "Shop", "--subscription", "--result", "ProductView");
+
+        Assert.True(code == 0, error);
+        var contract = Read("Acme", "src", "Acme.Contracts", "Products", "WatchProducts.cs");
+        Assert.Contains("""[Operation("products.watch", "member", Summary = "A shop's products, then each as it changes.")]""", contract, StringComparison.Ordinal);
+        Assert.Contains("public sealed record WatchProducts(string Shop) : ISubscription<ProductView>, IScopedOperation", contract, StringComparison.Ordinal);
+        var handler = Read("Acme", "src", "Acme.Application", "Products", "WatchProductsHandler.cs");
+        Assert.Contains("internal sealed class WatchProductsHandler(IChangeSignals signals) : ISubscriptionHandler<WatchProducts, ProductView>", handler, StringComparison.Ordinal);
+        Assert.Contains("public async IAsyncEnumerable<ProductView> SubscribeAsync(WatchProducts subscription, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)", handler, StringComparison.Ordinal);
+        Assert.True(handler.IndexOf("signals.WatchAsync(\"products.changed\", ct)", StringComparison.Ordinal) < handler.IndexOf("ReadAsync(subscription, null", StringComparison.Ordinal), handler);
+        Assert.Contains("await foreach (var change in changes.WithCancellation(ct))", handler, StringComparison.Ordinal);
+        Assert.Contains("ReadAsync(subscription, change.Key, context, ct)", handler, StringComparison.Ordinal);
+        Assert.Contains("Effects.Read", Read("Acme", "tests", "Acme.Tests", "Products", "WatchProductsTests.cs"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("--writes", "--idempotency", "none", "--result", "ProductView")]
+    [InlineData("--result", "IReadOnlyList<ProductView>")]
+    [InlineData]
+    public async Task Generate_refuses_a_subscription_that_writes_streams_a_list_or_names_no_item(params string[] options)
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+
+        var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), ["generate", "operation", "products.watch", "WatchProducts", "--access", "member", "--summary", "s",
+            "--scoped-by", "Shop", "--subscription", .. options]);
+
+        Assert.Equal(1, code);
+        Assert.NotEmpty(error);
+        Assert.False(Directory.Exists(Path.Combine(_dir, "Acme", "src", "Acme.Contracts", "Products")));
+    }
+
+    public static TheoryData<string[]> EveryCommand() => [.. Levee.Cli.Cli.Commands.Select(c => c.Name.ToArray())];
+
+    [Theory]
+    [MemberData(nameof(EveryCommand))]
+    public async Task Every_commands_help_prints_its_usage_and_runs_nothing(string[] command)
+    {
+        foreach (var asked in new[] { "--help", "-h" })
+        {
+            var (code, output, error) = await Run(_dir, [.. command, asked]);
+
+            Assert.Equal((0, ""), (code, error));
+            Assert.StartsWith($"Usage:\n  dotnet levee {string.Join(' ', command)}", output.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        }
+        Assert.Empty(Directory.GetFileSystemEntries(_dir));
+    }
+
+    [Fact]
+    public async Task A_commands_first_word_alone_with_help_prints_each_it_names_and_an_options_value_is_never_help()
+    {
+        var (code, output, _) = await Run(_dir, "generate", "--help");
+        var (asValue, _, error) = await Run(_dir, "generate", "operation", "notes.add", "AddNote", "--summary", "--help");
+
+        Assert.Equal(0, code);
+        Assert.Contains("dotnet levee generate web", output, StringComparison.Ordinal);
+        Assert.Contains("dotnet levee generate operation", output, StringComparison.Ordinal);
+        Assert.Contains("dotnet levee generate adapter", output, StringComparison.Ordinal);
+        Assert.Equal(1, asValue);
+        Assert.Contains("--access is required", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Generate_a_platform_read()
     {
         await Run(_dir, "new", "Acme", "--no-build");

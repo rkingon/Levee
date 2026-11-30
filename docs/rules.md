@@ -1130,7 +1130,7 @@ internal sealed class CreateNoteHandler(INotes notes) : IOperationHandler<Create
 ```
 
 A subscription's handler is an `ISubscriptionHandler<TSub, TItem>`. `dotnet levee generate operation` writes the
-contract and its handler together.
+contract and its handler together, a subscription's with `--subscription`.
 
 ## LEVEE102: Every operation has one handler
 
