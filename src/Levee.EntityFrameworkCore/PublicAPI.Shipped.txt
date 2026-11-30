@@ -46,6 +46,8 @@ static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.MakeAppendOnly(
 static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.ShareAcrossScopes(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
 static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.UpgradeLeveeSchema(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
 static Levee.EntityFrameworkCore.LeveeModelBuilderExtensions.AddLeveeAudit(this Microsoft.EntityFrameworkCore.ModelBuilder! modelBuilder, string! schema = "public") -> Microsoft.EntityFrameworkCore.ModelBuilder!
+static Levee.EntityFrameworkCore.LeveeOwner.AcrossScopesAsync(System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+static Levee.EntityFrameworkCore.LeveeOwner.AcrossScopesAsync(System.Data.Common.DbTransaction! transaction, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
 static Levee.EntityFrameworkCore.LeveeOwner.Run() -> System.IDisposable!
 static Levee.EntityFrameworkCore.LeveePostgresServiceCollectionExtensions.AddLeveePostgres<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Levee.EntityFrameworkCore.LeveeSchema.AppendOnly(string! table, string! schema = "public") -> string!

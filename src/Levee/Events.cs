@@ -109,6 +109,13 @@ public sealed record ProductEvent
     /// </summary>
     public bool Is<T>()
         where T : class => EventFacts.Is(this, typeof(T));
+
+    /// <summary>
+    /// Whether a principal of <paramref name="kind"/> ran it (<see cref="SubjectKind.Operator"/>, the platform's own staff):
+    /// what a drain's predicate asks, either way, instead of comparing <see cref="SubjectKind"/>'s text. An event no principal
+    /// ran is by none.
+    /// </summary>
+    public bool By(Levee.SubjectKind kind) => SubjectKind == EventFacts.Name(kind);
 }
 
 /// <summary>Where a product event was read from.</summary>
@@ -150,6 +157,7 @@ public sealed class DrainFilter
 {
     private readonly List<Type> _types = [];
     private readonly HashSet<ProductEventOutcome> _outcomes = [];
+    private readonly HashSet<string> _without = new(StringComparer.Ordinal);
     private readonly List<Func<ProductEvent, bool>> _where = [];
     private ProductEventSource? _source;
 
@@ -186,7 +194,19 @@ public sealed class DrainFilter
         return this;
     }
 
-    /// <summary>The app's own condition (a subject kind, a scope): ask <see cref="ProductEvent.Is{T}"/>, never a name.</summary>
+    /// <summary>
+    /// Not what these kinds of subject did: <see cref="SubjectKind.Operator"/> leaves the platform's own operators (the
+    /// company's staff, acting in a customer's scope) out of what the product's users did, as their principal declares
+    /// them, never a flag of the app's own. An event no principal ran (an unauthenticated request's) is kept.
+    /// </summary>
+    public DrainFilter WithoutSubjects(params SubjectKind[] kinds)
+    {
+        ArgumentNullException.ThrowIfNull(kinds);
+        _without.UnionWith(kinds.Select(EventFacts.Name));
+        return this;
+    }
+
+    /// <summary>The app's own condition (a scope): ask <see cref="ProductEvent.Is{T}"/>, never a name.</summary>
     public DrainFilter Where(Func<ProductEvent, bool> predicate)
     {
         ArgumentNullException.ThrowIfNull(predicate);
@@ -204,6 +224,7 @@ public sealed class DrainFilter
         || ((_source is null || (_source == ProductEventSource.Committed) == (product.Source == EventFacts.Committed))
             && (_types.Count == 0 || _types.Any(t => EventFacts.Is(product, t)))
             && (_outcomes.Count == 0 || _outcomes.Any(o => EventFacts.Name(o) == product.Outcome))
+            && (product.SubjectKind is null || !_without.Contains(product.SubjectKind))
             && _where.All(w => w(product)));
 
     /// <summary>Why a selector names nothing that's ever an event, each with its fix; empty when every one does.</summary>
@@ -292,7 +313,7 @@ public sealed record EventBatch(string Drain, ProductEventSource Source, IReadOn
 /// Levee knows nothing downstream (funnels, identity, consent): a drain only carries the facts.
 /// </summary>
 [Brief("Product analytics: what every caller did, without instrumenting each screen",
-    Shape = "AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), o => o.ConnectionString = <the drain role's>) and an IEventDrain: every operation is an event, nothing tracked by hand; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. Rename or leave one out with [ProductEvent] on the operation.",
+    Shape = "AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.ConnectionString = <the drain role's>; o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is already an event, nothing tracked by hand for what an operation does; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. The company's staff are left out by their principal's SubjectKind.Operator in the drain's filter, never a flag of the app's own; a warehouse's drain is never filtered to declared events alone. Rename or leave one out with [ProductEvent] on the operation.",
     Index = "`AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` with an `IEventDrain`",
     Doc = "docs/events.md")]
 public interface IEventDrain
@@ -309,7 +330,7 @@ public interface IEventDrain
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [OperationMetadata]
 [Brief("A fact the operation itself doesn't say (First Invoice Sent, a trial converted)",
-    Shape = "A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new FirstInvoiceSent(...)): in a write it commits with the audit, and a rollback sends nothing. Never a name and a bag of properties.",
+    Shape = "A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new FirstInvoiceSent(...)): in a write it commits with the audit, and a rollback sends nothing. Only for what no operation says (a milestone): never an event restating its own operation (InvoiceIssued beside invoices.issue), which is already its event. Never a name and a bag of properties.",
     Index = "a `[ProductEvent]` record, `context.Track(...)`",
     Doc = "LEVEE119")]
 public sealed class ProductEventAttribute : Attribute

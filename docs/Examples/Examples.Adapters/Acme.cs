@@ -77,7 +77,7 @@ internal sealed class AcmePartsApi(ProviderClient<AcmePartsApi> acme)
 internal sealed class AcmeQuotesApi(ProviderClient<AcmeQuotesApi> acme)
 {
     // begin-snippet: provider-billed
-    [ProviderAction("prices.quote", Acts.Reads, Billed = true)]
+    [ProviderAction("prices.quote", Acts.Reads, Billed = true, SendIdHeader = "X-Request-Id")]
     public Task<Result<AcmePrice>> QuoteAsync(string zip3, CancellationToken ct) =>
         acme.SendAsync<AcmePrice>(ProviderRequest.Get($"quotes/{Uri.EscapeDataString(zip3)}"), ct);
     // end-snippet

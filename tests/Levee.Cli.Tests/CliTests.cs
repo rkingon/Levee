@@ -765,6 +765,18 @@ public sealed class CliTests : IDisposable
         Assert.Equal((System.Text.Json.JsonValueKind.Null, true), (uncompared.GetProperty("rule").ValueKind, uncompared.GetProperty("incomplete").GetBoolean()));
     }
 
+    [Theory]
+    [InlineData("public")]
+    [InlineData("current_user")]
+    public async Task Db_grants_refuses_a_jobs_role_postgres_reads_as_someone_else(string jobs)
+    {
+        var refused = await Run(_dir, "db", "grants", "app", "--jobs-role", jobs);
+
+        Assert.NotEqual(0, refused.Code);
+        Assert.Contains($"\"{jobs}\" isn't a role a grant can name", refused.Error, StringComparison.Ordinal);
+        Assert.Empty(refused.Output);
+    }
+
     [Fact]
     public async Task Db_prints_what_the_owner_runs()
     {

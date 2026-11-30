@@ -18,6 +18,10 @@ A … project may not reference … (…); it may reference only …. Fix: move 
 ```
 
 ```text wrap
+A … project may not reference Levee.Testing, which runs code as an operation's handler would without the pipeline that holds one: it's a test's. Fix: remove the reference; a test project (<LeveeRole>Test</LeveeRole>) or what several share (TestSupport) takes it
+```
+
+```text wrap
 A … project may not reference Levee.Http, the provider client: a vendor is reached by an adapter, behind a port, never by the core or a client. Fix: remove the reference; declare a port in Application named for what the application needs from the vendor, and implement it in an Adapter project over a typed provider client (in an Infrastructure project when several adapters share the vendor)
 ```
 
@@ -138,7 +142,7 @@ This Tool project builds a library, but a Tool is a process, run as the database
 ## LEVEE018: Data is reached only through the operation's unit of work
 
 ```text wrap
-… opens a connection of its own, outside the operation's transaction: it isn't read-only when declared, isn't rolled back, isn't audited, and can set its own scope. Fix: use the DbContext the unit of work holds, and its SqlQuery or ExecuteSql for SQL; a write that must outlive the operation is an internal operation sent as the system by code of Composition's or the Host's own, which makes the principal there and never hands it on (LEVEE021); to hear what changed (LISTEN), raise and watch IChangeSignals; work as the database's owner is a Tool's
+… opens a connection of its own, outside the operation's transaction: it isn't read-only when declared, isn't rolled back, isn't audited, and can set its own scope. Fix: use the DbContext the unit of work holds, and its SqlQuery or ExecuteSql for SQL; a write that must outlive the operation is an internal operation a Composition class sends through the Dispatcher as the system, behind an interface the handler takes, the caller's subject in its input (LEVEE021); to hear what changed (LISTEN), raise and watch IChangeSignals; work as the database's owner is a Tool's
 ```
 
 ```text wrap
@@ -154,7 +158,7 @@ This Tool project builds a library, but a Tool is a process, run as the database
 ```
 
 ```text wrap
-LeveeOwner.Run steps around the guard that keeps the app's context inside operations, for work as the database's owner. Fix: move migrations and bootstrap into a Tool project; everything else sends an operation through the Dispatcher
+LeveeOwner.… steps around what holds the app's data to its operations (the guard that keeps the app's context inside them, the scope row-level security reads), for work as the database's owner. Fix: move migrations and bootstrap into a Tool project; everything else sends an operation through the Dispatcher
 ```
 
 ## LEVEE019: Aggregate roots live in Domain
@@ -395,4 +399,8 @@ context.Track is handed …, …: an event is a type, so the catalog names it, d
 
 ```text wrap
 ProductEvent.… is compared to "…", a name written by hand: a typo compiles, and renaming the operation or its [ProductEvent] passes the comparison by without a word. Fix: ask by type, e.Is<IssueInvoice>() (an operation, or a [ProductEvent] record), or select it on the drain, o.Filter.On<IssueInvoice>()
+```
+
+```text wrap
+ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, and the filter it's in keeps or leaves out everything without a word. Fix: ask by Levee's enum, e.By(SubjectKind.Operator) (or !e.By(...)), as the principal declares it, never a flag of the app's own; to leave a kind out of a drain altogether (the company's own staff), o.Filter.WithoutSubjects(SubjectKind.Operator)
 ```

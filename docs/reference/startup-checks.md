@@ -324,13 +324,13 @@ This process works Oxbow's queue or periodic jobs (…) but was given no jobs ro
 ### Child policies
 
 ```text wrap
-…, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one.
+…, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope.
 ```
 
 ### Child unkeyed
 
 ```text wrap
-…, where …'s … are kept, has no validated key to …, over columns that can't be null, of …'s id and its scope (…), so a … of another scope could sit under a …, and a … would load without it. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one.
+…, where …'s … are kept, has no validated key to …, over columns that can't be null, of …'s id and its scope (…), so a … of another scope could sit under a …, and a … would load without it. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope.
 ```
 
 ### Internal service provider
@@ -449,4 +449,28 @@ The drain … has no connection string, so it can't read the audit. Fix: set o.C
 
 ```text wrap
 ….… acts … and names a key header, …: a key is what an Acts.ByKey action is held by. Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.
+```
+
+### Not installed
+
+```text wrap
+… billed, and …: each billed send is recorded there before it's sent, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.
+```
+
+### Overgranted
+
+```text wrap
+… billed, and the runtime role may write … past its writers (insert, update, delete or truncate), so a send's record could be forged, changed or removed. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.
+```
+
+### Send id header is the keys
+
+```text wrap
+….… sends its key and its send id in one header, …: a key is the same on every send of one act, and a send id is each send's own. Fix: name the header the vendor reads a request's id from, apart from its key's.
+```
+
+### Send id header unbilled
+
+```text wrap
+….… names a send id header, …, and isn't billed: a send id is what a billed send is recorded under. Fix: declare it [ProviderAction(..., Billed = true, SendIdHeader = "…")] if the vendor bills each send, or take SendIdHeader off.
 ```

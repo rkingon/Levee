@@ -7,7 +7,11 @@ namespace Examples.Host;
 // Public, as a principal the Host's tests send as is.
 public sealed record Member(string Subject, string Tenant) : Principal(Subject);
 
-internal sealed record Operator(string Subject) : Principal(Subject);
+internal sealed record Operator(string Subject) : Principal(Subject)
+{
+    // The company's own staff: what their work is recorded as, and left out of a drain of what customers did.
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
 
 internal static class Authentication
 {
@@ -41,6 +45,7 @@ internal sealed class AccessPolicy : IAccessPolicy
         {
             ("member", Member m) when request.Scope.Key == m.Tenant => null, // a member, in their own tenant only
             ("platform-admin", Operator) when request.Scope.Platform => null,
+            ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
         });

@@ -172,11 +172,23 @@ internal sealed class ProviderWire : DelegatingHandler
                 $"{call.Provider.Name} {call.Action.Name}'s idempotency key, in {call.Request.Key!.Value.Key}, was changed by a handler of the provider's before it was sent: "
                 + "the vendor would take each attempt as a new act. A provider's handlers authenticate its requests and never touch its key.");
         }
+        if (!call.Request.SendIdHeld(request))
+        {
+            throw new InvalidOperationException(
+                $"{call.Provider.Name} {call.Action.Name}'s send id, in {call.Request.SendId!.Value.Key}, was changed by a handler of the provider's before it was sent: "
+                + "its record and the vendor's would name two sends. A provider's handlers authenticate its requests and never touch its send id.");
+        }
+        // One record, one send: a handler of the app's that sends the attempt again sends a charge nothing records.
+        if (call.HandOff() > 1 && call.Action.Billed)
+        {
+            throw new InvalidOperationException(ProviderChecks.BilledHandedTwice.Format(call.Provider.Name, call.Action.Name));
+        }
         HttpResponseMessage? response = null;
         call.Leaving();
         try
         {
             response = await base.SendAsync(request, cancellationToken);
+            call.WireAnswered(response.StatusCode);
             // Decided by its status and headers alone: a refusal's body is never read, so one that stalls or breaks off can't
             // cost the wait its headers name.
             if (!ProviderCall.AnswersItself(response.StatusCode))
@@ -185,8 +197,12 @@ internal sealed class ProviderWire : DelegatingHandler
             }
             return response;
         }
-        catch
+        catch (Exception failure)
         {
+            if (response is null)
+            {
+                call.WireFailed(failure);
+            }
             response?.Dispose();
             throw;
         }

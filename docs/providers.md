@@ -187,6 +187,21 @@ public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, string sen
 ```
 <!-- end-snippet -->
 
+The send id is made once, by the operation that decides to send, and carried from there: in the job's input, through
+the port, into the key. The handler that calls the port passes what it was asked (`operation.SendId`) and builds no key
+of its own. One built there, of the entity's id alone, is a send nobody decided: whether a note's followers hear of it
+once or on every edit is the decision of the operation that queued the mail, which the handler can't see, and the build
+doesn't follow a value from a handler through a port into an adapter's key, so nothing refuses it:
+
+<!-- snippet: key-made-where-sent -->
+```csharp
+// Wrong: the send id made where it's sent, of the note alone. Whether followers hear once per note or once per edit is
+// the decision of the operation that queued this, which this handler can't see: an edit's mail would be the first's.
+public Task<Result<Unit>> HandleAsync(NotifyFollowers operation, OperationContext context, CancellationToken ct) =>
+    mail.SendAsync(operation.NoteId, operation.Tenant, $"note-posted:{operation.NoteId}", ct);
+```
+<!-- end-snippet -->
+
 `context.NewId()` is a send id only in an operation that runs once, held by its caller's idempotency key: a client's
 retry under a live key gets the committed answer back, and a run rolled back took its job with it. Anywhere it runs
 again, it makes another. The entity's id alone is the key only for an action meant once per entity, ever. A version the
@@ -197,22 +212,78 @@ decides share it, and Postgres's `xmin` wraps.
 
 A vendor that charges for every send it receives isn't harmless to send again: the answer is the same, but each send is
 a charge. Declare the action by what it does, and `Billed = true`, on any kind (a keyed charge billed per request is
-`Acts.ByKey` with `Billed = true`):
+`Acts.ByKey` with `Billed = true`), and `SendIdHeader` where the vendor takes a request's id and names it on its invoice:
 
 <!-- snippet: provider-billed -->
 ```csharp
-[ProviderAction("prices.quote", Acts.Reads, Billed = true)]
+[ProviderAction("prices.quote", Acts.Reads, Billed = true, SendIdHeader = "X-Request-Id")]
 public Task<Result<AcmePrice>> QuoteAsync(string zip3, CancellationToken ct) =>
     acme.SendAsync<AcmePrice>(ProviderRequest.Get($"quotes/{Uri.EscapeDataString(zip3)}"), ct);
 ```
 <!-- end-snippet -->
 
+Levee records each send of it, and the app writes no record of its own. Before anything leaves, a row (the provider,
+the action, the operation whose handler sent it, the principal's subject, its scope, a send id, when) commits in a
+transaction of its own, opened under the operation's scope and principal; a send whose record can't commit is never
+sent, and answers the store's failure (`store.unavailable`). After the call, its outcome commits the same way: answered
+(with the vendor's status), unsent (a handler of the app's answered it before the wire, from its cache), or failed (with
+Levee's code), and whether it may have reached the vendor (false only when nothing of it was handed to the wire). The
+outcome is what the wire saw, read at the last handler before it: the vendor's own status, or the exchange's failure,
+whatever a handler of the app's made of it for the caller (a cache's fallback after a failure, a 503 rewritten as 200). One
+record is one send: a handler of the provider's that hands an attempt to the wire a second time, or changes its send id,
+is refused there, before it leaves. Beneath every handler, .NET's own handler sends a request without a body again on a
+new connection when a pooled one closed before answering, which Levee can't turn off: the vendor then receives one
+attempt twice, both carrying its one send id. The record is one row per call, its attempts before the wire included.
+So reconcile the vendor's receipts against it by send id, which the vendor sees only where the action names a
+`SendIdHeader`; a vendor
+that bills a transport's resend twice under one id is the one case the record can't prevent. The operation's rollback takes neither with it, and a process that stops
+mid-send leaves its record with no outcome, read back as `BilledOutcome.Unknown` that may have reached the vendor. The
+send id is the call's id in the logs, and goes to the vendor in `SendIdHeader` where the action names one.
+
+The record is Levee's write, not the operation's: a billed lookup is still a read in the catalog
+(`[Operation(..., Effects = Effects.Read)]`, the default), its own transaction read-only, and its record commits all the
+same. Declare what the operation does, never `Effects.Write` for the bill.
+
+`IBilledSends` reads them back, in the operation's own transaction and scope (its handler, or an `IAdmission` of it), so a tenant reads its own and a platform
+operation every tenant's:
+
+<!-- snippet: billed-sends-read -->
+```csharp
+// Acme's invoice, reconciled: every quote Levee recorded in the month, in this tenant's scope, that may have reached Acme.
+internal sealed class BilledQuotesHandler(IBilledSends sends) : IOperationHandler<BilledQuotes, IReadOnlyList<BilledQuoteView>>
+{
+    public async Task<Result<IReadOnlyList<BilledQuoteView>>> HandleAsync(BilledQuotes operation, OperationContext context, CancellationToken ct)
+    {
+        if (!DateTimeOffset.TryParseExact(operation.Month, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var from))
+        {
+            return Error.Validation("quotes.month", "A month is written 2026-11.");
+        }
+        var billed = await sends.ListAsync(from, from.AddMonths(1), ct);
+        return Result<IReadOnlyList<BilledQuoteView>>.Success([.. billed
+            .Where(s => s.Provider == "acme_quotes" && s.MayHaveReached)
+            .Select(s => new BilledQuoteView(s.Id, s.At, s.Operation, s.Outcome.ToString()))]);
+    }
+}
+```
+<!-- end-snippet -->
+
+The cost is two commits per billed send, on a connection apart from the operation's, made from its connection string
+in a pool of its own, and the send waits for the first. That connection must reach what the operation's does (its
+server, database, role and search path), or the send is refused: name them in the connection string, not a physical
+connection initializer or a list of hosts. A billed send outside any operation's handler (an access policy, an
+admission, a hosted loop, a Tool's own work) has no operation or scope to be held to, so it's refused before anything is
+sent ([run-time checks](reference/run-time-checks.md#vendor-calls)): send it from the handler of the operation that
+needs it. A test of the adapter alone, outside any operation, registers `Levee.Testing`'s in-memory recorder and asserts
+what it recorded ([below](#testing-an-adapter)). A Host that registers a billed action doesn't start against an
+installation from before 0.0.1-alpha.5.1, or a runtime role not granted the record's writers, until its owner upgrades
+it ([startup checks](reference/startup-checks.md#vendor-calls), [Postgres](postgres.md#setup-as-the-owner)).
+
 Levee's retries are the one repeat the app can't see, so a billed action is sent again within its call only after an
 attempt that failed before the wire (a provider's handler, its authentication). One handed to the wire may have reached
 the vendor whatever it ended in, since .NET's own handler may resend on a fresh connection after a pooled one closed
 under it, so its failure is answered transient, and its caller decides: a client's retry, a job's or a process's next run
-runs the handler again, which records the lookup as it records every one. `Retries` isn't how a billed read is held: it
-holds every action of the provider, and an operator who raises it bills twice again.
+runs the handler again, which sends, and records, again. `Retries` isn't how a billed read is held: it holds every action
+of the provider, and an operator who raises it bills twice again.
 
 ## Reading the answer
 
@@ -310,7 +381,10 @@ The vendor's wire is the one thing faked: compose as the app does (`AddLeveeOper
 client a fake primary handler,
 `services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => fake))`. Everything above it
 (the typed client, its retries, its reading, the adapter's mapping) is what runs in production; set `RetryDelay` to zero
-in the test's configuration and the retries don't wait. `tests/Sample/Sample.Tests/TranslationTests.cs` is one.
+in the test's configuration and the retries don't wait. A billed action's send, outside any operation there, is recorded
+by `services.AddLeveeBilledSendRecorder()` (`Levee.Testing`), which returns the recorder: assert its `Sends`, the
+record the app's database keeps in production (`generate adapter --billed` writes it so).
+`tests/Sample/Sample.Tests/TranslationTests.cs` is a test of an adapter.
 
 ## Scaffolding an adapter
 
@@ -354,21 +428,25 @@ handler, which a test of the adapter alone runs in none of, so one is declared b
   options out of bounds stop the app as it composes.
 - **The send:** an action that acts, sent from anything but an External operation's handler; a keyed one without its key,
   or another with one ([run-time checks](reference/run-time-checks.md#vendor-calls)); a request off its provider's
-  origin; a handler that moves it or changes its key. Each is thrown before anything leaves.
+  origin; a handler that moves it or changes its key; a billed one whose record can't commit. Each is thrown, or
+  answered, before anything leaves.
+- **The database:** a billed send's record is added to, and its outcome set once, only through Levee's writers; the
+  runtime role reads it, held to its scope ([Postgres](postgres.md#the-runtime-role)).
 
 `src/Shared/VendorBodies.cs` is LEVEE023's own predicate for a body, compiled into both the analyzer and the client, so
 its refusal is the rule's message rather than a startup check.
 
 ## Your choice
 
-The vendor's contract is the typed client's: its records, its actions and their kinds, `Naming`, `KeyHeader` and
-`Billed`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`), the base address, the authentication
+The vendor's contract is the typed client's: its records, its actions and their kinds, `Naming`, `KeyHeader`,
+`Billed` and `SendIdHeader`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`), the base address, the authentication
 handler, and which adapter serves the port (its setting). How the calls are sent again, failed and logged is Levee's.
 
 ## Not here
 
-- [A paid vendor call's record that outlives a rollback](decisions/vendor-call-record-as-internal-operation.md): an
-  internal operation of its own, dispatched as the system.
+- [A record that outlives its operation's rollback](decisions/vendor-call-record-as-internal-operation.md): an
+  internal operation of its own, sent from Composition ([Operations](operations.md#a-record-that-outlives-its-operations-rollback));
+  a billed send's is Levee's ([above](#a-send-the-vendor-bills-for)).
 - [A secret handed to a vendor before the operation commits](decisions/secret-handover-as-a-job.md): a job, which commits
   with the operation.
 - Open: [a vendor's SDK that takes an `HttpClient`](decisions/vendor-sdk-that-takes-an-httpclient.md),

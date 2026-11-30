@@ -13,7 +13,7 @@ public sealed record PostNote(Guid Id, string Tenant, string Text) : IOperation<
 // Run as a job, at least once: what it does outside the platform is held to a key the vendor answers once.
 [Operation("notes.notify_followers", "member", Summary = "Mails a new note to the tenant's followers.", Internal = true,
     Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
-public sealed record NotifyFollowers(Guid NoteId, string Tenant) : IOperation<Unit>, IScopedOperation
+public sealed record NotifyFollowers(Guid NoteId, string Tenant, string SendId) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }

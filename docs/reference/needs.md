@@ -2,16 +2,28 @@
 
 <!-- generated from each [Brief] in Levee's packages and the tool by tests/Levee.Docs.Tests: LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it. -->
 
-What `dotnet levee brief` prints, as a page: each need an app meets, what to write for it, and where it's documented. A
-need not listed has no shape in Levee yet: name it as a gap rather than build one. Inside an app, the pinned tool's
-`dotnet levee brief` is the version the app is on.
+What `dotnet levee brief` prints, as a page: each need an app meets, what to write for it, and where it's documented.
+Inside an app, the pinned tool's `dotnet levee brief` is the version the app is on.
+
+The brief lists Levee's shapes, not the app's features: build everything the app needs. A feature the index doesn't
+name in its own words (an email, a text message, a payment) is most often a need it does name (a vendor's API over
+HTTP, work after a commit); one with no shape at all is still built, from the shapes there are (an operation, a port
+and its adapter, a job), and its missing shape named as Levee's gap. Never leave a feature out because the brief
+doesn't name it, nor build a framework's kind of shape (a pipeline, a ledger, a dispatcher) around it.
+
+Write each need in the shape it names, as Levee's own code writes it: its types, its names, the project it lives in
+and how it's wired, never an equivalent of your own. The build refuses many wrong shapes, not all, so one that
+compiles isn't the shape for that. Every public type and member, with its signature and summary, is on the API
+page, [API](api.md). Where a page shows too little, read the code it's compiled from before inventing:
+`docs/Examples` (an app, a project per role; `Wrong/` is what the build refuses) and `tests/Sample`, at
+this version's tag of https://github.com/rkingon/Levee.
 
 ## Index
 
 - [A caller bound to one tenant by its credentials (an API key issued to it)](#a-caller-bound-to-one-tenant-by-its-credentials-an-api-key-issued-to-it) → an `IScopedPrincipal`, its operations `CallerScoped = true`
 - [A capability: anything a caller, an agent or a job does](#a-capability-anything-a-caller-an-agent-or-a-job-does) → an `[Operation(name, access)]` record and its handler: `dotnet levee generate operation`
 - [A change to an operation clients or queued jobs were built against](#a-change-to-an-operation-clients-or-queued-jobs-were-built-against) → `[Retired("name")]` on the record; `dotnet levee diff`
-- [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission` in Composition, declaring `[Refuses]`
+- [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission`, declaring `[Refuses]`: in Application over a port, registered by Composition
 - [A drain whose receiver acts on what it's sent (a workflow), or a second destination beside a warehouse](#a-drain-whose-receiver-acts-on-what-its-sent-a-workflow-or-a-second-destination-beside-a-warehouse) → `AddLeveeEvents(name, EventsFrom.Now, ...)` with `o.Filter.On<T>()`
 - [A fact the operation itself doesn't say (First Invoice Sent, a trial converted)](#a-fact-the-operation-itself-doesnt-say-first-invoice-sent-a-trial-converted) → a `[ProductEvent]` record, `context.Track(...)`
 - [A job that runs as its enqueuer is now (their roles today, not at enqueue)](#a-job-that-runs-as-its-enqueuer-is-now-their-roles-today-not-at-enqueue) → an `IJobPrincipals` in Composition
@@ -20,14 +32,16 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 - [A library that keeps tables of its own (OpenIddict, an identity store)](#a-library-that-keeps-tables-of-its-own-openiddict-an-identity-store) → `[SeparateContext("Library")]`, registered with `AddLeveeSeparateContext<T>`
 - [A live screen](#a-live-screen) → `IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription; an `ISubscription<TItem>` and its `ISubscriptionHandler`
 - [A nightly run over thousands of rows](#a-nightly-run-over-thousands-of-rows) → Oxbow's `AddPeriodicJob`, sending an operation that starts an `IProcess<TInput>` per tenant
+- [A page or route reached by a link that carries its own token (a note's share link, a receipt opened from an email)](#a-page-or-route-reached-by-a-link-that-carries-its-own-token-a-notes-share-link-a-receipt-opened-from-an-email) → a Projection route, the token turned into a principal by the delegate where the app composes; never a `SystemPrincipal` and the token in the input
 - [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → a Projection project's routes onto the `Dispatcher`, failing through `LeveeProblems`
+- [A record of each billed vendor call, to reconcile against the vendor's invoice](#a-record-of-each-billed-vendor-call-to-reconcile-against-the-vendors-invoice) → `IBilledSends.ListAsync(from, to, ct)` in a handler: Levee.Http records each billed send itself
 - [A record of how every operation ended, a refusal included](#a-record-of-how-every-operation-ended-a-refusal-included) → an `IOperationOutcome`, keeping what it keeps through an operation
-- [A record that outlives the operation's rollback (a paid vendor call)](#a-record-that-outlives-the-operations-rollback-a-paid-vendor-call) → an internal operation sent as the system by Composition, through the `Dispatcher`
+- [A record that outlives the operation's rollback (an attempt kept when what it tried fails)](#a-record-that-outlives-the-operations-rollback-an-attempt-kept-when-what-it-tried-fails) → an internal operation a Composition class sends through the `Dispatcher`, behind an interface the handler takes
 - [A rule across several rows that concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer](#a-rule-across-several-rows-that-concurrent-changes-mustnt-break-a-team-keeps-a-lead-or-work-split-across-workers-where-a-row-lock-looks-like-the-answer) → the rule a method of the one `IAggregateRoot` whose child rows those are, whose version every change moves; one job per item through `IJobs.EnqueueAsync(..., new JobOptions(Unique: true))`, its handler checking what's persisted, not a row lock
 - [A test of the pipeline as production runs it](#a-test-of-the-pipeline-as-production-runs-it) → `LeveePostgres.StartAsync` (Levee.Testing)
 - [A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)](#a-value-with-rules-of-its-own-an-email-address-a-postcode-a-typed-id-a-code-or-identifier-with-a-fixed-format-a-serial-number-a-registration) → `[ValueObject(typeof(string), Pattern = ...)]` in Kernel, its converter the check
 - [A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)](#a-vendor-call-that-acts-once-per-send-the-app-decides-on-a-charge-each-billing-period-a-message-each-event-that-calls-for-one) → `[ProviderAction("name", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`: each intended send its own stable key in the job's input (the subscription and its billing period, the event's id); the entity's id alone only for an action meant once per entity, ever
-- [A vendor call that's billed per request](#a-vendor-call-thats-billed-per-request) → `[ProviderAction(..., Billed = true)]`
+- [A vendor call that's billed per request](#a-vendor-call-thats-billed-per-request) → `[ProviderAction(..., Billed = true)]`: Levee records each send before it leaves, read back with `IBilledSends`
 - [A vendor's API over HTTP](#a-vendors-api-over-http) → a `[Provider("name")]` class taking `ProviderClient<itself>`; `dotnet levee generate adapter`
 - [A write a client may send again (a lost answer, a retry)](#a-write-a-client-may-send-again-a-lost-answer-a-retry) → its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send
 - [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
@@ -64,7 +78,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ### A check that needs the database (a membership row, a lease)
 
-- `IAdmission`: An IAdmission in Composition, run in the operation's transaction before its handler, declaring what it refuses with [Refuses]. It decides, and sends, enqueues or calls nothing. ([LEVEE117](../rules.md#levee117-a-check-decides-it-doesnt-act))
+- `IAdmission`: An IAdmission, run in the operation's transaction before its handler, declaring what it refuses with [Refuses]: in Application when it reads through a port (internal, registered by Composition, which Application's InternalsVisibleTo names), in Composition when it reads nothing of the app's. It decides, and sends, enqueues or calls nothing. ([LEVEE117](../rules.md#levee117-a-check-decides-it-doesnt-act))
 
 ### A drain whose receiver acts on what it's sent (a workflow), or a second destination beside a warehouse
 
@@ -72,7 +86,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ### A fact the operation itself doesn't say (First Invoice Sent, a trial converted)
 
-- `[ProductEvent]`: A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new FirstInvoiceSent(...)): in a write it commits with the audit, and a rollback sends nothing. Never a name and a bag of properties. ([LEVEE119](../rules.md#levee119-a-product-event-is-declared-never-improvised))
+- `[ProductEvent]`: A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new FirstInvoiceSent(...)): in a write it commits with the audit, and a rollback sends nothing. Only for what no operation says (a milestone): never an event restating its own operation (InvoiceIssued beside invoices.issue), which is already its event. Never a name and a bag of properties. ([LEVEE119](../rules.md#levee119-a-product-event-is-declared-never-improvised))
 
 ### A job that runs as its enqueuer is now (their roles today, not at enqueue)
 
@@ -99,17 +113,25 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 - `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob, in Composition) whose worker sends an internal, platform operation as a SystemPrincipal; that operation starts an IProcess&lt;TInput> per tenant, so each retries and resumes on its own. Never a hosted loop, which runs on every node. ([Jobs & processes: Scheduled work](../jobs.md#scheduled-work))
 
+### A page or route reached by a link that carries its own token (a note's share link, a receipt opened from an email)
+
+- `LeveeProblems`: A Projection route whose caller is a delegate the Host or Composition supplies (MapSharedNote(http => ...)): the delegate verifies the token and makes a principal scoped to what it opens (an IScopedPrincipal naming that one record), and the access policy grants that principal that one thing. Never a route, in the Host or anywhere, sending an operation as a SystemPrincipal or AnonymousPrincipal with the token in its input for the handler to check: only sign-in sends a credential in its input, since establishing the caller is what it does. ([LEVEE021](../rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes))
+
 ### A public API of the app's own design (routes, versions)
 
 - `LeveeProblems`: A Projection project: routes mapped onto operations sent through the Dispatcher, failing through LeveeProblems, the caller a delegate the Host or Composition supplies (MapX(http => ...)). ([LEVEE021](../rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes))
+
+### A record of each billed vendor call, to reconcile against the vendor's invoice
+
+- `IBilledSends`: Nothing to record: Levee.Http records every send of a [ProviderAction(..., Billed = true)] action before it leaves, in a transaction of its own under the operation's scope, and its outcome after. Read them back with IBilledSends.ListAsync(from, to, ct) in a handler. No ledger, internal operation or Composition dispatcher of the app's own for it. ([Vendor calls: A send the vendor bills for](../providers.md#a-send-the-vendor-bills-for))
 
 ### A record of how every operation ended, a refusal included
 
 - `IOperationOutcome`: An IOperationOutcome, told after each operation's unit of work commits or rolls back, with the input and a success's Result redacted as the audit keeps them, within LeveeOptions.OutcomeTimeout: what it keeps, it keeps by dispatching an operation of its own. ([Operations & the pipeline: How an operation ended](../operations.md#how-an-operation-ended))
 
-### A record that outlives the operation's rollback (a paid vendor call)
+### A record that outlives the operation's rollback (an attempt kept when what it tried fails)
 
-- `Dispatcher`: An internal operation of its own, sent through the Dispatcher by a Composition class, as a principal it makes there, that implements an interface the handler takes: it commits whether or not the operation that called it does. ([LEVEE021](../rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes))
+- `Dispatcher`: An internal operation of its own, sent through the Dispatcher by a Composition class that implements an interface of Application's the handler takes, as a SystemPrincipal it makes there, with who caused it (context.Principal.Subject) a field of the record's input: it commits in a unit of work of its own, whether or not the operation that called it does. A billed vendor send's record is Levee's (Billed = true), never this. ([Operations & the pipeline: A record that outlives its operation's rollback](../operations.md#a-record-that-outlives-its-operations-rollback))
 
 ### A rule across several rows that concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer
 
@@ -126,11 +148,11 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ### A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)
 
-- `[ProviderAction]`: [ProviderAction("name", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId). The key names each distinct send the app means: give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends, so every rerun of one send repeats it (a job's retry, a run after a crash) and the next send gets its own; context.NewId() only in an operation that runs once, held by an idempotency key (its caller's, or the one a process's step sends it under); the entity's id alone only for an action meant once per entity, ever. ([Vendor calls: What a key names](../providers.md#what-a-key-names))
+- `[ProviderAction]`: [ProviderAction("name", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId). The key names each distinct send the app means: give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends by the operation that decides to send, so every rerun of one send repeats it (a job's retry, a run after a crash) and the next send gets its own; the handler that calls the port passes operation.SendId through, never builds a key of the entity's id where it sends; context.NewId() only in an operation that runs once, held by an idempotency key (its caller's, or the one a process's step sends it under); the entity's id alone only for an action meant once per entity, ever. ([Vendor calls: What a key names](../providers.md#what-a-key-names))
 
 ### A vendor call that's billed per request
 
-- `[ProviderAction]`: [ProviderAction(..., Billed = true)]: sent again within the call only after an attempt that failed before it reached the wire; one the vendor may have answered comes back transient, for its caller to decide. ([Vendor calls: A send the vendor bills for](../providers.md#a-send-the-vendor-bills-for))
+- `[ProviderAction]`: [ProviderAction(..., Billed = true)], and SendIdHeader = "..." where the vendor takes a request's id: Levee records each send before it leaves, in a transaction of its own under the operation's scope, and its outcome after, so neither a rollback nor a crash mid-send loses a charge; read them back with IBilledSends. Sent only from an operation's handler; a test of the adapter alone registers services.AddLeveeBilledSendRecorder() (Levee.Testing) and asserts its Sends. Sent again within the call only after an attempt that failed before it reached the wire; one the vendor may have answered comes back transient, for its caller to decide. No record of the app's own. ([Vendor calls: A send the vendor bills for](../providers.md#a-send-the-vendor-bills-for))
 
 ### A vendor's API over HTTP
 
@@ -171,7 +193,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ### Product analytics: what every caller did, without instrumenting each screen
 
-- `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => o.ConnectionString = &lt;the drain role's>) and an IEventDrain: every operation is an event, nothing tracked by hand; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. Rename or leave one out with [ProductEvent] on the operation. ([Product events](../events.md))
+- `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.ConnectionString = &lt;the drain role's>; o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is already an event, nothing tracked by hand for what an operation does; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. The company's staff are left out by their principal's SubjectKind.Operator in the drain's filter, never a flag of the app's own; a warehouse's drain is never filtered to declared events alone. Rename or leave one out with [ProductEvent] on the operation. ([Product events](../events.md))
 
 ### Seeing what the platform serves (every operation, its input, result and errors)
 

@@ -27,13 +27,15 @@ public sealed class ProviderClient<TClient>
     private readonly ProviderRegistration _provider;
     private readonly ILogger _log;
     private readonly TimeProvider _time;
+    private readonly IBilledSendLedger? _ledger;
 
-    internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time)
+    internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null)
     {
         _http = http;
         _provider = provider;
         _log = log;
         _time = time;
+        _ledger = ledger;
     }
 
     /// <summary>Sends <paramref name="request"/> as the action it's called from, and reads a 2xx's body as <typeparamref name="TResponse"/>.</summary>
@@ -67,33 +69,52 @@ public sealed class ProviderClient<TClient>
     private async Task<Result<TResponse>> SendAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
         CancellationToken ct)
     {
-        var operation = AmbientOperation.Current?.Descriptor;
+        var running = AmbientOperation.Current;
+        var operation = running?.Descriptor;
         HoldToOperation(action, operation);
         var address = _http.BaseAddress ?? throw new InvalidOperationException(
             $"{_provider.Name}'s base address isn't set: set it where it's registered, AddLeveeProvider<{typeof(TClient).Name}>(http => http.BaseAddress = ...).");
-        var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name);
+        var recorded = Recorded(action, running);
+        var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name, recorded?.Id);
         var before = Activity.Current;
         // Started and stopped as the dispatcher's spans are, so a listener that throws is logged and never the vendor's answer.
         var activity = Telemetry.Start($"{_provider.Name} {action.Name}", links: null, before, _log, ActivityKind.Client);
         try
         {
-            var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time);
+            var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString());
+            if (recorded is { } send && await _ledger!.SendingAsync(send, running, ct) is { } unrecorded)
+            {
+                // Nothing left: a send is made only once its record has committed.
+                call.Ended(Result<TResponse>.Failure(unrecorded));
+                return unrecorded;
+            }
+            var ended = recorded is null ? null : new BilledSendEnd(BilledOutcome.Failed, null, LeveeErrors.Internal, true, 0);
             try
             {
                 var result = await ExchangeAsync(call, read, ct);
+                ended = Ended(call, result.IsSuccess ? null : result.Error.Code);
                 call.Ended(result);
                 return result;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
+                ended = Ended(call, LeveeErrors.Cancelled);
                 call.Cancelled();
                 throw;
             }
             catch
             {
                 // A bug (the read's, a handler's): the span ends saying so, and the dispatcher answers it.
+                ended = Ended(call, LeveeErrors.Internal);
                 call.Faulted();
                 throw;
+            }
+            finally
+            {
+                if (recorded is { } sent)
+                {
+                    await _ledger!.SentAsync(sent.Id, ended!, running);
+                }
             }
         }
         finally
@@ -101,6 +122,41 @@ public sealed class ProviderClient<TClient>
             Telemetry.Stop(activity, before, _log);
         }
     }
+
+    /// <summary>
+    /// A billed send's record, to commit before anything leaves, under the operation whose handler sends it. Outside any
+    /// handler there's no operation or scope to hold it to, so it's refused, unless what records it is a test's.
+    /// </summary>
+    private BilledSendStart? Recorded(ProviderAction action, ICallContext? running)
+    {
+        if (!action.Billed)
+        {
+            return null;
+        }
+        if (running is null && _ledger?.RecordsOutsideOperations != true)
+        {
+            throw new InvalidOperationException(ProviderChecks.BilledOutsideOperation.Format(_provider.Name, action.Name));
+        }
+        return _ledger is null
+            ? throw new InvalidOperationException(ProviderChecks.BilledUnrecordable.Format(_provider.Name, action.Name, running!.Descriptor.Name))
+            : new BilledSendStart(Guid.CreateVersion7(), _provider.Name, action.Name);
+    }
+
+    /// <summary>
+    /// How a send ended, as its record keeps it: answered when its last attempt reached the wire and was answered, whatever came
+    /// of the answer; unsent when a handler of the app's answered it before the wire (from its cache).
+    /// </summary>
+    private static BilledSendEnd Ended(ProviderCall call, string? failure) => (call.WireStatus, call.MayHaveReached, call.Status) switch
+    {
+        // What the vendor answered at the wire, whatever a handler made of it for the caller.
+        ({ } vendor, _, _) => new BilledSendEnd(BilledOutcome.Answered, vendor, null, MayHaveReached: true, call.Attempts),
+        // Handed to the wire and never answered there, whatever a handler answered after (a cache's fallback).
+        // Its caller's cancellation is its own to name: the wire sees it as any other cancelled exchange.
+        (null, true, _) => new BilledSendEnd(BilledOutcome.Failed, null, (failure == LeveeErrors.Cancelled ? failure : call.WireFailure) ?? failure ?? LeveeErrors.Internal,
+            MayHaveReached: true, call.Attempts),
+        (null, false, { } answered) => new BilledSendEnd(BilledOutcome.Unsent, answered, null, MayHaveReached: false, call.Attempts),
+        _ => new BilledSendEnd(BilledOutcome.Failed, null, failure ?? LeveeErrors.Internal, MayHaveReached: false, call.Attempts),
+    };
 
     private async Task<Result<TResponse>> ExchangeAsync<TResponse>(ProviderCall call, Func<ProviderReply, Result<TResponse>> read, CancellationToken ct)
     {

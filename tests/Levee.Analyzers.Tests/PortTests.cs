@@ -247,6 +247,8 @@ public sealed class PortTests
     [InlineData("Kernel", "IChangeSignals", true)]
     [InlineData("Contracts", "IAggregateHistory", true)]
     [InlineData("Application", "IAggregateHistory", false)]
+    [InlineData("Domain", "IBilledSends", true)]
+    [InlineData("Application", "IBilledSends", false)]
     [InlineData("Application", "IJobs", false)]
     [InlineData("Domain", "ProcessContext", true)]
     [InlineData("Application", "ProcessContext", false)]

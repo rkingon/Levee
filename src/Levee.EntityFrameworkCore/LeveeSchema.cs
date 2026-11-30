@@ -54,6 +54,9 @@ public static class LeveeSchema
     /// <summary>The events each drain rejected for good, as they were built: skipped, and kept.</summary>
     internal const string EventRejectedTable = "levee_event_rejected";
 
+    /// <summary>Every send of a billed vendor action, recorded before it left and its outcome after (<see cref="IBilledSends"/>).</summary>
+    internal const string BilledSendTable = "levee_billed_send";
+
     /// <summary>Levee's objects in <c>public</c>: <see cref="Create"/>.</summary>
     public static string Sql { get; } = Create();
 
@@ -88,16 +91,102 @@ public static class LeveeSchema
 
     /// <summary>
     /// What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2),
-    /// idempotency keys (0.0.1-alpha.3), and the aggregates each audit record names, its result and how it came in, and the
-    /// transaction that wrote it, which product events are drained by (0.0.1-alpha.5). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
+    /// idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the
+    /// transaction that wrote it, which product events are drained by (0.0.1-alpha.5), and the record of each billed vendor
+    /// send (0.0.1-alpha.5.1). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
     /// installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
     public static string Upgrade(string schema = "public")
     {
         Identifier(schema, nameof(schema));
-        return Idempotency(schema) + "\n" + Audit(schema);
+        return Idempotency(schema) + "\n" + Audit(schema) + "\n" + BilledSends(schema);
     }
+
+    /// <summary>
+    /// The record of each billed vendor send. The runtime role reads it, held to its scope as the audit is, and adds to it only
+    /// through <c>levee_billed_send_begin</c> (stamped with the transaction's time, before anything is sent) and
+    /// <c>levee_billed_send_end</c> (its outcome, once, after): it can neither backdate a send, change an outcome once
+    /// recorded, nor remove one.
+    /// </summary>
+    private static string BilledSends(string schema) => $"""
+            create table if not exists {schema}.{BilledSendTable} (
+              id uuid primary key,
+              at timestamptz not null,
+              scope text,
+              subject text not null,
+              operation text not null,
+              provider text not null,
+              action text not null,
+              outcome text check (outcome in ('answered', 'failed', 'unsent')),
+              status integer,
+              failure text,
+              may_have_reached boolean,
+              attempts integer,
+              ended_at timestamptz
+            );
+            create index if not exists {BilledSendTable}_scope_at on {schema}.{BilledSendTable} (scope, at);
+            create index if not exists {BilledSendTable}_at on {schema}.{BilledSendTable} (at, id);
+            alter table {schema}.{BilledSendTable} enable row level security;
+            alter table {schema}.{BilledSendTable} force row level security;
+            -- The scope a send is recorded in: the transaction's own, null for a platform operation's.
+            create or replace function {schema}.levee_billed_send_scope() returns text language sql stable
+              as $$ select case when {schema}.levee_platform() then null else {schema}.levee_scope() end $$;
+            -- A tenant's sends are its scope's; an unscoped operation's are kept under '' (its scope), apart from a platform
+            -- operation's, kept under null, which only the platform reads or writes.
+            drop policy if exists levee_scope on {schema}.{BilledSendTable};
+            drop policy if exists levee_billed_send_read on {schema}.{BilledSendTable};
+            create policy levee_billed_send_read on {schema}.{BilledSendTable} for select
+              using ({schema}.levee_platform() or scope = {schema}.levee_scope());
+            drop policy if exists levee_billed_send_insert on {schema}.{BilledSendTable};
+            create policy levee_billed_send_insert on {schema}.{BilledSendTable} for insert
+              with check (scope is not distinct from {schema}.levee_billed_send_scope());
+            drop policy if exists levee_billed_send_update on {schema}.{BilledSendTable};
+            create policy levee_billed_send_update on {schema}.{BilledSendTable} for update
+              using (scope is not distinct from {schema}.levee_billed_send_scope())
+              with check (scope is not distinct from {schema}.levee_billed_send_scope());
+            {Admit($"{schema}.{BilledSendTable}", schema, "select")}
+            -- Each writer holds itself to the transaction's scope, whoever owns it: an owner above row-level security (a
+            -- superuser, one that bypasses it) would otherwise write and close any scope's send.
+            drop function if exists {schema}.levee_billed_send_begin(uuid, text, text, text, text, text);
+            create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text)
+              returns uuid language plpgsql security definer set search_path = {schema}, pg_temp
+              as $$
+              declare v_scope text := {schema}.levee_billed_send_scope();
+              declare v_id uuid;
+              begin
+                if p_scope is distinct from v_scope then
+                  raise exception 'A billed send is recorded in its own transaction''s scope, not %', coalesce(p_scope, 'every scope''s') using errcode = '42501';
+                end if;
+                -- The id of the row the insert made, none when something skipped it (a trigger of anyone's): the send isn't made then.
+                insert into {schema}.{BilledSendTable} (id, at, scope, subject, operation, provider, action)
+                  values (p_id, now(), v_scope, p_subject, p_operation, p_provider, p_action)
+                  returning id into v_id;
+                return v_id;
+              end $$;
+            -- Once: an outcome recorded is never changed, and a send of another scope's is never reached. Answers whether it closed one.
+            drop function if exists {schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer);
+            create function {schema}.levee_billed_send_end(p_id uuid, p_outcome text, p_status integer, p_failure text, p_may_have_reached boolean,
+              p_attempts integer)
+              returns boolean language plpgsql security definer set search_path = {schema}, pg_temp
+              as $$
+              begin
+                update {schema}.{BilledSendTable}
+                  set outcome = p_outcome, status = p_status, failure = p_failure, may_have_reached = p_may_have_reached, attempts = p_attempts,
+                    ended_at = clock_timestamp()
+                  where id = p_id and outcome is null and scope is not distinct from {schema}.levee_billed_send_scope();
+                return found;
+              end $$;
+            revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text) from public;
+            revoke all on function {schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) from public;
+            do $levee$
+            begin
+              if to_regprocedure('{schema}.levee_runtime()') is not null then
+                execute format('grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '
+                  || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to %I', {schema}.levee_runtime());
+              end if;
+            end $levee$;
+            """;
 
     /// <summary>
     /// The audit's policies and how the runtime role adds to it: only through <c>levee_audit_write</c>, as the owner, stamped
@@ -469,7 +558,7 @@ public static class LeveeSchema
     }
 
     /// <summary>
-    /// The runtime role's grant on a table Levee has just put a policy on, once <see cref="Grants"/> has named the role: a
+    /// The runtime role's grant on a table Levee has just put a policy on, once <see cref="Grants(string, string)"/> has named the role: a
     /// table is reachable by the app only once row-level security holds it, so one without a policy is never reachable.
     /// <paramref name="table"/> is as SQL names it, already checked: it's written into a string literal.
     /// </summary>
@@ -536,6 +625,15 @@ public static class LeveeSchema
                 execute 'grant execute on function {schema}.levee_idempotency_complete(text, text, text, text), '
                   || '{schema}.levee_idempotency_sweep_processes(regclass) to {role}';
               end if;
+              -- An installation from before alpha.5.1 records no billed send until the owner upgrades it, and refuses one. Its
+              -- record is read by the role and written only through the writers: its policies are its own, not an app table's.
+              if to_regclass('{schema}.{BilledSendTable}') is not null then
+                execute 'grant select on {schema}.{BilledSendTable} to {role}';
+              end if;
+              if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text)') is not null then
+                execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '
+                  || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';
+              end if;
               execute $ddl$create or replace function {schema}.levee_runtime() returns text language sql immutable as $body$ select '{role}' $body$$ddl$;
               execute $ddl$create or replace function {schema}.levee_runtime_sequences(t regclass) returns void language plpgsql as $body$
                 declare s regclass;
@@ -552,7 +650,8 @@ public static class LeveeSchema
                        where p.polname in ('levee_scope', 'levee_shared_read', 'levee_shared_write')
                          and d.refobjid in ('{schema}.levee_scope()'::regprocedure, '{schema}.levee_platform()'::regprocedure) loop
                 execute format('grant usage on schema %I to {role}', (select n.nspname from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.oid = t));
-                execute format(case when t in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}'), to_regclass('{schema}.{AuditPartTable}')) then 'grant select on %s to {role}'
+                execute format(case when t in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}'), to_regclass('{schema}.{AuditPartTable}'),
+                                              to_regclass('{schema}.{BilledSendTable}')) then 'grant select on %s to {role}'
                                     else 'grant select, insert, update, delete on %s to {role}' end, t);
                 perform {schema}.levee_runtime_sequences(t);
               end loop;
@@ -577,8 +676,9 @@ public static class LeveeSchema
                   or exists (select 1 from held h
                     where h.oid = c.oid and (h.grantee = 0 or pg_has_role('{role}', h.grantee, 'member'))
                       and h.privilege_type <> all (case
-                        -- Its audit: read, and added to through levee_audit_write alone.
-                        when c.oid in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}'), to_regclass('{schema}.{AuditPartTable}')) then array['SELECT']
+                        -- Its audit and its billed sends: read, and added to through Levee's writers alone.
+                        when c.oid in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}'), to_regclass('{schema}.{AuditPartTable}'),
+                          to_regclass('{schema}.{BilledSendTable}')) then array['SELECT']
                         -- Its own tables: what row-level security holds (truncate, say, empties every scope's rows).
                         when c.oid in (select oid from ours) then array['SELECT', 'INSERT', 'UPDATE', 'DELETE']
                         -- Their sequences: what an insert draws from.
@@ -735,9 +835,9 @@ public static class LeveeSchema
     }
 
     /// <summary>
-    /// What a drain's role may reach, run by the owner after <see cref="Grants"/>: the audit and the aggregates it names, every
+    /// What a drain's role may reach, run by the owner after <see cref="Grants(string, string)"/>: the audit and the aggregates it names, every
     /// scope's (a policy of their own, for this role alone), its place in it (<c>levee_event_cursor</c>) and what it rejected
-    /// for good (<c>levee_event_rejected</c>), and nothing else. Like <see cref="Grants"/>, it resets the role to that list
+    /// for good (<c>levee_event_rejected</c>), and nothing else. Like <see cref="Grants(string, string)"/>, it resets the role to that list
     /// (whatever it held from before, in any schema, is revoked), and refuses one that would still reach more, so it's run
     /// again on a role reused from an earlier setup. A role of its own, never the app's runtime role, which reads one scope at a
     /// time, nor the jobs role, which reaches none of the app's tables: a drain reads every scope's audit. It writes nothing of

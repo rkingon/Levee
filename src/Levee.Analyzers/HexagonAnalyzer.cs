@@ -41,7 +41,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
 
     // Levee's ports to the database and the queue: Application's to take, never Kernel's, Contracts' or Domain's.
     private static readonly ImmutableHashSet<string> LeveeIoPorts = ImmutableHashSet.Create(
-        "Levee.Dispatcher", "Levee.IJobs", "Levee.IFlush", "Levee.IChangeSignals", "Levee.IAggregateHistory", "Levee.ProcessContext");
+        "Levee.Dispatcher", "Levee.IJobs", "Levee.IFlush", "Levee.IChangeSignals", "Levee.IAggregateHistory", "Levee.IBilledSends", "Levee.ProcessContext");
 
     // Values a contract may carry, though their namespace is the network's.
     private static readonly ImmutableHashSet<string> IoValues = ImmutableHashSet.Create("System.Net.Http.HttpMethod", "System.Net.Http.HttpVersionPolicy");

@@ -1,10 +1,167 @@
 # Changelog
 
-## Unreleased
+## 0.0.1-alpha.5.1 (2026-11-30)
 
-The docs site only; no package changes.
+**Upgrading:** an installation from alpha.5 or earlier runs `LeveeSchema.Upgrade` as the owner
+(`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It adds `levee_billed_send` and its two writers.
+Until then, a Host that registers a `[ProviderAction(..., Billed = true)]` action doesn't start, its message naming
+`LeveeSchema.Upgrade` and the grants; one built but never started refuses its first operation the same way, answered
+`internal`, before anything is sent. A billed send from outside any operation's handler (an access policy, an admission,
+a hosted loop, a Tool) is now refused: send it from the handler of the operation that needs it. A test of an adapter
+alone that sends one registers `services.AddLeveeBilledSendRecorder()` (`Levee.Testing`). A drain's predicate that
+compares `ProductEvent.SubjectKind` to text (`e.SubjectKind == "operator"`) now fails the build (LEVEE119): ask
+`e.By(SubjectKind.Operator)`, or leave the kind out with `o.Filter.WithoutSubjects(...)`. An app that recorded its billed
+sends itself (an internal operation sent from Composition before the call) can drop that record: Levee's is written at
+the same point and read back with `IBilledSends`.
+
+### Levee
+- `DrainFilter.WithoutSubjects(SubjectKind.Operator)` leaves the platform's own operators (the company's staff) out of a
+  drain, as their principal declares them; an event no principal ran is kept. `ProductEvent.By(SubjectKind.Operator)`
+  asks it of one event, either way. LEVEE119 refuses `ProductEvent.SubjectKind` compared to a kind's text, with those as
+  its fix, as it refuses an operation's name compared by hand. The events guide
+  and the brief lead with what's already there: every operation is its event, `Track` only for a milestone, staff left
+  out by their kind. In the alpha.5 trial one agent tracked events restating its operations, filtered its warehouse to
+  them alone (so no operation reached it) and kept a flag of its own to leave staff out; the other compared the kind's
+  text by hand.
+- `IBilledSends.ListAsync(from, to, ct)`, a port a handler takes: every billed vendor send Levee.Http recorded in the
+  range, oldest first, read in the operation's own transaction and scope, from its handler or an `IAdmission` (`BilledSend`: its send id, when, the provider,
+  action, operation and subject, its `BilledOutcome` (`Unknown`, `Answered`, `Failed`), the vendor's status or Levee's
+  failure code, and whether it may have reached the vendor). LEVEE012 holds it to Application, as Levee's other ports.
+
+### Levee.Http
+- A billed send records itself. A send of a `[ProviderAction(..., Billed = true)]` action from an operation's handler
+  commits a record (provider, action, operation, subject, scope, a send id, when) in a unit of work of its own, opened
+  under the operation's scope and principal, before anything leaves, and its outcome after: answered with the vendor's
+  status, unsent (a handler of the app's answered it before the wire, from its cache), or failed with Levee's code (a
+  cancellation included), and whether it may have reached the vendor. One record is one send: the last handler before
+  the wire refuses a handler of the provider's handing one attempt to it twice, and holds the send id as it holds the key.
+  What's held is one record per logical call (its attempts before the wire included), its send id on every physical
+  request of it, which a vendor sees where the action names a `SendIdHeader`: .NET's own handler, beneath
+  every handler Levee counts, resends a bodyless request on a new connection after a pooled one closed before answering,
+  and a test with a server that does so holds both requests to the one id. The docs say to reconcile a vendor's bill by
+  send id, and name a vendor billing that resend twice under one id as the one case the record can't prevent.
+  The outcome is what the wire saw, read there as the vendor's headers arrive: the vendor's own status, or the exchange's
+  failure, whatever an outer handler answers the caller (a cache's fallback, a status rewritten). Both are
+  written on a connection beside the operation's: a clone of its own (its database, credentials and search path, and the
+  schema of its model), cloned asynchronously (an app's password provider may be async alone), from a pool of its own, so a database chosen per call is the operation's and a pool the
+  operations have filled never holds the record up. Before it writes, the clone must resolve the operation's own target
+  (server, database, role, search path): one that doesn't (a connection string listing several hosts, a role or search
+  path a physical connection initializer of the app's sets) refuses the send, unsent, naming the field that differs and
+  the fix. The server's start is compared as an instant, so a session's own time zone or date style changes nothing; through Npgsql itself, past the app's command interceptors, and
+  acknowledged by the writer before anything leaves: it answers the id of the row its insert made, none where a trigger
+  skipped it, and the send is refused then. A send whose record can't commit isn't sent, and answers the
+  store's failure; an outcome that can't be written leaves the
+  send `Unknown`, logged at Warning, a log sink that throws never turning the vendor's answer into a failure. Neither the operation's rollback nor a crash mid-send loses the record. The send id
+  is the call's id in its logs and span, and goes to the vendor in `SendIdHeader` where the action names one
+  (`[ProviderAction(..., Billed = true, SendIdHeader = "X-Request-Id")]`); a send id header on an action that isn't
+  billed, or the same as its key's, stops the app as it composes, and one set by `WithHeader` is thrown before anything
+  is sent. A billed send outside any operation's handler (an access policy, an admission, a hosted loop, a Tool) is
+  refused before anything is sent, a run-time check with its fix, since there's no operation or scope to hold its record
+  to. A Host that registers a billed action doesn't start until the database has the record's table and writers, granted
+  to the runtime role (a startup check). Each billed send costs two commits, on a connection apart from the operation's. In the
+  alpha.5 trial, one agent recorded each billed lookup only once the vendor answered, so a crash between the charge and
+  the record lost it, and leaving the record out compiled. An operation that only reads (`Effects.Read`, read-only in
+  Postgres) makes a billed `Acts.Reads` send and its record commits: a lookup stays a read in the catalog, where the
+  alpha.5 trial's agent declared its price lookup a write for its own ledger's sake.
+
+### Levee.EntityFrameworkCore
+- `LeveeOwner.AcrossScopesAsync(transaction, ct)` (or `(transaction, schema, ct)`) holds a Tool's own transaction across
+  scopes until it ends, as a platform operation's is, and refuses one of any role but the owner of Levee's schema, by
+  name (a member of the owner's role is no owner): Levee forces row-level security, so it binds the tables' owner too, and a bootstrap write
+  (the first operator, before any exists to add one through the platform) is refused without it. LEVEE018 holds every
+  member of `LeveeOwner` to a Tool, as it held `Run`. Postgres's guide and LEVEE017's and LEVEE018's sections say so, and
+  the docs' Tool seeds its first operator with it, only into an empty table, and the docs' Host admits an operator
+  only while that table names them. In the alpha.5 trial both agents set `levee.platform` by hand in
+  their Tool, which nothing in the docs pointed at.
+- A child of a root that is its scope (a firm whose id is the tenant's) is isolated on its key to the root, with no copy
+  of the scope on either table and no `HoldChildToRoot`: the key EF writes holds it, and the start check takes it. A
+  two-tenant test holds each firm's reads and writes to its own staff, through the pipeline and past it.
+  The check now also requires each column a child's policy reads to be one of its key's to the root: a child isolated on
+  a column of its own that only shares the root's scope column's name (its own `id`, where the root is scoped by its
+  `id`) passed before. In the alpha.5 trial an agent added a redundant scope column to its tenant's table and its
+  staff's to fit the shape `ChildOf` takes.
+- `LeveeSchema.Create`/`Upgrade` add `levee_billed_send`, forced row-level security held to the scope, which the runtime
+  role reads and adds to only through `levee_billed_send_begin` (stamped with the transaction's time) and
+  `levee_billed_send_end` (an outcome set once, answering whether it closed one). A tenant's sends are kept under its
+  key, an unscoped operation's under `''`, a platform operation's under null, which only the platform reads or writes;
+  each writer holds itself to its transaction's scope whoever owns it, so an owner above row-level security (a
+  superuser) writes or closes no other scope's send. Its policies are named its own, so an earlier release's grants,
+  which read a `levee_scope` policy as an app table's and grant it every write, no longer reach it: `Grants` grants its
+  read by name, and a Host with a billed action doesn't start while the role can't read it or may write it past the
+  writers, a column's grant included. A tenant's read names its scope beside row-level security, so `(scope, at)`
+  serves its range rather than every scope's rows filtered, and `(at, id)` serves the platform's; `Grants` grants them, and `AddLeveePostgres` registers the recorder and
+  `IBilledSends`. `dotnet levee db schema` and `Levee.Testing`'s database include it.
+- A stale edit refused as its versioned root loads (`store.stale`) is no longer logged by EF Core as a failed query
+  (`fail: Microsoft.EntityFrameworkCore.Query[10100]`, with its stack) before Levee's own line: `AddLeveePostgres` gives
+  the context an `IExceptionDetector` that takes that refusal, alone, for what EF logs a cancelled query as. Any other
+  exception a query throws is logged as before, judged by its type as EF's own detector judges it, one thrown as its
+  caller cancels included. Every app logged an error on an ordinary conflict, as the alpha.5 trial's
+  two did.
+
+### Levee.Oxbow
+- `LeveeJobsSchema.Create`, `Upgrade` and `Grants(app, jobs)` give a Tool, or a migration, Oxbow's side of the schema as
+  `LeveeSchema` gives Levee's: Oxbow's tables, Levee's guard on them and the job table named for processes' keys, and the
+  two roles' grants on the queue, run after Levee's in one transaction. `dotnet levee db schema --jobs`, `db jobs-guard`
+  and `db grants --jobs-role` print from the same definitions. In the alpha.5 trial both agents embedded what the tool
+  printed as SQL resources in their Tool, which a Levee upgrade wouldn't refresh, since the definition was internal.
+  `db jobs-guard` now names the job table for processes' keys too, where Levee's schema is there. The docs' Tool makes
+  Oxbow's side the first time and upgrades it after (Oxbow's own pending migrations first, then Levee's guard), and a test runs it against a fresh database, twice, as deploys do. `Grants` refuses a
+  role Postgres reads as someone else (`public`, which is every login, `current_user`, `session_user`, a `pg_` role),
+  and checks as it runs that both roles are logins of their own before granting anything; `db grants --jobs-role public`
+  says so instead of printing grants to every login.
+
+### Levee.Testing
+- `AdapterOperation.Enter()` runs what follows as an External operation's handler, so a test of an adapter alone sends
+  its keyed (`Acts.ByKey`) and billed actions over a faked wire as production sends them, the key held as there; the
+  testing guide shows it, compiled. Only a test may reference `Levee.Testing`: LEVEE002 now refuses it in any other
+  role, so nothing that ships runs code this way. In the alpha.5 trial neither agent could test its texting adapter
+  alone, since a keyed action is refused outside an External operation's handler.
+- `services.AddLeveeBilledSendRecorder()` records billed vendor sends in memory, in place of the database's record, and
+  returns the `BilledSendRecorder` whose `Sends` a test of an adapter alone asserts: outside any operation, a billed send
+  is otherwise refused.
+
+### Levee.Cli
+- The brief, its Needs page and the scaffold's `AGENTS.md` say a need the brief doesn't list is Levee's gap, not the
+  app's: build every feature, a feature the index doesn't name in its words (an email, a text message) is most often a
+  need it does (a vendor's API over HTTP), and one with no shape is built from the shapes there are and named as a gap.
+  They used to say "name it as a gap rather than build one", which an agent in the alpha.5 trial read as leaving the
+  app's emails unsent.
+- `dotnet levee generate adapter --billed` writes a test that registers the recorder and asserts each send was recorded
+  as answered, and adds `Levee.Testing` to the Test project where it isn't referenced.
+- `dotnet levee brief`, its Needs page and the scaffold's `AGENTS.md` ask for the shape as Levee writes it: each need's
+  types, names, project and wiring, never an equivalent of the agent's own, since the build refuses many wrong shapes and
+  not all. Where a page shows too little, they point at the code it's compiled from, `docs/Examples` and `tests/Sample`
+  at the tool's own tag (`main` for a local build). In the alpha.5 trial, one agent cloned Levee at its tag to read
+  those examples before writing, with nothing pointing it there.
 
 ### Documentation
+- Where an admission lives: one that reads through a port is Application's, internal, registered by Composition
+  (Application's `InternalsVisibleTo` naming it), since LEVEE015 keeps Composition from calling a port; the guide and the
+  `IAdmission` brief used to put every admission in Composition.
+- An API reference: [API](docs/reference/api.md) lists every public type and member of each package, its signature as
+  its `PublicAPI.*.txt` tracks it and its summary from its XML docs, generated and held to the code by
+  `tests/Levee.Docs.Tests`, in the site's Reference and in `llms-full.txt`. A generic type is its own entry beside its
+  namesake (`IOperation` and `IOperation<TResult>`). The brief, its Needs page and the scaffold's
+  `AGENTS.md` point at it. Every library package now ships its XML docs. In the alpha.5 trial both agents read Levee's
+  source for signatures, and one wrote a reflection dumper since the docs listed none.
+- A vendor's send id is made by the operation that decides to send and carried through, never built in the handler that
+  calls the port: the vendor calls guide shows the wrong shape, compiled, and the brief's keyed-send entry says so. The
+  docs' own `NotifyFollowers` built its key of the note's id in its handler, and now takes it from its job's input. In the
+  alpha.5 trial, an agent keyed a message by its entity alone, built in the handler that sent it through its own port.
+  No rule: LEVEE023 can't see a handler's code from the adapter's compilation
+  ([open](docs/decisions/key-made-where-its-sent.md)).
+- A route reached by a link carrying its own token (a note's share link) has a brief entry, and LEVEE021's page
+  says the shape holds in a Host's own route too: the token is made a principal scoped to what it opens, where the app
+  authenticates, never a `SystemPrincipal` sending the token in the input for the handler to check. In the alpha.5 trial
+  an agent mapped such a page in its Host that way, where no rule fires since a Host makes principals; why it isn't
+  a rule yet (a sign-in route is the same shape in the code) is [an open decision](docs/decisions/link-route-in-the-host.md).
+- A record that outlives its operation's rollback has a compiled example and a section of its own
+  ([Operations](docs/operations.md#a-record-that-outlives-its-operations-rollback)): a restore of notes records its
+  attempt first, through an interface of Application's that a Composition class implements by sending an internal
+  operation through the `Dispatcher` as a `SystemPrincipal` it makes, who tried the restore a field of the record's
+  input, and the restore's own refusal after rolls back its notes and none of the attempt (`docs/Examples`, now with a Composition project, holds it with a test). LEVEE021's text, LEVEE018's
+  message and the `Dispatcher`'s brief point there. In the alpha.5 trial, an agent searched Levee's source for this
+  shape and found no code of it.
 - The site deploys again after alpha.5. Its check that every link a release published still lands now reads a tag with
   `docs/sidebar.json` from that tag's own manifest: its pages and headings, its generated pages, and its old URLs. The
   check used to count every markdown file in the tag, which put alpha.5's `docs/contributing.md` and its README's

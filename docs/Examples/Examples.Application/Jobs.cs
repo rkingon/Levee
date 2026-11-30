@@ -30,8 +30,9 @@ internal sealed class PostNoteHandler(INotes notes, IJobs jobs, IChangeSignals s
     {
         var note = Note.Create(operation.Id, operation.Tenant, operation.Text, context.Now);
         await notes.AddAsync(note, ct);
-        // Queued in this transaction: if the note rolls back, so does the job.
-        var queued = await jobs.EnqueueAsync(new NotifyFollowers(note.Id, note.Tenant), new JobOptions(Queue: "mail"), ct);
+        // Queued in this transaction: if the note rolls back, so does the job. The send id is made here, where the mail is
+        // decided: followers hear of a note once, so the note names it.
+        var queued = await jobs.EnqueueAsync(new NotifyFollowers(note.Id, note.Tenant, SendId: $"note-posted:{note.Id}"), new JobOptions(Queue: "mail"), ct);
         if (!queued.IsSuccess)
         {
             return queued.Error;
@@ -52,8 +53,8 @@ internal sealed class NotifyFollowersHandler(INoteViews views, IMailer mailer) :
         {
             return Unit.Value;
         }
-        // The key comes from the input, so every delivery of this job sends the same one.
-        return await mailer.SendAsync(new Mail(operation.Tenant, "A new note", note.Text), $"note-posted:{operation.NoteId}", ct);
+        // The send id is the job's input, so every delivery of this job sends the same one.
+        return await mailer.SendAsync(new Mail(operation.Tenant, "A new note", note.Text), operation.SendId, ct);
     }
 }
 // end-snippet

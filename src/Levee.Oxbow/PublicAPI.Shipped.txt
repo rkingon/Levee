@@ -19,7 +19,11 @@ Levee.Oxbow.LeveeEventOptions.RunFor.set -> void
 Levee.Oxbow.LeveeEventOptions.Schema.get -> string!
 Levee.Oxbow.LeveeEventOptions.Schema.set -> void
 Levee.Oxbow.LeveeEventsOxbowBuilderExtensions
+Levee.Oxbow.LeveeJobsSchema
 Levee.Oxbow.LeveeOxbowServiceCollectionExtensions
 static Levee.Oxbow.LeveeEventsOxbowBuilderExtensions.AddLeveeEvents(this Microsoft.Extensions.DependencyInjection.IOxbowBuilder! oxbow, string! drain, Levee.EventsFrom from, System.Func<System.IServiceProvider!, Levee.IEventDrain!>! create, System.Action<Levee.Oxbow.LeveeEventOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!
+static Levee.Oxbow.LeveeJobsSchema.Create(string! schema = "public") -> string!
+static Levee.Oxbow.LeveeJobsSchema.Grants(string! app, string! jobs, string! schema = "public") -> string!
+static Levee.Oxbow.LeveeJobsSchema.Upgrade(string! schema = "public") -> string!
 static Levee.Oxbow.LeveeOxbowServiceCollectionExtensions.AddLeveeJobs(this Microsoft.Extensions.DependencyInjection.IOxbowBuilder! oxbow, bool sealSecrets = false) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!
 static Levee.Oxbow.LeveeOxbowServiceCollectionExtensions.AddLeveeOxbow(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>? jobs, System.Action<Oxbow.OxbowOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!

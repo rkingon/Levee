@@ -27,6 +27,9 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     public OperationDescriptor Descriptor { get; } = descriptor;
     public WorkScope Scope { get; } = scope;
 
+    /// <summary>The unit of work the handler runs in, for what Levee records beside it (a billed send); null outside a handler's.</summary>
+    internal IUnitOfWork? Unit { get; set; }
+
     /// <summary>The operation's one time, at the store's precision (microseconds), so what's written reads back equal.</summary>
     public DateTimeOffset Now { get; } = now;
 
@@ -180,8 +183,8 @@ public interface IAccessPolicy
 /// and before the handler. Registered as scoped; every one is asked, in registration order.
 /// </summary>
 [Brief("A check that needs the database (a membership row, a lease)",
-    Shape = "An IAdmission in Composition, run in the operation's transaction before its handler, declaring what it refuses with [Refuses]. It decides, and sends, enqueues or calls nothing.",
-    Index = "an `IAdmission` in Composition, declaring `[Refuses]`",
+    Shape = "An IAdmission, run in the operation's transaction before its handler, declaring what it refuses with [Refuses]: in Application when it reads through a port (internal, registered by Composition, which Application's InternalsVisibleTo names), in Composition when it reads nothing of the app's. It decides, and sends, enqueues or calls nothing.",
+    Index = "an `IAdmission`, declaring `[Refuses]`: in Application over a port, registered by Composition",
     Doc = "LEVEE117")]
 public interface IAdmission
 {
@@ -394,6 +397,15 @@ internal interface IUnitOfWork : IAsyncDisposable
     void Keep(IdempotencyKey key, string? result);
 
     /// <summary>
+    /// A connection of its own, not yet open, to the store and schema this unit's transaction is on, from a pool of its own:
+    /// what Levee commits apart from the operation (a billed send's record) goes where the operation's data is, and never
+    /// waits on a connection the operation's own pool may have given out to every caller holding one. Its user holds it to
+    /// <see cref="Beside.Target"/> once it's open: a connection string may resolve elsewhere (another host of several, a
+    /// role or search path an initializer of the app's set on the operation's own).
+    /// </summary>
+    Task<Beside> BesideAsync(CancellationToken ct);
+
+    /// <summary>
     /// Removes, in this transaction, the keys processes in the job table <paramref name="jobs"/> kept for their steps' writes,
     /// once each one's job has completed or is gone.
     /// </summary>
@@ -408,6 +420,12 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// </summary>
     Task CommitAsync(CancellationToken ct);
 }
+
+/// <summary>
+/// A connection beside a unit of work's, the schema Levee's objects are in there, and where the unit's own transaction
+/// resolves names (its server, database, role and search path): what the connection must resolve too before it writes.
+/// </summary>
+internal sealed record Beside(System.Data.Common.DbConnection Connection, string Schema, object Target);
 
 internal enum TransactionOutcome
 {

@@ -227,6 +227,82 @@ internal static class OxbowSql
         create policy levee_oxbow_worker on public.{prefix}job to {jobs} using (true) with check (true);
         """);
 
+    /// <summary>Oxbow's tables, the guard, and the job table named for processes' keys: <c>LeveeJobsSchema.Create</c>, and <c>db schema --jobs</c>.</summary>
+    public static string Create(string schema)
+    {
+        Named(schema, nameof(schema));
+        return Sql + "\n" + ProcessJobTable(schema);
+    }
+
+    /// <summary>The guard and the job table's name again, safe to rerun: <c>LeveeJobsSchema.Upgrade</c>, and <c>db jobs-guard</c>.</summary>
+    public static string Upgrade(string schema)
+    {
+        Named(schema, nameof(schema));
+        return Guard() + "\n" + ProcessJobTable(schema);
+    }
+
+    /// <summary>
+    /// <see cref="Grants"/> for two roles named as Postgres writes them unquoted, never one role twice nor a name Postgres
+    /// reads as a role specification (<c>public</c> is every login), and checked as the statement runs to be two login roles.
+    /// </summary>
+    public static string Granted(string app, string jobs, string schema)
+    {
+        Named(app, nameof(app));
+        Named(jobs, nameof(jobs));
+        Named(schema, nameof(schema));
+        Role(app, nameof(app));
+        Role(jobs, nameof(jobs));
+        if (app == jobs)
+        {
+            throw new ArgumentException($"{app} can't be both: the app's role only enqueues, and the jobs role works the queue. Fix: a login of its own for the jobs role.", nameof(jobs));
+        }
+        return $"""
+            do $levee_roles$
+            begin
+              if not exists (select 1 from pg_catalog.pg_roles where rolname = '{app}' and rolcanlogin) then
+                raise exception 'The app''s role {app} isn''t a login role here'
+                  using hint = 'Fix: create role {app} login, a role of its own that owns nothing, then run the grants again.';
+              end if;
+              if not exists (select 1 from pg_catalog.pg_roles where rolname = '{jobs}' and rolcanlogin) then
+                raise exception 'The jobs role {jobs} isn''t a login role here'
+                  using hint = 'Fix: create role {jobs} login, a role of its own apart from the app''s, then run the grants again.';
+              end if;
+            end $levee_roles$;
+            {Grants(app, jobs, schema)}
+            """;
+    }
+
+    // What Postgres reads in a role's place as something else: every login, the session's own, or a reserved role.
+    private static readonly string[] Specifications = ["public", "current_user", "session_user", "current_role", "user", "none", "all"];
+
+    private static void Role(string name, string parameter)
+    {
+        if (Specifications.Contains(name, StringComparer.Ordinal) || name.StartsWith("pg_", StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"\"{name}\" isn't a role a grant can name: Postgres reads it as {(name == "public" ? "every login" : "a role specification or a reserved role")}. "
+                + "Fix: name the login role of its own the queue is granted to.", parameter);
+        }
+    }
+
+    // Where Levee's schema is there: the sweep of processes' keys reads only a job table the owner named.
+    private static string ProcessJobTable(string schema) => $"""
+        do $levee$
+        begin
+          if to_regclass('{schema}.levee_process_job_table') is not null then
+            insert into {schema}.levee_process_job_table (job_table) values ('"public"."oxbow_job"'::regclass) on conflict do nothing;
+          end if;
+        end $levee$;
+        """;
+
+    private static void Named(string name, string parameter)
+    {
+        ArgumentNullException.ThrowIfNull(name, parameter);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(name, "^[a-z_][a-z0-9_]{0,62}$"))
+        {
+            throw new ArgumentException($"\"{name}\" isn't a Postgres name Levee writes unquoted: lowercase letters, digits and underscores, starting with a letter or underscore.", parameter);
+        }
+    }
+
     /// <summary>The SQL for Oxbow's tables at <paramref name="prefix"/> (in <c>public</c>, as Levee holds them), its name checked first.</summary>
     private static string Prefixed(string prefix, string sql) =>
         System.Text.RegularExpressions.Regex.IsMatch(prefix, "^[a-z_][a-z0-9_]{0,40}$")
