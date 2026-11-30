@@ -38,7 +38,8 @@ the same point and read back with `IBilledSends`.
   written on a connection beside the operation's: a clone of its own (its database, credentials and search path, and the
   schema of its model), from a pool of its own, so a database chosen per call is the operation's and a pool the
   operations have filled never holds the record up; through Npgsql itself, past the app's command interceptors, and
-  acknowledged by the writer before anything leaves. A send whose record can't commit isn't sent, and answers the
+  acknowledged by the writer before anything leaves: it answers the id of the row its insert made, none where a trigger
+  skipped it, and the send is refused then. A send whose record can't commit isn't sent, and answers the
   store's failure; an outcome that can't be written leaves the
   send `Unknown`, logged at Warning, a log sink that throws never turning the vendor's answer into a failure. Neither the operation's rollback nor a crash mid-send loses the record. The send id
   is the call's id in its logs and span, and goes to the vendor in `SendIdHeader` where the action names one

@@ -153,13 +153,16 @@ public static class LeveeSchema
               returns uuid language plpgsql security definer set search_path = {schema}, pg_temp
               as $$
               declare v_scope text := {schema}.levee_billed_send_scope();
+              declare v_id uuid;
               begin
                 if p_scope is distinct from v_scope then
                   raise exception 'A billed send is recorded in its own transaction''s scope, not %', coalesce(p_scope, 'every scope''s') using errcode = '42501';
                 end if;
+                -- The id of the row the insert made, none when something skipped it (a trigger of anyone's): the send isn't made then.
                 insert into {schema}.{BilledSendTable} (id, at, scope, subject, operation, provider, action)
-                  values (p_id, now(), v_scope, p_subject, p_operation, p_provider, p_action);
-                return p_id;
+                  values (p_id, now(), v_scope, p_subject, p_operation, p_provider, p_action)
+                  returning id into v_id;
+                return v_id;
               end $$;
             -- Once: an outcome recorded is never changed, and a send of another scope's is never reached. Answers whether it closed one.
             drop function if exists {schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer);

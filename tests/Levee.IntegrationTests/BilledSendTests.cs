@@ -406,6 +406,30 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal(2, await postgres.CountAsync("select count(*) from levee_billed_send where id = any($1) and outcome is null", new[] { theirs, platform }));
     }
 
+    /// <summary>A trigger of anyone's skips the record's insert: no row, so the send is refused before anything leaves.</summary>
+    [Fact]
+    public async Task A_billed_send_whose_record_a_trigger_skipped_is_never_sent()
+    {
+        using var host = Build();
+        var (tenant, ada) = NewTenant();
+        _wire.Answers("p-1", 1m);
+        await postgres.ExecuteAsync("""
+            create function skip_billed_send() returns trigger language plpgsql as $$ begin return null; end $$;
+            create trigger skip_billed_send before insert on levee_billed_send for each row execute function skip_billed_send();
+            """);
+        try
+        {
+            var read = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadMeter(tenant, "p-1"), ada, Ct);
+
+            Assert.Equal(LeveeErrors.Internal, read.Error?.Code);
+            Assert.Empty(_wire.Sent);
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("drop trigger skip_billed_send on levee_billed_send; drop function skip_billed_send();");
+        }
+    }
+
     /// <summary>A command interceptor of the app's own suppresses whatever names the writer: the record is Levee's, written past EF.</summary>
     [Fact]
     public async Task A_billed_sends_record_is_written_past_the_apps_own_command_interceptors()
