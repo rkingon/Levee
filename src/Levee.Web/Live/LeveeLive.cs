@@ -144,7 +144,7 @@ public static class LeveeLive
             if (httpContext.Request.Query.TryGetValue(LiveCaller.Key, out var page)
                 && LiveCaller.Changed(page.ToString(), LiveCaller.Of(httpContext.User)) is { } changed)
             {
-                await TypedResults.ServerSentEvents(Last(changed, httpContext)).ExecuteAsync(httpContext);
+                await TypedResults.ServerSentEvents(new[] { Closing(changed, httpContext)!.Value }.ToAsyncEnumerable()).ExecuteAsync(httpContext);
                 return;
             }
             var opened = await client.SubscribeAsync(subscription, ended.Token);
@@ -396,13 +396,6 @@ public static class LeveeLive
 
         /// <summary>An event to send; for a push sent as the stream catches up, the digest of what the page showed, which it isn't sent again for.</summary>
         private readonly record struct Pending(LiveEvent Event, string? Showed);
-
-        /// <summary>A stream that says only why it won't go on.</summary>
-        private static async IAsyncEnumerable<SseItem<string>> Last(Error error, HttpContext http)
-        {
-            await Task.CompletedTask;
-            yield return Closing(error, http)!.Value;
-        }
 
         /// <summary>A failure's last event: none for one that may pass, so the browser opens the stream again; <c>levee:closed</c> for one that won't.</summary>
         private static SseItem<string>? Closing(Error error, HttpContext http) =>

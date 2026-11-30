@@ -243,7 +243,7 @@ internal static partial class NewApp
         : """
         /// <summary>A tenant's member, as the Host's authentication verified them: public, as a principal the Host's tests send as is.</summary>
         public sealed record Member(string Subject, string Tenant) : Principal(Subject);
-        """) + "\n" + Policy.Replace("internal sealed class AccessPolicy", composition ? "internal sealed class AccessPolicy" : "public sealed class AccessPolicy", StringComparison.Ordinal);
+        """) + "\n" + Policy(composition ? "internal" : "public");
 
     /// <summary>
     /// The default policy's own tests: no rule can know an app's tenancy, so these are what fail when a grant stops holding a
@@ -293,7 +293,7 @@ internal static partial class NewApp
 
         """;
 
-    private const string Policy = """
+    private static string Policy(string visibility) => $$"""
 
         /// <summary>
         /// The app's authorization: who may act, and in which scope. Refuses every access it doesn't know, so a new one is
@@ -301,7 +301,7 @@ internal static partial class NewApp
         /// AccessPolicyTests holds it to.
         /// </summary>
         [Refuses("access.unconfigured")]
-        internal sealed class AccessPolicy : IAccessPolicy
+        {{visibility}} sealed class AccessPolicy : IAccessPolicy
         {
             public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
                 ValueTask.FromResult((request.Operation.Access, request.Principal) switch

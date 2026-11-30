@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Levee.Client;
@@ -177,14 +178,14 @@ public sealed class LiveTests
         Assert.Equal("/live?x=1&levee-seen=tally%3At", page.Url("/live?x=1"));
     }
 
-    private static System.Security.Claims.ClaimsPrincipal Member(string subject) =>
-        new(new System.Security.Claims.ClaimsIdentity([new("sub", subject), new("tenant", "acme"), new("exp", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture))], "cookie"));
+    private static ClaimsPrincipal Member(string subject) =>
+        new(new ClaimsIdentity([new("sub", subject), new("tenant", "acme"), new("exp", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture))], "cookie"));
 
     [Fact]
     public void A_caller_is_who_their_claims_say_not_when_their_sign_in_was_refreshed()
     {
-        Assert.Null(LiveCaller.Of(new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity())));
-        Assert.Equal(LiveCaller.Of(Member("ada")), LiveCaller.Of(new(new System.Security.Claims.ClaimsIdentity([new("tenant", "acme"), new("sub", "ada"), new("exp", "1")], "oidc"))));
+        Assert.Null(LiveCaller.Of(new ClaimsPrincipal(new ClaimsIdentity())));
+        Assert.Equal(LiveCaller.Of(Member("ada")), LiveCaller.Of(new(new ClaimsIdentity([new("tenant", "acme"), new("sub", "ada"), new("exp", "1")], "oidc"))));
         Assert.NotEqual(LiveCaller.Of(Member("ada")), LiveCaller.Of(Member("bea")));
         Assert.Null(LiveCaller.Changed(LiveCaller.Of(Member("ada")), LiveCaller.Of(Member("ada"))));
         Assert.Equal(LeveeErrors.CallerChanged, LiveCaller.Changed(LiveCaller.Of(Member("ada")), null)?.Code);
@@ -208,7 +209,7 @@ public sealed class LiveTests
     }
 
     /// <summary>A stream held open as <paramref name="caller"/>, rechecked every 50 ms, and what it has written so far.</summary>
-    private static async Task<(Task Streaming, Heard Body, CancellationTokenSource Ended, System.IO.Pipelines.Pipe Held)> Held(System.Security.Claims.ClaimsPrincipal caller, string awaited)
+    private static async Task<(Task Streaming, Heard Body, CancellationTokenSource Ended, System.IO.Pipelines.Pipe Held)> Held(ClaimsPrincipal caller, string awaited)
     {
         var held = new System.IO.Pipelines.Pipe();
         await held.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes(Following), TestContext.Current.CancellationToken);
@@ -418,7 +419,7 @@ public sealed class LiveTests
     }
 
     /// <summary>A page whose <see cref="HxLive"/> holds one pushed region, its content <paramref name="content"/>.</summary>
-    private static async Task<string> RenderPageAsync(LeveeClient client, RenderFragment? content, System.Security.Claims.ClaimsPrincipal? caller = null)
+    private static async Task<string> RenderPageAsync(LeveeClient client, RenderFragment? content, ClaimsPrincipal? caller = null)
     {
         await using var services = new ServiceCollection().AddSingleton(client).BuildServiceProvider();
         await using var renderer = new HtmlRenderer(services, NullLoggerFactory.Instance);

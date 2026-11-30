@@ -15,8 +15,8 @@ internal sealed record CatalogChange(string? Operation, bool Breaking, string Me
 
 /// <summary>
 /// The published catalog against the build's. An operation's name, access, scope and effects are what a caller and a job
-/// call it by, and its version precondition what a client's stale edit is refused by; its input and result are what's written on one side of the deploy and read on the other, judged by
-/// <see cref="Exchange"/>. A product event's name is what a report downstream is keyed by, and its members are written by
+/// call it by, and its version precondition what refuses a client's stale edit; its input and result are what's written
+/// on one side of the deploy and read on the other, judged by <see cref="Exchange"/>. A product event's name is what a report downstream is keyed by, and its members are written by
 /// the platform and read downstream, as an operation's result is.
 /// </summary>
 internal static class CatalogDiff

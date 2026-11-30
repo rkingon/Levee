@@ -897,7 +897,6 @@ there to write it with.
 **`Levee.Testing.AccessRequests`**: What the dispatcher asks an app's `IAccessPolicy`, for the policy's own tests: the policy is the app's, so no rule of Levee's can know its tenancy, and its tests are what fail when a grant stops comparing the caller's tenant with the scope.
 
 - `static For(string! access, Levee.Principal! principal, Levee.WorkScope! scope) -> Levee.AccessRequest!`: A request for an operation declaring `access`, sent by `principal` in `scope`: a tenant's (`new WorkScope("acme", ReadOnly: true)`), every tenant's (`new WorkScope(null, ReadOnly: true)`) or no one's (`new WorkScope(null, ReadOnly: true) { Unscoped = true }`). A read-only scope is a read's, any other a write's.
-- `const Name = "access.test" -> string!`: The operation each request is for, by name.
 
 **`Levee.Testing.AdapterOperation`**: An operation's handler, as a test of an adapter alone runs one: what an adapter's keyed or state-changing vendor actions are sent from in production (an `Effects.External` operation's handler), so its test sends them over a faked wire as production does, its key held as there. Levee.Testing is a test's alone (LEVEE002), so nothing that ships runs code this way.
 

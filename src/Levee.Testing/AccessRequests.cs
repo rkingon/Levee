@@ -18,14 +18,11 @@ public static class AccessRequests
         ArgumentException.ThrowIfNullOrWhiteSpace(access);
         ArgumentNullException.ThrowIfNull(principal);
         ArgumentNullException.ThrowIfNull(scope);
-        var descriptor = new OperationDescriptor<Asked, Unit>(Name, "An access policy's own test.", access, scope.ReadOnly ? Effects.Read : Effects.Write,
+        var descriptor = new OperationDescriptor<Asked, Unit>("access.test", "An access policy's own test.", access, scope.ReadOnly ? Effects.Read : Effects.Write,
             scope.ReadOnly ? Idempotency.Safe : Idempotency.Idempotent, platform: scope.Platform, @internal: false, metadata: [], errors: [],
             callerScoped: false, unscoped: scope.Unscoped, resultNullable: false);
         return new AccessRequest(principal, descriptor, new Asked(), scope);
     }
-
-    /// <summary>The operation each request is for, by name.</summary>
-    public const string Name = "access.test";
 
     private sealed record Asked : IOperation<Unit>;
 }
