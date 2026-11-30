@@ -25,7 +25,13 @@ jobs:
       - run: dotnet test tests/Levee.Analyzers.Tests -c Release --no-build
       - run: dotnet test tests/Levee.Cli.Tests -c Release --no-build
       - run: dotnet test tests/Levee.Docs.Tests -c Release --no-build
+      # The web's browser tests run on one leg, which installs Playwright's engines and requires them; the other skips them, saying so.
+      - name: Install Playwright's browsers
+        if: matrix.postgres == 'postgres:17-alpine'
+        run: pwsh tests/Levee.Web.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium firefox webkit
       - run: dotnet test tests/Levee.Web.Tests -c Release --no-build
+        env:
+          LEVEE_BROWSERS: ${{ matrix.postgres == 'postgres:17-alpine' && 'required' || '' }}
       - run: dotnet test tests/Sample/Sample.Tests -c Release --no-build
       - run: dotnet test tests/Levee.IntegrationTests -c Release --no-build
         env:

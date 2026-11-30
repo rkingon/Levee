@@ -352,6 +352,24 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   (`IReadOnlyDictionary<string, IReadOnlyList<string>>`, read back as `Error.Fields`); `generate web` writes a live page
   only when Contracts has a subscription, as [Webs](docs/web.md) now says. A scaffolded web's layout links no icon
   (`<link rel="icon" href="data:," />`), so a fresh web's console has no 404.
+- **A focused button takes the label and URL a morph brings.** The morph left the focused element's children alone so
+  typing would survive (idiomorph's `ignoreActiveValue`), so a focused "Close ticket" button got the reopen URL and kept
+  its label. Now only the control the reader is typing in keeps its value (an input whose value they type, a textarea's
+  text, what a select has picked, an editable element's content); everything else on it is the server's, and so is all
+  of a focused button, link or submit input. What the client owns (`data-client-owned`) and focus after a swap are as
+  before.
+- **A view transition cut short is no page error.** htmx starts a swap's transition and drops it, so one skipped by a
+  newer swap or a navigation rejected its promises with nothing to hear them, an unhandled rejection in every engine.
+  The runtime hears a skip (`AbortError`, `InvalidStateError`) and drops it; a swap's own failure still reaches the page,
+  once.
+- **The runtime is tested in a browser.** `Levee.Web.Tests` drives the sample web over HTTP (Kestrel on a free port, a
+  stub platform holding the page's stream open) in Chromium, Firefox and WebKit with Playwright (`Microsoft.Playwright`):
+  the focused button after a click and a push, a slow fragment shown whole, a push with no fetch, a 422 that keeps what
+  was typed and focuses the field, a navigation cutting a transition short, a popover menu and a `closedby="any"`
+  dialog. An engine that isn't installed skips its tests, saying how to install it; CI installs all three on one leg
+  (`playwright.ps1 install --with-deps`) and on publish, where `LEVEE_BROWSERS=required` fails a missing one
+  ([the decision](docs/decisions/web-browser-scenarios.md)). A dialog is `<dialog closedby="any">` opened by
+  `command="show-modal"`, with no script, WebKit included ([the decision](docs/decisions/web-dialog-light-dismiss.md)).
 
 ## 0.0.1-alpha.5 (2026-11-29)
 
