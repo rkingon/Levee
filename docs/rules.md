@@ -1107,7 +1107,11 @@ An element that fetches (`fetch`, `XMLHttpRequest`, `EventSource`, `WebSocket`, 
 page shows from data the server didn't render, and is the start of a client that renders it. htmx fetches HTML the server
 renders, with the page's antiforgery token and its failure handling; a live page follows its one stream with htmx's SSE
 extension. Held however the fetch is reached: `window.fetch`, `globalThis.fetch`, a name given it
-(`const get = globalThis.fetch`, `const { fetch: get } = window`) or passed on (`run(window.fetch)`). Raised by the web's `dotnet build` (and so `dotnet levee check`) and by Levee's Vite plugin.
+(`const get = globalThis.fetch`, `const { fetch: get } = window`) or passed on (`run(window.fetch)`). Its Fix follows what
+the element did: a fetch is a region's GET (`<HxRegion Get=...>`, `htmx.ajax('get', ...)`); one that sends
+(`method: 'POST'` or another written method, `navigator.sendBeacon`) posts to a `Method = FragmentMethod.Post` fragment
+(`<HxForm Post=...>`, `<HxButton Post=...>`, `htmx.ajax('post', ...)`); an `EventSource` or a `WebSocket` follows the page's
+one stream (`<HxLive>`, a region's `Push`). Raised by the web's `dotnet build` (and so `dotnet levee check`) and by Levee's Vite plugin.
 
 ```ts
 // Wrong
@@ -1115,6 +1119,7 @@ const options = await (await fetch(`/addresses?q=${query}`)).json();
 
 // Right: the server renders a fragment; the element asks htmx for it, at the URL the server rendered
 // <x-preview data-url="@NotePreview.For(Tenant, note.Id)"><button type="button">Preview</button><div></div></x-preview>
+import { htmx } from 'levee';
 htmx.ajax('get', this.dataset['url']!, { target: this.querySelector('div')!, swap: 'innerHTML' });
 ```
 
@@ -1122,16 +1127,23 @@ htmx.ajax('get', this.dataset['url']!, { target: this.querySelector('div')!, swa
 
 A listener on `document` or `window` outlives the element that added it unless it's given the connection's signal: the
 element leaves (a swap, a morph that moves it), and its handler keeps running on a node that's gone, then is added again
-when it reconnects. `this.on(target, type, listener)` passes the connection's signal; so does `{ signal }` by hand. Held
-however the global is reached: `document.body`, `this.ownerDocument`, or a name given one (`const d = document`). Raised by the web's `dotnet build` (and so `dotnet levee check`) and by Levee's Vite plugin.
+when it reconnects. `this.on(target, type, listener)` passes the connection's signal; so does
+`{ signal: this.signal }` by hand. A helper outside an element has no connection of its own: it takes the signal of the
+one that calls it, as a parameter. Held however the global is reached: `document.body`, `this.ownerDocument`, or a name
+given one (`const d = document`). Raised by the web's `dotnet build` (and so `dotnet levee check`) and by Levee's Vite plugin.
 
 ```ts
 // Wrong
 document.addEventListener('levee:toast', show);
 
-// Right
+// Right: in the element
 this.on(document, 'levee:toast', show);
-document.addEventListener('levee:toast', show, { signal });
+document.addEventListener('levee:toast', show, { signal: this.signal });
+
+// Right: a helper, given the signal of the connection that calls it
+export function onToast(show: (event: Event) => void, signal: AbortSignal): void {
+  document.addEventListener('levee:toast', show, { signal });
+}
 ```
 
 ## LEVEE034: A page's script stays within its budget

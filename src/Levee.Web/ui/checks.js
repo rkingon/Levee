@@ -289,6 +289,38 @@ function creation(node) {
   return call?.type === 'CallExpression' && callee?.type === 'MemberExpression' && !callee.computed && creates.has(callee.property.name) ? call : null;
 }
 
+/** The method a `fetch(url, { method: 'POST' })` sends when it writes one other than GET, so its fix posts; else null. */
+function sends(call) {
+  const options = unwrap(call.arguments[1]);
+  if (options?.type !== 'ObjectExpression') return null;
+  const method = options.properties.find((p) => p.type === 'Property' && !p.computed && (p.key.name ?? p.key.value) === 'method');
+  const value = unwrap(method?.value);
+  return value?.type === 'Literal' && typeof value.value === 'string' && !/^(get|head)$/i.test(value.value) ? value.value.toUpperCase() : null;
+}
+
+/**
+ * Whether a node is the code of a LeveeElement, where `this` is the element (`this.on`, `this.signal`): in an instance
+ * member of a class extending it, and in no function there that takes a `this` of its own.
+ */
+function elementCode(program) {
+  const bases = new Set();
+  for (const statement of program.body) {
+    if (statement.type === 'ImportDeclaration' && statement.source.value === 'levee') {
+      for (const s of statement.specifiers) if (s.type === 'ImportSpecifier' && (s.imported.name ?? s.imported.value) === 'LeveeElement') bases.add(s.local.name);
+    }
+  }
+  const scopes = [];
+  walk(program, (node, parent) => {
+    if ((node.type === 'ClassDeclaration' || node.type === 'ClassExpression') && unwrap(node.superClass)?.type === 'Identifier' && bases.has(unwrap(node.superClass).name)) {
+      for (const member of node.body.body) if (!member.static && (member.type === 'MethodDefinition' || member.type === 'PropertyDefinition')) scopes.push({ node: member, element: true });
+    } else if ((node.type === 'FunctionExpression' || node.type === 'FunctionDeclaration') && parent?.type !== 'MethodDefinition') {
+      scopes.push({ node, element: false });
+    }
+  });
+  return (node) =>
+    scopes.filter((s) => s.node.start <= node.start && node.end <= s.node.end).reduce((inner, s) => (inner === null || s.node.start >= inner.node.start ? s : inner), null)?.element === true;
+}
+
 /**
  * The problems in one of the web's modules (`ui/src/**`): its top level, how it defines elements, what it renders, fetches
  * and listens to; an element file's shape besides. `entry` is src/main.ts, which may import the runtime for its effects.
@@ -310,6 +342,7 @@ export function checkModule(code, file, what = {}) {
   const aliases = aliasesOf(program);
   const bindings = bindingsOf(program);
   const named = (node) => resolve(node, aliases);
+  const inElement = elementCode(program);
   // An element made is said once: where it's put in the page, or where it's made when it's put nowhere this module shows.
   const made = new Map();
   walk(program, (node) => {
@@ -342,9 +375,10 @@ export function checkModule(code, file, what = {}) {
           raise('WebRenders', node, file, `builds DOM (${said(code, node)}, an element it made with ${said(code, unwrap(element.callee))})`, host);
         }
       } else if (callee !== null && fetchName.test(callee)) {
-        raise('WebFetches', node, file, 'calls fetch', host);
+        const sent = sends(node);
+        raise(sent === null ? 'WebFetches' : 'WebSends', node, file, sent === null ? 'calls fetch' : `calls fetch to ${sent}`, host);
       } else if (callee !== null && /^((window|globalThis|self)\.)?navigator\.sendBeacon$/.test(callee)) {
-        raise('WebFetches', node, file, 'calls navigator.sendBeacon', host);
+        raise('WebSends', node, file, 'calls navigator.sendBeacon', host);
       } else if (method === 'addEventListener') {
         const target = named(member.object);
         if (target !== null && everywhere.has(target)) {
@@ -355,12 +389,16 @@ export function checkModule(code, file, what = {}) {
               options.type === 'MemberExpression' ||
               (options.type === 'ObjectExpression' &&
                 options.properties.some((p) => p.type === 'SpreadElement' || (p.key?.type === 'Identifier' && p.key.name === 'signal'))));
-          if (!signalled) raise('WebGlobalListener', node, file, target, whole(code, node.arguments[0]) ?? "'<your-event>'", whole(code, node.arguments[1]) ?? '<yourListener>');
+          if (!signalled) {
+            raise(inElement(node) ? 'WebGlobalListener' : 'WebModuleListener', node, file, target,
+              whole(code, node.arguments[0]) ?? "'<your-event>'", whole(code, node.arguments[1]) ?? '<yourListener>');
+          }
         }
       }
     } else if (node.type === 'NewExpression') {
       const callee = named(node.callee);
-      if (callee !== null && fetches.has(callee.replace(/^(window|globalThis|self)\./, ''))) raise('WebFetches', node, file, `makes a ${callee.replace(/^(window|globalThis|self)\./, '')}`, host);
+      const constructed = callee?.replace(/^(window|globalThis|self)\./, '') ?? null;
+      if (constructed !== null && fetches.has(constructed)) raise(constructed === 'XMLHttpRequest' ? 'WebFetches' : 'WebStreams', node, file, `makes a ${constructed}`, host);
       if (callee === 'DOMParser') raise('WebRenders', node, file, 'parses HTML with a DOMParser', host);
     } else if (node.type === 'AssignmentExpression') {
       const left = unwrap(node.left);

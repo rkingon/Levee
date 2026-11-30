@@ -217,7 +217,13 @@ public sealed class MessageTests
         Assert.Contains("@import \"{2}\";", Fix("LEVEE026", "a stylesheet, from a script"), StringComparison.Ordinal);
         Assert.StartsWith("Fix: add ui/src/elements/{0}.ts (in the app's shared Web project when more than one web shows it), export default class {2} extends LeveeElement", Fix("LEVEE027", "nothing ever defines it"), StringComparison.Ordinal);
         Assert.Contains("connected(signal)", Fix("LEVEE028"), StringComparison.Ordinal);
-        Assert.Contains("this.on({1}, {2}, {3})", Fix("LEVEE033"), StringComparison.Ordinal);
+        Assert.Contains("this.on({1}, {2}, {3})", Fix("LEVEE033", "outlives the element and"), StringComparison.Ordinal);
+        Assert.Contains("{1}.addEventListener({2}, {3}, {{ signal: this.signal }})", Fix("LEVEE033", "outlives the element and"), StringComparison.Ordinal);
+        Assert.Contains("as a parameter (signal: AbortSignal) and pass it, {1}.addEventListener({2}, {3}, {{ signal }})", Fix("LEVEE033", "outside an element"), StringComparison.Ordinal);
+        Assert.Contains("htmx.ajax('get', this.dataset.url!, {{ target: this }}) (import {{ htmx }} from 'levee')", Fix("LEVEE032", "an element that fetches"), StringComparison.Ordinal);
+        Assert.Contains("htmx.ajax('post', this.dataset.url!, {{ target: this }}) (import {{ htmx }} from 'levee')", Fix("LEVEE032", "an element that sends"), StringComparison.Ordinal);
+        Assert.Contains("Method = FragmentMethod.Post", Fix("LEVEE032", "an element that sends"), StringComparison.Ordinal);
+        Assert.Contains("<HxLive Stream=\"@<YourStreamUrl>\"> around the page", Fix("LEVEE032", "an element that opens a stream"), StringComparison.Ordinal);
         Assert.StartsWith("Fix: a web that has to run it in the browser raises its budget, levee({{ scriptBudget: {4} }}) in ui/vite.config.ts", Fix("LEVEE034"), StringComparison.Ordinal);
         Assert.Contains("move the heavy element to a page of its own, so only that page loads it, or use a lighter library", Fix("LEVEE034"), StringComparison.Ordinal);
     }
@@ -301,7 +307,9 @@ public sealed class MessageTests
     {
         var fix = Fix("LEVEE028");
 
-        Assert.Contains("Chart.register or dayjs.extend goes in the connected hook of the element that uses it, where registering again is a no-op", fix, StringComparison.Ordinal);
+        // The library's own calls (Chart.register) are rules.md's to show: a Fix's code is what pasted builds.
+        Assert.Contains("a library's setup (its register or extend call) is work too, done in the connected hook of the element that uses the library, where registering again is a no-op", fix, StringComparison.Ordinal);
+        Assert.DoesNotContain("Chart.register", fix, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -331,7 +339,7 @@ public sealed class MessageTests
         var fix = Fix("LEVEE031");
 
         Assert.Contains("never a shadow root or an element made with document.createElement", fix, StringComparison.Ordinal);
-        Assert.Contains("template.content.cloneNode(true)", fix, StringComparison.Ordinal);
+        Assert.Contains("in its connected hook, this.append(this.querySelector('template')!.content.cloneNode(true))", fix, StringComparison.Ordinal);
     }
 
     /// <summary>
