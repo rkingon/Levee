@@ -17,6 +17,21 @@ using Sample.Domain;
 
 namespace Levee.IntegrationTests;
 
+/// <summary>An admission that reads the billed sends of the operation it's admitting: in its transaction and scope.</summary>
+internal sealed class CountsBilledSends(IBilledSends sends) : IAdmission
+{
+    public static System.Collections.Concurrent.ConcurrentDictionary<string, int> Seen { get; } = new();
+
+    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
+    {
+        if (operation is ListBilledSends listed)
+        {
+            Seen[listed.Tenant] = (await sends.ListAsync(DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue, ct)).Count;
+        }
+        return null;
+    }
+}
+
 /// <summary>A log sink that throws as Levee.Http warns.</summary>
 internal sealed class ThrowingLogs : ILoggerProvider
 {
@@ -521,6 +536,26 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
             explain.Parameters.AddWithValue(name, i < 2 ? range[i] : value ?? DBNull.Value);
         }
         return (string)(await explain.ExecuteScalarAsync(Ct))!;
+    }
+
+    [Fact]
+    public async Task An_admission_reads_the_billed_sends_of_the_scope_it_admits_in()
+    {
+        using var host = Build(database: services =>
+        {
+            services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+            services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+            services.AddScoped<IAdmission, CountsBilledSends>();
+        });
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        _wire.Answers("p-1", 1m);
+        await dispatcher.SendAsync(new ReadMeter(tenant, "p-1"), ada, Ct);
+
+        var listed = await dispatcher.SendAsync(new ListBilledSends(tenant), ada, Ct);
+
+        Assert.True(listed.IsSuccess, listed.Error?.Message);
+        Assert.Equal(1, CountsBilledSends.Seen[tenant]);
     }
 
     /// <summary>The outcome can't be written, and the log sink throws as it's told so: the vendor's answer stands.</summary>

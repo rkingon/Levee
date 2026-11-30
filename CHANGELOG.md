@@ -24,7 +24,7 @@ the same point and read back with `IBilledSends`.
   them alone (so no operation reached it) and kept a flag of its own to leave staff out; the other compared the kind's
   text by hand.
 - `IBilledSends.ListAsync(from, to, ct)`, a port a handler takes: every billed vendor send Levee.Http recorded in the
-  range, oldest first, read in the operation's own transaction and scope (`BilledSend`: its send id, when, the provider,
+  range, oldest first, read in the operation's own transaction and scope, from its handler or an `IAdmission` (`BilledSend`: its send id, when, the provider,
   action, operation and subject, its `BilledOutcome` (`Unknown`, `Answered`, `Failed`), the vendor's status or Levee's
   failure code, and whether it may have reached the vendor). LEVEE012 holds it to Application, as Levee's other ports.
 

@@ -237,7 +237,7 @@ The record is Levee's write, not the operation's: a billed lookup is still a rea
 (`[Operation(..., Effects = Effects.Read)]`, the default), its own transaction read-only, and its record commits all the
 same. Declare what the operation does, never `Effects.Write` for the bill.
 
-`IBilledSends` reads them back, in the operation's own transaction and scope, so a tenant reads its own and a platform
+`IBilledSends` reads them back, in the operation's own transaction and scope (its handler, or an `IAdmission` of it), so a tenant reads its own and a platform
 operation every tenant's:
 
 <!-- snippet: billed-sends-read -->

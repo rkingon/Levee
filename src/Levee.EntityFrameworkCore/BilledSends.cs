@@ -134,13 +134,14 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
 }
 
 /// <summary>The billed sends, read in the operation's own transaction, so row-level security holds them to its scope.</summary>
-internal sealed class PostgresBilledSends<TContext>(TContext db) : IBilledSends
+internal sealed class PostgresBilledSends<TContext>(TContext db, CurrentOperation current) : IBilledSends
     where TContext : DbContext
 {
     public async Task<IReadOnlyList<BilledSend>> ListAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
     {
         var schema = db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
-        var scope = AmbientOperation.Current?.Scope ?? throw new InvalidOperationException(BilledSendChecks.ReadOutsideOperation.Format());
+        // The operation's, as its admissions and its handler both see it: set before either runs.
+        var scope = current.Context?.Scope ?? throw new InvalidOperationException(BilledSendChecks.ReadOutsideOperation.Format());
         // Row-level security holds the read to its scope; the scope named again is what lets (scope, at) serve a tenant's
         // range rather than every scope's rows filtered. A platform's read is every scope's, served by (at, id).
         var scoped = scope.Platform ? "" : "and scope = {2}";
@@ -169,8 +170,8 @@ internal static class BilledSendChecks
         + "Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.");
 
     public static readonly RunTimeCheck ReadOutsideOperation = new("Vendor calls",
-        "IBilledSends is read outside any operation's handler, where no scope holds what it reads. "
-        + "Fix: read it in the handler of an operation, which takes IBilledSends: a tenant's reads its own sends, a platform operation's every scope's.");
+        "IBilledSends is read outside any operation (its handler or an admission's check), where no scope holds what it reads. "
+        + "Fix: read it in an operation's handler, or an IAdmission of it: a tenant's reads its own sends, a platform operation's every scope's.");
 
     public static readonly RunTimeCheck Unacknowledged = new("Vendor calls",
         "{0} {1}'s record, send {2}, wasn't acknowledged by the database, so it isn't sent: something between Levee and its writer answered for it. "
