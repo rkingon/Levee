@@ -181,6 +181,10 @@ public sealed partial class ScaffoldDevTests : IDisposable
         {
             return "(not listed on Windows)";
         }
+        if (OperatingSystem.IsLinux())
+        {
+            return Proc();
+        }
         try
         {
             using var ps = Process.Start(new ProcessStartInfo("ps", ["-eo", "pid,ppid,stat,etime,args"]) { RedirectStandardOutput = true, UseShellExecute = false })!;
@@ -192,6 +196,41 @@ public sealed partial class ScaffoldDevTests : IDisposable
         {
             return $"(ps couldn't run: {e.Message})";
         }
+    }
+
+    /// <summary>
+    /// Every process: its parent, state, what it waits on in the kernel, and the pipes it holds (w for a write end), so a
+    /// wait on a pipe's end names who holds it open.
+    /// </summary>
+    private static string Proc()
+    {
+        var listed = new StringBuilder();
+        foreach (var dir in Directory.EnumerateDirectories("/proc").Where(d => int.TryParse(Path.GetFileName(d), out _)).OrderBy(d => int.Parse(Path.GetFileName(d))))
+        {
+            try
+            {
+                var stat = File.ReadAllText(Path.Combine(dir, "stat"));
+                var fields = stat[(stat.LastIndexOf(')') + 2)..].Split(' ');
+                var command = File.ReadAllText(Path.Combine(dir, "cmdline")).Replace('\0', ' ').Trim();
+                var wchan = File.ReadAllText(Path.Combine(dir, "wchan"));
+                var pipes = new List<string>();
+                foreach (var fd in Directory.EnumerateFiles(Path.Combine(dir, "fd")))
+                {
+                    var target = new FileInfo(fd).LinkTarget;
+                    if (target?.StartsWith("pipe:", StringComparison.Ordinal) == true)
+                    {
+                        var flags = File.ReadAllLines(Path.Combine(dir, "fdinfo", Path.GetFileName(fd))).First(l => l.StartsWith("flags:", StringComparison.Ordinal));
+                        var write = (Convert.ToInt32(flags["flags:".Length..].Trim(), 8) & 3) == 1;
+                        pipes.Add($"{Path.GetFileName(fd)}{(write ? "w" : "r")}{target[5..]}");
+                    }
+                }
+                listed.Append($"{Path.GetFileName(dir)} {fields[1]} {fields[0]} {wchan} [{string.Join(' ', pipes)}] {(command.Length > 300 ? command[..300] : command)}\n");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+        return "pid ppid state wchan [fd pipes] command\n" + listed;
     }
 
     [GeneratedRegex(@"\n  Host +(http://localhost:\d+)")]
