@@ -457,6 +457,12 @@ The drain … has no connection string, so it can't read the audit. Fix: set o.C
 … billed, and …: each billed send is recorded there before it's sent, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.
 ```
 
+### Overgranted
+
+```text wrap
+… billed, and the runtime role may write … past its writers (insert, update, delete or truncate), so a send's record could be forged, changed or removed. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.
+```
+
 ### Send id header is the keys
 
 ```text wrap

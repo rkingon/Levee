@@ -66,7 +66,10 @@ the same point and read back with `IBilledSends`.
   `levee_billed_send_end` (an outcome set once, answering whether it closed one). A tenant's sends are kept under its
   key, an unscoped operation's under `''`, a platform operation's under null, which only the platform reads or writes;
   each writer holds itself to its transaction's scope whoever owns it, so an owner above row-level security (a
-  superuser) writes or closes no other scope's send; `Grants` grants them, and `AddLeveePostgres` registers the recorder and
+  superuser) writes or closes no other scope's send. Its policies are named its own, so an earlier release's grants,
+  which read a `levee_scope` policy as an app table's and grant it every write, no longer reach it: `Grants` grants its
+  read by name, and a Host with a billed action doesn't start while the role can't read it or may write it past the
+  writers; `Grants` grants them, and `AddLeveePostgres` registers the recorder and
   `IBilledSends`. `dotnet levee db schema` and `Levee.Testing`'s database include it.
 - A stale edit refused as its versioned root loads (`store.stale`) is no longer logged by EF Core as a failed query
   (`fail: Microsoft.EntityFrameworkCore.Query[10100]`, with its stack) before Levee's own line: `AddLeveePostgres` gives

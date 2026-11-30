@@ -182,10 +182,11 @@ The grants are an allow-list:
   lifetime: Levee's periodic job removes it once its job's row is gone, reading the job table as the owner of Levee's
   functions, only one the owner named (`levee_process_job_table`, which the role can't write), and never where row-level
   security would hide a job from that owner.
-- **Billed vendor sends:** `select` on `levee_billed_send`, held to the scope as the audit is (an unscoped operation
-  reads its own), and adding to it only through `levee_billed_send_begin` (stamped with the transaction's time) and
+- **Billed vendor sends:** `select` on `levee_billed_send`, held to the scope (an unscoped operation reads its own, kept
+  apart from the platform's), and adding to it only through `levee_billed_send_begin` (stamped with the transaction's time) and
   `levee_billed_send_end` (an outcome set once, never changed), each held to the transaction's own scope
-  ([Vendor calls](providers.md#a-send-the-vendor-bills-for)).
+  ([Vendor calls](providers.md#a-send-the-vendor-bills-for)). Its policies are its own, not an app table's, so `Grants`
+  grants its read by name; a Host with a billed action doesn't start while the role can't read it, or may write it.
 
 Levee's grants run first, then the app's own (a table with a policy of the app's; a view), since `Grants` revokes what
 came before. With jobs, the runtime role may only enqueue on Oxbow's queue: insert one of Levee's jobs, naming the caller

@@ -549,6 +549,64 @@ public sealed class BilledSendRecorderTests
 /// </summary>
 public sealed class BilledSendUpgradeFromAlpha5Tests
 {
+    /// <summary>
+    /// Upgraded, then granted by alpha.5's own grants: they never name the record (its policies aren't an app table's), so the
+    /// role can't read it and the Host doesn't start; granted more than its read by hand, it doesn't either; this release's
+    /// grants put both right.
+    /// </summary>
+    [Fact]
+    public async Task A_host_doesnt_start_on_stale_or_excess_grants_of_the_billed_sends_record()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var container = new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
+        await container.StartAsync(ct);
+        async Task AsOwner(string sql)
+        {
+            await using var connection = new NpgsqlConnection(container.GetConnectionString());
+            await connection.OpenAsync(ct);
+            await using var command = new NpgsqlCommand(sql, connection);
+            await command.ExecuteNonQueryAsync(ct);
+        }
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "alpha.5");
+        await AsOwner("create role app login password 'app' nosuperuser nobypassrls nocreatedb nocreaterole; create role jobs login password 'jobs' nosuperuser nobypassrls nocreatedb nocreaterole; revoke create on schema public from public;");
+        await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), ct));
+        await AsOwner(SampleDbContext.Sql);
+        await AsOwner(LeveeSchema.Upgrade());
+        var stale = await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), ct);
+        var app = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Username = "app", Password = "app" }.ConnectionString;
+        var jobs = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Username = "jobs", Password = "jobs" }.ConnectionString;
+        using var wire = new MeterWire();
+        async Task<Exception?> StartAsync()
+        {
+            var builder = Host.CreateApplicationBuilder();
+            builder.Configuration["Sample:BannedWords"] = "list";
+            builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(app));
+            builder.Services.AddLeveeOperations(builder.Configuration);
+            builder.Services.AddLeveePostgres<SampleDbContext>();
+            builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs));
+            builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+            builder.Services.AddLeveeProvider<MeterApi>(http => http.BaseAddress = new Uri("https://meter.test/")).ConfigurePrimaryHttpMessageHandler(() => wire);
+            using var host = builder.Build();
+            var failure = await Record.ExceptionAsync(() => host.StartAsync(ct));
+            if (failure is null)
+            {
+                await host.StopAsync(ct);
+            }
+            return failure;
+        }
+
+        await AsOwner(stale);
+        var staleStart = await StartAsync();
+        await AsOwner(PostgresFixture.Grants + "\ngrant insert, update on public.levee_billed_send to app;");
+        var excessStart = await StartAsync();
+        await AsOwner(PostgresFixture.Grants);
+        var grantedStart = await StartAsync();
+
+        Assert.Contains("meter reading is billed, and the runtime role isn't granted public.levee_billed_send's read and its writers", staleStart?.Message ?? "", StringComparison.Ordinal);
+        Assert.Contains("meter reading is billed, and the runtime role may write public.levee_billed_send past its writers", excessStart?.Message ?? "", StringComparison.Ordinal);
+        Assert.Null(grantedStart);
+    }
+
     [Fact]
     public async Task A_host_with_a_billed_action_doesnt_start_until_the_installation_is_upgraded_then_records()
     {

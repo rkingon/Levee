@@ -160,6 +160,10 @@ internal sealed class PostgresBilledSends<TContext>(TContext db) : IBilledSends
 
 internal static class BilledSendChecks
 {
+    public static readonly StartupCheck Overgranted = new("Vendor calls",
+        "{0} billed, and the runtime role may write {1} past its writers (insert, update, delete or truncate), so a send's record could be forged, changed or removed. "
+        + "Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.");
+
     public static readonly RunTimeCheck Unacknowledged = new("Vendor calls",
         "{0} {1}'s record, send {2}, wasn't acknowledged by the database, so it isn't sent: something between Levee and its writer answered for it. "
         + "Fix: let nothing intercept Levee's billed-send writer (levee_billed_send_begin), and run Levee's schema and grants as released.");
@@ -190,6 +194,9 @@ internal static class BilledSendChecks
               when not (has_table_privilege(to_regclass('{{schema}}.{{LeveeSchema.BilledSendTable}}'), 'select')
                 and has_function_privilege(to_regprocedure('{{begin}}'), 'execute') and has_function_privilege(to_regprocedure('{{end}}'), 'execute'))
                 then 'ungranted'
+              -- Written only through its writers: a grant of more (an earlier release's grants, read as an app table's) writes past them.
+              when has_table_privilege(to_regclass('{{schema}}.{{LeveeSchema.BilledSendTable}}'), 'insert, update, delete, truncate, references, trigger')
+                then 'excess'
               else 'ok' end as "Value"
             """)).SingleAsync(ct);
         var named = actions.Count == 1 ? $"{actions[0]} is" : $"{string.Join(", ", actions)} are";
@@ -197,6 +204,7 @@ internal static class BilledSendChecks
         {
             "missing" => BilledSendChecks.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.BilledSendTable} or its writers (an installation from before 0.0.1-alpha.5.1)"),
             "ungranted" => BilledSendChecks.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.BilledSendTable}'s read and its writers"),
+            "excess" => BilledSendChecks.Overgranted.Format(named, $"{schema}.{LeveeSchema.BilledSendTable}"),
             _ => null,
         };
     }
