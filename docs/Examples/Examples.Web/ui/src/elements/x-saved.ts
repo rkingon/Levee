@@ -12,10 +12,4 @@ export default class XSaved extends LeveeElement {
     });
   }
 }
-
-declare global {
-  interface HTMLElementTagNameMap {
-    'x-saved': XSaved;
-  }
-}
 // end-snippet

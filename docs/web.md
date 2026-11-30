@@ -251,12 +251,6 @@ export default class XSaved extends LeveeElement {
     });
   }
 }
-
-declare global {
-  interface HTMLElementTagNameMap {
-    'x-saved': XSaved;
-  }
-}
 ```
 <!-- end-snippet -->
 
@@ -415,12 +409,6 @@ export default class XAgo extends LeveeElement {
     this.every(30_000, say);
   }
 }
-
-declare global {
-  interface HTMLElementTagNameMap {
-    'x-ago': XAgo;
-  }
-}
 ```
 <!-- end-snippet -->
 
@@ -438,6 +426,12 @@ declare global {
   with the web's elements' prefix and no file is a typo, refused by the build
   ([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)); a web's first element
   can name its prefix beforehand with `<LeveeElementPrefix>`.
+- **Its type is the build's.** Every element the web shows, its own and its shared Web projects', is declared by each
+  build in `ui/.levee/elements.d.ts`, its tag typed as its file's class
+  (`'x-ago': InstanceType<typeof import('../src/elements/x-ago').default>`), which `tsconfig.base.json` includes: so
+  `document.querySelector('x-ago')` is an `XAgo`, in an element and in any other script, a misspelled tag in
+  `querySelector<'x-agp'>` fails `tsc`, and an element file declares nothing of its own
+  ([LEVEE030](rules.md#levee030-an-element-file-default-exports-its-element-named-for-its-tag)).
 - **A connection's work ends with it.** `connected(signal)` runs each time the element joins the page, and everything it
   sets up through `this.on`, `this.every`, `this.later` and `this.observe`, or with `signal`, ends when it leaves. A morph
   that only moves it isn't leaving: where the browser has `moveBefore`, which the morph uses, the connection is kept
@@ -475,15 +469,17 @@ packages are installed, it warns that they didn't run (`LeveeWebScripts`) and sa
 for a web whose scripts something else holds (its own `vite build` in CI).
 
 The same build typechecks them: `tsc --noEmit -p ui/tsconfig.json`, with the web's own TypeScript from its packages,
-after the compile has written the web's events (`ui/.levee/events.d.ts`), so a listener is held to the record the server
-sends now. Each error is TypeScript's, at its file and line (`x-saved.ts(6,39): error TS2551: Property 'titel' does not
-exist on type '{ readonly title: string; }'. Did you mean 'title'?`), with no LEVEE id; `dotnet levee check` lists them
-beside Levee's findings and isn't green until they're gone, and `dotnet publish` runs it before `vite build`. It runs
-again only when what it reads changed (the scripts, `ui/tsconfig.json`, the events), is turned off with the script
-rules, and, like them, warns (`LeveeWebScripts`) when it can't run: no `typescript` among the web's packages, or no
-`ui/tsconfig.json`. The scaffold's `tsconfig.json` extends `.levee/tsconfig.base.json`, which is `strict` (with
-`noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`), and an event's detail is typed member by member, so a
-misspelled member is an error, not an `any`.
+after the compile has written the web's events (`ui/.levee/events.d.ts`) and its elements (`ui/.levee/elements.d.ts`),
+so a listener is held to the record the server sends now and a queried element to its class. Each error is TypeScript's,
+at its file and line
+(`x-saved.ts(6,39): error TS2551: Property 'titel' does not exist on type '{ readonly title: string; }'. Did you mean 'title'?`),
+with no LEVEE id; `dotnet levee check` lists them beside Levee's findings and isn't green until they're gone, and
+`dotnet publish` runs it before `vite build`. It runs again only when what it reads changed (the scripts,
+`ui/tsconfig.json`, the events, the elements), is turned off with the script rules, and, like them, warns
+(`LeveeWebScripts`) when it can't run: no `typescript` among the web's packages, or no `ui/tsconfig.json`. The
+scaffold's `tsconfig.json` extends `.levee/tsconfig.base.json`, which is `strict` (with `noUncheckedIndexedAccess` and
+`exactOptionalPropertyTypes`), and an event's detail is typed member by member, so a misspelled member is an error, not
+an `any`.
 
 ## Libraries in an element
 
@@ -545,12 +541,6 @@ export default class XChart extends LeveeElement {
     chart.update();
   }
 }
-
-declare global {
-  interface HTMLElementTagNameMap {
-    'x-chart': XChart;
-  }
-}
 ```
 <!-- end-snippet -->
 
@@ -583,12 +573,6 @@ export default class XSortable extends LeveeElement {
     if (!(list instanceof HTMLElement) || form === null) return;
     const sortable = Sortable.create(list, { animation: 150, onEnd: () => htmx.trigger(form, 'sorted') });
     signal.addEventListener('abort', () => sortable.destroy());
-  }
-}
-
-declare global {
-  interface HTMLElementTagNameMap {
-    'x-sortable': XSortable;
   }
 }
 ```
@@ -1236,12 +1220,6 @@ export default class XEditor extends LeveeElement {
     render(h(Paragraphs, { initial: field.value.split(/\n{2,}/), changed }), island);
     // Unmounted with the connection: a swap that takes the element away ends the island with it.
     signal.addEventListener('abort', () => render(null, island));
-  }
-}
-
-declare global {
-  interface HTMLElementTagNameMap {
-    'x-editor': XEditor;
   }
 }
 ```

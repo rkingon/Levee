@@ -50,10 +50,4 @@ export default class XEditor extends LeveeElement {
     signal.addEventListener('abort', () => render(null, island));
   }
 }
-
-declare global {
-  interface HTMLElementTagNameMap {
-    'x-editor': XEditor;
-  }
-}
 // end-snippet

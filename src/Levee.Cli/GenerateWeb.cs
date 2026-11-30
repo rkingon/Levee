@@ -319,12 +319,6 @@ internal static partial class GenerateWeb
                   }
                 }
 
-                declare global {
-                  interface HTMLElementTagNameMap {
-                    '{{prefix}}-time': {{Class(prefix + "-time")}};
-                  }
-                }
-
                 """,
         };
     }
@@ -618,12 +612,6 @@ internal static partial class GenerateWeb
                         };
                         show();
                         this.on(field, 'input', show);
-                      }
-                    }
-
-                    declare global {
-                      interface HTMLElementTagNameMap {
-                        '{{Prefix}}-count': {{Class(Prefix + "-count")}};
                       }
                     }
 

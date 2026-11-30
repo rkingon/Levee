@@ -334,6 +334,17 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void An_element_that_declares_its_own_tag_is_told_the_build_declares_it()
+    {
+        var shape = Fix("LEVEE030", "{1}. Fix:");
+        var declared = Fix("LEVEE030", "by hand");
+
+        Assert.StartsWith("Fix: delete its HTMLElementTagNameMap, and the declare global block around it once nothing else is in it; the build declares every element the web shows, its own and its shared Web projects', in ui/.levee/elements.d.ts", declared, StringComparison.Ordinal);
+        Assert.Contains("so document.querySelector('{0}') is typed {1} already", declared, StringComparison.Ordinal);
+        Assert.Contains("the build types document.querySelector('{0}') as {2}", shape, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_element_that_builds_dom_is_told_to_clone_the_servers_template()
     {
         var fix = Fix("LEVEE031");
@@ -357,6 +368,7 @@ public sealed class MessageTests
         ("LEVEE031", new(@"\.(innerHTML|outerHTML)\b|insertAdjacentHTML\(|document\.write\(|new DOMParser\(|attachShadow\(|createElement\(")),
         ("LEVEE033", new(@"\b(document|window|globalThis)(\.body)?\.addEventListener\((?![^)]*\bsignal\b)")),
         ("LEVEE029", new(@"customElements\.define\(")),
+        ("LEVEE030", new(@"\binterface\s+HTMLElementTagNameMap\b")),
         ("LEVEE026", new(@"\w\.razor\.css\b|(?<!@)\bimport\s+['""][^'""]+\.css['""]")),
         ("LEVEE025", new(@"\[StreamRendering(\(true\))?\]|@rendermode\s+\w|blazor\.(web|server|webassembly)\.js[""']|\bAddInteractive\w+\(|RenderMode\.Interactive")),
         ("LEVEE036", new(@"override\s+(async\s+)?Task\s+On(Initialized|ParametersSet)Async|\bin On(Initialized|ParametersSet)Async\b")),

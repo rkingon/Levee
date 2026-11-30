@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Levee.Web.Tests;
 
 /// <summary>
@@ -164,6 +166,86 @@ public sealed class PluginTests
         finally
         {
             web.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_webs_build_declares_every_element_it_shows_and_tsc_holds_a_query_to_its_class()
+    {
+        await InstalledAsync();
+        var app = Directory.CreateTempSubdirectory("levee-web-elements-");
+        try
+        {
+            string Project(string references = "") => $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <Import Project="{Repo.Path("src", "Levee.Web", "build", "Levee.Web.props")}" />
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+                  <ItemGroup>{references}</ItemGroup>
+                  <Import Project="{Repo.Path("src", "Levee.Web", "build", "Levee.Web.targets")}" />
+                </Project>
+                """;
+            var shared = Directory.CreateDirectory(Path.Combine(app.FullName, "Shared", "ui", "src", "elements")).FullName;
+            File.WriteAllText(Path.Combine(app.FullName, "Shared", "Shared.csproj"), Project());
+            File.WriteAllText(Path.Combine(shared, "x-time.ts"), """
+                import { LeveeElement } from 'levee';
+
+                export default class XTime extends LeveeElement {
+                  said(): string {
+                    return this.textContent ?? '';
+                  }
+
+                  protected connected(): void {}
+                }
+
+                """);
+            var web = Path.Combine(app.FullName, "Web");
+            var ui = Directory.CreateDirectory(Path.Combine(web, "ui", "src", "elements")).Parent!.Parent!.FullName;
+            File.WriteAllText(Path.Combine(web, "Web.csproj"), Project("""<ProjectReference Include="../Shared/Shared.csproj" />"""));
+            File.WriteAllText(Path.Combine(ui, "package.json"), """{ "type": "module" }""");
+            File.WriteAllText(Path.Combine(ui, "vite.config.ts"), "export default {};\n");
+            File.WriteAllText(Path.Combine(ui, "tsconfig.json"), """{ "extends": "./.levee/tsconfig.base.json", "include": ["src"] }""");
+            Directory.CreateSymbolicLink(Path.Combine(ui, "node_modules"), Path.Combine(Ui, "node_modules"));
+            var element = Path.Combine(ui, "src", "elements", "x-clock.ts");
+            File.WriteAllText(element, """
+                import { LeveeElement } from 'levee';
+
+                export default class XClock extends LeveeElement {
+                  protected connected(): void {
+                    const time = this.querySelector('x-time');
+                    this.title = time === null ? '' : time.said();
+                  }
+                }
+
+                """);
+
+            var (passed, built) = await BuildAsync(web);
+
+            Assert.True(passed == 0, built);
+            Assert.Equal("""
+                // Levee.Web's build writes the elements this web shows here, its own and its shared Web projects', as it builds.
+                export {};
+                declare global {
+                  interface HTMLElementTagNameMap {
+                    'x-clock': InstanceType<typeof import('../src/elements/x-clock').default>;
+                    'x-time': InstanceType<typeof import('../../../Shared/ui/src/elements/x-time').default>;
+                  }
+                }
+
+                """.ReplaceLineEndings("\n"), File.ReadAllText(Path.Combine(ui, ".levee", "elements.d.ts")));
+
+            File.WriteAllText(element, File.ReadAllText(element).Replace("this.querySelector('x-time')", "this.querySelector<'x-tme'>('x-tme')", StringComparison.Ordinal));
+            var (misspelled, refused) = await BuildAsync(web);
+            Assert.NotEqual(0, misspelled);
+            Assert.Matches($@"{Regex.Escape(element)}\(5,\d+\): error TS2344: ", refused);
+
+            File.WriteAllText(element, File.ReadAllText(element).Replace("this.querySelector<'x-tme'>('x-tme')", "this.querySelector('x-time')", StringComparison.Ordinal).Replace("time.said()", "time.siad()", StringComparison.Ordinal));
+            var (wrong, unknown) = await BuildAsync(web);
+            Assert.NotEqual(0, wrong);
+            Assert.Contains($"{element}(6,44): error TS2339: Property 'siad' does not exist on type 'XTime'.", unknown, StringComparison.Ordinal);
+        }
+        finally
+        {
+            app.Delete(recursive: true);
         }
     }
 

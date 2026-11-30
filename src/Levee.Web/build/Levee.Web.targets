@@ -26,11 +26,18 @@
       <_LeveeWebRuntime Include="$(_LeveeWebPackageUi)runtime/**/*.ts" />
       <_LeveeWebCopied Include="@(_LeveeWebFile->'$(_LeveeWebLevee)%(Filename)%(Extension)')" />
       <_LeveeWebCopied Include="@(_LeveeWebRuntime->'$(_LeveeWebLevee)runtime/%(RecursiveDir)%(Filename)%(Extension)')" />
-      <_LeveeWebStale Include="$(_LeveeWebLevee)**/*" Exclude="@(_LeveeWebCopied);$(_LeveeWebLevee).gitignore;$(_LeveeWebLevee)shared.json;$(_LeveeWebLevee)shared.css;$(_LeveeWebLevee)events.d.ts" />
+      <_LeveeWebStale Include="$(_LeveeWebLevee)**/*" Exclude="@(_LeveeWebCopied);$(_LeveeWebLevee).gitignore;$(_LeveeWebLevee)shared.json;$(_LeveeWebLevee)shared.css;$(_LeveeWebLevee)events.d.ts;$(_LeveeWebLevee)elements.d.ts" />
       <_LeveeWebSharedSource Include="@(_LeveeWebSharedProject)" Condition="'@(_LeveeWebSharedProject)' != ''">
         <FromLevee>$([MSBuild]::MakeRelative('$(_LeveeWebLevee)', '%(Identity)').Replace('\', '/'))</FromLevee>
         <Absolute>$([System.String]::Copy('%(Identity)').Replace('\', '/'))</Absolute>
       </_LeveeWebSharedSource>
+      <!-- The web's own first: a tag is the first one's, as the loader has it. -->
+      <_LeveeWebElement Include="$(LeveeWebUi)/src/elements/*.ts" Exclude="$(LeveeWebUi)/src/elements/*.d.ts;$(LeveeWebUi)/src/elements/*.test.ts" />
+      <_LeveeWebElement Include="%(_LeveeWebSharedProject.Identity)/ui/src/elements/*.ts" Condition="'@(_LeveeWebSharedProject)' != ''"
+                        Exclude="%(_LeveeWebSharedProject.Identity)/ui/src/elements/*.d.ts;%(_LeveeWebSharedProject.Identity)/ui/src/elements/*.test.ts" />
+      <_LeveeWebElement>
+        <FromLevee>$([MSBuild]::MakeRelative('$(_LeveeWebLevee)', '%(FullPath)').Replace('\', '/'))</FromLevee>
+      </_LeveeWebElement>
     </ItemGroup>
     <Delete Files="@(_LeveeWebStale)" />
     <Copy SourceFiles="@(_LeveeWebFile)" DestinationFolder="$(_LeveeWebLevee)" SkipUnchangedFiles="true" />
@@ -47,6 +54,7 @@
     <WriteLinesToFile File="$(_LeveeWebLevee)shared.json" Lines="{ &quot;projects&quot;: [$(_LeveeWebSharedJson)] }" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <WriteLinesToFile File="$(_LeveeWebLevee)shared.css" Lines="/* The app's shared Web projects this web references: their markup, C# class lists and elements. */;$(_LeveeWebSharedCss)"
                       Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <LeveeWebElements Elements="@(_LeveeWebElement)" Declarations="$(_LeveeWebLevee)elements.d.ts" />
   </Target>
 
   <!--
@@ -145,6 +153,43 @@
         var declarations = opens >= 0 && closes > opens
           ? text.Substring(opens + "/*levee-events.d.ts\n".Length, closes - opens - "/*levee-events.d.ts\n".Length)
           : "// Levee.Web's build found no events this web declares.\nexport {};\n";
+        if (!System.IO.File.Exists(Declarations) || System.IO.File.ReadAllText(Declarations) != declarations)
+        {
+          System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Declarations));
+          System.IO.File.WriteAllText(Declarations, declarations);
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <!--
+    The web's elements for TypeScript: each tag it can show, its own and its shared Web projects', typed as its file's default
+    export in ui/.levee/elements.d.ts, which tsconfig.base.json includes, so querySelector('<tag>') is its class and no element
+    file declares itself by hand (LEVEE030). A file not named for a tag is LEVEE030's, and left out.
+  -->
+  <UsingTask TaskName="LeveeWebElements" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Elements ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="false" />
+      <Declarations ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.Linq" />
+      <Using Namespace="System.Text.RegularExpressions" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var tag = new Regex("^[a-z][a-z0-9]*(-[a-z0-9]+)+$");
+        var declared = new System.Collections.Generic.SortedDictionary<string, string>(System.StringComparer.Ordinal);
+        foreach (var element in Elements ?? new Microsoft.Build.Framework.ITaskItem[0])
+        {
+          var name = element.GetMetadata("Filename");
+          var from = element.GetMetadata("FromLevee");
+          if (!tag.IsMatch(name) || declared.ContainsKey(name)) continue;
+          var module = from.Substring(0, from.Length - ".ts".Length);
+          declared[name] = (module.StartsWith(".") ? module : "./" + module).Replace("'", "\\'");
+        }
+        var declarations = "// Levee.Web's build writes the elements this web shows here, its own and its shared Web projects', as it builds.\nexport {};\n"
+          + (declared.Count == 0 ? "" : "declare global {\n  interface HTMLElementTagNameMap {\n"
+            + string.Concat(declared.Select(d => "    '" + d.Key + "': InstanceType<typeof import('" + d.Value + "').default>;\n"))
+            + "  }\n}\n");
         if (!System.IO.File.Exists(Declarations) || System.IO.File.ReadAllText(Declarations) != declarations)
         {
           System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Declarations));

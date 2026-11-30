@@ -332,7 +332,11 @@ ui/src/elements/….ts is an element no markup shows (this project's, or a share
 ## LEVEE030: An element file default-exports its element, named for its tag
 
 ```text wrap
-ui/src/elements/….ts …. Fix: the file's name is its tag (a lowercase prefix, a hyphen and a name), and it holds export default class … extends LeveeElement (import { LeveeElement } from 'levee'), whose connected(signal) does its work; declare global { interface HTMLElementTagNameMap { '…': … } } types querySelector('…')
+ui/src/elements/….ts …. Fix: the file's name is its tag (a lowercase prefix, a hyphen and a name), and it holds export default class … extends LeveeElement (import { LeveeElement } from 'levee'), whose connected(signal) does its work; the build types document.querySelector('…') as …
+```
+
+```text wrap
+ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which nothing holds to the file: another class or a tag gone stale there still compiles. Fix: delete its HTMLElementTagNameMap, and the declare global block around it once nothing else is in it; the build declares every element the web shows, its own and its shared Web projects', in ui/.levee/elements.d.ts, so document.querySelector('…') is typed … already
 ```
 
 ## LEVEE031: An element enhances markup, never renders its own

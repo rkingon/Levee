@@ -24,6 +24,9 @@ export default class XMoney extends LeveeElement {
     this.querySelector('output')!.textContent = money.format(this.#seen);
   }
 }
+`;
+
+const declared = `
 declare global {
   interface HTMLElementTagNameMap {
     'x-money': XMoney;
@@ -87,8 +90,17 @@ describe('LEVEE030: an element file', () => {
   it('fires on an overridden connectedCallback', () =>
     assert.ok(element('x-money', `import { LeveeElement } from 'levee';\nexport default class XMoney extends LeveeElement { override connectedCallback(): void {} protected connected(): void {} }`)
       .some((p) => p.args[1].includes('overrides connectedCallback'))));
-  it('fires on another tag in HTMLElementTagNameMap', () =>
-    assert.ok(element('x-money', good.replace(`'x-money': XMoney`, `'x-cash': XMoney`)).some((p) => p.args[1].includes('<x-cash>'))));
+  it('fires on its own HTMLElementTagNameMap, which the build declares', () => {
+    const problems = element('x-money', good + declared);
+    assert.deepEqual(problems.map((p) => [p.rule, p.line]), [['WebElementTypes', 16]]);
+    assert.deepEqual(ids(problems), ['LEVEE030']);
+  });
+  it('fires on it exported from the global block', () =>
+    assert.deepEqual(ids(element('x-money', good + declared.replace('  interface', '  export interface'))), ['LEVEE030']));
+  it("doesn't fire on another module's global declarations, or an element's other ones", () => {
+    assert.deepEqual(module(declared.replace('XMoney', 'HTMLElement')), []);
+    assert.deepEqual(element('x-money', `${good}declare global {\n  interface Window {\n    money: number;\n  }\n}\n`), []);
+  });
   it('names the class for the tag', () => assert.equal(className('x-money-input'), 'XMoneyInput'));
 });
 
@@ -302,6 +314,10 @@ describe('a fix, as a real problem shows it', () => {
     cpSync(join(here, '..', 'runtime'), join(ui, '.levee', 'runtime'), { recursive: true });
     cpSync(join(here, '..', 'tsconfig.base.json'), join(ui, '.levee', 'tsconfig.base.json'));
     writeFileSync(join(ui, '.levee', 'events.d.ts'), 'export {};\n');
+    const tag = what.element;
+    writeFileSync(join(ui, '.levee', 'elements.d.ts'), typeof tag === 'string'
+      ? `export {};\ndeclare global {\n  interface HTMLElementTagNameMap {\n    '${tag}': InstanceType<typeof import('../src/elements/${tag}').default>;\n  }\n}\n`
+      : 'export {};\n');
     symlinkSync(join(here, '..', 'node_modules'), join(ui, 'node_modules'), 'junction');
     writeFileSync(join(ui, 'package.json'), '{ "type": "module" }');
     writeFileSync(join(ui, 'tsconfig.json'), '{ "extends": "./.levee/tsconfig.base.json", "include": ["src"] }');
@@ -376,6 +392,16 @@ export default class XTicket extends LeveeElement {
       if (/\{\{ signal \}\}/.test(said)) assert.match(said, /\(signal: AbortSignal\)/, name);
       if (/\bhtmx\./.test(said)) assert.match(said, /import \{\{ htmx \}\} from 'levee'/, name);
     }
+  });
+
+  it('LEVEE030 deletes the declaration the build already makes, keeping what else the block declares', () => {
+    const map = "  interface HTMLElementTagNameMap {\n    'x-ticket': XTicket;\n  }\n";
+    const window = '  interface Window {\n    tickets: number;\n  }\n';
+    const query = "const self: XTicket | null = document.querySelector('x-ticket');\n    this.hidden = self === null || window.tickets === 0;";
+    const [problem] = element('x-ticket', `${ticket(query)}\ndeclare global {\n${map}${window}}\n`);
+    assert.equal(problem.rule, 'WebElementTypes');
+    assert.match(fix(problem), /^Fix: delete its HTMLElementTagNameMap, and the declare global block around it once nothing else is in it; .* so document\.querySelector\('x-ticket'\) is typed XTicket already/);
+    builds('src/elements/x-ticket.ts', `${ticket(query)}\ndeclare global {\n${window}}\n`, { element: 'x-ticket' });
   });
 
   it('LEVEE029 names the element file its tag is', () => {

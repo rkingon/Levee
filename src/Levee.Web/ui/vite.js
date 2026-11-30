@@ -76,9 +76,10 @@ export default function levee(options = {}) {
     },
     load(id) {
       if (id !== `\0${sharedElements}`) return null;
-      const entries = shared
-        .flatMap((project) => elementFiles(project))
-        .map((file) => `  ${JSON.stringify(tagOf(file))}: () => import(${JSON.stringify(normalizePath(file))}).then((m) => m.default),`);
+      // A tag two shared projects define is the first one's, as the build types it (ui/.levee/elements.d.ts).
+      const first = new Map();
+      for (const file of shared.flatMap((project) => elementFiles(project))) if (!first.has(tagOf(file))) first.set(tagOf(file), file);
+      const entries = [...first].map(([tag, file]) => `  ${JSON.stringify(tag)}: () => import(${JSON.stringify(normalizePath(file))}).then((m) => m.default),`);
       return `export default {\n${entries.join('\n')}\n};\n`;
     },
     configureServer(server) {
