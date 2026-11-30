@@ -17,6 +17,20 @@ using Sample.Domain;
 
 namespace Levee.IntegrationTests;
 
+/// <summary>Every query the app's context sends, as it sends it.</summary>
+internal sealed class Commands : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+{
+    public ConcurrentQueue<(string Text, IReadOnlyList<(string Name, object? Value)> Parameters)> Read { get; } = new();
+
+    public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(System.Data.Common.DbCommand command,
+        Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result,
+        CancellationToken cancellationToken = default)
+    {
+        Read.Enqueue((command.CommandText, [.. command.Parameters.Cast<System.Data.Common.DbParameter>().Select(p => (p.ParameterName, (object?)p.Value))]));
+        return ValueTask.FromResult(result);
+    }
+}
+
 /// <summary>Suppresses every command that names Levee's billed-send writers, as a command interceptor of an app's could.</summary>
 internal sealed class SuppressesBilledSends : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
 {
@@ -408,6 +422,50 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
 
         Assert.All(reads, r => Assert.True(r.IsSuccess, r.Error?.Message));
         Assert.Equal(6, await postgres.CountAsync("select count(*) from levee_billed_send where scope = $1 and outcome = 'answered'", tenant));
+    }
+
+    [Fact]
+    public async Task A_tenants_range_of_billed_sends_is_served_by_its_scope_and_time_and_the_platforms_by_time()
+    {
+        var (tenant, ada) = NewTenant();
+        await postgres.ExecuteAsync($"""
+            insert into levee_billed_send (id, at, scope, subject, operation, provider, action)
+              select gen_random_uuid(), now() - (n * 3 || ' seconds')::interval, case when n <= 40 then '{tenant}' else 't-' || (n % 50) end, 'ada', 'probe.meter_read', 'meter', 'reading'
+              from generate_series(1, 20000) n;
+            analyze levee_billed_send;
+            """);
+        var sent = new Commands();
+        using var host = Build(interceptor: sent);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        Assert.Equal(40, (await dispatcher.SendAsync(new ListBilledSends(tenant), ada, Ct)).Value.Count);
+        var tenants = sent.Read.Last(c => c.Text.Contains("levee_billed_send", StringComparison.Ordinal));
+        await dispatcher.SendAsync(new ListEveryBilledSend(), new SystemPrincipal("ops"), Ct);
+        var platforms = sent.Read.Last(c => c.Text.Contains("levee_billed_send", StringComparison.Ordinal));
+
+        var tenantPlan = await PlanAsync(tenants, tenant, platform: false);
+        var platformPlan = await PlanAsync(platforms, "", platform: true);
+
+        Assert.Contains("\"Index Name\": \"levee_billed_send_scope_at\"", tenantPlan, StringComparison.Ordinal);
+        Assert.Contains("\"Index Name\": \"levee_billed_send_at\"", platformPlan, StringComparison.Ordinal);
+    }
+
+    private async Task<string> PlanAsync((string Text, IReadOnlyList<(string Name, object? Value)> Parameters) read, string scope, bool platform)
+    {
+        await using var connection = new NpgsqlConnection(postgres.App);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        await using (var scoped = new NpgsqlCommand($"select set_config('levee.scope', '{scope}', true), set_config('levee.platform', '{(platform ? "on" : "off")}', true)", connection, tx))
+        {
+            await scoped.ExecuteNonQueryAsync(Ct);
+        }
+        await using var explain = new NpgsqlCommand("explain (format json) " + read.Text, connection, tx);
+        // A range of a minute out of hours, as a month's reconciliation is out of a year's.
+        var range = new object[] { DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow };
+        foreach (var ((name, value), i) in read.Parameters.Select((p, i) => (p, i)))
+        {
+            explain.Parameters.AddWithValue(name, i < 2 ? range[i] : value ?? DBNull.Value);
+        }
+        return (string)(await explain.ExecuteScalarAsync(Ct))!;
     }
 
     [Fact]

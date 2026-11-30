@@ -307,6 +307,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … is billed, and was sent from …'s handler, which runs in no unit of work Levee records beside (a subscription's). Fix: send it from an operation's handler: a subscription reads, and a lookup it needs is an operation it sends.
 ```
 
+### Read outside operation
+
+```text wrap
+IBilledSends is read outside any operation's handler, where no scope holds what it reads. Fix: read it in the handler of an operation, which takes IBilledSends: a tenant's reads its own sends, a platform operation's every scope's.
+```
+
 ### Send id header set by hand
 
 ```text wrap

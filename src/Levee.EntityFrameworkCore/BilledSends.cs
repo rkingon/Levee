@@ -140,15 +140,19 @@ internal sealed class PostgresBilledSends<TContext>(TContext db) : IBilledSends
     public async Task<IReadOnlyList<BilledSend>> ListAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
     {
         var schema = db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
+        var scope = AmbientOperation.Current?.Scope ?? throw new InvalidOperationException(BilledSendChecks.ReadOutsideOperation.Format());
+        // Row-level security holds the read to its scope; the scope named again is what lets (scope, at) serve a tenant's
+        // range rather than every scope's rows filtered. A platform's read is every scope's, served by (at, id).
+        var scoped = scope.Platform ? "" : "and scope = {2}";
         // Npgsql writes a timestamptz only from UTC.
         var rows = await db.Database.SqlQuery<Row>(FormattableStringFactory.Create($$"""
             select id as "Id", at as "At", provider as "Provider", action as "Action", operation as "Operation", subject as "Subject",
               outcome as "Outcome", status as "Status", failure as "Failure", may_have_reached as "MayHaveReached",
               (extract(epoch from ended_at - at) * 1000)::bigint as "ElapsedMs"
             from {{schema}}.{{LeveeSchema.BilledSendTable}}
-            where at >= {0} and at < {1}
+            where at >= {0} and at < {1} {{scoped}}
             order by at, id
-            """, from.ToUniversalTime(), to.ToUniversalTime())).ToListAsync(ct);
+            """, from.ToUniversalTime(), to.ToUniversalTime(), scope.Key ?? "")).ToListAsync(ct);
         return [.. rows.Select(r => new BilledSend(r.Id, r.At, r.Provider, r.Action, r.Operation, r.Subject,
             r.Outcome switch { "answered" => BilledOutcome.Answered, "failed" => BilledOutcome.Failed, "unsent" => BilledOutcome.Unsent, _ => BilledOutcome.Unknown },
             r.Status, r.Failure, r.Outcome is null || (r.MayHaveReached ?? true), r.ElapsedMs is { } ms ? TimeSpan.FromMilliseconds(ms) : null))];
@@ -163,6 +167,10 @@ internal static class BilledSendChecks
     public static readonly StartupCheck Overgranted = new("Vendor calls",
         "{0} billed, and the runtime role may write {1} past its writers (insert, update, delete or truncate), so a send's record could be forged, changed or removed. "
         + "Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.");
+
+    public static readonly RunTimeCheck ReadOutsideOperation = new("Vendor calls",
+        "IBilledSends is read outside any operation's handler, where no scope holds what it reads. "
+        + "Fix: read it in the handler of an operation, which takes IBilledSends: a tenant's reads its own sends, a platform operation's every scope's.");
 
     public static readonly RunTimeCheck Unacknowledged = new("Vendor calls",
         "{0} {1}'s record, send {2}, wasn't acknowledged by the database, so it isn't sent: something between Levee and its writer answered for it. "

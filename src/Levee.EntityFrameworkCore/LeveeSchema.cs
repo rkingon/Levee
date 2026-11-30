@@ -126,6 +126,7 @@ public static class LeveeSchema
               ended_at timestamptz
             );
             create index if not exists {BilledSendTable}_scope_at on {schema}.{BilledSendTable} (scope, at);
+            create index if not exists {BilledSendTable}_at on {schema}.{BilledSendTable} (at, id);
             alter table {schema}.{BilledSendTable} enable row level security;
             alter table {schema}.{BilledSendTable} force row level security;
             -- The scope a send is recorded in: the transaction's own, null for a platform operation's.
