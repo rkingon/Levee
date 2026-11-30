@@ -30,10 +30,10 @@ What each role may reference is [the roles reference](reference/roles.md), gener
 A Tool may carry a Projection or a Client among its references, through the Composition it registers from: a Composition
 that maps the app's public API is still the Tool's to reference. What the Tool names of a Projection's or a Client's
 (a type, a `Map` extension, a value of theirs) is what's refused, since a Tool drives the application in-process and
-neither serves its public API nor calls it over the wire. So a Composition's registration (`AddX`) and its mapping
-(`MapX`) are separate extensions, and a Tool calls `AddX` alone. That last part is the convention, not the rule: LEVEE002
-holds what the Tool's own code names, and a Composition method that maps the Projection on the Tool's behalf (a `MapApp`
-the Tool calls) names it in a body the Tool's build can't read, so it isn't refused.
+neither serves its public API nor calls it over the wire. So a Composition's registration (its extension on
+`IServiceCollection`) and its mapping are separate extensions, and a Tool calls the registration alone. That last part is
+the convention, not the rule: LEVEE002 holds what the Tool's own code names, and a Composition method that maps the
+Projection on the Tool's behalf (a `MapApp` the Tool calls) names it in a body the Tool's build can't read, so it isn't refused.
 
 Every project an app builds declares a role, so none sits outside these rules: a project without Levee that another
 references fails the build. Code several adapters share (a vendor transport, `DelegatingHandler`s) is Infrastructure.

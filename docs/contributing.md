@@ -94,6 +94,23 @@ the page says why it's wrong. Code that isn't C# an app compiles (a shell
 session, SQL, an `.editorconfig`) stays a plain fenced block; C# in a written guide, a start page or the README that
 isn't a snippet fails `npm test`, and so does a snippet in a file no project of the solution builds.
 
+## A rule's message
+
+A message is the instructions an agent pastes from: what's wrong, then `Fix:` and the conventional shape, as code it can
+write in its own app. So the Fix names what the diagnostic knows, the developer's own: the report site hands the message
+the type, member, fragment and its route, element, tag, action or operation it found (`TicketView`, `TicketList.For(Team)`,
+`this.on(document, 'keydown', onKey)`), and a Vite rule's `args` the same.
+
+What it can't know is a placeholder, in one form: angle brackets around a name beginning `Your`, cased as what goes there
+(`<YourFragment>`, `<YourRouteValues>`, `<your-tag>`, `<your-route>`, `<yourClient>`). It doesn't compile, so nothing
+pasted with one in it builds by accident. A Fix never shows a name from Levee's docs (`ProductList`, `NoteView`, `Team`)
+and never writes `...` or `…` for code: both build in the docs' app and nowhere else. A type's own parameter, as the API
+declares it (`Fragment<TData>`, `IAdapters<TPort>`), names the API, not code to paste.
+
+`MessageTests` holds every Fix to this, the descriptors' and those a report site writes into a hole, and pastes the Fix a
+real diagnostic shows for a set of rules back into the code to show it builds clean; `checks.test.js` does the same for
+the Vite rules.
+
 ## Generated pages
 
 Each is rendered from the code it describes by `tests/Levee.Docs.Tests`, which fails when the committed page differs;
