@@ -283,6 +283,45 @@ describe('LEVEE034: a page over its budget', () => {
   });
 });
 
+describe('a fix, as a real problem shows it', () => {
+  // The fix names the developer's own tag, identifiers and paths: pasted, the module it's pasted in has no problem left.
+  const fix = (problem) => format(problem).slice(format(problem).indexOf('Fix: '));
+
+  it('LEVEE033 listens through the element, with the listener the module wrote', () => {
+    const wrong = `import { LeveeElement } from 'levee';
+export default class XTicket extends LeveeElement {
+  protected connected(): void {
+    const onKey = (): void => {};
+    document.addEventListener('keydown', onKey);
+  }
+}`;
+    const [problem] = element('x-ticket', wrong);
+    const pasted = /this\.on\(document, 'keydown', onKey\)/.exec(fix(problem))?.[0];
+    assert.ok(pasted, fix(problem));
+    assert.deepEqual(element('x-ticket', wrong.replace("document.addEventListener('keydown', onKey)", pasted)), []);
+  });
+
+  it('LEVEE029 names the element file its tag is', () => {
+    const problem = module(`import XTicket from '../elements/x-ticket';\ncustomElements.define('x-ticket', XTicket);`).find((p) => p.rule === 'WebDefine');
+    assert.match(fix(problem), /ui\/src\/elements\/x-ticket\.ts, and default-export its class: the loader defines it the first time a page shows the tag x-ticket/);
+  });
+
+  it('LEVEE026 imports the stylesheet from main.css by the path main.css reads it by', () => {
+    assert.match(fix(checkCssImport('./money.css', 'src/lib/format.ts')), /@import "\.\/lib\/money\.css";/);
+    assert.match(fix(checkCssImport('../styles/money.css', '/app/Web/ui/src/elements/x-money.ts')), /@import "\.\/styles\/money\.css";/);
+    assert.match(fix(checkCssImport('some-lib/dist/table.css?inline', 'src/elements/x-table.ts')), /@import "some-lib\/dist\/table\.css";/);
+  });
+
+  it('LEVEE034 raises the budget to what the page loads', () => {
+    const [problem] = checkBudget(
+      [{ fileName: 'assets/main.js', size: 50 * 1024 + 1, imports: [], tag: null, entry: true }],
+      [{ file: 'P.razor', tags: [] }],
+      40,
+    );
+    assert.match(fix(problem), /levee\(\{ scriptBudget: 51 \}\)/);
+  });
+});
+
 describe('messages', () => {
   it('are the descriptors, as MSBuild reads an error', () => {
     const [problem] = module(`let open = false;`);

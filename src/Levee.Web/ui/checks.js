@@ -439,10 +439,12 @@ export function checkCssImport(source, importer) {
 
 /** A stylesheet's path as ui/src/main.css imports it: a relative one moved to main.css's directory, a package's as it is. */
 function fromMainCss(source, importer) {
+  const bare = source.replace(/\?.*$/, '');
   const from = importer.split(sep).join('/');
-  const at = from.lastIndexOf('ui/src/');
-  if (!source.startsWith('.') || at < 0 || (at > 0 && from[at - 1] !== '/')) return source.replace(/\?.*$/, '');
-  const path = posix.relative(from.slice(0, at + 'ui/src'.length), posix.join(posix.dirname(from), source.replace(/\?.*$/, '')));
+  // The importer is the web's (ui/src/...), or the ui's own (src/...) as a check run from ui/ names it.
+  const src = /(^|\/)ui\/src\//.exec(from) ?? /^src\//.exec(from);
+  if (!bare.startsWith('.') || src === null) return bare;
+  const path = posix.relative(from.slice(0, src.index + src[0].length - 1), posix.join(posix.dirname(from), bare));
   return path.startsWith('.') ? path : `./${path}`;
 }
 
