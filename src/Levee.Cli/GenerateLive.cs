@@ -40,6 +40,7 @@ internal static partial class GenerateLive
 
             {page} is written: {live.Where} follows {subscription.Name} in {web.Project}, its list {list.Name}'s. Next:
               dotnet levee dev                   # then open {live.SamplePath}: a write that signals what {subscription.Name} watches pushes the list again{tests}
+              dotnet levee generate action <Name> --on {page} --operation <Operation>   # a button on each row, sending the row's id and version
             """);
         Holes(live.Samples, plan.Display(live.TestFile), output);
         return Task.FromResult(0);

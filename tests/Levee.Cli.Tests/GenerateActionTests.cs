@@ -150,7 +150,7 @@ public sealed class GenerateActionTests : IDisposable
     [InlineData("""
         [Operation("notes.move", "member", Summary = "Moves a note.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
         public sealed record MoveNote(string Tenant, Guid Id, Guid Board) : IOperation<Unit>;
-        """, "MoveNote", "MoveNote's Guid Board is neither the page's route (string Tenant) nor a member of NoteView the row has (Guid Id, string Text, uint Version, NoteState State), so a row's button can't fill it; nothing was written. Fix: name it as NoteView does, --set Board=<value> for one every row's button sends, or give it a default in MoveNote.")]
+        """, "MoveNote", "MoveNote's Guid Board is neither the page's route (string Tenant) nor a member of NoteView the row has (Guid Id, string Text, uint Version, NoteState State), so a row's button can't fill it; nothing was written. Fix: name it as NoteView does, --set Board=<YourValue> for one every row's button sends, or give it a default in MoveNote.")]
     [InlineData("""
         [Operation("notes.stamp", "member", Summary = "Stamps a note.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
         public sealed record StampNote(string Tenant, NoteState State) : IOperation<Unit>;
@@ -233,7 +233,7 @@ public sealed class GenerateActionTests : IDisposable
 
         Assert.Contains("Archive is taken in Acme.Billing.Site or its Contracts; nothing was written. Fix: name the action another way (dotnet levee generate action ArchiveNote --on Notes --operation ArchiveNote)",
             again.Error, StringComparison.Ordinal);
-        Assert.Contains("src/Acme.Billing.Site/Components/NotesList.razor has no row a button goes in (@foreach (var item in Data) { ... </li> }, as generate live writes it); nothing was written. "
+        Assert.Contains("src/Acme.Billing.Site/Components/NotesList.razor has no row a button goes in (an <li> inside @foreach (var item in Data), as generate live writes it); nothing was written. "
             + "Fix: put the row back in that shape, or write the button by hand, <HxButton Post=\"@Shelve.For(Tenant, item.Id, item.Version)\">Shelve</HxButton>", reshaped.Error, StringComparison.Ordinal);
     }
 

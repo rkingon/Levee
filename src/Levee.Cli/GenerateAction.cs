@@ -58,12 +58,12 @@ internal static partial class GenerateAction
             throw new CliException(contracts.Types.Any(t => t.Name == name && t.Generic("ISubscription") is not null)
                 ? $"{name} is a subscription, which streams what changes rather than changing it; nothing was written. Fix: --operation the write each row's button sends."
                 : $"Contracts declares no operation {name}; nothing was written. Fix: --operation one it declares, or write it first: "
-                    + $"dotnet levee generate operation <area>.<verb> {name} --writes --idempotency idempotent --scoped-by Tenant --access member --summary \"...\", then give it the row's id.");
+                    + $"dotnet levee generate operation <your-area>.<your-verb> {name} --writes --idempotency idempotent --scoped-by <YourScopeKey> --access <your-access> --summary \"<YourSummary>\", then give it the row's id.");
         }
         if (found.Positional is null)
         {
             throw new CliException($"{name} isn't a positional record, so what its button fills isn't clear; nothing was written. Fix: declare what it takes as the record's parameters, "
-                + $"public sealed record {name}(string Tenant, Guid Id) : IOperation<{found.Generic("IOperation")}>.");
+                + $"public sealed record {name}(<YourMembers>) : IOperation<{found.Generic("IOperation")}>.");
         }
         return found;
     }
@@ -104,12 +104,12 @@ internal static partial class GenerateAction
                 var pages = Directory.EnumerateFiles(web.Dir, "*Live.cs").Select(f => Path.GetFileNameWithoutExtension(f)[..^4])
                     .Where(p => File.Exists(Path.Combine(web.Dir, "Components", $"{p}List.razor"))).Order(StringComparer.Ordinal).ToList();
                 throw new CliException($"{web.Project} has no live page {page} (Components/{list}.razor and {page}Live.cs, as generate live writes them) whose rows a button goes on; nothing was written. Fix: "
-                    + (pages.Count > 0 ? $"--on one it has: {string.Join(", ", pages)}." : $"write it first, dotnet levee generate live {page} --from <Subscription>, then this."));
+                    + (pages.Count > 0 ? $"--on one it has: {string.Join(", ", pages)}." : $"write it first, dotnet levee generate live {page} --from <YourSubscription>, then this."));
             }
             var text = Files.Lf(File.ReadAllText(listFile));
             var unread = $"{Relative(app, listFile)} isn't a list as generate live writes it";
             var route = FragmentRoute().Match(text) is { Success: true } r ? r.Groups[1].Value
-                : throw new CliException($"{unread}: it has no [Fragment(\"...\")] route; nothing was written. Fix: give it back its route, or write the button by hand (docs/web.md#actions-on-a-live-lists-rows).");
+                : throw new CliException($"{unread}: it has no [Fragment] route; nothing was written. Fix: give it back its route, or write the button by hand (docs/web.md#actions-on-a-live-lists-rows).");
             var itemName = Inherits().Match(text) is { Success: true } i ? i.Groups[1].Value
                 : throw new CliException($"{unread}: it isn't a Fragment<IReadOnlyList<TItem>>; nothing was written. Fix: write the button by hand (docs/web.md#actions-on-a-live-lists-rows).");
             var item = contracts.Find(itemName)
@@ -227,7 +227,7 @@ internal static partial class GenerateAction
                 {
                     throw new CliException($"{_operation.Name}'s {member.Type} {member.Name} is neither the page's route ({Said(_page.Route)}) nor a member of {_page.Item.Name} the row has "
                         + $"({Said(_page.Item.Members)}), so a row's button can't fill it; nothing was written. Fix: name it as {_page.Item.Name} does, "
-                        + $"--set {member.Name}=<value> for one every row's button sends, or give it a default in {_operation.Name}.");
+                        + $"--set {member.Name}=<YourValue> for one every row's button sends, or give it a default in {_operation.Name}.");
                 }
             }
             return filled;
@@ -330,7 +330,7 @@ internal static partial class GenerateAction
             var last = close is { } end ? lines.FindLastIndex(end - 1, end - open - 1, l => l.TrimStart().StartsWith("</", StringComparison.Ordinal)) : -1;
             if (last < 0)
             {
-                throw new CliException($"{Relative(_app, _page.ListFile)} has no row a button goes in (@foreach (var item in Data) {{ ... </li> }}, as generate live writes it); nothing was written. "
+                throw new CliException($"{Relative(_app, _page.ListFile)} has no row a button goes in (an <li> inside @foreach (var item in Data), as generate live writes it); nothing was written. "
                     + $"Fix: put the row back in that shape, or write the button by hand, <HxButton Post=\"@{_name}.For({Arguments()})\">{GenerateLive.Words(_name)}</HxButton> in each row, and its fragment as docs/web.md#actions-on-a-live-lists-rows says.");
             }
             var confirm = _confirm is { Length: > 0 } asked ? $" Confirm=\"{asked.Replace("\"", "&quot;", StringComparison.Ordinal)}\"" : "";

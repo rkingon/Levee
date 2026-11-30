@@ -44,6 +44,14 @@ dotnet levee generate live <Page> --from SUBSCRIPTION [--web NAME] [--list OPERA
 
 A live page in a web (the app's one, or --web's) following a subscription Contracts declares, its positional members the page's route (string, Guid, int or long): a list fragment, &lt;Page>List (Fragment&lt;IReadOnlyList&lt;TItem>>, each item's members shown plainly), loading the list operation that takes what the subscription takes (an IOperation&lt;IReadOnlyList&lt;TItem>>; --list names one, and none is refused with the command that writes it); the page's stream, &lt;Page>Live, opening the subscription through LeveeClient as the page's caller and pushing the list rendered again on each change (LiveEvent.Push: a burst one push, what it opens with skipped), mapped in Program.cs; the page, the list its first paint, &lt;HxLive> opening the stream and &lt;HxRegion Push=...> morphing each push in; and a test in the app's tests of the first paint and a push, against the stubbed platform. Refuses a page, component or class name that's taken, writing nothing.
 
+## generate action
+
+```sh
+dotnet levee generate action <Name> --on PAGE --operation OPERATION [--set MEMBER=VALUE]... [--confirm QUESTION] [--web NAME]
+```
+
+A button on each row of a live page generate live wrote, sending one operation as the page's caller: a post fragment, &lt;Name> (Fragment&lt;TResult>), its input filled from the page's route, the row (each member the row has by name, and for an IVersionedOperation the version the reader saw) and each --set (an enum, a bool, a number, text or a Guid every row's button sends), or left to its default; answering the list read again, as the page's stream pushes it, so the two agree; a stale version (store.stale) answered as that list with the row as it is now and why nothing was done, and a refusal as that list and the platform's message, each 422. The &lt;HxButton> (--confirm asks first) goes at the end of each row of &lt;Page>List, its URL the row's, so each push renders it as the row is now; and a test in the app's tests of the send, the push and a stale version, against the stubbed platform, whose StubPlatform now refuses (Refuse(operation, error)) and keeps each input (Inputs). Refuses a member it can't fill, a row value no URL carries, a versioned operation whose row has no version, and a name that's taken, each with its Fix, writing nothing.
+
 ## generate operation
 
 ```sh
