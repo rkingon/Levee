@@ -144,6 +144,22 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   it picks; Node.js checked first when a web runs, with its `Fix:`; what any web's packages are missing installed once
   per workspace before the hosts start, so no two install it together (pnpm, or corepack, checked with its `Fix:`);
   Ctrl+C (or a terminal closing, or SIGTERM) stops every process with everything it started.
+- **A web's Host URL is `Levee:Platform`** (the environment variable `Levee__Platform`), read by the web `generate web`
+  writes, refused at its start without it (its `Fix:` names both), set by its page tests and by `dev`. `dev` gave each
+  web `Platform`, and every environment variable a build runs with is an MSBuild property: `Platform` is MSBuild's CPU
+  platform, so both webs of a trial built into `bin/http:/localhost:5100/` and the runtime refused them with an HRESULT.
+  No variable `dev` sets is named as a property MSBuild or the SDK reads, held by a test against MSBuild's evaluation
+  that also builds a web under them into its usual `bin/Debug`. A web written by an earlier alpha.6 build reads
+  `Platform`: read `"Levee:Platform"` instead, in its `Program.cs` and its page tests' `UseSetting`
+  ([the decision](docs/decisions/a-webs-host-url-is-levee-platform.md)).
+- **`dev` reports what fails before it listens**, at once and apart from the other processes' lines: the project, its
+  exit code (an HRESULT in hex too) and its last 20 lines, with its `Fix:`. An app under its watch that exits before it
+  listened, or whose build fails, leaves the rest running, since the watch starts it again on the save that fixes it;
+  a `dotnet watch` that itself ends before its process listened stops the rest, and `dev` exits with its code
+  ([the decision](docs/decisions/dev-reports-what-fails-before-it-listens.md)).
+- **`check` runs beside `dev`**: its builds go to `bin/levee-check` and `obj/levee-check` (restored there too, its
+  catalogs read from there), so they never race the watches' builds of the same projects, which held a web's static
+  web assets' files when a trial checked while `dev` ran ([the decision](docs/decisions/check-builds-apart-from-dev.md)).
 - A tool error that found no app at or above the directory says `Fix:` (run it inside a Levee app, where its `.slnx` is).
 
 ### Levee.Web, shared Web projects
@@ -322,11 +338,11 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   sign in and see the token forwarded; `Levee.Tests` runs a member's operation from a signed-in web through a Host
   ([Webs](docs/web.md#signing-in), [the decision](docs/decisions/web-development-sign-in.md)).
 - **No fixed port.** The scaffold's launch settings bind `http://127.0.0.1:0` (the Host's, now written too), so a project
-  run alone takes a free port and logs it, and a web has no `Platform` of its own: run alone without it, it refuses to
+  run alone takes a free port and logs it, and a web has no `Levee:Platform` of its own: run alone without it, it refuses to
   start, saying to set it or run `dotnet levee dev`. `dotnet levee dev` gives each process its port, `--port Name=NNNN`'s,
   else its `launchSettings.json`'s `applicationUrl`, else the one it had last time (the app's `.levee/dev-ports.json`,
   which ignores itself) while it's free, else a free one from 5100 up (macOS's AirPlay holds 5000 on every address);
-  `--urls` over the launch profile, each web given the Host's URL as `Platform`, and a list of where each listens once
+  `--urls` over the launch profile, each web given the Host's URL as `Levee:Platform`, and a list of where each listens once
   they all do. A port named on purpose that's taken refuses the run, naming what holds it; a remembered one moves, saying
   so ([the decision](docs/decisions/dev-ports-are-chosen-and-remembered.md)).
 - **A page's budget counts what it loads, not only what it writes** (LEVEE034): a page's tags are its own markup's, its

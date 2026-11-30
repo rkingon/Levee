@@ -38,7 +38,7 @@ builder.Services.AddLeveeWeb();
 <!-- snippet: web-client -->
 ```csharp
 // The platform is reached only through its typed client, and the signed-in user's token goes with each call.
-builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Platform"]!))
+builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
     .AddHttpMessageHandler<ForwardAccessToken>();
 builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
 ```
@@ -307,10 +307,24 @@ No port is fixed. Each process `dev` runs listens on its own: `--port Site=5101`
 `launchSettings.json`'s `applicationUrl` names, else the one it had last time (remembered in the app's
 `.levee/dev-ports.json`, which ignores itself) while it's free, else a free one from 5100 up, past what macOS holds
 (AirPlay's 5000 and 7000). A port named on purpose that's taken refuses the run, naming what holds it; a remembered one
-that's taken moves, and the list says so. Each web is given the Host's URL as its `Platform`, and once every process
-listens, `dev` lists where to open each. The scaffold's `applicationUrl` is `http://127.0.0.1:0`: a project run alone
-(`dotnet watch` on it) takes a free port and logs it, and a web run alone without `Platform` set refuses to start,
-saying to set it or run `dotnet levee dev`.
+that's taken moves, and the list says so. Each web is given the Host's URL as its `Levee:Platform` (the environment
+variable `Levee__Platform`), and once every process listens, `dev` lists where to open each. The scaffold's
+`applicationUrl` is `http://127.0.0.1:0`: a project run alone (`dotnet watch` on it) takes a free port and logs it, and
+a web run alone without `Levee:Platform` set refuses to start, saying to set it (`"Levee": { "Platform": "..." }` in
+`appsettings.Development.json`) or run `dotnet levee dev`.
+
+The setting is in Levee's own section because every environment variable a build runs with is an MSBuild property too:
+a web given a bare `Platform`, MSBuild's CPU platform, builds into `bin/http:/localhost:5100/` and doesn't start. No
+variable `dev` sets is named as a property MSBuild or the SDK reads.
+
+What fails before it listens is reported at once, apart from the lines around it: the project, its exit code (an
+HRESULT in hex too) and its last 20 lines, with a `Fix:`. A web or Host whose app exits under its watch before it
+listened, or whose build fails, leaves the rest running, since the watch builds and starts it again on the save that
+fixes it. A `dotnet watch` that itself ends before its process listened stops the rest, and `dev` exits with its code,
+since nothing would start it again. One that ends after it listened is said, and the rest go on.
+
+`dotnet levee check` runs beside `dev`: its builds go to `bin/levee-check` and `obj/levee-check`, so they never race the
+watches' builds of the same projects in `bin` and `obj`.
 
 The lockfile is the nearest from the web's `ui/` up to the app's root (the directory with its solution), and names the
 manager: `pnpm-lock.yaml` pnpm's, `package-lock.json` npm's, `yarn.lock` yarn's, so an app on npm keeps it; with none,
