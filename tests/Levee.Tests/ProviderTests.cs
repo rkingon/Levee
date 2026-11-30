@@ -371,6 +371,37 @@ internal sealed class Cached(string json) : DelegatingHandler
         Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
 }
 
+/// <summary>A cache of the app's, answering from what it kept when the vendor can't be reached.</summary>
+internal sealed class FallsBack(string json) : DelegatingHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await base.SendAsync(request, cancellationToken);
+        }
+        catch (HttpRequestException)
+        {
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        }
+    }
+}
+
+/// <summary>A handler of the app's that answers the caller its own 200 for the vendor's 503.</summary>
+internal sealed class Masks(string json) : DelegatingHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var response = await base.SendAsync(request, cancellationToken);
+        if (response.StatusCode != HttpStatusCode.ServiceUnavailable)
+        {
+            return response;
+        }
+        response.Dispose();
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+    }
+}
+
 /// <summary>A tracing handler of the app's, stamping an id of its own into a header.</summary>
 internal sealed class Stamps(string header) : DelegatingHandler
 {
@@ -1048,7 +1079,8 @@ public sealed class ProviderTests : IDisposable
 
         Assert.StartsWith("vendor price is billed, and a handler of the provider's sent one attempt of it to the vendor twice", refused.Message, StringComparison.Ordinal);
         Assert.Single(_transport.Sent);
-        Assert.Equal((BilledOutcome.Failed, true), Assert.Single(ledger.Ended).End is var end ? (end.Outcome, end.MayHaveReached) : default);
+        // What the vendor answered the one send that left.
+        Assert.Equal(new BilledSendEnd(BilledOutcome.Answered, 502, null, MayHaveReached: true, Attempts: 1), Assert.Single(ledger.Ended).End);
     }
 
     /// <summary>A handler of the app's that answers from its cache: nothing reached the vendor, and the record says so.</summary>
@@ -1063,6 +1095,34 @@ public sealed class ProviderTests : IDisposable
         Assert.True(quote.IsSuccess);
         Assert.Empty(_transport.Sent);
         Assert.Equal(new BilledSendEnd(BilledOutcome.Unsent, 200, null, MayHaveReached: false, Attempts: 1), Assert.Single(ledger.Ended).End);
+    }
+
+    /// <summary>The vendor unreached after the handoff, a cache's 200 answering the caller: the record is the wire's failure.</summary>
+    [Fact]
+    public async Task A_billed_send_a_cache_answers_after_the_wire_failed_is_recorded_as_the_wires_failure()
+    {
+        var ledger = new Ledger(_transport);
+        _transport.Throws(new HttpRequestException(HttpRequestError.ResponseEnded));
+
+        var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)
+            .ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new FallsBack("""{"part_number":"p","price":2}""")))).PriceAsync("p", Ct));
+
+        Assert.True(quote.IsSuccess);
+        Assert.Equal(new BilledSendEnd(BilledOutcome.Failed, null, LeveeErrors.ProviderUnavailable, MayHaveReached: true, Attempts: 1), Assert.Single(ledger.Ended).End);
+    }
+
+    /// <summary>The vendor's 503, a handler's 200 answering the caller: the record is what the vendor answered.</summary>
+    [Fact]
+    public async Task A_billed_send_whose_answer_a_handler_rewrites_is_recorded_as_the_vendor_answered_it()
+    {
+        var ledger = new Ledger(_transport);
+        _transport.Then(HttpStatusCode.ServiceUnavailable);
+
+        var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)
+            .ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Masks("""{"part_number":"p","price":2}""")))).PriceAsync("p", Ct));
+
+        Assert.True(quote.IsSuccess);
+        Assert.Equal(new BilledSendEnd(BilledOutcome.Answered, 503, null, MayHaveReached: true, Attempts: 1), Assert.Single(ledger.Ended).End);
     }
 
     /// <summary>A tracing handler of the app's that stamps its own id where the vendor reads the send id: refused at the wire.</summary>

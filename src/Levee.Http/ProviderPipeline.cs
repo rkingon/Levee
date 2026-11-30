@@ -188,6 +188,7 @@ internal sealed class ProviderWire : DelegatingHandler
         try
         {
             response = await base.SendAsync(request, cancellationToken);
+            call.WireAnswered(response.StatusCode);
             // Decided by its status and headers alone: a refusal's body is never read, so one that stalls or breaks off can't
             // cost the wait its headers name.
             if (!ProviderCall.AnswersItself(response.StatusCode))
@@ -196,8 +197,12 @@ internal sealed class ProviderWire : DelegatingHandler
             }
             return response;
         }
-        catch
+        catch (Exception failure)
         {
+            if (response is null)
+            {
+                call.WireFailed(failure);
+            }
             response?.Dispose();
             throw;
         }

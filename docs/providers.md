@@ -227,7 +227,9 @@ the action, the operation whose handler sent it, the principal's subject, its sc
 transaction of its own, opened under the operation's scope and principal; a send whose record can't commit is never
 sent, and answers the store's failure (`store.unavailable`). After the call, its outcome commits the same way: answered
 (with the vendor's status), unsent (a handler of the app's answered it before the wire, from its cache), or failed (with
-Levee's code), and whether it may have reached the vendor (false only when nothing of it was handed to the wire). One
+Levee's code), and whether it may have reached the vendor (false only when nothing of it was handed to the wire). The
+outcome is what the wire saw, read at the last handler before it: the vendor's own status, or the exchange's failure,
+whatever a handler of the app's made of it for the caller (a cache's fallback after a failure, a 503 rewritten as 200). One
 record is one send: a handler of the provider's that hands an attempt to the wire a second time, or changes its send id,
 is refused there, before it leaves. The operation's rollback takes neither with it, and a process that stops
 mid-send leaves its record with no outcome, read back as `BilledOutcome.Unknown` that may have reached the vendor. The

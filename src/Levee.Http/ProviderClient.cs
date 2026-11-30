@@ -146,11 +146,16 @@ public sealed class ProviderClient<TClient>
     /// How a send ended, as its record keeps it: answered when its last attempt reached the wire and was answered, whatever came
     /// of the answer; unsent when a handler of the app's answered it before the wire (from its cache).
     /// </summary>
-    private static BilledSendEnd Ended(ProviderCall call, string? failure) => (call.Status, call.MayHaveReached) switch
+    private static BilledSendEnd Ended(ProviderCall call, string? failure) => (call.WireStatus, call.MayHaveReached, call.Status) switch
     {
-        ({ } status, true) => new BilledSendEnd(BilledOutcome.Answered, status, null, MayHaveReached: true, call.Attempts),
-        ({ } status, false) => new BilledSendEnd(BilledOutcome.Unsent, status, null, MayHaveReached: false, call.Attempts),
-        _ => new BilledSendEnd(BilledOutcome.Failed, null, failure ?? LeveeErrors.Internal, call.MayHaveReached, call.Attempts),
+        // What the vendor answered at the wire, whatever a handler made of it for the caller.
+        ({ } vendor, _, _) => new BilledSendEnd(BilledOutcome.Answered, vendor, null, MayHaveReached: true, call.Attempts),
+        // Handed to the wire and never answered there, whatever a handler answered after (a cache's fallback).
+        // Its caller's cancellation is its own to name: the wire sees it as any other cancelled exchange.
+        (null, true, _) => new BilledSendEnd(BilledOutcome.Failed, null, (failure == LeveeErrors.Cancelled ? failure : call.WireFailure) ?? failure ?? LeveeErrors.Internal,
+            MayHaveReached: true, call.Attempts),
+        (null, false, { } answered) => new BilledSendEnd(BilledOutcome.Unsent, answered, null, MayHaveReached: false, call.Attempts),
+        _ => new BilledSendEnd(BilledOutcome.Failed, null, failure ?? LeveeErrors.Internal, MayHaveReached: false, call.Attempts),
     };
 
     private async Task<Result<TResponse>> ExchangeAsync<TResponse>(ProviderCall call, Func<ProviderReply, Result<TResponse>> read, CancellationToken ct)
