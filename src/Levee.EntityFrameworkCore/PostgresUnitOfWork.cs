@@ -938,14 +938,15 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     public void Keep(IdempotencyKey key, string? result) => _kept = (key, result);
 
-    public Beside Beside()
+    public async Task<Beside> BesideAsync(CancellationToken ct)
     {
         var own = (NpgsqlConnection)db.Database.GetDbConnection();
         // Its own pool, keyed by its own connection string: the same server, database, role and search path as this one's, the
         // credentials carried over by the clone, never enlisted in an ambient transaction.
         var settings = new NpgsqlConnectionStringBuilder(own.ConnectionString) { Enlist = false };
         settings.ApplicationName = $"{settings.ApplicationName}{(string.IsNullOrEmpty(settings.ApplicationName) ? "" : " ")}levee:beside";
-        return new Beside(own.CloneWith(settings.ConnectionString), Schema, target);
+        // Asynchronously, as the app's password provider may be async alone.
+        return new Beside(await own.CloneWithAsync(settings.ConnectionString, ct), Schema, target);
     }
 
     public async Task SweepProcessKeysAsync(string jobs, CancellationToken ct) =>

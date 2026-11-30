@@ -403,7 +403,7 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// <see cref="Beside.Target"/> once it's open: a connection string may resolve elsewhere (another host of several, a
     /// role or search path an initializer of the app's set on the operation's own).
     /// </summary>
-    Beside Beside();
+    Task<Beside> BesideAsync(CancellationToken ct);
 
     /// <summary>
     /// Removes, in this transaction, the keys processes in the job table <paramref name="jobs"/> kept for their steps' writes,

@@ -505,6 +505,26 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
         }
     }
 
+    /// <summary>A password the app's data source provides asynchronously alone, as a cloud's token provider does.</summary>
+    [Fact]
+    public async Task A_billed_send_is_recorded_when_the_apps_password_is_provided_asynchronously_alone()
+    {
+        var password = new NpgsqlConnectionStringBuilder(postgres.App).Password!;
+        using var host = Build(database: services =>
+        {
+            services.AddSingleton(_ => new NpgsqlDataSourceBuilder(new NpgsqlConnectionStringBuilder(postgres.App) { Password = null }.ConnectionString)
+                .UsePasswordProvider(_ => throw new InvalidOperationException("Only asynchronously."), (_, _) => ValueTask.FromResult(password)).Build());
+            services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        });
+        var (tenant, ada) = NewTenant();
+        _wire.Answers("p-1", 1m);
+
+        var read = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadMeter(tenant, "p-1"), ada, Ct);
+
+        Assert.True(read.IsSuccess, read.Error?.Message);
+        Assert.Equal($"meter|reading|probe.meter_read|{ada.Subject}|answered|200|-|true|1", await RowAsync(tenant));
+    }
+
     /// <summary>A pool of one connection, which the operation holds: the record's connection is from a pool of its own.</summary>
     [Fact]
     public async Task A_billed_send_is_recorded_when_the_operations_pool_is_at_capacity()

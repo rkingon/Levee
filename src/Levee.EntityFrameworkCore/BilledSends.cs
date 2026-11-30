@@ -8,7 +8,7 @@ namespace Levee.EntityFrameworkCore;
 
 /// <summary>
 /// Each billed send's record and outcome, each committed in a transaction of its own on a connection beside the operation's
-/// (<see cref="IUnitOfWork.Beside"/>): the operation's own database and schema, whatever chose them, in a pool of its own,
+/// (<see cref="IUnitOfWork.BesideAsync"/>): the operation's own database and schema, whatever chose them, in a pool of its own,
 /// so its rollback never takes the record and its pool, however full, never holds the record up. Written through Npgsql
 /// itself, never EF's interceptable commands, under the operation's scope, and acknowledged by the writer, so a send leaves
 /// only once its own record is there.
@@ -21,10 +21,10 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
 
     public async Task<Error?> SendingAsync(BilledSendStart send, ICallContext? call, CancellationToken ct)
     {
-        var (beside, schema, target) = Beside(call, send);
-        var connection = (NpgsqlConnection)beside;
         try
         {
+            var (beside, schema, target) = await BesideAsync(call, send, ct);
+            var connection = (NpgsqlConnection)beside;
             await using (connection)
             {
                 await connection.OpenAsync(ct);
@@ -58,7 +58,7 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
     {
         try
         {
-            var (beside, schema, target) = Beside(call, null);
+            var (beside, schema, target) = await BesideAsync(call, null, CancellationToken.None);
             var connection = (NpgsqlConnection)beside;
             await using (connection)
             {
@@ -90,8 +90,8 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
         }
     }
 
-    private static Beside Beside(ICallContext? call, BilledSendStart? send) =>
-        (call as OperationContext)?.Unit?.Beside()
+    private static Task<Beside> BesideAsync(ICallContext? call, BilledSendStart? send, CancellationToken ct) =>
+        (call as OperationContext)?.Unit?.BesideAsync(ct)
             ?? throw new InvalidOperationException(BilledSendChecks.NoUnit.Format(send?.Provider ?? "A provider", send?.Action ?? "billed send", call?.Descriptor.Name ?? "(none)"));
 
     /// <summary>The scope a send is kept under: a tenant's key, <c>""</c> for an unscoped operation's, null for a platform's.</summary>
