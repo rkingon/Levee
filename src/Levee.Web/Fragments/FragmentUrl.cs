@@ -11,10 +11,12 @@ namespace Levee.Web;
 /// </summary>
 public readonly struct FragmentUrl : IEquatable<FragmentUrl>
 {
-    private FragmentUrl(string path, FragmentMethod method)
+    private FragmentUrl(string path, FragmentMethod method, Type component, IReadOnlyList<KeyValuePair<string, object?>> values)
     {
         Path = path;
         Method = method;
+        Component = component;
+        _values = values;
     }
 
     /// <summary>The path, its route's values in it, escaped (<c>/acme/products/list</c>); null when it was never made.</summary>
@@ -22,16 +24,27 @@ public readonly struct FragmentUrl : IEquatable<FragmentUrl>
 
     public FragmentMethod Method { get; }
 
+    /// <summary>The fragment's component, which a live page's stream renders to push it (<see cref="LiveEvent.Push"/>).</summary>
+    internal Type? Component { get; }
+
+    /// <summary>Its route's values by name, as they were given, which the component's [Parameter]s of those names take.</summary>
+    internal IReadOnlyList<KeyValuePair<string, object?>> Values => _values ?? [];
+
+    private readonly IReadOnlyList<KeyValuePair<string, object?>>? _values;
+
     /// <summary>
-    /// The URL the build writes for a fragment, its <paramref name="route"/>'s <c>{name}</c> segments filled in order from
-    /// <paramref name="values"/>. Written by hand, it's refused (LEVEE035): call the fragment's own <c>For</c>.
+    /// The URL the build writes for <paramref name="component"/>, a fragment, its <paramref name="route"/>'s <c>{name}</c>
+    /// segments filled in order from <paramref name="values"/>. Written by hand, it's refused (LEVEE035): call the fragment's
+    /// own <c>For</c>.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public static FragmentUrl FromRoute(string route, FragmentMethod method, params object?[] values)
+    public static FragmentUrl FromRoute(Type component, string route, FragmentMethod method, params object?[] values)
     {
+        ArgumentNullException.ThrowIfNull(component);
         ArgumentNullException.ThrowIfNull(route);
         ArgumentNullException.ThrowIfNull(values);
         var path = new StringBuilder();
+        var named = new List<KeyValuePair<string, object?>>(values.Length);
         var next = 0;
         foreach (var segment in FragmentRoute.Segments(route))
         {
@@ -45,13 +58,14 @@ public readonly struct FragmentUrl : IEquatable<FragmentUrl>
             {
                 throw new ArgumentException($"{route} has more route values than the {values.Length} given.", nameof(values));
             }
+            named.Add(new(segment.Parameter, values[next]));
             path.Append(Uri.EscapeDataString(Text(values[next++], segment.Parameter, route)));
         }
         if (next != values.Length)
         {
             throw new ArgumentException($"{route} has {next} route values, not the {values.Length} given.", nameof(values));
         }
-        return new FragmentUrl(path.Length == 0 ? "/" : path.ToString(), method);
+        return new FragmentUrl(path.Length == 0 ? "/" : path.ToString(), method, component, named);
     }
 
     /// <summary>A route's value as its parameter reads it back (<see cref="IParsable{TSelf}"/>, invariant): dates and times round-trip.</summary>

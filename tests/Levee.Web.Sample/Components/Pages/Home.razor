@@ -3,7 +3,7 @@
     <h1 class="text-2xl font-semibold">Notes</h1>
     <x-hello class="block"><output class="text-muted-foreground"></output></x-hello>
     <NoteForm />
-    <div hx-ext="sse" sse-connect="/notes/live">
-        <HxRegion Get="@NoteList.For()" Live="@NoteEvents.Changed" />
-    </div>
+    <HxLive Stream="/notes/live">
+        <HxRegion Get="@NoteList.For()" Push="@NoteEvents.Changed" />
+    </HxLive>
 </main>

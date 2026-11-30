@@ -49,14 +49,17 @@ public sealed class HtmxTests
     public async Task Events_add_up_into_one_trigger_header()
     {
         var http = Http.Context(htmx: true);
-        http.Response.HxTrigger("notes.changed").HxToast("Saved.");
+        http.Response.Trigger(Cleared).Trigger(LeveeEvents.Toast, new ToastDetail("Saved.")).Trigger(Saved, new NoteSaved("Ship it", 2));
         http.Response.HxRetarget("#form").HxReswap("outerHTML").HxPushUrl("/notes/1");
 
         await StartAsync(http);
 
         var triggers = JsonDocument.Parse(http.Response.Headers["HX-Trigger"].ToString()).RootElement;
-        Assert.Equal(JsonValueKind.Null, triggers.GetProperty("notes.changed").ValueKind);
+        Assert.Equal(JsonValueKind.Null, triggers.GetProperty("notes-cleared").ValueKind);
         Assert.Equal("Saved.", triggers.GetProperty("levee:toast").GetProperty("message").GetString());
+        Assert.Equal("info", triggers.GetProperty("levee:toast").GetProperty("kind").GetString());
+        // camelCase, as the build's events.d.ts types it.
+        Assert.Equal("""{"text":"Ship it","wordCount":2}""", triggers.GetProperty("note-saved").GetRawText());
         Assert.Equal("#form", http.Response.Headers["HX-Retarget"]);
         Assert.Equal("outerHTML", http.Response.Headers["HX-Reswap"]);
         Assert.Equal("/notes/1", http.Response.Headers["HX-Push-Url"]);
@@ -89,6 +92,22 @@ public sealed class HtmxTests
         Assert.False(string.IsNullOrEmpty(token));
         Assert.Contains(".AspNetCore.Antiforgery", http.Response.Headers.SetCookie.ToString(), StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("note saved")]
+    [InlineData("")]
+    [InlineData("-saved")]
+    public void An_event_a_listener_cant_name_is_refused(string name)
+    {
+        Assert.Throws<ArgumentException>(() => new HxEvent(name));
+        Assert.Throws<ArgumentException>(() => new HxEvent<NoteSaved>(name));
+    }
+
+    private static readonly HxEvent Cleared = new("notes-cleared");
+
+    private static readonly HxEvent<NoteSaved> Saved = new("note-saved");
+
+    private sealed record NoteSaved(string Text, int WordCount);
 
     private static Task StartAsync(HttpContext http) => Http.StartAsync(http);
 }

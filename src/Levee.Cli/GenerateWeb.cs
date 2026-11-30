@@ -505,7 +505,7 @@ internal static partial class GenerateWeb
                     @attribute [Fragment("/hello", Method = FragmentMethod.Post)]
                     @inject LeveeClient Client
 
-                    <HelloForm Name="@Name" Error="@_error" Answered="@_answered" />
+                    <HelloForm Name="@Name" Refused="@_refused" Answered="@_answered" />
 
                     @code {
                         [CascadingParameter] public HttpContext Http { get; set; } = null!;
@@ -513,30 +513,25 @@ internal static partial class GenerateWeb
                         // A post's parameters are its form's fields, by name.
                         [Parameter] public string? Name { get; set; }
 
-                        private string? _error;
+                        private FormRefusal? _refused;
                         private Pong? _answered;
 
-                        // A form refused is answered 422, the form again with what's wrong, swapped where it is.
+                        // A form refused is answered 422, the form again with what's wrong by its field, swapped where it is.
                         protected override async Task OnInitializedAsync()
                         {
                             if (string.IsNullOrWhiteSpace(Name))
                             {
-                                Refuse("Write your name first.");
+                                _refused = Http.Refuse("name", "Write your name first.");
                                 return;
                             }
                             var pong = await Client.SendAsync(new Ping(), Http.RequestAborted);
-                            if (pong.Error is { Kind: ErrorKind.Validation } refused)
+                            if (!pong.IsSuccess)
                             {
-                                Refuse(refused.Message);
+                                // A validation failure refuses the form; any other fails the render, as OrFail does.
+                                _refused = Http.Refuse(pong.Error);
                                 return;
                             }
-                            _answered = pong.OrFail();
-                        }
-
-                        private void Refuse(string error)
-                        {
-                            _error = error;
-                            Http.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+                            _answered = pong.Value;
                         }
                     }
 
@@ -564,9 +559,12 @@ internal static partial class GenerateWeb
                     @code {
                         [Parameter] public string? Name { get; set; }
 
-                        [Parameter] public string? Error { get; set; }
+                        [Parameter] public FormRefusal? Refused { get; set; }
 
                         [Parameter] public Pong? Answered { get; set; }
+
+                        // The name's own error, or what the platform said of the whole when it named no field.
+                        private string? Error => Refused is null ? null : Refused.For("name") ?? Refused.Message;
                     }
 
                     """,
@@ -638,9 +636,10 @@ internal static partial class GenerateWeb
                     @page "{{Live.Page}}"
                     <main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
                         <h1 class="text-2xl font-semibold">{{Live.Name}}</h1>
-                        <div hx-ext="sse" sse-connect="@($"{{Live.Stream}}")">
-                            <ol id="live" sse-swap="item" hx-swap="beforeend" class="flex flex-col gap-2"></ol>
-                        </div>
+                        @* The page's one stream; each item it sends is added to the end of the feed as it comes. *@
+                        <HxLive Stream="@($"{{Live.Stream}}")">
+                            <HxFeed Html="@LiveEvents.Item" id="live" role="log" class="flex flex-col gap-2"></HxFeed>
+                        </HxLive>
                     </main>
 
                     @code {
@@ -648,8 +647,20 @@ internal static partial class GenerateWeb
                     }
 
                     """;
+                files[$"{Dir}/LiveEvents.cs"] = $$"""
+                    using Levee.Web;
+
+                    namespace {{Project}};
+
+                    /// <summary>The live page's stream's events, named once for the stream that sends them and the page that follows them.</summary>
+                    internal static class LiveEvents
+                    {
+                        public static SseEvent Item { get; } = new("item");
+                    }
+
+                    """;
                 files[$"{Dir}/Components/LiveItem.razor"] = """
-                    <li class="rounded-card bg-card p-4 text-card-foreground">@Item</li>
+                    <div class="rounded-card bg-card p-4 text-card-foreground">@Item</div>
 
                     @code {
                         [Parameter, EditorRequired] public object Item { get; set; } = null!;
@@ -702,9 +713,9 @@ internal static partial class GenerateWeb
                 """;
             var live = Live is null ? "" : $$"""
 
-                // One stream per page: each item {{Live.Name}} sends, rendered as it comes, for htmx's SSE extension to add to the list.
+                // One stream per page: each item {{Live.Name}} sends, rendered as it comes, added to the end of the page's feed.
                 app.MapGet("{{Live.Page}}/stream", ({{string.Join(", ", Live.Parameters.Select(p => $"{p.Type} {p.Argument}"))}}{{(Live.Parameters.Count > 0 ? ", " : "")}}LeveeClient client, Fragments fragments) =>
-                    client.Live(new {{Live.Name}}({{string.Join(", ", Live.Parameters.Select(p => p.Argument))}}), async (item, _) => LiveEvent.Html("item", await fragments.RenderAsync<LiveItem>(new { Item = item }))));
+                    client.Live(new {{Live.Name}}({{string.Join(", ", Live.Parameters.Select(p => p.Argument))}}), async (item, _) => LiveEvent.Html(LiveEvents.Item, await fragments.RenderAsync<LiveItem>(new { Item = item }))));
                 """;
             return $$"""
                 {{string.Concat(usings.Distinct().Select(u => $"using {u};\n"))}}
@@ -896,6 +907,7 @@ internal static partial class GenerateWeb
                     var page = await _web.CreateClient().GetStringAsync("{{Live.SamplePath}}", Ct);
 
                     Assert.Contains("sse-connect=\"{{Live.SamplePath}}/stream\"", page, StringComparison.Ordinal);
+                    Assert.Contains("sse-swap=\"item\"", page, StringComparison.Ordinal);
                 }
             """;
     }

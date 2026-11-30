@@ -4,12 +4,13 @@
 <main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
     <h1 class="font-heading text-2xl font-semibold">Notes</h1>
     <NoteForm Tenant="@Tenant" />
-    @* One stream per page. The list is in the first paint, and fetches itself again each time the stream says notes changed. *@
-    <div hx-ext="sse" sse-connect="/@Tenant/notes/live">
-        <HxRegion Get="@NoteList.For(Tenant)" Live="@NoteEvents.Changed">
+    <x-saved class="text-sm text-muted-foreground"><output></output></x-saved>
+    @* One stream per page. The list is in the first paint, and the stream pushes it again each time notes change. *@
+    <HxLive Stream="@($"/{Tenant}/notes/live")">
+        <HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed">
             <NoteList Tenant="@Tenant" />
         </HxRegion>
-    </div>
+    </HxLive>
 </main>
 
 @code {

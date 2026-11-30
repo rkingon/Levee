@@ -222,11 +222,23 @@ public sealed class MessageTests
         var fix = Fix("LEVEE035", "by hand: htmx wired by strings");
 
         Assert.StartsWith("Fix: let Levee.Web's components write it, to the URL the build writes for a fragment (a component marked [Fragment(\"/{{team}}/products/list\")], ProductList.For(team))", fix, StringComparison.Ordinal);
-        Assert.Contains("<HxRegion Get=\"@ProductList.For(Team)\"> fetches into itself (Live=\"@event\" again on the page's stream", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxRegion Get=\"@ProductList.For(Team)\"> fetches into itself (its content the first paint; Push=\"@ProductEvents.Changed\" morphs in what its page's stream pushes", fix, StringComparison.Ordinal);
         Assert.Contains("<HxForm Post=\"@SaveNote.For(Tenant)\"> posts and is answered in its own place", fix, StringComparison.Ordinal);
         Assert.Contains("<HxButton Post=\"@ArchiveNote.For(Tenant, note.Id)\"> sends one thing and morphs its region", fix, StringComparison.Ordinal);
         Assert.Contains("hx-target=\"this\", hx-target=\"closest x-tag\"", fix, StringComparison.Ordinal);
-        Assert.Contains("beside sse-swap, an hx-swap that keeps the element (innerHTML, beforeend, afterbegin, beforebegin, afterend, morph:innerHTML)", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxLive Stream=\"@($\"/{{Team}}/products/live\")\"> opens the page's one stream (sse-connect)", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxFeed Html=\"@event\"> adds what it streams (sse-swap)", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_event_the_build_cant_type_is_told_its_declaration_and_how_its_raised()
+    {
+        var fix = Fix("LEVEE035", "declares an HxEvent");
+
+        Assert.StartsWith("Fix: declare it once, made from its name, its detail a record of what TypeScript reads as it's sent", fix, StringComparison.Ordinal);
+        Assert.Contains("public static readonly HxEvent<NoteSaved> Saved = new(\"note-saved\");", fix, StringComparison.Ordinal);
+        Assert.Contains("Http.Response.Trigger(NoteEvents.Saved, new NoteSaved(...))", fix, StringComparison.Ordinal);
+        Assert.Contains("ui/.levee/events.d.ts", fix, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -22,6 +22,12 @@ public sealed class LeveeWebOptions
     public TimeSpan LiveRetry { get; set; } = TimeSpan.FromSeconds(2);
 
     /// <summary>
+    /// How long a live page's stream waits after a change for others that come with it (a burst of writes), so the page is
+    /// sent one push or one signal for them all.
+    /// </summary>
+    public TimeSpan LiveCoalesce { get; set; } = TimeSpan.FromMilliseconds(20);
+
+    /// <summary>
     /// Whether a swap (a morph, a boosted navigation) and a navigation between pages animate as a view transition, where the
     /// browser has them and the reader hasn't asked for less motion. Off, every page and swap changes at once.
     /// </summary>

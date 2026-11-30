@@ -4,27 +4,21 @@ namespace Levee.Analyzers;
 
 /// <summary>
 /// LEVEE035's reading of a web's markup: the htmx attributes Levee.Web's components write (a request, its target, its
-/// trigger, what it selects and how it swaps), each refused written by hand but for what stays the markup's own:
-/// <c>hx-target="this"</c>; <c>hx-target="closest x-tag"</c>, an element of the web's (a stable anchor, never a selector that
-/// drifts); and, beside <c>sse-swap</c>, an <c>hx-swap</c> that keeps the element the stream swaps into.
+/// trigger, what it selects and how it swaps, the stream a page opens and the event an element swaps from it), each
+/// refused written by hand but for what stays the markup's own: <c>hx-target="this"</c>; <c>hx-target="closest x-tag"</c>,
+/// an element of the web's (a stable anchor, never a selector that drifts).
 /// </summary>
 internal static class Htmx
 {
     private static readonly HashSet<string> Names = new(StringComparer.OrdinalIgnoreCase)
     {
-        "hx-get", "hx-post", "hx-put", "hx-patch", "hx-delete", "hx-target", "hx-trigger", "hx-select", "hx-swap",
-    };
-
-    /// <summary>The swaps that leave the element in place, so a stream keeps swapping into it.</summary>
-    private static readonly HashSet<string> Keeping = new(StringComparer.Ordinal)
-    {
-        "innerHTML", "beforeend", "afterbegin", "beforebegin", "afterend", "morph:innerHTML",
+        "hx-get", "hx-post", "hx-put", "hx-patch", "hx-delete", "hx-target", "hx-trigger", "hx-select", "hx-swap", "sse-connect", "sse-swap",
     };
 
     private static readonly Regex Closest = new(@"^closest\s+(?<tag>[a-z][a-z0-9]*(?:-[a-z0-9]+)+)$", RegexOptions.CultureInvariant);
 
     /// <summary>An attribute's name in a string (an attribute dictionary in @code): <c>["hx-get"] = url</c>.</summary>
-    public static readonly Regex Quoted = new(@"([""'])\s*(?:data-)?hx-(?:get|post|put|patch|delete|target|trigger|select|swap)\s*\1",
+    public static readonly Regex Quoted = new(@"([""'])\s*(?:data-)?(?:hx-(?:get|post|put|patch|delete|target|trigger|select|swap)|sse-(?:connect|swap))\s*\1",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     /// <summary>One of the attributes Levee.Web's components write, as htmx reads it (<c>data-hx-get</c> is <c>hx-get</c>).</summary>
@@ -37,7 +31,6 @@ internal static class Htmx
     {
         foreach (var element in Elements(markup))
         {
-            var streams = element.Attributes.Any(a => string.Equals(Unprefixed(a.Name), "sse-swap", StringComparison.OrdinalIgnoreCase));
             foreach (var attribute in element.Attributes.Where(a => IsOwned(a.Name)))
             {
                 var name = Unprefixed(attribute.Name).ToLowerInvariant();
@@ -46,7 +39,6 @@ internal static class Htmx
                 {
                     "hx-target" => value == "this" || (Closest.Match(value) is { Success: true } closest
                         && prefixes.Contains(closest.Groups["tag"].Value.Substring(0, closest.Groups["tag"].Value.IndexOf('-')))),
-                    "hx-swap" => streams && Keeping.Contains(value.Split([' ', '\t', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? ""),
                     _ => false,
                 };
                 if (!own)

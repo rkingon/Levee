@@ -4,10 +4,11 @@ using Microsoft.AspNetCore.Components.Rendering;
 namespace Levee.Web;
 
 /// <summary>
-/// An element that fetches a fragment into itself: on load, and again on its live page's event when <see cref="Live"/> says
-/// one. It morphs what comes into its children (<c>morph:innerHTML</c>), so it stays the element that fetches, its trigger
-/// with it; what the client owns inside survives the morph. Its content (<see cref="ChildContent"/>) is the first paint: a
-/// placeholder until the fragment arrives or, on a live region, what the page already has, fetched again only on the event.
+/// An element that shows a fragment, fetched into itself on load, and kept up to date by its live page's stream: the HTML
+/// the stream pushes for <see cref="Push"/>, or fetched again on the signal <see cref="Live"/> names. It morphs what comes
+/// into its children (<c>morph:innerHTML</c>), so it stays the element that fetches and follows; what the client owns
+/// inside survives the morph. Its content (<see cref="ChildContent"/>) is the first paint: a placeholder until the fragment
+/// arrives or, on a live region, what the page already has, which it isn't sent again until something changes.
 /// </summary>
 public sealed class HxRegion : ComponentBase
 {
@@ -17,7 +18,16 @@ public sealed class HxRegion : ComponentBase
     /// <summary>The fragment it shows: <c>Get="@NoteList.For(Tenant)"</c>.</summary>
     [Parameter, EditorRequired] public FragmentUrl Get { get; set; }
 
-    /// <summary>The live page's event it fetches itself again on; the page's stream is its <c>sse-connect</c> ancestor's.</summary>
+    /// <summary>
+    /// The live page's event whose HTML it morphs in, the fragment rendered by the stream as it changes
+    /// (<c>LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant))</c>); the stream is its <see cref="HxLive"/>'s.
+    /// </summary>
+    [Parameter] public SseEvent? Push { get; set; }
+
+    /// <summary>
+    /// The live page's event it fetches itself again on (<c>LiveEvent.Changed(NoteEvents.Changed)</c>), where the stream
+    /// can't render its fragment as it is; the stream is its <see cref="HxLive"/>'s.
+    /// </summary>
     [Parameter] public SseEvent? Live { get; set; }
 
     /// <summary>What it shows first.</summary>
@@ -30,18 +40,93 @@ public sealed class HxRegion : ComponentBase
     {
         ArgumentNullException.ThrowIfNull(builder);
         var url = Hx.Url(Get, FragmentMethod.Get, nameof(HxRegion), nameof(Get));
-        // A live region's content is what the page has now; any other's is a placeholder, so it asks once it's shown.
-        var trigger = Live is { } live
-            ? ChildContent is null ? $"load, sse:{live.Name}" : $"sse:{live.Name}"
-            : "load";
+        if (Push is not null && Live is not null)
+        {
+            throw new InvalidOperationException("<HxRegion> is given Push and Live: it follows its stream one way, the HTML the stream pushes (Push) or a signal it fetches again on (Live).");
+        }
+        // Content is what the page has now; without it, a placeholder, so it asks once it's shown.
+        var trigger = (Live, Push, ChildContent) switch
+        {
+            ({ } live, _, null) => $"load, sse:{live.Name}",
+            ({ } live, _, _) => $"sse:{live.Name}",
+            (null, { }, { }) => null,
+            _ => "load",
+        };
         builder.OpenElement(0, "div");
         builder.AddMultipleAttributes(1, Hx.Passed(AdditionalAttributes, nameof(HxRegion), extends: true));
-        builder.AddAttribute(2, "hx-get", url);
-        builder.AddAttribute(3, "hx-trigger", trigger);
-        builder.AddAttribute(4, "hx-swap", "morph:innerHTML");
-        builder.AddAttribute(5, "hx-ext", Hx.Extensions(AdditionalAttributes, "morph"));
-        builder.AddAttribute(6, Marker, true);
-        builder.AddContent(7, ChildContent);
+        if (trigger is not null)
+        {
+            builder.AddAttribute(2, "hx-get", url);
+            builder.AddAttribute(3, "hx-trigger", trigger);
+        }
+        if (Push is { } push)
+        {
+            builder.AddAttribute(4, "sse-swap", push.Name);
+        }
+        builder.AddAttribute(5, "hx-swap", "morph:innerHTML");
+        builder.AddAttribute(6, "hx-ext", Hx.Extensions(AdditionalAttributes, "morph"));
+        builder.AddAttribute(7, Marker, true);
+        builder.AddContent(8, ChildContent);
+        builder.CloseElement();
+    }
+}
+
+/// <summary>
+/// A live page's one stream: the element whose <c>sse-connect</c> opens <see cref="Stream"/>, the endpoint answering
+/// <c>LeveeClient.Live(...)</c>, which every <see cref="HxRegion"/> and <see cref="HxFeed"/> inside it follows.
+/// </summary>
+public sealed class HxLive : ComponentBase
+{
+    /// <summary>The stream's path, the page's own route's values in it: <c>Stream="@($"/{Tenant}/notes/live")"</c>.</summary>
+    [Parameter, EditorRequired] public string Stream { get; set; } = "";
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>The element's other attributes (<c>class</c>, <c>id</c>); never htmx's, which are the stream's.</summary>
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    protected override void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        if (!Stream.StartsWith('/') || Stream.StartsWith("//", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"<HxLive>'s Stream is '{Stream}': give it the path of the web's own stream endpoint, Stream=\"@($\"/{{Tenant}}/notes/live\")\".");
+        }
+        builder.OpenElement(0, "div");
+        builder.AddMultipleAttributes(1, Hx.Passed(AdditionalAttributes, nameof(HxLive), extends: true));
+        builder.AddAttribute(2, "hx-ext", Hx.Extensions(AdditionalAttributes, "sse"));
+        builder.AddAttribute(3, "sse-connect", Stream);
+        builder.AddContent(4, ChildContent);
+        builder.CloseElement();
+    }
+}
+
+/// <summary>
+/// An element that HTML made as its live page's stream goes (a reply as it's written, <c>LiveEvent.Html</c>) is added to the
+/// end of (<c>beforeend</c>), each event's as it comes. Its content is what the page has so far.
+/// </summary>
+public sealed class HxFeed : ComponentBase
+{
+    /// <summary>The live page's event whose HTML it adds: <c>Html="@ReplyEvents.Written"</c>.</summary>
+    [Parameter, EditorRequired] public SseEvent Html { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>The element's other attributes (<c>class</c>, <c>id</c>, <c>role="log"</c>); never htmx's, which are the feed's.</summary>
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    protected override void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        if (Html.Name is null)
+        {
+            throw new InvalidOperationException("<HxFeed>'s Html is unset: give it the stream's event, Html=\"@ReplyEvents.Written\".");
+        }
+        builder.OpenElement(0, "div");
+        builder.AddMultipleAttributes(1, Hx.Passed(AdditionalAttributes, nameof(HxFeed), extends: false));
+        builder.AddAttribute(2, "sse-swap", Html.Name);
+        builder.AddAttribute(3, "hx-swap", "beforeend");
+        builder.AddContent(4, ChildContent);
         builder.CloseElement();
     }
 }
@@ -130,7 +215,7 @@ internal static class Hx
     /// <summary>What a component writes itself, and LEVEE035 refuses written by hand.</summary>
     private static readonly HashSet<string> Owned = new(StringComparer.OrdinalIgnoreCase)
     {
-        "hx-get", "hx-post", "hx-put", "hx-patch", "hx-delete", "hx-target", "hx-trigger", "hx-select", "hx-swap",
+        "hx-get", "hx-post", "hx-put", "hx-patch", "hx-delete", "hx-target", "hx-trigger", "hx-select", "hx-swap", "sse-connect", "sse-swap",
     };
 
     public static string Url(FragmentUrl url, FragmentMethod method, string component, string parameter)

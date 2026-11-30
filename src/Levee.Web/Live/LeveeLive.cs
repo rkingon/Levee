@@ -10,53 +10,125 @@ using Microsoft.Extensions.Options;
 namespace Levee.Web;
 
 /// <summary>
-/// What a live page's stream sends for one item: an event named for what changed, which elements re-fetch on
-/// (<c>&lt;HxRegion Live="@NoteEvents.Changed"&gt;</c>), or HTML made as it streams, which one swaps (<c>sse-swap="message"</c>).
+/// What a live page's stream sends as something changes: a fragment rendered as the page's caller and pushed, which the
+/// region following it swaps in (<see cref="Push"/>); a signal, on which a region fetches itself again
+/// (<see cref="Changed"/>); or HTML made as it streams, which a feed adds to its end (<see cref="Html"/>).
 /// </summary>
-/// <param name="Name">The event's name, as <c>sse-swap</c> and an <see cref="SseEvent"/> name it.</param>
-/// <param name="Data">What it carries: HTML, or the key of what changed.</param>
-public readonly record struct LiveEvent(string Name, string Data)
+public readonly record struct LiveEvent
 {
-    /// <summary>Something changed: elements listening for <paramref name="name"/> fetch what they show again, from the server.</summary>
-    public static LiveEvent Changed(string name, string? key = null) =>
-        // A browser drops an event with no data, so a change with no key carries its name.
-        new(name, string.IsNullOrEmpty(key) ? name : key);
+    private LiveEvent(LiveEventKind kind, SseEvent @event, string? data, FragmentUrl fragment)
+    {
+        Kind = kind;
+        Event = @event;
+        Data = data;
+        Fragment = fragment;
+    }
 
-    /// <summary>HTML made as the stream goes (a message as it's written), swapped where <c>sse-swap</c> names <paramref name="name"/>.</summary>
-    public static LiveEvent Html(string name, string html) => new(name, html);
+    /// <summary>The stream's event it's sent as.</summary>
+    public SseEvent Event { get; }
+
+    /// <summary>What a signal or HTML carries; null for a push, whose HTML is rendered as it's sent.</summary>
+    public string? Data { get; }
+
+    /// <summary>The fragment a push renders; unset for the others.</summary>
+    public FragmentUrl Fragment { get; }
+
+    internal LiveEventKind Kind { get; }
+
+    /// <summary>
+    /// <paramref name="fragment"/>, a fragment a region fetches (<c>NoteList.For(tenant)</c>), rendered on the server as the
+    /// page's caller each time something changes and sent as <paramref name="event"/>'s HTML, which the region following it
+    /// (<c>&lt;HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed"&gt;</c>) morphs in: no fetch of its own.
+    /// </summary>
+    public static LiveEvent Push(SseEvent @event, FragmentUrl fragment)
+    {
+        Hx.Url(fragment, FragmentMethod.Get, nameof(LiveEvent), nameof(Push));
+        return new(LiveEventKind.Push, Named(@event), null, fragment);
+    }
+
+    /// <summary>
+    /// Something changed: a region following <paramref name="event"/> (<c>Live="@NoteEvents.Changed"</c>) fetches itself again.
+    /// For a region whose fragment the stream can't render as it is (below).
+    /// </summary>
+    public static LiveEvent Changed(SseEvent @event, string? key = null)
+    {
+        var named = Named(@event);
+        // A browser drops an event with no data, so a change with no key carries its name.
+        return new(LiveEventKind.Changed, named, string.IsNullOrEmpty(key) ? named.Name : key, default);
+    }
+
+    /// <summary>HTML made as the stream goes (a reply as it's written), added to the end of the <see cref="HxFeed"/> following <paramref name="event"/>.</summary>
+    public static LiveEvent Html(SseEvent @event, string html)
+    {
+        ArgumentNullException.ThrowIfNull(html);
+        return new(LiveEventKind.Html, Named(@event), html, default);
+    }
+
+    private static SseEvent Named(SseEvent @event) =>
+        @event.Name is null ? throw new ArgumentException("The event is unset: give it the stream's event, declared once (new SseEvent(\"notes\")).", nameof(@event)) : @event;
+}
+
+internal enum LiveEventKind
+{
+    Push,
+    Changed,
+    Html,
 }
 
 /// <summary>A page that follows a subscription, as the page's caller, over one stream of server-sent events.</summary>
 [Brief("A live screen",
-    Shape = "In a web, one stream per page: an endpoint answering LeveeClient.Live(subscription, item => LiveEvent.Changed(\"notes\", key)), the page's markup hx-ext=\"sse\" sse-connect to it, and what it shows a <HxRegion Get=\"@NoteList.For(Tenant)\" Live=\"@NoteEvents.Changed\"> that fetches it again on the event, named once as an SseEvent (new(\"notes\")) for both. The server renders what changed; the stream only says that it did.",
-    Index = "in a web, `LeveeClient.Live(subscription, ...)` and `sse-connect`",
+    Shape = "In a web, one stream per page: an endpoint answering LeveeClient.Live(subscription, LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant))), which renders the fragment as the page's caller on each change and pushes it, the page's markup <HxLive Stream=\"...\"> around a <HxRegion Get=\"@NoteList.For(Tenant)\" Push=\"@NoteEvents.Changed\"> that morphs it in, the event named once as an SseEvent (new(\"notes\")) for both. LiveEvent.Changed and Live=\"@...\" instead where the region's fragment is one the stream can't render as it is (it reads the page's query).",
+    Index = "in a web, `LeveeClient.Live(subscription, LiveEvent.Push(...))` and `<HxLive>`",
     Doc = "docs/web.md#Live pages")]
 public static class LeveeLive
 {
     /// <summary>
     /// Opens <paramref name="subscription"/> through the platform, as this request's caller (the client's handler forwards
-    /// its credentials), and streams each item to the browser as the event <paramref name="each"/> makes of it, for htmx's SSE
-    /// extension (<c>hx-ext="sse" sse-connect="…"</c>): one stream per page. Refused as it opens, it's answered as
-    /// <see cref="LeveeResults.Failure(Error)"/>. Ended for a reason that may pass (the platform out of reach), the browser opens
-    /// it again, and reads it whole again; ended for good (the caller signed out or lost access, a recheck's refusal), its last
-    /// event is <c>levee:closed</c> with the problem, and the browser doesn't open it again.
+    /// its credentials), and sends <paramref name="onChange"/> each time it says something changed, for the page's
+    /// <see cref="HxLive"/>: one stream per page. What it yields as it opens is what the page already shows, so it sends
+    /// nothing for it; changes that come together (within <see cref="LeveeWebOptions.LiveCoalesce"/>) are sent once.
+    /// Refused as it opens, it's answered as <see cref="LeveeResults.Failure(Error)"/>. Ended for a reason that may pass (the
+    /// platform out of reach), the browser opens it again and is sent <paramref name="onChange"/> once, for what changed
+    /// meanwhile; ended for good (the caller signed out or lost access, a recheck's refusal), its last event is
+    /// <c>levee:closed</c> with the problem, and the browser doesn't open it again.
+    /// </summary>
+    public static IResult Live<TItem>(this LeveeClient client, ISubscription<TItem> subscription, params LiveEvent[] onChange)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(subscription);
+        ArgumentNullException.ThrowIfNull(onChange);
+        if (onChange.Length == 0)
+        {
+            throw new ArgumentException("A live page's stream sends something on a change: LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant)).", nameof(onChange));
+        }
+        return new LiveResult<TItem>(client, subscription, [.. onChange], null);
+    }
+
+    /// <summary>
+    /// As the other overload, sending what <paramref name="each"/> makes of every item, those it yields as it opens too: HTML
+    /// made as it streams (<see cref="LiveEvent.Html"/>), which an <see cref="HxFeed"/> adds as it comes, for a page that
+    /// shows only what the stream sends. Signals and pushes in a burst are sent once; each HTML as it came.
     /// </summary>
     public static IResult Live<TItem>(this LeveeClient client, ISubscription<TItem> subscription, Func<TItem, CancellationToken, ValueTask<LiveEvent>> each)
     {
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(subscription);
         ArgumentNullException.ThrowIfNull(each);
-        return new LiveResult<TItem>(client, subscription, each);
+        return new LiveResult<TItem>(client, subscription, null, each);
     }
 
-    /// <summary>As the other overload, for an event made without waiting (a name each item changes).</summary>
+    /// <summary>As the other overload, for an event made without waiting.</summary>
     public static IResult Live<TItem>(this LeveeClient client, ISubscription<TItem> subscription, Func<TItem, LiveEvent> each)
     {
         ArgumentNullException.ThrowIfNull(each);
         return client.Live(subscription, (item, _) => ValueTask.FromResult(each(item)));
     }
 
-    private sealed class LiveResult<TItem>(LeveeClient client, ISubscription<TItem> subscription, Func<TItem, CancellationToken, ValueTask<LiveEvent>> each) : IResult
+    /// <summary>What the runtime adds to a stream's URL when it opens one anew after it failed, as a browser's own reopening sends <c>Last-Event-ID</c>.</summary>
+    internal const string Reopened = "levee-reopened";
+
+    private sealed class LiveResult<TItem>(LeveeClient client, ISubscription<TItem> subscription, IReadOnlyList<LiveEvent>? onChange,
+        Func<TItem, CancellationToken, ValueTask<LiveEvent>>? each) : IResult
     {
         public async Task ExecuteAsync(HttpContext httpContext)
         {
@@ -77,23 +149,51 @@ public static class LeveeLive
         private async IAsyncEnumerable<SseItem<string>> Events(LeveeSubscription<TItem> stream, HttpContext http, LeveeWebOptions options,
             [EnumeratorCancellation] CancellationToken ct)
         {
-            // Something now, so the status goes out as the stream opens; a browser ignores an event with no data.
-            yield return new SseItem<string>("", "levee:keepalive") { ReconnectionInterval = options.LiveRetry };
+            // Something now, so the status goes out as the stream opens; a browser ignores an event with no data, but keeps its
+            // id, which it sends back (Last-Event-ID) as it opens the stream again itself.
+            yield return new SseItem<string>("", "levee:keepalive") { ReconnectionInterval = options.LiveRetry, EventId = "levee" };
+            var reopened = http.Request.Headers.ContainsKey("Last-Event-ID") || http.Request.Query.ContainsKey(Reopened);
+            var batch = new List<LiveEvent>();
+            if (reopened && onChange is not null)
+            {
+                // What changed while it was closed isn't known: the page is brought up to date once.
+                batch.AddRange(onChange);
+            }
+            var flushAt = DateTimeOffset.UtcNow;
             await using var items = stream.GetAsyncEnumerator(ct);
             var next = items.MoveNextAsync().AsTask();
             try
             {
                 while (true)
                 {
+                    var wait = batch.Count > 0 ? flushAt - DateTimeOffset.UtcNow : options.LiveKeepAlive;
                     using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    var keepAlive = Task.Delay(options.LiveKeepAlive, idle.Token);
-                    if (await Task.WhenAny(next, keepAlive) != next)
+                    var timer = Task.Delay(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, idle.Token);
+                    if (await Task.WhenAny(next, timer) != next)
                     {
                         if (ct.IsCancellationRequested)
                         {
                             yield break;
                         }
-                        yield return new SseItem<string>("", "levee:keepalive");
+                        if (batch.Count == 0)
+                        {
+                            yield return new SseItem<string>("", "levee:keepalive");
+                            continue;
+                        }
+                        var (sent, failure) = await SendAsync(batch, http, ct);
+                        batch.Clear();
+                        foreach (var item in sent)
+                        {
+                            yield return item;
+                        }
+                        if (failure is not null)
+                        {
+                            if (Closing(failure, http) is { } closed)
+                            {
+                                yield return closed;
+                            }
+                            yield break;
+                        }
                         continue;
                     }
                     await idle.CancelAsync();
@@ -106,8 +206,7 @@ public static class LeveeLive
                     catch (OperationFailedException failed)
                     {
                         more = false;
-                        // A failure that may pass ends the stream, and the browser opens it again; one that won't closes it for good.
-                        last = failed.Error.Transient ? null : Closed(failed.Error, http);
+                        last = Closing(failed.Error, http);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
@@ -115,14 +214,38 @@ public static class LeveeLive
                     }
                     if (!more)
                     {
+                        // What changed before it ended is still sent, unless what ended it was the page's caller refused.
+                        if (batch.Count > 0 && last is null)
+                        {
+                            var (sent, failure) = await SendAsync(batch, http, ct);
+                            foreach (var item in sent)
+                            {
+                                yield return item;
+                            }
+                            last = failure is null ? null : Closing(failure, http);
+                        }
                         if (last is { } closed)
                         {
                             yield return closed;
                         }
                         yield break;
                     }
-                    var made = await each(items.Current, ct);
-                    yield return new SseItem<string>(made.Data, made.Name);
+                    // What it yields before it follows its changes is what the page shows already, for what a change sends.
+                    if (stream.Following || onChange is null)
+                    {
+                        if (batch.Count == 0)
+                        {
+                            flushAt = DateTimeOffset.UtcNow + options.LiveCoalesce;
+                        }
+                        if (onChange is not null)
+                        {
+                            batch.AddRange(onChange);
+                        }
+                        else
+                        {
+                            batch.Add(await each!(items.Current, ct));
+                        }
+                    }
                     next = items.MoveNextAsync().AsTask();
                 }
             }
@@ -139,8 +262,54 @@ public static class LeveeLive
             }
         }
 
-        private static SseItem<string> Closed(Error error, HttpContext http) =>
-            new(JsonSerializer.Serialize(ProblemView.From(error, System.Diagnostics.Activity.Current?.TraceId.ToHexString() ?? http.TraceIdentifier), LeveeJson.Options),
-                Web.Events.Closed);
+        /// <summary>A burst's events, each signal and push once (its last), each HTML as it came; the pushes rendered as the page's caller.</summary>
+        private static async Task<(IReadOnlyList<SseItem<string>> Sent, Error? Failure)> SendAsync(IReadOnlyList<LiveEvent> batch, HttpContext http, CancellationToken ct)
+        {
+            var once = new List<LiveEvent>();
+            var at = new Dictionary<(LiveEventKind, string, string?), int>();
+            foreach (var made in batch)
+            {
+                if (made.Kind == LiveEventKind.Html)
+                {
+                    once.Add(made);
+                    continue;
+                }
+                var key = (made.Kind, made.Event.Name, made.Fragment.Path);
+                if (at.TryGetValue(key, out var index))
+                {
+                    once[index] = made;
+                }
+                else
+                {
+                    at[key] = once.Count;
+                    once.Add(made);
+                }
+            }
+            var sent = new List<SseItem<string>>(once.Count);
+            foreach (var made in once)
+            {
+                if (made.Kind != LiveEventKind.Push)
+                {
+                    sent.Add(new SseItem<string>(made.Data!, made.Event.Name));
+                    continue;
+                }
+                try
+                {
+                    sent.Add(new SseItem<string>(await FragmentRenderer.RenderAsync(http, made.Fragment, ct), made.Event.Name));
+                }
+                catch (FragmentFailedException failed)
+                {
+                    return (sent, failed.Error);
+                }
+            }
+            return (sent, null);
+        }
+
+        /// <summary>A failure's last event: none for one that may pass, so the browser opens the stream again; <c>levee:closed</c> for one that won't.</summary>
+        private static SseItem<string>? Closing(Error error, HttpContext http) =>
+            error.Transient
+                ? null
+                : new(JsonSerializer.Serialize(ProblemView.From(error, System.Diagnostics.Activity.Current?.TraceId.ToHexString() ?? http.TraceIdentifier), LeveeJson.Options),
+                    LeveeEvents.Closed);
     }
 }

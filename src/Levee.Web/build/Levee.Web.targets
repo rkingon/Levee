@@ -26,7 +26,7 @@
       <_LeveeWebRuntime Include="$(_LeveeWebPackageUi)runtime/**/*.ts" />
       <_LeveeWebCopied Include="@(_LeveeWebFile->'$(_LeveeWebLevee)%(Filename)%(Extension)')" />
       <_LeveeWebCopied Include="@(_LeveeWebRuntime->'$(_LeveeWebLevee)runtime/%(RecursiveDir)%(Filename)%(Extension)')" />
-      <_LeveeWebStale Include="$(_LeveeWebLevee)**/*" Exclude="@(_LeveeWebCopied);$(_LeveeWebLevee).gitignore;$(_LeveeWebLevee)shared.json;$(_LeveeWebLevee)shared.css" />
+      <_LeveeWebStale Include="$(_LeveeWebLevee)**/*" Exclude="@(_LeveeWebCopied);$(_LeveeWebLevee).gitignore;$(_LeveeWebLevee)shared.json;$(_LeveeWebLevee)shared.css;$(_LeveeWebLevee)events.d.ts" />
       <_LeveeWebSharedSource Include="@(_LeveeWebSharedProject)" Condition="'@(_LeveeWebSharedProject)' != ''">
         <FromLevee>$([MSBuild]::MakeRelative('$(_LeveeWebLevee)', '%(Identity)').Replace('\', '/'))</FromLevee>
         <Absolute>$([System.String]::Copy('%(Identity)').Replace('\', '/'))</Absolute>
@@ -36,6 +36,9 @@
     <Copy SourceFiles="@(_LeveeWebFile)" DestinationFolder="$(_LeveeWebLevee)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_LeveeWebRuntime)" DestinationFiles="@(_LeveeWebRuntime->'$(_LeveeWebLevee)runtime/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <WriteLinesToFile File="$(_LeveeWebLevee).gitignore" Lines="# Levee.Web's, copied in by the build: never committed.;*" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <!-- Until the first compile writes the web's events (LeveeWebEvents), none, so tsconfig.base.json's file is there. -->
+    <WriteLinesToFile Condition="!Exists('$(_LeveeWebLevee)events.d.ts')" File="$(_LeveeWebLevee)events.d.ts"
+                      Lines="// Levee.Web's build writes this web's events here as it compiles.;export {}%3B" Overwrite="true" />
     <!-- The shared Web projects, for levee() (their elements loaded, their scripts held to the rules) and for Tailwind (theme.css imports shared.css). -->
     <PropertyGroup>
       <_LeveeWebSharedJson>@(_LeveeWebSharedSource->'&quot;%(Absolute)&quot;', ', ')</_LeveeWebSharedJson>
@@ -86,6 +89,42 @@
       <_LeveeWebScript Include="%(_LeveeWebSharedProject.Identity)/ui/src/**/*.ts;%(_LeveeWebSharedProject.Identity)/ui/src/**/*.mts;%(_LeveeWebSharedProject.Identity)/ui/src/**/*.js;%(_LeveeWebSharedProject.Identity)/ui/src/**/*.mjs"
                        Exclude="%(_LeveeWebSharedProject.Identity)/ui/src/**/node_modules/**" Condition="'@(_LeveeWebSharedProject)' != ''" />
     </ItemGroup>
+  </Target>
+
+  <!--
+    The web's events for TypeScript: each HxEvent it and its shared Web projects declare, typed for an element's listener in
+    ui/.levee/events.d.ts, which tsconfig.base.json includes. Levee's generator writes it inside a comment of the source it
+    adds (a generator writes no file), and this copies it out once the compiler has written that source to obj.
+  -->
+  <UsingTask TaskName="LeveeWebEvents" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Generated ParameterType="System.String" Required="true" />
+      <Declarations ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var text = System.IO.File.Exists(Generated) ? System.IO.File.ReadAllText(Generated).Replace("\r\n", "\n") : "";
+        var opens = text.IndexOf("/*levee-events.d.ts\n", System.StringComparison.Ordinal);
+        var closes = text.IndexOf("levee-events.d.ts*/", System.StringComparison.Ordinal);
+        var declarations = opens >= 0 && closes > opens
+          ? text.Substring(opens + "/*levee-events.d.ts\n".Length, closes - opens - "/*levee-events.d.ts\n".Length)
+          : "// Levee.Web's build found no events this web declares.\nexport {};\n";
+        if (!System.IO.File.Exists(Declarations) || System.IO.File.ReadAllText(Declarations) != declarations)
+        {
+          System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Declarations));
+          System.IO.File.WriteAllText(Declarations, declarations);
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="LeveeWebEvents" AfterTargets="CoreCompile" Condition="'$(_LeveeWebIsWeb)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_LeveeWebGenerated>$(CompilerGeneratedFilesOutputPath)</_LeveeWebGenerated>
+      <_LeveeWebGenerated Condition="'$(_LeveeWebGenerated)' == ''">$(IntermediateOutputPath)generated</_LeveeWebGenerated>
+      <_LeveeWebGenerated Condition="!$([System.IO.Path]::IsPathRooted('$(_LeveeWebGenerated)'))">$(MSBuildProjectDirectory)/$(_LeveeWebGenerated)</_LeveeWebGenerated>
+    </PropertyGroup>
+    <LeveeWebEvents Generated="$(_LeveeWebGenerated)/Levee.Analyzers/Levee.Analyzers.EventGenerator/LeveeWebEvents.g.cs" Declarations="$(_LeveeWebLevee)events.d.ts" />
   </Target>
 
   <!-- A project with Levee.Web answers its directory to a web that references it: the web's shared Web project. -->

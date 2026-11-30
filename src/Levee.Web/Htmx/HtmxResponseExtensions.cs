@@ -9,14 +9,27 @@ public static class HtmxResponseExtensions
     private static readonly object TriggersKey = new();
 
     /// <summary>
-    /// Fires <paramref name="name"/> on the element that sent the request once the response arrives; it bubbles to the
-    /// document, where a layout element listens. Calls add up into one <c>HX-Trigger</c>; <paramref name="detail"/> is the
-    /// event's <c>detail</c>.
+    /// Fires <paramref name="event"/> on the element that sent the request once the response arrives, <paramref name="detail"/>
+    /// its <c>detail</c> (camelCase, as the build's <c>events.d.ts</c> types it); it bubbles to the document, where a layout
+    /// element listens. Calls add up into one <c>HX-Trigger</c>.
     /// </summary>
-    public static HttpResponse HxTrigger(this HttpResponse response, string name, object? detail = null)
+    public static HttpResponse Trigger<TDetail>(this HttpResponse response, HxEvent<TDetail> @event, TDetail detail)
+    {
+        ArgumentNullException.ThrowIfNull(@event);
+        ArgumentNullException.ThrowIfNull(detail);
+        return Add(response, @event.Name, detail);
+    }
+
+    /// <summary>As the other overload, for an event that carries no detail.</summary>
+    public static HttpResponse Trigger(this HttpResponse response, HxEvent @event)
+    {
+        ArgumentNullException.ThrowIfNull(@event);
+        return Add(response, @event.Name, null);
+    }
+
+    private static HttpResponse Add(HttpResponse response, string name, object? detail)
     {
         ArgumentNullException.ThrowIfNull(response);
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
         var items = response.HttpContext.Items;
         if (items[TriggersKey] is not Dictionary<string, object?> triggers)
         {
@@ -31,10 +44,6 @@ public static class HtmxResponseExtensions
         triggers[name] = detail;
         return response;
     }
-
-    /// <summary>A toast, shown by the layout's <c>&lt;levee-toasts&gt;</c>: a <c>levee:toast</c> event its template is filled from.</summary>
-    public static HttpResponse HxToast(this HttpResponse response, string message, string kind = "info") =>
-        response.HxTrigger(Events.Toast, new { message, kind });
 
     /// <summary>Swaps the response into <paramref name="selector"/> instead of the request's target (<c>HX-Retarget</c>).</summary>
     public static HttpResponse HxRetarget(this HttpResponse response, string selector) => Set(response, "HX-Retarget", selector);
@@ -64,15 +73,4 @@ public static class HtmxResponseExtensions
         response.Headers[header] = value;
         return response;
     }
-}
-
-/// <summary>The events Levee's runtime listens for: one name on each side.</summary>
-internal static class Events
-{
-    public const string Toast = "levee:toast";
-
-    public const string Antiforgery = "levee:antiforgery";
-
-    /// <summary>A live page's stream ended for good: the browser closes it rather than open it again.</summary>
-    public const string Closed = "levee:closed";
 }

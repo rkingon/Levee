@@ -25,7 +25,7 @@ public static class LeveeAntiforgery
         ArgumentNullException.ThrowIfNull(signedIn);
         http.User = signedIn;
         var tokens = http.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(http);
-        http.Response.HxTrigger(Events.Antiforgery, new { token = tokens.RequestToken });
+        http.Response.Trigger(LeveeEvents.Antiforgery, new AntiforgeryDetail(tokens.RequestToken!));
         return http;
     }
 
