@@ -44,7 +44,7 @@ internal static partial class NewApp
               dotnet test                        # the pipeline test, on Postgres in Docker
               dotnet run --project src/{name}.Host   # with ConnectionStrings__Postgres set to the app's role{(choices.Shape.Jobs ? ", ConnectionStrings__Jobs to the jobs role" : "")}
               {(webs.Count > 0
-                  ? $"dotnet levee dev                   # the Host and {string.Join(" and ", webs)} at once under dotnet watch, each web's Vite with it (Node.js, pnpm)"
+                  ? $"dotnet levee dev                   # the Host and {string.Join(" and ", webs)} at once under dotnet watch, each web's Vite with it (Node.js, pnpm), on the app's Postgres in Docker"
                   : "dotnet levee generate web Site      # a web: pages through the typed client, its Vite project, a test")}
               dotnet levee check                 # Levee's rules, and the build's catalog against the published src/{name}.Host/catalog.json
               dotnet levee db schema{jobs,-7}     # the owner's DDL; then each table's: dotnet levee db isolate <table> <column> (or share <table>)
