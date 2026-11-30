@@ -237,7 +237,7 @@ public sealed class GenerateWebTests : IDisposable
     }
 
     [Fact]
-    public async Task A_subscription_in_contracts_gets_a_live_page_following_it_by_its_route()
+    public async Task A_subscription_in_contracts_is_no_page_of_the_webs_own_but_generate_lives_named_next()
     {
         Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--no-build")).Code);
         await File.WriteAllTextAsync(Path.Combine(App, "src", "Acme.Billing.Contracts", "Notes.cs"), """
@@ -254,27 +254,24 @@ public sealed class GenerateWebTests : IDisposable
             }
             """, TestContext.Current.CancellationToken);
 
-        Assert.Equal(0, (await Run(App, "generate", "web", "Site")).Code);
+        var (code, output, _) = await Run(App, "generate", "web", "Site");
 
-        var program = Read("src", "Acme.Billing.Site", "Program.cs");
-        Assert.Contains("using Acme.Billing.Contracts.Notes;", program, StringComparison.Ordinal);
-        Assert.Contains("app.MapGet(\"/live/{tenant}/stream\", (string tenant, LeveeClient client, Fragments fragments) =>", program, StringComparison.Ordinal);
-        Assert.Contains("client.Live(new WatchNotes(tenant), ", program, StringComparison.Ordinal);
-        var page = Read("src", "Acme.Billing.Site", "Components", "Pages", "Live.razor");
-        Assert.StartsWith("@page \"/live/{tenant}\"", page, StringComparison.Ordinal);
-        Assert.Contains("<HxLive Stream=\"@($\"/live/{Uri.EscapeDataString(Tenant)}/stream\")\">", page, StringComparison.Ordinal);
-        Assert.Contains("<HxFeed Html=\"@LiveEvents.Item\"", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("sse-", page, StringComparison.Ordinal);
-        Assert.Contains("The_live_page_opens_one_stream_for_htmx", Read("tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
+        Assert.Equal(0, code);
+        Assert.Contains("dotnet levee generate live Notes --from WatchNotes   # a page following WatchNotes", output, StringComparison.Ordinal);
+        Assert.Equal(["Home.razor"], Directory.GetFiles(Path.Combine(App, "src", "Acme.Billing.Site", "Components", "Pages")).Select(Path.GetFileName));
+        Assert.DoesNotContain("Live", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task Without_a_subscription_there_is_no_live_page()
     {
-        Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--no-build")).Code);
+        Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--no-build")).Code);
+
+        var web = await Run(App, "generate", "web", "Site");
 
         Assert.False(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "Components", "Pages", "Live.razor")));
         Assert.DoesNotContain("live", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("dotnet levee generate live <Page> --from <Subscription>   # once Contracts has a subscription", web.Output, StringComparison.Ordinal);
     }
 
     [Fact]

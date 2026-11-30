@@ -5,9 +5,9 @@ namespace Levee.Cli;
 
 /// <summary>
 /// <c>dotnet levee generate web</c>: a web of the app, a process serving pages that reaches the platform only through its
-/// typed client, with its Vite project, an element, a page sending one operation, a form answering a 422, a live page when
-/// the app has a subscription, and a test rendering them; and, with the first, the app's shared Web project (the theme, the
-/// page-wide elements, the elements every web shows). <c>new --web</c> writes each of its webs through this.
+/// typed client, with its Vite project, an element, a page sending one operation, a form answering a 422, and a test
+/// rendering them; and, with the first, the app's shared Web project (the theme, the page-wide elements, the elements every
+/// web shows). <c>new --web</c> writes each of its webs through this; a live page is <c>generate live</c>'s, the one template.
 /// </summary>
 internal static partial class GenerateWeb
 {
@@ -43,17 +43,22 @@ internal static partial class GenerateWeb
         var app = WebApp.Find(workingDirectory, name);
         var written = Write(app, name, args.Flag("public"), output);
         var tests = app.Tests is null ? "" : $"\n  dotnet test --filter {app.Name}.Tests.{name}   # its pages, rendered against a platform stubbed on the wire";
+        var webs = app.Webs().Count;
         output.WriteLine($"""
 
             {name} is written: src/{app.Name}.{name}{(written.Shared ? $", and src/{app.Name}.{Shared}, what the app's webs share (the theme, the handler forwarding credentials, the page-wide elements, shared elements)" : "")}. Next:
               dotnet build                       # copies Levee's runtime and Vite plugin into the web's ui/.levee
               dotnet levee dev                   # every Host and web at once under dotnet watch, each web's Vite with it{tests}
+              {GenerateLive.Hint(app, webs > 1 ? name : null)}
             Its Vite project installs on its first run, with the app's other webs (one pnpm workspace; Node.js 20.19 or 22.12 and later, and pnpm or corepack): commit pnpm-lock.yaml, at the app's root, which dotnet publish installs from.
             """);
         return Task.FromResult(0);
     }
 
     internal sealed record Written(bool Shared);
+
+    /// <summary>The platform on the wire, as every web's tests stub it: written with the first, never rewritten.</summary>
+    internal static string Stub(string tests) => Web.Stub(tests);
 
     /// <summary>Plans the web and writes it, every file at once: one already there refuses it all before anything is written.</summary>
     internal static Written Write(WebApp app, string name, bool isPublic, TextWriter output)
@@ -81,7 +86,7 @@ internal static partial class GenerateWeb
         var sharedTime = writesShared || File.Exists(Path.Combine(Path.GetDirectoryName(shared)!, "ui", "src", "elements", $"{prefix}-time.ts"));
         var central = GenerateAdapter.Central(app.Solution, app.Root);
         var version = central is null ? GenerateAdapter.LeveeVersion(File.ReadAllText(app.Contracts)) : null;
-        var web = new Web(app, name, prefix, isPublic, sharedTime, version, Subscription.Find(app));
+        var web = new Web(app, name, prefix, isPublic, sharedTime, version);
 
         foreach (var (path, content) in writesShared ? SharedFiles(app, prefix, version) : [])
         {
@@ -355,7 +360,7 @@ internal static partial class GenerateWeb
     private static string Class(string tag) => string.Concat(tag.Split('-').Select(p => char.ToUpperInvariant(p[0]) + p[1..]));
 
     /// <summary>One web's files, its test's and the platform stub its tests share.</summary>
-    private sealed record Web(WebApp App, string Name, string Prefix, bool Public, bool SharedTime, string? Version, Subscription? Live)
+    private sealed record Web(WebApp App, string Name, string Prefix, bool Public, bool SharedTime, string? Version)
     {
         private string Project => $"{App.Name}.{Name}";
 
@@ -456,7 +461,7 @@ internal static partial class GenerateWeb
                             <button type="button" popovertarget="menu" style="anchor-name: --menu" class="rounded-control border border-input px-3 py-1">Menu</button>
                             <nav id="menu" popover style="position-anchor: --menu" class="anchored rounded-card bg-card p-2 text-card-foreground shadow-card">
                                 <ul class="flex flex-col gap-1">
-                                    <li><a href="/" class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Home</a></li>{(Live is null ? "" : $"\n                <li><a href=\"{Live.SamplePath}\" class=\"block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground\">Live</a></li>")}
+                                    <li><a href="/" class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Home</a></li>
                                 </ul>
                             </nav>
                         </header>
@@ -480,7 +485,7 @@ internal static partial class GenerateWeb
                         <HxRegion Get="@PingAnswer.For()" id="ping" class="rounded-card bg-card p-4 text-card-foreground">
                             <p class="text-muted-foreground">Asking the platform...</p>
                         </HxRegion>
-                        <HelloForm />{(Live is null ? "" : $"\n    <a href=\"{Live.SamplePath}\" class=\"text-primary\">Live</a>")}
+                        <HelloForm />
                     </main>
 
                     """,
@@ -621,44 +626,6 @@ internal static partial class GenerateWeb
 
                     """,
             };
-            if (Live is not null)
-            {
-                files[$"{Dir}/Components/Pages/Live.razor"] = $$"""
-                    @page "{{Live.Page}}"
-                    <main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
-                        <h1 class="text-2xl font-semibold">{{Live.Name}}</h1>
-                        @* The page's one stream; each item it sends is added to the end of the feed as it comes. *@
-                        <HxLive Stream="@($"{{Live.Stream}}")">
-                            <HxFeed Html="@LiveEvents.Item" id="live" role="log" class="flex flex-col gap-2"></HxFeed>
-                        </HxLive>
-                    </main>
-
-                    @code {
-                    {{string.Join("\n\n", Live.Parameters.Select(p => $"    [Parameter] public {p.Type} {p.Property} {{ get; set; }}{(p.Type == "string" ? " = \"\";" : "")}"))}}
-                    }
-
-                    """;
-                files[$"{Dir}/LiveEvents.cs"] = $$"""
-                    using Levee.Web;
-
-                    namespace {{Project}};
-
-                    /// <summary>The live page's stream's events, named once for the stream that sends them and the page that follows them.</summary>
-                    internal static class LiveEvents
-                    {
-                        public static SseEvent Item { get; } = new("item");
-                    }
-
-                    """;
-                files[$"{Dir}/Components/LiveItem.razor"] = """
-                    <div class="rounded-card bg-card p-4 text-card-foreground">@Item</div>
-
-                    @code {
-                        [Parameter, EditorRequired] public object Item { get; set; } = null!;
-                    }
-
-                    """;
-            }
             return files;
         }
 
@@ -670,9 +637,7 @@ internal static partial class GenerateWeb
                 "Levee.Web",
                 Contracts,
                 $"{Contracts}.Health",
-                .. Live is not null && Live.Namespace != $"{Contracts}.Health" && Live.Namespace != Contracts ? [Live.Namespace] : Array.Empty<string>(),
                 .. Public ? Array.Empty<string>() : [$"{App.Name}.{Shared}"],
-                .. Live is not null ? [Project] : Array.Empty<string>(),
                 $"{Project}.Components",
             ];
             var client = Public
@@ -703,12 +668,6 @@ internal static partial class GenerateWeb
                     app.MapLeveeDevelopmentSignIn();
                 }
                 """;
-            var live = Live is null ? "" : $$"""
-
-                // One stream per page: each item {{Live.Name}} sends, rendered as it comes, added to the end of the page's feed.
-                app.MapGet("{{Live.Page}}/stream", ({{string.Join(", ", Live.Parameters.Select(p => $"{p.Type} {p.Argument}"))}}{{(Live.Parameters.Count > 0 ? ", " : "")}}LeveeClient client, Fragments fragments) =>
-                    client.Live(new {{Live.Name}}({{string.Join(", ", Live.Parameters.Select(p => p.Argument))}}), async (item, _) => LiveEvent.Html(LiveEvents.Item, await fragments.RenderAsync<LiveItem>(new { Item = item }))));
-                """;
             return $$"""
                 {{string.Concat(usings.Distinct().Select(u => $"using {u};\n"))}}
                 var builder = WebApplication.CreateBuilder(args);
@@ -719,7 +678,7 @@ internal static partial class GenerateWeb
                         + "(\"Levee\": { \"Platform\": \"http://localhost:5100\" } in appsettings.Development.json, or the {{Dev.PlatformVariable}} environment variable)."));
                 {{client}}
 
-                var app = builder.Build();{{signIn}}{{live}}
+                var app = builder.Build();{{signIn}}
 
                 // The pages, and each fragment (PingAnswer, SayHello) at its route: what htmx asks for, typed by the components that ask.
                 app.MapLeveeWeb<App>();
@@ -742,7 +701,9 @@ internal static partial class GenerateWeb
             public sealed class StubPlatform : HttpMessageHandler
             {
                 private readonly Dictionary<string, string> _answers = new(StringComparer.Ordinal);
+                private readonly Dictionary<string, string> _streams = new(StringComparer.Ordinal);
 
+                /// <summary>Each call's operation, as notes.list; a subscription's opening as notes.watch/events.</summary>
                 public List<string> Sent { get; } = [];
 
                 /// <summary>Each call's Authorization, as the web forwarded it: null for a call that carried none.</summary>
@@ -751,12 +712,22 @@ internal static partial class GenerateWeb
                 /// <summary>What <paramref name="operation"/> answers from now on, as the platform writes it.</summary>
                 public void Answer(string operation, string json) => _answers[operation] = json;
 
+                /// <summary>
+                /// What <paramref name="subscription"/> streams from now on, its server-sent events as the platform writes them
+                /// (data: an item; event: following, its opening read's end), then ends.
+                /// </summary>
+                public void Stream(string subscription, string events) => _streams[$"{subscription}/events"] = events;
+
                 protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
                 {
                     var operation = request.RequestUri!.AbsolutePath.Replace("/ops/", "", StringComparison.Ordinal);
                     Sent.Add(operation);
                     Credentials.Add(request.Headers.Authorization?.ToString());
                     await Task.Delay(TimeSpan.FromMilliseconds(20), cancellationToken);
+                    if (_streams.TryGetValue(operation, out var events))
+                    {
+                        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(events, Encoding.UTF8, "text/event-stream") };
+                    }
                     return _answers.TryGetValue(operation, out var json)
                         ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") }
                         : new HttpResponseMessage(HttpStatusCode.NotFound);
@@ -843,7 +814,7 @@ internal static partial class GenerateWeb
                     Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
                     Assert.Contains("Hello, Ada.", await sent.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
                     Assert.Equal("health.ping", Assert.Single(_platform.Sent));
-                }{{SignInTest()}}{{LiveTest()}}
+                }{{SignInTest()}}
 
                 /// <summary>The page's antiforgery token, which htmx sends as a header on every request that isn't a GET.</summary>
                 private static string Token(string page)
@@ -894,18 +865,6 @@ internal static partial class GenerateWeb
                 }
             """";
 
-        private string LiveTest() => Live is null ? "" : $$"""
-
-
-                [Fact]
-                public async Task The_live_page_opens_one_stream_for_htmx()
-                {
-                    var page = await _web.CreateClient().GetStringAsync("{{Live.SamplePath}}", Ct);
-
-                    Assert.Contains("sse-connect=\"{{Live.SamplePath}}/stream\"", page, StringComparison.Ordinal);
-                    Assert.Contains("sse-swap=\"item\"", page, StringComparison.Ordinal);
-                }
-            """;
     }
 
     [GeneratedRegex("""^(?<indent>[ \t]*)<Project\s+Path="src/[^"]*"[^\n]*/>[ \t]*\n""", RegexOptions.Multiline)]
@@ -916,12 +875,29 @@ internal static partial class GenerateWeb
 /// <summary>The app a web is written into: its solution, its Contracts project, and its tests', from the directory it's run in.</summary>
 internal sealed partial record WebApp(string Root, string Name, string Solution, string Contracts, string? Tests)
 {
+    /// <summary>The app a new web <paramref name="web"/> joins: refused for a name that isn't one or is taken.</summary>
     public static WebApp Find(string workingDirectory, string web)
     {
         if (!WebName().IsMatch(web))
         {
             throw new CliException($"'{web}' isn't a web's name. Fix: one PascalCase word for what it serves: Site, Admin, Portal.");
         }
+        var app = Of(workingDirectory, $"or write the app with its web: dotnet levee new <Name> --web {web}");
+        if (web == "Web")
+        {
+            throw new CliException($"src/{app.Name}.Web is the app's shared Web project, which its webs reference. Fix: name the web for what it serves: Site, Admin, Portal.");
+        }
+        if (Directory.Exists(Path.Combine(app.Root, "src", $"{app.Name}.{web}"))
+            || Files.ProjectsOf(app.Root, "Web").Any(p => Path.GetFileNameWithoutExtension(p) == $"{app.Name}.{web}"))
+        {
+            throw new CliException($"src/{app.Name}.{web} is already there; nothing was written. Fix: name another web (dotnet levee generate web Admin), or move src/{app.Name}.{web} aside first.");
+        }
+        return app;
+    }
+
+    /// <summary>The app around <paramref name="workingDirectory"/>; <paramref name="otherwise"/> is its Fix's other way, when there's none.</summary>
+    public static WebApp Of(string workingDirectory, string otherwise)
+    {
         string? root = null;
         for (var dir = new DirectoryInfo(workingDirectory); dir is not null && root is null; dir = dir.Parent)
         {
@@ -935,22 +911,13 @@ internal sealed partial record WebApp(string Root, string Name, string Solution,
         if (root is null || solutions.Length == 0 || contracts.Count == 0)
         {
             throw new CliException($"{workingDirectory} isn't inside a Levee app: no .slnx with a Contracts project (<LeveeRole>Contracts</LeveeRole>) at or above it. "
-                + $"Fix: run it in the app's directory, or write the app with its web: dotnet levee new <Name> --web {web}.");
+                + $"Fix: run it in the app's directory, {otherwise}.");
         }
         if (solutions.Length > 1)
         {
             throw new CliException($"{root} has {solutions.Length} solutions ({string.Join(", ", solutions.Select(Path.GetFileName))}), so which the web joins isn't clear. Fix: keep the app's one .slnx there.");
         }
         var name = Path.GetFileNameWithoutExtension(solutions[0]);
-        if (web == "Web")
-        {
-            throw new CliException($"src/{name}.Web is the app's shared Web project, which its webs reference. Fix: name the web for what it serves: Site, Admin, Portal.");
-        }
-        var project = Path.Combine(root, "src", $"{name}.{web}");
-        if (Directory.Exists(project) || Files.ProjectsOf(root, "Web").Any(p => Path.GetFileNameWithoutExtension(p) == $"{name}.{web}"))
-        {
-            throw new CliException($"src/{name}.{web} is already there; nothing was written. Fix: name another web (dotnet levee generate web Admin), or move src/{name}.{web} aside first.");
-        }
         var contract = contracts.FirstOrDefault(c => Path.GetFileNameWithoutExtension(c) == $"{name}.Contracts") ?? (contracts.Count == 1 ? contracts[0] : null)
             ?? throw new CliException($"The app has {contracts.Count} Contracts projects and none is {name}.Contracts, so which catalog the web's client is typed by isn't clear. Fix: run it in an app whose catalog is {name}.Contracts.");
         var tests = Files.ProjectsOf(root, "Test");
@@ -958,75 +925,10 @@ internal sealed partial record WebApp(string Root, string Name, string Solution,
             tests.FirstOrDefault(t => Path.GetFileNameWithoutExtension(t) == $"{name}.Tests") ?? (tests.Count == 1 ? tests[0] : null));
     }
 
+    /// <summary>The app's webs: each project of the Web role whose ui/ has a Vite config, so never the shared Web project.</summary>
+    public IReadOnlyList<string> Webs() =>
+        [.. Files.ProjectsOf(Root, "Web").Where(p => File.Exists(Path.Combine(Path.GetDirectoryName(p)!, "ui", "vite.config.ts")))];
+
     [GeneratedRegex("^[A-Z][A-Za-z0-9]*$")]
     private static partial Regex WebName();
-}
-
-/// <summary>A subscription a live page can follow: a positional record in Contracts, each of its members a route's value.</summary>
-internal sealed partial record Subscription(string Name, string Namespace, IReadOnlyList<Subscription.Member> Parameters)
-{
-    internal sealed record Member(string Type, string Property)
-    {
-        public string Argument => char.ToLowerInvariant(Property[0]) + Property[1..];
-
-        public string Constraint => Type switch
-        {
-            "Guid" => ":guid",
-            "int" => ":int",
-            "long" => ":long",
-            _ => "",
-        };
-
-        public string Sample => Type switch
-        {
-            "Guid" => "00000000-0000-0000-0000-000000000001",
-            "int" or "long" => "1",
-            _ => "acme",
-        };
-    }
-
-    private static readonly HashSet<string> Routable = new(StringComparer.Ordinal) { "string", "Guid", "int", "long" };
-
-    public string Page => "/live" + string.Concat(Parameters.Select(p => $"/{{{p.Argument}{p.Constraint}}}"));
-
-    public string Stream => "/live" + string.Concat(Parameters.Select(p => p.Type == "string" ? $"/{{Uri.EscapeDataString({p.Property})}}" : $"/{{{p.Property}}}")) + "/stream";
-
-    /// <summary>The live page's path for a test, a value for each member.</summary>
-    public string SamplePath => "/live" + string.Concat(Parameters.Select(p => "/" + p.Sample));
-
-    /// <summary>The first subscription in the app's Contracts whose members a page's route can carry, or none.</summary>
-    public static Subscription? Find(WebApp app)
-    {
-        var dir = Path.GetDirectoryName(app.Contracts)!;
-        foreach (var file in Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
-        {
-            var path = Path.GetRelativePath(dir, file).Replace('\\', '/');
-            if (path.StartsWith("bin/", StringComparison.Ordinal) || path.StartsWith("obj/", StringComparison.Ordinal))
-            {
-                continue;
-            }
-            var text = File.ReadAllText(file);
-            if (FileNamespace().Match(text) is not { Success: true } ns)
-            {
-                continue;
-            }
-            foreach (Match record in Positional().Matches(text))
-            {
-                var members = record.Groups["members"].Value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-                    .Select(m => m.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                    .ToList();
-                if (members.All(m => m.Length == 2 && Routable.Contains(m[0])))
-                {
-                    return new(record.Groups["name"].Value, ns.Groups[1].Value, [.. members.Select(m => new Member(m[0], m[1]))]);
-                }
-            }
-        }
-        return null;
-    }
-
-    [GeneratedRegex(@"^namespace\s+([\w.]+)\s*;", RegexOptions.Multiline)]
-    private static partial Regex FileNamespace();
-
-    [GeneratedRegex(@"public\s+(?:sealed\s+)?record\s+(?<name>\w+)\s*\((?<members>[^)]*)\)\s*:[^{;]*\bISubscription<")]
-    private static partial Regex Positional();
 }

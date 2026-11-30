@@ -4,10 +4,10 @@ using System.Xml.Linq;
 namespace Levee.Cli.Tests;
 
 /// <summary>
-/// What <c>new --web</c> and <c>generate web</c> write, built as the app builds it, on Levee's packages packed from this build,
-/// under the scaffold's own warnings as errors: two webs (one public, one with a live page over a subscription the app adds)
-/// and the shared project, LEVEE027 holding a shared element a web shows, and the webs' page tests passing against a
-/// stubbed platform. With Node.js and pnpm (or corepack), the webs' one install at the app's root as dev makes it, then a
+/// What <c>new --web</c>, <c>generate web</c> and <c>generate live</c> write, built as the app builds it, on Levee's packages
+/// packed from this build, under the scaffold's own warnings as errors: two webs (one public) and the shared project, a live
+/// page in each over a subscription the app adds after them, LEVEE027 holding a shared element a web shows, and the webs'
+/// page tests passing against a stubbed platform, a push among them. With Node.js and pnpm (or corepack), the webs' one install at the app's root as dev makes it, then a
 /// web's Vite build as its publish makes it: the shared element a chunk of its own, the scripts typechecked.
 /// </summary>
 [Collection(ScaffoldBuilds.Name)]
@@ -69,31 +69,6 @@ public sealed class ScaffoldWebTests : IDisposable
 
         await Levee(_dir, "new", "Acme.Billing", "--web", "Site", "--package-source", packages, "--no-build");
         var app = Path.Combine(_dir, "Acme.Billing");
-        // A subscription, so the next web gets a live page following it.
-        await File.WriteAllTextAsync(Path.Combine(app, "src", "Acme.Billing.Contracts", "Health", "Ticks.cs"), """
-            using Levee;
-
-            namespace Acme.Billing.Contracts.Health;
-
-            [Operation("health.ticks", "anyone", Summary = "The platform's time as it passes.", Unscoped = true)]
-            public sealed record WatchTicks(string Zone) : ISubscription<Pong>;
-            """, Ct);
-        await File.WriteAllTextAsync(Path.Combine(app, "src", "Acme.Billing.Application", "Health", "WatchTicksHandler.cs"), """
-            using System.Runtime.CompilerServices;
-            using Levee;
-            using Acme.Billing.Contracts.Health;
-
-            namespace Acme.Billing.Application.Health;
-
-            internal sealed class WatchTicksHandler : ISubscriptionHandler<WatchTicks, Pong>
-            {
-                public async IAsyncEnumerable<Pong> SubscribeAsync(WatchTicks subscription, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
-                {
-                    await Task.Delay(Timeout.Infinite, ct);
-                    yield break;
-                }
-            }
-            """, Ct);
         // A shared element's npm dependency goes in the shared project's own ui/package.json, a member of the workspace, which
         // makes it no web: its elements are still counted as shown by the webs beside it (LEVEE027).
         await File.WriteAllTextAsync(Path.Combine(app, "src", "Acme.Billing.Web", "ui", "package.json"), """
@@ -105,7 +80,20 @@ public sealed class ScaffoldWebTests : IDisposable
             """, Ct);
         await Levee(app, "generate", "web", "Admin", "--public");
         Assert.Contains("  - src/Acme.Billing.Web/ui\n", await File.ReadAllTextAsync(Path.Combine(app, "pnpm-workspace.yaml"), Ct), StringComparison.Ordinal);
-        Assert.True(File.Exists(Path.Combine(app, "src", "Acme.Billing.Admin", "Components", "Pages", "Live.razor")));
+        // A live page over a subscription the app adds after its webs, as generate operation writes it, with the list it loads:
+        // one scoped by its route's tenant, its items' members shown; one that takes nothing, its item only an instant.
+        Directory.CreateDirectory(Path.Combine(app, "src", "Acme.Billing.Contracts", "Notes"));
+        await File.WriteAllTextAsync(Path.Combine(app, "src", "Acme.Billing.Contracts", "Notes", "NoteView.cs"), """
+            namespace Acme.Billing.Contracts.Notes;
+
+            public sealed record NoteView(Guid Id, string Text, DateTimeOffset CreatedAt, IReadOnlyList<string> Tags);
+            """, Ct);
+        await Levee(app, "generate", "operation", "notes.watch", "WatchNotes", "--subscription", "--result", "NoteView", "--scoped-by", "Tenant", "--access", "member", "--summary", "A tenant's notes as they change.");
+        await Levee(app, "generate", "operation", "notes.list", "ListNotes", "--result", "IReadOnlyList<NoteView>", "--scoped-by", "Tenant", "--access", "member", "--summary", "A tenant's notes.");
+        await Levee(app, "generate", "live", "Notes", "--from", "WatchNotes", "--web", "Site");
+        await Levee(app, "generate", "operation", "health.ticks", "WatchTicks", "--subscription", "--result", "Pong", "--unscoped", "--access", "anyone", "--summary", "The platform's time as it passes.");
+        await Levee(app, "generate", "operation", "health.recent", "RecentTicks", "--result", "IReadOnlyList<Pong>", "--unscoped", "--access", "anyone", "--summary", "The platform's last times.");
+        await Levee(app, "generate", "live", "Ticks", "--from", "WatchTicks", "--web", "Admin");
 
         var scaffolded = global::Levee.Cli.Cli.Version;
         await Edit(Path.Combine(app, "Directory.Packages.props"), $"Version=\"{scaffolded}\"", $"Version=\"{version}\"");
@@ -124,10 +112,11 @@ public sealed class ScaffoldWebTests : IDisposable
 
         var results = Path.Combine(_dir, "results.xml");
         var tests = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
-            "-class", "Acme.Billing.Tests.Site.SitePagesTests", "-class", "Acme.Billing.Tests.Admin.AdminPagesTests", "-xml", results], _steps.Next("web tests"), Ct);
+            "-class", "Acme.Billing.Tests.Site.SitePagesTests", "-class", "Acme.Billing.Tests.Admin.AdminPagesTests",
+            "-class", "Acme.Billing.Tests.Site.NotesPageTests", "-class", "Acme.Billing.Tests.Admin.TicksPageTests", "-xml", results], _steps.Next("web tests"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
         var ran = XDocument.Load(results).Descendants("test").ToList();
-        Assert.Equal(8, ran.Count);
+        Assert.Equal(11, ran.Count);
         Assert.All(ran, t => Assert.Equal("Pass", (string?)t.Attribute("result")));
 
         if (Node() is { } why)
