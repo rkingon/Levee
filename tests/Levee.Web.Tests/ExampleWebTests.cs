@@ -2,7 +2,8 @@ namespace Levee.Web.Tests;
 
 /// <summary>
 /// The docs' web (docs/Examples/Examples.Web), whose Razor the solution's build holds: its Vite build made as a publish
-/// makes it, so the scripts the guide shows are held to the plugin's rules (LEVEE026, LEVEE028–034) too.
+/// makes it, so the scripts the guide shows are held to the plugin's rules (LEVEE026, LEVEE028–034) too; compiled first, so
+/// its events' declarations (ui/.levee/events.d.ts) are the ones its scripts type-check against.
 /// </summary>
 public sealed class BuiltExample : IAsyncLifetime
 {
@@ -20,7 +21,7 @@ public sealed class BuiltExample : IAsyncLifetime
             return;
         }
         (Exit, Output) = await NodeRun.RunAsync("dotnet",
-            ["msbuild", Repo.Path("docs", "Examples", "Examples.Web", "Examples.Web.csproj"), "-t:LeveeWebBuildUi", "-nologo", "-v:m"], Repo.Root, CancellationToken.None);
+            ["msbuild", Repo.Path("docs", "Examples", "Examples.Web", "Examples.Web.csproj"), "-t:Build;LeveeWebBuildUi", "-restore", "-nologo", "-v:m"], Repo.Root, CancellationToken.None);
     }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;

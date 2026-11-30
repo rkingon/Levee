@@ -79,7 +79,7 @@ internal static class Probe
         }
         var options = new BuildOptions(properties, settings.Config ?? new Dictionary<string, string>());
         ImmutableArray<AdditionalText> additional = [.. (settings.AdditionalFiles ?? new Dictionary<string, string>()).Select(f => (AdditionalText)new Additional(f.Key, f.Value))];
-        CSharpGeneratorDriver.Create([new OperationGenerator().AsSourceGenerator(), new FragmentGenerator().AsSourceGenerator()], additional, parse, options)
+        CSharpGeneratorDriver.Create([new OperationGenerator().AsSourceGenerator(), new FragmentGenerator().AsSourceGenerator(), new EventGenerator().AsSourceGenerator()], additional, parse, options)
             .RunGeneratorsAndUpdateCompilation(compilation, out var generated, out var generatorErrors);
         generated = generated.AddSyntaxTrees((settings.Razor ?? new Dictionary<string, string>()).Select(f => CSharpSyntaxTree.ParseText(f.Value, parse, path: f.Key)));
         var analyzers = Analyzers;

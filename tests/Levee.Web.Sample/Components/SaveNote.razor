@@ -1,22 +1,22 @@
 @attribute [Fragment("/notes", Method = FragmentMethod.Post)]
 
-<NoteForm Text="@(_error is null ? "" : Text)" Error="@_error" />
+<NoteForm Text="@(_refused is null ? "" : Text)" Refused="@_refused" />
 
 @code {
     [CascadingParameter] public HttpContext Http { get; set; } = null!;
 
     [Parameter] public string? Text { get; set; }
 
-    private string? _error;
+    private FormRefusal? _refused;
 
     protected override void OnInitialized()
     {
         if (string.IsNullOrWhiteSpace(Text))
         {
-            _error = "Write something first.";
-            Http.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+            _refused = Http.Refuse("text", "Write something first.");
             return;
         }
-        Http.Response.HxToast("Saved.");
+        Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
+            .Trigger(NoteEvents.Saved, new NoteSaved(Text, Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length, ["sample"], null));
     }
 }

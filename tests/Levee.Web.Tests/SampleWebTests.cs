@@ -154,21 +154,78 @@ public sealed partial class SampleWebTests(BuiltSample built) : IClassFixture<Bu
     }
 
     [Fact]
-    public async Task The_live_list_swaps_its_fragment_inside_the_element_that_fetches_it_so_the_next_signal_fetches_again()
+    public async Task The_live_list_follows_its_pages_one_stream_morphing_in_what_it_pushes_inside_the_element_that_fetched_it()
     {
         var (factory, _) = Web();
         await using var _ = factory;
-        var client = factory.CreateClient();
-        using var request = new HttpRequestMessage(HttpMethod.Get, "/notes");
-        request.Headers.Add("HX-Request", "true");
 
-        var page = await client.GetStringAsync("/", Ct);
-        using var response = await client.SendAsync(request, Ct);
-        var fragment = await response.Content.ReadAsStringAsync(Ct);
+        var page = await factory.CreateClient().GetStringAsync("/", Ct);
 
-        // HxRegion morphs its children: an outer morph would replace it with the fragment, which has no hx-get, and the list would stop.
-        Assert.Contains("""<div hx-get="/notes" hx-trigger="load, sse:notes" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region>""", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("hx-get", fragment, StringComparison.Ordinal);
+        // No sse-* written by hand: <HxLive> opens the stream, the region swaps the event it names, morphing its children only.
+        Assert.Contains("""<div hx-ext="sse" sse-connect="/notes/live"><div hx-get="/notes" hx-trigger="load" sse-swap="notes" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region></div></div>""",
+            page, StringComparison.Ordinal);
+    }
+
+    private const string Note = """data: {"id":"5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"Ship it","createdAt":"2026-11-29T09:00:00Z"}""" + "\n\n";
+
+    private const string Following = "event: following\ndata:\n\n";
+
+    private FakePlatform Streaming(string events) =>
+        new(request => request.RequestUri!.AbsolutePath.EndsWith("/events", StringComparison.Ordinal) ? FakePlatform.Events(events) : FakePlatform.Json(Notes));
+
+    [Fact]
+    public async Task Opening_a_live_page_fetches_and_pushes_nothing_for_what_its_subscription_opens_with()
+    {
+        var platform = Streaming(Note + Note + Following);
+        await using var factory = Factory(platform);
+
+        var stream = await factory.CreateClient().GetStringAsync("/notes/live", Ct);
+
+        Assert.DoesNotContain("event: notes", stream, StringComparison.Ordinal);
+        Assert.Equal(["/ops/notes.watch/events"], platform.Sent.Select(r => r.RequestUri!.AbsolutePath));
+    }
+
+    [Fact]
+    public async Task A_change_pushes_the_list_rendered_as_the_pages_caller_once_for_a_burst_with_no_fetch_of_the_browsers()
+    {
+        var platform = Streaming(Note + Following + Note + Note + Note);
+        await using var factory = Factory(platform);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/notes/live");
+        request.Headers.Authorization = new("Bearer", "ada");
+
+        using var response = await factory.CreateClient().SendAsync(request, Ct);
+        var stream = await response.Content.ReadAsStringAsync(Ct);
+
+        var pushed = Regex.Matches(stream, @"event: notes\ndata: (.*)\n");
+        Assert.Single(pushed);
+        Assert.StartsWith("<ul id=\"notes\"", pushed[0].Groups[1].Value, StringComparison.Ordinal);
+        Assert.Contains("Ship it", stream, StringComparison.Ordinal);
+        Assert.Equal(["/ops/notes.watch/events", "/ops/notes.list"], platform.Sent.Select(r => r.RequestUri!.AbsolutePath));
+        // As the page's caller: the list is sent from the stream's own request.
+        Assert.Equal("/notes/live", JsonDocument.Parse(platform.Sent[1].Headers.GetValues("Levee-Ui").Single()).RootElement.GetProperty("route").GetString());
+    }
+
+    [Fact]
+    public async Task A_page_that_follows_by_signals_is_signalled_once_for_a_burst_and_fetches_itself()
+    {
+        var platform = Streaming(Note + Following + Note + Note);
+        await using var factory = Factory(platform);
+
+        var stream = await factory.CreateClient().GetStringAsync("/notes/signals", Ct);
+
+        Assert.Single(Regex.Matches(stream, "event: notes\ndata: notes\n"));
+        Assert.Equal(["/ops/notes.watch/events"], platform.Sent.Select(r => r.RequestUri!.AbsolutePath));
+    }
+
+    [Fact]
+    public void The_build_types_the_webs_events_for_its_elements()
+    {
+        var declarations = File.ReadAllText(Repo.Path("tests", "Levee.Web.Sample", "ui", ".levee", "events.d.ts"));
+
+        Assert.Contains("""'note-saved': CustomEvent<{ readonly text: string; readonly words: number; readonly tags: readonly string[]; readonly by: { readonly name: string; readonly member: boolean } | null }>;""",
+            declarations, StringComparison.Ordinal);
+        Assert.Contains("interface HTMLElementEventMap extends LeveeWebEvents {}", declarations, StringComparison.Ordinal);
+        Assert.Contains("interface DocumentEventMap extends LeveeWebEvents {}", declarations, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -301,7 +358,9 @@ public sealed partial class SampleWebTests(BuiltSample built) : IClassFixture<Bu
         Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
         Assert.Equal("antiforgery.invalid", JsonDocument.Parse(await forged.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
         Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
-        Assert.Contains("levee:toast", sent.Headers.GetValues("HX-Trigger").Single(), StringComparison.Ordinal);
+        var triggers = JsonDocument.Parse(sent.Headers.GetValues("HX-Trigger").Single()).RootElement;
+        Assert.Equal("Saved.", triggers.GetProperty("levee:toast").GetProperty("message").GetString());
+        Assert.Equal("""{"text":"hi","words":1,"tags":["sample"],"by":null}""", triggers.GetProperty("note-saved").GetRawText());
     }
 
     [Fact]

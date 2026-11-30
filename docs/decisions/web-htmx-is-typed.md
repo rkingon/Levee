@@ -24,6 +24,7 @@ first can't be written now (a region only morphs its children, and a swap by han
 the runtime, which reads the element htmx settled, the new form. A source generator can't see Razor's output, so the
 URL is written from the markup (its `@attribute`, its `@code` block's `[Parameter]`s and the usings they're typed
 under, its namespace as Razor makes it) or a code-behind's symbols, and the analyzer holds it over the compiled
-component, so a parameter the build couldn't read is said, never silently a URL with no `For`. Still the markup's own:
-`sse-connect` and `sse-swap`, which typed stream events will take next; a trigger of an element's own is `htmx.ajax`
+component, so a parameter the build couldn't read is said, never silently a URL with no `For`. `sse-connect` and
+`sse-swap` were the markup's own until [the stream pushed fragments](web-fragments-pushed-over-the-stream.md), whose
+components write them; a trigger of an element's own is `htmx.ajax`
 with the URL the server rendered (`data-url="@NotePreview.For(...)"`), since a trigger string is the next thing to type.

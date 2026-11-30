@@ -303,3 +303,28 @@ describe('view transitions', () => {
     }
   });
 });
+
+describe("a live page's stream", () => {
+  it('opened anew by htmx (its EventSource closed) says so, so the server brings the page up to date', () => {
+    const opened = [];
+    const EventSource = globalThis.EventSource;
+    globalThis.EventSource = class {
+      constructor(url, init) {
+        opened.push([url, init?.withCredentials]);
+      }
+    };
+    try {
+      configureHtmx();
+      htmx.createEventSource('/acme/notes/live');
+      htmx.createEventSource('/acme/notes/live?since=1');
+      htmx.createEventSource('/acme/notes/live');
+    } finally {
+      globalThis.EventSource = EventSource;
+    }
+    assert.deepEqual(opened, [
+      ['/acme/notes/live', true],
+      ['/acme/notes/live?since=1', true],
+      ['/acme/notes/live?levee-reopened=1', true],
+    ]);
+  });
+});

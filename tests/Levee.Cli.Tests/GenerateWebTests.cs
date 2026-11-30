@@ -258,7 +258,9 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains("client.Live(new WatchNotes(tenant), ", program, StringComparison.Ordinal);
         var page = Read("src", "Acme.Billing.Site", "Components", "Pages", "Live.razor");
         Assert.StartsWith("@page \"/live/{tenant}\"", page, StringComparison.Ordinal);
-        Assert.Contains("sse-connect=\"@($\"/live/{Uri.EscapeDataString(Tenant)}/stream\")\"", page, StringComparison.Ordinal);
+        Assert.Contains("<HxLive Stream=\"@($\"/live/{Uri.EscapeDataString(Tenant)}/stream\")\">", page, StringComparison.Ordinal);
+        Assert.Contains("<HxFeed Html=\"@LiveEvents.Item\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("sse-", page, StringComparison.Ordinal);
         Assert.Contains("The_live_page_opens_one_stream_for_htmx", Read("tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
     }
 

@@ -1,10 +1,10 @@
 <HxForm Post="@SaveNote.For()" id="note-form" class="flex flex-col gap-2">
     <label for="text" class="text-sm font-medium">Note</label>
-    <input id="text" name="text" value="@Text" aria-invalid="@(Error is null ? "false" : "true")" aria-describedby="text-error"
+    <input id="text" name="text" value="@Text" aria-invalid="@(Refused?.For("text") is null ? "false" : "true")" aria-describedby="text-error"
            class="rounded-control border border-input p-2" />
-    @if (Error is not null)
+    @if (Refused?.For("text") is { } error)
     {
-        <p id="text-error" class="text-sm text-destructive">@Error</p>
+        <p id="text-error" class="text-sm text-destructive">@error</p>
     }
     <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Save</button>
 </HxForm>
@@ -12,5 +12,5 @@
 @code {
     [Parameter] public string? Text { get; set; }
 
-    [Parameter] public string? Error { get; set; }
+    [Parameter] public FormRefusal? Refused { get; set; }
 }

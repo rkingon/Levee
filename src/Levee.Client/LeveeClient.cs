@@ -280,12 +280,20 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
     private readonly HttpResponseMessage _response;
     private readonly OperationDescriptor _descriptor;
     private int _read;
+    private volatile bool _following;
 
     internal LeveeSubscription(HttpResponseMessage response, OperationDescriptor descriptor)
     {
         _response = response;
         _descriptor = descriptor;
     }
+
+    /// <summary>
+    /// Whether the platform said its handler has sent what is and follows what changes: an item read once this is true is
+    /// one that changed since the stream opened, any before it the subscription's opening read. A web whose page already
+    /// shows what is skips those (Levee.Web's live pages).
+    /// </summary>
+    internal bool Following => _following;
 
     public ValueTask DisposeAsync()
     {
@@ -316,6 +324,11 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
                 catch (Exception e) when (e is IOException or HttpRequestException && !ct.IsCancellationRequested)
                 {
                     throw new OperationFailedException(LeveeClient.Unreachable($"{_descriptor.Name}'s stream broke off: {e.Message}"));
+                }
+                if (items.Current.EventType == "following")
+                {
+                    _following = true;
+                    continue;
                 }
                 // An item is a message, the stream's end an error; any other event (a keepalive) carries neither.
                 if (items.Current.EventType is SseParser.EventTypeDefault or "error")

@@ -46,11 +46,28 @@ function sendAntiforgery(): void {
 }
 
 /**
+ * A stream htmx opens anew (its EventSource closed, as on a failure to open), not the browser reopening one, which sends
+ * `Last-Event-ID`: the URL says so, so the server brings the page up to date with what it missed rather than skip the
+ * subscription's opening read, as it does for a page just rendered.
+ */
+export function reopenedStreams(): (url: string) => EventSource {
+  const opened = new Set<string>();
+  return (url) => {
+    const again = opened.has(url);
+    opened.add(url);
+    const at = new URL(url, document.baseURI);
+    if (again) at.searchParams.set('levee-reopened', '1');
+    return new EventSource(at.pathname + at.search, { withCredentials: true });
+  };
+}
+
+/**
  * A live page's stream: one per page. Ended for good (`levee:closed`, the caller signed out or lost access), it's closed
  * rather than opened again, and the failure is shown by the layout's `<levee-failure>`; ended otherwise, the browser opens
  * it again and the page reads it whole.
  */
 function followLive(): void {
+  (htmx as unknown as { createEventSource: (url: string) => EventSource }).createEventSource = reopenedStreams();
   const followed = new WeakSet<EventSource>();
   document.addEventListener('htmx:sseOpen', (event) => {
     const source = (event as CustomEvent<{ source: EventSource }>).detail.source;

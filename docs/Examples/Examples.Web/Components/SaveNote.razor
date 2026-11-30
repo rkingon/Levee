@@ -4,7 +4,7 @@
 
 @if (_saved is null)
 {
-    <NoteForm Tenant="@Tenant" Id="@Id" Text="@Text" Error="@_error" />
+    <NoteForm Tenant="@Tenant" Id="@Id" Text="@Text" Refused="@_refused" />
 }
 else
 {
@@ -21,31 +21,27 @@ else
 
     [Parameter] public string? Text { get; set; }
 
-    private string? _error;
+    private FormRefusal? _refused;
     private NoteView? _saved;
 
-    // Refused by the web or by the platform, the form comes back as it was sent, answered 422, saying what's wrong.
     protected override async Task OnInitializedAsync()
     {
+        // Refused by the web or by the platform, the form comes back as it was sent, 422, each error by its field.
         if (string.IsNullOrWhiteSpace(Text))
         {
-            Refuse("Write something first.");
+            _refused = Http.Refuse("text", "Write something first.");
             return;
         }
         var created = await Platform.SendAsync(new CreateNote(Id, Tenant, Text), Http.RequestAborted);
-        if (created.Error is { Kind: ErrorKind.Validation } refused)
+        if (!created.IsSuccess)
         {
-            Refuse(refused.Message);
+            // A validation failure refuses the form; any other fails the render, as OrFail does.
+            _refused = Http.Refuse(created.Error);
             return;
         }
-        _saved = created.OrFail();
-        Http.Response.HxToast("Saved.");
-    }
-
-    private void Refuse(string error)
-    {
-        _error = error;
-        Http.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+        _saved = created.Value;
+        Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
+            .Trigger(NoteEvents.Saved, new NoteSaved(_saved.Id, _saved.Text, _saved.CreatedAt));
     }
 }
 @* end-snippet *@

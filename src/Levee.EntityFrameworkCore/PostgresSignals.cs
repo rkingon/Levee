@@ -51,13 +51,13 @@ internal sealed partial class PostgresSignals<TContext>(TContext db, SignalHub<T
             ct).ConfigureAwait(false);
     }
 
-    public Task<IAsyncEnumerable<ChangeSignal>> WatchAsync(string kind, CancellationToken ct)
+    public async Task<IAsyncEnumerable<ChangeSignal>> WatchAsync(string kind, CancellationToken ct)
     {
         Check(kind, key: null);
         // The scope is the one the dispatcher authorized the subscription in, never one the caller hands over.
         var context = subscription.Context
             ?? throw new InvalidOperationException(SignalChecks.WatchOutsideSubscription.Format(kind));
-        return hub.WatchAsync(kind, context.Scope, ct);
+        return subscription.Followed(await hub.WatchAsync(kind, context.Scope, ct).ConfigureAwait(false));
     }
 
     private static void Check(string kind, string? key)

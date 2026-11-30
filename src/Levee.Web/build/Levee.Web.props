@@ -4,6 +4,8 @@
     <LeveeWebUi Condition="'$(LeveeWebUi)' == ''">$(MSBuildProjectDirectory)/ui</LeveeWebUi>
     <!-- Vite owns ui/ and wwwroot/dist: kept out of globbing, dotnet watch and static web assets. Publish adds the build. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);ui/**;wwwroot/dist/**</DefaultItemExcludes>
+    <!-- The web's events' TypeScript is a generator's output, which the build copies to ui/.levee/events.d.ts from obj. -->
+    <EmitCompilerGeneratedFiles Condition="'$(EmitCompilerGeneratedFiles)' == '' and Exists('$(LeveeWebUi)/package.json')">true</EmitCompilerGeneratedFiles>
   </PropertyGroup>
   <ItemGroup>
     <!-- A prefix the web's element tags share beyond the ones its element files name (x for <x-money>), read by LEVEE027. -->

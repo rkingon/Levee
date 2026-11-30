@@ -20,6 +20,9 @@
 
     [Parameter] public string? Text { get; set; }
 
-    [Parameter] public string? Error { get; set; }
+    [Parameter] public FormRefusal? Refused { get; set; }
+
+    // The text's own error, or what the platform said of the whole when it named no field.
+    private string? Error => Refused is null ? null : Refused.For("text") ?? Refused.Message;
 }
 @* end-snippet *@

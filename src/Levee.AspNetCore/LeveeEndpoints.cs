@@ -153,7 +153,8 @@ public static class LeveeEndpointRouteBuilderExtensions
     }
 
     /// <summary>
-    /// Each item as a message. Between items, a <c>keepalive</c> event every <see cref="LeveeOptions.SubscriptionKeepAlive"/>, and
+    /// Each item as a message, and once, a <c>following</c> event where the handler has sent what is and follows what changes.
+    /// Between items, a <c>keepalive</c> event every <see cref="LeveeOptions.SubscriptionKeepAlive"/>, and
     /// every <see cref="LeveeOptions.SubscriptionRecheck"/> the caller checked again. A failure, the handler's or a caller no
     /// longer allowed, is one last <c>error</c> event holding its problem, since the status is long sent.
     /// </summary>
@@ -170,7 +171,9 @@ public static class LeveeEndpointRouteBuilderExtensions
             {
                 await foreach (var item in items.WithCancellation(stop.Token))
                 {
-                    await channel.Writer.WriteAsync(new SseItem<string>(item.GetRawText()), stop.Token);
+                    await channel.Writer.WriteAsync(OpenedSubscription.IsFollowing(item)
+                        ? new SseItem<string>("", SubscriptionFollowing.Event)
+                        : new SseItem<string>(item.GetRawText()), stop.Token);
                 }
             }
             catch (OperationFailedException f)

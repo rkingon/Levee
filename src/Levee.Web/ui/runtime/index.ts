@@ -22,9 +22,18 @@ export interface Problem {
   readonly trace?: string;
 }
 
-/** What the server says to the page through HX-Trigger (HtmxResponseExtensions), and htmx's own events, typed. */
+/** A toast's detail, as `LeveeEvents.Toast` sends a `ToastDetail`. */
+export interface ToastDetail {
+  readonly message: string;
+  readonly kind: string;
+}
+
+/**
+ * What Levee's own server side says to the page through HX-Trigger, and htmx's own events, typed. A web's own events are
+ * the build's: `ui/.levee/events.d.ts`, from each `HxEvent` the web declares.
+ */
 interface LeveeEvents {
-  'levee:toast': CustomEvent<{ message: string; kind: string }>;
+  'levee:toast': CustomEvent<ToastDetail>;
   'levee:antiforgery': CustomEvent<{ token: string }>;
   'levee:failed': CustomEvent<Problem | null>;
   'htmx:configRequest': CustomEvent<{ verb: string; headers: Record<string, string>; elt: Element }>;

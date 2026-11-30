@@ -128,7 +128,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         var scoped = Confine(ScopeOf(descriptor, subscription.Value, principal), descriptor, principal);
         var opened = await OpenAsync(descriptor, subscription.Value, principal, scoped, observed, ct);
         return opened.IsSuccess
-            ? new OpenedSubscription(Json(opened.Value, descriptor, CancellationToken.None), descriptor, subscription.Value, subject, scoped.Value)
+            ? new OpenedSubscription(Json(Marked(opened.Value), descriptor, CancellationToken.None), descriptor, subscription.Value, subject, scoped.Value)
             : opened.Error;
     }
 
@@ -283,12 +283,82 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         return opened.IsSuccess ? Result<IAsyncEnumerable<JsonElement>>.Success(Json(opened.Value, descriptor, CancellationToken.None)) : opened.Error;
     }
 
+    /// <summary>A stream's items, and <see cref="Following"/> where its handler starts following what changes, for a projection to say.</summary>
+    private static IAsyncEnumerable<object?> Marked(IAsyncEnumerable<object?> items)
+    {
+        var end = Ends.TryGetValue(items, out var opened) ? opened : throw new InvalidOperationException("Only a stream the dispatcher opened is marked.");
+        var marked = Marking(items, end.Follow, CancellationToken.None);
+        // The same stream's end, which a wrapper reading it sets when it can't write an item.
+        Ends.AddOrUpdate(marked, end);
+        return marked;
+    }
+
+    private static async IAsyncEnumerable<object?> Marking(IAsyncEnumerable<object?> items, SubscriptionFollowing follow,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+        var told = false;
+        var reading = items.GetAsyncEnumerator(ct);
+        Task<bool>? next = null;
+        try
+        {
+            while (true)
+            {
+                // Awaited as the stream's reader, outside it: the handler's own code stays where its subscription is current.
+                next = reading.MoveNextAsync().AsTask();
+                if (!told && !next.IsCompleted)
+                {
+                    await Task.WhenAny(next, follow.Following);
+                    if (!next.IsCompleted)
+                    {
+                        told = true;
+                        yield return Following;
+                    }
+                }
+                if (!await next)
+                {
+                    yield break;
+                }
+                next = null;
+                if (!told && follow.Follows)
+                {
+                    told = true;
+                    yield return Following;
+                }
+                yield return reading.Current;
+            }
+        }
+        finally
+        {
+            // A reader that stops at the marker leaves the stream mid-read: it ends (cancelled with its reader) before it's disposed.
+            if (next is { IsCompleted: false })
+            {
+                try
+                {
+                    await next;
+                }
+                catch (Exception e) when (e is OperationCanceledException or OperationFailedException)
+                {
+                }
+            }
+            await reading.DisposeAsync();
+        }
+    }
+
+    /// <summary>What <see cref="Marked"/> yields where the handler starts following, which no item is.</summary>
+    private static readonly object Following = new();
+
     // Each wrapper passes its reader's cancellation through, or a stream stopped by its reader would leave its handler running.
     private async IAsyncEnumerable<JsonElement> Json(IAsyncEnumerable<object?> items, OperationDescriptor descriptor,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
         await foreach (var item in items.WithCancellation(ct))
         {
+            // As a JSON element of no value (OpenedSubscription.IsFollowing), which no item is.
+            if (item == Following)
+            {
+                yield return default;
+                continue;
+            }
             JsonElement json;
             try
             {
@@ -382,6 +452,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     private sealed class StreamEnd
     {
+        public SubscriptionFollowing Follow { get; } = new();
+
         public Error? Error { get; set; }
 
         /// <summary>Takes the failure unless the stream had one already; never catches it.</summary>
@@ -398,7 +470,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         var opened = time.GetTimestamp();
         await using var closed = new Closing(() => Close(context, facts, opened, end.Error));
         await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
-        services.ServiceProvider.GetRequiredService<CurrentSubscription>().Context = context;
+        var current = services.ServiceProvider.GetRequiredService<CurrentSubscription>();
+        current.Context = context;
+        current.Follow = end.Follow;
         // The subscription is current wherever its handler's code runs (built, each pull, disposed) and only there: between
         // pulls it's the reader's code that runs.
         IAsyncEnumerator<object?> items;
@@ -1281,4 +1355,8 @@ internal sealed record StepKey(ProcessStep Step, string Operation, string Scope,
 
 /// <summary>A stream a projection opened: its items, and who it was opened for, where, for its rechecks.</summary>
 internal sealed record OpenedSubscription(IAsyncEnumerable<JsonElement> Items, OperationDescriptor Descriptor, IOperation Subscription, string Subject,
-    WorkScope Scope);
+    WorkScope Scope)
+{
+    /// <summary>Whether one of <see cref="Items"/> is where the handler starts following what changes, not an item.</summary>
+    public static bool IsFollowing(JsonElement item) => item.ValueKind == JsonValueKind.Undefined;
+}

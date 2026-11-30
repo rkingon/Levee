@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -15,7 +17,7 @@ namespace Levee.Analyzers;
 public sealed class FragmentAnalyzer : DiagnosticAnalyzer
 {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.FragmentShape, Descriptors.FragmentParameter, Descriptors.FragmentUrlByHand);
+        ImmutableArray.Create(Descriptors.FragmentShape, Descriptors.FragmentParameter, Descriptors.FragmentUrlByHand, Descriptors.HxEventShape);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -35,7 +37,31 @@ public sealed class FragmentAnalyzer : DiagnosticAnalyzer
                 start.Compilation.GetTypeByMetadataName("System.IParsable`1"));
             start.RegisterSymbolAction(c => OnType(c, known), SymbolKind.NamedType);
             start.RegisterOperationAction(c => OnInvocation(c, known), OperationKind.Invocation);
+            start.RegisterSyntaxNodeAction(OnEventMember, SyntaxKind.VariableDeclarator, SyntaxKind.PropertyDeclaration);
         });
+    }
+
+    /// <summary>
+    /// An HxEvent the generator can type for an element (<see cref="EventTypes"/>), made where it's declared; one made
+    /// otherwise (a static constructor, a value computed) has no name the build can read, and is said so.
+    /// </summary>
+    private static void OnEventMember(SyntaxNodeAnalysisContext context)
+    {
+        var (member, initializer) = context.Node switch
+        {
+            VariableDeclaratorSyntax v => (context.SemanticModel.GetDeclaredSymbol(v, context.CancellationToken), v.Initializer?.Value),
+            PropertyDeclarationSyntax p => (context.SemanticModel.GetDeclaredSymbol(p, context.CancellationToken), p.Initializer?.Value),
+            _ => (null, null),
+        };
+        if (member is null)
+        {
+            return;
+        }
+        var declared = EventTypes.Read(member, initializer is null ? null : context.SemanticModel.GetOperation(initializer, context.CancellationToken));
+        if (declared?.Problem is { } problem)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.HxEventShape, context.Node.GetLocation(), declared.Field, problem));
+        }
     }
 
     private sealed record Symbols(INamedTypeSymbol Fragment, INamedTypeSymbol Url, INamedTypeSymbol? Parameter, INamedTypeSymbol? Component, INamedTypeSymbol? Parsable);

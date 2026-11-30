@@ -139,7 +139,7 @@ public sealed class FragmentGenerator : IIncrementalGenerator
             .AppendLine($"{indent}{{")
             .AppendLine($"{indent}    /// <summary>This fragment's URL, {method.ToUpperInvariant()} <c>{Escaped(fragment.Route)}</c>, filled with its route's values: what <c>HxRegion</c>, <c>HxForm</c> and <c>HxButton</c> take.</summary>")
             .AppendLine($"{indent}    public static global::Levee.Web.FragmentUrl For({arguments}) =>")
-            .AppendLine($"{indent}        global::Levee.Web.FragmentUrl.FromRoute({SymbolDisplay.FormatLiteral(fragment.Route, quote: true)}, global::Levee.Web.FragmentMethod.{method}{values});")
+            .AppendLine($"{indent}        global::Levee.Web.FragmentUrl.FromRoute(typeof({type}), {SymbolDisplay.FormatLiteral(fragment.Route, quote: true)}, global::Levee.Web.FragmentMethod.{method}{values});")
             .AppendLine($"{indent}}}");
         if (ns is not null)
         {

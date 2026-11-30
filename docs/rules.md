@@ -1136,30 +1136,41 @@ replaces the element that fetches. The last is the one a trial kept meeting: `hx
 fetches morphs it into the fragment, which has no `hx-get`, so the element stops listening and the list never refreshes.
 In a project that references Levee.Web, the parts of a page htmx fetches are fragments: a component marked
 `[Fragment("/{team}/products/list")]`, each `{name}` a `[Parameter]` it declares by that name, which `MapLeveeWeb` maps
-and the build writes a URL for (`ProductList.For(team)`, typed as the parameters). Three components take that URL and
-write the rest, so the target, the trigger and the swap are always the ones that work:
+and the build writes a URL for (`ProductList.For(team)`, typed as the parameters). Levee.Web's components take that URL
+and write the rest, so the target, the trigger and the swap are always the ones that work:
 
 - `<HxRegion Get="@ProductList.For(Team)">` fetches into itself on load, morphing its children, so it stays the element
-  that fetches; `Live="@event"` fetches it again on the page's stream, and its content is the first paint.
+  that fetches; `Push="@event"` morphs in what the page's stream pushes, `Live="@event"` fetches it again on the
+  stream's signal, and its content is the first paint.
 - `<HxForm Post="@SaveNote.For(Tenant)">` posts to a `Method = FragmentMethod.Post` fragment and is replaced by its
   answer, a refusal (422) as a success; focus goes to the first field the new form marks `aria-invalid="true"`.
 - `<HxButton Post="@ArchiveNote.For(Tenant, note.Id)">` sends one thing and morphs the region it's in with the answer.
+- `<HxLive Stream="...">` opens the page's one stream (`sse-connect`), which the regions inside follow, and
+  `<HxFeed Html="@event">` adds what it streams as it's made (`sse-swap`, `beforeend`).
 
-The build refuses `hx-get`, `hx-post`, `hx-put`, `hx-patch`, `hx-delete`, `hx-target`, `hx-trigger`, `hx-select` and
-`hx-swap` (and their `data-hx-` forms) written in a web's `.razor` markup, given to a component, or named in a string, but
-for what stays the markup's own: `hx-target="this"`; `hx-target="closest x-tag"` naming an element of the web's (a
-stable anchor, where a class or an id drifts); and, on an element with `sse-swap`, an `hx-swap` that keeps the element
-the stream swaps into (`innerHTML`, `beforeend`, `afterbegin`, `beforebegin`, `afterend`, `morph:innerHTML`). It refuses a
-fragment's route the URL can't be written for (an optional, a catch-all, a value beside text), a `{name}` with no
-`[Parameter]` of that name on the component, one of a type no route carries (a route carries text, a number, a `Guid`, a
-date, or a value object that parses, `IParsable<T>`), and a `FragmentUrl` made by hand.
+The build refuses `hx-get`, `hx-post`, `hx-put`, `hx-patch`, `hx-delete`, `hx-target`, `hx-trigger`, `hx-select`,
+`hx-swap`, `sse-connect` and `sse-swap` (and their `data-` forms) written in a web's `.razor` markup, given to a
+component, or named in a string, but for what stays the markup's own: `hx-target="this"`; and `hx-target="closest x-tag"`
+naming an element of the web's (a stable anchor, where a class or an id drifts). It refuses a fragment's route the URL
+can't be written for (an optional, a catch-all, a value beside text), a `{name}` with no `[Parameter]` of that name on the
+component, one of a type no route carries (a route carries text, a number, a `Guid`, a date, or a value object that
+parses, `IParsable<T>`), and a `FragmentUrl` made by hand.
+
+An event a response raises is typed the same way: an `HxEvent<TDetail>` declared once, made from its name
+(`new("note-saved")`), its detail a record of what TypeScript reads as it's sent (text, a number, a `Guid` or a date as
+text, `true` or `false`, a list, a record of the same), which the build writes into `ui/.levee/events.d.ts` for an
+element's listener. It refuses one made from a name that isn't a constant, a detail that isn't a record (htmx hands an
+element a detail that isn't an object as `{ value }`), a member TypeScript can't read as it's sent (an enum, a
+dictionary, an `object`), one sent as `target` or `elt` (htmx's own), and a record that holds itself.
 
 ```razor
 @* Wrong: a morph that replaces the element that fetches; the next signal finds no hx-get *@
 <div hx-get="/@Tenant/notes/list" hx-trigger="load, sse:notes" hx-swap="morph" hx-ext="morph"></div>
 
-@* Right: NoteList is @attribute [Fragment("/{tenant}/notes/list")], its Tenant a [Parameter] *@
-<HxRegion Get="@NoteList.For(Tenant)" Live="@NoteEvents.Changed" />
+@* Right: NoteList is @attribute [Fragment("/{tenant}/notes/list")], its Tenant a [Parameter]; the stream pushes it *@
+<HxLive Stream="@($"/{Tenant}/notes/live")">
+    <HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed" />
+</HxLive>
 ```
 
 ## LEVEE101: Every operation has a handler
