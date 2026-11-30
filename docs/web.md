@@ -276,7 +276,9 @@ declare global {
 An app has as many webs as it serves, each a project of the `Web` role with its own `ui/`, its own layout and, when it
 looks different, its own `LeveeTheme`. `dotnet levee new` takes the webs an app starts with, and
 `dotnet levee generate web` adds one: its Vite project, a page sending an operation, a form answering a 422, an element,
-and a test rendering them; `dotnet levee generate live` adds a live page to it ([Live pages](#live-pages)).
+and a test rendering them; `dotnet levee generate live` adds a live page to it ([Live pages](#live-pages)),
+`generate action` a button on a live list's rows, and `generate form` a form sending an operation
+([Failures and 422](#failures-and-422)).
 
 What every web of the app shares (the handler that forwards the browser's credentials, the client's registration, a
 component they all render) goes in a Web project of the app's own, a library of the same role that each web references:
@@ -882,9 +884,13 @@ dotnet levee generate action MarkDone --on Notes --operation MarkNote --set Stat
 
 - **The post fragment,** `Archive` (`Fragment<TResult>` at `/notes/{tenant}/{id:guid}/{version}/archive`), sending the
   operation as the page's caller. Its input is filled from the page's route (`Tenant`), the row (each member the row
-  has by name: `Id`, and for an `IVersionedOperation` the version it showed, `Version`), each `--set` (an enum, a bool,
-  a number, text or a `Guid` every row's button sends) or its default. What none of them fills is refused, naming the
-  member, with its `Fix:`; so is a row value no URL carries, and a versioned operation whose row has no version.
+  has by name: `Id`), each `--set` (an enum, a bool, a number, text or a `Guid` every row's button sends) or its
+  default. The version its caller saw is the row's `Version`, whatever the operation names it: the member its
+  `ExpectedVersion` reads (`uint IVersionedOperation.ExpectedVersion => Version;`, or a getter returning another
+  member), the positional `uint ExpectedVersion` that implements it as it's declared, or, on an operation that isn't
+  versioned, a member named `ExpectedVersion`. What none of them fills is refused, naming the member, with its `Fix:`
+  (suggesting `--set` only for a member `--set` writes); so is a row value no URL carries, a versioned operation whose
+  row has no `Version` of its type, and a `--set` of the version, which would be no reader's.
 - **Its answer is the list read again,** `<NotesList Tenant="@Tenant" />`, as the page's caller: the button's region is
   the list's `<HxRegion>`, which it morphs. The stream pushes the same render when the write's signal comes, so the
   action's answer and the push agree, whichever lands first.
@@ -900,12 +906,41 @@ dotnet levee generate action MarkDone --on Notes --operation MarkNote --set Stat
   keeps what each was sent (`Inputs`).
 
 A button whose operation takes what no row has (a filter, a text the reader types) is a form instead
-([Failures and 422](#failures-and-422)).
+([Failures and 422](#failures-and-422)), which `generate form` writes.
 
 ## Failures and 422
 
 A form is an `HxForm` posting to a fragment, and is answered in its own place. Refused by the web or by the platform,
-it comes back as it was sent, 422, saying what's wrong:
+it comes back as it was sent, 422, saying what's wrong. Start from what `dotnet levee generate form` writes, building
+clean and tested:
+
+```sh
+dotnet levee generate form NewNote --operation CreateNote --on Notes   # --web Site when the app has more than one
+```
+
+- **The post fragment,** `NewNote` (`Fragment<TResult>` at the page's route and `/new-note`), sending the operation as
+  the page's caller. Its input is the page's route (`Tenant`; its scope is never a field), each `--set`, and a field per
+  member the reader types, by its type: text an input, a number one of `type="number"`, a date, a time or an instant
+  their own (a `datetime-local` read as UTC), a `bool` a checkbox, an enum a select, a value object that parses text
+  (`static bool TryParse(string? text, out T value)`, an `email` or `uri` `Format` its input's type) an input. A
+  `Guid Id` is the form's own, hidden, fresh each time it's shown and kept across a 422, so a form sent twice is the
+  operation's own conflict. A member with a default no field takes is left to it; any other member is refused, with
+  its `Fix:`, and so is an operation held to a version, which a blank form has none of (a row's action sends one).
+- **Each field read as text,** then as its member's type: one that doesn't read is refused beside it, with what was
+  typed kept, before anything is sent.
+- **The form,** `NewNoteForm` (an `HxForm`), each field named by the key the platform names its member by, so a
+  refusal marks it: `Refused.For("text")` matches the handler's `text` or `Text`, and `$.text`, the path of an input
+  the platform couldn't read. A refusal naming no field it shows is said above it.
+- **Done,** it raises `NewNoteEvents.Sent`, an `HxEvent<NewNoteSent>` carrying what was sent (an enum or a value object
+  as its text), and a toast, and answers the form fresh. An element listens with
+  `this.on(document, 'new-note-sent', ...)`, typed by the build ([Events a response raises](#events-a-response-raises)).
+- **On the page** `--on` names: after an existing page's heading, or a new page whose route carries the operation's
+  scope (`/notes/{tenant}`). Without `--on` it's placed nowhere, and the command says what to put where.
+- **A test** in the app's tests: a valid submit sends the operation, each field by its key, and raises the event; a
+  refused one answers 422 with the error beside its field and what was typed kept; and each key the platform may refuse
+  a member by marks its field.
+
+What it writes is the shape below, which a form written by hand keeps:
 
 <!-- snippet: web-form -->
 ```razor

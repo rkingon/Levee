@@ -69,7 +69,8 @@ public sealed class FormRefusal
 
     /// <summary>
     /// <paramref name="field"/>'s errors, joined, matched whatever its case (the form's <c>text</c> is the operation's
-    /// <c>Text</c>); null when the refusal names it not.
+    /// <c>Text</c>) and however the platform names it: as its handler does, or as the path its input was read at
+    /// (<c>$.text</c>); null when the refusal names it not.
     /// </summary>
     public string? For(string field)
     {
@@ -78,9 +79,12 @@ public sealed class FormRefusal
         {
             return null;
         }
-        var said = _error.Fields.Where(f => string.Equals(f.Key, field, StringComparison.OrdinalIgnoreCase)).SelectMany(f => f.Value).ToList();
+        var said = _error.Fields.Where(f => string.Equals(FieldOf(f.Key), field, StringComparison.OrdinalIgnoreCase)).SelectMany(f => f.Value).ToList();
         return said.Count == 0 ? null : string.Join(" ", said);
     }
+
+    // Input the platform couldn't read names its member as System.Text.Json's path does.
+    private static string FieldOf(string key) => key.StartsWith("$.", StringComparison.Ordinal) ? key[2..] : key;
 }
 
 /// <summary>A render ended by an operation's failure, which <c>MapLeveeWeb</c> answers as <see cref="LeveeResults.Failure(Error)"/>.</summary>

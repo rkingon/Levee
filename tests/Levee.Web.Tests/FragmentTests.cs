@@ -192,6 +192,18 @@ public sealed class FragmentTests
     }
 
     [Fact]
+    public void A_field_the_platform_couldnt_read_is_named_by_its_path_and_matched_as_the_field()
+    {
+        var http = Http.Context(htmx: true);
+
+        var refused = http.Refuse(Error.InvalidInput(new System.Text.Json.JsonException("Not a number.", "$.priority", null, null), "notes.create"));
+
+        Assert.Equal("Not a number.", refused.For("priority"));
+        Assert.Null(refused.For("$"));
+        Assert.Equal(["$.priority"], refused.Fields);
+    }
+
+    [Fact]
     public void A_field_the_web_refuses_itself_is_the_same_refusal()
     {
         var http = Http.Context(htmx: true);

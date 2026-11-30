@@ -11,7 +11,7 @@ namespace Levee.Cli;
 /// version.
 /// </summary>
 [Brief("A button on each row of a live list (archive it, mark it done, set its status)",
-    Shape = "Start from dotnet levee generate action Archive --on Notes --operation ArchiveNote, over a live page generate live wrote: a post fragment sending the operation as the page's caller, its input filled from the page's route, the row (its id, and the version the reader saw for an IVersionedOperation) and --set, answering the list read again, which is what the stream pushes too; a stale version or a refusal answers that list, 422, saying why above it. The <HxButton Post=\"@Archive.For(Tenant, item.Id, item.Version)\"> goes inside the list's row, so each push renders it with the row's version as it is now.",
+    Shape = "Start from dotnet levee generate action Archive --on Notes --operation ArchiveNote, over a live page generate live wrote: a post fragment sending the operation as the page's caller, its input filled from the page's route, the row (its id, and the version the reader saw, the row's Version, into the member an IVersionedOperation's ExpectedVersion reads, whatever it's named) and --set, answering the list read again, which is what the stream pushes too; a stale version or a refusal answers that list, 422, saying why above it. The <HxButton Post=\"@Archive.For(Tenant, item.Id, item.Version)\"> goes inside the list's row, so each push renders it with the row's version as it is now.",
     Doc = "docs/web.md#Actions on a live list's rows")]
 internal static partial class GenerateAction
 {
@@ -151,14 +151,23 @@ internal static partial class GenerateAction
         private readonly ContractTypes _contracts;
         private readonly string? _confirm;
         private readonly IReadOnlyList<Filled> _filled;
+
+        /// <summary>The operation's member that carries the version its caller saw, and the row's member it's filled from.</summary>
+        private readonly ContractTypes.Member? _expected;
         private readonly ContractTypes.Member? _version;
 
         public Action(WebApp app, GenerateLive.Web web, string name, LivePage page, ContractTypes.Type operation, ContractTypes contracts, IReadOnlyList<string> sets, string? confirm)
         {
             (_app, _web, _name, _page, _operation, _contracts, _confirm) = (app, web, name, page, operation, contracts, confirm);
             Samples = new(contracts);
+            _expected = operation.ExpectedVersion;
+            if (operation.Versioned && _expected is null)
+            {
+                throw new CliException($"{operation.Name} is an IVersionedOperation, but none of its record's parameters is the version its caller saw (ExpectedVersion), so its button can't send the row's; "
+                    + "nothing was written. Fix: declare it as one, uint ExpectedVersion, or map one to it: uint IVersionedOperation.ExpectedVersion => <YourVersionMember>;");
+            }
             _filled = Fill(sets);
-            _version = Version();
+            _version = _expected is null ? null : _filled.First(f => f.Member == _expected).Row;
         }
 
         public Samples Samples { get; }
@@ -172,7 +181,6 @@ internal static partial class GenerateAction
         /// <summary>Each member filled, or the refusal that names the one that can't be.</summary>
         private List<Filled> Fill(IReadOnlyList<string> sets)
         {
-            var versionKey = _operation.Versioned ? _operation.VersionKey ?? "Version" : null;
             var given = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var set in sets)
             {
@@ -182,10 +190,10 @@ internal static partial class GenerateAction
                 {
                     throw new CliException($"--set {set} names no member of {_operation.Name}; nothing was written. Fix: --set Member=Value, one of {Said(_operation.Positional!)}.");
                 }
-                if (member.Name == versionKey)
+                if (member == _expected)
                 {
                     throw new CliException($"--set {member.Name} gives every row's button one version, which is no reader's; nothing was written. Fix: leave it out: "
-                        + $"{_operation.Name} is held to the version the reader saw, which the button sends from the row ({_page.Item.Name}'s {member.Name}).");
+                        + $"{_operation.Name} is held to the version the reader saw, which the button sends from the row ({_page.Item.Name}'s Version).");
                 }
                 given[member.Name] = Literal(member, set[(at + 1)..]);
             }
@@ -196,12 +204,13 @@ internal static partial class GenerateAction
                 {
                     filled.Add(new(member, "set", value));
                 }
-                else if (_page.Route.FirstOrDefault(r => string.Equals(r.Name, member.Name, StringComparison.OrdinalIgnoreCase) && r.Type == member.Type) is { } route)
+                else if (member != _expected && _page.Route.FirstOrDefault(r => string.Equals(r.Name, member.Name, StringComparison.OrdinalIgnoreCase) && r.Type == member.Type) is { } route)
                 {
                     filled.Add(new(member, "route", route.Name));
                 }
+                // The version the reader saw is the row's Version, whatever the operation names it.
                 else if ((_page.Item.Members.FirstOrDefault(m => m.Name == member.Name && m.Type == member.Type)
-                    ?? (member.Name == versionKey ? _page.Item.Members.FirstOrDefault(m => m.Name == "Version" && m.Type == member.Type) : null)) is { } row)
+                    ?? (member == _expected ? _page.Item.Members.FirstOrDefault(m => m.Name == "Version" && m.Type == member.Type) : null)) is { } row)
                 {
                     if (!Carried.Contains(row.Type))
                     {
@@ -215,7 +224,7 @@ internal static partial class GenerateAction
                     }
                     filled.Add(new(member, "row", Row: row));
                 }
-                else if (member.Name == versionKey)
+                else if (member == _expected)
                 {
                     throw Unversioned(member);
                 }
@@ -225,53 +234,31 @@ internal static partial class GenerateAction
                 }
                 else
                 {
+                    // Suggested only where --set writes the member's type, so the suggestion is one it takes.
+                    var set = Settable(member) ? $"--set {member.Name}=<YourValue> for one every row's button sends, " : "";
                     throw new CliException($"{_operation.Name}'s {member.Type} {member.Name} is neither the page's route ({Said(_page.Route)}) nor a member of {_page.Item.Name} the row has "
                         + $"({Said(_page.Item.Members)}), so a row's button can't fill it; nothing was written. Fix: name it as {_page.Item.Name} does, "
-                        + $"--set {member.Name}=<YourValue> for one every row's button sends, or give it a default in {_operation.Name}.");
+                        + $"{set}or give it a default in {_operation.Name}.");
                 }
             }
             return filled;
         }
 
-        /// <summary>The row's member the version the reader saw is read from, for a versioned operation; refused when the row has none.</summary>
-        private ContractTypes.Member? Version()
+        private CliException Unversioned(ContractTypes.Member version)
         {
-            if (!_operation.Versioned)
-            {
-                return null;
-            }
-            var key = _operation.VersionKey ?? "Version";
-            return _filled.FirstOrDefault(f => f.Member.Name == key && f.From == "row")?.Row
-                ?? throw Unversioned(_operation.Positional!.FirstOrDefault(m => m.Name == key) ?? new("uint", key));
+            var item = _page.Item.Name;
+            var other = _page.Item.Members.FirstOrDefault(m => m.Name == "Version");
+            return new(other is null
+                ? $"{_operation.Name} is held to the version its caller saw ({version.Name}), which its button sends from the row, but {item} has no {version.Type} Version; "
+                    + $"nothing was written. Fix: add {version.Type} Version to {item}, the version its read answers with (the root's), then run this again."
+                : $"{_operation.Name} is held to the version its caller saw ({version.Name}), which its button sends from the row's Version, but {item}'s Version is a {other.Type}, "
+                    + $"not a {version.Type}; nothing was written. Fix: declare it {version.Type} Version in {item}, the version its read answers with (the root's), then run this again.");
         }
 
-        private CliException Unversioned(ContractTypes.Member version) =>
-            new($"{_operation.Name} is held to the version its caller saw ({version.Name}), which its button sends from the row, but {_page.Item.Name} has no {version.Type} {version.Name}; "
-                + $"nothing was written. Fix: add {version.Type} {version.Name} to {_page.Item.Name}, the version its read answers with (the root's), then run this again.");
+        private bool Settable(ContractTypes.Member member) => GenerateAction.Settable(_contracts, member);
 
-        /// <summary>A value every row's button sends, as C# writes it in the operation's member's type.</summary>
-        private string Literal(ContractTypes.Member member, string value)
-        {
-            var type = member.Type.TrimEnd('?');
-            var declared = _contracts.Find(type);
-            if (declared?.Kind == "enum")
-            {
-                return declared.Values.Contains(value)
-                    ? $"{type}.{value}"
-                    : throw new CliException($"--set {member.Name}={value} isn't a {type}; nothing was written. Fix: one of {string.Join(", ", declared.Values)}.");
-            }
-            var literal = type switch
-            {
-                "string" => JsonSerializer.Serialize(value),
-                "bool" when value is "true" or "false" => value,
-                "int" or "long" or "short" or "uint" or "ulong" or "ushort" or "byte" when long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _) => value,
-                "decimal" or "double" or "float" when decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out _) => value + (type == "decimal" ? "m" : type == "float" ? "f" : ""),
-                "Guid" when Guid.TryParse(value, out var id) => $"Guid.Parse(\"{id}\")",
-                _ => null,
-            };
-            return literal ?? throw new CliException($"--set {member.Name}={value} isn't a {member.Type} this writes; nothing was written. Fix: a value of an enum, a bool, a number, "
-                + $"text or a Guid; for any other, write the button by hand (docs/web.md#actions-on-a-live-lists-rows).");
-        }
+        private string Literal(ContractTypes.Member member, string value) =>
+            GenerateAction.Literal(_contracts, member, value, "write the button by hand (docs/web.md#actions-on-a-live-lists-rows)");
 
         public void Plan(GenerateAdapter.Plan plan)
         {
@@ -362,7 +349,7 @@ internal static partial class GenerateAction
                     protected override async Task<Result<{{result}}>> LoadAsync(CancellationToken ct)
                     {
                         var sent = await {{send}};
-                        return sent.Error is { Code: LeveeErrors.Stale } ? Refuse({{JsonSerializer.Serialize(GenerateLive.Argument(_filled.First(f => f.Row == _version).Member))}}, {{JsonSerializer.Serialize(Stale)}}) : sent;
+                        return sent.Error is { Code: LeveeErrors.Stale } ? Refuse({{JsonSerializer.Serialize(GenerateLive.Argument(_expected!))}}, {{JsonSerializer.Serialize(Stale)}}) : sent;
                     }
                 """;
             return $$"""
@@ -552,6 +539,35 @@ internal static partial class GenerateAction
 
         /// <summary>A sample's JSON as a URL carries it: text unquoted, a number as it is.</summary>
         private static string Plain(string json) => JsonDocument.Parse(json).RootElement is { ValueKind: JsonValueKind.String } text ? text.GetString()! : json;
+    }
+
+    /// <summary>Whether <c>--set</c> writes a value of the member's type, so a refusal may suggest it.</summary>
+    internal static bool Settable(ContractTypes contracts, ContractTypes.Member member) =>
+        member.Type.TrimEnd('?') is "string" or "bool" or "int" or "long" or "short" or "uint" or "ulong" or "ushort" or "byte" or "decimal" or "double" or "float" or "Guid"
+        || contracts.Find(member.Type)?.Kind == "enum";
+
+    /// <summary>A <c>--set</c> value, as C# writes it in the operation's member's type; <paramref name="byHand"/> is the Fix for a type it doesn't write.</summary>
+    internal static string Literal(ContractTypes contracts, ContractTypes.Member member, string value, string byHand)
+    {
+        var type = member.Type.TrimEnd('?');
+        var declared = contracts.Find(type);
+        if (declared?.Kind == "enum")
+        {
+            return declared.Values.Contains(value)
+                ? $"{type}.{value}"
+                : throw new CliException($"--set {member.Name}={value} isn't a {type}; nothing was written. Fix: one of {string.Join(", ", declared.Values)}.");
+        }
+        var literal = type switch
+        {
+            "string" => JsonSerializer.Serialize(value),
+            "bool" when value is "true" or "false" => value,
+            "int" or "long" or "short" or "uint" or "ulong" or "ushort" or "byte" when long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _) => value,
+            "decimal" or "double" or "float" when decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out _) => value + (type == "decimal" ? "m" : type == "float" ? "f" : ""),
+            "Guid" when Guid.TryParse(value, out var id) => $"Guid.Parse(\"{id}\")",
+            _ => null,
+        };
+        return literal ?? throw new CliException($"--set {member.Name}={value} isn't a {member.Type} this writes; nothing was written. Fix: a value of an enum, a bool, a number, "
+            + $"text or a Guid; for any other, {byHand}.");
     }
 
     private static string Said(IReadOnlyList<ContractTypes.Member> members) => members.Count == 0 ? "nothing" : string.Join(", ", members.Select(m => $"{m.Type} {m.Name}"));

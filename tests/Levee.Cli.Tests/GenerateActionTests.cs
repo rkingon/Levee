@@ -173,6 +173,141 @@ public sealed class GenerateActionTests : IDisposable
         Assert.Equal(before, Tree());
     }
 
+    [Theory]
+    // The trial's: ExpectedVersion a positional member, implementing the interface as it's declared.
+    [InlineData("""
+        public sealed record ArchiveNote(string Tenant, Guid Id, uint ExpectedVersion) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
+        {
+            string IScopedOperation.ScopeKey => Tenant;
+            Guid IVersionedOperation<Guid>.RootId => Id;
+        }
+        """, "ExpectedVersion")]
+    [InlineData("""
+        public sealed record ArchiveNote(string Tenant, Guid Id, uint Seen) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
+        {
+            string IScopedOperation.ScopeKey => Tenant;
+            uint IVersionedOperation.ExpectedVersion => Seen;
+            Guid IVersionedOperation<Guid>.RootId => Id;
+        }
+        """, "Seen")]
+    [InlineData("""
+        public sealed record ArchiveNote(string Tenant, Guid Id, uint Seen) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
+        {
+            string IScopedOperation.ScopeKey => Tenant;
+            uint IVersionedOperation.ExpectedVersion { get { return Seen; } }
+            Guid IVersionedOperation<Guid>.RootId => Id;
+        }
+        """, "Seen")]
+    [InlineData("""
+        public sealed record ArchiveNote(string Tenant, Guid Id, uint Seen) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
+        {
+            string IScopedOperation.ScopeKey => Tenant;
+            public uint ExpectedVersion => this.Seen;
+            Guid IVersionedOperation<Guid>.RootId => Id;
+        }
+        """, "Seen")]
+    // No contract: the name alone says it's the version its caller saw.
+    [InlineData("""
+        public sealed record ArchiveNote(string Tenant, Guid Id, uint ExpectedVersion) : IOperation<Unit>, IScopedOperation
+        {
+            string IScopedOperation.ScopeKey => Tenant;
+        }
+        """, "ExpectedVersion")]
+    public async Task The_version_its_caller_saw_is_the_rows_Version_whatever_the_operation_names_it(string declared, string member)
+    {
+        await Live();
+        await Operation($"""
+            [Operation("notes.archive", "member", Summary = "Archives a note.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+            {declared}
+            """);
+
+        var (code, _, error) = await Run(App, "generate", "action", "Archive", "--on", "Notes", "--operation", "ArchiveNote");
+
+        Assert.Equal((0, ""), (code, error));
+        var argument = char.ToLowerInvariant(member[0]) + member[1..];
+        var action = Read("src", "Acme.Billing.Site", "Components", "Archive.razor");
+        Assert.Contains($"@attribute [Fragment(\"/notes/{{tenant}}/{{id:guid}}/{{{argument}}}/archive\", Method = FragmentMethod.Post)]", action, StringComparison.Ordinal);
+        Assert.Contains($"[Parameter] public uint {member} {{ get; set; }}", action, StringComparison.Ordinal);
+        Assert.Contains($"var sent = await Platform.SendAsync(new ArchiveNote(Tenant, Id, {member}), ct);", action, StringComparison.Ordinal);
+        Assert.Contains($"Refuse(\"{argument}\", \"This note changed since you saw it", action, StringComparison.Ordinal);
+        Assert.Contains("<HxButton Post=\"@Archive.For(Tenant, item.Id, item.Version)\"", Read("src", "Acme.Billing.Site", "Components", "NotesList.razor"), StringComparison.Ordinal);
+        var test = Read("tests", "Acme.Billing.Tests", "Site", "ArchiveActionTests.cs");
+        Assert.Contains("hx-post=\\\"/notes/acme/00000000-0000-0000-0000-000000000001/2/archive\\\"", test, StringComparison.Ordinal);
+        Assert.Contains("A_version_that_moved_on_answers_the_row_as_it_is_now_and_why_nothing_was_done", test, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_set_of_the_version_its_caller_saw_is_refused_as_no_readers_however_the_operation_names_it()
+    {
+        await Live();
+        await Operation("""
+            [Operation("notes.archive", "member", Summary = "Archives a note.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+            public sealed record ArchiveNote(string Tenant, Guid Id, uint ExpectedVersion) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
+            {
+                string IScopedOperation.ScopeKey => Tenant;
+                Guid IVersionedOperation<Guid>.RootId => Id;
+            }
+            """);
+
+        var (code, _, error) = await Run(App, "generate", "action", "Archive", "--on", "Notes", "--operation", "ArchiveNote", "--set", "ExpectedVersion=0");
+
+        Assert.Equal(1, code);
+        Assert.Contains("--set ExpectedVersion gives every row's button one version, which is no reader's; nothing was written. Fix: leave it out: "
+            + "ArchiveNote is held to the version the reader saw, which the button sends from the row (NoteView's Version).", error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("public sealed record NoteView(Guid Id, string Text, NoteState State);",
+        "ArchiveNote is held to the version its caller saw (ExpectedVersion), which its button sends from the row, but NoteView has no uint Version; nothing was written. "
+        + "Fix: add uint Version to NoteView")]
+    [InlineData("public sealed record NoteView(Guid Id, string Text, int Version, NoteState State);",
+        "ArchiveNote is held to the version its caller saw (ExpectedVersion), which its button sends from the row's Version, but NoteView's Version is a int, not a uint; "
+        + "nothing was written. Fix: declare it uint Version in NoteView")]
+    public async Task A_row_without_the_version_its_caller_saw_says_what_it_has(string view, string said)
+    {
+        await Live(view);
+        await Operation("""
+            [Operation("notes.archive", "member", Summary = "Archives a note.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+            public sealed record ArchiveNote(string Tenant, Guid Id, uint ExpectedVersion) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
+            {
+                string IScopedOperation.ScopeKey => Tenant;
+                Guid IVersionedOperation<Guid>.RootId => Id;
+            }
+            """);
+
+        var (code, _, error) = await Run(App, "generate", "action", "Archive", "--on", "Notes", "--operation", "ArchiveNote");
+
+        Assert.Equal(1, code);
+        Assert.Contains(said, error, StringComparison.Ordinal);
+        Assert.DoesNotContain("--set", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_versioned_operation_whose_version_is_no_parameter_and_a_member_set_cant_write_are_refused_without_a_set_it_wouldnt_take()
+    {
+        await Live();
+        await Operation("""
+            [Operation("notes.archive", "member", Summary = "Archives a note.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+            public sealed record ArchiveNote(string Tenant, Guid Id) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
+            {
+                string IScopedOperation.ScopeKey => Tenant;
+                public uint ExpectedVersion { get; init; }
+                Guid IVersionedOperation<Guid>.RootId => Id;
+            }
+            """);
+        await Operation("""
+            [Operation("notes.tag", "member", Summary = "Tags a note.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+            public sealed record TagNote(string Tenant, Guid Id, IReadOnlyList<string> Tags) : IOperation<Unit>;
+            """, "TagNote.cs");
+
+        var hidden = await Run(App, "generate", "action", "Archive", "--on", "Notes", "--operation", "ArchiveNote");
+        var tagged = await Run(App, "generate", "action", "Tag", "--on", "Notes", "--operation", "TagNote");
+
+        Assert.Contains("ArchiveNote is an IVersionedOperation, but none of its record's parameters is the version its caller saw (ExpectedVersion), so its button can't send the row's; "
+            + "nothing was written. Fix: declare it as one, uint ExpectedVersion, or map one to it: uint IVersionedOperation.ExpectedVersion => <YourVersionMember>;", hidden.Error, StringComparison.Ordinal);
+        Assert.Contains("so a row's button can't fill it; nothing was written. Fix: name it as NoteView does, or give it a default in TagNote.", tagged.Error, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_versioned_operation_whose_row_carries_no_version_is_refused_with_its_fix()
     {
