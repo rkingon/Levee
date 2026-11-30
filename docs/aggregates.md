@@ -225,6 +225,13 @@ team that loads loads every member it has. Before the first operation, a child t
 columns that can't be null), or held by other policies than its root's, is refused with its fix. A root and child table
 both shared across scopes (`ShareAcrossScopes`) need no such key: there's no scope for a row to be in another of.
 
+A root that is its scope (a firm whose id is the tenant's, scoped by `EnableScopeIsolation("firms", "id", "uuid")`)
+keeps no copy of its own id as a scope column, and neither do its children: a child is isolated on its key to the root
+(`EnableScopeIsolation("firm_staff", "firm_id", "uuid")`), and the key EF writes for it, required and deleted with the
+firm, is what holds it, with no `HoldChildToRoot`. The start check takes it as it takes the other shape: each column
+the child's policy reads is one of its key's to the root, so a child isolated on a column of its own that only shares
+the root's name (its own `id`) is refused.
+
 The unique index is why members are rows. In a JSON column on the team's row there's no ordinary per-member unique
 index inside the list, so "one membership per email" would be held only by the code that writes the list. As rows, the database holds it, whatever code wrote the row.
 

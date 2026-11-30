@@ -45,6 +45,12 @@ the same point and read back with `IBilledSends`.
   alpha.5 trial's agent declared its price lookup a write for its own ledger's sake.
 
 ### Levee.EntityFrameworkCore
+- A child of a root that is its scope (a firm whose id is the tenant's) is isolated on its key to the root, with no copy
+  of the scope on either table and no `HoldChildToRoot`: the key EF writes holds it, and the start check takes it.
+  The check now also requires each column a child's policy reads to be one of its key's to the root: a child isolated on
+  a column of its own that only shares the root's scope column's name (its own `id`, where the root is scoped by its
+  `id`) passed before. In the alpha.5 trial an agent added a redundant scope column to its tenant's table and its
+  staff's to fit the shape `ChildOf` takes.
 - `LeveeSchema.Create`/`Upgrade` add `levee_billed_send`, forced row-level security held to the scope, which the runtime
   role reads and adds to only through `levee_billed_send_begin` (stamped with the transaction's time) and
   `levee_billed_send_end` (an outcome set once); `Grants` grants them, and `AddLeveePostgres` registers the recorder and

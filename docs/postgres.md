@@ -107,7 +107,8 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   the table qualified (`EnableScopeIsolation("billing.invoices", "tenant_id", schema: "billing")`). `db isolate` and
   `db share` qualify it for you.
 - **Child rows.** A table of an aggregate's parts is isolated as its root is and held to it by a key over the root's id
-  and scope (`HoldChildToRoot`), so a root that loads loads every child it has. [Aggregates](aggregates.md) has the
+  and scope (`HoldChildToRoot`), so a root that loads loads every child it has; a root whose scope is its own key holds
+  its children by their key to it, isolated on that column, with no copy of the scope. [Aggregates](aggregates.md) has the
   mapping and what a save does.
 - **Append-only.** `MakeAppendOnly(table)` refuses every update and delete on a table of the app's own, whoever asks.
 - **Upgrading.** An installation from an earlier release runs `migrationBuilder.UpgradeLeveeSchema()`

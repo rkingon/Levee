@@ -777,6 +777,52 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Contains(refused, failure.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: ", failure.Message, StringComparison.Ordinal);
     }
+    /// <summary>
+    /// A root that is its scope (a firm, whose id is the tenant's): its child is isolated on its own key to the root, which is
+    /// the root's scope column, so no copy of the scope is kept and the key holds the child to it.
+    /// </summary>
+    [Theory]
+    [InlineData("firm_id", null)]
+    [InlineData("id", "own_firm_staff, where Firm's Staff are kept, isn't held by the policies own_firms is")]
+    public async Task A_child_of_a_root_that_is_its_scope_is_held_by_its_key_to_it(string childScope, string? refused)
+    {
+        var (firms, staff) = refused is null ? ("firms", "firm_staff") : ("own_firms", "own_firm_staff");
+        if (await postgres.CountAsync("select count(*) from pg_class where relname = $1", firms) == 0)
+        {
+            await postgres.ExecuteAsync($"""
+                create table {firms} (id uuid primary key, name text not null);
+                {LeveeSchema.Isolation(firms, "id", "uuid")}
+                create table {staff} (id uuid primary key, firm_id uuid not null references {firms} (id) on delete cascade, email text not null);
+                {LeveeSchema.Isolation(staff, childScope, "uuid")}
+                """);
+        }
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        if (refused is null)
+        {
+            builder.Services.AddDbContext<FirmsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+            builder.Services.AddLeveePostgres<FirmsDb>();
+        }
+        else
+        {
+            builder.Services.AddDbContext<OwnFirmsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+            builder.Services.AddLeveePostgres<OwnFirmsDb>();
+        }
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        using var host = builder.Build();
+
+        var failure = await Record.ExceptionAsync(() => host.StartAsync(Ct));
+
+        if (refused is null)
+        {
+            Assert.Null(failure);
+            await host.StopAsync(Ct);
+        }
+        else
+        {
+            Assert.Contains(refused, failure?.Message ?? "", StringComparison.Ordinal);
+        }
+    }
 }
 
 /// <summary>An interceptor of the app's own: it promotes every member of an armed team it finds as a save begins.</summary>
@@ -847,6 +893,54 @@ internal sealed class NullableCrewsDb(DbContextOptions<NullableCrewsDb> options)
 
 /// <summary>Its hands keyed to a crew's scope by a key never validated.</summary>
 internal sealed class UnvalidatedCrewsDb(DbContextOptions<UnvalidatedCrewsDb> options) : CrewsDb(options, "unvalidated_crews", "unvalidated_hands");
+
+public sealed class Firm : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public string Name { get; private set; } = "";
+
+    public List<Staffer> Staff { get; private set; } = [];
+}
+
+public sealed class Staffer
+{
+    public Guid Id { get; private set; }
+
+    public Guid FirmId { get; private set; }
+
+    public string Email { get; private set; } = "";
+}
+
+internal abstract class FirmsBase(DbContextOptions options, string firms, string staff) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Firm>(e =>
+        {
+            e.ToTable(firms);
+            e.Property(f => f.Id).HasColumnName("id");
+            e.Property(f => f.Name).HasColumnName("name");
+            e.HasMany(f => f.Staff).WithOne().HasForeignKey(s => s.FirmId).IsRequired();
+        });
+        modelBuilder.Entity<Staffer>(e =>
+        {
+            e.ToTable(staff);
+            e.Property(s => s.Id).HasColumnName("id");
+            e.Property(s => s.FirmId).HasColumnName("firm_id");
+            e.Property(s => s.Email).HasColumnName("email");
+        });
+    }
+}
+
+/// <summary>Its staff isolated on their key to the firm, the firm's own scope.</summary>
+internal sealed class FirmsDb(DbContextOptions<FirmsDb> options) : FirmsBase(options, "firms", "firm_staff");
+
+/// <summary>Its staff isolated on their own ids, which name no firm.</summary>
+internal sealed class OwnFirmsDb(DbContextOptions<OwnFirmsDb> options) : FirmsBase(options, "own_firms", "own_firm_staff");
 
 /// <summary>Two operations taking turns over one member: one has read it, the other has committed.</summary>
 internal static class Interleave

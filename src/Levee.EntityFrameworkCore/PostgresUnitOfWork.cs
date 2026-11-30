@@ -673,7 +673,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 var mapped = childPolicies.Select(p => Mapped(p, held)).ToList();
                 bool Same(Policy a, Policy b) => a.Name == b.Name && a.Command == b.Command && a.Permissive == b.Permissive && a.Roles == b.Roles
                     && a.Columns.SequenceEqual(b.Columns, StringComparer.Ordinal) && a.Using == b.Using && a.Check == b.Check;
-                if (mapped.Count != rootPolicies.Count || !rootPolicies.All(r => mapped.Any(m => Same(r, m))))
+                // Each column a child's policy reads is one of its key's to the root, so it's the root's scope by the key, never a
+                // column of the child's own that only shares the root's name (a root whose scope is its id, a child on its own id).
+                var keyed = held is null || childPolicies.All(p => p.Columns.All(c => held.Child.Contains(c, StringComparer.Ordinal)));
+                if (!keyed || mapped.Count != rootPolicies.Count || !rootPolicies.All(r => mapped.Any(m => Same(r, m))))
                 {
                     refusals.Add(scope.Count > 0 ? PostgresChecks.ChildPolicies.Format(found) : PostgresChecks.ChildNotShared.Format(found));
                 }
