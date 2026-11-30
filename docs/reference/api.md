@@ -210,7 +210,7 @@ there to write it with.
 - `EnqueueAsync(Levee.IOperation! operation, Levee.JobOptions? options, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Enqueued>>!`
 - `StartAsync<TInput>(TInput input, Levee.JobOptions? options, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Enqueued>!`
 
-**`Levee.IOperation`**: A capability of the platform. Declared with `OperationAttribute`; handled by exactly one handler.
+**`Levee.IOperation`**
 
 **`Levee.IOperationHandler<TOperation, TResult>`**
 
@@ -219,6 +219,8 @@ there to write it with.
 **`Levee.IOperationOutcome`**: Told how every dispatched operation ended, after its unit of work committed or rolled back, in a DI scope of its own: so what it keeps of a refusal isn't rolled back with it. To keep something, it dispatches an operation of its own.
 
 - `RecordAsync(Levee.OperationOutcome! outcome, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
+
+**`Levee.IOperation<TResult>`**: A capability of the platform. Declared with `OperationAttribute`; handled by exactly one handler.
 
 **`Levee.IProcess<TInput>`**: A process: long-running work an operation starts (an agent's turn that runs for minutes, a backfill between pauses), run as a job, outside any transaction. It reaches the app only by sending operations, as the caller that started it and in the scope it was started in, so each one commits on its own and nothing is held open while it waits. A run that's retried or snoozed starts again from the top, and resumes where it was through its steps (`ProcessContext.StepAsync`): each one done is answered from its record, not done again. Implemented in Application, its I/O through ports; started with `IJobs.StartAsync`.
 
@@ -234,15 +236,18 @@ there to write it with.
 
 - `ScopeKey { get; } -> string!`
 
-**`Levee.ISubscription<TItem>`**: A stream of `TItem`: what changed, as it happens. Declared like an operation and authorized and scoped once, as it opens; it only reads, holds no transaction, and is projected as server-sent events.
-
 **`Levee.ISubscriptionHandler<TSubscription, TItem>`**: Streams a subscription's items, for as long as its caller reads them. It holds no transaction: to read data, dispatch an operation.
 
 - `SubscribeAsync(TSubscription subscription, Levee.SubscriptionContext! context, System.Threading.CancellationToken ct) -> System.Collections.Generic.IAsyncEnumerable<TItem>!`
 
+**`Levee.ISubscription<TItem>`**: A stream of `TItem`: what changed, as it happens. Declared like an operation and authorized and scoped once, as it opens; it only reads, holds no transaction, and is projected as server-sent events.
+
 **`Levee.IVersionedOperation`**: An edit made against the version of an aggregate its caller saw, its precondition: the root it names (`IVersionedOperation.RootId`) loaded at any other version refuses the edit as `LeveeErrors.Stale` before its handler acts on it, and is written only if it's still at that version. Implemented as `IVersionedOperation`, explicitly over positional parameters, as `IScopedOperation` is, on an operation that writes (LEVEE114).
 
 - `ExpectedVersion { get; } -> uint`: The root's version as the caller read it: a view's `Version`.
+
+**`Levee.IVersionedOperation<TId>`**: An `IVersionedOperation` that names the root it edits by that root's own id: the type of its key, which keys that one root alone (a typed id in Kernel, when two roots share a key type). Start refuses an id that keys no root, or more than one.
+
 - `RootId { get; } -> TId`: The id of the one root the edit changes.
 
 **`Levee.Idempotency`**

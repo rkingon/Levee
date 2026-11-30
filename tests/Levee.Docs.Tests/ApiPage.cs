@@ -154,7 +154,31 @@ internal static partial class ReferencePages
         }
 
         /// <summary>A type's name without its generic parameters, as its doc id has it before the arity.</summary>
-        public static string Bare(string type) => GenericArgs().Replace(type, "");
+        public static string Bare(string type)
+        {
+            // Each generic type's parameters as its doc id writes them, by count: IOperation<TResult> is IOperation`1, never IOperation.
+            var named = new StringBuilder();
+            for (var i = 0; i < type.Length; i++)
+            {
+                if (type[i] != '<')
+                {
+                    named.Append(type[i]);
+                    continue;
+                }
+                var (depth, count) = (0, 1);
+                for (; i < type.Length; i++)
+                {
+                    depth += type[i] == '<' ? 1 : type[i] == '>' ? -1 : 0;
+                    count += depth == 1 && type[i] == ',' ? 1 : 0;
+                    if (depth == 0)
+                    {
+                        break;
+                    }
+                }
+                named.Append(CultureInfo.InvariantCulture, $"`{count}");
+            }
+            return named.ToString();
+        }
 
         private static int TopLevel(string text, char c)
         {
@@ -261,7 +285,7 @@ internal static partial class ReferencePages
                     {
                         if (parameter.Attribute("name")?.Value is { } named && Text(parameter) is { Length: > 0 } means)
                         {
-                            docs._parameters[(Arity().Replace(id[2..], ""), named)] = means;
+                            docs._parameters[(id[2..], named)] = means;
                         }
                     }
                 }
@@ -272,7 +296,7 @@ internal static partial class ReferencePages
                 var kind = id[..1];
                 var body = id[2..];
                 var open = body.IndexOf('(', StringComparison.Ordinal);
-                var member = Arity().Replace(open < 0 ? body : body[..open], "");
+                var member = MethodArity().Replace(open < 0 ? body : body[..open], "");
                 var parameters = open < 0 ? [] : DocParameters(body[(open + 1)..^1]);
                 if (kind == "T")
                 {
@@ -358,6 +382,10 @@ internal static partial class ReferencePages
 
         [GeneratedRegex("`+\\d+")]
         private static partial Regex Arity();
+
+        // A generic method's type parameters, ``1: its name is the method's alone, as the API's line names it.
+        [GeneratedRegex("``\\d+")]
+        private static partial Regex MethodArity();
 
         [GeneratedRegex("\\{[^{}]*(\\{[^{}]*\\}[^{}]*)*\\}")]
         private static partial Regex Braces();

@@ -123,7 +123,8 @@ the same point and read back with `IBilledSends`.
 ### Documentation
 - An API reference: [API](docs/reference/api.md) lists every public type and member of each package, its signature as
   its `PublicAPI.*.txt` tracks it and its summary from its XML docs, generated and held to the code by
-  `tests/Levee.Docs.Tests`, in the site's Reference and in `llms-full.txt`. The brief, its Needs page and the scaffold's
+  `tests/Levee.Docs.Tests`, in the site's Reference and in `llms-full.txt`. A generic type is its own entry beside its
+  namesake (`IOperation` and `IOperation<TResult>`). The brief, its Needs page and the scaffold's
   `AGENTS.md` point at it. Every library package now ships its XML docs. In the alpha.5 trial both agents read Levee's
   source for signatures, and one wrote a reflection dumper since the docs listed none.
 - A vendor's send id is made by the operation that decides to send and carried through, never built in the handler that
