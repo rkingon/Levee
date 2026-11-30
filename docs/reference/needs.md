@@ -85,7 +85,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### A fact the operation itself doesn't say (First Invoice Sent, a trial converted)
 
-- `[ProductEvent]`: A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new FirstInvoiceSent(...)): in a write it commits with the audit, and a rollback sends nothing. Never a name and a bag of properties. ([LEVEE119](../rules.md#levee119-a-product-event-is-declared-never-improvised))
+- `[ProductEvent]`: A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new FirstInvoiceSent(...)): in a write it commits with the audit, and a rollback sends nothing. Only for what no operation says (a milestone): never an event restating its own operation (InvoiceIssued beside invoices.issue), which is already its event. Never a name and a bag of properties. ([LEVEE119](../rules.md#levee119-a-product-event-is-declared-never-improvised))
 
 ### A job that runs as its enqueuer is now (their roles today, not at enqueue)
 
@@ -192,7 +192,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### Product analytics: what every caller did, without instrumenting each screen
 
-- `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => o.ConnectionString = &lt;the drain role's>) and an IEventDrain: every operation is an event, nothing tracked by hand; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. Rename or leave one out with [ProductEvent] on the operation. ([Product events](../events.md))
+- `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.ConnectionString = &lt;the drain role's>; o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is already an event, nothing tracked by hand for what an operation does; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. The company's staff are left out by their principal's SubjectKind.Operator in the drain's filter, never a flag of the app's own; a warehouse's drain is never filtered to declared events alone. Rename or leave one out with [ProductEvent] on the operation. ([Product events](../events.md))
 
 ### Seeing what the platform serves (every operation, its input, result and errors)
 

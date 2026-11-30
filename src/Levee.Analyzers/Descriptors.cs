@@ -334,6 +334,10 @@ internal static class Descriptors
         "LEVEE119", "A product event is declared, never improvised",
         "ProductEvent.{0} is compared to \"{1}\", a name written by hand: a typo compiles, and renaming the operation or its [ProductEvent] passes the comparison by without a word. Fix: ask by type, e.Is<IssueInvoice>() (an operation, or a [ProductEvent] record), or select it on the drain, o.Filter.On<IssueInvoice>()");
 
+    public static readonly DiagnosticDescriptor EventKindByName = Rule(
+        "LEVEE119", "A product event is declared, never improvised",
+        "ProductEvent.{0} is compared to \"{1}\", a kind written by hand: a typo compiles, and the filter it's in keeps or leaves out everything without a word. Fix: select by Levee's enum on the drain, o.Filter.WithoutSubjects(SubjectKind.Operator), which leaves out the platform's own operators (the company's staff) as their principal declares them, never a flag of the app's own");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [

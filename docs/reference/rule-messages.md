@@ -396,3 +396,7 @@ context.Track is handed …, …: an event is a type, so the catalog names it, d
 ```text wrap
 ProductEvent.… is compared to "…", a name written by hand: a typo compiles, and renaming the operation or its [ProductEvent] passes the comparison by without a word. Fix: ask by type, e.Is<IssueInvoice>() (an operation, or a [ProductEvent] record), or select it on the drain, o.Filter.On<IssueInvoice>()
 ```
+
+```text wrap
+ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, and the filter it's in keeps or leaves out everything without a word. Fix: select by Levee's enum on the drain, o.Filter.WithoutSubjects(SubjectKind.Operator), which leaves out the platform's own operators (the company's staff) as their principal declares them, never a flag of the app's own
+```

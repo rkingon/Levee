@@ -311,6 +311,18 @@ public sealed class EventObservationTests
     }
 
     [Fact]
+    public void A_drain_leaves_out_what_operators_did_and_keeps_every_other_subjects_and_no_ones()
+    {
+        var filter = new DrainFilter().WithoutSubjects(SubjectKind.Operator);
+        ProductEvent By(string? kind) => new() { EventId = "1", Source = "committed", Kind = "operation", Event = "x", At = default, SubjectKind = kind };
+
+        Assert.False(filter.Takes(By("operator")));
+        Assert.All(new[] { "user", "anonymous", "system", null }, kind => Assert.True(filter.Takes(By(kind))));
+        Assert.True(new DrainFilter().Takes(By("operator")));
+        Assert.True(filter.Takes(By("operator") with { Kind = ObservedFacts.DroppedKind }));
+    }
+
+    [Fact]
     public void A_batch_is_named_by_its_drain_source_and_first_event_so_a_retry_overwrites_it()
     {
         ProductEvent Event(string id) => new() { EventId = id, Source = "committed", Kind = "operation", Event = "x", At = default };

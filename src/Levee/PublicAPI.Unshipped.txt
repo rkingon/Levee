@@ -30,6 +30,7 @@ Levee.BilledSend.Status.get -> int?
 Levee.BilledSend.Status.init -> void
 Levee.BilledSend.Subject.get -> string!
 Levee.BilledSend.Subject.init -> void
+Levee.DrainFilter.WithoutSubjects(params Levee.SubjectKind[]! kinds) -> Levee.DrainFilter!
 Levee.IBilledSends
 Levee.IBilledSends.ListAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!>!
 override Levee.BilledSend.Equals(object? obj) -> bool

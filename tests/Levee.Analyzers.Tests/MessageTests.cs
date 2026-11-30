@@ -154,10 +154,19 @@ public sealed class MessageTests
     [Fact]
     public void An_events_name_compared_by_hand_is_told_to_ask_by_type()
     {
-        var fix = Fix("LEVEE119", "is compared to");
+        var fix = Fix("LEVEE119", "a name written by hand");
 
         Assert.StartsWith("Fix: ask by type, e.Is<IssueInvoice>()", fix, StringComparison.Ordinal);
         Assert.Contains("o.Filter.On<IssueInvoice>()", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_subjects_kind_compared_by_hand_is_told_to_leave_it_out_by_the_enum()
+    {
+        var fix = Fix("LEVEE119", "a kind written by hand");
+
+        Assert.StartsWith("Fix: select by Levee's enum on the drain, o.Filter.WithoutSubjects(SubjectKind.Operator)", fix, StringComparison.Ordinal);
+        Assert.Contains("never a flag of the app's own", fix, StringComparison.Ordinal);
     }
 
     private static string Fix(string id, string? saying = null)

@@ -312,6 +312,19 @@ public sealed class ProductEventTests
         Assert.All(refused, r => Assert.StartsWith($"ProductEvent.{property} is compared to \"", Message(r), StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("e.SubjectKind != \"operator\"")]
+    [InlineData("e is { SubjectKind: \"operator\" }")]
+    [InlineData("string.Equals(e.SubjectKind, \"operator\")")]
+    public async Task A_drain_leaves_out_a_kind_of_subject_by_Levees_enum_never_its_text(string expression)
+    {
+        var output = await Compile("Adapter", Drain.Replace("{0}", expression, StringComparison.Ordinal));
+
+        var refused = Assert.Single(output.Errors, e => e.Id == "LEVEE119");
+        Assert.StartsWith("ProductEvent.SubjectKind is compared to \"operator\", a kind written by hand", Message(refused), StringComparison.Ordinal);
+        Assert.Contains("Fix: select by Levee's enum on the drain, o.Filter.WithoutSubjects(SubjectKind.Operator)", Message(refused), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_switch_statement_on_an_events_name_is_refused_at_each_case()
     {
@@ -343,6 +356,8 @@ public sealed class ProductEventTests
     [InlineData("e.Event.Length == 3")]
     [InlineData("e.Operation is null")]
     [InlineData("e is { Kind: \"operation\" }")]
+    [InlineData("e.SubjectKind == null")]
+    [InlineData("new DrainFilter().WithoutSubjects(SubjectKind.Operator)")]
     public async Task Asking_by_type_or_reading_another_member_is_no_comparison_by_name(string expression)
     {
         var output = await Compile("Adapter", Drain.Replace("{0}", expression, StringComparison.Ordinal));

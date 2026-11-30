@@ -1335,8 +1335,10 @@ So the build holds four things:
 - **On an operation**, a name is never empty, and never given with `Ignore = true`.
 - **A drain asks an event what it is by type**: `e.Is<IssueInvoice>()`, or `o.Filter.On<IssueInvoice>()` on the
   drain, never `ProductEvent.Operation` or `ProductEvent.Event` compared to a name written by hand (`==`, `Equals`, a
-  pattern, a switch). A typo compiles, and renaming the operation or its event passes the comparison by. A test may
-  compare them: asserting the names its events go by is what it's for.
+  pattern, a switch). A typo compiles, and renaming the operation or its event passes the comparison by. Nor is
+  `ProductEvent.SubjectKind` compared to a kind's text: the platform's own operators (the company's staff) are left out
+  by `o.Filter.WithoutSubjects(SubjectKind.Operator)`, as their principal declares them. A test may compare them:
+  asserting the names its events go by is what it's for.
 
 Wrong: a name and a bag of properties, tracked as an event.
 

@@ -13,6 +13,13 @@ sends itself (an internal operation sent from Composition before the call) can d
 the same point and read back with `IBilledSends`.
 
 ### Levee
+- `DrainFilter.WithoutSubjects(SubjectKind.Operator)` leaves the platform's own operators (the company's staff) out of a
+  drain, as their principal declares them; an event no principal ran is kept. LEVEE119 refuses `ProductEvent.SubjectKind`
+  compared to a kind's text, with that as its fix, as it refuses an operation's name compared by hand. The events guide
+  and the brief lead with what's already there: every operation is its event, `Track` only for a milestone, staff left
+  out by their kind. In the alpha.5 trial one agent tracked events restating its operations, filtered its warehouse to
+  them alone (so no operation reached it) and kept a flag of its own to leave staff out; the other compared the kind's
+  text by hand.
 - `IBilledSends.ListAsync(from, to, ct)`, a port a handler takes: every billed vendor send Levee.Http recorded in the
   range, oldest first, read in the operation's own transaction and scope (`BilledSend`: its send id, when, the provider,
   action, operation and subject, its `BilledOutcome` (`Unknown`, `Answered`, `Failed`), the vendor's status or Levee's
