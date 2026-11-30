@@ -298,12 +298,13 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     {
         var told = false;
         var reading = items.GetAsyncEnumerator(ct);
-        await using (reading)
+        Task<bool>? next = null;
+        try
         {
             while (true)
             {
                 // Awaited as the stream's reader, outside it: the handler's own code stays where its subscription is current.
-                var next = reading.MoveNextAsync().AsTask();
+                next = reading.MoveNextAsync().AsTask();
                 if (!told && !next.IsCompleted)
                 {
                     await Task.WhenAny(next, follow.Following);
@@ -317,6 +318,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 {
                     yield break;
                 }
+                next = null;
                 if (!told && follow.Follows)
                 {
                     told = true;
@@ -324,6 +326,21 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 }
                 yield return reading.Current;
             }
+        }
+        finally
+        {
+            // A reader that stops at the marker leaves the stream mid-read: it ends (cancelled with its reader) before it's disposed.
+            if (next is { IsCompleted: false })
+            {
+                try
+                {
+                    await next;
+                }
+                catch (Exception e) when (e is OperationCanceledException or OperationFailedException)
+                {
+                }
+            }
+            await reading.DisposeAsync();
         }
     }
 
