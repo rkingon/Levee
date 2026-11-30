@@ -132,12 +132,12 @@ public sealed class ProductEventAnalyzer : DiagnosticAnalyzer
         };
         if (named is not null && name is not null)
         {
+            var receiver = Receiver(named, context.Operation);
             if (Kinds.Contains(named.Property.Name))
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.EventKindByName, context.Operation.Syntax.GetLocation(), named.Property.Name, name));
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.EventKindByName, context.Operation.Syntax.GetLocation(), named.Property.Name, name, receiver));
                 return;
             }
-            var receiver = named.Instance is { Syntax: { } of } and not IConditionalAccessInstanceOperation ? of.ToString() : "<yourEvent>";
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.EventByName, context.Operation.Syntax.GetLocation(), named.Property.Name, name,
                 receiver, Named(context.Compilation, name) ?? "<YourOperation>"));
         }
@@ -184,6 +184,33 @@ public sealed class ProductEventAnalyzer : DiagnosticAnalyzer
             IPatternCaseClauseOperation { Parent: ISwitchCaseOperation { Parent: ISwitchOperation choice } } => Property(choice.Value, productEvent),
             _ => null,
         };
+    }
+
+    /// <summary>
+    /// What the event was read from, as the code names it: the instance of a member read, or the value a pattern tests (its
+    /// own instance is the pattern's input, written nowhere).
+    /// </summary>
+    private static string Receiver(IPropertyReferenceOperation named, IOperation at)
+    {
+        if (named.Instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput })
+        {
+            for (var parent = at; parent is not null; parent = parent.Parent)
+            {
+                var tested = parent switch
+                {
+                    IIsPatternOperation test => test.Value,
+                    ISwitchExpressionOperation choice => choice.Value,
+                    ISwitchOperation choice => choice.Value,
+                    _ => null,
+                };
+                if (tested is { Syntax: { } value })
+                {
+                    return value.ToString();
+                }
+            }
+            return "<yourEvent>";
+        }
+        return named.Instance is { Syntax: { } of } and not IConditionalAccessInstanceOperation ? of.ToString() : "<yourEvent>";
     }
 
     /// <summary>The read of Operation, Event or SubjectKind, when the value reads that property of a <see cref="Levee.ProductEvent"/>.</summary>

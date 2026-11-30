@@ -127,7 +127,6 @@ public sealed class WebRoleTests
     [InlineData("StackExchange.Redis", true)]
     [InlineData("Microsoft.AspNetCoreX", true)]
     [InlineData("OpenTelemetryX", true)]
-    [InlineData("Levee.Testing", true)]
     public async Task A_webs_packages_are_ASP_NET_Core_Levee_Client_and_OpenTelemetry(string package, bool refused)
     {
         var library = await Probe.CompileAsync(new Probe.Settings(""), "public static class Library;", package);
@@ -135,6 +134,16 @@ public sealed class WebRoleTests
         var output = await Probe.CompileAsync("Web", "public static class Mine;", "App", Levee, library.Reference());
 
         Assert.Equal(refused, Messages(output, "LEVEE008").Any(m => m.StartsWith($"A Web project may not reference {package}: a web is ASP.NET Core", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_web_that_references_Levee_Testing_is_refused_as_every_role_but_a_tests_is()
+    {
+        var library = await Probe.CompileAsync(new Probe.Settings(""), "public static class Library;", "Levee.Testing");
+
+        var output = await Probe.CompileAsync("Web", "public static class Mine;", "App", Levee, library.Reference());
+
+        Assert.Contains(Messages(output, "LEVEE002"), m => m.StartsWith("A Web project may not reference Levee.Testing", StringComparison.Ordinal));
     }
 
     [Theory]
