@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Levee.Cli;
@@ -42,12 +41,26 @@ internal static partial class GenerateLive
             {page} is written: {live.Where} follows {subscription.Name} in {web.Project}, its list {list.Name}'s. Next:
               dotnet levee dev                   # then open {live.SamplePath}: a write that signals what {subscription.Name} watches pushes the list again{tests}
             """);
-        foreach (var missing in live.Unsampled)
-        {
-            output.WriteLine($"  Its test's {item?.Name} leaves {missing} null, which this can't write a value of: give it one in {plan.Display(live.TestFile)} before running it.");
-        }
+        Holes(live.Samples, plan.Display(live.TestFile), output);
         return Task.FromResult(0);
     }
+
+    /// <summary>Each value the test's fixtures call a method for, which throws until it's written: what to write, and where.</summary>
+    internal static void Holes(Samples samples, string test, TextWriter output)
+    {
+        foreach (var hole in samples.Holes)
+        {
+            output.WriteLine($"  Its test has no value of {hole.Member}: {hole.Why}. Fix: write {hole.Method} in {test}, returning the JSON the platform writes for one.");
+        }
+    }
+
+    /// <summary>A fixture's declaration: a constant, or a property where a hole's method makes part of it.</summary>
+    internal static string Fixture(string name, string json) => Samples.CSharp(json) is var (expression, constant) && constant
+        ? $"private const string {name} = {expression};"
+        : $"private static string {name} => {expression};";
+
+    /// <summary>A subscription's stream as the platform writes it: its opening read, its end, then a change.</summary>
+    internal static string Events(string opening, string change) => $"data: {opening}\n\nevent: following\ndata:\n\ndata: {change}\n\n";
 
     /// <summary>The line <c>generate web</c> and <c>generate operation --subscription</c> end with: the command that writes a live page.</summary>
     internal static string Hint(WebApp app, string? web, string? subscription = null)
@@ -203,7 +216,7 @@ internal static partial class GenerateLive
 
         public string TestFile { get; private set; } = "";
 
-        public List<string> Unsampled { get; } = [];
+        public Samples Samples { get; } = new(contracts);
 
         private string Display(string path) => System.IO.Path.GetRelativePath(app.Root, path).Replace(System.IO.Path.DirectorySeparatorChar, '/');
 
@@ -466,11 +479,11 @@ internal static partial class GenerateLive
                 public sealed class {{page}}PageTests : IAsyncDisposable
                 {
                     // What {{listName}} answers, as the platform writes it: one item, then two.
-                    private const string One = """{{one}}""";
-                    private const string Two = """{{two}}""";
+                    {{Fixture("One", one)}}
+                    {{Fixture("Two", two)}}
 
                     // What {{watchName}} streams: its opening read (an item the page rendered), its end, then a change.
-                    private const string Changes = "data: {{Escaped(Item(1))}}\n\nevent: following\ndata:\n\ndata: {{Escaped(Item(2))}}\n\n";
+                    {{Fixture("Changes", Events(Item(1), Item(2)))}}
 
                     private readonly StubPlatform _platform = new();
                     private readonly WebApplicationFactory<{{web.Project}}.Entry> _web;
@@ -511,19 +524,18 @@ internal static partial class GenerateLive
                         Assert.Equal(2, stream.Split("event: {{Kebab(page)}}\n").Length);
                         {{Shows("stream", 2)}}
                         Assert.Equal(["{{watchName}}/events", "{{listName}}"], _platform.Sent);
-                    }
+                    }{{Samples.Methods("    ")}}
                 }
 
                 """";
         }
 
-        private static string Escaped(string json) => json.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
 
         /// <summary>The list's answer of <paramref name="count"/> items.</summary>
         private string Items(int count) => "[" + string.Join(",", Enumerable.Range(1, count).Select(Item)) + "]";
 
         /// <summary>The <paramref name="n"/>th item as the platform writes it: each member it can make a value of, camelCase.</summary>
-        private string Item(int n) => item is null ? "{}" : contracts.Sample(item, n, Unsampled) ?? "{}";
+        private string Item(int n) => item is null ? "{}" : Samples.Of(item, n);
 
         /// <summary>A marker member's value as the list shows it.</summary>
         private static string Plain(ContractTypes.Member m, int n) => m.Type switch
@@ -549,232 +561,4 @@ internal static partial class GenerateLive
 
     [GeneratedRegex(@"^@using\s+([\w.]+)\s*$", RegexOptions.Multiline)]
     private static partial Regex Using();
-}
-
-/// <summary>The types an app's Contracts project declares, read from its source as the generators write them: names, members, bases.</summary>
-internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> types)
-{
-    internal sealed record Member(string Type, string Name);
-
-    /// <summary>
-    /// A declared type: its positional members (null when it has none in parentheses), every member (positional, then public
-    /// properties), its bases, the [Operation] before it, and an enum's first member.
-    /// </summary>
-    internal sealed record Type(string Name, string Namespace, string Kind, IReadOnlyList<Member>? Positional, IReadOnlyList<Member> Members, string Bases,
-        string Attribute, string? FirstValue, string Body)
-    {
-        /// <summary>The type argument of <paramref name="generic"/> among its bases, spaces removed: NoteView for ISubscription&lt;NoteView&gt;.</summary>
-        public string? Generic(string generic)
-        {
-            var at = Regex.Match(Bases, $@"(?<!\w){Regex.Escape(generic)}\s*<");
-            if (!at.Success)
-            {
-                return null;
-            }
-            var depth = 0;
-            for (var i = at.Index + at.Length - 1; i < Bases.Length; i++)
-            {
-                depth += Bases[i] switch { '<' => 1, '>' => -1, _ => 0 };
-                if (depth == 0)
-                {
-                    return Regex.Replace(Bases[(at.Index + at.Length)..i], @"\s+", "");
-                }
-            }
-            return null;
-        }
-
-        /// <summary>The operation's name, its [Operation]'s first argument.</summary>
-        public string? Operation => Literals().ElementAtOrDefault(0);
-
-        /// <summary>What the caller needs, its [Operation]'s second argument.</summary>
-        public string? Access => Literals().ElementAtOrDefault(1);
-
-        /// <summary>The member its scope key reads, for a record that's an IScopedOperation.</summary>
-        public string? ScopeKey => Regex.Match(Body, @"ScopeKey\s*=>\s*(\w+)") is { Success: true } key ? key.Groups[1].Value : null;
-
-        private IEnumerable<string> Literals() => Regex.Matches(Attribute, "\"((?:[^\"\\\\]|\\\\.)*)\"").Select(m => m.Groups[1].Value);
-    }
-
-    public IReadOnlyList<Type> Types { get; } = types;
-
-    public Type? Find(string name) => Types.FirstOrDefault(t => t.Name == name.Split('.')[^1]);
-
-    public static ContractTypes Read(string contracts)
-    {
-        var dir = Path.GetDirectoryName(contracts)!;
-        var found = new List<Type>();
-        foreach (var file in Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
-        {
-            var path = Path.GetRelativePath(dir, file).Replace('\\', '/');
-            if (path.StartsWith("bin/", StringComparison.Ordinal) || path.StartsWith("obj/", StringComparison.Ordinal))
-            {
-                continue;
-            }
-            var text = File.ReadAllText(file);
-            var ns = FileNamespace().Match(text) is { Success: true } n ? n.Groups[1].Value : "";
-            var from = 0;
-            foreach (Match declared in Declaration().Matches(text))
-            {
-                if (declared.Index < from)
-                {
-                    continue;
-                }
-                var at = declared.Index + declared.Length;
-                var kind = Regex.Replace(declared.Groups["kind"].Value, @"\s+", " ");
-                IReadOnlyList<Member>? positional = null;
-                var rest = text[at..];
-                var open = rest.TrimStart();
-                at += rest.Length - open.Length;
-                if (open.StartsWith('(') && Closing(text, at, '(', ')') is { } close)
-                {
-                    positional = Members(text[(at + 1)..close]);
-                    at = close + 1;
-                }
-                var end = text.IndexOfAny(['{', ';'], at);
-                end = end < 0 ? text.Length : end;
-                var bases = text[at..end].Trim().TrimStart(':').Trim();
-                var body = "";
-                if (end < text.Length && text[end] == '{' && Closing(text, end, '{', '}') is { } bodyEnd)
-                {
-                    body = text[(end + 1)..bodyEnd];
-                    end = bodyEnd;
-                }
-                var before = text[from..declared.Index];
-                var attribute = before.LastIndexOf("[Operation(", StringComparison.Ordinal) is var a and >= 0 ? before[a..] : "";
-                var properties = Property().Matches(body).Select(p => new Member(Regex.Replace(p.Groups["type"].Value, @"\s+", ""), p.Groups["name"].Value));
-                var first = kind == "enum" ? Regex.Match(body, @"^\s*(?:\[[^\]]*\]\s*)*(\w+)") is { Success: true } e ? e.Groups[1].Value : null : null;
-                found.Add(new(declared.Groups["name"].Value, ns, kind, positional, [.. positional ?? [], .. kind == "enum" ? [] : properties], bases, attribute, first, body));
-                from = end + 1;
-            }
-        }
-        return new(found);
-    }
-
-    /// <summary>Whether a member's type is a list of something, shown joined.</summary>
-    public static bool IsList(string type) => type.EndsWith("[]", StringComparison.Ordinal) || ListType().IsMatch(type);
-
-    public static string SampleGuid(int n) => $"00000000-0000-0000-0000-{n:D12}";
-
-    /// <summary>
-    /// <paramref name="type"/>'s <paramref name="n"/>th sample as the wire writes it, every member required: or null for a member
-    /// it can't make a value of (a value object, a type declared elsewhere), named in <paramref name="unsampled"/>.
-    /// </summary>
-    public string? Sample(Type type, int n, List<string> unsampled, int depth = 0)
-    {
-        var members = type.Members.Select(m => $"\"{JsonNamingPolicy.CamelCase.ConvertName(m.Name)}\":{Value(type, m, n, unsampled, depth)}");
-        return "{" + string.Join(",", members) + "}";
-    }
-
-    private string Value(Type owner, Member m, int n, List<string> unsampled, int depth)
-    {
-        var type = m.Type;
-        if (type.EndsWith('?'))
-        {
-            return "null";
-        }
-        if (IsList(type))
-        {
-            return "[]";
-        }
-        switch (type)
-        {
-            case "string":
-                return JsonSerializer.Serialize($"{m.Name} {n}");
-            case "Guid":
-                return $"\"{SampleGuid(n)}\"";
-            case "int" or "long" or "short" or "byte" or "decimal" or "double" or "float":
-                return n.ToString(CultureInfo.InvariantCulture);
-            case "bool":
-                return "true";
-            case "DateTimeOffset" or "DateTime":
-                return "\"2026-11-29T09:00:00+00:00\"";
-            case "DateOnly":
-                return "\"2026-11-29\"";
-            case "TimeOnly":
-                return "\"09:00:00\"";
-            case "TimeSpan":
-                return "\"00:05:00\"";
-        }
-        if (Find(type) is { } declared && depth < 3)
-        {
-            if (declared.Kind == "enum" && declared.FirstValue is { } value)
-            {
-                return $"\"{JsonNamingPolicy.CamelCase.ConvertName(value)}\"";
-            }
-            if (declared.Kind.StartsWith("record", StringComparison.Ordinal) && declared.Positional is not null && !Regex.IsMatch(declared.Attribute + declared.Body, @"\bValueObject\b"))
-            {
-                return Sample(declared, n, unsampled, depth + 1)!;
-            }
-        }
-        if (n == 1)
-        {
-            unsampled.Add($"{owner.Name}.{m.Name} ({type})");
-        }
-        return "null";
-    }
-
-    /// <summary>The members a record's parentheses declare: each one's type and name, its attributes and default aside.</summary>
-    private static List<Member> Members(string text)
-    {
-        var members = new List<Member>();
-        foreach (var part in Split(text))
-        {
-            var member = Regex.Replace(part, @"\[[^\]]*\]", "").Split('=')[0].Trim();
-            var space = member.LastIndexOf(' ');
-            if (space > 0)
-            {
-                members.Add(new(Regex.Replace(member[..space], @"\s+", ""), member[(space + 1)..]));
-            }
-        }
-        return members;
-    }
-
-    /// <summary>Text split at its commas outside brackets.</summary>
-    private static IEnumerable<string> Split(string text)
-    {
-        var depth = 0;
-        var start = 0;
-        for (var i = 0; i < text.Length; i++)
-        {
-            depth += text[i] switch { '<' or '(' or '[' => 1, '>' or ')' or ']' => -1, _ => 0 };
-            if (text[i] == ',' && depth == 0)
-            {
-                yield return text[start..i];
-                start = i + 1;
-            }
-        }
-        if (text[start..].Trim().Length > 0)
-        {
-            yield return text[start..];
-        }
-    }
-
-    private static int? Closing(string text, int open, char opening, char closing)
-    {
-        var depth = 0;
-        for (var i = open; i < text.Length; i++)
-        {
-            if (text[i] == opening)
-            {
-                depth++;
-            }
-            else if (text[i] == closing && --depth == 0)
-            {
-                return i;
-            }
-        }
-        return null;
-    }
-
-    [GeneratedRegex(@"^namespace\s+([\w.]+)", RegexOptions.Multiline)]
-    private static partial Regex FileNamespace();
-
-    [GeneratedRegex(@"\bpublic\s+(?:(?:sealed|partial|readonly|abstract|static)\s+)*(?<kind>record\s+struct|record\s+class|record|class|struct|enum)\s+(?<name>[A-Z]\w*)\b")]
-    private static partial Regex Declaration();
-
-    [GeneratedRegex(@"\bpublic\s+(?:required\s+)?(?<type>[\w.<>,?\[\] ]+?)\s+(?<name>[A-Z]\w*)\s*\{\s*get\b")]
-    private static partial Regex Property();
-
-    [GeneratedRegex(@"^(?:IReadOnlyList|IReadOnlyCollection|IEnumerable|IList|ICollection|List|ImmutableArray|ImmutableList|ISet|HashSet|IReadOnlySet)<")]
-    private static partial Regex ListType();
 }
