@@ -67,8 +67,7 @@ public sealed class BrowserTests(BuiltSample built, Browsers browsers)
         Assert.Empty(sample.Logged);
     }
 
-    [Theory(Skip = "A post fragment renders its region's fragment as its own call starts, so a slow write answers with the list from before it: fixed by fragments that load first (alpha.6's Load step)."),
-        MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
     public async Task A_post_fragment_whose_platform_call_is_slow_answers_with_what_its_call_did(string engine)
     {
         await using var sample = await OpenAsync(engine, new BrowserPlatform { PinDelay = TimeSpan.FromSeconds(1) });

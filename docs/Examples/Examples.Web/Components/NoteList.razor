@@ -1,9 +1,10 @@
 @* begin-snippet: web-fragment *@
 @attribute [Fragment("/{tenant}/notes/list")]
+@inherits Fragment<IReadOnlyList<NoteView>>
 @inject LeveeClient Platform
 
 <ul class="flex flex-col gap-2">
-    @foreach (var note in Notes ?? [])
+    @foreach (var note in Data)
     {
         <li class="rounded-card bg-card p-4 text-card-foreground shadow-card">
             <p>@note.Text</p>
@@ -13,15 +14,10 @@
 </ul>
 
 @code {
-    [CascadingParameter] public HttpContext Http { get; set; } = null!;
-
     [Parameter, EditorRequired] public string Tenant { get; set; } = "";
 
-    // Given by a page that already has them; otherwise the fragment asks.
-    [Parameter] public IReadOnlyList<NoteView>? Notes { get; set; }
-
-    // Sent as the page's caller; a failure ends the render, answered as the browser should see it.
-    protected override async Task OnInitializedAsync() =>
-        Notes ??= await Platform.SendAsync(new ListNotes(Tenant), Http.RequestAborted).OrFail();
+    // Sent as the page's caller before the list renders: the markup reads Data, loaded; a failure is answered as the browser should see it.
+    protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct) =>
+        Platform.SendAsync(new ListNotes(Tenant), ct);
 }
 @* end-snippet *@

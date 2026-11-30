@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Reflection;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 
 namespace Levee.Analyzers.Tests;
@@ -207,7 +209,8 @@ public sealed class MessageTests
         Assert.Contains("export default class XName extends LeveeElement", Fix("LEVEE025", "makes this web interactive"), StringComparison.Ordinal);
         Assert.Contains("a component marked [Fragment(\"/route\")]) that <HxRegion Get=\"@Name.For(...)\"> fetches", Fix("LEVEE025", "makes this web interactive"), StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeWeb<App>()", Fix("LEVEE025", "Razor Pages or MVC view"), StringComparison.Ordinal);
-        Assert.Contains("hx-trigger=\"load\"", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
+        Assert.Contains("<HxRegion Get=\"@SalesReport.For(Team)\"><p>Counting...</p></HxRegion>", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
+        Assert.Contains("@inherits Fragment<SalesView> and its LoadAsync", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
         Assert.Contains("ui/src/main.css, under @layer components", Fix("LEVEE026", "is scoped CSS"), StringComparison.Ordinal);
         Assert.Contains("@import \"./money.css\";", Fix("LEVEE026", "a stylesheet, from a script"), StringComparison.Ordinal);
         Assert.StartsWith("Fix: add ui/src/elements/{0}.ts (in the app's shared Web project when more than one web shows it), export default class {2} extends LeveeElement", Fix("LEVEE027", "nothing ever defines it"), StringComparison.Ordinal);
@@ -215,6 +218,18 @@ public sealed class MessageTests
         Assert.Contains("this.on({1}, 'type', listener)", Fix("LEVEE033"), StringComparison.Ordinal);
         Assert.StartsWith("Fix: a web that has to run it in the browser raises its budget, levee({{ scriptBudget: n }}) in ui/vite.config.ts", Fix("LEVEE034"), StringComparison.Ordinal);
         Assert.Contains("move the heavy element to a page of its own, so only that page loads it, or use a lighter library", Fix("LEVEE034"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_component_that_awaits_before_it_renders_is_told_to_load_first()
+    {
+        var fix = Fix("LEVEE036");
+
+        Assert.StartsWith("Fix: derive Fragment<TData> and load in LoadAsync, which ends before the one render", fix, StringComparison.Ordinal);
+        Assert.Contains("protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct) => Platform.SendAsync(new ListNotes(Tenant), ct)", fix, StringComparison.Ordinal);
+        Assert.Contains("the markup reads Data, never null", fix, StringComparison.Ordinal);
+        Assert.Contains("a post's validation failure (or return Refuse(\"text\", \"...\")) is its form's Refused, 422", fix, StringComparison.Ordinal);
+        Assert.Contains("a component that sends nothing does its work in OnInitialized", fix, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -299,6 +314,114 @@ public sealed class MessageTests
 
         Assert.Contains("never a shadow root or an element made with document.createElement", fix, StringComparison.Ordinal);
         Assert.Contains("template.content.cloneNode(true)", fix, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Shapes a rule refuses, as they'd be written: an instruction showing one sends whoever follows it to the next build
+    /// error, and they stop trusting the rest. What a rule allows (hx-target="this", an addEventListener given its signal) and
+    /// a shape named only to say it's not (no @rendermode) aren't matches.
+    /// </summary>
+    private static readonly (string Rule, Regex Shape)[] Refused =
+    [
+        ("LEVEE035", new(@"\b(data-)?hx-(get|post|put|patch|delete|trigger|select|swap)\s*=")),
+        ("LEVEE035", new(@"\b(data-)?hx-target\s*=\s*[""'](?!this[""']|closest [a-z]+-[a-z0-9-]+[""'])")),
+        ("LEVEE035", new(@"\bsse-(connect|swap)\s*=")),
+        ("LEVEE035", new(@"FragmentUrl\.FromRoute\(")),
+        ("LEVEE032", new(@"(?<![\w.])fetch\(|\bnew (XMLHttpRequest|EventSource|WebSocket)\(|sendBeacon\(")),
+        ("LEVEE031", new(@"\.(innerHTML|outerHTML)\b|insertAdjacentHTML\(|document\.write\(|new DOMParser\(|attachShadow\(|createElement\(")),
+        ("LEVEE033", new(@"\b(document|window|globalThis)(\.body)?\.addEventListener\((?![^)]*\bsignal\b)")),
+        ("LEVEE029", new(@"customElements\.define\(")),
+        ("LEVEE026", new(@"\w\.razor\.css\b|(?<!@)\bimport\s+['""][^'""]+\.css['""]")),
+        ("LEVEE025", new(@"\[StreamRendering(\(true\))?\]|@rendermode\s+\w|blazor\.(web|server|webassembly)\.js[""']|\bAddInteractive\w+\(|RenderMode\.Interactive")),
+        ("LEVEE036", new(@"override\s+(async\s+)?Task\s+On(Initialized|ParametersSet)Async|\bin On(Initialized|ParametersSet)Async\b")),
+    ];
+
+    private static IEnumerable<string> RefusedIn(string text) =>
+        Refused.Where(r => r.Shape.IsMatch(text)).Select(r => $"{r.Rule}'s {r.Shape.Match(text).Value}");
+
+    public static TheoryData<string, string> Fixes()
+    {
+        var fixes = new TheoryData<string, string>();
+        foreach (var rule in Rules)
+        {
+            var message = rule.MessageFormat.ToString(CultureInfo.InvariantCulture);
+            var at = message.IndexOf("Fix: ", StringComparison.Ordinal);
+            fixes.Add($"{rule.Id}: {message[..Math.Min(message.Length, 60)]}", at < 0 ? "" : message[at..]);
+        }
+        // What Levee's Vite plugin says, the descriptors' messages as the build writes them for it.
+        using var plugin = JsonDocument.Parse(File.ReadAllText(Path.Combine(Root(), "src", "Levee.Web", "ui", "rules.json")));
+        foreach (var rule in plugin.RootElement.EnumerateObject())
+        {
+            var message = rule.Value.GetProperty("message").GetString()!;
+            fixes.Add($"rules.json's {rule.Name}", message[message.IndexOf("Fix: ", StringComparison.Ordinal)..]);
+        }
+        // What dotnet levee brief tells an agent to write in a web.
+        foreach (var brief in typeof(global::Levee.Web.LeveeResults).Assembly.GetTypes().SelectMany(t => t.GetCustomAttributesData())
+            .Where(a => a.AttributeType.FullName == "Levee.BriefAttribute"))
+        {
+            fixes.Add($"the brief {brief.ConstructorArguments[0].Value}", (string)brief.NamedArguments.Single(a => a.MemberName == "Shape").TypedValue.Value!);
+        }
+        return fixes;
+    }
+
+    [Theory]
+    [MemberData(nameof(Fixes))]
+    public void A_fix_shows_no_shape_another_rule_refuses(string fix, string text)
+    {
+        Assert.True(!RefusedIn(text).Any(), $"{fix} shows {string.Join(", ", RefusedIn(text))}: {text}");
+    }
+
+    [Fact]
+    public void A_rules_right_shape_is_one_no_rule_refuses()
+    {
+        var rules = File.ReadAllText(Path.Combine(Root(), "docs", "rules.md"));
+        var shown = new List<string>();
+        foreach (Match block in Regex.Matches(rules, @"^```\w*\n(?<code>.*?)^```", RegexOptions.Multiline | RegexOptions.Singleline))
+        {
+            var right = true;
+            var part = new List<string>();
+            foreach (var line in block.Groups["code"].Value.Split('\n'))
+            {
+                // A block that shows both says which is which in a comment opening the line: // Wrong, @* Right *@.
+                if (Regex.Match(line, @"^\s*(//|@\*|/\*|<!--|#)\s*(?<which>Wrong|Right)\b") is { Success: true } marker)
+                {
+                    right = marker.Groups["which"].Value == "Right";
+                    continue;
+                }
+                if (right)
+                {
+                    part.Add(line);
+                }
+            }
+            shown.AddRange(RefusedIn(string.Join('\n', part)).Select(r => $"{r} in {block.Value[..Math.Min(block.Value.Length, 80)]}"));
+        }
+
+        Assert.Empty(shown);
+    }
+
+    [Fact]
+    public void The_scan_finds_what_it_holds_fixes_to()
+    {
+        // The shapes a trial met in a Fix, and the ones the rules allow, so the scan above can't pass by finding nothing.
+        Assert.Contains(RefusedIn("""<section hx-get="/fragment" hx-trigger="load">"""), r => r.StartsWith("LEVEE035", StringComparison.Ordinal));
+        Assert.Contains(RefusedIn("@attribute [StreamRendering]"), r => r.StartsWith("LEVEE025", StringComparison.Ordinal));
+        Assert.Contains(RefusedIn("document.addEventListener('keydown', onKey)"), r => r.StartsWith("LEVEE033", StringComparison.Ordinal));
+        Assert.Contains(RefusedIn("protected override async Task OnInitializedAsync() =>"), r => r.StartsWith("LEVEE036", StringComparison.Ordinal));
+        Assert.Contains(RefusedIn("it sends through an @inject'ed LeveeClient in OnInitializedAsync"), r => r.StartsWith("LEVEE036", StringComparison.Ordinal));
+        Assert.Contains(RefusedIn("this.innerHTML = html; const r = await fetch(url);"), r => r.StartsWith("LEVEE031", StringComparison.Ordinal));
+        Assert.Contains(RefusedIn("const r = await fetch(url);"), r => r.StartsWith("LEVEE032", StringComparison.Ordinal));
+        Assert.Contains(RefusedIn("Notes.razor.css"), r => r.StartsWith("LEVEE026", StringComparison.Ordinal));
+        Assert.Empty(RefusedIn("""yours to write are hx-target="this" and hx-target="closest x-tag"; document.addEventListener('t', f, { signal }); htmx.ajax('get', url, { target }); no @rendermode, no blazor.web.js; morph:innerHTML; (sse-connect)"""));
+    }
+
+    private static string Root()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(dir!.FullName, "Levee.slnx")))
+        {
+            dir = dir.Parent;
+        }
+        return dir.FullName;
     }
 
     private static string Fix(string id, string? saying = null)

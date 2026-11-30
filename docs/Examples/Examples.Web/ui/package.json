@@ -8,6 +8,7 @@
     "htmx-ext-sse": "2.2.4",
     "htmx.org": "2.0.11",
     "idiomorph": "0.8.0",
+    "preact": "11.2.0",
     "sortablejs": "1.15.7"
   },
   "devDependencies": {

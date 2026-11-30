@@ -14,7 +14,7 @@ using Microsoft.Extensions.Options;
 namespace Levee.Web;
 
 [Brief("Pages a browser shows (a marketing site, the app, an admin)",
-    Shape = "A Web project (<LeveeRole>Web</LeveeRole>) referencing Levee.Web: AddLeveeWeb(), AddLeveeClient(LeveeCatalog.Catalog, ...) with the browser's credentials forwarded by a DelegatingHandler, then MapLeveeWeb<App>(). Its pages are Razor components rendered on the server; what changes after the first paint is a fragment (a component marked [Fragment(\"/route\")]) sending through the LeveeClient in OnInitializedAsync, wired by <HxRegion>, <HxForm> and <HxButton>. No handler, DbContext, HttpClient or vendor of its own.",
+    Shape = "A Web project (<LeveeRole>Web</LeveeRole>) referencing Levee.Web: AddLeveeWeb(), AddLeveeClient(LeveeCatalog.Catalog, ...) with the browser's credentials forwarded by a DelegatingHandler, then MapLeveeWeb<App>(). Its pages are Razor components rendered on the server; what changes after the first paint is a fragment (a component marked [Fragment(\"/route\")], @inherits Fragment<TData>) loading what it shows through the LeveeClient before it renders, wired by <HxRegion>, <HxForm> and <HxButton>. No handler, DbContext, HttpClient or vendor of its own.",
     Index = "a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, its endpoints sending through `LeveeClient`",
     Doc = "docs/web.md#You write")]
 public static class LeveeWebServiceCollectionExtensions

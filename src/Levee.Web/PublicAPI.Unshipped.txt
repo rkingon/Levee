@@ -3,6 +3,17 @@ Levee.Web.FormRefusal
 Levee.Web.FormRefusal.Fields.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
 Levee.Web.FormRefusal.For(string! field) -> string?
 Levee.Web.FormRefusal.Message.get -> string!
+Levee.Web.Fragment<TData>
+Levee.Web.Fragment<TData>.Data.get -> TData
+Levee.Web.Fragment<TData>.Fragment() -> void
+Levee.Web.Fragment<TData>.Http.get -> Microsoft.AspNetCore.Http.HttpContext!
+Levee.Web.Fragment<TData>.Http.set -> void
+Levee.Web.Fragment<TData>.Refused.get -> Levee.Web.FormRefusal?
+abstract Levee.Web.Fragment<TData>.LoadAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TData>>!
+override sealed Levee.Web.Fragment<TData>.OnInitializedAsync() -> System.Threading.Tasks.Task!
+override sealed Levee.Web.Fragment<TData>.OnParametersSetAsync() -> System.Threading.Tasks.Task!
+override sealed Levee.Web.Fragment<TData>.SetParametersAsync(Microsoft.AspNetCore.Components.ParameterView parameters) -> System.Threading.Tasks.Task!
+static Levee.Web.Fragment<TData>.Refuse(string! field, string! message) -> Levee.Error!
 Levee.Web.FragmentAttribute
 Levee.Web.FragmentAttribute.FragmentAttribute(string! route) -> void
 Levee.Web.FragmentAttribute.Method.get -> Levee.Web.FragmentMethod

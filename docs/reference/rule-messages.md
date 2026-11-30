@@ -286,7 +286,7 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ```
 
 ```text wrap
-… streams its render ([StreamRendering]): what it renders after its first await reaches the browser only as an update Blazor's script applies, and a Levee web loads none, so the page shows what it rendered before its data for good, a boosted navigation too. Fix: render the page at once, and what waits on the platform as a region that loads itself, <section hx-get="/fragment" hx-trigger="load">, its endpoint answering LeveeResults.Fragment<T>()
+… streams its render ([StreamRendering]): what it renders after its first await reaches the browser only as an update Blazor's script applies, and a Levee web loads none, so the page shows what it rendered before its data for good, a boosted navigation too. Fix: render the page at once, and what waits on the platform as a region that asks for itself once it's shown, around what it says meanwhile: <HxRegion Get="@SalesReport.For(Team)"><p>Counting...</p></HxRegion>, SalesReport a fragment that loads it (@attribute [Fragment("/{team}/reports/sales")] with @inherits Fragment<SalesView> and its LoadAsync, the markup reading Data)
 ```
 
 ```text wrap
@@ -375,6 +375,12 @@ ui/src/elements/….ts …. Fix: the file's name is its tag (a lowercase prefix,
 
 ```text wrap
 … makes a fragment's URL by hand, where nothing checks that a fragment answers it or that it carries the route's values. Fix: call the URL the build writes for the fragment, ProductList.For(team), on the component marked [Fragment("/{team}/products/list")]
+```
+
+## LEVEE036: A component loads what it shows before it renders
+
+```text wrap
+… overrides …, which static rendering doesn't wait for before it renders: the markup runs once before the await ends, so what it reads of the load is unloaded, a 500 against a real platform where a test whose stub answers at once passes. Fix: derive Fragment<TData> and load in LoadAsync, which ends before the one render: @inherits Fragment<IReadOnlyList<NoteView>> with protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct) => Platform.SendAsync(new ListNotes(Tenant), ct); the markup reads Data, never null; a failure is answered as .OrFail() is, and a post's validation failure (or return Refuse("text", "...")) is its form's Refused, 422; a component that sends nothing does its work in OnInitialized
 ```
 
 ## LEVEE101: Every operation has a handler

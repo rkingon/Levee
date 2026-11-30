@@ -936,8 +936,8 @@ app.MapLeveeWeb<App>();
 @* Wrong: the report streams in after </html>, where nothing applies it *@
 @attribute [StreamRendering]
 
-@* Right: the page is sent at once, and the report asks for itself once it's shown *@
-<section hx-get="/reports/sales" hx-trigger="load"><p>Counting...</p></section>
+@* Right: the page is sent at once, and the report, a fragment that loads it (LEVEE036), asks for itself once it's shown *@
+<HxRegion Get="@SalesReport.For(Team)"><p>Counting...</p></HxRegion>
 ```
 
 ## LEVEE026: A web's styles are Tailwind's, linked in the head
@@ -1181,6 +1181,39 @@ dictionary, an `object`), one sent as `target` or `elt` (htmx's own), and a reco
 <HxLive Stream="@($"/{Tenant}/notes/live")">
     <HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed" />
 </HxLive>
+```
+
+## LEVEE036: A component loads what it shows before it renders
+
+Static rendering doesn't wait for a component's `OnInitializedAsync` (or `OnParametersSetAsync`) before rendering it: a
+component whose override awaits renders as the await begins, and again once it ends, and only the last is sent. The first
+reads what the load hasn't answered yet, so markup that reads it (`Pong!.At`, `_notes.Count`) throws and the fragment
+answers 500. A test whose stubbed platform answers at once never sees it: the await ends before anything renders, so the
+trap passes its tests and fails against a real Host. In a project that references Levee.Web, what a component shows of
+the platform is loaded by `Fragment<TData>`: its `LoadAsync` ends before the one render, whose markup reads `Data`,
+loaded and never null. A failure is answered as `.OrFail()` is (the problem to htmx, the status to a whole page); a post
+fragment's validation failure, the platform's or the web's own (`return Refuse("text", "Write something first.")`), is
+its form's `Refused`, answered 422. A live page's stream renders what it pushes through the same load. The build refuses
+an override of `OnInitializedAsync` or `OnParametersSetAsync` on any component, whatever it awaits (`Fragment<TData>`
+seals both); a component that sends nothing does its work in `OnInitialized`. What it can't see is a component of the
+app's own that isn't a `ComponentBase`, which no web writes.
+
+```razor
+@* Wrong: rendered once before the platform answers, where Pong is still null *@
+<p>The platform answered at @Pong!.At.</p>
+@code {
+    private Pong? Pong;
+
+    protected override async Task OnInitializedAsync() =>
+        Pong = await Client.SendAsync(new Ping(), Http.RequestAborted).OrFail();
+}
+
+@* Right: loaded before the one render, so Data is never null *@
+@inherits Fragment<Pong>
+<p>The platform answered at @Data.At.</p>
+@code {
+    protected override Task<Result<Pong>> LoadAsync(CancellationToken ct) => Client.SendAsync(new Ping(), ct);
+}
 ```
 
 ## LEVEE101: Every operation has a handler

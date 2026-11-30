@@ -14,7 +14,9 @@ namespace Levee.Web.Tests;
 /// [StreamRendering], which LEVEE025 refuses in a web, still answers as one piece through LeveeResults.Fragment and
 /// Fragments, never as the placeholder and an update only Blazor's script would apply.
 /// </summary>
-public sealed class StreamingTests(BuiltSample built) : IClassFixture<BuiltSample>
+// In the sample web's collection: a second BuiltSample would run its Vite build into the same wwwroot/dist beside the first.
+[Collection(SampleWeb.Name)]
+public sealed class StreamingTests(BuiltSample built)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

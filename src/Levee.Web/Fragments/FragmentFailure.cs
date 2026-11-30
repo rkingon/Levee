@@ -13,7 +13,10 @@ public static class FragmentFailure
     public static T OrFail<T>(this Result<T> result) =>
         result.IsSuccess ? result.Value : throw new FragmentFailedException(result.Error!);
 
-    /// <summary>As the other overload, awaiting the send: <c>_notes = await Platform.SendAsync(new ListNotes(Tenant), ct).OrFail();</c>.</summary>
+    /// <summary>
+    /// As the other overload, awaiting the send: a <see cref="Fragment{TData}"/>'s load made of several,
+    /// <c>var notes = await Platform.SendAsync(new ListNotes(Tenant), ct).OrFail();</c>.
+    /// </summary>
     public static async Task<T> OrFail<T>(this Task<Result<T>> result)
     {
         ArgumentNullException.ThrowIfNull(result);

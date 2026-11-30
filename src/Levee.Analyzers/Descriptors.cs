@@ -379,7 +379,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebStreamRendering = Rule(
         "LEVEE025", "A web renders on the server, statically",
-        "{0} streams its render ([StreamRendering]): what it renders after its first await reaches the browser only as an update Blazor's script applies, and a Levee web loads none, so the page shows what it rendered before its data for good, a boosted navigation too. Fix: render the page at once, and what waits on the platform as a region that loads itself, <section hx-get=\"/fragment\" hx-trigger=\"load\">, its endpoint answering LeveeResults.Fragment<T>()");
+        "{0} streams its render ([StreamRendering]): what it renders after its first await reaches the browser only as an update Blazor's script applies, and a Levee web loads none, so the page shows what it rendered before its data for good, a boosted navigation too. Fix: render the page at once, and what waits on the platform as a region that asks for itself once it's shown, around what it says meanwhile: <HxRegion Get=\"@SalesReport.For(Team)\"><p>Counting...</p></HxRegion>, SalesReport a fragment that loads it (@attribute [Fragment(\"/{{team}}/reports/sales\")] with @inherits Fragment<SalesView> and its LoadAsync, the markup reading Data)");
 
     public static readonly DiagnosticDescriptor WebViews = Rule(
         "LEVEE025", "A web renders on the server, statically",
@@ -457,13 +457,17 @@ internal static class Descriptors
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
         "{0} makes a fragment's URL by hand, where nothing checks that a fragment answers it or that it carries the route's values. Fix: call the URL the build writes for the fragment, ProductList.For(team), on the component marked [Fragment(\"/{{team}}/products/list\")]");
 
+    public static readonly DiagnosticDescriptor LoadBeforeRender = Rule(
+        "LEVEE036", "A component loads what it shows before it renders",
+        "{0} overrides {1}, which static rendering doesn't wait for before it renders: the markup runs once before the await ends, so what it reads of the load is unloaded, a 500 against a real platform where a test whose stub answers at once passes. Fix: derive Fragment<TData> and load in LoadAsync, which ends before the one render: @inherits Fragment<IReadOnlyList<NoteView>> with protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct) => Platform.SendAsync(new ListNotes(Tenant), ct); the markup reads Data, never null; a failure is answered as .OrFail() is, and a post's validation failure (or return Refuse(\"text\", \"...\")) is its form's Refused, 422; a component that sends nothing does its work in OnInitialized");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
         "LEVEE001", "LEVEE002", "LEVEE003", "LEVEE004", "LEVEE005", "LEVEE006", "LEVEE007", "LEVEE008", "LEVEE009",
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
         "LEVEE021", "LEVEE022", "LEVEE023", "LEVEE025", "LEVEE026", "LEVEE027", "LEVEE028", "LEVEE029", "LEVEE030",
-        "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034", "LEVEE035",
+        "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034", "LEVEE035", "LEVEE036",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119",
     ];
