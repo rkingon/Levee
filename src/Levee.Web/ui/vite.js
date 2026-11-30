@@ -10,11 +10,11 @@
 // 'levee' to the runtime, loads the elements of the app's shared Web projects the web references (as its build lists them
 // in .levee/shared.json), and holds the web's scripts and theirs to Levee's rules, each failing with its LEVEE id and its Fix.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { normalizePath, searchForWorkspaceRoot } from 'vite';
-import { checkBudget, checkCssImport, checkModule, format, tagsIn } from './checks.js';
+import { checkBudget, checkCssImport, checkModule, format, own, scriptOf, sharedProjects, tagsIn, uis } from './checks.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -116,9 +116,7 @@ export default function levee(options = {}) {
     transform(code, id) {
       const file = id.split('?')[0];
       if (!/\.[cm]?[jt]s$/.test(file) || file.endsWith('.d.ts') || !own(root, shared, file)) return null;
-      const elements = uis(root, shared).map((ui) => join(ui, 'src', 'elements') + sep).find((dir) => file.startsWith(dir));
-      const element = elements !== undefined && !file.slice(elements.length).includes(sep) ? file.slice(elements.length).replace(/\.[cm]?[jt]s$/, '') : null;
-      report(this, checkModule(code, file, { entry: file === resolve(root, layout.script), element }));
+      report(this, checkModule(code, file, scriptOf(root, shared, file)));
       return null;
     },
     buildEnd() {
@@ -150,17 +148,6 @@ export default function levee(options = {}) {
 
 const tagOf = (file) => file.replace(/^.*[\\/]|\.ts$/g, '');
 
-/** The app's shared Web projects this web references, as its build wrote them: none before its first build, or outside one. */
-function sharedProjects(root) {
-  const listed = join(root, '.levee', 'shared.json');
-  if (!existsSync(listed)) return [];
-  const { projects } = JSON.parse(readFileSync(listed, 'utf8'));
-  return Array.isArray(projects) ? projects.map((project) => resolve(project)) : [];
-}
-
-/** The web's Vite project and each shared project's ui, whose src the rules hold. */
-const uis = (root, shared) => [root, ...shared.map((project) => join(project, 'ui'))];
-
 /** A Web project's element files, ui/src/elements/<tag>.ts, in a stable order. */
 function elementFiles(project) {
   const dir = join(project, 'ui', 'src', 'elements');
@@ -169,14 +156,6 @@ function elementFiles(project) {
     .filter((name) => /^[a-z][a-z0-9]*(-[a-z0-9]+)+\.ts$/.test(name))
     .sort()
     .map((name) => join(dir, name));
-}
-
-/** The web's own scripts and its shared projects': under a src of theirs, never packages or Levee's runtime. */
-function own(root, shared, file) {
-  return uis(root, shared).some((ui) => {
-    const path = relative(ui, file);
-    return path.startsWith(`src${sep}`) && !path.split(sep).includes('node_modules');
-  });
 }
 
 /**

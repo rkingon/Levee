@@ -58,6 +58,11 @@ internal static class Descriptors
         "LEVEE003", "Time comes from TimeProvider",
         "{0} reads the wall clock. Fix: in an operation's handler, use OperationContext.Now (the operation's one time) and OperationContext.NewId() for a new id, never a clock of its own; a subscription's handler reads time through the operations it sends. In an adapter or a process, take a TimeProvider (or NodaTime's IClock) through the constructor. Only Composition, a Host, a Tool or a Web uses TimeProvider.System");
 
+    /// <summary>A web composes its process, so its clock is TimeProvider's; what it needs a time for is an id it renders.</summary>
+    public static readonly DiagnosticDescriptor WebWallClock = Rule(
+        "LEVEE003", "Time comes from TimeProvider",
+        "{0} reads the wall clock in a web. Fix: a web's own time comes from TimeProvider, which a web may use: a new id is Guid.CreateVersion7(TimeProvider.System.GetUtcNow()), or Guid.CreateVersion7(time.GetUtcNow()) with a TimeProvider taken through the constructor so a test can fix it; a form's id is rendered by the server with the form (a hidden input) and kept across a 422, so a resubmit conflicts rather than writes twice; what the platform records is timed by its operation's handler, with OperationContext.Now");
+
     public static readonly DiagnosticDescriptor HandlerClock = Rule(
         "LEVEE003", "Time comes from TimeProvider",
         "{0} is a handler holding a {1}, a clock of its own: whatever it wraps, in production it's the wall clock, not the operation's one time (a port that answers a time without being handed one is the wall clock too, whatever it wraps). Fix: take nothing for time and no port that tells it; in an operation's handler, use OperationContext.Now (and OperationContext.NewId() for a new id); a subscription's handler reads time through the operations it sends. A TimeProvider (or NodaTime's IClock) through the constructor is for an adapter or a process, never a handler");
@@ -94,6 +99,12 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor AggregateState = Rule(
         "LEVEE007", "Aggregates change only through their own methods",
         "{0} can be changed from outside aggregate root {1}. Fix: make its setter private (or init), expose a collection as IReadOnlyList<T> over a private List<T>, and change state through a method on {1} that enforces its invariants");
+
+    /// <summary>Polly in a web, however it came (Microsoft.Extensions.Http.Resilience brings it): what it retries is a write.</summary>
+    public static readonly DiagnosticDescriptor WebRetries = Rule(
+        "LEVEE008", "The core and a web reference only the packages they may",
+        "A Web project may not reference {0}, which retries HTTP calls: the LeveeClient already retries a transient failure itself, every attempt under the one idempotency key it keeps for the call, so the platform writes it once; a retry wrapped around it (a Polly pipeline, AddStandardResilienceHandler) sends the write again as a call of its own, under another key, and it's written twice. Fix: remove {0} (and Microsoft.Extensions.Http.Resilience, which brings it); the client's own retries are LeveeClientOptions.Retries and RetryWindow",
+        WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor PackageReference = Rule(
         "LEVEE008", "The core and a web reference only the packages they may",
@@ -393,7 +404,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebSideEffect = Rule(
         "LEVEE028", "A web's module only declares",
-        "{0} runs {1} as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone. Fix: a module holds imports, its element's class, and pure helpers and constants; do the work in the element's connected(signal), where it ends with the connection, and what every page needs is an element in the layout; only src/main.ts imports a module for its effects (import 'levee';)",
+        "{0} runs {1} as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone. Fix: a module holds imports, its element's class, and pure helpers and constants; do the work in the element's connected(signal), where it ends with the connection, and what every page needs is an element in the layout; a library's setup is work too: Chart.register(...) or dayjs.extend(...) goes in the connected hook of the element that uses it, where registering again is a no-op; only src/main.ts imports a module for its effects (import 'levee';)",
         Vite);
 
     public static readonly DiagnosticDescriptor WebDefine = Rule(
@@ -408,7 +419,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebRenders = Rule(
         "LEVEE031", "An element enhances markup, never renders its own",
-        "{0} {1}: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in the element's markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment (a component marked [Fragment(\"/route\")], in <HxRegion Get=\"@Name.For(...)\">); light DOM only, never a shadow root",
+        "{0} {1}: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in the element's markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment (a component marked [Fragment(\"/route\")], in <HxRegion Get=\"@Name.For(...)\">); light DOM only, never a shadow root or an element made with document.createElement; moving what the server rendered (list.append(item)) is enhancing",
         Vite);
 
     public static readonly DiagnosticDescriptor WebFetches = Rule(

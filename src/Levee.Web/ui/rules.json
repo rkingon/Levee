@@ -27,7 +27,7 @@
   "WebRenders": {
     "id": "LEVEE031",
     "title": "An element enhances markup, never renders its own",
-    "message": "{0} {1}: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in the element's markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment (a component marked [Fragment(\"/route\")], in <HxRegion Get=\"@Name.For(...)\">); light DOM only, never a shadow root (dotnet levee explain LEVEE031)"
+    "message": "{0} {1}: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in the element's markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment (a component marked [Fragment(\"/route\")], in <HxRegion Get=\"@Name.For(...)\">); light DOM only, never a shadow root or an element made with document.createElement; moving what the server rendered (list.append(item)) is enhancing (dotnet levee explain LEVEE031)"
   },
   "WebScriptCss": {
     "id": "LEVEE026",
@@ -37,6 +37,6 @@
   "WebSideEffect": {
     "id": "LEVEE028",
     "title": "A web's module only declares",
-    "message": "{0} runs {1} as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone. Fix: a module holds imports, its element's class, and pure helpers and constants; do the work in the element's connected(signal), where it ends with the connection, and what every page needs is an element in the layout; only src/main.ts imports a module for its effects (import 'levee';) (dotnet levee explain LEVEE028)"
+    "message": "{0} runs {1} as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone. Fix: a module holds imports, its element's class, and pure helpers and constants; do the work in the element's connected(signal), where it ends with the connection, and what every page needs is an element in the layout; a library's setup is work too: Chart.register(...) or dayjs.extend(...) goes in the connected hook of the element that uses it, where registering again is a no-op; only src/main.ts imports a module for its effects (import 'levee';) (dotnet levee explain LEVEE028)"
   }
 }

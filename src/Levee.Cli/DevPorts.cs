@@ -1,0 +1,241 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Levee.Cli;
+
+/// <summary>
+/// The port each process <c>dotnet levee dev</c> runs listens on, chosen in order: <c>--port Name=NNNN</c>; the port its
+/// launchSettings.json's <c>applicationUrl</c> names (0, as the scaffold writes it, names none); the one it had last time,
+/// remembered in the app's <c>.levee/dev-ports.json</c>, while it's free; else a free one, then remembered. A port chosen
+/// on purpose (the flag, its settings) that's taken refuses the run, never moves; a remembered one that's taken moves, and
+/// says so.
+/// </summary>
+internal static partial class DevPorts
+{
+    internal enum Source
+    {
+        Flag,
+        Settings,
+        Remembered,
+        Chosen,
+    }
+
+    /// <param name="Moved">The remembered port it couldn't have, when it moved.</param>
+    internal sealed record Assigned(Dev.Runnable Runnable, int Port, Source Source, int? Moved = null)
+    {
+        public string Url => $"http://localhost:{Port.ToString(CultureInfo.InvariantCulture)}";
+    }
+
+    /// <summary>Where a port is looked for first: past what macOS holds (AirPlay's 5000 and 7000), beside the webs' Vite.</summary>
+    internal const int First = 5100;
+
+    private const int Last = 5999;
+
+    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+
+    /// <summary>Where the ports are remembered: the app's own, self-ignoring, so it's never committed.</summary>
+    internal static string File(string root) => Path.Combine(root, ".levee", "dev-ports.json");
+
+    /// <summary>The <c>--port Name=NNNN</c> values, by the project they name (its short name or its whole).</summary>
+    internal static IReadOnlyDictionary<string, int> Flags(IReadOnlyList<string> values, IReadOnlyList<Dev.Runnable> all)
+    {
+        var flags = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var value in values)
+        {
+            var parts = value.Split('=', 2, StringSplitOptions.TrimEntries);
+            if (parts.Length != 2 || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var port) || port is < 1 or > 65535)
+            {
+                throw new CliException($"--port {value} isn't a project and a port. Fix: --port Site=5101, a project's name and the port it listens on.");
+            }
+            var runnable = all.FirstOrDefault(r => string.Equals(r.Name, parts[0], StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(Path.GetFileNameWithoutExtension(r.Project), parts[0], StringComparison.OrdinalIgnoreCase))
+                ?? throw new CliException($"--port {value} names {parts[0]}, which isn't one of the app's Hosts or webs ({string.Join(", ", all.Select(r => r.Name))}). Fix: name one of them.");
+            flags[runnable.Project] = port;
+        }
+        return flags;
+    }
+
+    /// <summary>The port a project's launchSettings.json names for <c>dotnet run</c> (its first http applicationUrl), or null for none or 0.</summary>
+    internal static int? Settings(string project)
+    {
+        var settings = Path.Combine(Path.GetDirectoryName(project)!, "Properties", "launchSettings.json");
+        if (!System.IO.File.Exists(settings))
+        {
+            return null;
+        }
+        try
+        {
+            using var json = JsonDocument.Parse(System.IO.File.ReadAllText(settings), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            if (!json.RootElement.TryGetProperty("profiles", out var profiles))
+            {
+                return null;
+            }
+            foreach (var profile in profiles.EnumerateObject())
+            {
+                if (profile.Value.TryGetProperty("applicationUrl", out var url) && url.GetString() is { } urls
+                    && HttpPort().Match(urls) is { Success: true } port && int.Parse(port.Groups[1].Value, CultureInfo.InvariantCulture) is var number)
+                {
+                    return number == 0 ? null : number;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+        }
+        return null;
+    }
+
+    internal static Dictionary<string, int> Remembered(string root)
+    {
+        var file = File(root);
+        if (!System.IO.File.Exists(file))
+        {
+            return new(StringComparer.Ordinal);
+        }
+        try
+        {
+            return JsonSerializer.Deserialize<Dictionary<string, int>>(System.IO.File.ReadAllText(file)) is { } read
+                ? new(read, StringComparer.Ordinal) : new(StringComparer.Ordinal);
+        }
+        catch (JsonException)
+        {
+            return new(StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>Keeps each assigned port by its project's name, beside what's remembered of projects not run this time.</summary>
+    internal static void Remember(string root, IReadOnlyList<Assigned> assigned)
+    {
+        var ports = Remembered(root);
+        foreach (var each in assigned)
+        {
+            ports[Path.GetFileNameWithoutExtension(each.Runnable.Project)] = each.Port;
+        }
+        var directory = Path.GetDirectoryName(File(root))!;
+        Directory.CreateDirectory(directory);
+        System.IO.File.WriteAllText(Path.Combine(directory, ".gitignore"), "# dotnet levee dev's own: never committed.\n*\n");
+        System.IO.File.WriteAllText(File(root), JsonSerializer.Serialize(new SortedDictionary<string, int>(ports, StringComparer.Ordinal), Indented) + "\n");
+    }
+
+    /// <summary>Each process's port, Hosts first, in the order above; refuses a port chosen on purpose that's taken.</summary>
+    internal static IReadOnlyList<Assigned> Assign(IReadOnlyList<Dev.Runnable> chosen, IReadOnlyDictionary<string, int> flags, Func<string, int?> settings,
+        IReadOnlyDictionary<string, int> remembered, Func<int, bool> free, Func<int, string?> holder)
+    {
+        var taken = new HashSet<int>();
+        var assigned = new Dictionary<Dev.Runnable, Assigned>();
+        foreach (var runnable in chosen)
+        {
+            var (port, source) = flags.TryGetValue(runnable.Project, out var flag) ? (flag, Source.Flag)
+                : settings(runnable.Project) is { } set ? (set, Source.Settings) : (0, Source.Chosen);
+            if (source == Source.Chosen)
+            {
+                continue;
+            }
+            if (taken.Contains(port) || !free(port))
+            {
+                var who = taken.Contains(port) ? $"by {assigned.Values.First(a => a.Port == port).Runnable.Name}, which dev runs too"
+                    : holder(port) is { } holds ? $"by {holds}" : "by another process";
+                var how = source == Source.Flag ? $"--port {runnable.Name}={port}" : $"its launchSettings.json's applicationUrl";
+                throw new CliException($"{runnable.Name} is to listen on port {port} ({how}), which is taken {who}. Fix: stop what holds it, "
+                    + $"or give {runnable.Name} another: dotnet levee dev --port {runnable.Name}=NNNN, or http://127.0.0.1:0 in its launchSettings.json, which lets dev choose.");
+            }
+            taken.Add(port);
+            assigned[runnable] = new Assigned(runnable, port, source);
+        }
+        // What other projects remember stays theirs, so each keeps its port from one run to the next.
+        var others = remembered.Where(r => !chosen.Any(c => Path.GetFileNameWithoutExtension(c.Project) == r.Key)).Select(r => r.Value).ToHashSet();
+        foreach (var runnable in chosen.Where(r => !assigned.ContainsKey(r)))
+        {
+            int? moved = null;
+            if (remembered.TryGetValue(Path.GetFileNameWithoutExtension(runnable.Project), out var last))
+            {
+                if (!taken.Contains(last) && free(last))
+                {
+                    taken.Add(last);
+                    assigned[runnable] = new Assigned(runnable, last, Source.Remembered);
+                    continue;
+                }
+                moved = last;
+            }
+            var port = Enumerable.Range(First, Last - First + 1).FirstOrDefault(p => !taken.Contains(p) && !others.Contains(p) && p != moved && free(p));
+            if (port == 0)
+            {
+                port = Ephemeral();
+            }
+            taken.Add(port);
+            assigned[runnable] = new Assigned(runnable, port, Source.Chosen, moved);
+        }
+        return [.. chosen.Select(r => assigned[r])];
+    }
+
+    /// <summary>
+    /// Whether nothing listens on <paramref name="port"/>: bound on every address, since a process listening on all of them
+    /// (macOS's AirPlay, *:5000) still lets 127.0.0.1 alone be bound, and answers localhost all the same.
+    /// </summary>
+    internal static bool Free(int port)
+    {
+        IPAddress[] addresses = Socket.OSSupportsIPv6 ? [IPAddress.Loopback, IPAddress.Any, IPAddress.IPv6Loopback, IPAddress.IPv6Any] : [IPAddress.Loopback, IPAddress.Any];
+        foreach (var address in addresses)
+        {
+            try
+            {
+                using var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
+                if (address.AddressFamily == AddressFamily.InterNetworkV6)
+                {
+                    socket.DualMode = false;
+                }
+                socket.Bind(new IPEndPoint(address, port));
+                socket.Listen();
+            }
+            catch (SocketException)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>What listens on <paramref name="port"/>, as lsof says it (ControlCenter, pid 619), where there's lsof; else null.</summary>
+    internal static string? Holder(int port)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+        try
+        {
+            using var lsof = Process.Start(new ProcessStartInfo("lsof", ["-nP", $"-iTCP:{port.ToString(CultureInfo.InvariantCulture)}", "-sTCP:LISTEN", "-Fpc"])
+            {
+                RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+            })!;
+            var said = lsof.StandardOutput.ReadToEnd();
+            if (!lsof.WaitForExit(TimeSpan.FromSeconds(5)))
+            {
+                lsof.Kill();
+                return null;
+            }
+            var lines = said.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            var pid = lines.FirstOrDefault(l => l.StartsWith('p'))?[1..];
+            var command = lines.FirstOrDefault(l => l.StartsWith('c'))?[1..];
+            return command is null ? null : pid is null ? command : $"{command} (pid {pid})";
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    private static int Ephemeral()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    [GeneratedRegex(@"http://[^;:/]+:(\d+)")]
+    private static partial Regex HttpPort();
+}

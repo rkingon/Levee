@@ -21,7 +21,9 @@ public sealed record WatchNotes(string Tenant) : ISubscription<NoteView>, IScope
 ```
 <!-- end-snippet -->
 
-Its handler, in Application, which watches, reads, then follows:
+Its handler, in Application, which watches, reads, then follows (`dotnet levee generate operation notes.watch WatchNotes
+--access member --summary "..." --scoped-by Tenant --subscription --result NoteView` writes both, the handler in this
+shape, refusing until its reads are written):
 
 <!-- snippet: subscription-handler -->
 ```csharp

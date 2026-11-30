@@ -6,7 +6,8 @@ namespace Levee.Cli;
 /// <summary>
 /// <c>dotnet levee generate operation</c>: the contract in the Contracts project, a handler in Application that refuses
 /// until it's written, and a test in the Test project holding the catalog to what was declared. Everything the generator
-/// checks is asked for up front, so what's written builds.
+/// checks is asked for up front, so what's written builds. <c>--subscription</c> writes a subscription instead, its handler
+/// the watch, read, follow shape.
 /// </summary>
 internal static partial class GenerateOperation
 {
@@ -40,6 +41,11 @@ internal static partial class GenerateOperation
             throw new CliException($"'{scopedBy}' isn't a property name.");
         }
         var writes = args.Flag("writes");
+        var subscription = args.Flag("subscription");
+        if (subscription && writes)
+        {
+            throw new CliException("A subscription only reads: it streams what changes, and the operations that change it write. Fix: drop --writes, or generate the write as an operation of its own.");
+        }
         var idempotency = args.Option("idempotency");
         if (writes && idempotency is null)
         {
@@ -62,10 +68,13 @@ internal static partial class GenerateOperation
         {
             throw new CliException($"'{badCode}' isn't an error code: lowercase and dotted, like notes.too_long.");
         }
-        var result = args.Option("result") ?? "Unit";
-        if (!TypeName().IsMatch(result))
+        var result = args.Option("result")
+            ?? (subscription ? throw new CliException("A subscription says what it streams, each item: --result NoteView.") : "Unit");
+        var named = TypeNames(result)
+            ?? throw new CliException($"'{result}' isn't a type: a name (NoteView), or a generic of names (IReadOnlyList<NoteView>).");
+        if (subscription && named[0] is "IReadOnlyList" or "IReadOnlyCollection" or "IEnumerable" or "List")
         {
-            throw new CliException($"'{result}' isn't a type name.");
+            throw new CliException($"A subscription streams its items one by one, so its result is the item, not {result}. Fix: --result {named[^1]}.");
         }
 
         var root = Files.AppRoot(workingDirectory);
@@ -104,22 +113,72 @@ internal static partial class GenerateOperation
                 string IScopedOperation.ScopeKey => {{scopedBy}};
             }
             """;
-        // A result another operation already declared (a view two operations answer with) is reused, not declared again.
-        var declaredIn = result == "Unit" ? null : Directory.EnumerateFiles(Path.GetDirectoryName(contracts)!, "*.cs", SearchOption.AllDirectories)
+        // A type another operation already declared (a view two operations answer with) is reused, not declared again; one
+        // the BCL or Levee has is never the app's.
+        var sources = Directory.EnumerateFiles(Path.GetDirectoryName(contracts)!, "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
             .Select(File.ReadAllText)
-            .FirstOrDefault(text => System.Text.RegularExpressions.Regex.IsMatch(text, $@"\b(record|class|struct|interface)\s+{System.Text.RegularExpressions.Regex.Escape(result)}\b"));
+            .ToList();
+        var own = named.Where(n => char.IsUpper(n[0]) && !Known.Contains(n)).Distinct(StringComparer.Ordinal).ToList();
+        var declaredIn = own.ToDictionary(n => n, n => sources.FirstOrDefault(text => Regex.IsMatch(text, $@"\b(record|class|struct|interface|enum)\s+{Regex.Escape(n)}\b")),
+            StringComparer.Ordinal);
         // Declared in another area: the files that name it need that area's namespace.
-        var resultNamespace = declaredIn is null ? null
-            : System.Text.RegularExpressions.Regex.Match(declaredIn, @"^\s*namespace\s+([\w.]+)", System.Text.RegularExpressions.RegexOptions.Multiline) is { Success: true } m
-                ? m.Groups[1].Value : null;
-        var declared = result == "Unit" || declaredIn is not null;
-        var resultDeclaration = declared ? "" : $"""
+        var resultNamespaces = declaredIn.Values.OfType<string>()
+            .Select(text => Regex.Match(text, @"^\s*namespace\s+([\w.]+)", RegexOptions.Multiline))
+            .Where(m => m.Success).Select(m => m.Groups[1].Value)
+            .Where(ns => ns != contractsNamespace).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        var resultDeclaration = string.Concat(own.Where(n => declaredIn[n] is null).Select(n => $"""
 
-            public sealed record {result}();
+            public sealed record {n}();
+
+            """));
+
+        var handler = subscription ? $$"""
+            using System.Runtime.CompilerServices;
+            using Levee;
+            using {{contractsNamespace}};
+
+            namespace {{Files.RootNamespace(application)}}.{{area}};
+
+            internal sealed class {{type}}Handler(IChangeSignals signals) : ISubscriptionHandler<{{type}}, {{result}}>
+            {
+                public async IAsyncEnumerable<{{result}}> SubscribeAsync({{type}} subscription, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
+                {
+                    // Watch first, then read, then follow: what commits between the read and the first signal isn't missed.
+                    var changes = await signals.WatchAsync({{Literal(name.Split('.')[0] + ".changed")}}, ct);
+                    foreach (var item in await ReadAsync(subscription, null, context, ct))
+                    {
+                        yield return item;
+                    }
+                    await foreach (var change in changes.WithCancellation(ct))
+                    {
+                        foreach (var item in await ReadAsync(subscription, change.Key, context, ct))
+                        {
+                            yield return item;
+                        }
+                    }
+                }
+
+                // A signal is a reason to read, never the data: take a Dispatcher and send the operation that reads what changed
+                // (key), or everything (no key), as the subscription's caller: dispatcher.SendAsync(read, context.Principal, ct).
+                // A read that fails ends the stream rather than leave its reader following nothing.
+                private static Task<IReadOnlyList<{{result}}>> ReadAsync({{type}} subscription, string? key, SubscriptionContext context, CancellationToken ct) =>
+                    throw new NotImplementedException({{Literal($"{name} isn't implemented yet.")}});
+            }
+
+            """ : $$"""
+            using Levee;
+            using {{contractsNamespace}};
+
+            namespace {{Files.RootNamespace(application)}}.{{area}};
+
+            internal sealed class {{type}}Handler : IOperationHandler<{{type}}, {{result}}>
+            {
+                public Task<Result<{{result}}>> HandleAsync({{type}} operation, OperationContext context, CancellationToken ct) =>
+                    Task.FromResult<Result<{{result}}>>(Error.Unavailable(LeveeErrors.NotImplemented, {{Literal($"{name} isn't implemented yet.")}}));
+            }
 
             """;
-
         var files = new Dictionary<string, string>
         {
             [Path.Combine(Path.GetDirectoryName(contracts)!, area, $"{type}.cs")] = $$"""
@@ -128,22 +187,10 @@ internal static partial class GenerateOperation
                 namespace {{contractsNamespace}};
                 {{resultDeclaration}}
                 [Operation({{Literal(name)}}, {{Literal(access)}}, {{string.Join(", ", metadata)}})]
-                public sealed record {{type}}({{parameters}}) : IOperation<{{result}}>{{(scopedBy is null ? "" : ", IScopedOperation")}}{{scopeKey}}
+                public sealed record {{type}}({{parameters}}) : {{(subscription ? "ISubscription" : "IOperation")}}<{{result}}>{{(scopedBy is null ? "" : ", IScopedOperation")}}{{scopeKey}}
 
                 """,
-            [Path.Combine(Path.GetDirectoryName(application)!, area, $"{type}Handler.cs")] = $$"""
-                using Levee;
-                using {{contractsNamespace}};
-
-                namespace {{Files.RootNamespace(application)}}.{{area}};
-
-                internal sealed class {{type}}Handler : IOperationHandler<{{type}}, {{result}}>
-                {
-                    public Task<Result<{{result}}>> HandleAsync({{type}} operation, OperationContext context, CancellationToken ct) =>
-                        Task.FromResult<Result<{{result}}>>(Error.Unavailable(LeveeErrors.NotImplemented, {{Literal($"{name} isn't implemented yet.")}}));
-                }
-
-                """,
+            [Path.Combine(Path.GetDirectoryName(application)!, area, $"{type}Handler.cs")] = handler,
         };
         if (tests.Count == 1)
         {
@@ -167,9 +214,10 @@ internal static partial class GenerateOperation
 
                 """;
         }
-        if (resultNamespace is not null && resultNamespace != contractsNamespace)
+        if (resultNamespaces.Count > 0)
         {
-            files = files.ToDictionary(f => f.Key, f => f.Value.Replace("using Levee;\n", $"using Levee;\nusing {resultNamespace};\n", StringComparison.Ordinal));
+            var usings = string.Concat(resultNamespaces.Select(ns => $"using {ns};\n"));
+            files = files.ToDictionary(f => f.Key, f => f.Value.Replace("using Levee;\n", $"using Levee;\n{usings}", StringComparison.Ordinal));
         }
         Files.WriteNew(files, output);
     }
@@ -181,6 +229,59 @@ internal static partial class GenerateOperation
     private static string Literal(string value) =>
         "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)
             .Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal) + "\"";
+
+    /// <summary>The BCL's and Levee's types a result may name, which the app never declares.</summary>
+    private static readonly HashSet<string> Known = new(StringComparer.Ordinal)
+    {
+        "Unit", "Guid", "DateTime", "DateTimeOffset", "DateOnly", "TimeOnly", "TimeSpan", "Uri", "Nullable", "KeyValuePair",
+        "IReadOnlyList", "IReadOnlyCollection", "IReadOnlyDictionary", "IReadOnlySet", "IEnumerable", "IList", "ICollection", "List",
+        "IDictionary", "Dictionary", "ISet", "HashSet", "ImmutableArray", "ImmutableList",
+    };
+
+    /// <summary>
+    /// The names a result's type is made of, outermost first (<c>IReadOnlyList&lt;NoteView&gt;</c> is IReadOnlyList and
+    /// NoteView), or null when it isn't a name or a generic of names.
+    /// </summary>
+    internal static IReadOnlyList<string>? TypeNames(string type)
+    {
+        // Spaces only beside a bracket or a comma: between two names they're no type.
+        type = Regex.Replace(type.Trim(), @"\s*([<>,?])\s*", "$1");
+        var names = new List<string>();
+        var depth = 0;
+        var expectName = true;
+        foreach (Match token in TypeToken().Matches(type))
+        {
+            var text = token.Value;
+            switch (text)
+            {
+                case "<" when !expectName:
+                    depth++;
+                    expectName = true;
+                    break;
+                case "," when !expectName && depth > 0:
+                    expectName = true;
+                    break;
+                case ">" when !expectName && depth > 0:
+                    depth--;
+                    break;
+                case "?" when !expectName:
+                    break;
+                default:
+                    if (!expectName || !char.IsLetter(text[0]))
+                    {
+                        return null;
+                    }
+                    names.Add(text);
+                    expectName = false;
+                    break;
+            }
+        }
+        var whole = string.Concat(TypeToken().Matches(type).Select(m => m.Value));
+        return names.Count > 0 && depth == 0 && !expectName && whole == type && char.IsUpper(names[0][0]) ? names : null;
+    }
+
+    [GeneratedRegex(@"[A-Za-z_][A-Za-z0-9_]*|[<>,?]")]
+    private static partial Regex TypeToken();
 
     [GeneratedRegex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")]
     private static partial Regex OperationName();

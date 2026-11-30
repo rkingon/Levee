@@ -212,8 +212,8 @@ is `hx-target="this"`, `hx-target="closest x-tag"` naming an element of the web'
 
 An app has as many webs as it serves, each a project of the `Web` role with its own `ui/`, its own layout and, when it
 looks different, its own `LeveeTheme`. `dotnet levee new` takes the webs an app starts with, and
-`dotnet levee generate web` adds one: its Vite project, a page sending an operation, a live page, a form answering a 422,
-an element, and a test rendering them.
+`dotnet levee generate web` adds one: its Vite project, a page sending an operation, a form answering a 422, an element,
+a live page when Contracts has a subscription a route can carry, and a test rendering them.
 
 What every web of the app shares (the handler that forwards the browser's credentials, the client's registration, a
 component they all render) goes in a Web project of the app's own, a library of the same role that each web references:
@@ -231,6 +231,13 @@ project's, once it has a `package.json` of its own), and the root's `package.jso
 corepack runs that one. One install at the root is every web's, from one `pnpm-lock.yaml` there, committed with the code.
 `generate web` adds each web to it.
 
+A shared element's npm dependency (a date library an element every web shows imports) goes in the shared project's own
+`ui/package.json`, a member of the workspace: `generate web` adds `src/<App>.Web/ui` to it when that file is there (add
+it to `pnpm-workspace.yaml` by hand when the webs are already written), and the install at the root links the package
+where the shared element's import finds it, for each web's Vite and its typecheck alike. A `package.json` doesn't make
+the shared project a web: a web is a project whose `ui/` has a Vite config (`vite.config.ts`), so the shared project's
+elements are still held where they're defined, against the markup of the webs beside it.
+
 Each web's calls say which web sent them: product events' `ui.web` is its application name
 (`IHostEnvironment.ApplicationName`, its assembly's unless it's set), beside the page's route template and the htmx
 trigger ([Product events](events.md#two-sources)).
@@ -243,6 +250,15 @@ trigger ([Product events](events.md#two-sources)).
 a script or a stylesheet through Vite. Vite's output is the host's log, and it stops with the host. `dotnet levee dev`
 runs every Host and web of the app at once, installing first, once at the root, what any web is missing, so no two
 hosts install the workspace together ([the CLI](reference/cli.md)).
+
+No port is fixed. Each process `dev` runs listens on its own: `--port Site=5101`'s, else the one its
+`launchSettings.json`'s `applicationUrl` names, else the one it had last time (remembered in the app's
+`.levee/dev-ports.json`, which ignores itself) while it's free, else a free one from 5100 up, past what macOS holds
+(AirPlay's 5000 and 7000). A port named on purpose that's taken refuses the run, naming what holds it; a remembered one
+that's taken moves, and the list says so. Each web is given the Host's URL as its `Platform`, and once every process
+listens, `dev` lists where to open each. The scaffold's `applicationUrl` is `http://127.0.0.1:0`: a project run alone
+(`dotnet watch` on it) takes a free port and logs it, and a web run alone without `Platform` set refuses to start,
+saying to set it or run `dotnet levee dev`.
 
 The lockfile is the nearest from the web's `ui/` up to the app's root (the directory with its solution), and names the
 manager: `pnpm-lock.yaml` pnpm's, `package-lock.json` npm's, `yarn.lock` yarn's, so an app on npm keeps it; with none,
@@ -342,16 +358,25 @@ declare global {
   request refused, or a live page closed) and `<levee-focus>` (focus after a swap), each filled from markup the layout
   renders.
 
-What an element never does, each refused by Levee's Vite plugin with its LEVEE id as `vite build` runs: work at its
+What an element never does, each refused with its LEVEE id by the web's `dotnet build` (so `dotnet levee check`, and
+the editor's build) and by Levee's Vite plugin as it serves and bundles: work at its
 module's top level ([LEVEE028](rules.md#levee028-a-webs-module-only-declares)), `customElements.define` by hand
 ([LEVEE029](rules.md#levee029-elements-are-defined-only-by-levees-loader)), a file not shaped as its tag
 ([LEVEE030](rules.md#levee030-an-element-file-default-exports-its-element-named-for-its-tag)), HTML of its own or a
 shadow root ([LEVEE031](rules.md#levee031-an-element-enhances-markup-never-renders-its-own)), a fetch htmx didn't make
 ([LEVEE032](rules.md#levee032-an-element-fetches-only-through-htmx)), a document or window listener without its
 connection's signal ([LEVEE033](rules.md#levee033-a-global-listener-ends-with-its-connection)), or a stylesheet
-imported from a script ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)). A page's script,
-its entry and the elements its tags load, stays within the web's budget
-([LEVEE034](rules.md#levee034-a-pages-script-stays-within-its-budget)).
+imported from a script ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)). Each is held
+however the global is reached: `const d = document`, `const get = globalThis.fetch`, `this.ownerDocument`; a package's
+own code, under `node_modules`, isn't held. A page's script, its entry and the elements its tags load, stays within the
+web's budget ([LEVEE034](rules.md#levee034-a-pages-script-stays-within-its-budget)), which needs the bundle, so only
+`vite build` (and `dotnet publish`) holds it.
+
+The build runs the script rules over the web's `ui/src` and its shared projects' with Node.js, from the web's installed
+packages (Vite's parser), again only when a script changed. Without Node.js on the build's PATH, or before the
+packages are installed, it warns that they didn't run (`LeveeWebScripts`) and says how to fix it, and
+`dotnet levee check` isn't green until they have; `<LeveeWebCheckScripts>false</LeveeWebCheckScripts>` turns them off
+for a web whose scripts something else holds (its own `vite build` in CI).
 
 ## Libraries in an element
 
@@ -534,7 +559,9 @@ public static LeveeTheme Theme { get; } = new()
 `<ThemeVariables>` writes it into the layout's head as CSS variables (`--theme-color-primary`), before the stylesheet,
 so the first paint has every role. Levee's `theme.css` maps Tailwind's theme onto them with Tailwind's defaults removed:
 `bg-primary`, `text-muted-foreground`, `rounded-card` and `shadow-card` produce what the brand says, and a palette color
-(`bg-blue-500`) produces nothing. One stylesheet serves every brand, so a tenant's brand is another `LeveeTheme`. A role
+(`bg-blue-500`) produces nothing. One stylesheet serves every brand, so a tenant's brand is another `LeveeTheme`. A
+`LeveeTheme` is a record: a web that differs from the app's brand in a role or two derives its own,
+`Brand.Theme with { Primary = new ThemeColor("#0f766e", "#14b8a6") }`, and keeps the rest. A role
 of the app's own (`chart-1`) goes in `Colors`, mapped in `main.css`'s `@theme` as `theme.css` maps these.
 
 A component's styles are Tailwind's classes in its markup; what a class can't say goes in `ui/src/main.css`. Scoped CSS
@@ -777,9 +804,10 @@ else
 <!-- end-snippet -->
 
 - **The post fragment answers each case:** a success the form fresh, a validation failure the form again with its
-  error (from the platform's `Error`) and 422, and any other failure `.OrFail()`, as `LeveeResults.Failure(error)`. An
-  endpoint of the app's own (a post from elsewhere) answers the same way with `LeveeResults.Answer(result, ok, invalid)`
-  and `LeveeResults.Invalid<TForm>()`.
+  error (from the platform's `Error`: `Message`, and each field's in `Fields`, an
+  `IReadOnlyDictionary<string, IReadOnlyList<string>>` by the field's path) and 422, and any other failure `.OrFail()`,
+  as `LeveeResults.Failure(error)`. An endpoint of the app's own (a post from elsewhere) answers the same way with
+  `LeveeResults.Answer(result, ok, invalid)` and `LeveeResults.Invalid<TForm>()`.
 - **A failure, to htmx,** is the problem (`application/problem+json`) at its kind's status, which `<levee-failure>`
   shows with its trace. Signed out, the page reloads so the sign-in takes over. **To a whole page** it's the status
   alone, for the app's status pages (`UseStatusCodePagesWithReExecute`).
@@ -789,6 +817,27 @@ else
   second submit of the same note is the operation's own conflict. A transient failure is the `LeveeClient`'s to retry,
   under the idempotency key it keeps across attempts ([A typed client](clients.md#a-typed-client)); a retry wrapped
   around it sends the write again under another key.
+
+## Signing in
+
+The web holds its user's session, and the platform decides who they are. The web signs its user in (its own cookie,
+over the app's identity provider) and keeps the access token the sign-in saved; `ForwardCredentials`, in the shared Web
+project, sends it with each platform call as a bearer token (`await http.GetTokenAsync("access_token")`); the Host
+authenticates it and makes the principal (`Authentication.Principal`, a `Member` of the token's tenant). No web decides
+who anyone is, and a browser never sends the platform a credential of its own.
+
+Before the identity provider is wired, Development has a stand-in for both sides, which `generate web` and `new` write:
+
+- **The web:** `AddAuthentication().AddLeveeDevelopmentSignIn()` and `app.MapLeveeDevelopmentSignIn()`.
+  `/_levee/sign-in` asks who you are, a subject and a tenant, no password, and signs you in with a cookie holding a
+  Development token, which `ForwardCredentials` forwards as it would the provider's. `POST /_levee/sign-out` signs out.
+- **The Host:** `AddAuthentication().AddLeveeDevelopment()` and `app.UseAuthentication()` before `MapLeveeOperations`:
+  a Development token is the caller, with the claims `sub` and `tenant`, so an operation a member may send runs as them,
+  in their tenant only, as the scaffold's `AccessPolicy` grants it.
+- **Only in Development.** Each is registered behind `builder.Environment.IsDevelopment()`, and each refuses to start
+  anywhere else ([startup checks](reference/startup-checks.md#security)): the token is unsigned, whoever a request says it
+  is. Outside Development the same places hold the app's own: the web's cookie with OpenID Connect (`SaveTokens`, so the
+  same `ForwardCredentials` forwards its access token) and the Host's `JwtBearer` validating it.
 
 ## Antiforgery
 
@@ -832,11 +881,13 @@ directory and the certificate in their arguments; anything else a web reads is s
   wired by its components to typed fragments, never by hand, and each fragment's route one its URL can be written for,
   each value a parameter
   ([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments);
-  [the decision](decisions/web-htmx-is-typed.md)). In
-  Levee's Vite plugin, as `vite build` and `dotnet publish` run: LEVEE026 and LEVEE028 to LEVEE034, above.
+  [the decision](decisions/web-htmx-is-typed.md)), and the scripts' rules, LEVEE026 and LEVEE028 to LEVEE033, above. In
+  Levee's Vite plugin, as Vite serves and `vite build` and `dotnet publish` bundle: the scripts' rules again, and a
+  page's budget, LEVEE034, which only a bundle can measure.
 - **At start:** Node.js present and new enough, pnpm (or corepack) when the web's packages are installed, the web's Vite
   project where it's looked for, and, outside Development,
-  Vite's manifest with every file it links ([startup checks](reference/startup-checks.md#webs)).
+  Vite's manifest with every file it links ([startup checks](reference/startup-checks.md#webs)); and no Development
+  sign-in, on the web or the Host, outside Development ([startup checks](reference/startup-checks.md#security)).
 - **In the browser:** a tag with no element, a morph with no extension and a page with more than one stream are said in
   the console, and in development, a morph putting back what a script changed in an element that doesn't own it. The
   class names a web's markup uses aren't checked against the theme yet
@@ -849,8 +900,9 @@ directory and the certificate in their arguments; anything else a web reads is s
 - **The budget:** `levee({ scriptBudget: n })` in `vite.config.ts`, raised only for what has to run in the browser.
 - **The prefix:** a web's elements' tags (`x-` by default, as its files name them; `<LeveeElementPrefix>` before its
   first).
-- **The sign-in:** the authentication handler is the app's (a cookie, OpenID Connect), and so is the `DelegatingHandler`
-  that forwards what it holds to the platform, which makes the caller from it.
+- **The sign-in:** the authentication handler is the app's (a cookie, OpenID Connect saving its tokens), and so is the
+  Host's (`JwtBearer`); `ForwardCredentials` forwards the access token the sign-in saved, and the platform makes the
+  caller from it ([Signing in](#signing-in)). Development's stand-in is Levee's, and holds only there.
 - **Where Vite runs, and how long it may take:** [`LeveeWebOptions`](reference/options.md#leveeweboptions).
 - **View transitions and prefetch:** on, `LeveeWebOptions.ViewTransitions` and `LeveeWebOptions.Prefetch` (`None`,
   `Conservative`, `Moderate`, `Eager`); one swap's `transition:false`, one link's `data-no-prefetch`.

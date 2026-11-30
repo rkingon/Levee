@@ -2,6 +2,11 @@
   <PropertyGroup>
     <_LeveeWebPackageUi>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'ui'))</_LeveeWebPackageUi>
     <_LeveeWebLevee>$([MSBuild]::NormalizeDirectory('$(LeveeWebUi)', '.levee'))</_LeveeWebLevee>
+    <!--
+      A web is a project whose ui/ is a Vite project (its vite.config): a shared Web project's ui/ may hold a package.json of
+      its own, for its elements' packages, and is still no web.
+    -->
+    <_LeveeWebIsWeb Condition="Exists('$(LeveeWebUi)/vite.config.ts') or Exists('$(LeveeWebUi)/vite.config.mts') or Exists('$(LeveeWebUi)/vite.config.js') or Exists('$(LeveeWebUi)/vite.config.mjs')">true</_LeveeWebIsWeb>
   </PropertyGroup>
 
   <!-- What LEVEE027 and LEVEE026 read beside the markup Razor already gives the analyzers: the element files, and scoped CSS. -->
@@ -15,9 +20,9 @@
     has them before the host starts Vite; a publish). Nothing ships to npm: the web's vite.config.ts imports levee() from
     ./.levee/vite.js, which aliases 'levee' to the runtime. The folder ignores itself, so it's never committed.
   -->
-  <Target Name="LeveeWebUi" BeforeTargets="BeforeBuild" DependsOnTargets="_LeveeWebShared" Condition="Exists('$(LeveeWebUi)/package.json')">
+  <Target Name="LeveeWebUi" BeforeTargets="BeforeBuild" DependsOnTargets="_LeveeWebShared" Condition="'$(_LeveeWebIsWeb)' == 'true'">
     <ItemGroup>
-      <_LeveeWebFile Include="$(_LeveeWebPackageUi)vite.js;$(_LeveeWebPackageUi)vite.d.ts;$(_LeveeWebPackageUi)checks.js;$(_LeveeWebPackageUi)rules.json;$(_LeveeWebPackageUi)theme.css;$(_LeveeWebPackageUi)tsconfig.base.json" />
+      <_LeveeWebFile Include="$(_LeveeWebPackageUi)vite.js;$(_LeveeWebPackageUi)vite.d.ts;$(_LeveeWebPackageUi)check.js;$(_LeveeWebPackageUi)checks.js;$(_LeveeWebPackageUi)rules.json;$(_LeveeWebPackageUi)theme.css;$(_LeveeWebPackageUi)tsconfig.base.json" />
       <_LeveeWebRuntime Include="$(_LeveeWebPackageUi)runtime/**/*.ts" />
       <_LeveeWebCopied Include="@(_LeveeWebFile->'$(_LeveeWebLevee)%(Filename)%(Extension)')" />
       <_LeveeWebCopied Include="@(_LeveeWebRuntime->'$(_LeveeWebLevee)runtime/%(RecursiveDir)%(Filename)%(Extension)')" />
@@ -41,11 +46,53 @@
                       Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
 
+  <!--
+    The web's scripts held to the Vite plugin's rules by dotnet build, so by dotnet levee check too, not only by Vite: its
+    ui/src and its shared Web projects', each problem an error with its LEVEE id (LEVEE026, LEVEE028 to LEVEE033). No bundle
+    is made, so a page's budget (LEVEE034) stays vite build's. Run again only when a script changed; skipped with the
+    analyzers (RunAnalyzers=false) or LeveeWebCheckScripts=false. Without Node.js, or packages to parse with, a warning
+    says they didn't run. An error leaves the build going, so the compiler's rules are reported beside them.
+  -->
+  <Target Name="LeveeWebCheckScripts" BeforeTargets="CoreCompile" DependsOnTargets="LeveeWebUi;_LeveeWebScripts"
+          Condition="'$(_LeveeWebIsWeb)' == 'true' and '$(LeveeWebCheckScripts)' != 'false' and '$(RunAnalyzers)' != 'false' and '$(DesignTimeBuild)' != 'true'"
+          Inputs="@(_LeveeWebScript);$(_LeveeWebLevee)check.js;$(_LeveeWebLevee)checks.js;$(_LeveeWebLevee)rules.json;$(_LeveeWebLevee)shared.json"
+          Outputs="$(IntermediateOutputPath)levee-web-scripts.checked">
+    <Exec Command="node --version" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="_LeveeWebCheckNode" />
+    </Exec>
+    <Warning Code="LeveeWebScripts" Condition="'$(_LeveeWebCheckNode)' != '0'"
+             Text="This web's script rules (LEVEE026, LEVEE028 to LEVEE033) didn't run: they run on Node.js, which isn't on the PATH the build runs with. Fix: install Node.js 22 LTS (https://nodejs.org) where dotnet build runs; vite build and dotnet publish hold them too." />
+    <Exec Condition="'$(_LeveeWebCheckNode)' == '0'" Command="node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON &quot;$(_LeveeWebLevee)check.js&quot; &quot;$(LeveeWebUi)&quot;" ConsoleToMSBuild="true"
+          IgnoreExitCode="true" EnvironmentVariables="NO_COLOR=1" ContinueOnError="ErrorAndContinue" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_LeveeWebCheckSaid" />
+      <Output TaskParameter="ExitCode" PropertyName="_LeveeWebCheckExit" />
+    </Exec>
+    <Warning Code="LeveeWebScripts" Condition="'$(_LeveeWebCheckExit)' == '3'"
+             Text="This web's script rules (LEVEE026, LEVEE028 to LEVEE033) didn't run: $(_LeveeWebCheckSaid). Fix: install the app's packages at its root (pnpm install, or dotnet levee dev, which installs them), then build again." />
+    <Error Condition="'$(_LeveeWebCheckExit)' != '' and '$(_LeveeWebCheckExit)' != '0' and '$(_LeveeWebCheckExit)' != '1' and '$(_LeveeWebCheckExit)' != '3'"
+           Text="This web's script rules (LEVEE026, LEVEE028 to LEVEE033) couldn't run: $(_LeveeWebCheckSaid)" ContinueOnError="ErrorAndContinue" />
+    <Touch Files="$(IntermediateOutputPath)levee-web-scripts.checked" AlwaysCreate="true" Condition="'$(_LeveeWebCheckExit)' == '0'" />
+    <Delete Files="$(IntermediateOutputPath)levee-web-scripts.checked" Condition="'$(_LeveeWebCheckExit)' != '0'" />
+    <ItemGroup>
+      <FileWrites Include="$(IntermediateOutputPath)levee-web-scripts.checked" />
+    </ItemGroup>
+  </Target>
+
+  <!-- What LeveeWebCheckScripts reads: the scripts under the web's ui/src and each shared Web project's. -->
+  <Target Name="_LeveeWebScripts" DependsOnTargets="_LeveeWebShared">
+    <ItemGroup>
+      <_LeveeWebScript Include="$(LeveeWebUi)/src/**/*.ts;$(LeveeWebUi)/src/**/*.mts;$(LeveeWebUi)/src/**/*.js;$(LeveeWebUi)/src/**/*.mjs"
+                       Exclude="$(LeveeWebUi)/src/**/node_modules/**" />
+      <_LeveeWebScript Include="%(_LeveeWebSharedProject.Identity)/ui/src/**/*.ts;%(_LeveeWebSharedProject.Identity)/ui/src/**/*.mts;%(_LeveeWebSharedProject.Identity)/ui/src/**/*.js;%(_LeveeWebSharedProject.Identity)/ui/src/**/*.mjs"
+                       Exclude="%(_LeveeWebSharedProject.Identity)/ui/src/**/node_modules/**" Condition="'@(_LeveeWebSharedProject)' != ''" />
+    </ItemGroup>
+  </Target>
+
   <!-- A project with Levee.Web answers its directory to a web that references it: the web's shared Web project. -->
   <Target Name="LeveeWebProjectDirectory" Returns="$(MSBuildProjectDirectory)" />
 
   <!-- The shared Web projects this web references: each a project with Levee.Web, whose elements the web's pages may show. -->
-  <Target Name="_LeveeWebShared" Condition="Exists('$(LeveeWebUi)/package.json')">
+  <Target Name="_LeveeWebShared" Condition="'$(_LeveeWebIsWeb)' == 'true'">
     <MSBuild Projects="@(ProjectReference)" Targets="LeveeWebProjectDirectory" SkipNonexistentTargets="true" BuildInParallel="$(BuildInParallel)"
              RemoveProperties="TargetFramework;RuntimeIdentifier;SelfContained">
       <Output TaskParameter="TargetOutputs" ItemName="_LeveeWebSharedProject" />
@@ -53,7 +100,7 @@
   </Target>
 
   <!-- A shared project's element files are this web's too, so LEVEE027 resolves a tag against both. -->
-  <Target Name="_LeveeWebSharedElements" BeforeTargets="CoreCompile" DependsOnTargets="_LeveeWebShared" Condition="Exists('$(LeveeWebUi)/package.json')">
+  <Target Name="_LeveeWebSharedElements" BeforeTargets="CoreCompile" DependsOnTargets="_LeveeWebShared" Condition="'$(_LeveeWebIsWeb)' == 'true'">
     <ItemGroup>
       <AdditionalFiles Include="%(_LeveeWebSharedProject.Identity)/ui/src/elements/*.ts"
                        Exclude="%(_LeveeWebSharedProject.Identity)/ui/src/elements/*.d.ts;%(_LeveeWebSharedProject.Identity)/ui/src/elements/*.test.ts" />
@@ -65,9 +112,9 @@
     into one file in obj, so LEVEE027 counts an element a web shows as used. A copy, since a .razor file given to a project's
     analyzers is compiled by its Razor generator too.
   -->
-  <Target Name="_LeveeWebBesideMarkup" BeforeTargets="CoreCompile" Condition="!Exists('$(LeveeWebUi)/package.json') and Exists('$(LeveeWebUi)/src/elements')">
+  <Target Name="_LeveeWebBesideMarkup" BeforeTargets="CoreCompile" Condition="'$(_LeveeWebIsWeb)' != 'true' and Exists('$(LeveeWebUi)/src/elements')">
     <ItemGroup>
-      <_LeveeWebBeside Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..'))*/ui/package.json" />
+      <_LeveeWebBeside Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..'))*/ui/vite.config.*" />
       <_LeveeWebBesideMarkup Include="$([System.IO.Path]::GetFullPath('%(_LeveeWebBeside.RootDir)%(_LeveeWebBeside.Directory)..'))/**/*.razor" />
     </ItemGroup>
     <ReadLinesFromFile File="%(_LeveeWebBesideMarkup.FullPath)" Condition="'@(_LeveeWebBesideMarkup)' != ''">
@@ -86,7 +133,7 @@
     fail it with their LEVEE id. Run before every publish; LeveeWebSkipUi=true skips it where the build is made elsewhere (a
     Node stage of a Dockerfile).
   -->
-  <Target Name="LeveeWebBuildUi" DependsOnTargets="LeveeWebUi" Condition="Exists('$(LeveeWebUi)/package.json') and '$(LeveeWebSkipUi)' != 'true'">
+  <Target Name="LeveeWebBuildUi" DependsOnTargets="LeveeWebUi" Condition="'$(_LeveeWebIsWeb)' == 'true' and '$(LeveeWebSkipUi)' != 'true'">
     <Exec Command="node --version" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low">
       <Output TaskParameter="ConsoleOutput" PropertyName="_LeveeWebNode" />
       <Output TaskParameter="ExitCode" PropertyName="_LeveeWebNodeExit" />
@@ -144,7 +191,7 @@
   </Target>
 
   <!-- Vite writes the build outside MSBuild's items, so publish takes it as it is after the build above. -->
-  <Target Name="_LeveeWebPublishUi" BeforeTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="LeveeWebBuildUi" Condition="Exists('$(LeveeWebUi)/package.json')">
+  <Target Name="_LeveeWebPublishUi" BeforeTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="LeveeWebBuildUi" Condition="'$(_LeveeWebIsWeb)' == 'true'">
     <ItemGroup>
       <_LeveeWebDist Include="$(MSBuildProjectDirectory)/wwwroot/dist/**/*" />
       <ResolvedFileToPublish Include="@(_LeveeWebDist)" RelativePath="wwwroot/dist/%(RecursiveDir)%(Filename)%(Extension)"

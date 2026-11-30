@@ -12,7 +12,8 @@ internal static class NodeRun
     public static string? PnpmMissing { get; } = Missing
         ?? (Vite.PackageManager.Runs("pnpm") || Vite.PackageManager.Runs("corepack") ? null : "neither pnpm nor corepack, which provides it, is on the PATH");
 
-    public static async Task<(int Exit, string Output)> RunAsync(string file, IEnumerable<string> arguments, string directory, CancellationToken ct)
+    public static async Task<(int Exit, string Output)> RunAsync(string file, IEnumerable<string> arguments, string directory, CancellationToken ct,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         var info = new ProcessStartInfo(OperatingSystem.IsWindows() && file != "node" && file != "dotnet" ? "cmd.exe" : file)
         {
@@ -28,6 +29,10 @@ internal static class NodeRun
             info.ArgumentList.Add(argument);
         }
         info.Environment["NO_COLOR"] = "1";
+        foreach (var (key, value) in environment ?? new Dictionary<string, string>())
+        {
+            info.Environment[key] = value;
+        }
         using var process = Process.Start(info)!;
         var output = process.StandardOutput.ReadToEndAsync(ct);
         var error = process.StandardError.ReadToEndAsync(ct);

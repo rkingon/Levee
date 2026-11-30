@@ -41,11 +41,11 @@ internal static class Cli
             "An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project, a Tool project, and a web for each --web, each written as generate web writes it. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.",
             (a, call) => NewApp.RunAsync(a, call.Directory, call.Output, call.Error, call.Terminal, call.Cancelled)),
         new(["dotnet levee generate web <Name> [--public]"],
-            "A web of the app, src/<App>.<Name>: a process serving pages that reaches the platform only through Levee.Client (its catalog, and a DelegatingHandler forwarding the caller's credentials; --public, none, for a site with no sign-in), Levee.Web, its Vite project with an element, a page sending health.ping, a form answering a 422, a live page when Contracts has a subscription, and a test of its pages against a stubbed platform. The first web also writes src/<App>.Web, what the app's webs share: the theme, the handler forwarding credentials, the page-wide elements, and elements more than one web shows. Each web's ui/ joins the app's pnpm workspace (pnpm-workspace.yaml and package.json at its root, pinning pnpm), one install and one pnpm-lock.yaml for every web. Refuses a name that's taken, writing nothing.",
+            "A web of the app, src/<App>.<Name>: a process serving pages that reaches the platform only through Levee.Client (its catalog, and a DelegatingHandler forwarding the token the caller's sign-in saved, Development's sign-in at /_levee/sign-in until the app's own; --public, none, for a site with no sign-in), Levee.Web, its Vite project with an element, a page sending health.ping, a form answering a 422, a live page when Contracts has a subscription, and a test of its pages against a stubbed platform. The first web also writes src/<App>.Web, what the app's webs share: the theme, the handler forwarding credentials, the page-wide elements, and elements more than one web shows. Each web's ui/ joins the app's pnpm workspace (pnpm-workspace.yaml and package.json at its root, pinning pnpm), one install and one pnpm-lock.yaml for every web. Refuses a name that's taken, writing nothing.",
             (a, call) => GenerateWeb.RunAsync(a, call.Directory, call.Output)),
         new(["dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)",
-             "                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...]"],
-            "The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects.",
+             "                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...] [--subscription]"],
+            "The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects. --result names what it answers: a type (NoteView) or a generic of types (IReadOnlyList<NoteView>), each the app hasn't declared written as a record. --subscription writes a subscription instead (ISubscription<TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.",
             Done((a, dir, output) => GenerateOperation.Write(a, dir, output))),
         new(["dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads [--billed] [--write]",
              "                              [--project ADAPTERS] [--tests TESTS] [--no-build]"],
@@ -65,8 +65,8 @@ internal static class Cli
         new(["dotnet levee diff [PROJECT] [--no-build] [--json]"],
             "The project's build (by default, the app's one Host) against the catalog.json beside it: fails on every change it doesn't record, naming each that strands a client or a queued job, with its fix.",
             Coded(Diff.RunAsync)),
-        new(["dotnet levee dev [NAME...] [--no-build]"],
-            "Every Host and web of the app (or those named, as Site or Acme.Billing.Site) under dotnet watch at once, after one build of the solution: each line prefixed with its project, each web's host running its own Vite on a port it picks, Ctrl+C stopping them all with everything they started. Node.js is checked first when a web runs, and a web's packages missing are installed once, at the app's root (its pnpm workspace; pnpm, or corepack, to install them). Its watches run until it's stopped.",
+        new(["dotnet levee dev [NAME...] [--port NAME=PORT]... [--no-build]"],
+            "Every Host and web of the app (or those named, as Site or Acme.Billing.Site) under dotnet watch at once, after one build of the solution: each line prefixed with its project, each web's host running its own Vite on a port it picks, Ctrl+C stopping them all with everything they started. Each listens on its own port: --port's, else the one its launchSettings.json's applicationUrl names (http://127.0.0.1:0, as the scaffold writes it, names none), else the one it had last time (remembered in the app's .levee/dev-ports.json) while it's free, else a free one from 5100 up; a port named on purpose that's taken refuses the run, saying what holds it, and a remembered one moves, saying so. Each web is given the Host's URL as its Platform, and once every process listens, dev lists where. Node.js is checked first when a web runs, and a web's packages missing are installed once, at the app's root (its pnpm workspace; pnpm, or corepack, to install them). Its watches run until it's stopped.",
             (a, call) => Dev.RunAsync(a, call.Directory, call.Output, call.Error, call.Cancelled)),
         new(["dotnet levee check [DIRECTORY] [--json]"],
             "Every LEVEE rule the app breaks or suppresses, project by project: compiles everything once without the analyzers, then analyzes each project alone, so one project's errors never hide another's, though a project failing the generator's rules stops those that reference it from compiling. A project that publishes catalog.json is held to it, as diff holds it. Green only with no finding, no suppression (each still fails it), no catalog change unrecorded or left uncompared, and every project compiled and analyzed in full: one that doesn't compile, or whose analyzed build fails on anything but a LEVEE rule, is named as incomplete (--json: an entry with \"incomplete\": true and no rule).",
@@ -94,8 +94,27 @@ internal static class Cli
                 : $"dotnet levee {args[0]} is one of: {string.Join(", ", named.Select(c => string.Join(' ', c.Name)))}.");
     }
 
-    public static string Usage { get; } = "Usage:\n" + string.Concat(Commands.Select(c =>
-        string.Concat(c.Synopsis.Select(line => $"  {line}\n")) + string.Concat(Wrap(c.Summary, 110).Select(line => $"      {line}\n"))));
+    public static string Usage { get; } = "Usage:\n" + string.Concat(Commands.Select(Described));
+
+    private static string Described(Command c) =>
+        string.Concat(c.Synopsis.Select(line => $"  {line}\n")) + string.Concat(Wrap(c.Summary, 110).Select(line => $"      {line}\n"));
+
+    /// <summary>
+    /// The commands <c>--help</c> (or <c>-h</c>) asks about, by the words before it: one command's, or each a first word names
+    /// (<c>generate --help</c>); null when it isn't asked for. Never an option's value: <c>--summary --help</c> is a summary.
+    /// </summary>
+    internal static string? Help(string[] args)
+    {
+        var asked = Array.FindIndex(args, a => a is "--help" or "-h");
+        if (asked < 1 || (args[asked - 1].StartsWith("--", StringComparison.Ordinal) && !Args.IsFlag(args[asked - 1][2..])))
+        {
+            return null;
+        }
+        var words = args.Take(asked).TakeWhile(a => !a.StartsWith('-')).ToList();
+        var named = Commands.Where(c => c.Name[0] == words[0]).ToList();
+        var chosen = named.Where(c => c.Name.Count == 1 || (words.Count > 1 && words[1] == c.Name[1])).ToList();
+        return named.Count == 0 ? null : "Usage:\n" + string.Concat((chosen.Count > 0 ? chosen : named).Select(Described));
+    }
 
     private static IEnumerable<string> Wrap(string text, int width)
     {
@@ -130,6 +149,11 @@ internal static class Cli
             await output.WriteLineAsync(Usage);
             return args.Length == 0 ? 2 : 0;
         }
+        if (Help(args) is { } help)
+        {
+            await output.WriteLineAsync(help);
+            return 0;
+        }
         try
         {
             return await Find(args).Run(Args.Parse(args.Skip(1)), new Call(workingDirectory, output, error, terminal, ct));
@@ -148,7 +172,7 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "json", "no-build", "write", "billed",
-        "no-jobs", "composition", "tool", "ask", "defaults", "public"];
+        "no-jobs", "composition", "tool", "ask", "defaults", "public", "subscription"];
     private readonly List<string> _positionals = [];
     private readonly Dictionary<string, List<string>> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -184,6 +208,9 @@ internal sealed class Args
         }
         return args;
     }
+
+    /// <summary>Whether <c>--name</c> is a flag, taking no value.</summary>
+    public static bool IsFlag(string name) => Flags.Contains(name);
 
     public int Count => _positionals.Count;
 

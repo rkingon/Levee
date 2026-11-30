@@ -48,8 +48,11 @@ caller gets the error, and nothing of the write commits.
   [Aggregates](aggregates.md#concurrency-case-by-case)) isn't, and says so, so nothing retries it. A vendor's own
   failures, through `Levee.Http`, are Levee's `provider.*` codes, transient wherever sending again may help, since every
   action is safe to send again.
-- **Fields.** `Error.Validation(code, message, fields)` says what's wrong with each field by its path; malformed input
-  names the field it broke on.
+- **Fields.** `Error.Validation(code, message, fields)` says what's wrong with each field by its path: `fields` is an
+  `IReadOnlyDictionary<string, IReadOnlyList<string>>`, each field's path (`lines[0].quantity`) to its messages, as
+  `new Dictionary<string, IReadOnlyList<string>> { ["price"] = ["Write a price, as 12.50."] }` makes one, and read back as
+  `Error.Fields` (null when no field is named), by a client and by a web's form alike. Malformed input names the field it
+  broke on.
 - **Over HTTP**, every failure is `application/problem+json` (RFC 9457), a bug in a policy, an admission, an input's own
   validation or the host's own identity lookup included: `title`, `status`, `detail`, `code`, `kind`,
   `transient`, `trace` and, for validation, `errors` by field. `Unavailable` with a wait sets `Retry-After`.

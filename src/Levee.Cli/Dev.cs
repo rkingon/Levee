@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Levee.Web.Vite;
 
@@ -8,8 +9,9 @@ namespace Levee.Cli;
 /// <summary>
 /// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c> at once, after one build of the solution,
 /// so no two watches build the same project together, and one install of the webs' packages, so no two hosts install the
-/// same workspace together. Each web's host runs its own Vite on a port it picks. Every line is prefixed with its project;
-/// Ctrl+C stops them all, each with everything it started.
+/// same workspace together. Each listens on the port <see cref="DevPorts"/> gives it, and each web is given the Host's URL
+/// as its <c>Platform</c>; once all of them listen, it says where. Each web's host runs its own Vite on a port it picks.
+/// Every line is prefixed with its project; Ctrl+C stops them all, each with everything it started.
 /// </summary>
 internal static class Dev
 {
@@ -21,7 +23,10 @@ internal static class Dev
     public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, TextWriter error, CancellationToken ct)
     {
         var root = Files.AppRoot(workingDirectory);
-        var chosen = Choose(Find(root), args.Positionals(0));
+        var all = Find(root);
+        var chosen = Choose(all, args.Positionals(0));
+        var ports = DevPorts.Assign(chosen, DevPorts.Flags(args.Options("port"), all), DevPorts.Settings, DevPorts.Remembered(root), DevPorts.Free, DevPorts.Holder);
+        DevPorts.Remember(root, ports);
         if (chosen.Any(r => r.Web) && NodeProblem(NodeVersion()) is { } problem)
         {
             throw new CliException(problem);
@@ -60,8 +65,52 @@ internal static class Dev
             // A launch profile says its own; a Host with none would otherwise run as Production.
             environment["ASPNETCORE_ENVIRONMENT"] = "Development";
         }
-        return await RunAllAsync([.. chosen.Select(r => (r.Name, Child.Dotnet(["watch", "--project", r.Project, "--non-interactive"], root, environment)))],
-            output, stop.Token);
+        var listening = new HashSet<string>(StringComparer.Ordinal);
+        void Heard(string name, string line)
+        {
+            lock (listening)
+            {
+                if (!line.Contains("Now listening on:", StringComparison.Ordinal) || !listening.Add(name) || listening.Count != ports.Count)
+                {
+                    return;
+                }
+            }
+            Say(output, Listening(ports));
+        }
+        return await RunAllAsync([.. Commands(ports, root, environment).Select(c => (c.Runnable.Name, c.Start))], output, stop.Token, Heard);
+    }
+
+    /// <summary>
+    /// Each process's <c>dotnet watch</c>, listening on its port (<c>--urls</c>, over what its launch profile says), each web
+    /// given the Host's URL as its <c>Platform</c> when dev runs one Host.
+    /// </summary>
+    internal static IReadOnlyList<(Runnable Runnable, ProcessStartInfo Start)> Commands(IReadOnlyList<DevPorts.Assigned> ports, string root,
+        IReadOnlyDictionary<string, string> environment)
+    {
+        var hosts = ports.Where(p => !p.Runnable.Web).ToList();
+        return
+        [
+            .. ports.Select(p =>
+            {
+                var each = new Dictionary<string, string>(environment, StringComparer.Ordinal);
+                if (p.Runnable.Web && hosts.Count == 1)
+                {
+                    each[Platform] = hosts[0].Url;
+                }
+                return (p.Runnable, Child.Dotnet(["watch", "--project", p.Runnable.Project, "--non-interactive", "--", "--urls", p.Url], root, each));
+            }),
+        ];
+    }
+
+    /// <summary>The setting a web reads its Host's URL from, as generate web writes it.</summary>
+    internal const string Platform = "Platform";
+
+    /// <summary>Where each process listens, once they all do: the list a developer opens them from.</summary>
+    internal static string Listening(IReadOnlyList<DevPorts.Assigned> ports)
+    {
+        var width = ports.Max(p => p.Runnable.Name.Length);
+        return "Listening (Ctrl+C stops them all):" + string.Concat(ports.Select(p =>
+            $"\n  {p.Runnable.Name.PadRight(width)}  {p.Url}{(p.Moved is { } moved ? $"  (moved: {moved.ToString(CultureInfo.InvariantCulture)}, its port last time, was taken)" : "")}"));
     }
 
     /// <summary>The app's Hosts and webs, by their <c>LeveeRole</c>; a Web project is a web when it's a process (Sdk.Web).</summary>
@@ -177,15 +226,21 @@ internal static class Dev
     /// Runs each process until it ends or <paramref name="ct"/> stops them all, each line it writes prefixed with its name.
     /// A process that ends on its own is said, and the rest go on. Stopped, every process is killed with everything it started.
     /// </summary>
-    internal static async Task<int> RunAllAsync(IReadOnlyList<(string Name, ProcessStartInfo Start)> processes, TextWriter output, CancellationToken ct)
+    internal static async Task<int> RunAllAsync(IReadOnlyList<(string Name, ProcessStartInfo Start)> processes, TextWriter output, CancellationToken ct,
+        Action<string, string>? heard = null)
     {
         var width = processes.Max(p => p.Name.Length);
         var codes = await Task.WhenAll(processes.Select(async p =>
         {
             var prefix = $"{p.Name.PadRight(width)} | ";
+            void Line(string line)
+            {
+                Say(output, prefix + line);
+                heard?.Invoke(p.Name, line);
+            }
             try
             {
-                var ran = await Child.RunAsync(p.Start, Timeout.InfiniteTimeSpan, ct, line => Say(output, prefix + line), line => Say(output, prefix + line));
+                var ran = await Child.RunAsync(p.Start, Timeout.InfiniteTimeSpan, ct, Line, Line);
                 Say(output, $"{prefix}exited ({ran.Code})");
                 return ran.Code;
             }

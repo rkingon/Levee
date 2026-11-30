@@ -1,8 +1,8 @@
 // Levee's rules over a web's scripts: what a module does as it loads, how an element is made, and what it may touch. Each
 // problem names a rule by its descriptor's name in rules.json, written from Levee's analyzers, so the plugin, the build's
 // .NET rules and `dotnet levee explain` say the same thing.
-import { readFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseAst } from 'vite';
 
@@ -49,15 +49,16 @@ function said(code, node) {
   return text.length > 60 ? `${text.slice(0, 57)}...` : text;
 }
 
-function walk(node, visit) {
+function walk(node, visit, parent = null) {
   if (node === null || typeof node !== 'object') return;
   if (Array.isArray(node)) {
-    for (const child of node) walk(child, visit);
+    for (const child of node) walk(child, visit, parent);
     return;
   }
-  if (typeof node.type === 'string') visit(node);
+  const typed = typeof node.type === 'string';
+  if (typed) visit(node, parent);
   for (const key of Object.keys(node)) {
-    if (key !== 'parent' && key !== 'type') walk(node[key], visit);
+    if (key !== 'parent' && key !== 'type') walk(node[key], visit, typed ? node : parent);
   }
 }
 
@@ -185,13 +186,108 @@ function sideEffects(program, code, entry) {
 
 const renders = new Set(['attachShadow', 'insertAdjacentHTML', 'setHTMLUnsafe', 'createContextualFragment', 'parseHTMLUnsafe']);
 const fetches = new Set(['XMLHttpRequest', 'EventSource', 'WebSocket']);
-const everywhere = new Set(['document', 'window', 'globalThis', 'self', 'document.body', 'document.documentElement']);
+const everywhere = new Set(['document', 'window', 'globalThis', 'self', 'document.body', 'document.documentElement', 'this.ownerDocument']);
+const creates = new Set(['createElement', 'createElementNS']);
+const inserts = new Set(['append', 'appendChild', 'prepend', 'replaceChildren', 'insertBefore', 'before', 'after', 'replaceWith', 'insertAdjacentElement']);
+const fetchName = /^((window|globalThis|self)\.)?fetch$/;
+
+/** Whether a name stands for a global or a part of one, which a module may name again to reach it another way. */
+const reachesGlobal = (name) => globals.has(rootOf(name)) || name === 'fetch' || name === 'this.ownerDocument' || name.startsWith('this.ownerDocument.');
+
+/** `a.b.c` as text, its first name read as what the module made it stand for. */
+function resolve(node, aliases) {
+  const name = path(node);
+  if (name === null) return null;
+  const root = rootOf(name);
+  return aliases.has(root) ? aliases.get(root) + name.slice(root.length) : name;
+}
+
+/**
+ * The names a module gives a global or part of one, and what each stands for: `const d = document`, `const f = window.fetch`,
+ * `const { fetch } = globalThis`. Read by name wherever it's declared, so a rule holds however the global is reached.
+ */
+function aliasesOf(program) {
+  const aliases = new Map();
+  const declarators = [];
+  walk(program, (node) => {
+    if (node.type === 'VariableDeclarator' && node.init) declarators.push(node);
+  });
+  const learn = (local, target) => {
+    if (local?.type !== 'Identifier' || aliases.has(local.name)) return false;
+    aliases.set(local.name, target);
+    return true;
+  };
+  // An alias of an alias is known once the first is: read them again until nothing more is learned.
+  for (let learned = true; learned; ) {
+    learned = false;
+    for (const declarator of declarators) {
+      const target = resolve(declarator.init, aliases);
+      if (target === null || !reachesGlobal(target)) continue;
+      if (declarator.id.type === 'Identifier') learned = learn(declarator.id, target) || learned;
+      else if (declarator.id.type === 'ObjectPattern') {
+        for (const p of declarator.id.properties) {
+          if (p.type !== 'Property' || p.computed || p.key.type !== 'Identifier') continue;
+          learned = learn(p.value.type === 'AssignmentPattern' ? p.value.left : p.value, `${target}.${p.key.name}`) || learned;
+        }
+      }
+    }
+  }
+  return aliases;
+}
+
+/** The identifiers a module binds (declared names, parameters): each names a value rather than reads one. */
+function bindingsOf(program) {
+  const bindings = new Set();
+  const bind = (pattern) =>
+    walk(pattern, (node) => {
+      if (node.type === 'Identifier') bindings.add(node);
+    });
+  walk(program, (node) => {
+    if (node.type === 'VariableDeclarator') bind(node.id);
+    else if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') bind([node.id, node.params]);
+    else if (node.type === 'ClassDeclaration' || node.type === 'ClassExpression') bind(node.id);
+    else if (node.type === 'CatchClause') bind(node.param);
+    else if (node.type.startsWith('Import') && node.type.endsWith('Specifier')) bind(node.local);
+  });
+  return bindings;
+}
+
+const expressionTypes = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'TSTypeAssertion']);
+
+/** Whether a name is read as a value where it stands: not called, made, declared, a property's name, or a type. */
+function readAsValue(node, parent, bindings) {
+  if (parent === null || bindings.has(node)) return false;
+  switch (parent.type) {
+    case 'CallExpression':
+    case 'NewExpression':
+      return parent.callee !== node;
+    case 'MemberExpression':
+      return parent.object === node || parent.computed;
+    case 'Property':
+    case 'MethodDefinition':
+    case 'PropertyDefinition':
+      return parent.value === node || parent.computed;
+    // An alias is held where it's used: what it stands for is read through it there.
+    case 'VariableDeclarator':
+      return false;
+    default:
+      return !parent.type.startsWith('TS') || expressionTypes.has(parent.type);
+  }
+}
+
+/** A call making an element, `document.createElement('li')`, however the document is reached; else null. */
+function creation(node) {
+  const call = unwrap(node);
+  const callee = unwrap(call?.callee);
+  return call?.type === 'CallExpression' && callee?.type === 'MemberExpression' && !callee.computed && creates.has(callee.property.name) ? call : null;
+}
 
 /**
  * The problems in one of the web's modules (`ui/src/**`): its top level, how it defines elements, what it renders, fetches
  * and listens to; an element file's shape besides. `entry` is src/main.ts, which may import the runtime for its effects.
+ * `imports` holds what it imports to LEVEE026 too, for a check no bundler resolves the imports of.
  *
- * @param {string} code @param {string} file @param {{ entry?: boolean, element?: string | null }} [what]
+ * @param {string} code @param {string} file @param {{ entry?: boolean, element?: string | null, imports?: boolean }} [what]
  * @returns {Problem[]}
  */
 export function checkModule(code, file, what = {}) {
@@ -202,10 +298,22 @@ export function checkModule(code, file, what = {}) {
 
   for (const [node, text] of sideEffects(program, code, what.entry === true)) raise('WebSideEffect', node, file, text);
 
+  const aliases = aliasesOf(program);
+  const bindings = bindingsOf(program);
+  const named = (node) => resolve(node, aliases);
+  // An element made is said once: where it's put in the page, or where it's made when it's put nowhere this module shows.
+  const made = new Map();
   walk(program, (node) => {
+    if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && creation(node.init) !== null) made.set(node.id.name, creation(node.init));
+  });
+  const creations = [];
+  const placed = new Set();
+
+  walk(program, (node, parent) => {
     if (node.type === 'CallExpression') {
-      const callee = path(node.callee);
-      const method = unwrap(node.callee)?.type === 'MemberExpression' && !unwrap(node.callee).computed ? unwrap(node.callee).property.name : null;
+      const callee = named(node.callee);
+      const member = unwrap(node.callee)?.type === 'MemberExpression' && !unwrap(node.callee).computed ? unwrap(node.callee) : null;
+      const method = member?.property.name ?? null;
       if (callee !== null && /^((window|globalThis|self)\.)?customElements\.define$/.test(callee)) {
         const tag = unwrap(node.arguments[0]);
         raise('WebDefine', node, file, tag?.type === 'Literal' ? `<${tag.value}>` : 'an element');
@@ -213,12 +321,22 @@ export function checkModule(code, file, what = {}) {
         raise('WebRenders', node, file, `calls ${method}`);
       } else if (callee !== null && /^((window|globalThis|self)\.)?document\.(write|writeln)$/.test(callee)) {
         raise('WebRenders', node, file, `calls ${callee}`);
-      } else if (callee !== null && /^((window|globalThis|self)\.)?fetch$/.test(callee)) {
+      } else if (method !== null && creates.has(method)) {
+        creations.push(node);
+      } else if (method !== null && inserts.has(method)) {
+        for (const argument of node.arguments) {
+          const value = unwrap(argument.type === 'SpreadElement' ? argument.argument : argument);
+          const element = creation(value) ?? (value?.type === 'Identifier' ? made.get(value.name) : undefined);
+          if (element === null || element === undefined) continue;
+          placed.add(element);
+          raise('WebRenders', node, file, `builds DOM (${said(code, node)}, an element it made with ${said(code, unwrap(element.callee))})`);
+        }
+      } else if (callee !== null && fetchName.test(callee)) {
         raise('WebFetches', node, file, 'calls fetch');
       } else if (callee !== null && /^((window|globalThis|self)\.)?navigator\.sendBeacon$/.test(callee)) {
         raise('WebFetches', node, file, 'calls navigator.sendBeacon');
       } else if (method === 'addEventListener') {
-        const target = path(unwrap(node.callee).object);
+        const target = named(member.object);
         if (target !== null && everywhere.has(target)) {
           const options = unwrap(node.arguments[2]);
           const signalled =
@@ -231,7 +349,7 @@ export function checkModule(code, file, what = {}) {
         }
       }
     } else if (node.type === 'NewExpression') {
-      const callee = path(node.callee);
+      const callee = named(node.callee);
       if (callee !== null && fetches.has(callee.replace(/^(window|globalThis|self)\./, ''))) raise('WebFetches', node, file, `makes a ${callee.replace(/^(window|globalThis|self)\./, '')}`);
       if (callee === 'DOMParser') raise('WebRenders', node, file, 'parses HTML with a DOMParser');
     } else if (node.type === 'AssignmentExpression') {
@@ -239,8 +357,19 @@ export function checkModule(code, file, what = {}) {
       if (left?.type === 'MemberExpression' && !left.computed && (left.property.name === 'innerHTML' || left.property.name === 'outerHTML')) {
         raise('WebRenders', node, file, `sets ${left.property.name}`);
       }
+    } else if ((node.type === 'Identifier' || node.type === 'MemberExpression') && readAsValue(node, parent, bindings)) {
+      // The browser's fetch taken as a value (passed on, bound, kept): what calls it fetches all the same.
+      const name = named(node);
+      if (name !== null && fetchName.test(name)) raise('WebFetches', node, file, `takes ${said(code, node)}, the browser's fetch,`);
+    } else if (what.imports === true && ['ImportDeclaration', 'ExportAllDeclaration', 'ExportNamedDeclaration', 'ImportExpression'].includes(node.type)) {
+      const source = unwrap(node.source);
+      if (source?.type === 'Literal' && typeof source.value === 'string' && node.importKind !== 'type' && node.exportKind !== 'type') {
+        const problem = checkCssImport(source.value, file);
+        if (problem !== null) problems.push({ ...problem, ...position(code, node.start) });
+      }
     }
   });
+  for (const node of creations) if (!placed.has(node)) raise('WebRenders', node, file, `builds DOM with ${said(code, unwrap(node.callee))}`);
 
   if (typeof what.element === 'string') problems.push(...checkElement(program, code, file, what.element));
   return problems;
@@ -336,4 +465,59 @@ export function checkBudget(chunks, pages, budget) {
 /** The custom-element tags markup shows. */
 export function tagsIn(markup) {
   return [...new Set([...markup.matchAll(/<([a-z][a-z0-9]*(?:-[a-z0-9]+)+)[\s/>]/g)].map((m) => m[1]))];
+}
+
+/** The app's shared Web projects a web references, as its build wrote them: none before its first build, or outside one. */
+export function sharedProjects(root) {
+  const listed = join(root, '.levee', 'shared.json');
+  if (!existsSync(listed)) return [];
+  const { projects } = JSON.parse(readFileSync(listed, 'utf8'));
+  return Array.isArray(projects) ? projects.map((project) => resolvePath(project)) : [];
+}
+
+/** The web's Vite project and each shared project's ui, whose src the rules hold. */
+export const uis = (root, shared) => [root, ...shared.map((project) => join(project, 'ui'))];
+
+/** Whether a script is the web's own or a shared project's: under a src of theirs, never a package or Levee's runtime. */
+export function own(root, shared, file) {
+  return uis(root, shared).some((ui) => {
+    const path = relative(ui, file);
+    return path.startsWith(`src${sep}`) && !path.split(sep).includes('node_modules');
+  });
+}
+
+/** What one of the web's scripts is to the rules: its entry (src/main.ts), an element (the tag its file names), or a module. */
+export function scriptOf(root, shared, file) {
+  const elements = uis(root, shared).map((ui) => join(ui, 'src', 'elements') + sep).find((dir) => file.startsWith(dir));
+  const element = elements !== undefined && !file.slice(elements.length).includes(sep) ? file.slice(elements.length).replace(/\.[cm]?[jt]s$/, '') : null;
+  return { entry: file === resolvePath(root, 'src', 'main.ts'), element };
+}
+
+/** A src's scripts, as a bundle would take them: never a declaration file, a test, or a package installed under it. */
+function scriptsIn(dir) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .flatMap((entry) => {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) return entry.name === 'node_modules' || entry.name.startsWith('.') ? [] : scriptsIn(path);
+      return /\.[cm]?[jt]s$/.test(entry.name) && !/\.d\.[cm]?ts$/.test(entry.name) && !/\.(test|spec)\.[cm]?[jt]s$/.test(entry.name) ? [path] : [];
+    });
+}
+
+/**
+ * Every script of the web (`root`, its ui/) and of the shared Web projects it references, held to the rules without a
+ * bundle, as its dotnet build holds them: each problem's file where it is, said relative to the web's project. A page's
+ * budget (LEVEE034) needs the bundle, so it stays vite build's.
+ * @returns {Problem[]}
+ */
+export function checkWeb(root) {
+  root = resolvePath(root);
+  const shared = sharedProjects(root);
+  const project = dirname(root);
+  return uis(root, shared).flatMap((ui) =>
+    scriptsIn(join(ui, 'src')).flatMap((file) =>
+      checkModule(readFileSync(file, 'utf8'), relative(project, file).split(sep).join('/'), { ...scriptOf(root, shared, file), imports: true })
+        .map((problem) => ({ ...problem, file }))),
+  );
 }

@@ -290,6 +290,104 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task Generate_answers_with_a_generic_of_the_apps_types_declaring_only_what_isnt_there()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+        var app = Path.Combine(_dir, "Acme");
+
+        var (code, _, error) = await Run(app, "generate", "operation", "notes.list", "ListNotes", "--access", "member", "--summary", "A tenant's notes.",
+            "--scoped-by", "Tenant", "--result", "IReadOnlyList<NoteView>");
+        var (again, _, _) = await Run(app, "generate", "operation", "authors.notes", "AuthorNotes", "--access", "member", "--summary", "Each author's notes.",
+            "--scoped-by", "Tenant", "--result", "IReadOnlyDictionary<Guid, IReadOnlyList<NoteView>>");
+
+        Assert.True((code, again) == (0, 0), error);
+        var contract = Read("Acme", "src", "Acme.Contracts", "Notes", "ListNotes.cs");
+        Assert.Contains("public sealed record NoteView();", contract, StringComparison.Ordinal);
+        Assert.Contains("public sealed record ListNotes(string Tenant) : IOperation<IReadOnlyList<NoteView>>, IScopedOperation", contract, StringComparison.Ordinal);
+        Assert.DoesNotContain("record IReadOnlyList", contract, StringComparison.Ordinal);
+        Assert.Contains("IOperationHandler<ListNotes, IReadOnlyList<NoteView>>", Read("Acme", "src", "Acme.Application", "Notes", "ListNotesHandler.cs"), StringComparison.Ordinal);
+        var other = Read("Acme", "src", "Acme.Contracts", "Authors", "AuthorNotes.cs");
+        Assert.DoesNotContain("record ", other.Replace("public sealed record AuthorNotes", "", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("using Acme.Contracts.Notes;", other, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("IReadOnlyList<")]
+    [InlineData("List<NoteView>>")]
+    [InlineData("IReadOnlyList<NoteView,>")]
+    [InlineData("noteView")]
+    [InlineData("Product View")]
+    public void A_result_that_isnt_a_type_is_refused(string result) => Assert.Null(Levee.Cli.GenerateOperation.TypeNames(result));
+
+    [Fact]
+    public async Task Generate_a_subscription_its_handler_watching_reading_then_following()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+        var app = Path.Combine(_dir, "Acme");
+
+        var (code, _, error) = await Run(app, "generate", "operation", "notes.watch", "WatchNotes", "--access", "member", "--summary", "A tenant's notes, then each as it changes.",
+            "--scoped-by", "Tenant", "--subscription", "--result", "NoteView");
+
+        Assert.True(code == 0, error);
+        var contract = Read("Acme", "src", "Acme.Contracts", "Notes", "WatchNotes.cs");
+        Assert.Contains("""[Operation("notes.watch", "member", Summary = "A tenant's notes, then each as it changes.")]""", contract, StringComparison.Ordinal);
+        Assert.Contains("public sealed record WatchNotes(string Tenant) : ISubscription<NoteView>, IScopedOperation", contract, StringComparison.Ordinal);
+        var handler = Read("Acme", "src", "Acme.Application", "Notes", "WatchNotesHandler.cs");
+        Assert.Contains("internal sealed class WatchNotesHandler(IChangeSignals signals) : ISubscriptionHandler<WatchNotes, NoteView>", handler, StringComparison.Ordinal);
+        Assert.Contains("public async IAsyncEnumerable<NoteView> SubscribeAsync(WatchNotes subscription, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)", handler, StringComparison.Ordinal);
+        Assert.True(handler.IndexOf("signals.WatchAsync(\"notes.changed\", ct)", StringComparison.Ordinal) < handler.IndexOf("ReadAsync(subscription, null", StringComparison.Ordinal), handler);
+        Assert.Contains("await foreach (var change in changes.WithCancellation(ct))", handler, StringComparison.Ordinal);
+        Assert.Contains("ReadAsync(subscription, change.Key, context, ct)", handler, StringComparison.Ordinal);
+        Assert.Contains("Effects.Read", Read("Acme", "tests", "Acme.Tests", "Notes", "WatchNotesTests.cs"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("--writes", "--idempotency", "none", "--result", "NoteView")]
+    [InlineData("--result", "IReadOnlyList<NoteView>")]
+    [InlineData]
+    public async Task Generate_refuses_a_subscription_that_writes_streams_a_list_or_names_no_item(params string[] options)
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+
+        var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), ["generate", "operation", "notes.watch", "WatchNotes", "--access", "member", "--summary", "s",
+            "--scoped-by", "Tenant", "--subscription", .. options]);
+
+        Assert.Equal(1, code);
+        Assert.NotEmpty(error);
+        Assert.False(Directory.Exists(Path.Combine(_dir, "Acme", "src", "Acme.Contracts", "Notes")));
+    }
+
+    public static TheoryData<string[]> EveryCommand() => [.. Levee.Cli.Cli.Commands.Select(c => c.Name.ToArray())];
+
+    [Theory]
+    [MemberData(nameof(EveryCommand))]
+    public async Task Every_commands_help_prints_its_usage_and_runs_nothing(string[] command)
+    {
+        foreach (var asked in new[] { "--help", "-h" })
+        {
+            var (code, output, error) = await Run(_dir, [.. command, asked]);
+
+            Assert.Equal((0, ""), (code, error));
+            Assert.StartsWith($"Usage:\n  dotnet levee {string.Join(' ', command)}", output.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        }
+        Assert.Empty(Directory.GetFileSystemEntries(_dir));
+    }
+
+    [Fact]
+    public async Task A_commands_first_word_alone_with_help_prints_each_it_names_and_an_options_value_is_never_help()
+    {
+        var (code, output, _) = await Run(_dir, "generate", "--help");
+        var (asValue, _, error) = await Run(_dir, "generate", "operation", "notes.add", "AddNote", "--summary", "--help");
+
+        Assert.Equal(0, code);
+        Assert.Contains("dotnet levee generate web", output, StringComparison.Ordinal);
+        Assert.Contains("dotnet levee generate operation", output, StringComparison.Ordinal);
+        Assert.Contains("dotnet levee generate adapter", output, StringComparison.Ordinal);
+        Assert.Equal(1, asValue);
+        Assert.Contains("--access is required", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Generate_a_platform_read()
     {
         await Run(_dir, "new", "Acme", "--no-build");
@@ -885,6 +983,21 @@ public sealed class CheckTests
 
         Assert.Null(Levee.Cli.Check.Unfinished(succeeded: true, ""));
         Assert.Null(Levee.Cli.Check.Unfinished(succeeded: false, $"{Finding}\n\nBuild FAILED.\n\n{Finding}\n    0 Warning(s)\n    1 Error(s)"));
+    }
+
+    [Fact]
+    public void A_webs_script_rules_found_are_findings_and_rules_that_didnt_run_say_why()
+    {
+        const string Output = """
+            /app/src/App.Site/ui/src/elements/x-load.ts(6,10): error LEVEE032: ui/src/elements/x-load.ts calls fetch: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch (dotnet levee explain LEVEE032) [/app/src/App.Site/App.Site.csproj]
+            /levee/build/Levee.Web.targets(70,5): warning LeveeWebScripts: This web's script rules (LEVEE026, LEVEE028 to LEVEE033) didn't run: they run on Node.js, which isn't on the PATH the build runs with. Fix: install Node.js [/app/src/App.Admin/App.Admin.csproj]
+            """;
+
+        Assert.Equal(new Levee.Cli.Check.Finding("LEVEE032", "App.Site", "/app/src/App.Site/ui/src/elements/x-load.ts", 6,
+            "ui/src/elements/x-load.ts calls fetch: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch (dotnet levee explain LEVEE032)"),
+            Assert.Single(Levee.Cli.Check.Parse(Output)));
+        Assert.StartsWith("This web's script rules (LEVEE026, LEVEE028 to LEVEE033) didn't run: they run on Node.js", Levee.Cli.Check.ScriptsUnchecked(Output), StringComparison.Ordinal);
+        Assert.Null(Levee.Cli.Check.ScriptsUnchecked(Output.Split('\n')[0]));
     }
 
     [Fact]

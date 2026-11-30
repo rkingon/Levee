@@ -103,6 +103,18 @@ describe('LEVEE031: an element that renders', () => {
   }
   it("doesn't fire on textContent or a cloned template", () =>
     assert.deepEqual(module(`export function f(t: HTMLTemplateElement, e: HTMLElement) { e.textContent = 'a'; e.append(t.content.cloneNode(true)); }`), []));
+
+  for (const body of [
+    `const li = document.createElement('li'); this.append(li);`,
+    `this.appendChild(document.createElement('b'));`,
+    `const d = this.ownerDocument; d.createElement('p');`,
+    `const doc = document; this.replaceChildren(doc.createElement('li'));`,
+    `this.insertBefore(document.createElementNS('http://www.w3.org/2000/svg', 'svg'), null);`,
+  ]) {
+    it(`fires once on DOM it builds: ${body}`, () => assert.deepEqual(ids(module(`export function f(this: HTMLElement) { ${body} }`)), ['LEVEE031']));
+  }
+  it("doesn't fire on moving what the server rendered, or on text", () =>
+    assert.deepEqual(module(`export function f(list: HTMLElement, item: HTMLElement) { list.append(item); list.insertBefore(item, null); list.replaceChildren(...[item]); item.append('a'); }`), []));
 });
 
 describe('LEVEE032: an element that fetches', () => {
@@ -110,6 +122,26 @@ describe('LEVEE032: an element that fetches', () => {
     it(`fires on ${body}`, () => assert.deepEqual(ids(module(`export function f() { ${body} }`)), ['LEVEE032']));
   }
   it("doesn't fire on htmx", () => assert.deepEqual(module(`import { htmx } from 'levee';\nexport function f(e: Element) { htmx.trigger(e, 'search'); }`), []));
+
+  for (const body of [
+    `const f = globalThis.fetch; f('/a');`,
+    `const f = window.fetch; return f;`,
+    `const { fetch: get } = window; get('/a');`,
+    `const g = globalThis; g.fetch('/a');`,
+    `const f = fetch; const again = f; again('/a');`,
+    `run(window.fetch);`,
+    `return window.fetch.bind(window);`,
+  ]) {
+    it(`fires on fetch by another name: ${body}`, () => assert.deepEqual(ids(module(`export function f(run: (f: unknown) => void) { ${body} }`)), ['LEVEE032']));
+  }
+  it("doesn't fire on a name that's only called fetch", () =>
+    assert.deepEqual(
+      module(`export type Get = typeof fetch;
+        export const options = { fetch: 'lazy' };
+        export class Loader { fetch(): string { return 'a'; } }
+        export function f(this: HTMLElement, loader: Loader) { return [this.dataset.fetch, loader.fetch()]; }`),
+      [],
+    ));
 });
 
 describe('LEVEE033: a global listener without the signal', () => {
@@ -120,6 +152,17 @@ describe('LEVEE033: a global listener without the signal', () => {
   ]) {
     it(`fires on ${body}`, () => assert.deepEqual(ids(module(`export function f(h: () => void) { ${body} }`)), ['LEVEE033']));
   }
+  for (const body of [
+    `const d = document; d.addEventListener('click', h);`,
+    `const w = window; const again = w; again.addEventListener('resize', h);`,
+    `const { body } = document; body.addEventListener('click', h);`,
+    `this.ownerDocument.addEventListener('click', h);`,
+  ]) {
+    it(`fires on a global by another name: ${body}`, () => assert.deepEqual(ids(module(`export function f(this: HTMLElement, h: () => void) { ${body} }`)), ['LEVEE033']));
+  }
+  it("doesn't fire on a global by another name with the signal", () =>
+    assert.deepEqual(module(`export function f(h: () => void, signal: AbortSignal) { const d = document; d.addEventListener('click', h, { signal }); }`), []));
+
   it("doesn't fire with the signal, or on the element itself", () =>
     assert.deepEqual(
       module(`export function f(this: HTMLElement, h: () => void, signal: AbortSignal, options: AddEventListenerOptions) {
