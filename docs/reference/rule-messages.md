@@ -286,7 +286,7 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ## LEVEE025: A web renders on the server, statically
 
 ```text wrap
-… makes this web interactive (…), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render the component statically (no @rendermode, no AddInteractive*Components or AddInteractive*RenderMode, no blazor.web.js); give what needs the browser a light-DOM element around the server's markup (ui/src/elements/<your-tag>.ts, export default class <YourTag> extends LeveeElement), and what changes after the first paint is a fragment (a component marked [Fragment("/<your-route>")]) that <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"> fetches and <HxForm> posts to
+… makes this web interactive (…), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render the component statically (no @rendermode, no AddInteractive*Components or AddInteractive*RenderMode, no blazor.web.js); give what needs the browser a light-DOM element around the server's markup (ui/src/elements/<your-tag>.ts, export default class <YourTag> extends LeveeElement), and what changes after the first paint is a fragment (a component marked [Fragment("/<your-route>")]) that <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"> fetches, or one marked Method = FragmentMethod.Post that <HxForm Post="@<YourFragment>.For(<YourRouteValues>)"> posts to
 ```
 
 ```text wrap
@@ -320,7 +320,7 @@ ui/src/elements/….ts is an element no markup shows (this project's, or a share
 ## LEVEE028: A web's module only declares
 
 ```text wrap
-… runs … as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone. Fix: a module holds imports, its element's class, and pure helpers and constants; do the work in the element's connected(signal), where it ends with the connection, and what every page needs is an element in the layout; a library's setup is work too: Chart.register or dayjs.extend goes in the connected hook of the element that uses it, where registering again is a no-op; only src/main.ts imports a module for its effects (import 'levee';)
+… runs … as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone. Fix: a module holds imports, its element's class, and pure helpers and constants; do the work in the element's connected(signal), where it ends with the connection, its state a field of the element's class, and what every page needs is an element in the layout; a library's setup (its register or extend call) is work too, done in the connected hook of the element that uses the library, where registering again is a no-op; only src/main.ts imports a module for its effects (import 'levee';)
 ```
 
 ## LEVEE029: Elements are defined only by Levee's loader
@@ -338,19 +338,31 @@ ui/src/elements/….ts …. Fix: the file's name is its tag (a lowercase prefix,
 ## LEVEE031: An element enhances markup, never renders its own
 
 ```text wrap
-… …: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in …'s markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment (a component marked [Fragment("/<your-route>")], in <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)">); light DOM only, never a shadow root or an element made with document.createElement; moving what the server rendered (list.append(item)) is enhancing
+… …: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in …'s markup, as a <template> the element clones in its connected hook, this.append(this.querySelector('template')!.content.cloneNode(true)), setting text with textContent; or fetch it as a fragment (a component marked [Fragment("/<your-route>")], in <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)">); light DOM only, never a shadow root or an element made with document.createElement
 ```
 
 ## LEVEE032: An element fetches only through htmx
 
 ```text wrap
-… …: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders, a fragment (a component marked [Fragment("/<your-route>")]): <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"> around …, kept up to date by its live page's stream (Push="@<YourEvent>"), or htmx.ajax('get', url, { target }) with the URL the server rendered (data-url="@<YourFragment>.For(<YourRouteValues>)"); a live page opens its one stream with <HxLive Stream="@<YourStreamUrl>">
+… …: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders, a fragment (a component marked [Fragment("/<your-route>")]): <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"> around …, kept up to date by its live page's stream (Push="@<YourEvent>"); or, where the element decides when, the URL the server rendered on it (data-url="@<YourFragment>.For(<YourRouteValues>)") and, in its connected hook, htmx.ajax('get', this.dataset.url!, { target: this }) (import { htmx } from 'levee')
+```
+
+```text wrap
+… …: an element that sends decides what the page shows after from data the server didn't render. Fix: let htmx post to a fragment that does it and renders what's so after (a component marked [Fragment("/<your-route>", Method = FragmentMethod.Post)]): <HxForm Post="@<YourFragment>.For(<YourRouteValues>)"> around …'s fields, answered in its own place, or <HxButton Post="@<YourFragment>.For(<YourRouteValues>)"> for one thing, which morphs the <HxRegion> it's in; or, where the element decides when, the URL the server rendered on it (data-url="@<YourFragment>.For(<YourRouteValues>)") and, in its connected hook, htmx.ajax('post', this.dataset.url!, { target: this }) (import { htmx } from 'levee')
+```
+
+```text wrap
+… …: an element that opens a stream decides what the page shows from data the server didn't render. Fix: let htmx follow the page's one stream, what it sends rendered on the server: <HxLive Stream="@<YourStreamUrl>"> around the page, the path of the web's stream endpoint, and inside it <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)" Push="@<YourEvent>"> around …, which morphs in the fragment the stream pushes, or <HxFeed Html="@<YourEvent>">, which adds each one's HTML to its end
 ```
 
 ## LEVEE033: A global listener ends with its connection
 
 ```text wrap
-… listens on … without the connection's signal, so the listener outlives the element and is added again each time it connects. Fix: this.on(…, …, …) in the element, or pass its connection's signal: ….addEventListener(…, …, { signal })
+… listens on … without the connection's signal, so the listener outlives the element and is added again each time it connects. Fix: this.on(…, …, …) in the element, which ends it with the connection, or pass the connection's signal: ….addEventListener(…, …, { signal: this.signal })
+```
+
+```text wrap
+… listens on … without a connection's signal, outside an element, so the listener outlives the element that set it up and is added again each time it connects. Fix: take the signal of the connection that calls it as a parameter (signal: AbortSignal) and pass it, ….addEventListener(…, …, { signal }), the element calling it from its connected(signal); or listen in the element itself, this.on(…, …, …)
 ```
 
 ## LEVEE034: A page's script stays within its budget
@@ -362,7 +374,35 @@ ui/src/elements/….ts …. Fix: the file's name is its tag (a lowercase prefix,
 ## LEVEE035: htmx is wired by Levee.Web's components, to typed fragments
 
 ```text wrap
-… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's components write it, to the URL the build writes for …, the fragment marked [Fragment("…")], ….For(…): <HxRegion Get="@….For(…)"> fetches into itself (its content the first paint; Push="@<YourEvent>" morphs in what its page's stream pushes, Live="@<YourEvent>" fetches again on its signal), <HxForm Post="@….For(…)"> posts and is answered in its own place, <HxButton Post="@….For(…)"> sends one thing and morphs its region, <HxLive Stream="@<YourStreamUrl>"> opens the page's one stream (sse-connect) and <HxFeed Html="@<YourEvent>"> adds what it streams (sse-swap); yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's component for what the element does write it, to the URL the build writes for the fragment it asks for: <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"> fetches a fragment into itself (its content the first paint; Push="@<YourEvent>" morphs in what its page's stream pushes, Live="@<YourEvent>" fetches again on its signal); <HxForm Post="@<YourFragment>.For(<YourRouteValues>)"> posts its fields and is answered in its own place, and <HxButton Post="@<YourFragment>.For(<YourRouteValues>)"> sends one thing and morphs its region, each to a fragment marked Method = FragmentMethod.Post; <HxLive Stream="@<YourStreamUrl>"> opens the page's one stream (sse-connect) and <HxFeed Html="@<YourEvent>"> adds what it streams (sse-swap); yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+```
+
+```text wrap
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxRegion> write it, which fetches …, the fragment marked [Fragment("…")], a GET, at the URL the build writes for it: <HxRegion Get="@….For(…)"> fetches into itself, its content the first paint (Push="@<YourEvent>" morphs in what its page's stream pushes, Live="@<YourEvent>" fetches again on its signal); … is fetched, never posted to: what a form or a button sends goes to a fragment marked Method = FragmentMethod.Post; yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+```
+
+```text wrap
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxForm> write it, in place of the <form>, posting to …, the fragment marked [Fragment("…", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxForm Post="@….For(…)"> posts its fields and is answered in its own place, a refusal (422) as the form again, each error by its field; yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+```
+
+```text wrap
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxButton> write it, in place of the <button>, posting to …, the fragment marked [Fragment("…", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxButton Post="@….For(…)"> sends one thing and morphs the <HxRegion> it's in with the answer (Confirm="<your-question>" asks first); yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+```
+
+```text wrap
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's components write it, posting to …, the fragment marked [Fragment("…", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxForm Post="@….For(…)"> where it sends a form's fields, answered in its own place, or <HxButton Post="@….For(…)"> where it sends one thing and morphs the <HxRegion> it's in; yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+```
+
+```text wrap
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxLive> open it, the page's one stream, around what follows it: <HxLive Stream="…">, the path of the web's stream endpoint, with <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)" Push="@<YourEvent>"> and <HxFeed Html="@<YourEvent>"> inside it; yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+```
+
+```text wrap
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's components follow the stream's event, inside the page's <HxLive>: <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)" Push="@<YourEvent>"> morphs in the fragment it pushes, or <HxFeed Html="@<YourEvent>"> adds each one's HTML to its end, <YourEvent> declared once: public static readonly SseEvent <YourEvent> = new("…"); yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+```
+
+```text wrap
+… writes … by hand, on <…>, which writes its own request, target, trigger and swap from the fragment's URL it's given, as they work together (and refuses … as it renders). Fix: remove …; what <…> takes besides its URL is its parameters (a region's Push or Live, a form's On, a button's Confirm) and the element's own attributes (class, id)
 ```
 
 ```text wrap

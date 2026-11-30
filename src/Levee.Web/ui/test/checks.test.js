@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, it } from 'node:test';
+import { after, describe, it } from 'node:test';
 import { checkBudget, checkCssImport, checkModule, className, format, pageTags, rules, tagsIn } from '../checks.js';
+import { checkTypes } from '../types.js';
 
 const element = (tag, body) => checkModule(body, `src/elements/${tag}.ts`, { element: tag });
 const module = (body, what = {}) => checkModule(body, 'src/lib/money.ts', what);
@@ -284,21 +286,96 @@ describe('LEVEE034: a page over its budget', () => {
 });
 
 describe('a fix, as a real problem shows it', () => {
-  // The fix names the developer's own tag, identifiers and paths: pasted, the module it's pasted in has no problem left.
+  // The fix names the developer's own tag, identifiers and paths: pasted, the module it's pasted in has no problem left,
+  // and it type-checks against the runtime's types, everything it uses declared where it's pasted.
   const fix = (problem) => format(problem).slice(format(problem).indexOf('Fix: '));
+  const here = dirname(fileURLToPath(import.meta.url));
+  const made = [];
+  after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
-  it('LEVEE033 listens through the element, with the listener the module wrote', () => {
-    const wrong = `import { LeveeElement } from 'levee';
+  /** The pasted module, its problems none, and tsc over it in a web's ui/ as its build makes one, clean. */
+  const builds = (file, code, what) => {
+    assert.deepEqual(checkModule(code, file, what), [], code);
+    const ui = join(mkdtempSync(join(tmpdir(), 'levee-pasted-')), 'ui');
+    made.push(dirname(ui));
+    mkdirSync(join(ui, '.levee'), { recursive: true });
+    cpSync(join(here, '..', 'runtime'), join(ui, '.levee', 'runtime'), { recursive: true });
+    cpSync(join(here, '..', 'tsconfig.base.json'), join(ui, '.levee', 'tsconfig.base.json'));
+    writeFileSync(join(ui, '.levee', 'events.d.ts'), 'export {};\n');
+    symlinkSync(join(here, '..', 'node_modules'), join(ui, 'node_modules'), 'junction');
+    writeFileSync(join(ui, 'package.json'), '{ "type": "module" }');
+    writeFileSync(join(ui, 'tsconfig.json'), '{ "extends": "./.levee/tsconfig.base.json", "include": ["src"] }');
+    mkdirSync(dirname(join(ui, file)), { recursive: true });
+    writeFileSync(join(ui, file), code);
+    assert.deepEqual(checkTypes(ui), { exit: 0, said: [] }, code);
+  };
+
+  /** The code a fix shows, which must be there and hold no placeholder. */
+  const shown = (problem, pattern) => {
+    const code = pattern.exec(fix(problem))?.[0];
+    assert.ok(code, `${pattern} isn't in: ${fix(problem)}`);
+    assert.doesNotMatch(code, /<[Yy]our/);
+    return code;
+  };
+
+  const ticket = (body, imports = '') => `import { LeveeElement } from 'levee';${imports}
+
 export default class XTicket extends LeveeElement {
   protected connected(): void {
-    const onKey = (): void => {};
-    document.addEventListener('keydown', onKey);
+    ${body}
   }
-}`;
-    const [problem] = element('x-ticket', wrong);
-    const pasted = /this\.on\(document, 'keydown', onKey\)/.exec(fix(problem))?.[0];
-    assert.ok(pasted, fix(problem));
-    assert.deepEqual(element('x-ticket', wrong.replace("document.addEventListener('keydown', onKey)", pasted)), []);
+}
+`;
+  const inTicket = (body, imports) => ['src/elements/x-ticket.ts', ticket(body, imports), { element: 'x-ticket' }];
+
+  it('LEVEE033 listens through the element, with the listener the module wrote, or passes its signal', () => {
+    const wrong = "const onKey = (): void => {};\n    document.addEventListener('keydown', onKey);";
+    const [problem] = element('x-ticket', ticket(wrong));
+    assert.equal(problem.rule, 'WebGlobalListener');
+    for (const pattern of [/this\.on\(document, 'keydown', onKey\)/, /document\.addEventListener\('keydown', onKey, \{ signal: this\.signal \}\)/]) {
+      builds(...inTicket(wrong.replace("document.addEventListener('keydown', onKey)", shown(problem, pattern))));
+    }
+  });
+
+  it("LEVEE033 outside an element takes the calling connection's signal", () => {
+    const wrong = "export function watchKeys(onKey: () => void): void {\n  document.addEventListener('keydown', onKey);\n}\n";
+    const [problem] = module(wrong);
+    assert.equal(problem.rule, 'WebModuleListener');
+    const parameter = shown(problem, /signal: AbortSignal/);
+    const listen = shown(problem, /document\.addEventListener\('keydown', onKey, \{ signal \}\)/);
+    builds('src/lib/keys.ts', wrong.replace('onKey: () => void)', `onKey: () => void, ${parameter})`).replace("document.addEventListener('keydown', onKey)", listen), {});
+  });
+
+  it('LEVEE031 clones the template the server rendered, in the element', () => {
+    const wrong = "this.innerHTML = '<li>New</li>';";
+    const [problem] = element('x-ticket', ticket(wrong));
+    builds(...inTicket(shown(problem, /this\.append\(this\.querySelector\('template'\)!\.content\.cloneNode\(true\)\)/) + ';'));
+  });
+
+  it("LEVEE032 asks htmx for the URL the server rendered on the element, with the fetch's method", () => {
+    for (const [wrong, rule, pattern] of [
+      ['void fetch(this.dataset.url!);', 'WebFetches', /htmx\.ajax\('get', this\.dataset\.url!, \{ target: this \}\)/],
+      ["void fetch('/tickets', { method: 'post' });", 'WebSends', /htmx\.ajax\('post', this\.dataset\.url!, \{ target: this \}\)/],
+      ['navigator.sendBeacon(this.dataset.url!);', 'WebSends', /htmx\.ajax\('post', this\.dataset\.url!, \{ target: this \}\)/],
+    ]) {
+      const [problem] = element('x-ticket', ticket(wrong));
+      assert.equal(problem.rule, rule, wrong);
+      const imported = shown(problem, /import \{ htmx \} from 'levee'/);
+      builds(...inTicket(`void ${shown(problem, pattern)};`, `\n${imported};`));
+    }
+    const [stream] = element('x-ticket', ticket("new EventSource('/tickets/live');"));
+    assert.equal(stream.rule, 'WebStreams');
+    assert.match(fix(stream), /<HxLive Stream="@<YourStreamUrl>">.*Push="@<YourEvent>"/);
+  });
+
+  it('a Vite rule shows no code that uses what it never declares', () => {
+    // What a trial pasted and found undeclared; each is said in context now (this.signal, this.dataset.url, import { htmx }).
+    for (const [name, rule] of Object.entries(rules)) {
+      const said = rule.message.slice(rule.message.indexOf('Fix: '));
+      assert.doesNotMatch(said, /\{\{ target \}\}|, url,|\btemplate\.content|\bhtmx\.ajax\((?![^)]*this\.dataset)|Chart\.register|dayjs\.extend|list\.append/, name);
+      if (/\{\{ signal \}\}/.test(said)) assert.match(said, /\(signal: AbortSignal\)/, name);
+      if (/\bhtmx\./.test(said)) assert.match(said, /import \{\{ htmx \}\} from 'levee'/, name);
+    }
   });
 
   it('LEVEE029 names the element file its tag is', () => {
@@ -328,7 +405,7 @@ describe('messages', () => {
     assert.match(format(problem), /^src\/lib\/money\.ts\(1,1\): error LEVEE028: src\/lib\/money\.ts runs let open = false; .*Fix: .*\(dotnet levee explain LEVEE028\)$/);
   });
 
-  it('unescape doubled braces', () => assert.match(format({ rule: 'WebGlobalListener', file: 'f', line: 1, column: 1, args: ['f', 'document'] }), /\{ signal \}/));
+  it('unescape doubled braces', () => assert.match(format({ rule: 'WebGlobalListener', file: 'f', line: 1, column: 1, args: ['f', 'document'] }), /\{ signal: this\.signal \}/));
 
   it('name every rule the checks raise', () => {
     const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'checks.js'), 'utf8');

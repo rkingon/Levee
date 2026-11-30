@@ -380,7 +380,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebInteractive = Rule(
         "LEVEE025", "A web renders on the server, statically",
-        "{0} makes this web interactive ({1}), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render the component statically (no @rendermode, no AddInteractive*Components or AddInteractive*RenderMode, no blazor.web.js); give what needs the browser a light-DOM element around the server's markup (ui/src/elements/<your-tag>.ts, export default class <YourTag> extends LeveeElement), and what changes after the first paint is a fragment (a component marked [Fragment(\"/<your-route>\")]) that <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> fetches and <HxForm> posts to");
+        "{0} makes this web interactive ({1}), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render the component statically (no @rendermode, no AddInteractive*Components or AddInteractive*RenderMode, no blazor.web.js); give what needs the browser a light-DOM element around the server's markup (ui/src/elements/<your-tag>.ts, export default class <YourTag> extends LeveeElement), and what changes after the first paint is a fragment (a component marked [Fragment(\"/<your-route>\")]) that <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> fetches, or one marked Method = FragmentMethod.Post that <HxForm Post=\"@<YourFragment>.For(<YourRouteValues>)\"> posts to");
 
     public static readonly DiagnosticDescriptor WebStreamRendering = Rule(
         "LEVEE025", "A web renders on the server, statically",
@@ -409,7 +409,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebSideEffect = Rule(
         "LEVEE028", "A web's module only declares",
-        "{0} runs {1} as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone. Fix: a module holds imports, its element's class, and pure helpers and constants; do the work in the element's connected(signal), where it ends with the connection, and what every page needs is an element in the layout; a library's setup is work too: Chart.register or dayjs.extend goes in the connected hook of the element that uses it, where registering again is a no-op; only src/main.ts imports a module for its effects (import 'levee';)",
+        "{0} runs {1} as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone. Fix: a module holds imports, its element's class, and pure helpers and constants; do the work in the element's connected(signal), where it ends with the connection, its state a field of the element's class, and what every page needs is an element in the layout; a library's setup (its register or extend call) is work too, done in the connected hook of the element that uses the library, where registering again is a no-op; only src/main.ts imports a module for its effects (import 'levee';)",
         Vite);
 
     public static readonly DiagnosticDescriptor WebDefine = Rule(
@@ -424,17 +424,32 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebRenders = Rule(
         "LEVEE031", "An element enhances markup, never renders its own",
-        "{0} {1}: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in {2}'s markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment (a component marked [Fragment(\"/<your-route>\")], in <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\">); light DOM only, never a shadow root or an element made with document.createElement; moving what the server rendered (list.append(item)) is enhancing",
+        "{0} {1}: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in {2}'s markup, as a <template> the element clones in its connected hook, this.append(this.querySelector('template')!.content.cloneNode(true)), setting text with textContent; or fetch it as a fragment (a component marked [Fragment(\"/<your-route>\")], in <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\">); light DOM only, never a shadow root or an element made with document.createElement",
         Vite);
 
     public static readonly DiagnosticDescriptor WebFetches = Rule(
         "LEVEE032", "An element fetches only through htmx",
-        "{0} {1}: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders, a fragment (a component marked [Fragment(\"/<your-route>\")]): <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> around {2}, kept up to date by its live page's stream (Push=\"@<YourEvent>\"), or htmx.ajax('get', url, {{ target }}) with the URL the server rendered (data-url=\"@<YourFragment>.For(<YourRouteValues>)\"); a live page opens its one stream with <HxLive Stream=\"@<YourStreamUrl>\">",
+        "{0} {1}: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders, a fragment (a component marked [Fragment(\"/<your-route>\")]): <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> around {2}, kept up to date by its live page's stream (Push=\"@<YourEvent>\"); or, where the element decides when, the URL the server rendered on it (data-url=\"@<YourFragment>.For(<YourRouteValues>)\") and, in its connected hook, htmx.ajax('get', this.dataset.url!, {{ target: this }}) (import {{ htmx }} from 'levee')",
+        Vite);
+
+    public static readonly DiagnosticDescriptor WebSends = Rule(
+        "LEVEE032", "An element fetches only through htmx",
+        "{0} {1}: an element that sends decides what the page shows after from data the server didn't render. Fix: let htmx post to a fragment that does it and renders what's so after (a component marked [Fragment(\"/<your-route>\", Method = FragmentMethod.Post)]): <HxForm Post=\"@<YourFragment>.For(<YourRouteValues>)\"> around {2}'s fields, answered in its own place, or <HxButton Post=\"@<YourFragment>.For(<YourRouteValues>)\"> for one thing, which morphs the <HxRegion> it's in; or, where the element decides when, the URL the server rendered on it (data-url=\"@<YourFragment>.For(<YourRouteValues>)\") and, in its connected hook, htmx.ajax('post', this.dataset.url!, {{ target: this }}) (import {{ htmx }} from 'levee')",
+        Vite);
+
+    public static readonly DiagnosticDescriptor WebStreams = Rule(
+        "LEVEE032", "An element fetches only through htmx",
+        "{0} {1}: an element that opens a stream decides what the page shows from data the server didn't render. Fix: let htmx follow the page's one stream, what it sends rendered on the server: <HxLive Stream=\"@<YourStreamUrl>\"> around the page, the path of the web's stream endpoint, and inside it <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\" Push=\"@<YourEvent>\"> around {2}, which morphs in the fragment the stream pushes, or <HxFeed Html=\"@<YourEvent>\">, which adds each one's HTML to its end",
         Vite);
 
     public static readonly DiagnosticDescriptor WebGlobalListener = Rule(
         "LEVEE033", "A global listener ends with its connection",
-        "{0} listens on {1} without the connection's signal, so the listener outlives the element and is added again each time it connects. Fix: this.on({1}, {2}, {3}) in the element, or pass its connection's signal: {1}.addEventListener({2}, {3}, {{ signal }})",
+        "{0} listens on {1} without the connection's signal, so the listener outlives the element and is added again each time it connects. Fix: this.on({1}, {2}, {3}) in the element, which ends it with the connection, or pass the connection's signal: {1}.addEventListener({2}, {3}, {{ signal: this.signal }})",
+        Vite);
+
+    public static readonly DiagnosticDescriptor WebModuleListener = Rule(
+        "LEVEE033", "A global listener ends with its connection",
+        "{0} listens on {1} without a connection's signal, outside an element, so the listener outlives the element that set it up and is added again each time it connects. Fix: take the signal of the connection that calls it as a parameter (signal: AbortSignal) and pass it, {1}.addEventListener({2}, {3}, {{ signal }}), the element calling it from its connected(signal); or listen in the element itself, this.on({1}, {2}, {3})",
         Vite);
 
     public static readonly DiagnosticDescriptor WebBudget = Rule(
@@ -442,9 +457,44 @@ internal static class Descriptors
         "{0} loads {1} KB of script, gzipped, over the web's {2} KB budget: {3}. A page loads every element its markup, its layouts, the components it renders and the fragments it loads or its stream pushes show, and a web renders on the server, so script that grows is the client rendering. Fix: a web that has to run it in the browser raises its budget, levee({{ scriptBudget: {4} }}) in ui/vite.config.ts; otherwise move the heavy element to a page of its own, so only that page loads it, or use a lighter library",
         Vite);
 
+    private const string HtmxWired =
+        "{0} writes {1} by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: ";
+
+    private const string HtmxOwn = "; yours to write are hx-target=\"this\" and hx-target=\"closest x-tag\" (an element of this web's)";
+
+    // A Fix fits what it fixes: the component is chosen by the fragment's method (or, where no fragment is found, the
+    // attribute's) and by the element, so what's pasted builds and sends the request the fragment answers.
     public static readonly DiagnosticDescriptor HtmxByHand = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
-        "{0} writes {1} by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's components write it, to the URL the build writes for {2}, the fragment marked [Fragment(\"{3}\")], {2}.For({4}): <HxRegion Get=\"@{2}.For({4})\"> fetches into itself (its content the first paint; Push=\"@<YourEvent>\" morphs in what its page's stream pushes, Live=\"@<YourEvent>\" fetches again on its signal), <HxForm Post=\"@{2}.For({4})\"> posts and is answered in its own place, <HxButton Post=\"@{2}.For({4})\"> sends one thing and morphs its region, <HxLive Stream=\"@<YourStreamUrl>\"> opens the page's one stream (sse-connect) and <HxFeed Html=\"@<YourEvent>\"> adds what it streams (sse-swap); yours to write are hx-target=\"this\" and hx-target=\"closest x-tag\" (an element of this web's)");
+        HtmxWired + "let Levee.Web's component for what the element does write it, to the URL the build writes for the fragment it asks for: <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> fetches a fragment into itself (its content the first paint; Push=\"@<YourEvent>\" morphs in what its page's stream pushes, Live=\"@<YourEvent>\" fetches again on its signal); <HxForm Post=\"@<YourFragment>.For(<YourRouteValues>)\"> posts its fields and is answered in its own place, and <HxButton Post=\"@<YourFragment>.For(<YourRouteValues>)\"> sends one thing and morphs its region, each to a fragment marked Method = FragmentMethod.Post; <HxLive Stream=\"@<YourStreamUrl>\"> opens the page's one stream (sse-connect) and <HxFeed Html=\"@<YourEvent>\"> adds what it streams (sse-swap)" + HtmxOwn);
+
+    public static readonly DiagnosticDescriptor HtmxGetByHand = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        HtmxWired + "let <HxRegion> write it, which fetches {2}, the fragment marked [Fragment(\"{3}\")], a GET, at the URL the build writes for it: <HxRegion Get=\"@{2}.For({4})\"> fetches into itself, its content the first paint (Push=\"@<YourEvent>\" morphs in what its page's stream pushes, Live=\"@<YourEvent>\" fetches again on its signal); {2} is fetched, never posted to: what a form or a button sends goes to a fragment marked Method = FragmentMethod.Post" + HtmxOwn);
+
+    public static readonly DiagnosticDescriptor HtmxFormByHand = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        HtmxWired + "let <HxForm> write it, in place of the <form>, posting to {2}, the fragment marked [Fragment(\"{3}\", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxForm Post=\"@{2}.For({4})\"> posts its fields and is answered in its own place, a refusal (422) as the form again, each error by its field" + HtmxOwn);
+
+    public static readonly DiagnosticDescriptor HtmxButtonByHand = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        HtmxWired + "let <HxButton> write it, in place of the <button>, posting to {2}, the fragment marked [Fragment(\"{3}\", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxButton Post=\"@{2}.For({4})\"> sends one thing and morphs the <HxRegion> it's in with the answer (Confirm=\"<your-question>\" asks first)" + HtmxOwn);
+
+    public static readonly DiagnosticDescriptor HtmxPostByHand = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        HtmxWired + "let Levee.Web's components write it, posting to {2}, the fragment marked [Fragment(\"{3}\", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxForm Post=\"@{2}.For({4})\"> where it sends a form's fields, answered in its own place, or <HxButton Post=\"@{2}.For({4})\"> where it sends one thing and morphs the <HxRegion> it's in" + HtmxOwn);
+
+    public static readonly DiagnosticDescriptor HtmxStreamByHand = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        HtmxWired + "let <HxLive> open it, the page's one stream, around what follows it: <HxLive Stream=\"{2}\">, the path of the web's stream endpoint, with <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\" Push=\"@<YourEvent>\"> and <HxFeed Html=\"@<YourEvent>\"> inside it" + HtmxOwn);
+
+    public static readonly DiagnosticDescriptor HtmxSwapByHand = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        HtmxWired + "let Levee.Web's components follow the stream's event, inside the page's <HxLive>: <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\" Push=\"@<YourEvent>\"> morphs in the fragment it pushes, or <HxFeed Html=\"@<YourEvent>\"> adds each one's HTML to its end, <YourEvent> declared once: public static readonly SseEvent <YourEvent> = new(\"{2}\")" + HtmxOwn);
+
+    public static readonly DiagnosticDescriptor HtmxOnComponent = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        "{0} writes {1} by hand, on <{2}>, which writes its own request, target, trigger and swap from the fragment's URL it's given, as they work together (and refuses {1} as it renders). Fix: remove {1}; what <{2}> takes besides its URL is its parameters (a region's Push or Live, a form's On, a button's Confirm) and the element's own attributes (class, id)");
 
     public static readonly DiagnosticDescriptor HxEventShape = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",

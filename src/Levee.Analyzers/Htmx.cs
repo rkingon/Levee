@@ -24,16 +24,25 @@ internal static class Htmx
     /// <summary>One of the attributes Levee.Web's components write, as htmx reads it (<c>data-hx-get</c> is <c>hx-get</c>).</summary>
     public static bool IsOwned(string name) => Names.Contains(Unprefixed(name));
 
-    private static string Unprefixed(string name) => name.StartsWith("data-", StringComparison.OrdinalIgnoreCase) ? name.Substring(5) : name;
+    /// <summary>An attribute's name as htmx reads it, lowercased: <c>data-hx-get</c> is <c>hx-get</c>.</summary>
+    public static string Unprefixed(string name) =>
+        (name.StartsWith("data-", StringComparison.OrdinalIgnoreCase) ? name.Substring(5) : name).ToLowerInvariant();
 
-    /// <summary>Each htmx attribute written by hand in <paramref name="markup"/> (Razor, comments blanked), with the element it's on.</summary>
-    public static IEnumerable<(string Element, Attribute Attribute)> ByHand(string markup, ISet<string> prefixes)
+    /// <summary>Whether an attribute sends a request (<c>hx-get</c>, <c>hx-post</c>, <c>hx-delete</c>).</summary>
+    public static bool IsRequest(string name) => Unprefixed(name) is "hx-get" or "hx-post" or "hx-put" or "hx-patch" or "hx-delete";
+
+    /// <summary>
+    /// Each htmx attribute written by hand in <paramref name="markup"/> (Razor, comments blanked), with the element it's on and
+    /// the request that element sends, which says what a target, a trigger or a swap beside it is for.
+    /// </summary>
+    public static IEnumerable<(string Element, Attribute Attribute, Attribute? Request)> ByHand(string markup, ISet<string> prefixes)
     {
         foreach (var element in Elements(markup))
         {
+            var request = element.Attributes.FirstOrDefault(a => IsRequest(a.Name));
             foreach (var attribute in element.Attributes.Where(a => IsOwned(a.Name)))
             {
-                var name = Unprefixed(attribute.Name).ToLowerInvariant();
+                var name = Unprefixed(attribute.Name);
                 var value = attribute.Value?.Trim() ?? "";
                 var own = name switch
                 {
@@ -43,7 +52,7 @@ internal static class Htmx
                 };
                 if (!own)
                 {
-                    yield return (element.Name, attribute);
+                    yield return (element.Name, attribute, request);
                 }
             }
         }
