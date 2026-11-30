@@ -201,6 +201,8 @@ Levee.Web.LeveeWebOptions
 Levee.Web.LeveeWebOptions.LeveeWebOptions() -> void
 Levee.Web.LeveeWebOptions.LiveCoalesce.get -> System.TimeSpan
 Levee.Web.LeveeWebOptions.LiveCoalesce.set -> void
+Levee.Web.LeveeWebOptions.LiveRecheck.get -> System.TimeSpan
+Levee.Web.LeveeWebOptions.LiveRecheck.set -> void
 Levee.Web.LeveeWebOptions.LiveKeepAlive.get -> System.TimeSpan
 Levee.Web.LeveeWebOptions.LiveKeepAlive.set -> void
 Levee.Web.LeveeWebOptions.LiveRetry.get -> System.TimeSpan

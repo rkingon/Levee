@@ -28,6 +28,9 @@
     <!-- The web's runtime in Chromium, Firefox and WebKit; its browsers are installed by its playwright.ps1, in CI and by hand. -->
     <PackageVersion Include="Microsoft.Playwright" Version="1.65.1" />
     <PackageVersion Include="Microsoft.AspNetCore.DataProtection" Version="10.0.15" />
+    <!-- The production sign-in docs/web.md documents, built in the docs' web and Host. -->
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
     <PackageVersion Include="Oxbow.DataProtection" Version="1.0.0-rc.1" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.0" />

@@ -80,6 +80,37 @@ public sealed class GeneratedDiffTests
         Assert.Empty(CatalogDiff.Of(CatalogFile.Serialize(catalog), CatalogFile.Name, catalog));
     }
 
+    private static string Edit(string versioned) => $$"""
+        using Levee;
+        namespace App;
+        [Operation("notes.edit", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+        public sealed record Edit(Guid Id, string Text, uint ExpectedVersion) : IOperation<int>{{versioned}};
+        """;
+
+    private const string Versioned = ", IVersionedOperation<Guid> { Guid IVersionedOperation<Guid>.RootId => Id; }";
+
+    /// <summary>
+    /// The input's shape is the same either way, so only the catalog's record of the precondition sees it dropped: the client
+    /// still sends the version it saw, and a stale edit it sends is applied.
+    /// </summary>
+    [Fact]
+    public void A_version_precondition_dropped_from_a_published_operation_is_breaking()
+    {
+        var published = Generated.Published(Edit(Versioned));
+        Assert.True(Assert.Single(published.Operations).Versioned);
+        Assert.Contains("\"versioned\": true", CatalogFile.Serialize(published), StringComparison.Ordinal);
+        Assert.DoesNotContain("versioned", CatalogFile.Serialize(Generated.Published(Edit(""))), StringComparison.Ordinal);
+
+        var dropped = Assert.Single(Changes(Edit(Versioned), Edit("")));
+        var added = Assert.Single(Changes(Edit(""), Edit(Versioned)));
+
+        Assert.True(dropped.Breaking);
+        Assert.StartsWith("no longer held to the version its caller saw (IVersionedOperation)", dropped.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: keep App.Edit an IVersionedOperation<<YourRootId>>", dropped.Message, StringComparison.Ordinal);
+        Assert.False(added.Breaking);
+        Assert.Empty(CatalogDiff.Of(CatalogFile.Serialize(published), CatalogFile.Name, CatalogFile.Parse(CatalogFile.Serialize(published), CatalogFile.Name)));
+    }
+
     [Fact]
     public void A_byte_array_is_the_wires_base64_string_so_one_made_a_list_of_bytes_is_a_change_of_type()
     {

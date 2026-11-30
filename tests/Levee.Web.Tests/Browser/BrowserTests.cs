@@ -1,3 +1,4 @@
+using Levee.Web;
 using Microsoft.Playwright;
 using WebSample.Contracts;
 using static Microsoft.Playwright.Assertions;
@@ -11,7 +12,8 @@ namespace Levee.Web.Tests.Browser;
 [Collection(SampleWeb.Name)]
 public sealed class BrowserTests(BuiltSample built, Browsers browsers)
 {
-    private Task<SamplePage> OpenAsync(string engine, BrowserPlatform? platform = null) => SamplePage.OpenAsync(built, browsers, engine, platform);
+    private Task<SamplePage> OpenAsync(string engine, BrowserPlatform? platform = null, Action<LeveeWebOptions>? options = null) =>
+        SamplePage.OpenAsync(built, browsers, engine, platform, options);
 
     [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
     public async Task A_focused_button_whose_action_changes_takes_the_label_and_URL_a_click_and_a_push_bring(string engine)
@@ -41,6 +43,62 @@ public sealed class BrowserTests(BuiltSample built, Browsers browsers)
         await Expect(focused).ToHaveTextAsync("Pin");
         Assert.Empty(sample.Thrown);
         Assert.Empty(sample.Logged);
+    }
+
+    /// <summary>
+    /// The morph matches a pushed row by its id: without one, a row inserted above is matched to the focused row's place, and
+    /// the reader's focus lands on the new row's button.
+    /// </summary>
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_row_pushed_above_a_focused_rows_button_leaves_the_focus_on_that_rows_button(string engine)
+    {
+        await using var sample = await OpenAsync(engine);
+        var page = sample.Page;
+        var id = sample.Platform.First;
+        await page.GotoAsync("/");
+        var archive = page.Locator($"#notes button[hx-post='/notes/{id}/archive']");
+        await Expect(archive).ToBeVisibleAsync();
+        await sample.Platform.Opened;
+        await archive.FocusAsync();
+
+        await sample.Platform.ChangeElsewhereAsync(notes => notes.Insert(0, new NoteView(Guid.NewGuid(), "Written above it", DateTimeOffset.UtcNow)));
+
+        await Expect(page.Locator("#notes > li")).ToHaveCountAsync(2);
+        await Expect(page.Locator("#notes > li").First).ToContainTextAsync("Written above it");
+        var focused = page.Locator("#notes button:focus");
+        await Expect(focused).ToHaveAttributeAsync("hx-post", $"/notes/{id}/archive");
+        await Expect(focused).ToHaveIdAsync($"note-{id}-archive");
+        Assert.Empty(sample.Thrown);
+        Assert.Empty(sample.Logged);
+    }
+
+    /// <summary>
+    /// A tab's stream keeps the credential it opened with; the browser's sign-in changes in another tab. Asked who it is now,
+    /// the browser says, and the stream for whoever it was before ends: nothing more is read or pushed for them, and the tab
+    /// loads again as whoever is signed in.
+    /// </summary>
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_tab_whose_browser_signs_in_as_someone_else_stops_receiving_the_first_callers_updates(string engine)
+    {
+        var platform = new BrowserPlatform();
+        await using var sample = await OpenAsync(engine, platform, o => o.LiveRecheck = TimeSpan.FromMilliseconds(300));
+        var page = sample.Page;
+        await page.GotoAsync("/sign-in/ada");
+        await page.GotoAsync("/");
+        await Expect(page.Locator("#notes > li")).ToHaveCountAsync(1);
+        await platform.Opened;
+        Assert.Equal(["ada"], platform.WatchedFor);
+
+        var other = await page.Context.NewPageAsync();
+        await other.GotoAsync("/sign-in/bea");
+        var switched = platform.ListedFor.Count;
+        await Until(() => platform.WatchedFor.Contains("bea"));
+        await platform.ChangeElsewhereAsync(notes => notes.Add(new NoteView(Guid.NewGuid(), "Written for whoever is signed in", DateTimeOffset.UtcNow)));
+
+        await Expect(page.Locator("#notes")).ToContainTextAsync("Written for whoever is signed in");
+        Assert.Equal(["ada", "bea"], platform.WatchedFor);
+        Assert.DoesNotContain("ada", platform.ListedFor.Skip(switched));
+        Assert.Empty(sample.Thrown);
     }
 
     [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]

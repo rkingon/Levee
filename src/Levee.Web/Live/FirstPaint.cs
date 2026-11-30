@@ -31,10 +31,11 @@ internal sealed class FirstPaint(Action changed)
         changed();
     }
 
-    /// <summary><paramref name="stream"/> with what the page showed on it.</summary>
-    public string Url(string stream)
+    /// <summary><paramref name="stream"/> with what the page showed on it, and whom it showed it to (<see cref="LiveCaller"/>).</summary>
+    public string Url(string stream, string? caller = null)
     {
-        var showed = _showed.Where(s => s.Value is not null).Select(s => $"{Key}={Uri.EscapeDataString($"{s.Key}:{s.Value}")}").ToList();
+        var showed = _showed.Where(s => s.Value is not null).Select(s => $"{Key}={Uri.EscapeDataString($"{s.Key}:{s.Value}")}")
+            .Concat(caller is null ? [] : [$"{LiveCaller.Key}={caller}"]).ToList();
         return showed.Count == 0 ? stream : $"{stream}{(stream.Contains('?', StringComparison.Ordinal) ? '&' : '?')}{string.Join('&', showed)}";
     }
 

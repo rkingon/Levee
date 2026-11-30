@@ -106,7 +106,7 @@ internal static partial class NewApp
                 """;
             // The Host makes the principals the policy here reads; Composition exposes nothing else (LEVEE014).
             files[$"src/{name}.Composition/{name}.Composition.csproj"] = Project("Composition", references: [$"../{name}.Adapters/{name}.Adapters.csproj"],
-                packages: shape.Jobs ? ["Levee.Oxbow"] : null, visibleTo: [$"{name}.Host"]);
+                packages: shape.Jobs ? ["Levee.Oxbow"] : null, visibleTo: [$"{name}.Host", $"{name}.Tests"]);
             var composition = Registration(name, shape);
             files[$"src/{name}.Composition/{register[3..]}Composition.cs"] = $$"""
                 {{Usings(name, composition.Usings)}}
@@ -144,6 +144,8 @@ internal static partial class NewApp
                 {AccessPolicy(composition: false)}
                 """;
         }
+
+        files[$"tests/{name}.Tests/AccessPolicyTests.cs"] = AccessPolicyTests(name, composes);
 
         if (shape.Tool)
         {
@@ -231,6 +233,8 @@ internal static partial class NewApp
             }
         """;
 
+    // The Host's own types are public for its tests, which can't see its internals: its generated composition would be
+    // theirs twice. The Composition project's are internal, seen by the Host and the tests (InternalsVisibleTo).
     private static string AccessPolicy(bool composition) => (composition
         ? """
         /// <summary>A tenant's member, as the Host's authentication verified them: the Host makes it, and sees it (InternalsVisibleTo).</summary>
@@ -239,16 +243,69 @@ internal static partial class NewApp
         : """
         /// <summary>A tenant's member, as the Host's authentication verified them: public, as a principal the Host's tests send as is.</summary>
         public sealed record Member(string Subject, string Tenant) : Principal(Subject);
-        """) + "\n" + Policy;
+        """) + "\n" + Policy(composition ? "internal" : "public");
 
-    private const string Policy = """
+    /// <summary>
+    /// The default policy's own tests: no rule can know an app's tenancy, so these are what fail when a grant stops holding a
+    /// member to their own tenant.
+    /// </summary>
+    private static string AccessPolicyTests(string name, string composes) => $$"""
+        using Levee;
+        using Levee.Testing;
+        using {{name}}.{{composes}};
+
+        namespace {{name}}.Tests;
+
+        /// <summary>
+        /// The access policy is the app's, so no rule of Levee's knows whose scope a caller may act in: these do. A grant the
+        /// policy gains gets its tests here, the scope it's for and the scopes it isn't.
+        /// </summary>
+        public sealed class AccessPolicyTests
+        {
+            private static readonly Member Ada = new("ada", "acme");
+
+            private static async Task<Error?> Authorize(string access, Principal principal, WorkScope scope) =>
+                await new AccessPolicy().AuthorizeAsync(AccessRequests.For(access, principal, scope), TestContext.Current.CancellationToken);
+
+            [Fact]
+            public async Task A_member_acts_in_their_own_tenants_scope() =>
+                Assert.Null(await Authorize("member", Ada, new WorkScope("acme", ReadOnly: false)));
+
+            [Fact]
+            public async Task A_member_is_refused_another_tenants_scope() =>
+                Assert.Equal(ErrorKind.Forbidden, (await Authorize("member", Ada, new WorkScope("globex", ReadOnly: false)))?.Kind);
+
+            [Fact]
+            public async Task A_member_is_refused_every_tenants_scope_which_is_an_operators() =>
+                Assert.Equal(ErrorKind.Forbidden, (await Authorize("member", Ada, new WorkScope(null, ReadOnly: true)))?.Kind);
+
+            [Fact]
+            public async Task An_access_nothing_grants_is_refused_until_its_written_here() =>
+                Assert.Equal("access.unconfigured", (await Authorize("operator", Ada, new WorkScope("acme", ReadOnly: true)))?.Code);
+
+            [Fact]
+            public async Task Anyone_is_granted_no_ones_scope_alone()
+            {
+                var anonymous = new AnonymousPrincipal();
+
+                Assert.Null(await Authorize("anyone", anonymous, new WorkScope(null, ReadOnly: true) { Unscoped = true }));
+                Assert.NotNull(await Authorize("anyone", anonymous, new WorkScope("acme", ReadOnly: true)));
+                Assert.NotNull(await Authorize("anyone", anonymous, new WorkScope(null, ReadOnly: true)));
+                Assert.NotNull(await Authorize("member", anonymous, new WorkScope("acme", ReadOnly: true)));
+            }
+        }
+
+        """;
+
+    private static string Policy(string visibility) => $$"""
 
         /// <summary>
         /// The app's authorization: who may act, and in which scope. Refuses every access it doesn't know, so a new one is
-        /// closed until it's written here. A tenant's operation grants a caller whose own tenant is request.Scope.Key.
+        /// closed until it's written here. A tenant's operation grants a caller whose own tenant is request.Scope.Key, which
+        /// AccessPolicyTests holds it to.
         /// </summary>
         [Refuses("access.unconfigured")]
-        internal sealed class AccessPolicy : IAccessPolicy
+        {{visibility}} sealed class AccessPolicy : IAccessPolicy
         {
             public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
                 ValueTask.FromResult((request.Operation.Access, request.Principal) switch

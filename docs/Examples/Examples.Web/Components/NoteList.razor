@@ -6,7 +6,8 @@
 <ul class="flex flex-col gap-2">
     @foreach (var note in Data)
     {
-        <li class="rounded-card bg-card p-4 text-card-foreground shadow-card">
+        @* Its id is the note's, which a push's morph matches the row by. *@
+        <li id="@($"note-{note.Id}")" class="rounded-card bg-card p-4 text-card-foreground shadow-card">
             <p>@note.Text</p>
             <NoteTime At="@note.CreatedAt" />
         </li>

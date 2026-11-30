@@ -28,7 +28,8 @@ public sealed class PluginTests
     {
         await InstalledAsync();
 
-        var (exit, output) = await NodeRun.RunAsync("node", ["--test"], Ui, Ct);
+        // Named, so a Node whose default pattern takes every file under test/ doesn't run the fixtures' scripts as tests.
+        var (exit, output) = await NodeRun.RunAsync("node", ["--test", "test/*.test.js"], Ui, Ct);
 
         Assert.True(exit == 0, output);
     }

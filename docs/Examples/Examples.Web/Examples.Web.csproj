@@ -11,5 +11,8 @@
     <ProjectReference Include="../../../src/Levee.Client/Levee.Client.csproj" />
     <ProjectReference Include="../../../src/Levee.Web/Levee.Web.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
+  </ItemGroup>
   <Import Project="../../../src/Levee.Web/build/Levee.Web.targets" />
 </Project>

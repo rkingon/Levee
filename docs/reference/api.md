@@ -295,6 +295,7 @@ there to write it with.
 - `static All { get; } -> System.Collections.Generic.IReadOnlySet<string!>!`
 - `const AnswersOnce = "operation.answers_once" -> string!`: The operation answers once, subscribed to as if it streamed: send it.
 - `const AntiforgeryInvalid = "antiforgery.invalid" -> string!`: A web refused a request that isn't a GET without its page's antiforgery token, or with one no longer valid (a sign-in since): reload the page.
+- `const CallerChanged = "live.caller_changed" -> string!`: A web ended a live page's stream because the browser's caller isn't the one the page was opened as: signed out, or signed in as someone else since. The page loads again as whoever is signed in now.
 - `const CallerUnconfirmed = "caller.unconfirmed" -> string!`: A stream's caller couldn't be confirmed as it was rechecked (an identity lookup that failed or timed out): open it again.
 - `const CallerUnscoped = "scope.caller" -> string!`: A caller-scoped operation's caller carries no scope.
 - `const Cancelled = "operation.cancelled" -> string!`: The caller cancelled before the operation ended: it was rolled back. What `IOperationOutcome` is told.
@@ -892,6 +893,10 @@ there to write it with.
 - `Send { get; set; } -> System.Func<ModelContextProtocol.Server.RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams!>!, string!, System.Text.Json.JsonElement, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<System.Text.Json.JsonElement>>!>?`: How a call is sent when this process has no dispatcher: to the app over the wire (its `/ops`), for an MCP server that runs beside the client. The default sends in-process through the `Dispatcher`'s client path.
 
 ## Levee.Testing
+
+**`Levee.Testing.AccessRequests`**: What the dispatcher asks an app's `IAccessPolicy`, for the policy's own tests: the policy is the app's, so no rule of Levee's can know its tenancy, and its tests are what fail when a grant stops comparing the caller's tenant with the scope.
+
+- `static For(string! access, Levee.Principal! principal, Levee.WorkScope! scope) -> Levee.AccessRequest!`: A request for an operation declaring `access`, sent by `principal` in `scope`: a tenant's (`new WorkScope("acme", ReadOnly: true)`), every tenant's (`new WorkScope(null, ReadOnly: true)`) or no one's (`new WorkScope(null, ReadOnly: true) { Unscoped = true }`). A read-only scope is a read's, any other a write's.
 
 **`Levee.Testing.AdapterOperation`**: An operation's handler, as a test of an adapter alone runs one: what an adapter's keyed or state-changing vendor actions are sent from in production (an `Effects.External` operation's handler), so its test sends them over a faked wire as production does, its key held as there. Levee.Testing is a test's alone (LEVEE002), so nothing that ships runs code this way.
 

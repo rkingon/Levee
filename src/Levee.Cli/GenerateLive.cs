@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Levee.Cli;
@@ -160,6 +161,49 @@ internal static partial class GenerateLive
     }
 
     private static string Area(string operation) => operation.Split('.')[0];
+
+    /// <summary>
+    /// A row's DOM id, from its identity and the page: what the morph matches a pushed row by, so a row inserted above keeps the
+    /// reader's focus on the row it was on. Null for a row with no identity it can name.
+    /// </summary>
+    /// <param name="part">What in the row it's the id of (a button's kebab name), or null for the row's own.</param>
+    internal static string? RowId(string page, ContractTypes.Type? item, string? part = null) =>
+        Identity(item) is { } identity ? $"@($\"{Kebab(page)}-{{item.{identity.Name}}}{(part is null ? "" : "-" + part)}\")" : null;
+
+    /// <summary>The <paramref name="n"/>th sample row's id as <see cref="RowId"/> renders it, from the sample the fixtures hold; null where there's none.</summary>
+    internal static string? SampleRowId(Samples samples, string page, ContractTypes.Type? item, int n)
+    {
+        if (item is null || Identity(item) is not { } identity)
+        {
+            return null;
+        }
+        try
+        {
+            var sample = JsonDocument.Parse(samples.Of(item, identity, n)).RootElement;
+            return sample.ValueKind is JsonValueKind.String or JsonValueKind.Number
+                ? $"{Kebab(page)}-{(sample.ValueKind == JsonValueKind.String ? sample.GetString() : sample.GetRawText())}"
+                : null;
+        }
+        catch (JsonException)
+        {
+            // A value the fixtures leave to a method of the app's (a hole) has no sample to assert.
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The member that tells a row from every other: its Id, or the one named for the row (TicketId on a TicketView). Another
+    /// member named for an id (a TenantId) is shared by rows, so it's no row's identity.
+    /// </summary>
+    private static ContractTypes.Member? Identity(ContractTypes.Type? item)
+    {
+        if (item is null)
+        {
+            return null;
+        }
+        var stem = Regex.Replace(item.Name, "(View|Item|Row|Summary)$", "");
+        return item.Members.FirstOrDefault(m => m.Name == "Id") ?? item.Members.FirstOrDefault(m => m.Name == $"{stem}Id" && !ContractTypes.IsList(m.Type));
+    }
 
     /// <summary>The kebab-case of a PascalCase name: OpenOrders is open-orders.</summary>
     internal static string Kebab(string name) => string.Concat(name.Select((c, i) => char.IsUpper(c) ? (i > 0 ? "-" : "") + char.ToLowerInvariant(c) : c.ToString()));
@@ -349,10 +393,11 @@ internal static partial class GenerateLive
             string[] wanted = ["System.Globalization", "Levee", "Levee.Client", "Levee.Web", subscription.Namespace, list.Namespace, item?.Namespace ?? subscription.Namespace];
             var usings = string.Concat(wanted.Distinct(StringComparer.Ordinal).Where(u => !imports.Contains(u)).Select(u => $"@using {u}\n"));
             var members = item?.Members ?? [];
+            var id = RowId(page, item) is { } row ? $" id=\"{row}\"" : "";
             var shown = members.Count == 0
-                ? "            <li class=\"rounded-card bg-card p-4 text-card-foreground shadow-card\">@item</li>"
+                ? $"            <li{id} class=\"rounded-card bg-card p-4 text-card-foreground shadow-card\">@item</li>"
                 : $$"""
-                                <li class="rounded-card bg-card p-4 text-card-foreground shadow-card">
+                                <li{{id}} class="rounded-card bg-card p-4 text-card-foreground shadow-card">
                                     <dl class="flex flex-col gap-1">
                     {{string.Join("\n", members.Select(m => $"                    <div class=\"flex gap-2\"><dt class=\"text-muted-foreground\">{Words(m.Name)}</dt><dd>{Shown(m)}</dd></div>"))}}
                                     </dl>
@@ -369,6 +414,7 @@ internal static partial class GenerateLive
                 }
                 else
                 {
+                    @* Each row's id is its identity's, so a push that inserts a row above morphs each row, and the focus in it, into its own. *@
                     <ul class="flex flex-col gap-2">
                         @foreach (var item in Data)
                         {
@@ -549,7 +595,7 @@ internal static partial class GenerateLive
 
                         // One push for the change.
                         Assert.Equal(2, stream.Split("event: {{Kebab(page)}}\n").Length);
-                        {{Shows("stream", 2)}}
+                        {{Shows("stream", 2)}}{{Keyed("stream")}}
                     }
 
                     [Fact]
@@ -578,6 +624,17 @@ internal static partial class GenerateLive
                 """";
         }
 
+
+        /// <summary>
+        /// That each row pushed carries its identity's id, which the morph matches it by: without it, a row inserted above moves
+        /// the reader's focus to another row's button.
+        /// </summary>
+        private string Keyed(string haystack) => SampleRowId(Samples, page, item, 1) is not { } first ? "" : $"""
+
+                    // Each row by its identity's id, so the morph keeps the reader's focus on the row it was on as one is inserted above.
+                    Assert.Contains("id=\"{first}\"", {haystack}, StringComparison.Ordinal);
+                    Assert.Contains("id=\"{SampleRowId(Samples, page, item, 2)}\"", {haystack}, StringComparison.Ordinal);
+            """;
 
         /// <summary>The list's answer of <paramref name="count"/> items.</summary>
         private string Items(int count) => "[" + string.Join(",", Enumerable.Range(1, count).Select(Item)) + "]";

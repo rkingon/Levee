@@ -321,7 +321,9 @@ internal static partial class GenerateAction
                     + $"Fix: put the row back in that shape, or write the button by hand, <HxButton Post=\"@{_name}.For({Arguments()})\">{GenerateLive.Words(_name)}</HxButton> in each row, and its fragment as docs/web.md#actions-on-a-live-lists-rows says.");
             }
             var confirm = _confirm is { Length: > 0 } asked ? $" Confirm=\"{asked.Replace("\"", "&quot;", StringComparison.Ordinal)}\"" : "";
-            lines.Insert(last, $"{Indent(lines[last])}    <HxButton Post=\"@{_name}.For({Arguments()})\"{confirm} class=\"self-start text-sm text-muted-foreground\">{GenerateLive.Words(_name)}</HxButton>");
+            // Its id is its row's and its own, so focus on it stays on it as pushes insert rows above.
+            var id = GenerateLive.RowId(_page.Name, _page.Item, GenerateLive.Kebab(_name)) is { } row ? $" id=\"{row}\"" : "";
+            lines.Insert(last, $"{Indent(lines[last])}    <HxButton Post=\"@{_name}.For({Arguments()})\"{id}{confirm} class=\"self-start text-sm text-muted-foreground\">{GenerateLive.Words(_name)}</HxButton>");
             return string.Join('\n', lines);
         }
 
@@ -334,7 +336,9 @@ internal static partial class GenerateAction
         {
             var result = _operation.Generic("IOperation")!;
             var resultNamespaces = (GenerateOperation.TypeNames(result) ?? []).Select(n => _contracts.Find(n)?.Namespace).OfType<string>();
-            string[] wanted = ["Levee", "Levee.Client", "Levee.Web", _operation.Namespace, .. resultNamespaces];
+            // A --set enum is written as its type's member, which may be declared outside the operation's namespace (a Kernel's).
+            var setNamespaces = _filled.Where(f => f.From == "set").Select(f => _contracts.Find(f.Member.Type.TrimEnd('?'))?.Namespace).OfType<string>();
+            string[] wanted = ["Levee", "Levee.Client", "Levee.Web", _operation.Namespace, .. resultNamespaces, .. setNamespaces];
             var usings = string.Concat(wanted.Distinct(StringComparer.Ordinal).Where(u => u.Length > 0 && !imports.Contains(u)).Select(u => $"@using {u}\n"));
             var parameters = _page.Route.Select(r => (r.Type, r.Name)).Concat(Rows.Select(f => (f.Member.Type, f.Member.Name)));
             var properties = string.Join("\n\n", parameters.Select(p => $"    [Parameter] public {p.Type} {p.Name} {{ get; set; }}{(p.Type == "string" ? " = \"\";" : "")}"));
@@ -402,6 +406,10 @@ internal static partial class GenerateAction
 
                         Assert.Contains({Samples.Literal($"\"{f.Member.WireName}\":{Samples.Of(item, f.Row!, 1)}")}, _platform.Inputs["{operation}"], StringComparison.Ordinal);
                 """));
+            // The button keeps its id across the push, its row's and its own, so the morph keeps the reader's focus on it.
+            var kept = GenerateLive.SampleRowId(Samples, _page.Name, item, moved is null ? 2 : 1) is { } row
+                ? $"\n            Assert.Contains(\"id=\\\"{row}-{GenerateLive.Kebab(_name)}\\\"\", stream, StringComparison.Ordinal);"
+                : "";
             var stale = _version is null ? "" : $$"""
 
 
@@ -489,7 +497,7 @@ internal static partial class GenerateAction
                         var stream = await _web.CreateClient().GetStringAsync("{{_page.SamplePath}}/stream", Ct);
 
                         Assert.Equal(2, stream.Split("event: {{GenerateLive.Kebab(_page.Name)}}\n").Length);
-                        Assert.Contains("hx-post=\"{{shown}}\"", stream, StringComparison.Ordinal);
+                        Assert.Contains("hx-post=\"{{shown}}\"", stream, StringComparison.Ordinal);{{kept}}
                     }{{stale}}
 
                     [Fact]

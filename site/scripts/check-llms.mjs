@@ -33,8 +33,9 @@ function prose(markdown) {
 			}
 			return !fenced;
 		})
-		.map((line) => line.replace(/`[^`]*`/g, ''))
-		.join('\n');
+		.join('\n')
+		// A code span may wrap onto the next line, as markdown allows.
+		.replace(/`[^`]*`/g, '');
 }
 
 // What's expected is every page the manifest publishes, the generated ones included: the llms files follow the sidebar,

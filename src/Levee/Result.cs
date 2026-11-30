@@ -223,6 +223,13 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Validation, Web = true)]
     public const string AntiforgeryInvalid = "antiforgery.invalid";
 
+    /// <summary>
+    /// A web ended a live page's stream because the browser's caller isn't the one the page was opened as: signed out, or
+    /// signed in as someone else since. The page loads again as whoever is signed in now.
+    /// </summary>
+    [LeveeCode(ErrorKind.Unauthenticated, Web = true)]
+    public const string CallerChanged = "live.caller_changed";
+
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, Cancelled, NotImplemented,

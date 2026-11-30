@@ -57,6 +57,8 @@ public sealed class GenerateLiveTests : IDisposable
         Assert.Contains("Platform.SendAsync(new ListNotes(Tenant), ct);", fragment, StringComparison.Ordinal);
         Assert.Contains("[Parameter, EditorRequired] public string Tenant { get; set; } = \"\";", fragment, StringComparison.Ordinal);
         Assert.Contains("<dt class=\"text-muted-foreground\">Text</dt><dd>@item.Text</dd>", fragment, StringComparison.Ordinal);
+        // Each row by its identity, which the morph matches a pushed row by.
+        Assert.Contains("<li id=\"@($\"notes-{item.Id}\")\" class=", fragment, StringComparison.Ordinal);
         Assert.Contains("<dd><acme-time><time datetime=\"@(item.CreatedAt.ToString(\"O\", CultureInfo.InvariantCulture))\">", fragment, StringComparison.Ordinal);
         var stream = Read("src", "Acme.Billing.Site", "NotesLive.cs");
         Assert.Contains("public static SseEvent Changed { get; } = new(\"notes\");", stream, StringComparison.Ordinal);
@@ -75,6 +77,7 @@ public sealed class GenerateLiveTests : IDisposable
         var test = Read("tests", "Acme.Billing.Tests", "Site", "NotesPageTests.cs");
         Assert.Contains("_platform.Stream(\"notes.watch\", Changes);", test, StringComparison.Ordinal);
         Assert.Contains("Assert.Contains(\"<dd>Text 2</dd>\", stream, StringComparison.Ordinal);", test, StringComparison.Ordinal);
+        Assert.Contains("Assert.Contains(\"id=\\\"notes-00000000-0000-0000-0000-000000000002\\\"\", stream, StringComparison.Ordinal);", test, StringComparison.Ordinal);
         // The stream opened as the page wrote it: a write between the two is pushed as it opens, and nothing when there's none.
         Assert.Contains("A_write_between_the_pages_render_and_its_streams_opening_is_pushed_as_it_opens()", test, StringComparison.Ordinal);
         Assert.Contains("_platform.Stream(\"notes.watch\", Opening);", test, StringComparison.Ordinal);
@@ -82,6 +85,38 @@ public sealed class GenerateLiveTests : IDisposable
         Assert.Contains("public void Stream(string subscription, string events)", Read("tests", "Acme.Billing.Tests", "Webs", "StubPlatform.cs"), StringComparison.Ordinal);
         Assert.Contains("open /notes/acme", output, StringComparison.Ordinal);
         Assert.Contains("dotnet test --filter Acme.Billing.Tests.Site.NotesPageTests", output, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A row is keyed by what tells it from every other: its Id, or the member named for the row, never another id the rows
+    /// share; and the test expects the id its fixture's sample renders, however the member's type is written.
+    /// </summary>
+    [Theory]
+    [InlineData("Guid TenantId, Guid NoteId, string Text", "NoteId", "00000000-0000-0000-0000-000000000002")]
+    [InlineData("Guid TenantId, string Text", null, null)]
+    [InlineData("System.Guid? Id, string Text", "Id", "00000000-0000-0000-0000-000000000002")]
+    [InlineData("int Id, string Text", "Id", "2")]
+    public async Task A_row_is_keyed_by_its_own_identity_and_its_test_by_its_sample(string members, string? identity, string? second)
+    {
+        await Scaffold("Site");
+        await List();
+        await File.WriteAllTextAsync(Path.Combine(App, "src", "Acme.Billing.Contracts", "Notes", "NoteView.cs"), $"""
+            namespace Acme.Billing.Contracts.Notes;
+
+            public sealed record NoteView({members});
+            """, TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, (await Run(App, "generate", "live", "Notes", "--from", "WatchNotes")).Code);
+
+        var fragment = Read("src", "Acme.Billing.Site", "Components", "NotesList.razor");
+        var test = Read("tests", "Acme.Billing.Tests", "Site", "NotesPageTests.cs");
+        if (identity is null)
+        {
+            Assert.DoesNotContain("<li id=", fragment, StringComparison.Ordinal);
+            return;
+        }
+        Assert.Contains($"<li id=\"@($\"notes-{{item.{identity}}}\")\" class=", fragment, StringComparison.Ordinal);
+        Assert.Contains($"Assert.Contains(\"id=\\\"notes-{second}\\\"\", stream, StringComparison.Ordinal);", test, StringComparison.Ordinal);
     }
 
     [Fact]

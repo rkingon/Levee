@@ -64,7 +64,7 @@ internal static partial class Dev
         if (!args.Flag("no-build"))
         {
             output.WriteLine($"dotnet build {Path.GetFileName(solution)}");
-            var built = await Child.RunAsync(Child.Dotnet(["build", solution, "-nologo", "-v:q"], root), Child.Build, stop.Token,
+            var built = await Child.RunAsync(Child.Dotnet(["build", solution, "-nologo", "-v:q", .. Child.NoBuildServers], root), Child.Build, stop.Token,
                 line => Say(output, line), line => Say(error, line));
             if (built.Code != 0)
             {

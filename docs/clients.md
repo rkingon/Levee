@@ -151,8 +151,9 @@ object are refused. Every value a caller sends or reads is one the catalog lists
 
 ### What strands whom
 
-`diff` judges an operation's name, access, scope and effects by what a caller and a job call it by, and its input and
-result by who writes them on one side of the deploy and reads them on the other:
+`diff` judges an operation's name, access, scope and effects by what a caller and a job call it by, its version
+precondition by what refuses a client's stale edit, and its input and result by who writes them on one side of the
+deploy and reads them on the other:
 
 | Where | Written by | Read by | How it's read |
 |---|---|---|---|
@@ -195,6 +196,8 @@ member added unrecorded, then removed).
 | Its result may carry a `[Secret]` now (`replayable` lost) | yes | What it answered is no longer kept: a write retried under its key is refused `idempotency.replayed`, where it was answered. |
 | Its result carries no `[Secret]` now | no | A retry under its key is answered what was kept. |
 | A write that's a read now | yes | A read's key is ignored: a retry under its key runs it again rather than answering what it did. |
+| No longer held to the version its caller saw (`IVersionedOperation` removed) | yes | A client still sends the version its reader saw, and its stale edit, refused `store.stale` before, is applied over the one it never saw. |
+| Now held to the version its caller saw | no | A stale edit is refused `store.stale`, which a client reads by its kind. |
 | Its summary changed | no | |
 
 #### Members, values and cases

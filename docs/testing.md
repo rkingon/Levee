@@ -142,6 +142,15 @@ HTTP and MCP are projections of the catalog with no logic of their own, so an op
 A failure is asserted by its kind and code (`created.Error!.Code`), the contract a client branches on, never by its
 message.
 
+## The access policy's own tests
+
+The access policy is the app's, so no rule knows whose scope a caller may act in: its tests do. The scaffold's
+`AccessPolicyTests` holds its default to it (a member granted their own tenant's scope, refused another's and the
+platform's; an anonymous caller refused all but no one's scope), so deleting the tenant comparison fails a test, not
+the build. `AccessRequests.For("member", new Member("ada", "acme"), new WorkScope("globex", ReadOnly: false))`, from
+Levee.Testing, is the request the dispatcher asks; each grant the policy gains gets its tests the same way, the scope
+it's for and the scopes it isn't ([the decision](decisions/the-policy-is-the-apps-the-scaffold-tests-its-default.md)).
+
 ## Only declared errors
 
 The scaffold's fixture sets `RefuseUndeclaredErrors` on the Host's own `LeveeOptions`: a handler failing with a code

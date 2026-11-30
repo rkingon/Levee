@@ -28,6 +28,13 @@ public sealed class LeveeWebOptions
     public TimeSpan LiveCoalesce { get; set; } = TimeSpan.FromMilliseconds(20);
 
     /// <summary>
+    /// How often a live page's stream asks the browser who's signed in there now, as the platform rechecks the stream's own
+    /// caller (<c>LeveeOptions.SubscriptionRecheck</c>): signed out, or signed in as someone else, the stream ends and the page
+    /// loads again as whoever is. A browser that doesn't answer before the next has its stream ended, to open again as it is.
+    /// </summary>
+    public TimeSpan LiveRecheck { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
     /// Whether a swap (a morph, a boosted navigation) and a navigation between pages animate as a view transition, where the
     /// browser has them and the reader hasn't asked for less motion. Off, every page and swap changes at once.
     /// </summary>

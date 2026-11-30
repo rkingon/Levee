@@ -596,6 +596,49 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
 - **`FormRefusal.For("text")` matches the platform's `$.text`,** the path an input it couldn't read is named by, as
   well as the handler's `text` or `Text`, so a form's field is marked whichever the platform said.
 
+### From the alpha.6 trial's final run
+- **Removing a version precondition from a published operation is a breaking contract change.** Dropping
+  `IVersionedOperation` left the input's shape as it was, so `dotnet levee diff` and `check` passed it, and a stale edit
+  then won over the one it never saw. The catalog records whether an operation is versioned (`"versioned": true`, written
+  only where it is, so a catalog with none reads as it did), and the diff refuses its removal as breaking, naming the
+  client it strands and the Fix (keep it an `IVersionedOperation<<YourRootId>>`; an edit not held to one is an operation
+  of its own); becoming versioned is a change that strands no one. **Upgrading:** an app with a versioned operation
+  records its catalog again (`dotnet levee catalog --write`) before any other change, its one change each versioned
+  operation becoming so: a catalog from before says nothing of it, so a removal made with the upgrade isn't seen.
+  ([the decision](docs/decisions/a-dropped-version-precondition-strands-clients.md))
+- **The scaffold tests its default access policy.** No rule can know an app's tenancy, so deleting the tenant comparison
+  from `AccessPolicy` compiled and passed `check`. `dotnet levee new` writes `tests/<App>.Tests/AccessPolicyTests.cs`: a
+  member is granted their own tenant's scope and refused another tenant's and the platform's, and an anonymous caller is
+  refused all but no one's scope; deleting the comparison fails the app's tests. The Host's `AccessPolicy` is public, as
+  its `Member` is; the Composition project's stays internal, seen by the tests (`InternalsVisibleTo`). `Levee.Testing`'s `AccessRequests.For(access, principal, scope)` makes the
+  request the dispatcher asks, for each grant an app adds. ([the decision](docs/decisions/the-policy-is-the-apps-the-scaffold-tests-its-default.md))
+- **A pushed list's rows have stable ids.** Inserting a row above a focused row's button moved the focus to the new row's
+  button in Chromium and WebKit: with no ids, the morph matched rows by position. `generate live` writes each row's id
+  from its identity (`id="@($"notes-{item.Id}")"`), `generate action` its button's from the row's and its own, and
+  `generate form` its submit's; their generated tests check a push keeps them, and a browser test on the sample holds
+  focus on the same row's button across an insertion above it, in Chromium, Firefox and WebKit.
+  ([the decision](docs/decisions/a-pushed-lists-rows-have-stable-ids.md))
+- **A web's live stream is held to the browser's caller, not only its credential.** An old tab kept receiving the
+  previous member's newly committed tickets after the browser signed in as another: the platform rechecks the credential
+  the web's stream opened with, which stayed valid. `<HxLive>` now says on the stream's URL whom the page was rendered
+  for (`levee-caller`), the stream refuses to open as anyone else, and every `LeveeWebOptions.LiveRecheck` (30 s) it asks
+  the browser who's signed in there now (`levee:recheck`, answered by the runtime at `/_levee/live/recheck`). Someone
+  else, or no one: its last event is `levee:closed` with `LeveeErrors.CallerChanged` (`live.caller_changed`,
+  Unauthenticated, a web's own code), and the page loads again as whoever is signed in. A browser that doesn't answer
+  before the next recheck has its stream ended, to open again and be checked as it opens.
+  ([the decision](docs/decisions/a-live-stream-held-to-the-browsers-caller.md))
+- **`generate action` imports an enum `--set` names from another namespace** (a Kernel's): the fragment wrote
+  `TicketStatus.Closed` without its `@using`, and the web failed CS0103.
+- **A web takes ASP.NET Core's OpenID Connect sign-in.** `Microsoft.AspNetCore.Authentication.OpenIdConnect` brings
+  `Microsoft.Bcl.Cryptography`, which LEVEE008 refused in a Web. The BCL's out-of-band packages (`Microsoft.Bcl.*`) are
+  admitted with the framework that brings them, and the docs' web builds the production sign-in `docs/web.md` documents
+  (its cookie with OpenID Connect; the Host's `JwtBearer`).
+- **`dotnet levee dev`'s build starts no build server** (`-nodeReuse:false --disable-build-servers`, as every other build
+  the tool runs): on Linux one it started kept the build's output open, so dev waited on it and never reached its Hosts.
+- **The site's llms check reads a code span that wraps onto the next line as code,** not as prose holding HTML.
+- **The runtime's tests are named** (`node --test test/*.test.js`): a Node whose default pattern takes every file under
+  `test/`, TypeScript included, ran the fixtures' scripts as tests.
+
 ## 0.0.1-alpha.5.1 (2026-11-30)
 
 **Upgrading:** an installation from alpha.5 or earlier runs `LeveeSchema.Upgrade` as the owner

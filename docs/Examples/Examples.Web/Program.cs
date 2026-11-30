@@ -6,6 +6,7 @@ using Levee.Web;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.DataProtection;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -22,8 +23,24 @@ builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress =
 builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
 // end-snippet
 
-// The sign-in is the app's own; whatever handler it is, what it saves is the token ForwardAccessToken sends.
-builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie();
+// begin-snippet: web-sign-in
+// The sign-in is the app's own: its cookie over the identity provider, saving the access token ForwardAccessToken sends.
+builder.Services.AddAuthentication(options =>
+    {
+        options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
+        options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
+    })
+    .AddCookie()
+    .AddOpenIdConnect(options =>
+    {
+        options.Authority = builder.Configuration["Identity:Authority"];
+        options.ClientId = builder.Configuration["Identity:ClientId"];
+        options.ClientSecret = builder.Configuration["Identity:ClientSecret"];
+        options.ResponseType = "code";
+        options.SaveTokens = true;
+        options.MapInboundClaims = false;
+    });
+// end-snippet
 builder.Services.AddAuthorization();
 
 // begin-snippet: web-key-ring

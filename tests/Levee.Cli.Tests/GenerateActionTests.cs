@@ -84,7 +84,7 @@ public sealed class GenerateActionTests : IDisposable
         var list = Read("src", "Acme.Billing.Site", "Components", "NotesList.razor");
         Assert.Contains("""
                             </dl>
-                            <HxButton Post="@Archive.For(Tenant, item.Id, item.Version)" Confirm="Archive this note?" class="self-start text-sm text-muted-foreground">Archive</HxButton>
+                            <HxButton Post="@Archive.For(Tenant, item.Id, item.Version)" id="@($"notes-{item.Id}-archive")" Confirm="Archive this note?" class="self-start text-sm text-muted-foreground">Archive</HxButton>
                         </li>
             """, list, StringComparison.Ordinal);
         var test = Read("tests", "Acme.Billing.Tests", "Site", "ArchiveActionTests.cs");
@@ -95,6 +95,8 @@ public sealed class GenerateActionTests : IDisposable
         Assert.Contains("Post(\"/notes/acme/00000000-0000-0000-0000-000000000001/1/archive\", token)", test, StringComparison.Ordinal);
         Assert.Contains("hx-post=\\\"/notes/acme/00000000-0000-0000-0000-000000000001/2/archive\\\"", test, StringComparison.Ordinal);
         Assert.Contains("_platform.Refuse(\"notes.archive\", Error.Conflict(LeveeErrors.Stale,", test, StringComparison.Ordinal);
+        // The button keeps its row's id and its own across the push, so the morph keeps the reader's focus on it.
+        Assert.Contains("Assert.Contains(\"id=\\\"notes-00000000-0000-0000-0000-000000000001-archive\\\"\", stream, StringComparison.Ordinal);", test, StringComparison.Ordinal);
         Assert.Contains("public void Refuse(string operation, Error error)", Read("tests", "Acme.Billing.Tests", "Webs", "StubPlatform.cs"), StringComparison.Ordinal);
         Assert.Contains("dotnet test --filter Acme.Billing.Tests.Site.ArchiveActionTests", output, StringComparison.Ordinal);
     }
@@ -118,13 +120,41 @@ public sealed class GenerateActionTests : IDisposable
         Assert.Contains("@attribute [Fragment(\"/notes/{tenant}/{id:guid}/mark-done\", Method = FragmentMethod.Post)]\n@inherits Fragment<NoteView>\n", action, StringComparison.Ordinal);
         Assert.Contains("Platform.SendAsync(new MarkNote(Tenant: Tenant, Id: Id, State: NoteState.Done), ct);", action, StringComparison.Ordinal);
         Assert.DoesNotContain("Stale", action, StringComparison.Ordinal);
-        Assert.Contains("<HxButton Post=\"@MarkDone.For(Tenant, item.Id)\" class=\"self-start text-sm text-muted-foreground\">Mark done</HxButton>",
+        Assert.Contains("<HxButton Post=\"@MarkDone.For(Tenant, item.Id)\" id=\"@($\"notes-{item.Id}-mark-done\")\" class=\"self-start text-sm text-muted-foreground\">Mark done</HxButton>",
             Read("src", "Acme.Billing.Site", "Components", "NotesList.razor"), StringComparison.Ordinal);
         var test = Read("tests", "Acme.Billing.Tests", "Site", "MarkDoneActionTests.cs");
         Assert.DoesNotContain("A_version_that_moved_on", test, StringComparison.Ordinal);
         // With no version to move on, what the change brings is the row the list gains.
         Assert.Contains("hx-post=\\\"/notes/acme/00000000-0000-0000-0000-000000000002/mark-done\\\"", test, StringComparison.Ordinal);
         Assert.Contains("private const string Answered = \"\"\"{\"id\":", test, StringComparison.Ordinal);
+    }
+
+    /// <summary>The enum --set names is written as its type's member, so the fragment imports the namespace it's declared in, a Kernel's or another.</summary>
+    [Fact]
+    public async Task A_set_enum_declared_in_another_namespace_is_imported_by_the_fragment()
+    {
+        await Live("public sealed record NoteView(Guid Id, string Text, uint Version, Acme.Billing.Contracts.States.Status Status);");
+        var states = Directory.CreateDirectory(Path.Combine(App, "src", "Acme.Billing.Contracts", "States")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(states, "Status.cs"), "namespace Acme.Billing.Contracts.States;\n\npublic enum Status { Open, Closed }\n", Ct);
+        await File.WriteAllTextAsync(Path.Combine(Notes, "SetStatus.cs"), """
+            using Acme.Billing.Contracts.States;
+            using Levee;
+
+            namespace Acme.Billing.Contracts.Notes;
+
+            [Operation("notes.status", "member", Summary = "Sets a note's status.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+            public sealed record SetStatus(string Tenant, Guid Id, Status Status) : IOperation<NoteView>, IScopedOperation
+            {
+                string IScopedOperation.ScopeKey => Tenant;
+            }
+            """, Ct);
+
+        var (code, _, error) = await Run(App, "generate", "action", "Close", "--on", "Notes", "--operation", "SetStatus", "--set", "Status=Closed");
+
+        Assert.Equal((0, ""), (code, error));
+        var action = Read("src", "Acme.Billing.Site", "Components", "Close.razor");
+        Assert.StartsWith("@using Acme.Billing.Contracts.Notes\n@using Acme.Billing.Contracts.States\n@attribute", action, StringComparison.Ordinal);
+        Assert.Contains("new SetStatus(Tenant, Id, Status.Closed)", action, StringComparison.Ordinal);
     }
 
     [Fact]

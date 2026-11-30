@@ -59,6 +59,7 @@ builder.Services.AddLeveeOxbow(                            // Oxbow in the opera
 builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the app's authorization
 
 var app = builder.Build();
+app.UseAuthentication();                                    // who the request is, before the pipeline asks
 app.MapLeveeOperations(Authentication.Principal);           // the caller, from the request: the app's authentication
 ```
 <!-- end-snippet -->

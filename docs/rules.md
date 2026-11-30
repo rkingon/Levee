@@ -274,9 +274,9 @@ can't be: an entry naming `Microsoft.Extensions.*` (the abstractions are already
 ```
 
 A Web is held the same way, to what serving pages takes: the BCL, ASP.NET Core's shared framework and what it brings
-(`Microsoft.AspNetCore.*`, all of `Microsoft.Extensions.*`, `Microsoft.JSInterop`, `Microsoft.Net.Http.Headers`, and
-the token libraries its sign-in handlers bring, `Microsoft.IdentityModel.*`), `Levee`, `Levee.Client`, `Levee.Web`, and
-`OpenTelemetry*`, since a process exports its own telemetry. A vendor's SDK in a web calls the vendor from the server,
+(`Microsoft.AspNetCore.*`, all of `Microsoft.Extensions.*`, `Microsoft.JSInterop`, `Microsoft.Net.Http.Headers`, the
+token libraries its sign-in handlers bring, `Microsoft.IdentityModel.*`, and the BCL's out-of-band packages they take,
+`Microsoft.Bcl.*`), `Levee`, `Levee.Client`, `Levee.Web`, and `OpenTelemetry*`, since a process exports its own telemetry. A vendor's SDK in a web calls the vendor from the server,
 around every operation: what it does is no operation's, authorized, scoped or audited. EF Core, Npgsql,
 `Microsoft.Data.*`, `System.Data.SqlClient`, Dapper, Oxbow, `Levee.EntityFrameworkCore` and `Levee.Oxbow` are named
 apart, so the build says they reach the database or the queue.

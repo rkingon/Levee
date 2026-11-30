@@ -99,11 +99,13 @@ internal static partial class CatalogCommand
     /// <param name="Refusals">What the access policy and admissions may refuse it with, before it runs: every operation's alike.</param>
     /// <param name="Types">Every named type its input and result reach, by name.</param>
     /// <param name="Event">What its product events are called where it isn't its name, or that it's none; null, and not written, when it's its name.</param>
+    /// <param name="Versioned">Held to the version its caller saw (<c>IVersionedOperation</c>), so a stale edit is refused; written only when it is.</param>
     internal sealed record OperationView(string Name, string Access, [property: JsonConverter(typeof(CatalogNames.EffectsJson))] Effects Effects,
         Idempotency Idempotency, bool Platform, OperationScope Scope, bool Internal, bool Streams,
         bool Handled, string Summary, string Type, TypeRef Result, bool Replayable, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals,
         [property: JsonPropertyOrder(1)] IReadOnlyDictionary<string, TypeShape> Types,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OperationEvent? Event = null)
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OperationEvent? Event = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Versioned = false)
     {
         /// <summary>The name its product events go by downstream, or null when it's none.</summary>
         [JsonIgnore]
@@ -408,7 +410,8 @@ internal static partial class CatalogCommand
             errors,
             refusals,
             contract.Types.OrderBy(t => t.Key, StringComparer.Ordinal).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal),
-            EventOf(type, name));
+            EventOf(type, name),
+            type.GetInterfaces().Any(t => t.FullName == "Levee.IVersionedOperation"));
     }
 
     private static List<Restore> Restored(string depsJson, IReadOnlyList<string> folders)
