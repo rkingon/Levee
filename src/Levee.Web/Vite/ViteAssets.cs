@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 
 namespace Levee.Web;
 
@@ -15,10 +16,11 @@ namespace Levee.Web;
 /// The web's scripts and styles, in the layout's <c>&lt;head&gt;</c>: Vite's dev server in Development, the build's hashed
 /// files from its manifest everywhere else. Stylesheets are linked, never injected by a script, so the first paint is styled;
 /// an element's module isn't preloaded, since a page loads it only when it shows the tag. It also carries the page's
-/// antiforgery token, which htmx sends on every request that isn't a GET.
+/// antiforgery token, which htmx sends on every request that isn't a GET, and the browser's speculation rules, which fetch
+/// the page a link goes to before it's followed (<see cref="LeveeWebOptions.Prefetch"/>).
 /// </summary>
 [Brief("Script a page runs in the browser (a picker, a relative time, a menu)",
-    Shape = "A light-DOM element around markup the server rendered: ui/src/elements/x-name.ts default-exporting class XName extends LeveeElement, its work in connected(signal) through this.on, this.every and this.later, so it ends with the connection. The loader defines it the first time a page shows <x-name>. It renders no HTML and fetches nothing (htmx does); what the client changes and a morph must keep, it names in data-client-owned.",
+    Shape = "A light-DOM element around markup the server rendered: ui/src/elements/x-name.ts default-exporting class XName extends LeveeElement, its work in connected(signal) through this.on, this.every and this.later, so it ends with the connection. The loader defines it the first time a page shows <x-name>. It renders no HTML and fetches nothing (htmx does); what it, or a library it hosts, builds and a morph must keep, its class declares: static override readonly owns = 'children' (or the attributes it sets).",
     Index = "`ui/src/elements/x-name.ts`: `export default class XName extends LeveeElement`",
     Doc = "docs/web.md#Scripts as elements")]
 public sealed class ViteAssets : IComponent
@@ -30,6 +32,8 @@ public sealed class ViteAssets : IComponent
     [Inject] private IServiceProvider Services { get; set; } = null!;
 
     [Inject] private AntiforgeryStateProvider Antiforgery { get; set; } = null!;
+
+    [Inject] private IOptions<LeveeWebOptions> Options { get; set; } = null!;
 
     public void Attach(RenderHandle renderHandle) => _handle = renderHandle;
 
@@ -49,6 +53,7 @@ public sealed class ViteAssets : IComponent
         if (Environment.IsDevelopment())
         {
             Link(head, "stylesheet", ViteLayout.DevBase + ViteLayout.Styles);
+            Navigation(head, Options.Value);
             Script(head, ViteLayout.DevBase + "@vite/client");
             Script(head, ViteLayout.DevBase + ViteLayout.Script);
             return head.ToString();
@@ -60,6 +65,7 @@ public sealed class ViteAssets : IComponent
         {
             Link(head, "stylesheet", href);
         }
+        Navigation(head, Options.Value);
         foreach (var href in script.Preloads)
         {
             Link(head, "modulepreload", href);
@@ -67,6 +73,39 @@ public sealed class ViteAssets : IComponent
         Script(head, script.File);
         return head.ToString();
     }
+
+    /// <summary>
+    /// What moving between pages does: a web that turned view transitions off says so to the runtime, and undoes the
+    /// stylesheet's <c>@view-transition</c>, after it, so it wins; the links a page prefetches, as speculation rules.
+    /// </summary>
+    private static void Navigation(StringBuilder head, LeveeWebOptions options)
+    {
+        if (!options.ViewTransitions)
+        {
+            head.Append("<meta name=\"levee-view-transitions\" content=\"off\" /><style>@view-transition{navigation:none}</style>");
+        }
+        if (options.Prefetch != Prefetch.None)
+        {
+            head.Append(CultureInfo.InvariantCulture, $"<script type=\"speculationrules\">{SpeculationRules(options.Prefetch)}</script>");
+        }
+    }
+
+    /// <summary>
+    /// Same-origin links, but those marked <c>data-no-prefetch</c> (or inside one: a sign-out, a link that writes), and those
+    /// htmx handles: one it sends another verb with, and one it boosts, whose fetch a prefetched navigation can't serve.
+    /// </summary>
+    private const string NotPrefetched =
+        "[data-no-prefetch], [data-no-prefetch] *, [hx-post], [hx-put], [hx-patch], [hx-delete], a[hx-boost=true], [hx-boost=true] a";
+
+    private static string SpeculationRules(Prefetch prefetch) =>
+        $$$"""{"prefetch":[{"source":"document","where":{"and":[{"href_matches":"/*"},{"not":{"selector_matches":"{{{NotPrefetched}}}"}}]},"eagerness":"{{{Eagerness(prefetch)}}}"}]}""";
+
+    private static string Eagerness(Prefetch prefetch) => prefetch switch
+    {
+        Prefetch.Conservative => "conservative",
+        Prefetch.Eager => "eager",
+        _ => "moderate",
+    };
 
     private static void Link(StringBuilder head, string rel, string href) =>
         head.Append(CultureInfo.InvariantCulture, $"<link rel=\"{rel}\" href=\"{Encoded(href)}\" />");

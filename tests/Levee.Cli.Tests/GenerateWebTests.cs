@@ -51,6 +51,10 @@ public sealed class GenerateWebTests : IDisposable
         Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "ui", "src", "elements", "acme-count.ts")));
         Assert.Contains("<acme-time><time", Read("src", "Acme.Billing.Admin", "Components", "PingAnswer.razor"), StringComparison.Ordinal);
         Assert.Contains("<PageWide />", Read("src", "Acme.Billing.Site", "Components", "App.razor"), StringComparison.Ordinal);
+        // A menu is the platform's popover, placed by CSS anchor positioning, with no script.
+        Assert.Contains("""<button type="button" popovertarget="menu" style="anchor-name: --menu" """, Read("src", "Acme.Billing.Site", "Components", "App.razor"), StringComparison.Ordinal);
+        Assert.Contains("""<nav id="menu" popover style="position-anchor: --menu" class="anchored """, Read("src", "Acme.Billing.Site", "Components", "App.razor"), StringComparison.Ordinal);
+        Assert.Contains("static override readonly owns = 'children';", Read("src", "Acme.Billing.Web", "ui", "src", "elements", "acme-time.ts"), StringComparison.Ordinal);
         Assert.Contains(".AddHttpMessageHandler<ForwardCredentials>()", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("public sealed class ForwardCredentials", Read("src", "Acme.Billing.Web", "ForwardCredentials.cs"), StringComparison.Ordinal);
         Assert.Contains("node_modules/", Read(".gitignore"), StringComparison.Ordinal);

@@ -1,6 +1,7 @@
 import htmx from 'htmx.org';
 import 'htmx-ext-sse';
 import { defineMorph, holdMorphs, loud } from './morph.ts';
+import { followViewTransitions } from './transitions.ts';
 
 /** htmx, configured once for every Levee web: the server renders, htmx swaps, and nothing a response carries runs as code. */
 export function configureHtmx(): void {
@@ -20,6 +21,7 @@ export function configureHtmx(): void {
   htmx.config.defaultSettleDelay = 0;
   // What an element does is on the element: no hx-target or hx-swap inherited from a container it happens to sit in.
   htmx.config.disableInheritance = true;
+  followViewTransitions();
   defineMorph();
   holdMorphs();
   sendAntiforgery();

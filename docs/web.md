@@ -69,6 +69,7 @@ The layout, the root component every page renders inside:
     <ViteAssets />
 </head>
 <body class="bg-background font-sans text-foreground">
+    <SiteHeader />
     <Routes />
     @* What spans the page is an element in the layout: a response's toast, a failure, focus after a swap. *@
     <levee-toasts>
@@ -218,6 +219,9 @@ const units: readonly (readonly [Intl.RelativeTimeFormatUnit, number])[] = [['da
 
 /** The time the server rendered, said relative to now ("3 minutes ago") while the page is open; the server's text without script. */
 export default class XAgo extends LeveeElement {
+  // It rewrites the server's text, so a morph that brings the list up to date leaves what it wrote.
+  static override readonly owns = 'children';
+
   protected connected(): void {
     const time = this.querySelector('time');
     const at = Date.parse(time?.dateTime ?? '');
@@ -244,8 +248,8 @@ declare global {
 
 <!-- snippet: web-element-markup -->
 ```razor
-@* The server renders the time; <x-ago> says it relative to now. A morph leaves what the element wrote. *@
-<x-ago data-client-owned="children" class="text-sm text-muted-foreground">
+@* The server renders the time; <x-ago> says it relative to now, and owns what it wrote, so a morph leaves it. *@
+<x-ago class="text-sm text-muted-foreground">
     <time datetime="@note.CreatedAt.ToString("O", CultureInfo.InvariantCulture)">@note.CreatedAt.ToString("u", CultureInfo.InvariantCulture)</time>
 </x-ago>
 ```
@@ -257,10 +261,14 @@ declare global {
   ([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)); a web's first element
   can name its prefix beforehand with `<LeveeElementPrefix>`.
 - **A connection's work ends with it.** `connected(signal)` runs each time the element joins the page, and everything it
-  sets up through `this.on`, `this.every`, `this.later` and `this.observe`, or with `signal`, ends when it leaves.
+  sets up through `this.on`, `this.every`, `this.later` and `this.observe`, or with `signal`, ends when it leaves. A morph
+  that only moves it isn't leaving: where the browser has `moveBefore`, which the morph uses, the connection is kept
+  (`connectedMoveCallback`); where it doesn't, the move ends it and `connected` runs again.
 - **A morph keeps what the client owns.** One policy for every element: the attributes its `data-client-owned` names
   (`hidden aria-expanded`), or its children when it names `children`, are left as the browser has them; the server
-  renders the rest.
+  renders the rest. An element that owns something whatever its markup says declares it in its class,
+  `static override readonly owns = 'children'`, which it writes into its `data-client-owned` as it connects
+  ([Libraries in an element](#libraries-in-an-element)).
 - **What spans the page is an element in the layout:** `<levee-toasts>` (a response's `HxToast`), `<levee-failure>` (a
   request refused, or a live page closed) and `<levee-focus>` (focus after a swap), each filled from markup the layout
   renders.
@@ -275,6 +283,150 @@ connection's signal ([LEVEE033](rules.md#levee033-a-global-listener-ends-with-it
 imported from a script ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)). A page's script,
 its entry and the elements its tags load, stays within the web's budget
 ([LEVEE034](rules.md#levee034-a-pages-script-stays-within-its-budget)).
+
+## Libraries in an element
+
+A library that runs in the browser (a chart, a sortable list, a date picker) is an element's: imported by its file,
+started in `connected(signal)` on the markup the server rendered, and stopped as the signal aborts. What it builds or
+changes, a morph would bring back to the server's markup, so the element says what's its own.
+
+A library that draws what the server can't (Chart.js on a canvas) owns its element's children, and the server sends what
+changes through an attribute the element observes:
+
+<!-- snippet: web-chart -->
+```ts
+import { BarController, BarElement, CategoryScale, Chart, LinearScale } from 'chart.js';
+import { LeveeElement } from 'levee';
+
+interface Point {
+  readonly label: string;
+  readonly value: number;
+}
+
+const points = (element: HTMLElement): readonly Point[] => JSON.parse(element.dataset['points'] ?? '[]') as Point[];
+
+/** A bar chart of the points the server rendered in data-points, drawn by Chart.js on the canvas the server rendered. */
+export default class XChart extends LeveeElement {
+  // Chart.js sizes and draws the canvas: a morph that brings the page up to date leaves it, and brings data-points instead.
+  static override readonly owns = 'children';
+
+  static readonly observedAttributes = ['data-points'];
+
+  #chart: Chart<'bar'> | null = null;
+
+  protected connected(signal: AbortSignal): void {
+    // Chart.js's registry is global and registering again changes nothing, so it's done as the element starts, never at
+    // the module's top level (LEVEE028).
+    Chart.register(BarController, BarElement, CategoryScale, LinearScale);
+    const canvas = this.querySelector('canvas');
+    if (canvas === null) return;
+    const drawn = points(this);
+    const chart = new Chart(canvas, {
+      type: 'bar',
+      data: { labels: drawn.map((p) => p.label), datasets: [{ data: drawn.map((p) => p.value) }] },
+      options: { animation: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? false : {} },
+    });
+    this.#chart = chart;
+    signal.addEventListener('abort', () => {
+      chart.destroy();
+      this.#chart = null;
+    });
+  }
+
+  /** The server's newer points, from a morph: the same chart, redrawn. */
+  attributeChangedCallback(): void {
+    const chart = this.#chart;
+    if (chart === null) return;
+    const drawn = points(this);
+    chart.data.labels = drawn.map((p) => p.label);
+    const [series] = chart.data.datasets;
+    if (series !== undefined) series.data = drawn.map((p) => p.value);
+    chart.update();
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'x-chart': XChart;
+  }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: web-chart-markup -->
+```razor
+@* The server renders the points and the canvas; <x-chart> draws them, and a morph brings it newer points. *@
+<x-chart data-points="@Points" class="block h-64">
+    <canvas role="img" aria-label="Notes written each day"></canvas>
+</x-chart>
+```
+<!-- end-snippet -->
+
+A library that rearranges what the server rendered (SortableJS reordering a list) owns nothing: it sends what the reader
+did at once, through htmx, so what the server renders next is what the reader made. An attribute it leaves on the
+server's markup is named where it is (`data-client-owned="draggable"` on each item):
+
+<!-- snippet: web-sortable -->
+```ts
+import { htmx, LeveeElement } from 'levee';
+import Sortable from 'sortablejs';
+
+/**
+ * A list the reader reorders by dragging, around the list the server rendered inside a form: each drop sends the order
+ * (the form's fields, as the list now holds them) with htmx, so what the server renders next is the order the reader made.
+ */
+export default class XSortable extends LeveeElement {
+  protected connected(signal: AbortSignal): void {
+    const list = this.querySelector('ul, ol');
+    const form = this.closest('form');
+    if (!(list instanceof HTMLElement) || form === null) return;
+    const sortable = Sortable.create(list, { animation: 150, onEnd: () => htmx.trigger(form, 'sorted') });
+    signal.addEventListener('abort', () => sortable.destroy());
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'x-sortable': XSortable;
+  }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: web-sortable-markup -->
+```razor
+@* Each drop posts the order. Sortable leaves draggable on the item it moved, which the item names, so a morph leaves it. *@
+<form hx-post="/@Tenant/notes/order" hx-trigger="sorted" hx-swap="none">
+    <x-sortable class="block">
+        <ul class="flex flex-col gap-2">
+            @foreach (var note in Notes)
+            {
+                <li id="order-@note.Id" data-client-owned="draggable" class="cursor-grab rounded-card bg-card p-4 text-card-foreground">
+                    <input type="hidden" name="id" value="@note.Id" />@note.Text
+                </li>
+            }
+        </ul>
+    </x-sortable>
+</form>
+```
+<!-- end-snippet -->
+
+- **A library's global setup** (`Chart.register`, a locale, a plugin) runs in `connected`, where it's harmless to repeat,
+  never at the module's top level, which LEVEE028 refuses: a module loads whenever a page first needs it, so its top
+  level runs at no time the page chose. Setup that isn't harmless to repeat belongs to an element in the layout.
+- **What the element owns,** its class declares: `static override readonly owns = 'children'` for what the library
+  builds inside it, or the attributes it sets on itself (`'hidden aria-expanded'`). The element writes it into its
+  `data-client-owned` as it connects, so a morph leaves it; the attributes the server still renders (`data-points`)
+  reach the element through `observedAttributes`.
+- **Said in development:** a morph about to put back what a script changed inside an element that doesn't own it (a
+  canvas's size, a node a library added, text it wrote) is said in the console, once per element, naming the element and
+  what changed. A swap's own changes aren't a script's.
+- **A move keeps the library,** where the browser has `moveBefore`: a morph that reorders a list keeps each element
+  connected, so a chart isn't destroyed and drawn again. Give what a morph should match an `id` (`order-@note.Id`), so
+  it moves the node rather than morphing another into it.
+- **Its weight is the page's:** a library's chunk loads with its element, against the page's budget
+  ([LEVEE034](rules.md#levee034-a-pages-script-stays-within-its-budget)); Chart.js is about 50 KB gzipped, over the
+  default 40 on its own, so a web that charts raises it (`levee({ scriptBudget: n })`).
 
 ## Styles and the theme
 
@@ -321,6 +473,53 @@ A component's styles are Tailwind's classes in its markup; what a class can't sa
 ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)). An element is inline, as the browser
 makes it, until its tag or `main.css` says otherwise (`<x-ago class="block">`).
 
+## Menus, tooltips and disclosures
+
+What HTML does natively takes no element: an element is for what HTML can't do. A menu, a hint the reader opens, a
+panel a button shows, is a `popover` its button opens with `popovertarget`: the browser opens it, puts it above the page,
+closes it on Escape or a click elsewhere, and returns focus to the button. CSS anchor positioning places it against the
+button, with no script: the button names itself an anchor (`style="anchor-name: --account-menu"`), the popover names it
+(`style="position-anchor: --account-menu"`) and is `anchored`, the theme's utility that puts it below the button and
+flips it where it doesn't fit. Where anchor positioning isn't supported, the popover stays where the browser puts one,
+centred over the page, and works the same.
+
+<!-- snippet: web-menu -->
+```razor
+@* A menu: the browser opens it from its button, closes it on Escape or a click elsewhere, and keeps it above the page. *@
+<button type="button" popovertarget="account-menu" style="anchor-name: --account-menu"
+        class="rounded-control border border-input px-3 py-1">Account</button>
+<nav id="account-menu" popover style="position-anchor: --account-menu"
+     class="anchored rounded-card bg-card p-2 text-card-foreground shadow-card">
+    <ul class="flex flex-col gap-1">
+        <li><a href="/settings" class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Settings</a></li>
+        @* A link that does something as it's followed is never fetched ahead of it. *@
+        <li><a href="/sign-out" data-no-prefetch class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Sign out</a></li>
+    </ul>
+</nav>
+```
+<!-- end-snippet -->
+
+A tooltip is a toggletip, a hint its button opens, so it works by touch and keyboard as well as by pointer:
+
+<!-- snippet: web-toggletip -->
+```razor
+@* A hint the reader opens: a popover shown against its button, light-dismissed, with no script. *@
+<button type="button" popovertarget="sync-hint" aria-label="About syncing" style="anchor-name: --sync-hint"
+        class="rounded-full border border-border px-2 text-sm text-muted-foreground">?</button>
+<p id="sync-hint" popover style="position-anchor: --sync-hint"
+   class="anchored max-w-xs rounded-card bg-card p-2 text-sm text-card-foreground shadow-card">
+    Notes save as you send them, and every open page shows them at once.
+</p>
+```
+<!-- end-snippet -->
+
+- **A disclosure** (more of a card, a section's details) is `<details>` and `<summary>`; **a dialog** that takes the page
+  is `<dialog>`, which only `showModal()` opens modal, so that one is an element's.
+- **Each popover's id is the page's,** and so is its anchor's name: one per menu, written with the record it belongs to
+  where a list repeats it (`--note-@note.Id`).
+- **A morph keeps it open:** whether a popover is open isn't an attribute, so a morph that keeps its node leaves it as
+  the reader has it.
+
 ## htmx's defaults
 
 The runtime configures htmx once, for every web:
@@ -337,10 +536,63 @@ The runtime configures htmx once, for every web:
   container it happens to sit in. `hx-ext` is still inherited.
 - **A morph is scoped:** `hx-ext="morph"` where one is used, with `hx-swap="morph"` (its outer HTML) or
   `morph:innerHTML`; a morph with no extension around it is said in the console, and refused in development.
+- **A swap is a view transition** where the browser has them (`globalViewTransitions`), but for a reader who asked for
+  less motion ([Moving between pages](#moving-between-pages)).
 
 The server's side of the conversation is `HtmxRequestExtensions` (`IsHtmx`, `WantsFragment`, `HtmxTrigger`) and
 `HtmxResponseExtensions` (`HxTrigger`, `HxToast`, `HxRetarget`, `HxReswap`, `HxLocation`, `HxRedirect`, `HxRefresh`,
 `HxPushUrl`, `HxReplaceUrl`).
+
+## Moving between pages
+
+Two things the browser does for a web that asks, on by default, with nothing for a page to write:
+
+- **What changes, cross-fades.** Every swap htmx makes (a morph, a boosted navigation, a fragment) runs as a view
+  transition (`document.startViewTransition`) where the browser has one, and a navigation from one page to another does
+  too, by the theme's `@view-transition { navigation: auto; }`. Neither runs for a reader whose system asks for less
+  motion (`prefers-reduced-motion`), and a browser without them changes the page at once, as before. One swap that
+  shouldn't animate (a list a stream refreshes every second) says `transition:false` in its `hx-swap`; a web turns them
+  all off with `LeveeWebOptions.ViewTransitions`.
+- **The next page is fetched as the reader reaches for it.** `<ViteAssets />` writes the page's speculation rules: a
+  same-origin link is prefetched as the pointer rests on it, or it's pressed (`moderate`), so the page it goes to is
+  there by the click. Never a link marked `data-no-prefetch` or inside one, which is how a link that does something as
+  it's followed (a sign-out) says so, nor one htmx sends with another verb (`hx-post`, `hx-delete`) or boosts, whose
+  fetch a prefetched navigation can't serve. `LeveeWebOptions.Prefetch` turns it off, or makes it `Conservative` (as
+  it's pressed) or `Eager`.
+
+A Content-Security-Policy that limits inline scripts allows the rules with `'inline-speculation-rules'` in its
+`script-src`.
+
+## A page that waits on the platform
+
+A page is sent at once. What it shows that waits on the platform (a report, a chart, a count) is a region that asks for
+itself once the page is shown, saying so until it's answered, from an endpoint answering the fragment
+([You write](#you-write)):
+
+<!-- snippet: web-waits -->
+```razor
+@page "/{tenant}/activity"
+
+<main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
+    <h1 class="font-heading text-2xl font-semibold">Activity</h1>
+    @* The page is sent at once; what waits on the platform asks for itself once it's shown, and says so until it's answered. *@
+    <section hx-get="/@Tenant/notes/activity" hx-trigger="load" class="rounded-card bg-card p-4 text-card-foreground">
+        <p class="text-muted-foreground">Counting notes...</p>
+    </section>
+</main>
+
+@code {
+    [Parameter] public string Tenant { get; set; } = "";
+}
+```
+<!-- end-snippet -->
+
+Blazor's streaming rendering (`[StreamRendering]`) is refused in a web
+([LEVEE025](rules.md#levee025-a-web-renders-on-the-server-statically)): the page it sends holds what it rendered
+before its first await, and the rest comes after `</html>` as an update only Blazor's script applies, which a Levee web
+doesn't load, so the page would show its placeholder for good, and so would a boosted navigation to it. A fragment
+(`LeveeResults.Fragment<T>()`, `Fragments.RenderAsync<T>()`) is always rendered whole, whatever it awaits
+([the decision](decisions/web-stream-rendering.md)).
 
 ## Live pages
 
@@ -469,7 +721,7 @@ directory and the certificate in their arguments; anything else a web reads is s
   ([LEVEE008](rules.md#levee008-the-core-and-a-web-reference-only-the-packages-they-may)); it does no I/O of its own but
   the key ring ([LEVEE012](rules.md#levee012-the-core-and-a-web-do-no-io-of-their-own)). Why: [a web is a driving
   adapter](decisions/a-web-is-a-driving-adapter.md).
-- **`Levee.Web`'s rules, in a project that references it.** In the build: static rendering
+- **`Levee.Web`'s rules, in a project that references it.** In the build: static rendering, never streamed
   ([LEVEE025](rules.md#levee025-a-web-renders-on-the-server-statically)), no scoped CSS
   ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)), every tag its element and every
   element its tag ([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)). In
@@ -478,9 +730,10 @@ directory and the certificate in their arguments; anything else a web reads is s
   project where it's looked for, and, outside Development,
   Vite's manifest with every file it links ([startup checks](reference/startup-checks.md#webs)).
 - **In the browser:** a tag with no element, a morph with no extension and a page with more than one stream are said in
-  the console. The class names a web's markup uses aren't checked against the theme yet
-  ([open](decisions/web-design-system-class-check.md)), nor is the runtime tested in a browser by Levee's own tests
-  ([open](decisions/web-browser-scenarios.md)).
+  the console, and in development, a morph putting back what a script changed in an element that doesn't own it. The
+  class names a web's markup uses aren't checked against the theme yet
+  ([open](decisions/web-design-system-class-check.md)), nor is the runtime tested in a browser by Levee's own tests,
+  only in a DOM of Node's ([open](decisions/web-browser-scenarios.md)).
 
 ## Your choice
 
@@ -491,6 +744,9 @@ directory and the certificate in their arguments; anything else a web reads is s
 - **The sign-in:** the authentication handler is the app's (a cookie, OpenID Connect), and so is the `DelegatingHandler`
   that forwards what it holds to the platform, which makes the caller from it.
 - **Where Vite runs, and how long it may take:** [`LeveeWebOptions`](reference/options.md#leveeweboptions).
+- **View transitions and prefetch:** on, `LeveeWebOptions.ViewTransitions` and `LeveeWebOptions.Prefetch` (`None`,
+  `Conservative`, `Moderate`, `Eager`); one swap's `transition:false`, one link's `data-no-prefetch`.
+- **What an element owns:** its class's `static owns`, or `data-client-owned` on the markup, per element.
 - **The package manager:** pnpm, as Levee writes it; an app that commits npm's or yarn's lockfile instead is installed
   with that manager ([the decision](decisions/web-packages-are-one-pnpm-workspace.md)).
 - **Another stack:** a web that renders with something else (React, Razor Pages) holds the `Web` role all the same, its
@@ -504,3 +760,7 @@ directory and the certificate in their arguments; anything else a web reads is s
   an element lives with the markup that shows it, in the web whose `ui/` builds it.
 - [A default `display: block` for every element](decisions/web-element-display-default.md): say it on the tag, or in
   `main.css`.
+- [A page streamed as it renders](decisions/web-stream-rendering.md): the page is sent at once, and what waits on the
+  platform is a region that asks for itself (`hx-trigger="load"`).
+- [A tooltip shown on hover, with no script](decisions/web-hover-tooltips.md): a toggletip, a popover its button opens;
+  `title` for a plain hint.

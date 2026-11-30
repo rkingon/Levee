@@ -88,6 +88,8 @@ Levee.Web.LeveeWebOptions.LiveKeepAlive.get -> System.TimeSpan
 Levee.Web.LeveeWebOptions.LiveKeepAlive.set -> void
 Levee.Web.LeveeWebOptions.LiveRetry.get -> System.TimeSpan
 Levee.Web.LeveeWebOptions.LiveRetry.set -> void
+Levee.Web.LeveeWebOptions.Prefetch.get -> Levee.Web.Prefetch
+Levee.Web.LeveeWebOptions.Prefetch.set -> void
 Levee.Web.LeveeWebOptions.RunVite.get -> bool
 Levee.Web.LeveeWebOptions.RunVite.set -> void
 Levee.Web.LeveeWebOptions.Ui.get -> string!
@@ -96,6 +98,8 @@ Levee.Web.LeveeWebOptions.VitePort.get -> int
 Levee.Web.LeveeWebOptions.VitePort.set -> void
 Levee.Web.LeveeWebOptions.ViteStartTimeout.get -> System.TimeSpan
 Levee.Web.LeveeWebOptions.ViteStartTimeout.set -> void
+Levee.Web.LeveeWebOptions.ViewTransitions.get -> bool
+Levee.Web.LeveeWebOptions.ViewTransitions.set -> void
 Levee.Web.LeveeWebServiceCollectionExtensions
 static Levee.Web.LeveeWebServiceCollectionExtensions.AddLeveeWeb(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Levee.Web.LeveeWebOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 Levee.Web.LiveEvent
@@ -114,6 +118,11 @@ Levee.Web.LiveEvent.Name.init -> void
 ~override Levee.Web.LiveEvent.ToString() -> string
 static Levee.Web.LiveEvent.operator !=(Levee.Web.LiveEvent left, Levee.Web.LiveEvent right) -> bool
 static Levee.Web.LiveEvent.operator ==(Levee.Web.LiveEvent left, Levee.Web.LiveEvent right) -> bool
+Levee.Web.Prefetch
+Levee.Web.Prefetch.Conservative = 1 -> Levee.Web.Prefetch
+Levee.Web.Prefetch.Eager = 3 -> Levee.Web.Prefetch
+Levee.Web.Prefetch.Moderate = 2 -> Levee.Web.Prefetch
+Levee.Web.Prefetch.None = 0 -> Levee.Web.Prefetch
 Levee.Web.ThemeColor
 Levee.Web.ThemeColor.<Clone>$() -> Levee.Web.ThemeColor!
 Levee.Web.ThemeColor.Dark.get -> string?

@@ -41,7 +41,7 @@ public sealed partial class SampleWebTests(BuiltSample built) : IClassFixture<Bu
 
     private const string Notes = """[{"id":"5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"Ship it","createdAt":"2026-11-29T09:00:00Z","version":1}]""";
 
-    private (WebApplicationFactory<Program> Factory, FakePlatform Platform) Web(string environment = "Production")
+    private (WebApplicationFactory<Program> Factory, FakePlatform Platform) Web(string environment = "Production", Action<LeveeWebOptions>? options = null)
     {
         if (built.Skipped is { } why)
         {
@@ -51,7 +51,14 @@ public sealed partial class SampleWebTests(BuiltSample built) : IClassFixture<Bu
         var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(web =>
         {
             web.UseEnvironment(environment);
-            web.ConfigureTestServices(services => services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => platform));
+            web.ConfigureTestServices(services =>
+            {
+                services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => platform);
+                if (options is not null)
+                {
+                    services.Configure(options);
+                }
+            });
         });
         return (factory, platform);
     }
@@ -71,6 +78,55 @@ public sealed partial class SampleWebTests(BuiltSample built) : IClassFixture<Bu
         // An element's chunk loads when its tag shows, never with the page.
         Assert.DoesNotContain("x-hello", head, StringComparison.Ordinal);
         Assert.Contains("<x-hello", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_page_prefetches_its_same_origin_links_on_hover_but_those_marked_or_htmx_sends_and_animates_its_swaps()
+    {
+        var (factory, _) = Web();
+        await using var _ = factory;
+        var page = await factory.CreateClient().GetStringAsync("/", Ct);
+
+        var head = page[..page.IndexOf("</head>", StringComparison.Ordinal)];
+        var rules = JsonDocument.Parse(Regex.Match(head, """<script type="speculationrules">(.+?)</script>""").Groups[1].Value).RootElement;
+        var prefetch = Assert.Single(rules.GetProperty("prefetch").EnumerateArray());
+        Assert.Equal("moderate", prefetch.GetProperty("eagerness").GetString());
+        var where = prefetch.GetProperty("where").GetProperty("and");
+        Assert.Equal("/*", where[0].GetProperty("href_matches").GetString());
+        var excluded = where[1].GetProperty("not").GetProperty("selector_matches").GetString()!;
+        foreach (var never in new[] { "[data-no-prefetch]", "[data-no-prefetch] *", "[hx-post]", "[hx-delete]", "[hx-boost=true] a" })
+        {
+            Assert.Contains(never, excluded, StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain("levee-view-transitions", head, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_web_that_turns_prefetch_and_view_transitions_off_says_so_in_the_head()
+    {
+        var (factory, _) = Web(options: o =>
+        {
+            o.Prefetch = Prefetch.None;
+            o.ViewTransitions = false;
+        });
+        await using var _ = factory;
+        var page = await factory.CreateClient().GetStringAsync("/", Ct);
+
+        var head = page[..page.IndexOf("</head>", StringComparison.Ordinal)];
+        Assert.DoesNotContain("speculationrules", head, StringComparison.Ordinal);
+        // After the stylesheet whose @view-transition it undoes, so it wins.
+        Assert.Matches("""main-[\w-]+\.css" />.*<meta name="levee-view-transitions" content="off" /><style>@view-transition\{navigation:none\}</style>""", head);
+    }
+
+    [Fact]
+    public async Task Eager_prefetch_is_said_as_speculation_rules_say_it()
+    {
+        var (factory, _) = Web(options: o => o.Prefetch = Prefetch.Eager);
+        await using var _ = factory;
+
+        var page = await factory.CreateClient().GetStringAsync("/", Ct);
+
+        Assert.Contains("\"eagerness\":\"eager\"", page, StringComparison.Ordinal);
     }
 
     [Fact]

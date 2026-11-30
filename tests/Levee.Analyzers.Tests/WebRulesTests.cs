@@ -90,6 +90,42 @@ public sealed class WebRulesTests
     }
 
     [Theory]
+    [InlineData("@page \"/\"\n@attribute [StreamRendering]\n<p>hi</p>")]
+    [InlineData("@page \"/\"\n@attribute [Microsoft.AspNetCore.Components.StreamRendering(true)]\n<p>hi</p>")]
+    public async Task A_streamed_render_in_markup_is_refused(string markup)
+    {
+        var output = await Web(files: Files(("Components/Pages/Home.razor", markup)));
+
+        var error = Assert.Single(output.Errors, d => d.Id == "LEVEE025");
+        Assert.StartsWith("Home.razor streams its render ([StreamRendering])", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(1, error.Location.GetLineSpan().StartLinePosition.Line);
+    }
+
+    [Fact]
+    public async Task A_streamed_render_in_csharp_is_refused()
+    {
+        var output = await Web(Program + """
+
+            [Microsoft.AspNetCore.Components.StreamRendering]
+            public sealed class Report : Microsoft.AspNetCore.Components.ComponentBase;
+            """);
+
+        Assert.StartsWith("Report streams its render ([StreamRendering])", Assert.Single(Messages(output, "LEVEE025")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_render_streaming_turned_off_builds_clean()
+    {
+        var output = await Web(Program + """
+
+            [Microsoft.AspNetCore.Components.StreamRendering(false)]
+            public sealed class Report : Microsoft.AspNetCore.Components.ComponentBase;
+            """, Files(("Components/Pages/Home.razor", "@page \"/\"\n@attribute [StreamRendering(false)]\n<p>hi</p>")));
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Theory]
     [InlineData("builder.Services.AddRazorPages();")]
     [InlineData("builder.Services.AddControllersWithViews();")]
     [InlineData("app.MapRazorPages();")]

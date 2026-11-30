@@ -156,6 +156,45 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
 - Levee.Web's sample swaps its live list inside the element that fetches it (`hx-swap="morph:innerHTML"`): an outer
   morph replaced that element with the fragment, which has no `hx-get`, so the list stopped following the stream.
 
+### Levee.Web, what the browser does itself
+- View transitions, on by default: every swap htmx makes (a morph, a boosted navigation, a fragment) runs as one where
+  the browser has `document.startViewTransition` (`htmx.config.globalViewTransitions`; one swap opts out with
+  `transition:false`), and a navigation between pages by `theme.css`'s `@view-transition { navigation: auto; }`. Neither
+  for a reader who asked for less motion (`prefers-reduced-motion`: the swap's `htmx:beforeTransition` is cancelled, the
+  stylesheet's rule is inside `@media (prefers-reduced-motion: no-preference)`). `LeveeWebOptions.ViewTransitions = false`
+  turns both off: `<ViteAssets />` writes `<meta name="levee-view-transitions" content="off">`, which the runtime reads,
+  and `@view-transition { navigation: none; }` after the stylesheet.
+- Speculation rules, on by default: `<ViteAssets />` writes a `<script type="speculationrules">` prefetching same-origin
+  links as the pointer rests on them (`moderate`), never a link marked `data-no-prefetch` (or inside one), one htmx sends
+  with another verb (`hx-post`, `hx-put`, `hx-patch`, `hx-delete`) or one it boosts. `LeveeWebOptions.Prefetch`
+  (`Prefetch.None`, `Conservative`, `Moderate`, `Eager`).
+- Menus, tooltips and disclosures are HTML's: `theme.css`'s `anchored` utility places a `popover` against the control that
+  opens it (`popovertarget`), the control naming itself (`anchor-name`) and the popover it (`position-anchor`), flipped
+  where it doesn't fit; where CSS anchor positioning isn't supported, the popover stays where the browser puts one. The
+  scaffold's layout has a menu so, with no script.
+- `LeveeElement.connectedMoveCallback`: an element a morph moves with `moveBefore` (idiomorph uses it where the browser
+  has it) keeps its connection, and what a library built in it; without `moveBefore` a move is still a disconnect and a
+  connect, the connection ended and `connected` run again.
+- `static owns` on a `LeveeElement` (`static override readonly owns = 'children'`, or the attributes it sets): what the
+  element, or a library it hosts, owns, written into its `data-client-owned` as it connects and kept there by every
+  morph, though the server never renders it. In development, a morph about to put back what a script changed in an
+  element that doesn't own it (an attribute, a node it added, text it wrote) is said in the console, once per element,
+  naming the element, what changed and the `Fix:`; a swap's own changes, htmx's classes and an attribute the element
+  owns aren't. A Chart.js canvas blanked by every live morph, with no word, was the trial's case. The docs' `x-ago` and
+  the scaffold's shared time element declare `owns = 'children'`.
+- LEVEE025 refuses streaming rendering in a web (`[StreamRendering]`, a `.razor` file's `@attribute` or a component's
+  class; `[StreamRendering(false)]` builds): its updates come after `</html>` for Blazor's script to apply, which a Levee
+  web doesn't load, so the page showed its placeholder for good, a boosted navigation too. What waits on the platform is
+  a region that asks for itself (`hx-trigger="load"`), as the scaffold's home page does
+  ([the decision](docs/decisions/web-stream-rendering.md)).
+- The runtime's own tests run its modules as a web's dev server serves them, in happy-dom (`src/Levee.Web/ui/test/runtime.test.js`):
+  a move with and without `moveBefore`, a morph over what an element owns, the development warnings, view transitions.
+- [Webs](docs/web.md): "Libraries in an element" (Chart.js and SortableJS, compiled in the docs' web: a library's setup in
+  `connected`, what it owns, the warning, its weight against the budget), "Menus, tooltips and disclosures", "Moving
+  between pages" and "A page that waits on the platform". Held: [a page streamed as it
+  renders](docs/decisions/web-stream-rendering.md); open: [a tooltip shown on hover, with no
+  script](docs/decisions/web-hover-tooltips.md).
+
 ### Documentation
 - [Webs](docs/web.md): a guide in the template. The stack and why, several webs and the shared Web project, the dev
   loop, scripts as elements, styles and the theme, htmx's defaults, live pages, failures and 422, antiforgery, and what

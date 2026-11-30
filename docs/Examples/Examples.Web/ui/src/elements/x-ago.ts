@@ -5,6 +5,9 @@ const units: readonly (readonly [Intl.RelativeTimeFormatUnit, number])[] = [['da
 
 /** The time the server rendered, said relative to now ("3 minutes ago") while the page is open; the server's text without script. */
 export default class XAgo extends LeveeElement {
+  // It rewrites the server's text, so a morph that brings the list up to date leaves what it wrote.
+  static override readonly owns = 'children';
+
   protected connected(): void {
     const time = this.querySelector('time');
     const at = Date.parse(time?.dateTime ?? '');

@@ -333,6 +333,9 @@ internal static partial class GenerateWeb
                  * <{{prefix}}-time><time datetime="2026-11-29T09:00:00Z">2026-11-29 09:00:00Z</time></{{prefix}}-time>.
                  */
                 export default class {{Class(prefix + "-time")}} extends LeveeElement {
+                  // It rewrites the server's text, so a morph that brings a list up to date leaves what it wrote.
+                  static override readonly owns = 'children';
+
                   protected connected(): void {
                     const time = this.querySelector('time');
                     if (time === null) return;
@@ -470,6 +473,16 @@ internal static partial class GenerateWeb
                         <ViteAssets />
                     </head>
                     <body class="bg-background font-sans text-foreground">
+                        <header class="flex items-center justify-between gap-4 border-b border-border p-4">
+                            <a href="/" class="font-semibold">{App.Name}: {Name}</a>
+                            @* A menu with no script: the browser opens it from its button and closes it on Escape or a click elsewhere; anchored places it against the button. *@
+                            <button type="button" popovertarget="menu" style="anchor-name: --menu" class="rounded-control border border-input px-3 py-1">Menu</button>
+                            <nav id="menu" popover style="position-anchor: --menu" class="anchored rounded-card bg-card p-2 text-card-foreground shadow-card">
+                                <ul class="flex flex-col gap-1">
+                                    <li><a href="/" class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Home</a></li>{(Live is null ? "" : $"\n                <li><a href=\"{Live.SamplePath}\" class=\"block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground\">Live</a></li>")}
+                                </ul>
+                            </nav>
+                        </header>
                         <Routes />
                         <PageWide />
                     </body>
@@ -486,6 +499,7 @@ internal static partial class GenerateWeb
                     @page "/"
                     <main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
                         <h1 class="text-2xl font-semibold">{App.Name}: {Name}</h1>
+                        @* The page is sent at once; what waits on the platform asks for itself once it's shown. Not [StreamRendering], whose updates only Blazor's script applies (LEVEE025). *@
                         <section id="ping" hx-get="/ping" hx-trigger="load" class="rounded-card bg-card p-4 text-card-foreground">
                             <p class="text-muted-foreground">Asking the platform...</p>
                         </section>

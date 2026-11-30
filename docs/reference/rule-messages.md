@@ -278,6 +278,10 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ```
 
 ```text wrap
+… streams its render ([StreamRendering]): what it renders after its first await reaches the browser only as an update Blazor's script applies, and a Levee web loads none, so the page shows what it rendered before its data for good, a boosted navigation too. Fix: render the page at once, and what waits on the platform as a region that loads itself, <section hx-get="/fragment" hx-trigger="load">, its endpoint answering LeveeResults.Fragment<T>()
+```
+
+```text wrap
 … is a Razor Pages or MVC view in a Levee web, whose pages are Razor components. Fix: make it a component (Pages/Name.razor beginning @page "/route"), mapped by app.MapLeveeWeb<App>(); what htmx swaps is a component an endpoint answers with LeveeResults.Fragment<T>()
 ```
 

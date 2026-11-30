@@ -1,0 +1,21 @@
+@using System.Globalization
+@using System.Text.Json
+
+@* begin-snippet: web-chart-markup *@
+@* The server renders the points and the canvas; <x-chart> draws them, and a morph brings it newer points. *@
+<x-chart data-points="@Points" class="block h-64">
+    <canvas role="img" aria-label="Notes written each day"></canvas>
+</x-chart>
+@* end-snippet *@
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<NoteView> Notes { get; set; } = [];
+
+    private sealed record Point(string Label, int Value);
+
+    private string Points => JsonSerializer.Serialize(
+        Notes.GroupBy(note => note.CreatedAt.UtcDateTime.Date)
+            .OrderBy(day => day.Key)
+            .Select(day => new Point(day.Key.ToString("MMM d", CultureInfo.InvariantCulture), day.Count())),
+        JsonSerializerOptions.Web);
+}
