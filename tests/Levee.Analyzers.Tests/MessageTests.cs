@@ -205,7 +205,7 @@ public sealed class MessageTests
     public void A_webs_rules_name_the_conventional_shape()
     {
         Assert.Contains("export default class XName extends LeveeElement", Fix("LEVEE025", "makes this web interactive"), StringComparison.Ordinal);
-        Assert.Contains("LeveeResults.Fragment<T>()", Fix("LEVEE025", "makes this web interactive"), StringComparison.Ordinal);
+        Assert.Contains("a component marked [Fragment(\"/route\")]) that <HxRegion Get=\"@Name.For(...)\"> fetches", Fix("LEVEE025", "makes this web interactive"), StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeWeb<App>()", Fix("LEVEE025", "Razor Pages or MVC view"), StringComparison.Ordinal);
         Assert.Contains("hx-trigger=\"load\"", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
         Assert.Contains("ui/src/main.css, under @layer components", Fix("LEVEE026", "is scoped CSS"), StringComparison.Ordinal);
@@ -214,6 +214,28 @@ public sealed class MessageTests
         Assert.Contains("connected(signal)", Fix("LEVEE028"), StringComparison.Ordinal);
         Assert.Contains("this.on({1}, 'type', listener)", Fix("LEVEE033"), StringComparison.Ordinal);
         Assert.Contains("levee({{ scriptBudget: n }})", Fix("LEVEE034"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Htmx_by_hand_is_told_which_component_writes_it_and_what_stays_the_markups()
+    {
+        var fix = Fix("LEVEE035", "by hand: htmx wired by strings");
+
+        Assert.StartsWith("Fix: let Levee.Web's components write it, to the URL the build writes for a fragment (a component marked [Fragment(\"/{{shop}}/products/list\")], ProductList.For(shop))", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxRegion Get=\"@ProductList.For(Shop)\"> fetches into itself (Live=\"@event\" again on the page's stream", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxForm Post=\"@SaveNote.For(Tenant)\"> posts and is answered in its own place", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxButton Post=\"@ArchiveNote.For(Tenant, note.Id)\"> sends one thing and morphs its region", fix, StringComparison.Ordinal);
+        Assert.Contains("hx-target=\"this\", hx-target=\"closest x-tag\"", fix, StringComparison.Ordinal);
+        Assert.Contains("beside sse-swap, an hx-swap that keeps the element (innerHTML, beforeend, afterbegin, beforebegin, afterend, morph:innerHTML)", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_fragment_the_build_cant_write_a_url_for_is_told_its_conventional_shape()
+    {
+        Assert.Contains("@attribute [Fragment(\"/{{shop}}/products/list\")] with [Parameter] public string Shop {{ get; set; }} = \"\"", Fix("LEVEE035", "so the build can't write its URL"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: declare it on the component itself, by that name, as a type a route carries: [Parameter] public string {3} {{ get; set; }}", Fix("LEVEE035", "'s route names"), StringComparison.Ordinal);
+        Assert.Contains("value object that parses, IParsable<T>", Fix("LEVEE035", "'s route names"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: call the URL the build writes for the fragment, ProductList.For(shop)", Fix("LEVEE035", "makes a fragment's URL by hand"), StringComparison.Ordinal);
     }
 
     [Fact]

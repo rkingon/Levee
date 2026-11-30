@@ -1,0 +1,348 @@
+using System.Globalization;
+using Microsoft.CodeAnalysis;
+
+namespace Levee.Analyzers.Tests;
+
+/// <summary>
+/// LEVEE035: in a project that references Levee.Web, htmx's requests, targets, triggers and swaps are written by its
+/// components, to the typed URL the build writes for each fragment; a fragment's route is one that URL can be written for.
+/// </summary>
+public sealed class FragmentRulesTests
+{
+    private static readonly string AspNetCore = Path.GetDirectoryName(typeof(Microsoft.AspNetCore.Builder.WebApplication).Assembly.Location)!;
+
+    private static readonly MetadataReference[] Stack =
+    [
+        GeneratorTests.Levee,
+        MetadataReference.CreateFromFile(typeof(global::Levee.Client.LeveeClient).Assembly.Location),
+        MetadataReference.CreateFromFile(typeof(global::Levee.Web.LeveeResults).Assembly.Location),
+        .. Directory.GetFiles(AspNetCore, "Microsoft.AspNetCore*.dll").Concat(Directory.GetFiles(AspNetCore, "Microsoft.Extensions*.dll"))
+            .Select(p => MetadataReference.CreateFromFile(p)),
+    ];
+
+    private const string Program = """
+        public static class Program
+        {
+            public static void Main(string[] args) { }
+        }
+        """;
+
+    private static readonly Dictionary<string, string> Project = new() { ["ProjectDir"] = "/app/App.Web/", ["RootNamespace"] = "App.Web" };
+
+    /// <param name="razor">C# standing in for what Razor generates from the markup: compiled and analyzed, seen by no generator.</param>
+    private static Task<Probe.Output> Web(IReadOnlyDictionary<string, string>? files = null, string source = Program,
+        IReadOnlyDictionary<string, string>? razor = null, bool levee = true, string role = "Web") =>
+        Probe.CompileAsync(new Probe.Settings(role, Exe: true, Properties: Project, AdditionalFiles: files, Razor: razor, WarningsAsErrors: true),
+            source, "App.Web", levee ? Stack : [.. Stack.Where(r => !r.Display!.EndsWith("Levee.Web.dll", StringComparison.Ordinal))]);
+
+    private static Dictionary<string, string> Files(params (string Path, string Text)[] files) =>
+        files.ToDictionary(f => $"/app/App.Web/{f.Path}", f => f.Text, StringComparer.Ordinal);
+
+    private static List<string> Messages(Probe.Output output) =>
+        [.. output.Errors.Where(d => d.Id == "LEVEE035").Select(d => d.GetMessage(CultureInfo.InvariantCulture))];
+
+    // --- markup ---
+
+    [Theory]
+    [InlineData("<div hx-get=\"/notes\"></div>", "Home.razor's <div> writes hx-get=\"/notes\" by hand")]
+    [InlineData("<form hx-post=\"/@Tenant/notes\"></form>", "Home.razor's <form> writes hx-post=\"/@Tenant/notes\" by hand")]
+    [InlineData("<button hx-delete='/notes/1'></button>", "Home.razor's <button> writes hx-delete='/notes/1' by hand")]
+    [InlineData("<div data-hx-trigger=\"load\"></div>", "Home.razor's <div> writes data-hx-trigger=\"load\" by hand")]
+    [InlineData("<div hx-select=\"#list\"></div>", "Home.razor's <div> writes hx-select=\"#list\" by hand")]
+    [InlineData("<div hx-swap=\"morph\"></div>", "Home.razor's <div> writes hx-swap=\"morph\" by hand")]
+    [InlineData("<div hx-target=\"#notes\"></div>", "Home.razor's <div> writes hx-target=\"#notes\" by hand")]
+    [InlineData("<div hx-target=\"closest .row\"></div>", "Home.razor's <div> writes hx-target=\"closest .row\" by hand")]
+    [InlineData("<div hx-target=\"closest sl-row\"></div>", "Home.razor's <div> writes hx-target=\"closest sl-row\" by hand")]
+    [InlineData("<ol sse-swap=\"item\" hx-swap=\"outerHTML\"></ol>", "Home.razor's <ol> writes hx-swap=\"outerHTML\" by hand")]
+    [InlineData("<HxRegion Get=\"@List.For()\" hx-swap=\"outerHTML\" />", "Home.razor's <HxRegion> writes hx-swap=\"outerHTML\" by hand")]
+    public async Task Htmx_written_in_markup_is_refused_where_it_is(string markup, string says)
+    {
+        var output = await Web(Files(("Components/Pages/Home.razor", "@page \"/\"\n<p>Notes</p>\n" + markup)));
+
+        var error = Assert.Single(output.Errors, d => d.Id == "LEVEE035");
+        Assert.StartsWith(says, error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal("/app/App.Web/Components/Pages/Home.razor", error.Location.GetLineSpan().Path);
+        Assert.Equal(2, error.Location.GetLineSpan().StartLinePosition.Line);
+    }
+
+    [Fact]
+    public async Task Every_attribute_of_an_element_is_read_through_razors_expressions()
+    {
+        var output = await Web(Files(("Components/Pages/Home.razor",
+            "@page \"/\"\n<input aria-invalid=\"@(Error is null ? \"false\" : \"true\")\" class=@Css hx-get=\"/a\" hx-trigger=\"keyup changed delay:300ms\" />\n@code { string? Error; string Css = \"\"; }")));
+
+        Assert.Equal(["hx-get=\"/a\"", "hx-trigger=\"keyup changed delay:300ms\""],
+            Messages(output).Select(m => m[(m.IndexOf("writes ", StringComparison.Ordinal) + 7)..m.IndexOf(" by hand", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
+    public async Task What_stays_the_markups_own_builds_clean()
+    {
+        var output = await Web(Files(
+            ("Components/Pages/Home.razor", """
+                @page "/"
+                @* <div hx-get="/commented-out"></div> *@
+                <!-- <div hx-post="/commented-out"></div> -->
+                <x-row><div sse-swap="row" hx-target="closest x-row" hx-swap="innerHTML"></div></x-row>
+                <div hx-ext="sse" sse-connect="/live">
+                    <ol sse-swap="item" hx-swap="beforeend scroll:bottom"></ol>
+                    <div sse-swap="status" hx-swap="morph:innerHTML" hx-target="this"></div>
+                </div>
+                <p>hx-get, said in a sentence, is text.</p>
+                """),
+            ("ui/src/elements/x-row.ts", "export default class XRow {}")));
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task An_attribute_named_in_a_string_is_markup_written_another_way()
+    {
+        var output = await Web(Files(("Components/Pages/Home.razor",
+            "@page \"/\"\n<div @attributes=\"Wiring\"></div>\n@code {\n    Dictionary<string, object> Wiring = new() { [\"hx-get\"] = \"/notes\" };\n}")),
+            source: Program + """
+
+                public static class Wiring
+                {
+                    public static readonly string[] Names = ["hx-swap", "hx-ext", "HX-Trigger"];
+                }
+                """);
+
+        var messages = Messages(output);
+        Assert.Equal(2, messages.Count);
+        Assert.Contains(messages, m => m.StartsWith("A string in Home.razor writes \"hx-get\" by hand", StringComparison.Ordinal));
+        // HX-Trigger is a response header's name, which Levee.Web's HxTrigger writes; hx-ext is no request's.
+        Assert.Contains(messages, m => m.StartsWith("A string in App.Web.cs writes \"hx-swap\" by hand", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_project_without_LeveeWeb_or_a_test_is_held_to_none_of_it()
+    {
+        var markup = Files(("Components/Pages/Home.razor", "@page \"/\"\n<div hx-get=\"/notes\" hx-swap=\"outerHTML\"></div>"));
+
+        Assert.Empty(Messages(await Web(markup, levee: false)));
+        Assert.Empty(Messages(await Web(markup, role: "Test")));
+    }
+
+    // --- fragments ---
+
+    private const string ProductListMarkup = """
+        @attribute [Fragment("/{shop}/products/{day}")]
+        @inject LeveeClient Platform
+
+        <ul></ul>
+
+        @code {
+            [Parameter, EditorRequired] public string Shop { get; set; } = "";
+
+            [EditorRequired]
+            [Parameter] public DateOnly Day { get; set; }
+
+            [CascadingParameter] public HttpContext Http { get; set; } = null!;
+        }
+        """;
+
+    /// <summary>The component as Razor generates it from <see cref="ProductListMarkup"/>, which no generator sees.</summary>
+    private const string ProductList = """
+        namespace App.Web.Components.Products
+        {
+            [global::Levee.Web.Fragment("/{shop}/products/{day}")]
+            public partial class ProductList : global::Microsoft.AspNetCore.Components.ComponentBase
+            {
+                [global::Microsoft.AspNetCore.Components.Parameter] public string Shop { get; set; } = "";
+                [global::Microsoft.AspNetCore.Components.Parameter] public global::System.DateOnly Day { get; set; }
+            }
+        }
+        """;
+
+    private const string UsesTheUrl = """
+        public static class Program
+        {
+            public static void Main(string[] args) =>
+                System.Console.WriteLine(App.Web.Components.Products.ProductList.For("acme", new System.DateOnly(2026, 11, 29)).Path);
+        }
+        """;
+
+    [Fact]
+    public async Task A_fragment_gets_its_url_typed_by_the_parameters_its_route_names()
+    {
+        var output = await Web(Files(("Components/Products/ProductList.razor", ProductListMarkup), ("Components/_Imports.razor", "@using Levee.Web\n@using Levee.Client\n@using Microsoft.AspNetCore.Http")),
+            UsesTheUrl, new Dictionary<string, string> { ["/app/App.Web/obj/ProductList.razor.g.cs"] = ProductList });
+
+        Assert.Empty(output.Errors);
+        var url = output.Generated("App.Web.Components.Products.ProductList.Fragment.g.cs");
+        Assert.Contains("namespace App.Web.Components.Products", url, StringComparison.Ordinal);
+        Assert.Contains("using Levee.Client;", url, StringComparison.Ordinal);
+        Assert.Contains("public static global::Levee.Web.FragmentUrl For(string shop, DateOnly day) =>", url, StringComparison.Ordinal);
+        Assert.Contains("global::Levee.Web.FragmentUrl.FromRoute(\"/{shop}/products/{day}\", global::Levee.Web.FragmentMethod.Get, shop, day);", url, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_fragments_namespace_is_razors_its_own_namespace_or_its_imports()
+    {
+        var output = await Web(Files(
+                ("Components/_Imports.razor", "@namespace Acme.Ui"),
+                ("Components/Forms/SaveNote.razor", "@attribute [Levee.Web.Fragment(\"/{tenant}/notes\", Method = FragmentMethod.Post)]\n@code { [Parameter] public string Tenant { get; set; } = \"\"; }"),
+                ("Pages/Retry.razor", "@namespace Acme.Pages\n@attribute [Fragment(\"/retry/{id:guid}\", Method = Levee.Web.FragmentMethod.Post)]\n@code { [Parameter] public System.Guid Id { get; set; } }")),
+            source: """
+                public static class Program
+                {
+                    public static void Main(string[] args) =>
+                        System.Console.WriteLine(Acme.Ui.Forms.SaveNote.For("acme").Path + Acme.Pages.Retry.For(System.Guid.Empty).Path);
+                }
+                """,
+            razor: new Dictionary<string, string>
+            {
+                ["/app/App.Web/obj/SaveNote.razor.g.cs"] = """
+                    namespace Acme.Ui.Forms
+                    {
+                        [global::Levee.Web.Fragment("/{tenant}/notes", Method = global::Levee.Web.FragmentMethod.Post)]
+                        public partial class SaveNote : global::Microsoft.AspNetCore.Components.ComponentBase
+                        {
+                            [global::Microsoft.AspNetCore.Components.Parameter] public string Tenant { get; set; } = "";
+                        }
+                    }
+                    """,
+                ["/app/App.Web/obj/Retry.razor.g.cs"] = """
+                    namespace Acme.Pages
+                    {
+                        [global::Levee.Web.Fragment("/retry/{id:guid}", Method = global::Levee.Web.FragmentMethod.Post)]
+                        public partial class Retry : global::Microsoft.AspNetCore.Components.ComponentBase
+                        {
+                            [global::Microsoft.AspNetCore.Components.Parameter] public global::System.Guid Id { get; set; }
+                        }
+                    }
+                    """,
+            });
+
+        Assert.Empty(output.Errors);
+        Assert.Contains("global::Levee.Web.FragmentMethod.Post, tenant);", output.Generated("Acme.Ui.Forms.SaveNote.Fragment.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_fragment_declared_in_its_code_behind_is_read_from_its_symbols()
+    {
+        var output = await Web(Files(("Components/Orders.razor", "<ul></ul>")),
+            source: UsesTheUrl.Replace("App.Web.Components.Products.ProductList.For(\"acme\", new System.DateOnly(2026, 11, 29))", "App.Web.Components.Orders.For(42)", StringComparison.Ordinal) + """
+
+                namespace App.Web.Components
+                {
+                    [global::Levee.Web.Fragment("/orders/{page}")]
+                    public partial class Orders
+                    {
+                        [global::Microsoft.AspNetCore.Components.Parameter] public int Page { get; set; }
+                    }
+                }
+                """,
+            razor: new Dictionary<string, string>
+            {
+                ["/app/App.Web/obj/Orders.razor.g.cs"] = "namespace App.Web.Components { public partial class Orders : global::Microsoft.AspNetCore.Components.ComponentBase { } }",
+            });
+
+        Assert.Empty(output.Errors);
+        Assert.Contains("For(int page)", output.Generated("App.Web.Components.Orders.Fragment.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("[Parameter] public string Store { get; set; } = \"\";", "public string Store { get; set; } = \"\";",
+        "ProductList's route names {shop}, but the component declares no [Parameter] of that name. Fix: declare it on the component itself, by that name, as a type a route carries: [Parameter] public string Shop { get; set; }")]
+    [InlineData("public string Shop { get; set; } = \"\";", "public string Shop { get; set; } = \"\";",
+        "ProductList's route names {shop}, but its Shop isn't a [Parameter].")]
+    [InlineData("[Parameter] public IReadOnlyList<string> Shop { get; set; } = [];", "public global::System.Collections.Generic.IReadOnlyList<string> Shop { get; set; } = [];",
+        "ProductList's route names {shop}, but its [Parameter] Shop is a IReadOnlyList<string>, which a route can't carry.")]
+    [InlineData("[Parameter] public int? Shop { get; set; }", "public int? Shop { get; set; }",
+        "ProductList's route names {shop}, but its [Parameter] Shop is a int?, which a route can't carry.")]
+    public async Task A_route_value_with_no_parameter_a_route_carries_is_refused(string markup, string generated, string says)
+    {
+        var attribute = generated.Contains("Shop", StringComparison.Ordinal) && markup.StartsWith('[') ? "[global::Microsoft.AspNetCore.Components.Parameter] " : "";
+        var output = await Web(Files(("Components/ProductList.razor", "@attribute [Fragment(\"/{shop}/products\")]\n@code {\n    " + markup + "\n}")),
+            razor: new Dictionary<string, string>
+            {
+                ["/app/App.Web/obj/ProductList.razor.g.cs"] = $$"""
+                    namespace App.Web.Components
+                    {
+                        [global::Levee.Web.Fragment("/{shop}/products")]
+                        public partial class ProductList : global::Microsoft.AspNetCore.Components.ComponentBase
+                        {
+                            {{attribute}}{{generated}}
+                        }
+                    }
+                    """,
+            });
+
+        Assert.StartsWith(says, Assert.Single(Messages(output)), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("products", "its route doesn't start with /")]
+    [InlineData("/{*rest}", "its segment {*rest} isn't a literal or a {name} segment")]
+    [InlineData("/{shop?}", "its segment {shop?} isn't a literal or a {name} segment")]
+    [InlineData("/p-{shop}", "its segment p-{shop} isn't a literal or a {name} segment")]
+    [InlineData("/{shop}/{Shop}", "its route names {Shop} twice")]
+    [InlineData("/products//list", "its route has an empty segment")]
+    public async Task A_route_the_build_cant_write_a_url_for_is_refused(string route, string problem)
+    {
+        var output = await Web(razor: new Dictionary<string, string>
+        {
+            ["/app/App.Web/obj/ProductList.razor.g.cs"] = $$"""
+                namespace App.Web.Components
+                {
+                    [global::Levee.Web.Fragment("{{route}}")]
+                    public partial class ProductList : global::Microsoft.AspNetCore.Components.ComponentBase
+                    {
+                        [global::Microsoft.AspNetCore.Components.Parameter] public string Shop { get; set; } = "";
+                    }
+                }
+                """,
+        });
+
+        Assert.StartsWith($"ProductList is marked [Fragment(\"{route}\")], but {problem}", Assert.Single(Messages(output)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_fragment_that_isnt_a_component_or_is_generic_is_refused()
+    {
+        var output = await Web(source: Program + """
+
+            [Levee.Web.Fragment("/a")]
+            public sealed class NotAComponent;
+
+            [Levee.Web.Fragment("/b")]
+            public partial class Generic<T> : Microsoft.AspNetCore.Components.ComponentBase;
+            """);
+
+        var messages = Messages(output);
+        Assert.Contains(messages, m => m.StartsWith("NotAComponent is marked [Fragment(\"/a\")], but it isn't a component", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.StartsWith("Generic is marked [Fragment(\"/b\")], but it has type parameters", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_fragment_whose_parameters_the_build_couldnt_read_is_told_where_it_reads_them()
+    {
+        // Inherited from a base: declared on the component, as far as its symbols go, but not where the build reads markup.
+        var output = await Web(source: Program + """
+
+            public abstract class Paged : Microsoft.AspNetCore.Components.ComponentBase;
+
+            [Levee.Web.Fragment("/")]
+            public sealed class Root : Paged;
+            """);
+
+        Assert.StartsWith("Root is marked [Fragment(\"/\")], but the build couldn't read the [Parameter]s its route names where it reads them",
+            Assert.Single(Messages(output)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_fragments_url_made_by_hand_is_refused()
+    {
+        var output = await Web(source: """
+            public static class Program
+            {
+                public static void Main(string[] args) =>
+                    System.Console.WriteLine(Levee.Web.FragmentUrl.FromRoute("/notes", Levee.Web.FragmentMethod.Get).Path);
+            }
+            """);
+
+        Assert.StartsWith("FragmentUrl.FromRoute makes a fragment's URL by hand", Assert.Single(Messages(output)), StringComparison.Ordinal);
+    }
+}
