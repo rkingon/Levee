@@ -606,7 +606,10 @@ public sealed class DevTests : IDisposable
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         using var output = new StringWriter();
         // As dotnet watch writes them: the app it ran exited with a runtime's HRESULT, and a build failed; each waits for a save.
-        var crashed = Shell("echo 'Unhandled exception. System.BadImageFormatException'; echo 'dotnet watch : [Acme.Site (net10.0)] Exited with error code -2147450743'; "
+        // Its frames more than a report repeats, which would push the exception's message out of it.
+        var frames = string.Concat(Enumerable.Range(1, Dev.Recent + 5).Select(i => $"echo '   at Program.Frame{i}()'; "));
+        var crashed = Shell($"echo 'Unhandled exception. System.BadImageFormatException'; {frames}echo '   --- End of stack trace from previous location ---'; "
+            + "echo 'dotnet watch : [Acme.Site (net10.0)] Exited with error code -2147450743'; "
             + "echo 'dotnet watch : Waiting for a file to change before restarting ...'; sleep 30");
         var broken = Shell("echo 'Program.cs(4,22): error CS1525: Invalid expression term'; echo 'Build FAILED.'; "
             + "echo 'dotnet watch : Fix the error to continue or press Ctrl+C to exit.'; sleep 30");

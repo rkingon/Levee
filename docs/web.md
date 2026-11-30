@@ -318,10 +318,11 @@ a web given a bare `Platform`, MSBuild's CPU platform, builds into `bin/http:/lo
 variable `dev` sets is named as a property MSBuild or the SDK reads.
 
 What fails before it listens is reported at once, apart from the lines around it: the project, its exit code (an
-HRESULT in hex too) and its last 20 lines, with a `Fix:`. A web or Host whose app exits under its watch before it
-listened, or whose build fails, leaves the rest running, since the watch builds and starts it again on the save that
-fixes it. A `dotnet watch` that itself ends before its process listened stops the rest, and `dev` exits with its code,
-since nothing would start it again. One that ends after it listened is said, and the rest go on.
+HRESULT in hex too) and its last 20 lines but an exception's frames, with a `Fix:`. A web or Host whose app exits
+under its watch before it listened, or whose build fails, leaves the rest running, since the watch builds and starts it
+again on the save that fixes it. A `dotnet watch` that itself ends before its process listened stops the rest, and
+`dev` exits with its code, since nothing would start it again. One that ends after it listened is said, and the rest
+go on.
 
 `dotnet levee check` runs beside `dev`: its builds go to `bin/levee-check` and `obj/levee-check`, so they never race the
 watches' builds of the same projects in `bin` and `obj`.

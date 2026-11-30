@@ -153,9 +153,10 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   `Platform`: read `"Levee:Platform"` instead, in its `Program.cs` and its page tests' `UseSetting`
   ([the decision](docs/decisions/a-webs-host-url-is-levee-platform.md)).
 - **`dev` reports what fails before it listens**, at once and apart from the other processes' lines: the project, its
-  exit code (an HRESULT in hex too) and its last 20 lines, with its `Fix:`. An app under its watch that exits before it
-  listened, or whose build fails, leaves the rest running, since the watch starts it again on the save that fixes it;
-  a `dotnet watch` that itself ends before its process listened stops the rest, and `dev` exits with its code
+  exit code (an HRESULT in hex too) and its last 20 lines but an exception's frames, with its `Fix:`. An app under its
+  watch that exits before it listened, or whose build fails, leaves the rest running, since the watch starts it again
+  on the save that fixes it; a `dotnet watch` that itself ends before its process listened stops the rest, and `dev`
+  exits with its code
   ([the decision](docs/decisions/dev-reports-what-fails-before-it-listens.md)).
 - **`check` runs beside `dev`**: its builds go to `bin/levee-check` and `obj/levee-check` (restored there too, its
   catalogs read from there), so they never race the watches' builds of the same projects, which held a web's static

@@ -266,12 +266,16 @@ internal static partial class Dev
             void Line(string line)
             {
                 Say(output, prefix + line);
-                lock (recent)
+                // An exception's frames would push its message out of the lines a report repeats.
+                if (!StackFrame(line))
                 {
-                    recent.Enqueue(line);
-                    if (recent.Count > Recent)
+                    lock (recent)
                     {
-                        recent.Dequeue();
+                        recent.Enqueue(line);
+                        if (recent.Count > Recent)
+                        {
+                            recent.Dequeue();
+                        }
                     }
                 }
                 if (line.Contains("Now listening on:", StringComparison.Ordinal))
@@ -344,6 +348,12 @@ internal static partial class Dev
 
     [GeneratedRegex(@"\bExited(?: with error code (?<code>-?\d+)|(?<unknown> with unknown error code))?\s*$")]
     private static partial Regex WatchExited();
+
+    private static bool StackFrame(string line)
+    {
+        var trimmed = line.TrimStart();
+        return line.Length > trimmed.Length && (trimmed.StartsWith("at ", StringComparison.Ordinal) || trimmed.StartsWith("--- End of", StringComparison.Ordinal));
+    }
 
     internal static string Report(string name, Failure failure, IReadOnlyList<string> last) =>
         (failure.Build ? $"{name}'s build failed under dotnet watch." : $"{name} exited ({Code(failure.Code)}) before it listened.")
