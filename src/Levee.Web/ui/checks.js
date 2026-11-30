@@ -462,7 +462,7 @@ function checkElement(program, code, file, tag) {
     }
   }
   walk(program, (node) => {
-    if (node.type === 'TSModuleDeclaration' && node.global === true && node.body?.body?.some((s) => s.type === 'TSInterfaceDeclaration' && s.id.name === 'HTMLElementTagNameMap')) {
+    if (node.type === 'TSModuleDeclaration' && node.global === true && node.body.body.some((s) => s.type === 'TSInterfaceDeclaration' && s.id.name === 'HTMLElementTagNameMap')) {
       problems.push({ rule: 'WebElementTypes', file, ...position(code, node.start), args: [tag, expected] });
     }
   });

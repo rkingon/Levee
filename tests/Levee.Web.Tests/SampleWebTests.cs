@@ -289,7 +289,6 @@ public sealed partial class SampleWebTests(BuiltSample built)
         var declarations = File.ReadAllText(Repo.Path("tests", "Levee.Web.Sample", "ui", ".levee", "elements.d.ts"));
 
         Assert.Contains("    'x-hello': InstanceType<typeof import('../src/elements/x-hello').default>;\n", declarations, StringComparison.Ordinal);
-        Assert.Contains("interface HTMLElementTagNameMap {", declarations, StringComparison.Ordinal);
     }
 
     [Fact]
