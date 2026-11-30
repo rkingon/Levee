@@ -131,6 +131,107 @@ it committed), its input as the audit keeps it and, for a success, its `Result`:
 the recorders, together, up to `LeveeOptions.OutcomeTimeout` (5 seconds); past it they're cancelled and logged. It runs as
 no call's: what it keeps, it keeps by dispatching an operation of its own.
 
+## A record that outlives its operation's rollback
+
+A record that has to stay whatever its operation comes to (an attempt kept when what it tried fails, a refusal counted)
+is an operation of its own, committed in a unit of work of its own. It's the platform's bookkeeping about the caller's act,
+as the audit is, so it runs as the system, and who caused it is its data (the caller's subject, a field of its input):
+run as the caller, the access policy would grant every caller the right to write it, and the audit would show them
+writing what they never asked to. The handler takes an interface of Application's, and a Composition class implements it
+by sending the record through the `Dispatcher` as a `SystemPrincipal` it makes there and hands to nothing (LEVEE021). A
+billed vendor send's record is Levee's own ([Vendor calls](providers.md#a-send-the-vendor-bills-for)).
+
+The record, internal so no client sends it, with whoever tried the restore in its input:
+
+<!-- snippet: outliving-record-operation -->
+```csharp
+// The record that has to outlive the restore's rollback: the platform's own bookkeeping, sent by no client, run as the
+// system, with who tried the restore carried as data.
+[Operation("notes.restore_attempted", "system", Summary = "Records that a restore was tried, whether or not it committed.", Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record RecordRestoreAttempt(Guid Id, string Tenant, string Export, int Lines, string TriedBy) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+What the handler takes, in Application:
+
+<!-- snippet: outliving-record-port -->
+```csharp
+// What the handler takes: sending the record is the composing code's, so it commits in a unit of work of its own.
+public interface IRestoreLog
+{
+    Task<Result<Unit>> AttemptedAsync(RecordRestoreAttempt attempt, CancellationToken ct);
+}
+```
+<!-- end-snippet -->
+
+The handler records first, and its own refusal after rolls back its writes and none of the record's:
+
+<!-- snippet: outliving-record-handler -->
+```csharp
+internal sealed class RestoreNotesHandler(IRestoreLog log, INotes notes) : IOperationHandler<RestoreNotes, int>
+{
+    public async Task<Result<int>> HandleAsync(RestoreNotes operation, OperationContext context, CancellationToken ct)
+    {
+        // First, and committed on its own: whatever the restore comes to, the attempt stays.
+        var logged = await log.AttemptedAsync(new RecordRestoreAttempt(context.NewId(), operation.Tenant, operation.Export, operation.Lines.Count,
+            context.Principal.Subject), ct);
+        if (!logged.IsSuccess)
+        {
+            return logged.Error;
+        }
+        foreach (var line in operation.Lines)
+        {
+            if (line.Length > Note.MaxLength)
+            {
+                // Rolls back every note this restore added, and none of the attempt.
+                return Error.Validation("notes.too_long", $"A note holds at most {Note.MaxLength} characters.");
+            }
+            await notes.AddAsync(Note.Create(context.NewId(), operation.Tenant, line, context.Now), ct);
+        }
+        return operation.Lines.Count;
+    }
+}
+
+internal sealed class RecordRestoreAttemptHandler(IRestoreAttempts attempts) : IOperationHandler<RecordRestoreAttempt, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(RecordRestoreAttempt operation, OperationContext context, CancellationToken ct)
+    {
+        attempts.Add(RestoreAttempt.Record(operation.Id, operation.Tenant, operation.Export, operation.Lines, operation.TriedBy, context.Now));
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+```
+<!-- end-snippet -->
+
+Composition sends it as the system, and registers what sends it (`services.AddRestoreLog()`, called where the app
+composes); the access policy grants `"system"` to a `SystemPrincipal`, which only code where the app composes makes:
+
+<!-- snippet: outliving-record-sender -->
+```csharp
+// Composition: the record sent through the Dispatcher as the system, made here and handed to nothing, in a unit of work
+// of its own that commits before the restore goes on.
+internal sealed class DispatchedRestoreLog(Dispatcher dispatcher) : IRestoreLog
+{
+    private static readonly SystemPrincipal Bookkeeping = new("restore-log");
+
+    public Task<Result<Unit>> AttemptedAsync(RecordRestoreAttempt attempt, CancellationToken ct) => dispatcher.SendAsync(attempt, Bookkeeping, ct);
+}
+
+public static class RestoreComposition
+{
+    public static IServiceCollection AddRestoreLog(this IServiceCollection services) => services.AddScoped<IRestoreLog, DispatchedRestoreLog>();
+}
+```
+<!-- end-snippet -->
+
+The record commits before the handler goes on, on a connection apart from the operation's, so the two hold two
+connections while it runs; a test of the handler alone takes a fake of the interface.
+`docs/Examples/Examples.Tests/Notes/RestoreNotesTests.cs` holds the record to committing when the restore fails after it.
+
 ## What holds it
 
 - **The build:** an operation is a public record with `[Operation]` (LEVEE104), declares its idempotency when it writes
@@ -153,5 +254,5 @@ transaction (a membership row, a lease). Both live where the app composes, and d
 - [A hand-built HTTP envelope for the app's own clients](decisions/own-clients-use-map-levee-operations.md): `MapLeveeOperations`.
 - [Reading tables before there's a caller](decisions/reads-before-a-caller-are-internal-operations.md): internal operations.
 - [A paid vendor call's record that outlives a rollback](decisions/vendor-call-record-as-internal-operation.md): an
-  internal operation of its own.
+  internal operation of its own ([above](#a-record-that-outlives-its-operations-rollback)); a billed send's is Levee's.
 - [Helpers and constants public from Composition](decisions/composition-exposes-only-registration.md): only registration.

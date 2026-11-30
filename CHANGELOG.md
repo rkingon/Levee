@@ -44,6 +44,13 @@ read back with `IBilledSends`.
   those examples before writing, with nothing pointing it there.
 
 ### Documentation
+- A record that outlives its operation's rollback has a compiled example and a section of its own
+  ([Operations](docs/operations.md#a-record-that-outlives-its-operations-rollback)): a restore of notes records its
+  attempt first, through an interface of Application's that a Composition class implements by sending an internal
+  operation through the `Dispatcher` as a `SystemPrincipal` it makes, who tried the restore a field of the record's
+  input, and the restore's own refusal after rolls back its notes and none of the attempt (`docs/Examples`, now with a Composition project, holds it with a test). LEVEE021's text, LEVEE018's
+  message and the `Dispatcher`'s brief point there. In the alpha.5 trial, an agent searched Levee's source for this
+  shape and found no code of it.
 - The site deploys again after alpha.5. Its check that every link a release published still lands now reads a tag with
   `docs/sidebar.json` from that tag's own manifest: its pages and headings, its generated pages, and its old URLs. The
   check used to count every markdown file in the tag, which put alpha.5's `docs/contributing.md` and its README's

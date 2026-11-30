@@ -50,6 +50,8 @@ public sealed class AgentToolsTests : IAsyncLifetime
                   email text not null, lead boolean not null, rank text not null, unique (team_id, email));
                 {LeveeSchema.Isolation("team_members", "tenant")}
                 {LeveeSchema.ChildOf("team_members", "team_id", "teams", "id", "tenant")}
+                create table restore_attempts ("Id" uuid primary key, "Tenant" text not null, "Export" text not null, "Lines" integer not null, "TriedBy" text not null, "At" timestamptz not null);
+                {LeveeSchema.Isolation("restore_attempts", "Tenant")}
                 """,
         });
 

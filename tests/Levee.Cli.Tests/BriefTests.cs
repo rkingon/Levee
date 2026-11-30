@@ -136,7 +136,7 @@ public sealed class BriefTests
             ("### An edit two people may make at once", "- `IVersionedOperation<TId>`: ", "`dotnet levee explain LEVEE114`"),
             ("### Work after a commit", "- `IJobs`: A job: IJobs.EnqueueAsync", $"{Brief.Site}jobs/#committed-together"),
             ("### A nightly run over thousands of rows", "- `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob", $"{Brief.Site}jobs/#scheduled-work"),
-            ("### A record that outlives the operation's rollback", "- `Dispatcher`: An internal operation", "`dotnet levee explain LEVEE021`"),
+            ("### A record that outlives the operation's rollback", "- `Dispatcher`: An internal operation", $"{Brief.Site}operations/#a-record-that-outlives-its-operations-rollback"),
             ("### A live screen", "- `ISubscription<TItem>`: ", $"{Brief.Site}subscriptions/"),
             ("### A vendor's API over HTTP", "- `[Provider]`: ", $"{Brief.Site}providers/#the-typed-client"),
             ("### A vendor's API over HTTP", "- `dotnet levee generate adapter`: ", $"{Brief.Site}providers/#scaffolding-an-adapter"),
@@ -202,7 +202,8 @@ public sealed class BriefTests
             ("A vendor call that's billed per request", "`[ProviderAction(..., Billed = true)]`"),
             ("Work after a commit", "`AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()`"),
             ("Agents calling the platform's operations as tools", "`.WithLeveeOperations()`"),
-            ("A record that outlives the operation's rollback", "an internal operation sent as the system by Composition"),
+            ("A record that outlives the operation's rollback", "an internal operation a Composition class sends through the `Dispatcher`"),
+            ("A record of each billed vendor call", "Levee.Http records each billed send itself"),
         })
         {
             Assert.Contains(writes, Assert.Single(lines[index..entries], l => l.StartsWith($"- {need}", StringComparison.Ordinal)), StringComparison.Ordinal);

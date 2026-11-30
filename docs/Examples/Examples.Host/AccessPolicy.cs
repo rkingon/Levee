@@ -41,6 +41,7 @@ internal sealed class AccessPolicy : IAccessPolicy
         {
             ("member", Member m) when request.Scope.Key == m.Tenant => null, // a member, in their own tenant only
             ("platform-admin", Operator) when request.Scope.Platform => null,
+            ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
         });

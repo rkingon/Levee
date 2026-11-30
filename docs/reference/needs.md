@@ -29,7 +29,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → a Projection project's routes onto the `Dispatcher`, failing through `LeveeProblems`
 - [A record of each billed vendor call, to reconcile against the vendor's invoice](#a-record-of-each-billed-vendor-call-to-reconcile-against-the-vendors-invoice) → `IBilledSends.ListAsync(from, to, ct)` in a handler: Levee.Http records each billed send itself
 - [A record of how every operation ended, a refusal included](#a-record-of-how-every-operation-ended-a-refusal-included) → an `IOperationOutcome`, keeping what it keeps through an operation
-- [A record that outlives the operation's rollback (a paid vendor call)](#a-record-that-outlives-the-operations-rollback-a-paid-vendor-call) → an internal operation sent as the system by Composition, through the `Dispatcher`
+- [A record that outlives the operation's rollback (an attempt kept when what it tried fails)](#a-record-that-outlives-the-operations-rollback-an-attempt-kept-when-what-it-tried-fails) → an internal operation a Composition class sends through the `Dispatcher`, behind an interface the handler takes
 - [A rule across several rows that concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer](#a-rule-across-several-rows-that-concurrent-changes-mustnt-break-a-team-keeps-a-lead-or-work-split-across-workers-where-a-row-lock-looks-like-the-answer) → the rule a method of the one `IAggregateRoot` whose child rows those are, whose version every change moves; one job per item through `IJobs.EnqueueAsync(..., new JobOptions(Unique: true))`, its handler checking what's persisted, not a row lock
 - [A test of the pipeline as production runs it](#a-test-of-the-pipeline-as-production-runs-it) → `LeveePostgres.StartAsync` (Levee.Testing)
 - [A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)](#a-value-with-rules-of-its-own-an-email-address-a-postcode-a-typed-id-a-code-or-identifier-with-a-fixed-format-a-serial-number-a-registration) → `[ValueObject(typeof(string), Pattern = ...)]` in Kernel, its converter the check
@@ -118,9 +118,9 @@ this version's tag of https://github.com/rkingon/Levee.
 
 - `IOperationOutcome`: An IOperationOutcome, told after each operation's unit of work commits or rolls back, with the input and a success's Result redacted as the audit keeps them, within LeveeOptions.OutcomeTimeout: what it keeps, it keeps by dispatching an operation of its own. ([Operations & the pipeline: How an operation ended](../operations.md#how-an-operation-ended))
 
-### A record that outlives the operation's rollback (a paid vendor call)
+### A record that outlives the operation's rollback (an attempt kept when what it tried fails)
 
-- `Dispatcher`: An internal operation of its own, sent through the Dispatcher by a Composition class, as a principal it makes there, that implements an interface the handler takes: it commits whether or not the operation that called it does. ([LEVEE021](../rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes))
+- `Dispatcher`: An internal operation of its own, sent through the Dispatcher by a Composition class that implements an interface of Application's the handler takes, as a SystemPrincipal it makes there, with who caused it (context.Principal.Subject) a field of the record's input: it commits in a unit of work of its own, whether or not the operation that called it does. A billed vendor send's record is Levee's (Billed = true), never this. ([Operations & the pipeline: A record that outlives its operation's rollback](../operations.md#a-record-that-outlives-its-operations-rollback))
 
 ### A rule across several rows that concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer
 

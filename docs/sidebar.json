@@ -108,6 +108,11 @@
         "planned-001-alpha5": "roadmap/#001-alpha5",
         "planned-001-alpha6": "roadmap/#001-alpha6"
       }
+    },
+    "reference/needs": {
+      "fragments": {
+        "a-record-that-outlives-the-operations-rollback-a-paid-vendor-call": "reference/needs/#a-record-that-outlives-the-operations-rollback-an-attempt-kept-when-what-it-tried-fails"
+      }
     }
   }
 }

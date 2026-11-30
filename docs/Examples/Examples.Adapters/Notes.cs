@@ -24,6 +24,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         });
         modelBuilder.MapTeams();
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
+        modelBuilder.Entity<RestoreAttempt>(e => e.ToTable("restore_attempts"));
     }
 }
 // end-snippet
@@ -55,6 +56,11 @@ internal sealed class EfNotes(AppDbContext db, IFlush flush) : INotes
     }
 }
 // end-snippet
+
+internal sealed class EfRestoreAttempts(AppDbContext db) : IRestoreAttempts
+{
+    public void Add(RestoreAttempt attempt) => db.Set<RestoreAttempt>().Add(attempt);
+}
 
 internal sealed class EfNoteCounts(AppDbContext db) : INoteCounts
 {

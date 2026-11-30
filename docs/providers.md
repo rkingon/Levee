@@ -409,7 +409,8 @@ handler, and which adapter serves the port (its setting). How the calls are sent
 ## Not here
 
 - [A record that outlives its operation's rollback](decisions/vendor-call-record-as-internal-operation.md): an
-  internal operation of its own, sent from Composition; a billed send's is Levee's ([above](#a-send-the-vendor-bills-for)).
+  internal operation of its own, sent from Composition ([Operations](operations.md#a-record-that-outlives-its-operations-rollback));
+  a billed send's is Levee's ([above](#a-send-the-vendor-bills-for)).
 - [A secret handed to a vendor before the operation commits](decisions/secret-handover-as-a-job.md): a job, which commits
   with the operation.
 - Open: [a vendor's SDK that takes an `HttpClient`](decisions/vendor-sdk-that-takes-an-httpclient.md),
