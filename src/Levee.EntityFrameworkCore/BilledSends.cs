@@ -203,7 +203,9 @@ internal static class BilledSendChecks
                 and has_function_privilege(to_regprocedure('{{begin}}'), 'execute') and has_function_privilege(to_regprocedure('{{end}}'), 'execute'))
                 then 'ungranted'
               -- Written only through its writers: a grant of more (an earlier release's grants, read as an app table's) writes past them.
+              -- A column's grant writes past them too: an update of one outcome's column rewrites a closed send.
               when has_table_privilege(to_regclass('{{schema}}.{{LeveeSchema.BilledSendTable}}'), 'insert, update, delete, truncate, references, trigger')
+                or has_any_column_privilege(to_regclass('{{schema}}.{{LeveeSchema.BilledSendTable}}'), 'insert, update, references')
                 then 'excess'
               else 'ok' end as "Value"
             """)).SingleAsync(ct);

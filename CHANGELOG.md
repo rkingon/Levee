@@ -75,7 +75,7 @@ the same point and read back with `IBilledSends`.
   superuser) writes or closes no other scope's send. Its policies are named its own, so an earlier release's grants,
   which read a `levee_scope` policy as an app table's and grant it every write, no longer reach it: `Grants` grants its
   read by name, and a Host with a billed action doesn't start while the role can't read it or may write it past the
-  writers. A tenant's read names its scope beside row-level security, so `(scope, at)` serves its range rather than
+  writers, a column's grant included. A tenant's read names its scope beside row-level security, so `(scope, at)` serves its range rather than
   every scope's rows filtered, and `(at, id)` serves the platform's; `Grants` grants them, and `AddLeveePostgres` registers the recorder and
   `IBilledSends`. `dotnet levee db schema` and `Levee.Testing`'s database include it.
 - A stale edit refused as its versioned root loads (`store.stale`) is no longer logged by EF Core as a failed query

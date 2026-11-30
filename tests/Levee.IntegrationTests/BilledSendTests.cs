@@ -735,11 +735,14 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         var staleStart = await StartAsync();
         await AsOwner(PostgresFixture.Grants + "\ngrant insert, update on public.levee_billed_send to app;");
         var excessStart = await StartAsync();
+        await AsOwner(PostgresFixture.Grants + "\ngrant update (outcome, status) on public.levee_billed_send to app;");
+        var columnStart = await StartAsync();
         await AsOwner(PostgresFixture.Grants);
         var grantedStart = await StartAsync();
 
         Assert.Contains("meter reading is billed, and the runtime role isn't granted public.levee_billed_send's read and its writers", staleStart?.Message ?? "", StringComparison.Ordinal);
         Assert.Contains("meter reading is billed, and the runtime role may write public.levee_billed_send past its writers", excessStart?.Message ?? "", StringComparison.Ordinal);
+        Assert.Contains("meter reading is billed, and the runtime role may write public.levee_billed_send past its writers", columnStart?.Message ?? "", StringComparison.Ordinal);
         Assert.Null(grantedStart);
     }
 
