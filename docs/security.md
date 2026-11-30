@@ -237,7 +237,11 @@ A denial's log names the operation and the reason, never the caller.
 ## Your choice
 
 - **Who the caller is:** the Host's authentication and the principals it makes (an `IScopedPrincipal` for credentials
-  bound to one tenant, its operations `CallerScoped = true`; an `AnonymousPrincipal` for what anyone may do).
+  bound to one tenant, its operations `CallerScoped = true`; an `AnonymousPrincipal` for what anyone may do). Before
+  the identity provider is wired, Development's sign-in is Levee's mechanism carrying the app's shape: the claims a web's
+  `AddLeveeDevelopmentSignIn` asks for are the app's to name, and the Host's same delegate makes the principal from them
+  as from its provider's token. It's unsigned, so the Host and the web each refuse to start with it outside Development
+  ([Webs](web.md#signing-in)).
 - **Who may do what:** the app's one `IAccessPolicy`, before the transaction opens, and an `IAdmission` for a check that
   needs it (a membership row, a lease); each declares what it refuses with `[Refuses]`.
 - **Who a job runs as:** an `IJobPrincipals`, restoring the enqueuer as they are now.

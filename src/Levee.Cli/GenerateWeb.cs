@@ -340,14 +340,17 @@ internal static partial class GenerateWeb
         /// The page's caller on each platform call, for every web that signs in: the access token their sign-in saved goes with
         /// it as a bearer token, which the Host authenticates, so the platform makes the principal and no web decides who anyone
         /// is. Development's sign-in saves one the Host's Development authentication reads; the app's own (a cookie with OpenID
-        /// Connect, SaveTokens) saves its identity provider's, which the Host's JwtBearer validates.
+        /// Connect, SaveTokens) saves its identity provider's, which the Host's JwtBearer validates. A caller who didn't sign in
+        /// is sent as no one, for what anyone may do.
         /// </summary>
         public sealed class ForwardCredentials(IHttpContextAccessor accessor) : DelegatingHandler
         {
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             {
                 ArgumentNullException.ThrowIfNull(request);
-                if (accessor.HttpContext is { } http && await http.GetTokenAsync("access_token") is { Length: > 0 } token)
+                // Asked only of a caller who signed in: with no sign-in registered (published before the identity provider is
+                // wired), asking at all throws.
+                if (accessor.HttpContext is { User.Identity.IsAuthenticated: true } http && await http.GetTokenAsync("access_token") is { Length: > 0 } token)
                 {
                     request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 }
@@ -650,12 +653,13 @@ internal static partial class GenerateWeb
                     // The platform, reached only through its typed client, each call as the page's caller: the token their sign-in holds goes with it.
                     builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();
                     builder.Services.AddTransient<ForwardCredentials>();
-                    // Who the page's caller is: Development's sign-in (/_levee/sign-in, a subject and a tenant, no password) until the
-                    // app's own takes its place (a cookie with OpenID Connect, its tokens saved); it refuses to start outside Development.
+                    // Who the page's caller is: Development's sign-in (/_levee/sign-in, no password) until the app's own takes its place
+                    // (a cookie with OpenID Connect, its tokens saved); it refuses to start outside Development. Its fields are the claims
+                    // the Host's Authentication.Principal reads, as the identity provider's token carries them: change both together.
                     var authentication = builder.Services.AddAuthentication();
                     if (builder.Environment.IsDevelopment())
                     {
-                        authentication.AddLeveeDevelopmentSignIn();
+                        authentication.AddLeveeDevelopmentSignIn(new("sub", "Subject", "ada"), new("tenant", "Tenant", "acme"));
                     }
                     builder.Services.AddAuthorization();
                     """;
@@ -808,6 +812,7 @@ internal static partial class GenerateWeb
                     Assert.Contains("datetime=\"2026-11-29T09:00:00.0000000", fragment, StringComparison.Ordinal);
                     Assert.DoesNotContain("<html", fragment, StringComparison.Ordinal);
                     Assert.Equal("health.ping", Assert.Single(_platform.Sent));
+                    Assert.Null(Assert.Single(_platform.Credentials));
                 }
 
                 [Fact]
@@ -859,7 +864,7 @@ internal static partial class GenerateWeb
                     var form = await client.GetStringAsync("/_levee/sign-in", Ct);
 
                     using var signedIn = await client.PostAsync("/_levee/sign-in", new FormUrlEncodedContent(
-                        [new("subject", "ada"), new("tenant", "acme"), new("returnUrl", "/"), new("__RequestVerificationToken", Field(form))]), Ct);
+                        [new("sub", "ada"), new("tenant", "acme"), new("returnUrl", "/"), new("__RequestVerificationToken", Field(form))]), Ct);
                     using var ping = new HttpRequestMessage(HttpMethod.Get, "/ping");
                     ping.Headers.Add("HX-Request", "true");
                     using var answered = await client.SendAsync(ping, Ct);
@@ -867,6 +872,23 @@ internal static partial class GenerateWeb
                     Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
                     Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
                     Assert.StartsWith("Bearer levee-dev.", Assert.Single(_platform.Credentials), StringComparison.Ordinal);
+                }
+
+                [Fact]
+                public async Task Published_before_the_identity_provider_is_wired_a_caller_who_didnt_sign_in_is_sent_as_no_one()
+                {
+                    // As the web runs outside Development until the app's own sign-in is wired: authentication with no scheme at
+                    // all, where asking for a saved token throws.
+                    _platform.Answer("health.ping", Pong);
+                    using var services = new ServiceCollection().AddAuthentication().Services.BuildServiceProvider();
+                    var caller = new Microsoft.AspNetCore.Http.HttpContextAccessor { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = services } };
+                    using var forward = new global::{{App.Name}}.{{Shared}}.ForwardCredentials(caller) { InnerHandler = _platform };
+                    using var client = new HttpClient(forward, disposeHandler: false);
+
+                    using var answered = await client.PostAsync(new Uri("http://platform.test/ops/health.ping"), null, Ct);
+
+                    Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+                    Assert.Null(Assert.Single(_platform.Credentials));
                 }
 
                 /// <summary>The sign-in form's antiforgery field, which a plain form posts.</summary>

@@ -139,8 +139,8 @@ public sealed class ScaffoldWebTests : IDisposable
             "-class", "Acme.Billing.Tests.Site.NewNoteFormTests", "-xml", results], _steps.Next("web tests"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
         var ran = XDocument.Load(results).Descendants("test").ToList();
-        // The form's: a send, a refusal, and its five fields' keys and one as a path.
-        Assert.Equal(23, ran.Count);
+        // The form's: a send, a refusal, and its five fields' keys and one as a path; and the anonymous call published.
+        Assert.Equal(24, ran.Count);
         Assert.All(ran, t => Assert.Equal("Pass", (string?)t.Attribute("result")));
 
         if (Node() is { } why)

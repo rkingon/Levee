@@ -204,9 +204,10 @@ internal static partial class NewApp
     /// <summary>The Host's Development authentication, refused at start anywhere else.</summary>
     private const string DevelopmentAuthentication = """
 
-        // Who a request runs as: in Development, the token a web's Development sign-in made (a subject and a tenant, no
-        // password), until the app's own takes its place (JwtBearer, validating its identity provider's tokens); it refuses to
-        // start outside Development.
+        // Who a request runs as: in Development, the token a web's Development sign-in made (the fields its form asks, each a
+        // claim, no password), until the app's own takes its place (JwtBearer with MapInboundClaims = false, validating its
+        // identity provider's tokens, whose claims keep their names); it refuses to start outside Development. Either way,
+        // Authentication.Principal makes the caller from the claims.
         var authentication = builder.Services.AddAuthentication();
         if (builder.Environment.IsDevelopment())
         {
@@ -215,7 +216,8 @@ internal static partial class NewApp
         """;
 
     private const string HttpPrincipal = """
-            // A caller signed in is a member of their tenant; one who isn't is Levee's own anonymous caller, which the dispatcher
+            // A caller signed in is a member of their tenant, by the claims sub and tenant: the app's shape, which each web's
+            // Development sign-in asks for by the same names. One who isn't is Levee's own anonymous caller, which the dispatcher
             // answers 401 for what needs one (its own scope, every tenant's). Null answers 401: signed in, but naming no tenant.
             public static Principal? Principal(HttpContext http)
             {

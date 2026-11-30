@@ -9,8 +9,8 @@ using Microsoft.Extensions.Options;
 namespace Levee.AspNetCore;
 
 [Brief("Signing in while developing, before the app's identity provider is wired",
-    Shape = "In Development only: the Host's AddAuthentication().AddLeveeDevelopment(), and each web's AddAuthentication().AddLeveeDevelopmentSignIn() with app.MapLeveeDevelopmentSignIn(): pick a subject and a tenant at /_levee/sign-in, no password; the web holds the token in its cookie and ForwardCredentials forwards it as a bearer token the Host authenticates (claims sub and tenant). Either refuses to start outside Development; there the web's cookie with OpenID Connect (SaveTokens) and the Host's JwtBearer take the same places.",
-    Index = "`AddLeveeDevelopment()` on the Host, `AddLeveeDevelopmentSignIn()` on a web, Development only",
+    Shape = "In Development only: each web's AddAuthentication().AddLeveeDevelopmentSignIn(new(\"sub\", \"Subject\"), new(\"tenant\", \"Tenant\")) with app.MapLeveeDevelopmentSignIn(), its fields the app's (the claims its identity provider's tokens carry); /_levee/sign-in asks for them, no password, the web holds the token in its cookie and ForwardCredentials forwards it, only for a caller who signed in, as a bearer token. The Host's AddAuthentication().AddLeveeDevelopment() makes each field a claim of its name, so the one delegate MapLeveeOperations takes makes the principal in Development and in production alike. Either refuses to start outside Development; there the web's cookie with OpenID Connect (SaveTokens) and the Host's JwtBearer (MapInboundClaims = false) take the same places.",
+    Index = "`AddLeveeDevelopment()` on the Host, `AddLeveeDevelopmentSignIn(fields)` on a web, Development only",
     Doc = "docs/web.md#Signing in")]
 public static class LeveeDevelopmentAuthentication
 {
@@ -19,7 +19,8 @@ public static class LeveeDevelopmentAuthentication
 
     /// <summary>
     /// Development's stand-in for the Host's own authentication: a request whose bearer token a web's Development sign-in made
-    /// (<c>AddLeveeDevelopmentSignIn</c>) is its caller, with the claims <c>sub</c> and <c>tenant</c> the token names; any other
+    /// (<c>AddLeveeDevelopmentSignIn</c>) is its caller, each value the web's form asked a claim of its name, as the identity
+    /// provider's token would carry it; the delegate <c>MapLeveeOperations</c> takes makes the principal from them. Any other
     /// request is left to the app's schemes. The Host refuses to start outside Development with it registered.
     /// </summary>
     public static AuthenticationBuilder AddLeveeDevelopment(this AuthenticationBuilder authentication)
@@ -40,16 +41,12 @@ public static class LeveeDevelopmentAuthentication
             {
                 return Task.FromResult(AuthenticateResult.NoResult());
             }
-            if (DevelopmentCredential.Read(authorization["Bearer ".Length..]) is not var (subject, tenant))
+            if (DevelopmentCredential.Read(authorization["Bearer ".Length..]) is not { } values)
             {
                 return Task.FromResult(AuthenticateResult.Fail("The Development token isn't one a web's Development sign-in makes."));
             }
-            List<Claim> claims = [new(DevelopmentCredential.SubjectClaim, subject)];
-            if (tenant is not null)
-            {
-                claims.Add(new(DevelopmentCredential.TenantClaim, tenant));
-            }
-            var user = new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name, DevelopmentCredential.SubjectClaim, "role"));
+            // The first value is who signed in, as the sign-in's form asks it first.
+            var user = new ClaimsPrincipal(new ClaimsIdentity(values.Select(v => new Claim(v.Key, v.Value)), Scheme.Name, values[0].Key, "role"));
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(user, Scheme.Name)));
         }
     }

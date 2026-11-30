@@ -21,6 +21,12 @@ public sealed record WhoAmI(string Tenant) : IOperation<Caller>, IScopedOperatio
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+[Operation("probe.me", "member", Unscoped = true, Summary = "Who the caller is, in no tenant.")]
+public sealed record Myself : IOperation<Caller>;
+
+[Operation("probe.hello", "anyone", Unscoped = true, Summary = "Who the caller is, signed in or not.")]
+public sealed record Hello : IOperation<Caller>;
+
 public sealed record Caller(string Subject);
 
 internal sealed class WhoAmIHandler : IOperationHandler<WhoAmI, Caller>
@@ -29,12 +35,37 @@ internal sealed class WhoAmIHandler : IOperationHandler<WhoAmI, Caller>
         Task.FromResult<Result<Caller>>(new Caller(context.Principal.Subject));
 }
 
-/// <summary>As a scaffolded web writes it: the token the user's sign-in saved goes with each platform call.</summary>
+internal sealed class MeHandler : IOperationHandler<Myself, Caller>
+{
+    public Task<Result<Caller>> HandleAsync(Myself operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<Caller>>(new Caller(context.Principal.Subject));
+}
+
+internal sealed class HelloHandler : IOperationHandler<Hello, Caller>
+{
+    public Task<Result<Caller>> HandleAsync(Hello operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<Caller>>(new Caller(context.Principal.Subject));
+}
+
+/// <summary>As the scaffold's: anyone in no one's scope, a member in their own tenant (none, for an app with no tenants).</summary>
+[Refuses("access.unknown")]
+internal sealed class SignedInAccess : IAccessPolicy
+{
+    public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
+        ValueTask.FromResult((request.Operation.Access, request.Principal) switch
+        {
+            ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
+            ("member", Member member) when request.Scope is { Platform: false } && request.Scope.Key == member.Tenant => null,
+            var (access, _) => Error.Forbidden("access.unknown", $"Nothing grants '{access}' here."),
+        });
+}
+
+/// <summary>As a scaffolded web writes it: the token the user's sign-in saved goes with each platform call, when they have one.</summary>
 internal sealed class ForwardSavedToken(IHttpContextAccessor accessor) : DelegatingHandler
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        if (accessor.HttpContext is { } http && await http.GetTokenAsync("access_token") is { Length: > 0 } token)
+        if (accessor.HttpContext is { User.Identity.IsAuthenticated: true } http && await http.GetTokenAsync("access_token") is { Length: > 0 } token)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
@@ -43,12 +74,16 @@ internal sealed class ForwardSavedToken(IHttpContextAccessor accessor) : Delegat
 }
 
 /// <summary>
-/// Development's sign-in, end to end: a web signs its user in (a subject and a tenant, no password) and forwards the token
-/// its cookie holds; the Host's Development authentication makes the caller from it, and a member's operation runs as them,
-/// in their tenant only. Neither starts outside Development.
+/// Development's sign-in, end to end: a web signs its user in by the fields the app names (no password) and forwards the
+/// token its cookie holds; the Host's Development authentication makes each field a claim, and the Host's own mapping (the
+/// delegate MapLeveeOperations takes, as it would read the identity provider's token) makes the caller. The shape is the
+/// app's: a subject and a tenant as the scaffold writes it, an org and a workspace, or no tenant at all. A caller who
+/// didn't sign in is sent as no one, with or without a sign-in registered. Neither starts outside Development.
 /// </summary>
 public sealed class DevelopmentSignInTests : IAsyncDisposable
 {
+    private static readonly DevelopmentSignInField[] Scaffold = [new("sub", "Subject", "ada"), new("tenant", "Tenant", "acme")];
+
     private readonly List<WebApplication> _apps = [];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -61,31 +96,42 @@ public sealed class DevelopmentSignInTests : IAsyncDisposable
         }
     }
 
-    private async Task<WebApplication> HostAsync(string environment = "Development")
+    /// <summary>As the scaffold's Authentication.Principal: a member of the token's tenant.</summary>
+    private static Principal? SubjectAndTenant(HttpContext http) => http.User.Identity?.IsAuthenticated != true ? new AnonymousPrincipal()
+        : http.User.FindFirstValue("sub") is { } subject && http.User.FindFirstValue("tenant") is { } tenant ? new Member(subject, tenant) : null;
+
+    private async Task<WebApplication> HostAsync(Func<HttpContext, Principal?> principal, string environment = "Development", bool signIn = true)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment });
         builder.WebHost.UseTestServer();
         builder.Configuration["Probe:Greeter"] = "en";
         builder.Services.AddSingleton(new Store())
-            .AddSingleton<IAccessPolicy, TestAccess>()
+            .AddSingleton<IAccessPolicy, SignedInAccess>()
             .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
             .AddLeveeOperations(builder.Configuration);
-        builder.Services.AddAuthentication().AddLeveeDevelopment();
+        var authentication = builder.Services.AddAuthentication();
+        if (signIn)
+        {
+            authentication.AddLeveeDevelopment();
+        }
         var app = builder.Build();
         _apps.Add(app);
         app.UseAuthentication();
-        app.MapLeveeOperations(http => http.User.Identity?.IsAuthenticated != true ? new AnonymousPrincipal()
-            : http.User.FindFirstValue("sub") is { } subject ? new Member(subject, http.User.FindFirstValue("tenant")) : null);
+        app.MapLeveeOperations(principal);
         await app.StartAsync(Ct);
         return app;
     }
 
-    private async Task<WebApplication> WebAsync(WebApplication host, string environment = "Development")
+    private async Task<WebApplication> WebAsync(WebApplication host, DevelopmentSignInField[]? fields, string environment = "Development")
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment });
         builder.WebHost.UseTestServer();
         builder.Services.AddAntiforgery();
-        builder.Services.AddAuthentication().AddLeveeDevelopmentSignIn();
+        var authentication = builder.Services.AddAuthentication();
+        if (fields is not null)
+        {
+            authentication.AddLeveeDevelopmentSignIn(fields);
+        }
         builder.Services.AddLeveeClient(LeveeComposition.Catalog, http => http.BaseAddress = new Uri("http://platform"))
             .AddHttpMessageHandler<ForwardSavedToken>()
             .ConfigurePrimaryHttpMessageHandler(() => host.GetTestServer().CreateHandler());
@@ -93,55 +139,122 @@ public sealed class DevelopmentSignInTests : IAsyncDisposable
         var app = builder.Build();
         _apps.Add(app);
         app.UseAuthentication();
-        app.MapLeveeDevelopmentSignIn();
-        app.MapGet("/whoami/{tenant}", async (string tenant, LeveeClient client, CancellationToken ct) =>
-            await client.SendAsync(new WhoAmI(tenant), ct) is var answer && answer.IsSuccess ? Results.Text(answer.Value.Subject)
-                : Results.Text(answer.Error.Code + " " + answer.Error.Message, statusCode: StatusCodes.Status403Forbidden));
+        if (fields is not null)
+        {
+            app.MapLeveeDevelopmentSignIn();
+        }
+        app.MapGet("/whoami/{tenant}", async (string tenant, LeveeClient client, CancellationToken ct) => Answer(await client.SendAsync(new WhoAmI(tenant), ct)));
+        app.MapGet("/me", async (LeveeClient client, CancellationToken ct) => Answer(await client.SendAsync(new Myself(), ct)));
+        app.MapGet("/hello", async (LeveeClient client, CancellationToken ct) => Answer(await client.SendAsync(new Hello(), ct)));
         await app.StartAsync(Ct);
         return app;
     }
 
-    private static async Task<string?> SignInAsync(HttpClient web, string subject, string tenant)
+    private static IResult Answer(Result<Caller> answer) => answer.IsSuccess ? Results.Text(answer.Value.Subject)
+        : Results.Text(answer.Error.Code + " " + answer.Error.Message, statusCode: StatusCodes.Status403Forbidden);
+
+    private static async Task<string> SignInAsync(HttpClient web, params KeyValuePair<string, string>[] values)
     {
         var form = await web.GetStringAsync("/_levee/sign-in", Ct);
-        Assert.Contains("name=\"subject\"", form, StringComparison.Ordinal);
-        using var signIn = await web.PostAsync("/_levee/sign-in",
-            new FormUrlEncodedContent([new("subject", subject), new("tenant", tenant), new("returnUrl", "/whoami/acme")]), Ct);
+        foreach (var (name, _) in values)
+        {
+            Assert.Contains($"name=\"{name}\"", form, StringComparison.Ordinal);
+        }
+        using var signIn = await web.PostAsync("/_levee/sign-in", new FormUrlEncodedContent([.. values, new("returnUrl", "/me")]), Ct);
         Assert.Equal(HttpStatusCode.Redirect, signIn.StatusCode);
-        Assert.Equal("/whoami/acme", signIn.Headers.Location?.OriginalString);
-        return signIn.Headers.TryGetValues("Set-Cookie", out var cookies)
+        Assert.Equal("/me", signIn.Headers.Location?.OriginalString);
+        var cookie = signIn.Headers.TryGetValues("Set-Cookie", out var cookies)
             ? string.Join("; ", cookies.Select(c => c.Split(';')[0]).Where(c => c.StartsWith(".Levee.DevelopmentSignIn", StringComparison.Ordinal)))
-            : null;
-    }
-
-    [Fact]
-    public async Task A_web_signed_in_for_development_calls_a_members_operation_as_them_in_their_tenant_only()
-    {
-        var host = await HostAsync();
-        var web = (await WebAsync(host)).GetTestClient();
-
-        var cookie = await SignInAsync(web, "ada", "acme");
+            : "";
         Assert.False(string.IsNullOrEmpty(cookie));
-        using var mine = new HttpRequestMessage(HttpMethod.Get, "/whoami/acme") { Headers = { { "Cookie", cookie } } };
-        using var theirs = new HttpRequestMessage(HttpMethod.Get, "/whoami/globex") { Headers = { { "Cookie", cookie } } };
-        using var answered = await web.SendAsync(mine, Ct);
-        using var refused = await web.SendAsync(theirs, Ct);
-        using var anonymous = await web.GetAsync("/whoami/acme", Ct);
+        return cookie;
+    }
 
-        Assert.True(answered.StatusCode == HttpStatusCode.OK, await answered.Content.ReadAsStringAsync(Ct));
-        Assert.Equal("ada", await answered.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, anonymous.StatusCode);
+    private static async Task<(HttpStatusCode Status, string Body)> GetAsync(HttpClient web, string path, string? cookie = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        if (cookie is not null)
+        {
+            request.Headers.Add("Cookie", cookie);
+        }
+        using var response = await web.SendAsync(request, Ct);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync(Ct));
     }
 
     [Fact]
-    public async Task A_sign_in_with_no_subject_is_the_form_again_and_a_return_elsewhere_goes_home()
+    public async Task Signed_in_as_the_scaffold_asks_a_member_calls_their_tenants_operation_and_no_other()
     {
-        var web = (await WebAsync(await HostAsync())).GetTestClient();
+        var web = (await WebAsync(await HostAsync(SubjectAndTenant), Scaffold)).GetTestClient();
 
-        using var nobody = await web.PostAsync("/_levee/sign-in", new FormUrlEncodedContent([new("subject", " "), new("tenant", "acme")]), Ct);
+        var cookie = await SignInAsync(web, new("sub", "ada"), new("tenant", "acme"));
+
+        Assert.Equal((HttpStatusCode.OK, "ada"), await GetAsync(web, "/whoami/acme", cookie));
+        Assert.Equal(HttpStatusCode.Forbidden, (await GetAsync(web, "/whoami/globex", cookie)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await GetAsync(web, "/whoami/acme")).Status);
+        Assert.Equal((HttpStatusCode.OK, "ada"), await GetAsync(web, "/hello", cookie));
+    }
+
+    [Fact]
+    public async Task An_app_whose_callers_are_an_orgs_workspace_members_names_its_own_fields_and_maps_them_itself()
+    {
+        var host = await HostAsync(http => http.User.Identity?.IsAuthenticated != true ? new AnonymousPrincipal()
+            : http.User.FindFirstValue("user") is { } user && http.User.FindFirstValue("org") is { } org && http.User.FindFirstValue("workspace") is { } workspace
+                ? new Member(user, $"{org}:{workspace}") : null);
+        var web = (await WebAsync(host, [new("user", "User"), new("org", "Organization"), new("workspace", "Workspace")])).GetTestClient();
+
+        var form = await web.GetStringAsync("/_levee/sign-in", Ct);
+        var cookie = await SignInAsync(web, new("user", "u_7"), new("org", "acme"), new("workspace", "design"));
+
+        Assert.Contains(">Organization</label>", form, StringComparison.Ordinal);
+        Assert.DoesNotContain("tenant", form, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("name=\"sub\"", form, StringComparison.Ordinal);
+        Assert.Equal((HttpStatusCode.OK, "u_7"), await GetAsync(web, "/whoami/acme:design", cookie));
+        Assert.Equal(HttpStatusCode.Forbidden, (await GetAsync(web, "/whoami/acme:ops", cookie)).Status);
+        Assert.Contains("Signed in as u_7, Organization acme, Workspace design.", await GetStringAsync(web, "/_levee/sign-in", cookie), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_app_with_no_tenants_signs_in_a_subject_alone()
+    {
+        var host = await HostAsync(http => http.User.Identity?.IsAuthenticated != true ? new AnonymousPrincipal()
+            : http.User.FindFirstValue("sub") is { } subject ? new Member(subject, null) : null);
+        var web = (await WebAsync(host, [new("sub", "Subject")])).GetTestClient();
+
+        var cookie = await SignInAsync(web, [new("sub", "ada")]);
+
+        Assert.Equal((HttpStatusCode.OK, "ada"), await GetAsync(web, "/me", cookie));
+        Assert.Equal(HttpStatusCode.Forbidden, (await GetAsync(web, "/whoami/acme", cookie)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await GetAsync(web, "/me")).Status);
+    }
+
+    [Fact]
+    public async Task A_caller_who_didnt_sign_in_calls_what_anyone_may_as_no_one()
+    {
+        var web = (await WebAsync(await HostAsync(SubjectAndTenant), Scaffold)).GetTestClient();
+
+        Assert.Equal((HttpStatusCode.OK, "anonymous"), await GetAsync(web, "/hello"));
+    }
+
+    [Fact]
+    public async Task Published_with_no_identity_provider_yet_an_anonymous_call_goes_through_carrying_no_credential()
+    {
+        // The trial's: a web and Host outside Development, with authentication and no scheme at all, where asking for the
+        // saved token throws.
+        var host = await HostAsync(SubjectAndTenant, "Production", signIn: false);
+        var web = (await WebAsync(host, fields: null, "Production")).GetTestClient();
+
+        Assert.Equal((HttpStatusCode.OK, "anonymous"), await GetAsync(web, "/hello"));
+        Assert.StartsWith("access.unknown ", (await GetAsync(web, "/whoami/acme")).Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_sign_in_with_nothing_given_is_the_form_again_and_a_return_elsewhere_goes_home()
+    {
+        var web = (await WebAsync(await HostAsync(SubjectAndTenant), Scaffold)).GetTestClient();
+
+        using var nobody = await web.PostAsync("/_levee/sign-in", new FormUrlEncodedContent([new("sub", " "), new("tenant", "")]), Ct);
         using var away = await web.PostAsync("/_levee/sign-in",
-            new FormUrlEncodedContent([new("subject", "ada"), new("tenant", "acme"), new("returnUrl", "//evil.example/")]), Ct);
+            new FormUrlEncodedContent([new("sub", "ada"), new("tenant", "acme"), new("returnUrl", "//evil.example/")]), Ct);
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, nobody.StatusCode);
         Assert.Contains("role=\"alert\"", await nobody.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
@@ -149,16 +262,52 @@ public sealed class DevelopmentSignInTests : IAsyncDisposable
     }
 
     [Fact]
-    public void The_token_names_its_subject_and_tenant_and_nothing_else_reads_as_one()
+    public void A_field_is_named_as_a_claim_and_a_sign_in_asks_for_at_least_one_each_named_once()
     {
-        var token = DevelopmentCredential.Make("ada", "acme");
+        var authentication = new ServiceCollection().AddAuthentication();
+
+        var none = Assert.Throws<ArgumentException>(() => authentication.AddLeveeDevelopmentSignIn());
+        var twice = Assert.Throws<ArgumentException>(() => authentication.AddLeveeDevelopmentSignIn(new("sub"), new("sub", "Again")));
+        var reserved = Assert.Throws<ArgumentException>(() => new DevelopmentSignInField("returnUrl"));
+        var spaced = Assert.Throws<ArgumentException>(() => new DevelopmentSignInField("org id"));
+
+        Assert.Contains("Fix: name what the Host reads", none.Message, StringComparison.Ordinal);
+        Assert.Contains("'sub' is named twice", twice.Message, StringComparison.Ordinal);
+        Assert.Contains("never returnUrl", reserved.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: ", spaced.Message, StringComparison.Ordinal);
+        Assert.Equal(("org_id", "org_id"), (new DevelopmentSignInField("org_id").Name, new DevelopmentSignInField("org_id").Label));
+    }
+
+    [Fact]
+    public async Task Its_endpoints_mapped_with_no_sign_in_registered_refuse_with_the_fix()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        builder.WebHost.UseTestServer();
+        await using var app = builder.Build();
+
+        var refused = Assert.Throws<InvalidOperationException>(() => app.MapLeveeDevelopmentSignIn());
+
+        Assert.Contains("Fix: register it behind builder.Environment.IsDevelopment()", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_token_carries_the_apps_values_in_order_and_nothing_else_reads_as_one()
+    {
+        var token = DevelopmentCredential.Make([new("user", "u_7"), new("org", "acme"), new("workspace", "design")]);
 
         Assert.StartsWith("levee-dev.", token, StringComparison.Ordinal);
-        Assert.Equal(("ada", "acme"), DevelopmentCredential.Read(token));
-        Assert.Equal(("ada", (string?)null), DevelopmentCredential.Read(DevelopmentCredential.Make("ada", null)));
+        Assert.Equal([new("user", "u_7"), new("org", "acme"), new("workspace", "design")], DevelopmentCredential.Read(token));
+        Assert.Equal([new KeyValuePair<string, string>("sub", "ada")], DevelopmentCredential.Read(DevelopmentCredential.Make([new("sub", "ada")])));
         Assert.Null(DevelopmentCredential.Read("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZGEifQ.sig"));
         Assert.Null(DevelopmentCredential.Read("levee-dev.not base64"));
-        Assert.Null(DevelopmentCredential.Read("levee-dev." + Convert.ToBase64String("{\"tenant\":\"acme\"}"u8.ToArray()).TrimEnd('=')));
+        Assert.Null(DevelopmentCredential.Read(Dev("{}")));
+        Assert.Null(DevelopmentCredential.Read(Dev("""{"sub":"ada","admin":true}""")));
+        Assert.Null(DevelopmentCredential.Read(Dev("""{"sub":"ada","sub":"bob"}""")));
+        Assert.Null(DevelopmentCredential.Read(Dev("""{"sub":" "}""")));
+        Assert.Null(DevelopmentCredential.Read(Dev("""["ada"]""")));
+        Assert.Throws<ArgumentException>(() => DevelopmentCredential.Make([]));
+
+        static string Dev(string json) => "levee-dev." + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(json)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
 
     [Theory]
@@ -166,11 +315,18 @@ public sealed class DevelopmentSignInTests : IAsyncDisposable
     [InlineData("Staging")]
     public async Task Neither_the_Host_nor_a_web_starts_outside_Development_with_it(string environment)
     {
-        var host = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(environment));
-        var web = await Assert.ThrowsAsync<InvalidOperationException>(async () => await WebAsync(await HostAsync(), environment));
+        var host = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(SubjectAndTenant, environment));
+        var web = await Assert.ThrowsAsync<InvalidOperationException>(async () => await WebAsync(await HostAsync(SubjectAndTenant), Scaffold, environment));
 
         Assert.StartsWith($"The Host's Development authentication (AddLeveeDevelopment) is registered in {environment}, outside Development", host.Message, StringComparison.Ordinal);
         Assert.StartsWith($"The web's Development sign-in (AddLeveeDevelopmentSignIn) is registered in {environment}, outside Development", web.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: register it only where builder.Environment.IsDevelopment()", web.Message, StringComparison.Ordinal);
+    }
+
+    private static async Task<string> GetStringAsync(HttpClient web, string path, string cookie)
+    {
+        var (status, body) = await GetAsync(web, path, cookie);
+        Assert.Equal(HttpStatusCode.OK, status);
+        return body;
     }
 }

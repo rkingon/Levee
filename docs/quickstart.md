@@ -47,7 +47,8 @@ dotnet levee dev
 It builds the app, starts a Postgres for it in Docker (`levee-acme-billing-dev`, kept between runs), sets that database up
 as its owner would, then runs the Host and each web under `dotnet watch`, the Host connected as the app's role. Open the
 web it lists, sign in at `/_levee/sign-in` with any subject and tenant (Development's stand-in for the app's identity
-provider), and its pages send operations as that member. Nothing needs configuring first: a Host with no
+provider, asking for the claims the scaffold's Host reads, the app's to change), and its pages send operations as that
+member. Nothing needs configuring first: a Host with no
 `ConnectionStrings:Postgres` gets the development database, one that has its own keeps it, and outside Development a Host
 with none refuses to start, saying which setting to set ([Postgres](postgres.md#in-development)).
 

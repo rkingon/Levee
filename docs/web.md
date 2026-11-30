@@ -1038,24 +1038,38 @@ else
 
 The web holds its user's session, and the platform decides who they are. The web signs its user in (its own cookie,
 over the app's identity provider) and keeps the access token the sign-in saved; `ForwardCredentials`, in the shared Web
-project, sends it with each platform call as a bearer token (`await http.GetTokenAsync("access_token")`); the Host
-authenticates it and makes the principal (`Authentication.Principal`, a `Member` of the token's tenant). No web decides
-who anyone is, and a browser never sends the platform a credential of its own.
+project, sends it with each platform call as a bearer token (`await http.GetTokenAsync("access_token")`) when the
+caller signed in, and nothing when they didn't, so what anyone may do goes through as no one, with or without an
+identity provider configured. The Host authenticates the token and makes the principal (`Authentication.Principal`, a
+`Member` of the token's tenant, as the scaffold writes it). No web decides who anyone is, and a browser never sends the
+platform a credential of its own.
 
-Before the identity provider is wired, Development has a stand-in for both sides, which `generate web` and `new` write:
+Before the identity provider is wired, Development has a stand-in for both sides, which `generate web` and `new` write.
+The mechanism is Levee's; what a caller is (a subject and a tenant, an org and a workspace, a subject alone) is the app's,
+named in the web and read by the Host's own code ([the decision](decisions/web-development-sign-in.md)):
 
-- **The web:** `AddAuthentication().AddLeveeDevelopmentSignIn()` and `app.MapLeveeDevelopmentSignIn()`.
-  `/_levee/sign-in` asks who you are, a subject and a tenant, no password, and signs you in with a cookie holding a
-  Development token, which `ForwardCredentials` forwards as it would the provider's. `POST /_levee/sign-out` signs out.
-  The cookie is named for the web (`.Levee.DevelopmentSignIn.<ApplicationName>`): an app's webs all run on localhost in
-  development, where a browser sends each the cookies the others set, so signing into one never signs you out of another.
+- **The web:** `AddAuthentication().AddLeveeDevelopmentSignIn(fields)` and `app.MapLeveeDevelopmentSignIn()`.
+  `/_levee/sign-in` asks for each field, no password, and signs you in with a cookie holding a Development token that
+  carries them, which `ForwardCredentials` forwards as it would the provider's. Each field is a claim the Host reads,
+  named as the identity provider's token names it: the scaffold's are `new("sub", "Subject", "ada")` and
+  `new("tenant", "Tenant", "acme")` (a name, a label, what the form holds before you type). A field left empty is
+  left out; none at all is the form again. `POST /_levee/sign-out` signs out. The cookie is named for the web
+  (`.Levee.DevelopmentSignIn.<ApplicationName>`): an app's webs all run on localhost in development, where a browser
+  sends each the cookies the others set, so signing into one never signs you out of another.
 - **The Host:** `AddAuthentication().AddLeveeDevelopment()` and `app.UseAuthentication()` before `MapLeveeOperations`:
-  a Development token is the caller, with the claims `sub` and `tenant`, so an operation a member may send runs as them,
-  in their tenant only, as the scaffold's `AccessPolicy` grants it.
+  a Development token is the caller, each field a claim of its name. The delegate `MapLeveeOperations` takes makes the
+  principal from the claims, the same delegate production's token goes through, so an app with another shape changes
+  the web's fields and its `Authentication.Principal` together. An org's workspace, say, is
+  `AddLeveeDevelopmentSignIn(new("sub", "Subject"), new("org", "Organization"), new("workspace", "Workspace"))` on
+  the web and a principal made from the claims `sub`, `org` and `workspace` on the Host; an app with no tenants asks
+  for `sub` alone.
 - **Only in Development.** Each is registered behind `builder.Environment.IsDevelopment()`, and each refuses to start
   anywhere else ([startup checks](reference/startup-checks.md#security)): the token is unsigned, whoever a request says it
   is. Outside Development the same places hold the app's own: the web's cookie with OpenID Connect (`SaveTokens`, so the
-  same `ForwardCredentials` forwards its access token) and the Host's `JwtBearer` validating it.
+  same `ForwardCredentials` forwards its access token) and the Host's `JwtBearer` validating it, with
+  `MapInboundClaims = false` so its claims keep the names the mapping reads.
+- **No sign-in at all:** a `--public` web, and every web `new` writes for a Host that serves no HTTP, forwards no
+  credentials and registers no sign-in.
 
 ## Antiforgery
 
@@ -1233,7 +1247,8 @@ declare global {
   first).
 - **The sign-in:** the authentication handler is the app's (a cookie, OpenID Connect saving its tokens), and so is the
   Host's (`JwtBearer`); `ForwardCredentials` forwards the access token the sign-in saved, and the platform makes the
-  caller from it ([Signing in](#signing-in)). Development's stand-in is Levee's, and holds only there.
+  caller from it ([Signing in](#signing-in)). Development's stand-in is Levee's, and holds only there; what it asks for
+  is the app's.
 - **Where Vite runs, and how long it may take:** [`LeveeWebOptions`](reference/options.md#leveeweboptions).
 - **A live page's burst:** `LeveeWebOptions.LiveCoalesce`, how long a stream waits for changes that come together.
 - **View transitions and prefetch:** on, `LeveeWebOptions.ViewTransitions` and `LeveeWebOptions.Prefetch` (`None`,

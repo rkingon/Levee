@@ -119,7 +119,12 @@ Levee.Web.HxRegion.Push.set -> void
 Levee.Web.LeveeAntiforgery
 static Levee.Web.LeveeAntiforgery.RotateAntiforgery(this Microsoft.AspNetCore.Http.HttpContext! http, System.Security.Claims.ClaimsPrincipal! signedIn) -> Microsoft.AspNetCore.Http.HttpContext!
 Levee.Web.LeveeDevelopmentSignIn
-static Levee.Web.LeveeDevelopmentSignIn.AddLeveeDevelopmentSignIn(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!
+static Levee.Web.LeveeDevelopmentSignIn.AddLeveeDevelopmentSignIn(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication, params Levee.Web.DevelopmentSignInField![]! fields) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!
+Levee.Web.DevelopmentSignInField
+Levee.Web.DevelopmentSignInField.DevelopmentSignInField(string! name, string? label = null, string? value = null) -> void
+Levee.Web.DevelopmentSignInField.Label.get -> string!
+Levee.Web.DevelopmentSignInField.Name.get -> string!
+Levee.Web.DevelopmentSignInField.Value.get -> string?
 static Levee.Web.LeveeDevelopmentSignIn.MapLeveeDevelopmentSignIn(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
 const Levee.Web.LeveeDevelopmentSignIn.Path = "/_levee/sign-in" -> string!
 const Levee.Web.LeveeDevelopmentSignIn.Scheme = "LeveeDevelopmentSignIn" -> string!
