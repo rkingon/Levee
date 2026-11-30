@@ -160,6 +160,44 @@ internal static partial class GenerateLive
     /// <summary>The kebab-case of a PascalCase name: OpenOrders is open-orders.</summary>
     internal static string Kebab(string name) => string.Concat(name.Select((c, i) => char.IsUpper(c) ? (i > 0 ? "-" : "") + char.ToLowerInvariant(c) : c.ToString()));
 
+    /// <summary>What the web's _Imports.razor already say, so a component says only what they don't (a using said twice is a warning).</summary>
+    internal static HashSet<string> Imports(string components)
+    {
+        var said = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in new[] { System.IO.Path.Combine(components, "_Imports.razor"), System.IO.Path.Combine(components, "..", "_Imports.razor") }.Where(File.Exists))
+        {
+            foreach (Match using_ in Using().Matches(File.ReadAllText(file)))
+            {
+                said.Add(using_.Groups[1].Value);
+            }
+        }
+        return said;
+    }
+
+    /// <summary>A name as words: OpenOrders is Open orders.</summary>
+    internal static string Words(string name)
+    {
+        var kebab = Kebab(name).Replace('-', ' ');
+        return char.ToUpperInvariant(kebab[0]) + kebab[1..];
+    }
+
+    internal static string Argument(ContractTypes.Member m) => char.ToLowerInvariant(m.Name[0]) + m.Name[1..];
+
+    internal static string Constraint(ContractTypes.Member m) => m.Type switch
+    {
+        "Guid" => ":guid",
+        "int" => ":int",
+        "long" => ":long",
+        _ => "",
+    };
+
+    internal static string RouteSample(ContractTypes.Member m) => m.Type switch
+    {
+        "Guid" => "00000000-0000-0000-0000-000000000001",
+        "int" or "long" => "1",
+        _ => "acme",
+    };
+
     private static readonly HashSet<string> Routable = new(StringComparer.Ordinal) { "string", "Guid", "int", "long" };
 
     [GeneratedRegex("^[A-Z][A-Za-z0-9]*$")]
@@ -169,6 +207,15 @@ internal static partial class GenerateLive
     internal sealed record Web(string Csproj, string Project, string Short)
     {
         public string Dir => Path.GetDirectoryName(Csproj)!;
+
+        /// <summary>Whether the web already declares a type of <paramref name="name"/>: a component in another folder, a class.</summary>
+        public bool Taken(string name) =>
+            Directory.EnumerateFiles(Dir, "*.*", SearchOption.AllDirectories)
+                .Where(f => !f.Contains($"{System.IO.Path.DirectorySeparatorChar}obj{System.IO.Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                    && !f.Contains($"{System.IO.Path.DirectorySeparatorChar}bin{System.IO.Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                    && !f.Contains($"{System.IO.Path.DirectorySeparatorChar}node_modules{System.IO.Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+                .Any(f => (f.EndsWith(".razor", StringComparison.Ordinal) && System.IO.Path.GetFileNameWithoutExtension(f) == name)
+                    || (f.EndsWith(".cs", StringComparison.Ordinal) && Regex.IsMatch(File.ReadAllText(f), $@"\b(class|record|struct|interface)\s+{Regex.Escape(name)}\b")));
 
         public static Web Choose(WebApp app, string? named)
         {
@@ -220,23 +267,6 @@ internal static partial class GenerateLive
 
         private string Display(string path) => System.IO.Path.GetRelativePath(app.Root, path).Replace(System.IO.Path.DirectorySeparatorChar, '/');
 
-        private static string Argument(ContractTypes.Member m) => char.ToLowerInvariant(m.Name[0]) + m.Name[1..];
-
-        private static string Constraint(ContractTypes.Member m) => m.Type switch
-        {
-            "Guid" => ":guid",
-            "int" => ":int",
-            "long" => ":long",
-            _ => "",
-        };
-
-        private static string RouteSample(ContractTypes.Member m) => m.Type switch
-        {
-            "Guid" => "00000000-0000-0000-0000-000000000001",
-            "int" or "long" => "1",
-            _ => "acme",
-        };
-
         private string Arguments => string.Join(", ", _route.Select(Argument));
 
         private string Parameters(string indent, bool required) => string.Join("\n\n", _route.Select(m =>
@@ -250,7 +280,7 @@ internal static partial class GenerateLive
             foreach (var (path, kind) in new[] { (PageFile, "page"), (fragment, "component"), (stream, "class") })
             {
                 var name = System.IO.Path.GetFileNameWithoutExtension(path);
-                if (File.Exists(path) || Taken(name))
+                if (File.Exists(path) || web.Taken(name))
                 {
                     throw new CliException($"{web.Project} already has a {kind} {name}; nothing was written. Fix: name the page another way "
                         + $"(dotnet levee generate live Open{page} --from {subscription.Name}), or move {name} aside first.");
@@ -294,29 +324,6 @@ internal static partial class GenerateLive
                 }
                 plan.Create(TestFile, Test(Files.RootNamespace(app.Tests)));
             }
-        }
-
-        /// <summary>Whether the web already declares a type of <paramref name="name"/>: a component in another folder, a class.</summary>
-        private bool Taken(string name) =>
-            Directory.EnumerateFiles(web.Dir, "*.*", SearchOption.AllDirectories)
-                .Where(f => !f.Contains($"{System.IO.Path.DirectorySeparatorChar}obj{System.IO.Path.DirectorySeparatorChar}", StringComparison.Ordinal)
-                    && !f.Contains($"{System.IO.Path.DirectorySeparatorChar}bin{System.IO.Path.DirectorySeparatorChar}", StringComparison.Ordinal)
-                    && !f.Contains($"{System.IO.Path.DirectorySeparatorChar}node_modules{System.IO.Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-                .Any(f => (f.EndsWith(".razor", StringComparison.Ordinal) && System.IO.Path.GetFileNameWithoutExtension(f) == name)
-                    || (f.EndsWith(".cs", StringComparison.Ordinal) && Regex.IsMatch(File.ReadAllText(f), $@"\b(class|record|struct|interface)\s+{Regex.Escape(name)}\b")));
-
-        /// <summary>What the web's _Imports.razor already say, so a component says only what they don't (a using said twice is a warning).</summary>
-        private static HashSet<string> Imports(string components)
-        {
-            var said = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var file in new[] { System.IO.Path.Combine(components, "_Imports.razor"), System.IO.Path.Combine(components, "..", "_Imports.razor") }.Where(File.Exists))
-            {
-                foreach (Match using_ in Using().Matches(File.ReadAllText(file)))
-                {
-                    said.Add(using_.Groups[1].Value);
-                }
-            }
-            return said;
         }
 
         private string PageMarkup() => $$"""
@@ -545,12 +552,6 @@ internal static partial class GenerateLive
             _ => n.ToString(CultureInfo.InvariantCulture),
         };
 
-        /// <summary>A name as words: OpenOrders is Open orders.</summary>
-        private static string Words(string name)
-        {
-            var kebab = Kebab(name).Replace('-', ' ');
-            return char.ToUpperInvariant(kebab[0]) + kebab[1..];
-        }
     }
 
     [GeneratedRegex(@"^\s*app\.MapLeveeWeb<\w+>\(\);", RegexOptions.Multiline)]

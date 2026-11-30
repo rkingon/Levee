@@ -4,10 +4,11 @@ using System.Xml.Linq;
 namespace Levee.Cli.Tests;
 
 /// <summary>
-/// What <c>new --web</c>, <c>generate web</c> and <c>generate live</c> write, built as the app builds it, on Levee's packages
-/// packed from this build, under the scaffold's own warnings as errors: two webs (one public) and the shared project, a live
-/// page in each over a subscription the app adds after them, LEVEE027 holding a shared element a web shows, and the webs'
-/// page tests passing against a stubbed platform, a push among them. With Node.js and pnpm (or corepack), the webs' one install at the app's root as dev makes it, then a
+/// What <c>new --web</c>, <c>generate web</c>, <c>generate live</c> and <c>generate action</c> write, built as the app builds
+/// it, on Levee's packages packed from this build, under the scaffold's own warnings as errors: two webs (one public) and the
+/// shared project, a live page in each over a subscription the app adds after them, a button on one's rows sending a write
+/// held to the row's version, LEVEE027 holding a shared element a web shows, and the webs' page tests passing against a
+/// stubbed platform, a push and a stale version among them. With Node.js and pnpm (or corepack), the webs' one install at the app's root as dev makes it, then a
 /// web's Vite build as its publish makes it: the shared element a chunk of its own, the scripts typechecked, and a listener
 /// misspelling what its event carries failing the build and the publish.
 /// </summary>
@@ -88,11 +89,22 @@ public sealed class ScaffoldWebTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(app, "src", "Acme.Billing.Contracts", "Notes", "NoteView.cs"), """
             namespace Acme.Billing.Contracts.Notes;
 
-            public sealed record NoteView(Guid Id, string Text, DateTimeOffset CreatedAt, IReadOnlyList<string> Tags);
+            public sealed record NoteView(Guid Id, string Text, DateTimeOffset CreatedAt, IReadOnlyList<string> Tags, uint Version);
             """, Ct);
         await Levee(app, "generate", "operation", "notes.watch", "WatchNotes", "--subscription", "--result", "NoteView", "--scoped-by", "Tenant", "--access", "member", "--summary", "A tenant's notes as they change.");
         await Levee(app, "generate", "operation", "notes.list", "ListNotes", "--result", "IReadOnlyList<NoteView>", "--scoped-by", "Tenant", "--access", "member", "--summary", "A tenant's notes.");
         await Levee(app, "generate", "live", "Notes", "--from", "WatchNotes", "--web", "Site");
+        // A button on each of its rows, sending a write held to the version the row showed: the operation generate operation
+        // writes, given the row's id and version.
+        await Levee(app, "generate", "operation", "notes.archive", "ArchiveNote", "--writes", "--idempotency", "idempotent", "--scoped-by", "Tenant", "--access", "member", "--summary", "Archives a note.");
+        await Edit(Path.Combine(app, "src", "Acme.Billing.Contracts", "Notes", "ArchiveNote.cs"), "ArchiveNote(string Tenant) : IOperation<Unit>, IScopedOperation\n{\n", """
+            ArchiveNote(string Tenant, Guid Id, uint Version) : IOperation<Unit>, IScopedOperation, IVersionedOperation<Guid>
+            {
+                uint IVersionedOperation.ExpectedVersion => Version;
+                Guid IVersionedOperation<Guid>.RootId => Id;
+
+            """);
+        await Levee(app, "generate", "action", "Archive", "--on", "Notes", "--operation", "ArchiveNote", "--web", "Site", "--confirm", "Archive this note?");
         await Levee(app, "generate", "operation", "health.ticks", "WatchTicks", "--subscription", "--result", "Pong", "--unscoped", "--access", "anyone", "--summary", "The platform's time as it passes.");
         await Levee(app, "generate", "operation", "health.recent", "RecentTicks", "--result", "IReadOnlyList<Pong>", "--unscoped", "--access", "anyone", "--summary", "The platform's last times.");
         await Levee(app, "generate", "live", "Ticks", "--from", "WatchTicks", "--web", "Admin");
@@ -115,10 +127,11 @@ public sealed class ScaffoldWebTests : IDisposable
         var results = Path.Combine(_dir, "results.xml");
         var tests = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
             "-class", "Acme.Billing.Tests.Site.SitePagesTests", "-class", "Acme.Billing.Tests.Admin.AdminPagesTests",
-            "-class", "Acme.Billing.Tests.Site.NotesPageTests", "-class", "Acme.Billing.Tests.Admin.TicksPageTests", "-xml", results], _steps.Next("web tests"), Ct);
+            "-class", "Acme.Billing.Tests.Site.NotesPageTests", "-class", "Acme.Billing.Tests.Admin.TicksPageTests", "-class", "Acme.Billing.Tests.Site.ArchiveActionTests",
+            "-xml", results], _steps.Next("web tests"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
         var ran = XDocument.Load(results).Descendants("test").ToList();
-        Assert.Equal(11, ran.Count);
+        Assert.Equal(15, ran.Count);
         Assert.All(ran, t => Assert.Equal("Pass", (string?)t.Attribute("result")));
 
         if (Node() is { } why)

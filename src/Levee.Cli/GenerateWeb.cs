@@ -691,6 +691,8 @@ internal static partial class GenerateWeb
         public static string Stub(string tests) => $$"""
             using System.Net;
             using System.Text;
+            using System.Text.Json;
+            using Levee;
 
             namespace {{tests}}.Webs;
 
@@ -700,7 +702,7 @@ internal static partial class GenerateWeb
             /// </summary>
             public sealed class StubPlatform : HttpMessageHandler
             {
-                private readonly Dictionary<string, string> _answers = new(StringComparer.Ordinal);
+                private readonly Dictionary<string, (HttpStatusCode Status, string Json)> _answers = new(StringComparer.Ordinal);
                 private readonly Dictionary<string, string> _streams = new(StringComparer.Ordinal);
 
                 /// <summary>Each call's operation, as notes.list; a subscription's opening as notes.watch/events.</summary>
@@ -709,8 +711,15 @@ internal static partial class GenerateWeb
                 /// <summary>Each call's Authorization, as the web forwarded it: null for a call that carried none.</summary>
                 public List<string?> Credentials { get; } = [];
 
+                /// <summary>What each operation was last sent, as the web's client wrote its input.</summary>
+                public Dictionary<string, string> Inputs { get; } = new(StringComparer.Ordinal);
+
                 /// <summary>What <paramref name="operation"/> answers from now on, as the platform writes it.</summary>
-                public void Answer(string operation, string json) => _answers[operation] = json;
+                public void Answer(string operation, string json) => _answers[operation] = (HttpStatusCode.OK, json);
+
+                /// <summary>What <paramref name="operation"/> is refused with from now on, as the platform writes its problem.</summary>
+                public void Refuse(string operation, Error error) =>
+                    _answers[operation] = ((HttpStatusCode)ProblemView.StatusOf(error.Kind), JsonSerializer.Serialize(ProblemView.From(error, "trace-1"), LeveeJson.Options));
 
                 /// <summary>
                 /// What <paramref name="subscription"/> streams from now on, its server-sent events as the platform writes them
@@ -723,13 +732,17 @@ internal static partial class GenerateWeb
                     var operation = request.RequestUri!.AbsolutePath.Replace("/ops/", "", StringComparison.Ordinal);
                     Sent.Add(operation);
                     Credentials.Add(request.Headers.Authorization?.ToString());
+                    Inputs[operation] = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
                     await Task.Delay(TimeSpan.FromMilliseconds(20), cancellationToken);
                     if (_streams.TryGetValue(operation, out var events))
                     {
                         return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(events, Encoding.UTF8, "text/event-stream") };
                     }
-                    return _answers.TryGetValue(operation, out var json)
-                        ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") }
+                    return _answers.TryGetValue(operation, out var answer)
+                        ? new HttpResponseMessage(answer.Status)
+                        {
+                            Content = new StringContent(answer.Json, Encoding.UTF8, answer.Status == HttpStatusCode.OK ? "application/json" : "application/problem+json"),
+                        }
                         : new HttpResponseMessage(HttpStatusCode.NotFound);
                 }
             }
