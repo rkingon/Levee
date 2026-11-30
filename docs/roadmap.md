@@ -27,6 +27,12 @@ Fixes from the alpha.5 published trial.
 - **Product events lead with what's already there:** built; staff left out by `WithoutSubjects(SubjectKind.Operator)`,
   and LEVEE119 refuses a subject's kind compared by its text.
 - **An API reference:** built, generated from each package's public API and XML docs.
+- **A read that makes a billed send stays a read:** built; its record is Levee's write, in its own transaction.
+- **A keyed vendor action tested alone:** built, `AdapterOperation.Enter()` in `Levee.Testing`, which only a test may
+  reference (LEVEE002).
+- **Oxbow's schema and grants from a Tool:** built, `LeveeJobsSchema` (`Levee.Oxbow`), which `dotnet levee db` prints.
+- **A child of a root that is its scope:** built, isolated on its key to the root, with no copy of the scope.
+- **An owner's bootstrap write across scopes:** built, `LeveeOwner.AcrossScopesAsync`, a Tool's alone (LEVEE018).
 
 ## 0.0.1-alpha.6
 
