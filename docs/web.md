@@ -196,9 +196,9 @@ Levee.Web's components wire htmx to a fragment and to the page's stream, and own
 | Component | Writes | For |
 |---|---|---|
 | `<HxRegion Get="@NoteList.For(Tenant)">` | `hx-get`, `hx-trigger="load"`, `hx-swap="morph:innerHTML"` | a part of the page that fetches itself into itself, so it stays the element that fetches, its trigger with it |
-| `<HxRegion ... Push="@NoteEvents.Changed">` | `sse-swap="notes"` (and `hx-get` on `load` without content) | the same, kept up to date by what its page's stream pushes, the fragment rendered on the server; its content is the first paint |
+| `<HxRegion ... Push="@NoteEvents.Changed">` | `sse-swap="notes"` | the same, kept up to date by what its page's stream pushes, the fragment rendered on the server; its content is the first paint, pushed again as the stream opens only if it changed since, and without content its stream fills it as it opens |
 | `<HxRegion ... Live="@NoteEvents.Changed">` | `hx-trigger="sse:notes"` (and `load` without content) | the same, fetched again on its page's stream's signal ([which, when](#live-pages)) |
-| `<HxLive Stream="@($"/{Tenant}/notes/live")">` | `hx-ext="sse"`, `sse-connect` | the page's one stream, which every region and feed inside follows |
+| `<HxLive Stream="@($"/{Tenant}/notes/live")">` | `hx-ext="sse"`, `sse-connect` | the page's one stream, which every region and feed inside follows; its URL says what each pushed region's first paint loaded (`levee-seen`) |
 | `<HxFeed Html="@ReplyEvents.Written">` | `sse-swap`, `hx-swap="beforeend"` | an element each piece of HTML the stream makes as it goes is added to the end of (a reply as it's written) |
 | `<HxForm Post="@SaveNote.For(Tenant)">` | `hx-post`, `hx-target="this"`, `hx-swap="outerHTML"` | a form answered in its own place, a 422 as a success; `On="sorted"` sends it on an element's event instead of its submit |
 | `<HxButton Post="@Archive.For(note.Id)" Confirm="...">` | `hx-post`, `hx-target` its region, `hx-swap="morph:innerHTML"` | a button that sends one thing and morphs the region it's in with what that region is after it |
@@ -824,7 +824,9 @@ dotnet levee generate live Notes --from WatchNotes          # --web Site when th
 - **The stream,** `NotesLive` (its `SseEvent`, `Changed`, and `MapNotesLive()`, mapped in `Program.cs` before the
   pages): `/notes/{tenant}/stream`, pushing the list on each change, as below.
 - **The page,** `/notes/{tenant}`: the list its first paint, inside an `<HxRegion Push>` inside the page's `<HxLive>`.
-- **A test** in the app's tests: the page renders the list, and a change the stubbed platform streams pushes it again.
+- **A test** in the app's tests: the page renders the list; its stream, opened as the page wrote it, sends nothing when
+  nothing changed, pushes the list again for a change the stubbed platform streams, and for a write between the page's
+  render and the stream's opening.
   Its fixtures are each item as the platform writes it, a value for every member the contract language allows (a
   nullable one too, a list one item, a nested record, a choice's first case, a value object's primitive); a member it
   can't make one of (a value object held to a pattern, a type Contracts doesn't declare) is a method the fixture calls,
@@ -847,9 +849,17 @@ The page opens it once, `<HxLive Stream="...">`, and a region inside follows its
 `<HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed">`, as [the page above](#you-write) does: its content
 is the first paint, and the stream pushes the list again when notes change.
 
-- **Opening it sends nothing.** What the subscription yields as it opens (its handler's read of what is, before it
-  follows its signals) is what the page rendered, so the stream skips it: the platform says where it ends
-  ([`following`](subscriptions.md#over-http)). A handler that watches no signals is following from its first item.
+- **Current from the moment it opens.** What the subscription yields as it opens (its handler's read of what is, before
+  it follows its signals) is skipped, up to where the platform says it follows
+  ([`following`](subscriptions.md#over-http)); a handler that watches no signals is following from its first item. The
+  page's first paint says on the stream's URL what each pushed region's fragment loaded (`levee-seen`, a digest of its
+  data, written by `<HxLive>` once the region's fragment has loaded), and once the subscription follows, the stream
+  renders each pushed fragment and sends it only if its data isn't what the page showed: a write that committed after
+  the page rendered and before the stream opened is shown, and nothing is sent when nothing did. It costs one render of
+  the fragment per open, as the page's caller. A pushed region with no content is filled by that same push, rather than
+  fetched beside the stream, whose fetch could read what's older than the stream's opening; a region that follows a
+  signal is signalled once, as it fetches what the stream can't render
+  ([the decision](decisions/web-fragments-pushed-over-the-stream.md)).
 - **A burst is one push.** Changes that come within `LeveeWebOptions.LiveCoalesce` (20 ms) of the first are sent once:
   one render, one swap, however many notes a write touched.
 - **Push, or fetch again.** A region's fragment is pushed when its URL is the page's for as long as the page is open (its
@@ -863,8 +873,8 @@ is the first paint, and the stream pushes the list again when notes change.
 - **One stream per page,** which every live element on it shares; a page that opens more is said in the console in
   development.
 - **Ended for a reason that may pass** (the platform out of reach), the browser opens it again after
-  `LeveeWebOptions.LiveRetry`, and the page is brought up to date once, since what changed meanwhile isn't known: a push,
-  or a signal. What commits between the page's render and its stream's opening shows with the next change.
+  `LeveeWebOptions.LiveRetry`, and the page is brought up to date once it follows, since what changed meanwhile isn't
+  known: a push, or a signal.
 - **Ended for good** (the caller signed out or lost access, at a recheck), its last event is `levee:closed` with the
   problem: the browser closes it rather than open it again, and `<levee-failure>` shows why. A push whose fragment is
   refused ends it the same way. The platform rechecks an open stream as it does any other

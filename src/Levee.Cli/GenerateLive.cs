@@ -413,8 +413,9 @@ internal static partial class GenerateLive
                     public static SseEvent Changed { get; } = new("{{Kebab(page)}}");
 
                     /// <summary>
-                    /// One stream per page, opened as the page's caller: what {{subscription.Name}} yields as it opens is what the page
-                    /// rendered, so it sends nothing for it; changes that come together are one push.
+                    /// One stream per page, opened as the page's caller: what {{subscription.Name}} yields as it opens is skipped, and
+                    /// once it follows the list is pushed only if it changed since the page's first paint; changes that come together
+                    /// are one push.
                     /// </summary>
                     public static IEndpointRouteBuilder Map{{LiveClass}}(this IEndpointRouteBuilder app)
                     {
