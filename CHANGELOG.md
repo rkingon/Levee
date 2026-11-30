@@ -397,7 +397,9 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   fragment a validation failure, the platform's or the web's own (`return Refuse("text", "...")`), is the form's
   `Refused`, answered 422, as `Http.Refuse` answers it. `Http` is the request, cascaded. A load runs once per component,
   so a parameter set again waits for it. What a live page's stream pushes renders through the same load. The async
-  lifecycle is sealed on it. A fragment that sends nothing stays a plain component.
+  lifecycle is sealed on it. A fragment that sends nothing stays a plain component. A post fragment that renders its
+  region's list after its write (the sample's `Pin`, `Archive`) now answers with what the write did, however slow: its
+  list loads only once the write has answered, which a browser test holds on all three engines.
 - **LEVEE036** (new), in a project that references `Levee.Web`: an override of `OnInitializedAsync` or
   `OnParametersSetAsync` on any component is refused, at the `.razor` line. Its `Fix:` is `Fragment<TData>` and its
   `LoadAsync`, and `OnInitialized` for a component that sends nothing. Levee.Web's sample, the docs' web and
