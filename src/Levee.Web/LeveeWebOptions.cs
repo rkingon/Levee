@@ -20,4 +20,32 @@ public sealed class LeveeWebOptions
 
     /// <summary>How long a browser waits to open a live page's stream again after it ended for a reason that may pass.</summary>
     public TimeSpan LiveRetry { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Whether a swap (a morph, a boosted navigation) and a navigation between pages animate as a view transition, where the
+    /// browser has them and the reader hasn't asked for less motion. Off, every page and swap changes at once.
+    /// </summary>
+    public bool ViewTransitions { get; set; } = true;
+
+    /// <summary>
+    /// How early the browser fetches the page a same-origin link goes to, before it's followed (Speculation Rules). Never a link
+    /// marked <c>data-no-prefetch</c> (or inside one), nor one htmx sends or boosts.
+    /// </summary>
+    public Prefetch Prefetch { get; set; } = Prefetch.Moderate;
+}
+
+/// <summary>How early a page's links are fetched before they're followed, as Speculation Rules' eagerness says it.</summary>
+public enum Prefetch
+{
+    /// <summary>Never: a link is fetched as it's followed.</summary>
+    None,
+
+    /// <summary>As the link is pressed (a pointer down or a touch).</summary>
+    Conservative,
+
+    /// <summary>As the pointer rests on the link, or it's pressed.</summary>
+    Moderate,
+
+    /// <summary>As soon as the browser judges the link likely to be followed, before any pointer reaches it.</summary>
+    Eager,
 }

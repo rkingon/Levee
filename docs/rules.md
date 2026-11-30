@@ -907,9 +907,11 @@ nowhere but the adapter's mapping.
 A Levee web renders every page on the server with Razor components' static rendering, swaps what changes with htmx, and
 gives what needs the browser a light-DOM element. An interactive render mode (`@rendermode`, `RenderMode.InteractiveServer`,
 `AddInteractiveServerComponents`, WebAssembly, Auto) or Blazor's script (`blazor.web.js`) moves rendering to a circuit or
-the browser: state the server no longer holds, a second way to do everything, and a socket per tab. Razor Pages and MVC
-views (`.cshtml`, `AddRazorPages`, `AddControllersWithViews`) are a second page model beside the components. Held only in a
-project that references Levee.Web.
+the browser: state the server no longer holds, a second way to do everything, and a socket per tab. Streaming rendering
+(`[StreamRendering]`, in a `.razor` file's `@attribute` or on a component's class) sends what a page renders after its
+first await as an update only Blazor's script applies, so in a Levee web, which loads none, the page shows its
+placeholder for good. Razor Pages and MVC views (`.cshtml`, `AddRazorPages`, `AddControllersWithViews`) are a second page
+model beside the components. Held only in a project that references Levee.Web.
 
 ```csharp
 // Wrong: a circuit per tab, rendering where the server can't see it
@@ -928,6 +930,14 @@ app.MapLeveeWeb<App>();
 
 @* Right: the server renders, htmx asks it again *@
 <button hx-post="/notes" hx-target="#notes" hx-swap="beforeend">Add</button>
+```
+
+```razor
+@* Wrong: the report streams in after </html>, where nothing applies it *@
+@attribute [StreamRendering]
+
+@* Right: the page is sent at once, and the report asks for itself once it's shown *@
+<section hx-get="/reports/sales" hx-trigger="load"><p>Counting...</p></section>
 ```
 
 ## LEVEE026: A web's styles are Tailwind's, linked in the head

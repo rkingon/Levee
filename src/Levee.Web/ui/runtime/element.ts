@@ -1,9 +1,20 @@
+import { declareOwned } from './owned.ts';
+import { watched } from './watch.ts';
+
 /**
  * A web's script: a light-DOM custom element around markup the server rendered, which it enhances and never renders. Each
  * connection has one AbortController: every listener, timer and observer made through it ends when the element leaves the
- * page, however it leaves (a swap, a morph that moves it, a history restore), so nothing it set up outlives it.
+ * page, however it leaves (a swap, a history restore, a morph that replaces it), so nothing it set up outlives it. A move
+ * within the page isn't leaving it, where the browser can tell (moveBefore, which a morph uses).
  */
 export abstract class LeveeElement extends HTMLElement {
+  /**
+   * What the element, or a library it hosts, owns, which a morph leaves as the browser has it: `'children'` (a chart's
+   * canvas, a picker's popup), or the attributes it sets (`'hidden aria-expanded'`), as `data-client-owned` names them. It's
+   * written into the element's `data-client-owned` as it connects.
+   */
+  static readonly owns: string = '';
+
   #connection: AbortController | null = null;
 
   /** This connection's signal: aborted as the element leaves the page. */
@@ -14,14 +25,24 @@ export abstract class LeveeElement extends HTMLElement {
 
   connectedCallback(): void {
     this.#connection?.abort();
-    this.#connection = new AbortController();
-    this.connected(this.#connection.signal);
+    const connection = new AbortController();
+    this.#connection = connection;
+    declareOwned(this);
+    if (import.meta.env.DEV) watched(this, () => this.connected(connection.signal));
+    else this.connected(connection.signal);
   }
 
   disconnectedCallback(): void {
     this.#connection?.abort();
     this.#connection = null;
   }
+
+  /**
+   * Moved within the page by moveBefore (a morph reordering what it matched), where the browser has it: the element never
+   * left, so its connection, and what a library built in it, are kept. Where it doesn't, a move is a disconnect and a
+   * connect: the connection ends and `connected` runs again.
+   */
+  connectedMoveCallback(): void {}
 
   /** What the element does while it's on the page; everything it sets up takes `signal`, or goes through the helpers below. */
   protected abstract connected(signal: AbortSignal): void;

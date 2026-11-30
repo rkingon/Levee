@@ -207,6 +207,7 @@ public sealed class MessageTests
         Assert.Contains("export default class XName extends LeveeElement", Fix("LEVEE025", "makes this web interactive"), StringComparison.Ordinal);
         Assert.Contains("LeveeResults.Fragment<T>()", Fix("LEVEE025", "makes this web interactive"), StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeWeb<App>()", Fix("LEVEE025", "Razor Pages or MVC view"), StringComparison.Ordinal);
+        Assert.Contains("hx-trigger=\"load\"", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
         Assert.Contains("ui/src/main.css, under @layer components", Fix("LEVEE026", "is scoped CSS"), StringComparison.Ordinal);
         Assert.Contains("@import \"./money.css\";", Fix("LEVEE026", "a stylesheet, from a script"), StringComparison.Ordinal);
         Assert.StartsWith("Fix: add ui/src/elements/{0}.ts (in the app's shared Web project when more than one web shows it), export default class {2} extends LeveeElement", Fix("LEVEE027", "nothing ever defines it"), StringComparison.Ordinal);

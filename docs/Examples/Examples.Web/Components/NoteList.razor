@@ -6,8 +6,8 @@
         <li class="rounded-card bg-card p-4 text-card-foreground shadow-card">
             <p>@note.Text</p>
             @* begin-snippet: web-element-markup *@
-            @* The server renders the time; <x-ago> says it relative to now. A morph leaves what the element wrote. *@
-            <x-ago data-client-owned="children" class="text-sm text-muted-foreground">
+            @* The server renders the time; <x-ago> says it relative to now, and owns what it wrote, so a morph leaves it. *@
+            <x-ago class="text-sm text-muted-foreground">
                 <time datetime="@note.CreatedAt.ToString("O", CultureInfo.InvariantCulture)">@note.CreatedAt.ToString("u", CultureInfo.InvariantCulture)</time>
             </x-ago>
             @* end-snippet *@

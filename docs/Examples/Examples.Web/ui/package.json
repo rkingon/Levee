@@ -4,12 +4,15 @@
   "type": "module",
   "packageManager": "pnpm@10.34.9",
   "dependencies": {
+    "chart.js": "4.6.2",
     "htmx-ext-sse": "2.2.4",
     "htmx.org": "2.0.11",
-    "idiomorph": "0.8.0"
+    "idiomorph": "0.8.0",
+    "sortablejs": "1.15.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
+    "@types/sortablejs": "1.15.9",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vite": "8.3.5"

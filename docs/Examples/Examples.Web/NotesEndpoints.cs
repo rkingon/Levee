@@ -17,6 +17,10 @@ internal static class NotesEndpoints
             LeveeResults.Answer(await platform.SendAsync(new ListNotes(tenant), ct), notes => LeveeResults.Fragment<NoteList>(new { Notes = notes })));
         // end-snippet
 
+        // The activity page's chart, which it asks for once it's shown, so the page never waits on the platform.
+        app.MapGet("/{tenant}/notes/activity", async (string tenant, LeveeClient platform, CancellationToken ct) =>
+            LeveeResults.Answer(await platform.SendAsync(new ListNotes(tenant), ct), notes => LeveeResults.Fragment<NoteActivity>(new { Notes = notes })));
+
         // begin-snippet: web-form
         // Refused by the web or by the platform, the form comes back as it was sent, answered 422, saying what's wrong.
         app.MapPost("/{tenant}/notes", async (string tenant, [FromForm] Guid id, [FromForm] string? text, LeveeClient platform, HttpResponse response,

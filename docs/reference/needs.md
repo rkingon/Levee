@@ -192,7 +192,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ### Script a page runs in the browser (a picker, a relative time, a menu)
 
-- `ViteAssets`: A light-DOM element around markup the server rendered: ui/src/elements/x-name.ts default-exporting class XName extends LeveeElement, its work in connected(signal) through this.on, this.every and this.later, so it ends with the connection. The loader defines it the first time a page shows &lt;x-name>. It renders no HTML and fetches nothing (htmx does); what the client changes and a morph must keep, it names in data-client-owned. ([Webs: Scripts as elements](../web.md#scripts-as-elements))
+- `ViteAssets`: A light-DOM element around markup the server rendered: ui/src/elements/x-name.ts default-exporting class XName extends LeveeElement, its work in connected(signal) through this.on, this.every and this.later, so it ends with the connection. The loader defines it the first time a page shows &lt;x-name>. It renders no HTML and fetches nothing (htmx does); what it, or a library it hosts, builds and a morph must keep, its class declares: static override readonly owns = 'children' (or the attributes it sets). ([Webs: Scripts as elements](../web.md#scripts-as-elements))
 
 ### Seeing what the platform serves (every operation, its input, result and errors)
 

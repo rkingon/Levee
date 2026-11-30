@@ -1,14 +1,12 @@
 import htmx from 'htmx.org';
 import { Idiomorph } from 'idiomorph';
+import { owned } from './owned.ts';
+import { morphing, removing, watchSwaps } from './watch.ts';
 
-/**
- * What a morph leaves alone: the attributes an element names in `data-client-owned` (`hidden aria-expanded`), and its
- * children when it names `children`. The server renders the rest, so a morph brings everything else to what it rendered.
- * One policy for every element, so none fights the morph with an observer of its own.
+/*
+ * A morph leaves what the client owns (owned.ts) and brings everything else to what the server rendered: one policy for
+ * every element, so none fights the morph with an observer of its own.
  */
-const OWNED = 'data-client-owned';
-
-const owned = (element: Element): Set<string> => new Set((element.getAttribute(OWNED) ?? '').split(/\s+/).filter((name) => name.length > 0));
 
 /** The server's attributes on `to`, but for those it owns. */
 function syncAttributes(to: Element, from: Element): void {
@@ -24,9 +22,14 @@ function syncAttributes(to: Element, from: Element): void {
 const callbacks = {
   beforeAttributeUpdated: (name: string, element: Element): boolean => !owned(element).has(name),
   beforeNodeMorphed: (old: Node, next: Node): boolean => {
+    if (import.meta.env.DEV) morphing(old, next);
     if (!(old instanceof Element) || !owned(old).has('children')) return true;
     if (next instanceof Element) syncAttributes(old, next);
     return false;
+  },
+  beforeNodeRemoved: (node: Node): boolean => {
+    if (import.meta.env.DEV) removing(node);
+    return true;
   },
 };
 
@@ -69,6 +72,7 @@ const morphHere = (element: Element): boolean => {
  * reads the element, and, in development, its swap refused.
  */
 export function holdMorphs(): void {
+  if (import.meta.env.DEV) watchSwaps();
   document.addEventListener('htmx:afterProcessNode', (event) => {
     const element = (event as CustomEvent<{ elt: Element }>).detail.elt;
     const swap = element.getAttribute('hx-swap') ?? '';
