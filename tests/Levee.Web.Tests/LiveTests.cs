@@ -2,15 +2,19 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Levee.Client;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using WebSample.Contracts;
 
 namespace Levee.Web.Tests;
 
 /// <summary>
-/// A live page follows a subscription through the platform's client: what it yields as it opens is what the page shows
-/// already, and what changes after is pushed, rendered as the page's caller, or signalled, once for a burst.
+/// A live page follows a subscription through the platform's client: what it yields as it opens is skipped, what changed
+/// since the page's first paint is pushed once it follows (and nothing when nothing did), and what changes after is pushed,
+/// rendered as the page's caller, or signalled, once for a burst.
 /// </summary>
 public sealed class LiveTests
 {
@@ -21,6 +25,12 @@ public sealed class LiveTests
     private const string Following = "event: following\ndata:\n\n";
 
     private const string NotesJson = """[{"id":"5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"Ship it","createdAt":"2026-11-29T09:00:00Z"}]""";
+
+    private const string WrittenSinceJson = """[{"id":"5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"Ship it","createdAt":"2026-11-29T09:00:00Z"},{"id":"9a2e0c1b-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"Written since","createdAt":"2026-11-29T09:05:00Z"}]""";
+
+    /// <summary>What a page whose list loaded <paramref name="json"/> says it showed, on its stream's URL.</summary>
+    private static Action<HttpRequest> Showed(string json) => request => request.QueryString = new QueryString(
+        $"?{FirstPaint.Key}={Uri.EscapeDataString($"notes:{FirstPaint.Digest<IReadOnlyList<NoteView>>(JsonSerializer.Deserialize<List<NoteView>>(json, LeveeJson.Options)!)}")}");
 
     private static async Task<(string Body, HttpContext Http, FakePlatform Platform)> Stream(string events, Func<LeveeClient, IResult> live,
         Action<HttpRequest>? request = null, Func<HttpRequestMessage, HttpResponseMessage>? answer = null)
@@ -41,17 +51,130 @@ public sealed class LiveTests
     private static int Count(string body, string what) => Regex.Count(body, Regex.Escape(what));
 
     [Fact]
-    public async Task What_it_yields_as_it_opens_the_page_has_so_opening_it_sends_nothing()
+    public async Task Opened_by_a_page_that_shows_what_is_it_sends_nothing()
     {
         var (body, http, platform) = await Stream("event: keepalive\ndata:\n\n" + Note("1") + Note("2") + Following,
-            client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)));
+            client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)), Showed(NotesJson));
 
         Assert.Equal("text/event-stream", http.Response.ContentType);
         Assert.Contains("retry: 5000", body, StringComparison.Ordinal);
         // An id, which the browser sends back as it opens the stream again itself.
         Assert.Contains("id: levee", body, StringComparison.Ordinal);
         Assert.DoesNotContain("event: notes", body, StringComparison.Ordinal);
-        Assert.Equal("/ops/notes.watch/events", Assert.Single(platform.Sent).RequestUri!.AbsolutePath);
+        // What it opened with is skipped; the list is read once, as it follows, to know the page is current.
+        Assert.Equal(["/ops/notes.watch/events", "/ops/notes.list"], platform.Sent.Select(r => r.RequestUri!.AbsolutePath));
+    }
+
+    [Fact]
+    public async Task What_committed_between_the_pages_render_and_the_streams_opening_is_pushed_once_it_follows()
+    {
+        var (body, _, _) = await Stream(Note("1") + Following, client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)),
+            Showed(NotesJson), answer: _ => FakePlatform.Json(WrittenSinceJson));
+
+        Assert.Equal(1, Count(body, "event: notes"));
+        Assert.Contains("<li>Written since</li>", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_page_that_says_nothing_of_what_it_showed_is_pushed_once_as_the_stream_follows()
+    {
+        var (body, _, _) = await Stream(Note("1") + Following, client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)));
+
+        Assert.Equal(1, Count(body, "event: notes"));
+    }
+
+    [Fact]
+    public async Task Catching_up_and_a_change_that_comes_with_it_are_one_push()
+    {
+        var (body, _, platform) = await Stream(Note("1") + Following + Note("2"), client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)),
+            Showed(NotesJson));
+
+        // The change sends it, whatever the page showed: one render, one push.
+        Assert.Equal(1, Count(body, "event: notes"));
+        Assert.Equal(["/ops/notes.watch/events", "/ops/notes.list"], platform.Sent.Select(r => r.RequestUri!.AbsolutePath));
+    }
+
+    [Fact]
+    public async Task Following_with_no_item_still_catches_the_page_up()
+    {
+        // The platform's stream held open after it follows, with nothing more to say.
+        var held = new System.IO.Pipelines.Pipe();
+        await held.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes(Note("1") + Following), TestContext.Current.CancellationToken);
+        var platform = new FakePlatform(r => r.RequestUri!.AbsolutePath.EndsWith("/events", StringComparison.Ordinal)
+            ? new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(held.Reader.AsStream()) { Headers = { ContentType = new("text/event-stream") } } }
+            : FakePlatform.Json(WrittenSinceJson));
+        var client = platform.Client(LeveeCatalog.Catalog);
+        var http = Http.Context(services: s => s.AddSingleton(client));
+        var body = new Heard("event: notes");
+        http.Response.Body = body;
+        Showed(NotesJson)(http.Request);
+        using var ended = new CancellationTokenSource();
+        http.RequestAborted = ended.Token;
+
+        var streaming = client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)).ExecuteAsync(http);
+        await body.Written.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await ended.CancelAsync();
+        await held.Writer.CompleteAsync();
+        await streaming;
+
+        Assert.Contains("<li>Written since</li>", Http.Body(http), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_pages_first_paint_says_on_its_streams_url_what_its_pushed_region_loaded()
+    {
+        var platform = new FakePlatform(_ => FakePlatform.Json(NotesJson));
+        var html = await RenderPageAsync(platform.Client(LeveeCatalog.Catalog), b =>
+        {
+            b.OpenComponent<PushedNotes>(0);
+            b.AddComponentParameter(1, nameof(PushedNotes.Tenant), "acme");
+            b.CloseComponent();
+        });
+
+        var digest = FirstPaint.Digest<IReadOnlyList<NoteView>>(JsonSerializer.Deserialize<List<NoteView>>(NotesJson, LeveeJson.Options)!);
+        Assert.Contains($"sse-connect=\"/acme/notes/live?levee-seen=notes%3A{digest}\"", html, StringComparison.Ordinal);
+        Assert.Contains("<ul data-tenant=\"acme\"><li>Ship it</li></ul>", html, StringComparison.Ordinal);
+        Assert.Single(platform.Sent);
+    }
+
+    [Fact]
+    public async Task A_region_whose_content_isnt_its_fragment_says_nothing_so_its_stream_pushes_it()
+    {
+        var html = await RenderPageAsync(new FakePlatform(_ => FakePlatform.Json(NotesJson)).Client(LeveeCatalog.Catalog), b => b.AddMarkupContent(0, "<ul></ul>"));
+
+        Assert.Contains("sse-connect=\"/acme/notes/live\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_pushed_region_with_no_content_on_a_live_page_is_filled_by_its_stream_not_fetched()
+    {
+        var html = await RenderPageAsync(new FakePlatform(_ => FakePlatform.Json(NotesJson)).Client(LeveeCatalog.Catalog), null);
+
+        Assert.Contains("<div sse-swap=\"notes\" hx-swap=\"morph:innerHTML\" hx-ext=\"morph\" data-levee-region></div>", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_digest_is_of_the_data_as_the_wire_writes_it()
+    {
+        IReadOnlyList<NoteView> one = JsonSerializer.Deserialize<List<NoteView>>(NotesJson, LeveeJson.Options)!;
+        IReadOnlyList<NoteView> again = JsonSerializer.Deserialize<List<NoteView>>(NotesJson, LeveeJson.Options)!;
+        IReadOnlyList<NoteView> two = JsonSerializer.Deserialize<List<NoteView>>(WrittenSinceJson, LeveeJson.Options)!;
+
+        Assert.Equal(FirstPaint.Digest(one), FirstPaint.Digest(again));
+        Assert.NotEqual(FirstPaint.Digest(one), FirstPaint.Digest(two));
+        Assert.Equal(new Dictionary<string, string> { ["notes"] = "abc", ["a:b"] = "def" }, FirstPaint.Read(new(["notes:abc", "a:b:def", "nothing", "empty:"])));
+    }
+
+    [Fact]
+    public void Regions_following_one_event_that_showed_different_data_leave_it_unsaid()
+    {
+        var page = new FirstPaint(() => { });
+
+        page.Showed(Notes, "a");
+        page.Showed(new SseEvent("tally"), "t");
+        Assert.Equal("/live?levee-seen=notes%3Aa&levee-seen=tally%3At", page.Url("/live"));
+        page.Showed(Notes, "b");
+        Assert.Equal("/live?x=1&levee-seen=tally%3At", page.Url("/live?x=1"));
     }
 
     [Fact]
@@ -161,6 +284,64 @@ public sealed class LiveTests
 
         Assert.Equal(401, http.Response.StatusCode);
         Assert.Equal("", Http.Body(http));
+    }
+
+    /// <summary>A page whose <see cref="HxLive"/> holds one pushed region, its content <paramref name="content"/>.</summary>
+    private static async Task<string> RenderPageAsync(LeveeClient client, RenderFragment? content)
+    {
+        await using var services = new ServiceCollection().AddSingleton(client).BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(services, NullLoggerFactory.Instance);
+        void Region(RenderTreeBuilder b)
+        {
+            b.OpenComponent<HxRegion>(0);
+            b.AddComponentParameter(1, nameof(HxRegion.Get), List);
+            b.AddComponentParameter(2, nameof(HxRegion.Push), (SseEvent?)Notes);
+            if (content is not null)
+            {
+                b.AddComponentParameter(3, nameof(HxRegion.ChildContent), content);
+            }
+            b.CloseComponent();
+        }
+        return await renderer.Dispatcher.InvokeAsync(async () => (await renderer.RenderComponentAsync<HxLive>(ParameterView.FromDictionary(new Dictionary<string, object?>
+        {
+            [nameof(HxLive.Stream)] = "/acme/notes/live",
+            [nameof(HxLive.ChildContent)] = (RenderFragment)Region,
+        }))).ToHtmlString());
+    }
+
+    /// <summary>A response's body that says when <paramref name="awaited"/> has been written to it.</summary>
+    private sealed class Heard(string awaited) : MemoryStream
+    {
+        private readonly TaskCompletionSource _written = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Lock _gate = new();
+
+        public Task Written => _written.Task;
+
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            lock (_gate)
+            {
+                base.Write(buffer.ToArray(), 0, buffer.Length);
+                if (System.Text.Encoding.UTF8.GetString(GetBuffer(), 0, (int)Length).Contains(awaited, StringComparison.Ordinal))
+                {
+                    _written.TrySetResult();
+                }
+            }
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            Write(buffer.AsSpan(offset, count));
+            return Task.CompletedTask;
+        }
     }
 
     private static string Closed(string body) =>

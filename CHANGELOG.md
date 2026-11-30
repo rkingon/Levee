@@ -555,6 +555,18 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   raced on it and one came back incomplete. Projects that reference one with static web assets are analyzed one at a
   time; the rest still run side by side. Its test holds every project's usual `bin` and `obj` untouched, the shared
   library's included.
+- **A live page is current from the moment its stream opens.** A write that committed after the page's first paint but
+  before its stream opened stayed invisible until another write, in Chromium and WebKit, and the generated tests passed
+  over it. Now a pushed region's first paint tells `<HxLive>` a digest of the data its fragment loaded, which it writes
+  on the stream's URL (`levee-seen`); once the subscription follows (the platform's `following`, now heard as it comes,
+  not with the next item), the stream renders each pushed fragment as the page's caller and pushes it only if its data
+  changed: one render per open, no push when nothing did, coalesced with a change that comes with it. A pushed region
+  with no content is filled by that push rather than fetched on load, whose answer could be older; a signal is sent
+  once as the stream follows; a stream opened again brings the page up to date once it follows, not before it watches.
+  `generate live`'s test opens the stream as the page wrote it and covers a write between the two; Levee.Web's sample
+  paints its list first (and `/later` is filled by its stream), and a browser test holds the stream's opening, writes,
+  and sees the write appear in Chromium, Firefox and WebKit
+  ([the decision](docs/decisions/web-fragments-pushed-over-the-stream.md)).
 - `dotnet levee dev` runs from the app's real path, as `check` does: through a link (macOS's `/tmp` and `/var`) Razor
   named a web's components by a path the build didn't share, and its webs didn't compile.
 - **A rule's `Fix:` fits the code it fixes, not only the compiler.** A trial pasted LEVEE035's `<HxForm Post="@PingAnswer.For()">`

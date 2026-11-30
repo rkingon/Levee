@@ -50,17 +50,16 @@ public sealed class BrowserTests(BuiltSample built, Browsers browsers)
         var page = sample.Page;
         var region = page.Locator("[data-levee-region]");
 
-        var answered = page.WaitForResponseAsync(r => r.Request.Method == "GET" && new Uri(r.Url).AbsolutePath == "/notes");
-        await page.GotoAsync("/");
+        // A page with no first paint: sent at once, its stream fills the list once it's read.
+        await page.GotoAsync("/later");
         await Expect(region).ToBeEmptyAsync();
-        var response = await answered;
-        var fragment = (await response.TextAsync()).Trim();
+        await Expect(region.Locator("> ul#notes > li")).ToHaveCountAsync(1);
 
-        Assert.Equal(200, response.Status);
+        var fragment = (await region.InnerHTMLAsync()).Trim();
         Assert.StartsWith("<ul id=\"notes\"", fragment, StringComparison.Ordinal);
         Assert.EndsWith("</ul>", fragment, StringComparison.Ordinal);
         Assert.DoesNotContain("blazor-ssr", fragment, StringComparison.Ordinal);
-        await Expect(region.Locator("> ul#notes > li")).ToHaveCountAsync(1);
+        Assert.DoesNotContain(sample.Requests, r => r.StartsWith("GET /notes", StringComparison.Ordinal) && !r.StartsWith("GET /notes/live", StringComparison.Ordinal));
         await Expect(region).ToContainTextAsync("Ship it");
         await Expect(page.Locator("[data-failure]")).ToBeHiddenAsync();
         Assert.Empty(sample.Thrown);
@@ -88,15 +87,43 @@ public sealed class BrowserTests(BuiltSample built, Browsers browsers)
     {
         await using var sample = await OpenAsync(engine);
         var page = sample.Page;
+        await page.AddInitScriptAsync("addEventListener('htmx:sseBeforeMessage', () => { window.pushed = (window.pushed ?? 0) + 1; });");
         await page.GotoAsync("/");
         await Expect(page.Locator("#notes > li")).ToHaveCountAsync(1);
         await sample.Platform.Opened;
         var before = sample.Requests.Count;
+        // The stream reads the list as it follows: the page shows it already, so it's sent nothing.
+        await Until(() => sample.Platform.Listed == 2);
+        await page.WaitForTimeoutAsync(200);
+        Assert.Equal(0, await page.EvaluateAsync<int>("() => window.pushed ?? 0"));
 
         await sample.Platform.ChangeElsewhereAsync(notes => notes.Add(new NoteView(Guid.NewGuid(), "Written in another tab", DateTimeOffset.UtcNow)));
 
         await Expect(page.Locator("#notes > li")).ToHaveCountAsync(2);
         await Expect(page.Locator("#notes")).ToContainTextAsync("Written in another tab");
+        Assert.Empty(sample.Requests.Skip(before));
+        Assert.Empty(sample.Thrown);
+        Assert.Empty(sample.Logged);
+    }
+
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_write_between_the_pages_first_paint_and_its_streams_opening_shows_with_no_other_write(string engine)
+    {
+        var platform = new BrowserPlatform();
+        platform.HoldStreams();
+        await using var sample = await OpenAsync(engine, platform);
+        var page = sample.Page;
+        await page.GotoAsync("/");
+        await Expect(page.Locator("#notes > li")).ToHaveCountAsync(1);
+        await platform.Watching;
+        var before = sample.Requests.Count;
+
+        // Committed after the page rendered, before its subscription watches: no stream hears of it.
+        await platform.ChangeElsewhereAsync(notes => notes.Add(new NoteView(Guid.NewGuid(), "Written as the stream opened", DateTimeOffset.UtcNow)));
+        platform.ReleaseStreams();
+
+        await Expect(page.Locator("#notes > li")).ToHaveCountAsync(2);
+        await Expect(page.Locator("#notes")).ToContainTextAsync("Written as the stream opened");
         Assert.Empty(sample.Requests.Skip(before));
         Assert.Empty(sample.Thrown);
         Assert.Empty(sample.Logged);
@@ -193,8 +220,7 @@ public sealed class BrowserTests(BuiltSample built, Browsers browsers)
     [InlineData("webkit")]
     public async Task A_navigation_between_pages_and_a_boosted_one_each_run_their_view_transition_to_the_end(string engine)
     {
-        // The region's list answers once a transition is over, so its own swap's transition doesn't cut the navigation's short.
-        await using var sample = await OpenAsync(engine, new BrowserPlatform { ListDelay = TimeSpan.FromSeconds(1) });
+        await using var sample = await OpenAsync(engine);
         var page = sample.Page;
         // What the page a navigation arrives at does with the transition the page it left started.
         await page.AddInitScriptAsync($"addEventListener('pagereveal', e => {{ window.revealed = ({Ended})(e.viewTransition); }}, {{ once: true }});");
@@ -230,6 +256,15 @@ public sealed class BrowserTests(BuiltSample built, Browsers browsers)
         Assert.Empty(sample.Thrown);
         // WebKit's own note of a link the pointer rested on, prefetched only over HTTPS, is all it logs.
         Assert.All(sample.Logged, line => Assert.StartsWith("Prefetch request denied: URL must be secure", line, StringComparison.Ordinal));
+    }
+
+    private static async Task Until(Func<bool> done)
+    {
+        for (var waited = 0; !done(); waited += 20)
+        {
+            Assert.True(waited < 10_000, "It didn't come.");
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
     }
 
     /// <summary>The URL `act` made the page post to.</summary>

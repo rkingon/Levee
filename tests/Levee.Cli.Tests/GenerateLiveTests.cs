@@ -75,6 +75,9 @@ public sealed class GenerateLiveTests : IDisposable
         var test = Read("tests", "Acme.Billing.Tests", "Site", "NotesPageTests.cs");
         Assert.Contains("_platform.Stream(\"notes.watch\", Changes);", test, StringComparison.Ordinal);
         Assert.Contains("Assert.Contains(\"<dd>Text 2</dd>\", stream, StringComparison.Ordinal);", test, StringComparison.Ordinal);
+        // The stream opened as the page wrote it: a write between the two is pushed as it opens, and nothing when there's none.
+        Assert.Contains("A_write_between_the_pages_render_and_its_streams_opening_is_pushed_as_it_opens()", test, StringComparison.Ordinal);
+        Assert.Contains("_platform.Stream(\"notes.watch\", Opening);", test, StringComparison.Ordinal);
         Assert.Contains("\"text\":\"Text 1\",\"createdAt\":\"2026-11-29T09:00:00+00:00\"", test, StringComparison.Ordinal);
         Assert.Contains("public void Stream(string subscription, string events)", Read("tests", "Acme.Billing.Tests", "Webs", "StubPlatform.cs"), StringComparison.Ordinal);
         Assert.Contains("open /notes/acme", output, StringComparison.Ordinal);

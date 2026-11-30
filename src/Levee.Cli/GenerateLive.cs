@@ -61,7 +61,10 @@ internal static partial class GenerateLive
         : $"private static string {name} => {expression};";
 
     /// <summary>A subscription's stream as the platform writes it: its opening read, its end, then a change.</summary>
-    internal static string Events(string opening, string change) => $"data: {opening}\n\nevent: following\ndata:\n\ndata: {change}\n\n";
+    internal static string Events(string opening, string change) => Opened(opening) + $"data: {change}\n\n";
+
+    /// <summary>A subscription's stream as the platform writes it when nothing changes: its opening read, and its end.</summary>
+    internal static string Opened(string opening) => $"data: {opening}\n\nevent: following\ndata:\n\n";
 
     /// <summary>The line <c>generate web</c> and <c>generate operation --subscription</c> end with: the command that writes a live page.</summary>
     internal static string Hint(WebApp app, string? web, string? subscription = null)
@@ -410,8 +413,9 @@ internal static partial class GenerateLive
                     public static SseEvent Changed { get; } = new("{{Kebab(page)}}");
 
                     /// <summary>
-                    /// One stream per page, opened as the page's caller: what {{subscription.Name}} yields as it opens is what the page
-                    /// rendered, so it sends nothing for it; changes that come together are one push.
+                    /// One stream per page, opened as the page's caller: what {{subscription.Name}} yields as it opens is skipped, and
+                    /// once it follows the list is pushed only if it changed since the page's first paint; changes that come together
+                    /// are one push.
                     /// </summary>
                     public static IEndpointRouteBuilder Map{{LiveClass}}(this IEndpointRouteBuilder app)
                     {
@@ -471,6 +475,7 @@ internal static partial class GenerateLive
                 ? $"""Assert.DoesNotContain("Nothing yet.", {haystack}, StringComparison.Ordinal);"""
                 : $"""Assert.Contains("<dd>{Plain(marker, n)}</dd>", {haystack}, StringComparison.Ordinal);""";
             return $$""""
+                using System.Net;
                 using Levee.Client;
                 using Microsoft.AspNetCore.Hosting;
                 using Microsoft.AspNetCore.Mvc.Testing;
@@ -482,7 +487,8 @@ internal static partial class GenerateLive
 
                 /// <summary>
                 /// The {{page}} page as a browser gets it, through the web's own composition, against a platform stubbed on the wire: its
-                /// first paint the list {{listName}} answers, and a change {{watchName}} streams pushing the list rendered again.
+                /// first paint the list {{listName}} answers, its stream pushing the list rendered again for a change {{watchName}}
+                /// streams, and for what changed between the page's render and the stream's opening, and nothing when nothing did.
                 /// </summary>
                 public sealed class {{page}}PageTests : IAsyncDisposable
                 {
@@ -492,6 +498,9 @@ internal static partial class GenerateLive
 
                     // What {{watchName}} streams: its opening read (an item the page rendered), its end, then a change.
                     {{Fixture("Changes", Events(Item(1), Item(2)))}}
+
+                    // What {{watchName}} streams when nothing changes after it opens.
+                    {{Fixture("Opening", Opened(Item(1)))}}
 
                     private readonly StubPlatform _platform = new();
                     private readonly WebApplicationFactory<{{web.Project}}.Entry> _web;
@@ -515,23 +524,54 @@ internal static partial class GenerateLive
                         var page = await _web.CreateClient().GetStringAsync("{{SamplePath}}", Ct);
 
                         {{Shows("page", 1)}}
-                        Assert.Contains("sse-connect=\"{{SamplePath}}/stream\"", page, StringComparison.Ordinal);
+                        // The stream's URL says what the list showed, so the stream sends it again only if it changed since.
+                        Assert.Contains("sse-connect=\"{{SamplePath}}/stream?levee-seen=", page, StringComparison.Ordinal);
                         Assert.Contains("sse-swap=\"{{Kebab(page)}}\"", page, StringComparison.Ordinal);
                         Assert.Equal("{{listName}}", Assert.Single(_platform.Sent));
                     }
 
                     [Fact]
-                    public async Task A_change_pushes_the_list_rendered_again_and_what_it_opened_with_pushes_nothing()
+                    public async Task A_change_pushes_the_list_rendered_again_and_what_the_page_shows_pushes_nothing()
                     {
+                        _platform.Answer("{{listName}}", One);
+                        var page = await _web.CreateClient().GetStringAsync("{{SamplePath}}", Ct);
+                        _platform.Stream("{{watchName}}", Opening);
+
+                        var opened = await _web.CreateClient().GetStringAsync(StreamOf(page), Ct);
+
+                        // What it opened with, the page rendered: it reads the list as it follows, and sends nothing.
+                        Assert.DoesNotContain("event: {{Kebab(page)}}\n", opened, StringComparison.Ordinal);
+                        Assert.Equal(["{{listName}}", "{{watchName}}/events", "{{listName}}"], _platform.Sent);
+
                         _platform.Answer("{{listName}}", Two);
                         _platform.Stream("{{watchName}}", Changes);
+                        var stream = await _web.CreateClient().GetStringAsync(StreamOf(page), Ct);
 
-                        var stream = await _web.CreateClient().GetStringAsync("{{SamplePath}}/stream", Ct);
-
-                        // One push, the change's: what it opened with, the page rendered.
+                        // One push for the change.
                         Assert.Equal(2, stream.Split("event: {{Kebab(page)}}\n").Length);
                         {{Shows("stream", 2)}}
-                        Assert.Equal(["{{watchName}}/events", "{{listName}}"], _platform.Sent);
+                    }
+
+                    [Fact]
+                    public async Task A_write_between_the_pages_render_and_its_streams_opening_is_pushed_as_it_opens()
+                    {
+                        _platform.Answer("{{listName}}", One);
+                        var page = await _web.CreateClient().GetStringAsync("{{SamplePath}}", Ct);
+                        // Committed after the page rendered, before {{watchName}} watched: no change of its says so.
+                        _platform.Answer("{{listName}}", Two);
+                        _platform.Stream("{{watchName}}", Opening);
+
+                        var stream = await _web.CreateClient().GetStringAsync(StreamOf(page), Ct);
+
+                        Assert.Equal(2, stream.Split("event: {{Kebab(page)}}\n").Length);
+                        {{Shows("stream", 2)}}
+                    }
+
+                    // The stream's URL as the page wrote it, as the browser opens it.
+                    private static string StreamOf(string page)
+                    {
+                        var at = page.IndexOf("sse-connect=\"", StringComparison.Ordinal) + "sse-connect=\"".Length;
+                        return WebUtility.HtmlDecode(page[at..page.IndexOf('"', at)]);
                     }{{Samples.Methods("    ")}}
                 }
 
