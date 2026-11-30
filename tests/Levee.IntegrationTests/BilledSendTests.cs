@@ -17,6 +17,32 @@ using Sample.Domain;
 
 namespace Levee.IntegrationTests;
 
+/// <summary>A log sink that throws as Levee.Http warns.</summary>
+internal sealed class ThrowingLogs : ILoggerProvider
+{
+    public ILogger CreateLogger(string categoryName) => new Logger(categoryName);
+
+    public void Dispose()
+    {
+    }
+
+    private sealed class Logger(string category) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (category == "Levee.Http" && logLevel >= LogLevel.Warning)
+            {
+                throw new InvalidOperationException("The log sink broke.");
+            }
+        }
+    }
+}
+
 /// <summary>Every query the app's context sends, as it sends it.</summary>
 internal sealed class Commands : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
 {
@@ -185,9 +211,14 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
 
     public void Dispose() => _wire.Dispose();
 
-    private IHost Build(string? app = null, Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor? interceptor = null, Action<IServiceCollection>? database = null)
+    private IHost Build(string? app = null, Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor? interceptor = null, Action<IServiceCollection>? database = null,
+        ILoggerProvider? logs = null)
     {
         var builder = Host.CreateApplicationBuilder();
+        if (logs is not null)
+        {
+            builder.Logging.ClearProviders().AddProvider(logs);
+        }
         builder.Configuration["Sample:BannedWords"] = "list";
         if (database is not null)
         {
@@ -466,6 +497,29 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
             explain.Parameters.AddWithValue(name, i < 2 ? range[i] : value ?? DBNull.Value);
         }
         return (string)(await explain.ExecuteScalarAsync(Ct))!;
+    }
+
+    /// <summary>The outcome can't be written, and the log sink throws as it's told so: the vendor's answer stands.</summary>
+    [Fact]
+    public async Task A_lost_outcome_told_to_a_log_that_throws_leaves_the_vendors_answer_as_it_was()
+    {
+        using var host = Build(logs: new ThrowingLogs());
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        _wire.Answers("p-0", 1m).Answers("p-1", 2.5m);
+        // Its first operation checks the database as the Host's start would; the writer goes after.
+        Assert.True((await dispatcher.SendAsync(new ReadMeter(tenant, "p-0"), ada, Ct)).IsSuccess);
+        await postgres.ExecuteAsync("revoke execute on function levee_billed_send_end(uuid, text, integer, text, boolean, integer) from app");
+        try
+        {
+            var read = await dispatcher.SendAsync(new ReadMeter(tenant, "p-1"), ada, Ct);
+
+            Assert.Equal(2.5m, read.Value);
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("grant execute on function levee_billed_send_end(uuid, text, integer, text, boolean, integer) to app");
+        }
     }
 
     [Fact]

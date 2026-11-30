@@ -35,7 +35,7 @@ the same point and read back with `IBilledSends`.
   operations have filled never holds the record up; through Npgsql itself, past the app's command interceptors, and
   acknowledged by the writer before anything leaves. A send whose record can't commit isn't sent, and answers the
   store's failure; an outcome that can't be written leaves the
-  send `Unknown`, logged at Warning. Neither the operation's rollback nor a crash mid-send loses the record. The send id
+  send `Unknown`, logged at Warning, a log sink that throws never turning the vendor's answer into a failure. Neither the operation's rollback nor a crash mid-send loses the record. The send id
   is the call's id in its logs and span, and goes to the vendor in `SendIdHeader` where the action names one
   (`[ProviderAction(..., Billed = true, SendIdHeader = "X-Request-Id")]`); a send id header on an action that isn't
   billed, or the same as its key's, stops the app as it composes, and one set by `WithHeader` is thrown before anything
