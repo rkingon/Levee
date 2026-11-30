@@ -10,6 +10,8 @@ namespace Examples.Adapters;
 // begin-snippet: postgres-context
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
+    public const string OperatorsTable = "operators";
+
     public DbSet<Note> Notes => Set<Note>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
@@ -24,6 +26,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         });
         modelBuilder.MapTeams();
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
+        modelBuilder.Entity<RestoreAttempt>(e => e.ToTable("restore_attempts"));
+        modelBuilder.Entity<OperatorAccount>(e =>
+        {
+            e.ToTable(OperatorsTable);
+            e.HasIndex(o => o.Subject).IsUnique();
+        });
     }
 }
 // end-snippet
@@ -55,6 +63,16 @@ internal sealed class EfNotes(AppDbContext db, IFlush flush) : INotes
     }
 }
 // end-snippet
+
+internal sealed class EfOperatorAccounts(AppDbContext db) : IOperatorAccounts
+{
+    public Task<bool> HoldsAsync(string subject, CancellationToken ct) => db.Set<OperatorAccount>().AnyAsync(o => o.Subject == subject, ct);
+}
+
+internal sealed class EfRestoreAttempts(AppDbContext db) : IRestoreAttempts
+{
+    public void Add(RestoreAttempt attempt) => db.Set<RestoreAttempt>().Add(attempt);
+}
 
 internal sealed class EfNoteCounts(AppDbContext db) : INoteCounts
 {

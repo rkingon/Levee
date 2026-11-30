@@ -182,6 +182,34 @@ the adapter's mapping) is production's ([Vendor calls](providers.md#testing-an-a
 an adapter fakes the same wire, in the Host's composition (`ConfigureTestServices`). A port with several adapters is
 pointed at one by its setting, as a deployment would (`UseSetting("Providers:HomePrices", "fixed")`).
 
+A vendor action that changes the vendor's state (`Acts.ByKey`, `Acts.Idempotently`) is sent only from an External
+operation's handler, and a billed one only from an operation's, so a test of the adapter alone runs its call inside
+`AdapterOperation.Enter()` (`Levee.Testing`): what follows runs as such a handler would, and the key is held as in
+production. A billed send there is recorded by `services.AddLeveeBilledSendRecorder()`, whose `Sends` the test asserts.
+
+<!-- snippet: adapter-keyed-test -->
+```csharp
+[Fact]
+public async Task A_charge_is_sent_once_under_its_send_id()
+{
+    await using var services = Compose();
+    var payments = services.GetRequiredService<IPayments>();
+
+    // Sent as production sends it: from an External operation's handler, the key held to the send id.
+    using (AdapterOperation.Enter())
+    {
+        var charged = await payments.ChargeAsync(Guid.NewGuid(), 30m, "sub-1:2026-11", Ct);
+
+        Assert.True(charged.IsSuccess, charged.Error?.Message);
+    }
+    Assert.Equal(("https://pay.acme.test/charges", "sub-1:2026-11"), Assert.Single(_acme.Sent));
+}
+```
+<!-- end-snippet -->
+
+Nothing that ships runs code this way: only a test project (`Test`, or `TestSupport`) may reference `Levee.Testing`
+([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)).
+
 ## Jobs and processes
 
 The fixture's Host works its queues as production's does, so a job an operation enqueues commits with it and runs on the

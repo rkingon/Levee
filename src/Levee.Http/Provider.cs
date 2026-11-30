@@ -30,11 +30,11 @@ public sealed class ProviderAttribute(string name) : Attribute
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
 [Brief("A vendor call that's billed per request",
-    Shape = "[ProviderAction(..., Billed = true)]: sent again within the call only after an attempt that failed before it reached the wire; one the vendor may have answered comes back transient, for its caller to decide.",
-    Index = "`[ProviderAction(..., Billed = true)]`",
+    Shape = "[ProviderAction(..., Billed = true)], and SendIdHeader = \"...\" where the vendor takes a request's id: Levee records each send before it leaves, in a transaction of its own under the operation's scope, and its outcome after, so neither a rollback nor a crash mid-send loses a charge; read them back with IBilledSends. Sent only from an operation's handler; a test of the adapter alone registers services.AddLeveeBilledSendRecorder() (Levee.Testing) and asserts its Sends. Sent again within the call only after an attempt that failed before it reached the wire; one the vendor may have answered comes back transient, for its caller to decide. No record of the app's own.",
+    Index = "`[ProviderAction(..., Billed = true)]`: Levee records each send before it leaves, read back with `IBilledSends`",
     Doc = "docs/providers.md#A send the vendor bills for")]
 [Brief("A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)",
-    Shape = "[ProviderAction(\"name\", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId). The key names each distinct send the app means: give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends, so every rerun of one send repeats it (a job's retry, a run after a crash) and the next send gets its own; context.NewId() only in an operation that runs once, held by an idempotency key (its caller's, or the one a process's step sends it under); the entity's id alone only for an action meant once per entity, ever.",
+    Shape = "[ProviderAction(\"name\", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId). The key names each distinct send the app means: give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends by the operation that decides to send, so every rerun of one send repeats it (a job's retry, a run after a crash) and the next send gets its own; the handler that calls the port passes operation.SendId through, never builds a key of the entity's id where it sends; context.NewId() only in an operation that runs once, held by an idempotency key (its caller's, or the one a process's step sends it under); the entity's id alone only for an action meant once per entity, ever.",
     Index = "`[ProviderAction(\"name\", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`: each intended send its own stable key in the job's input (the subscription and its billing period, the event's id); the entity's id alone only for an action meant once per entity, ever",
     Doc = "docs/providers.md#What a key names")]
 public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute
@@ -50,11 +50,19 @@ public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute
     public string? KeyHeader { get; set; }
 
     /// <summary>
-    /// The vendor charges for every send it receives (a lookup billed per call), whatever the action does, so Levee's retries
-    /// send it again only after an attempt that failed before the wire (a provider's handler): each one handed to the wire
-    /// may have been a charge the app didn't see.
+    /// The vendor charges for every send it receives (a lookup billed per call), whatever the action does. Each send is
+    /// recorded before it leaves, in a transaction of its own, and its outcome after (<see cref="IBilledSends"/>); Levee's
+    /// retries send it again only after an attempt that failed before the wire (a provider's handler), since each one handed
+    /// to the wire may have been a charge.
     /// </summary>
     public bool Billed { get; set; }
+
+    /// <summary>
+    /// The header a <see cref="Billed"/> action sends its send id in (<c>X-Request-Id</c>, say), when the vendor takes one and
+    /// names it on its invoice or its logs: the id its record is kept under, so the two are matched. Not for an action that
+    /// isn't billed.
+    /// </summary>
+    public string? SendIdHeader { get; set; }
 }
 
 /// <summary>

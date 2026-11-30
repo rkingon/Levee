@@ -3,7 +3,11 @@
     <LeveeRole>Host</LeveeRole>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Examples.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Examples.Adapters/Examples.Adapters.csproj" />
+    <ProjectReference Include="../Examples.Composition/Examples.Composition.csproj" />
     <ProjectReference Include="../../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
     <ProjectReference Include="../../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
     <ProjectReference Include="../../../src/Levee.Mcp/Levee.Mcp.csproj" />

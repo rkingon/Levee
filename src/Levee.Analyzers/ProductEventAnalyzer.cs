@@ -15,7 +15,11 @@ public sealed class ProductEventAnalyzer : DiagnosticAnalyzer
 {
     private static readonly ImmutableHashSet<string> Names = ImmutableHashSet.Create("Operation", "Event");
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Descriptors.EventImprovised, Descriptors.EventByName);
+    // A kind's text, compared by hand, where Levee has the enum.
+    private static readonly ImmutableHashSet<string> Kinds = ImmutableHashSet.Create("SubjectKind");
+
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
+        ImmutableArray.Create(Descriptors.EventImprovised, Descriptors.EventByName, Descriptors.EventKindByName);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -128,6 +132,11 @@ public sealed class ProductEventAnalyzer : DiagnosticAnalyzer
         };
         if (named is not null && name is not null)
         {
+            if (Kinds.Contains(named.Property.Name))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.EventKindByName, context.Operation.Syntax.GetLocation(), named.Property.Name, name));
+                return;
+            }
             var receiver = named.Instance is { Syntax: { } of } and not IConditionalAccessInstanceOperation ? of.ToString() : "<yourEvent>";
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.EventByName, context.Operation.Syntax.GetLocation(), named.Property.Name, name,
                 receiver, Named(context.Compilation, name) ?? "<YourOperation>"));
@@ -177,9 +186,9 @@ public sealed class ProductEventAnalyzer : DiagnosticAnalyzer
         };
     }
 
-    /// <summary>The read of Operation or Event, when the value reads that property of a <see cref="Levee.ProductEvent"/>.</summary>
+    /// <summary>The read of Operation, Event or SubjectKind, when the value reads that property of a <see cref="Levee.ProductEvent"/>.</summary>
     private static IPropertyReferenceOperation? Property(IOperation value, INamedTypeSymbol productEvent) =>
-        Strip(value) is IPropertyReferenceOperation { Property: { } property } read && Names.Contains(property.Name)
+        Strip(value) is IPropertyReferenceOperation { Property: { } property } read && (Names.Contains(property.Name) || Kinds.Contains(property.Name))
             && SymbolEqualityComparer.Default.Equals(property.ContainingType, productEvent)
             ? read
             : null;

@@ -42,7 +42,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
 
     // Levee's ports to the database and the queue: Application's to take, never Kernel's, Contracts' or Domain's.
     private static readonly ImmutableHashSet<string> LeveeIoPorts = ImmutableHashSet.Create(
-        "Levee.Dispatcher", "Levee.IJobs", "Levee.IFlush", "Levee.IChangeSignals", "Levee.IAggregateHistory", "Levee.ProcessContext");
+        "Levee.Dispatcher", "Levee.IJobs", "Levee.IFlush", "Levee.IChangeSignals", "Levee.IAggregateHistory", "Levee.IBilledSends", "Levee.ProcessContext");
 
     // What a Web's names aren't held to here: HTTP is ProviderAnalyzer's, and a process's console is its own.
     private static readonly ImmutableHashSet<string> WebLeaves = ImmutableHashSet.Create(

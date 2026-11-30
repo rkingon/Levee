@@ -36,6 +36,20 @@ public sealed partial class ReferencePagesTests
     public void The_options_are_the_options_types() => Repo.Holds("docs/reference/options.md", ReferencePages.Options());
 
     [Fact]
+    public void The_api_is_what_each_package_declares() => Repo.Holds("docs/reference/api.md", ReferencePages.Api());
+
+    [Fact]
+    public void The_api_tells_a_generic_type_from_its_namesake()
+    {
+        var api = ReferencePages.Api();
+
+        Assert.Contains("\n**`Levee.IOperation`**", api, StringComparison.Ordinal);
+        Assert.Contains("\n**`Levee.IOperation<TResult>`**", api, StringComparison.Ordinal);
+        Assert.Contains("\n**`Levee.Result<T>`**", api, StringComparison.Ordinal);
+        Assert.Matches(@"- `Bind<TOut>\(System\.Func<T, Levee\.Result<TOut>>! next\) -> Levee\.Result<TOut>`", api);
+    }
+
+    [Fact]
     public void The_product_event_is_its_record() => Repo.Holds("docs/reference/product-events.md", ReferencePages.ProductEvents());
 
     [Theory]

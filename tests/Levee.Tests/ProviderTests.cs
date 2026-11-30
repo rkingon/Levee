@@ -25,6 +25,14 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
     public Task<Result<Quote>> PriceAsync(string part, CancellationToken ct) =>
         vendor.SendAsync<Quote>(ProviderRequest.Get($"prices/{Uri.EscapeDataString(part)}"), ct);
 
+    [ProviderAction("quote", Acts.Reads, Billed = true, SendIdHeader = "X-Request-Id")]
+    public Task<Result<Quote>> QuoteAsync(string part, CancellationToken ct) =>
+        vendor.SendAsync<Quote>(ProviderRequest.Get($"quotes/{Uri.EscapeDataString(part)}"), ct);
+
+    [ProviderAction("quote.stamped", Acts.Reads, Billed = true, SendIdHeader = "X-Request-Id")]
+    public Task<Result<Quote>> StampedQuoteAsync(CancellationToken ct) =>
+        vendor.SendAsync<Quote>(ProviderRequest.Get("quotes/x").WithHeader("X-Request-Id", "mine"), ct);
+
     [ProviderAction("reserve", Acts.ByKey, Billed = true)]
     public Task<Result<Order>> ReserveAsync(OrderRequest request, string key, CancellationToken ct) =>
         vendor.SendAsync<Order>(ProviderRequest.Post("reservations", request).WithIdempotencyKey(key), ct);
@@ -223,6 +231,50 @@ internal sealed class HeadedRead(ProviderClient<HeadedRead> client)
 
 internal sealed class Unnamed;
 
+[Provider("sendid")]
+internal sealed class SendIdUnbilled(ProviderClient<SendIdUnbilled> client)
+{
+    [ProviderAction("read", Acts.Reads, SendIdHeader = "X-Request-Id")]
+    public Task<Result<Unit>> ReadAsync(CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Get("a"), ct);
+}
+
+[Provider("sendidkey")]
+internal sealed class SendIdIsTheKey(ProviderClient<SendIdIsTheKey> client)
+{
+    [ProviderAction("charge", Acts.ByKey, Billed = true, SendIdHeader = "idempotency-key")]
+    public Task<Result<Unit>> ChargeAsync(string key, CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Post("a").WithIdempotencyKey(key), ct);
+}
+
+/// <summary>
+/// Where a billed send is recorded, as a test sees it: each record with how many requests had left as it was made. It records
+/// outside any handler as a test's recorder does, unless <paramref name="outside"/> says it's the database's.
+/// </summary>
+internal sealed class Ledger(Transport transport, bool outside = true) : IBilledSendLedger
+{
+    public bool RecordsOutsideOperations => outside;
+
+    public ConcurrentQueue<(BilledSendStart Send, string? Operation, string? Scope, int SentBefore)> Started { get; } = new();
+
+    public ConcurrentQueue<(Guid Id, BilledSendEnd End)> Ended { get; } = new();
+
+    public Error? Refusal { get; set; }
+
+    public Task<Error?> SendingAsync(BilledSendStart send, ICallContext? call, CancellationToken ct)
+    {
+        if (Refusal is null)
+        {
+            Started.Enqueue((send, call?.Descriptor.Name, call?.Scope.Key, transport.Sent.Count));
+        }
+        return Task.FromResult(Refusal);
+    }
+
+    public Task SentAsync(Guid id, BilledSendEnd end, ICallContext? call)
+    {
+        Ended.Enqueue((id, end));
+        return Task.CompletedTask;
+    }
+}
+
 /// <summary>A vendor over the wire, answering in turn; the last answer repeats.</summary>
 internal sealed class Transport : HttpMessageHandler
 {
@@ -233,6 +285,9 @@ internal sealed class Transport : HttpMessageHandler
 
     /// <summary>How many API keys each request carried.</summary>
     public ConcurrentQueue<int> ApiKeys { get; } = new();
+
+    /// <summary>The send id each request carried in <c>X-Request-Id</c>, or null.</summary>
+    public ConcurrentQueue<string?> RequestIds { get; } = new();
 
     public Transport Then(HttpStatusCode status, string? json = null, Action<HttpResponseMessage>? with = null) => Then((_, _) =>
     {
@@ -264,6 +319,7 @@ internal sealed class Transport : HttpMessageHandler
         Sent.Enqueue((request.Method, request.RequestUri!, request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken),
             One(request, "Idempotency-Key"), request.Headers.Authorization?.ToString(), One(request, "X-Pay-Key")));
         ApiKeys.Enqueue(request.Headers.TryGetValues("X-Api-Key", out var apiKeys) ? apiKeys.Count() : 0);
+        RequestIds.Enqueue(One(request, "X-Request-Id"));
         var answer = _answers.TryDequeue(out var next) ? _last = next : _last ?? throw new InvalidOperationException("No answer.");
         return await answer(request, cancellationToken);
     }
@@ -305,6 +361,55 @@ internal sealed class Resend : DelegatingHandler
         }
         response.Dispose();
         return await base.SendAsync(request, cancellationToken);
+    }
+}
+
+/// <summary>A cache of the app's, answering every request itself before the wire.</summary>
+internal sealed class Cached(string json) : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
+}
+
+/// <summary>A cache of the app's, answering from what it kept when the vendor can't be reached.</summary>
+internal sealed class FallsBack(string json) : DelegatingHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await base.SendAsync(request, cancellationToken);
+        }
+        catch (HttpRequestException)
+        {
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        }
+    }
+}
+
+/// <summary>A handler of the app's that answers the caller its own 200 for the vendor's 503.</summary>
+internal sealed class Masks(string json) : DelegatingHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var response = await base.SendAsync(request, cancellationToken);
+        if (response.StatusCode != HttpStatusCode.ServiceUnavailable)
+        {
+            return response;
+        }
+        response.Dispose();
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+    }
+}
+
+/// <summary>A tracing handler of the app's, stamping an id of its own into a header.</summary>
+internal sealed class Stamps(string header) : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.Headers.Remove(header);
+        request.Headers.Add(header, "trace-1");
+        return base.SendAsync(request, cancellationToken);
     }
 }
 
@@ -431,10 +536,16 @@ public sealed class ProviderTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private ServiceProvider Services(Action<ProviderOptions>? options = null, Action<IHttpClientBuilder>? client = null, Action<IServiceCollection>? more = null)
+    /// <param name="ledger">Whether billed sends are recorded, as a test's recorder does unless <paramref name="more"/> registers another.</param>
+    private ServiceProvider Services(Action<ProviderOptions>? options = null, Action<IHttpClientBuilder>? client = null, Action<IServiceCollection>? more = null,
+        bool ledger = true)
     {
         var services = new ServiceCollection().AddLogging(l => l.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
         more?.Invoke(services);
+        if (ledger && !services.Any(d => d.ServiceType == typeof(IBilledSendLedger)))
+        {
+            services.AddSingleton<IBilledSendLedger>(new Ledger(_transport));
+        }
         var builder = services.AddLeveeProvider<Vendor>(http => http.BaseAddress = new Uri("https://vendor.test/v1/"), o =>
         {
             o.RetryDelay = TimeSpan.Zero;
@@ -444,8 +555,9 @@ public sealed class ProviderTests : IDisposable
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
     }
 
-    private Vendor Vendor(Action<ProviderOptions>? options = null, Action<IHttpClientBuilder>? client = null, Action<IServiceCollection>? more = null) =>
-        Services(options, client, more).GetRequiredService<Vendor>();
+    private Vendor Vendor(Action<ProviderOptions>? options = null, Action<IHttpClientBuilder>? client = null, Action<IServiceCollection>? more = null,
+        bool ledger = true) =>
+        Services(options, client, more, ledger).GetRequiredService<Vendor>();
 
     private static readonly OrderRequest Ordered = new("p-1", 2, "ada@example.com", "4242424242424242");
 
@@ -792,10 +904,151 @@ public sealed class ProviderTests : IDisposable
     {
         _transport.Then(HttpStatusCode.BadGateway).Then(HttpStatusCode.OK, """{"id":"o-1","email":"ada@example.com","eta":null}""");
 
-        var reserved = await Charging(() => Vendor().ReserveAsync(Ordered, "k1", Ct));
+        var reserved = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(new Ledger(_transport))).ReserveAsync(Ordered, "k1", Ct));
 
         Assert.Equal(LeveeErrors.ProviderUnavailable, reserved.Error!.Code);
         Assert.Equal(["k1"], _transport.Sent.Select(s => s.Key));
+    }
+
+    [Fact]
+    public async Task A_billed_send_is_recorded_before_it_leaves_and_its_outcome_after_under_one_id_the_vendor_is_sent()
+    {
+        var ledger = new Ledger(_transport);
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).QuoteAsync("p", Ct));
+
+        Assert.True(quote.IsSuccess);
+        var (send, operation, scope, sentBefore) = Assert.Single(ledger.Started);
+        Assert.Equal(("vendor", "quote", "probe.charge", "acme", 0), (send.Provider, send.Action, operation, scope, sentBefore));
+        var (id, end) = Assert.Single(ledger.Ended);
+        Assert.Equal(send.Id, id);
+        Assert.Equal(new BilledSendEnd(BilledOutcome.Answered, 200, null, MayHaveReached: true, Attempts: 1), end);
+        Assert.Equal([send.Id.ToString()], _transport.RequestIds);
+        Assert.Contains(_logs.Entries, e => e.Message.Contains($"(call {send.Id}", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_billed_send_whose_record_couldnt_commit_is_never_sent()
+    {
+        var ledger = new Ledger(_transport) { Refusal = Error.Unavailable(LeveeErrors.StoreUnavailable, "The database couldn't be reached; try again.") };
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", Ct));
+
+        Assert.Equal(LeveeErrors.StoreUnavailable, quote.Error!.Code);
+        Assert.Empty(_transport.Sent);
+        Assert.Empty(ledger.Ended);
+    }
+
+    [Fact]
+    public async Task A_billed_send_that_fails_mid_wire_is_recorded_as_one_that_may_have_reached_the_vendor()
+    {
+        var ledger = new Ledger(_transport);
+        _transport.Throws(new HttpRequestException(HttpRequestError.ResponseEnded));
+
+        var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", Ct));
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error!.Code);
+        Assert.Equal(new BilledSendEnd(BilledOutcome.Failed, null, LeveeErrors.ProviderUnavailable, MayHaveReached: true, Attempts: 1),
+            Assert.Single(ledger.Ended).End);
+    }
+
+    [Fact]
+    public async Task A_billed_send_whose_every_attempt_failed_before_the_wire_is_recorded_as_unreached()
+    {
+        var ledger = new Ledger(_transport);
+        var unreadable = new KeyUnreadable();
+
+        var quote = await Charging(() => Vendor(o => o.Retries = 2, client: c => c.AddHttpMessageHandler(() => unreadable),
+            more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", Ct));
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error!.Code);
+        Assert.Equal(new BilledSendEnd(BilledOutcome.Failed, null, LeveeErrors.ProviderUnavailable, MayHaveReached: false, Attempts: 3),
+            Assert.Single(ledger.Ended).End);
+    }
+
+    [Fact]
+    public async Task A_billed_send_cancelled_by_its_caller_mid_wire_is_recorded_as_one_that_may_have_reached_the_vendor()
+    {
+        var ledger = new Ledger(_transport);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        _transport.Then(async (_, ct) =>
+        {
+            await cancel.CancelAsync();
+            await Task.Delay(Timeout.Infinite, ct);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", cancel.Token)));
+
+        Assert.Equal(new BilledSendEnd(BilledOutcome.Failed, null, LeveeErrors.Cancelled, MayHaveReached: true, Attempts: 1), Assert.Single(ledger.Ended).End);
+    }
+
+    [Fact]
+    public async Task An_unbilled_send_isnt_recorded()
+    {
+        var ledger = new Ledger(_transport);
+        _transport.Then(HttpStatusCode.OK, """{"id":"o-1","email":"ada@example.com","eta":null}""");
+
+        await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).OrderAsync(Ordered, "k1", Ct));
+
+        Assert.Empty(ledger.Started);
+        Assert.Empty(ledger.Ended);
+        Assert.Equal([null], _transport.RequestIds);
+    }
+
+    [Fact]
+    public async Task A_billed_send_outside_any_handler_is_refused_before_anything_leaves()
+    {
+        var ledger = new Ledger(_transport, outside: false);
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", Ct));
+        var unrecorded = await Assert.ThrowsAsync<InvalidOperationException>(() => Vendor(ledger: false).PriceAsync("p", Ct));
+
+        Assert.StartsWith("vendor price is billed, and is sent outside any operation's handler", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: send it from the handler of the operation that needs it", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(refused.Message, unrecorded.Message);
+        Assert.Empty(ledger.Started);
+        Assert.Empty(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task A_billed_send_outside_any_handler_is_recorded_by_a_tests_recorder()
+    {
+        var ledger = new Ledger(_transport);
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var quote = await Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", Ct);
+
+        Assert.True(quote.IsSuccess);
+        Assert.Equal((null, null, 0), Assert.Single(ledger.Started) is var (_, operation, scope, before) ? (operation, scope, before) : default);
+        Assert.Equal(BilledOutcome.Answered, Assert.Single(ledger.Ended).End.Outcome);
+    }
+
+    [Fact]
+    public async Task A_billed_send_from_a_handler_with_nothing_to_record_it_is_refused_before_anything_leaves()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => Vendor(ledger: false).PriceAsync("p", Ct)));
+
+        Assert.StartsWith("vendor price is billed, and was sent from probe.charge's handler where nothing records it", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task A_send_id_header_is_a_billed_actions_own_and_set_by_Levee_alone()
+    {
+        var unbilled = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<SendIdUnbilled>(_ => { }));
+        var keys = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<SendIdIsTheKey>(_ => { }));
+        var stamped = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(new Ledger(_transport))).StampedQuoteAsync(Ct)));
+
+        Assert.StartsWith("SendIdUnbilled.ReadAsync names a send id header, X-Request-Id, and isn't billed", unbilled.Message, StringComparison.Ordinal);
+        Assert.StartsWith("SendIdIsTheKey.ChargeAsync sends its key and its send id in one header, idempotency-key", keys.Message, StringComparison.Ordinal);
+        Assert.StartsWith("vendor quote.stamped sends its send id in X-Request-Id, and was sent with that header set by WithHeader", stamped.Message, StringComparison.Ordinal);
+        Assert.Empty(_transport.Sent);
     }
 
     /// <summary>A connection's failure may follow a send .NET's own handler made on a pooled connection that closed under it.</summary>
@@ -814,17 +1067,75 @@ public sealed class ProviderTests : IDisposable
         Assert.Single(_transport.Sent);
     }
 
-    /// <summary>A handler of the app's that resends: what reached the wire once in an attempt stays reached, whatever its resend ends in.</summary>
+    /// <summary>A handler of the app's that resends: one record is one send, so its second handoff of one attempt is refused at the wire.</summary>
     [Fact]
-    public async Task A_billed_action_resent_by_a_handler_of_the_apps_isnt_sent_again_after_its_resends_connection_failure()
+    public async Task A_billed_action_a_handler_of_the_apps_sends_twice_in_one_attempt_is_refused_its_second_send()
     {
-        _transport.Then(HttpStatusCode.BadGateway).Throws(new HttpRequestException(HttpRequestError.ConnectionError))
-            .Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+        var ledger = new Ledger(_transport);
+        _transport.Then(HttpStatusCode.BadGateway).Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
 
-        var quote = await Vendor(more: s => s.ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Resend()))).PriceAsync("p", Ct);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() =>
+            Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger).ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Resend()))).PriceAsync("p", Ct)));
 
-        Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error!.Code);
-        Assert.Equal(2, _transport.Sent.Count);
+        Assert.StartsWith("vendor price is billed, and a handler of the provider's sent one attempt of it to the vendor twice", refused.Message, StringComparison.Ordinal);
+        Assert.Single(_transport.Sent);
+        // What the vendor answered the one send that left.
+        Assert.Equal(new BilledSendEnd(BilledOutcome.Answered, 502, null, MayHaveReached: true, Attempts: 1), Assert.Single(ledger.Ended).End);
+    }
+
+    /// <summary>A handler of the app's that answers from its cache: nothing reached the vendor, and the record says so.</summary>
+    [Fact]
+    public async Task A_billed_send_a_handler_answers_before_the_wire_is_recorded_unsent()
+    {
+        var ledger = new Ledger(_transport);
+
+        var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)
+            .ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Cached("""{"part_number":"p","price":2}""")))).PriceAsync("p", Ct));
+
+        Assert.True(quote.IsSuccess);
+        Assert.Empty(_transport.Sent);
+        Assert.Equal(new BilledSendEnd(BilledOutcome.Unsent, 200, null, MayHaveReached: false, Attempts: 1), Assert.Single(ledger.Ended).End);
+    }
+
+    /// <summary>The vendor unreached after the handoff, a cache's 200 answering the caller: the record is the wire's failure.</summary>
+    [Fact]
+    public async Task A_billed_send_a_cache_answers_after_the_wire_failed_is_recorded_as_the_wires_failure()
+    {
+        var ledger = new Ledger(_transport);
+        _transport.Throws(new HttpRequestException(HttpRequestError.ResponseEnded));
+
+        var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)
+            .ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new FallsBack("""{"part_number":"p","price":2}""")))).PriceAsync("p", Ct));
+
+        Assert.True(quote.IsSuccess);
+        Assert.Equal(new BilledSendEnd(BilledOutcome.Failed, null, LeveeErrors.ProviderUnavailable, MayHaveReached: true, Attempts: 1), Assert.Single(ledger.Ended).End);
+    }
+
+    /// <summary>The vendor's 503, a handler's 200 answering the caller: the record is what the vendor answered.</summary>
+    [Fact]
+    public async Task A_billed_send_whose_answer_a_handler_rewrites_is_recorded_as_the_vendor_answered_it()
+    {
+        var ledger = new Ledger(_transport);
+        _transport.Then(HttpStatusCode.ServiceUnavailable);
+
+        var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)
+            .ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Masks("""{"part_number":"p","price":2}""")))).PriceAsync("p", Ct));
+
+        Assert.True(quote.IsSuccess);
+        Assert.Equal(new BilledSendEnd(BilledOutcome.Answered, 503, null, MayHaveReached: true, Attempts: 1), Assert.Single(ledger.Ended).End);
+    }
+
+    /// <summary>A tracing handler of the app's that stamps its own id where the vendor reads the send id: refused at the wire.</summary>
+    [Fact]
+    public async Task A_send_id_a_handler_replaces_is_refused_before_the_wire()
+    {
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(new Ledger(_transport))
+            .ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Stamps("X-Request-Id")))).QuoteAsync("p", Ct)));
+
+        Assert.StartsWith("vendor quote's send id, in X-Request-Id, was changed by a handler of the provider's", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(_transport.Sent);
     }
 
     [Fact]

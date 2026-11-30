@@ -18,7 +18,7 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
     private const string AllowedProperty = "build_property.LeveeAllowedReferences";
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.NoRole, Descriptors.RoleReference, Descriptors.ProviderReference, Descriptors.PackageReference, Descriptors.Unanalyzed,
+        ImmutableArray.Create(Descriptors.NoRole, Descriptors.RoleReference, Descriptors.ProviderReference, Descriptors.TestingReference, Descriptors.PackageReference, Descriptors.Unanalyzed,
             Descriptors.ToolProcess, Descriptors.WebHosts, Descriptors.WebData, Descriptors.WebPackage, Descriptors.WebRetries);
 
     public override void Initialize(AnalysisContext context)
@@ -84,6 +84,14 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
                 if (!Roles.MayReference(role, theirs) && !(role == Role.Tool && Roles.ToolMayCarry(theirs)))
                 {
                     context.ReportDiagnostic(Diagnostic.Create(Descriptors.RoleReference, Location.None, role, assembly.Name, theirs, Roles.MayReferenceOf(role)));
+                }
+                continue;
+            }
+            if (assembly.Name == "Levee.Testing")
+            {
+                if (!Roles.IsTest(role))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.TestingReference, Location.None, role));
                 }
                 continue;
             }

@@ -136,7 +136,7 @@ public sealed class BriefTests
             ("### An edit two people may make at once", "- `IVersionedOperation<TId>`: ", "`dotnet levee explain LEVEE114`"),
             ("### Work after a commit", "- `IJobs`: A job: IJobs.EnqueueAsync", $"{Brief.Site}jobs/#committed-together"),
             ("### A nightly run over thousands of rows", "- `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob", $"{Brief.Site}jobs/#scheduled-work"),
-            ("### A record that outlives the operation's rollback", "- `Dispatcher`: An internal operation", "`dotnet levee explain LEVEE021`"),
+            ("### A record that outlives the operation's rollback", "- `Dispatcher`: An internal operation", $"{Brief.Site}operations/#a-record-that-outlives-its-operations-rollback"),
             ("### A live screen", "- `ISubscription<TItem>`: ", $"{Brief.Site}subscriptions/"),
             ("### A vendor's API over HTTP", "- `[Provider]`: ", $"{Brief.Site}providers/#the-typed-client"),
             ("### A vendor's API over HTTP", "- `dotnet levee generate adapter`: ", $"{Brief.Site}providers/#scaffolding-an-adapter"),
@@ -202,7 +202,9 @@ public sealed class BriefTests
             ("A vendor call that's billed per request", "`[ProviderAction(..., Billed = true)]`"),
             ("Work after a commit", "`AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()`"),
             ("Agents calling the platform's operations as tools", "`.WithLeveeOperations()`"),
-            ("A record that outlives the operation's rollback", "an internal operation sent as the system by Composition"),
+            ("A record that outlives the operation's rollback", "an internal operation a Composition class sends through the `Dispatcher`"),
+            ("A record of each billed vendor call", "Levee.Http records each billed send itself"),
+            ("A check that needs the database", "in Application over a port, registered by Composition"),
         })
         {
             Assert.Contains(writes, Assert.Single(lines[index..entries], l => l.StartsWith($"- {need}", StringComparison.Ordinal)), StringComparison.Ordinal);
@@ -238,7 +240,7 @@ public sealed class BriefTests
 
         Assert.StartsWith("[ProviderAction(\"name\", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId).", shape.Text, StringComparison.Ordinal);
         Assert.Contains("names each distinct send the app means", shape.Text, StringComparison.Ordinal);
-        Assert.Contains("give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends, so every rerun of one send repeats it", shape.Text, StringComparison.Ordinal);
+        Assert.Contains("give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends by the operation that decides to send, so every rerun of one send repeats it", shape.Text, StringComparison.Ordinal);
         // A fresh id is made again wherever the deciding operation runs again, so it's held to a key: a caller's, or a process's step's.
         Assert.Contains("context.NewId() only in an operation that runs once, held by an idempotency key (its caller's, or the one a process's step sends it under)", shape.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("step run again", shape.Text, StringComparison.Ordinal);

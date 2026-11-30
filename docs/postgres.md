@@ -36,6 +36,8 @@ A context the unit of work holds: Levee's conventions (every root's version) and
 ```csharp
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
+    public const string OperatorsTable = "operators";
+
     public DbSet<Note> Notes => Set<Note>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
@@ -50,6 +52,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         });
         modelBuilder.MapTeams();
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
+        modelBuilder.Entity<RestoreAttempt>(e => e.ToTable("restore_attempts"));
+        modelBuilder.Entity<OperatorAccount>(e =>
+        {
+            e.ToTable(OperatorsTable);
+            e.HasIndex(o => o.Subject).IsUnique();
+        });
     }
 }
 ```
@@ -106,15 +114,60 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   the table qualified (`EnableScopeIsolation("billing.invoices", "tenant_id", schema: "billing")`). `db isolate` and
   `db share` qualify it for you.
 - **Child rows.** A table of an aggregate's parts is isolated as its root is and held to it by a key over the root's id
-  and scope (`HoldChildToRoot`), so a root that loads loads every child it has. [Aggregates](aggregates.md) has the
+  and scope (`HoldChildToRoot`), so a root that loads loads every child it has; a root whose scope is its own key holds
+  its children by their key to it, isolated on that column, with no copy of the scope. [Aggregates](aggregates.md) has the
   mapping and what a save does.
 - **Append-only.** `MakeAppendOnly(table)` refuses every update and delete on a table of the app's own, whoever asks.
 - **Upgrading.** An installation from an earlier release runs `migrationBuilder.UpgradeLeveeSchema()`
   (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. `db schema` prints a fresh
   installation, not an upgrade. The upgrade names Oxbow's job table (`public.oxbow_job`) for processes' keys where it's
-  there; one configured otherwise (another schema or prefix) is named by `LeveeSchema.ProcessJobTable(jobs)`.
+  there; one configured otherwise (another schema or prefix) is named by `LeveeSchema.ProcessJobTable(jobs)`. Until an
+  installation from before 0.0.1-alpha.5.1 is upgraded, a Host that registers a billed vendor action doesn't start, its
+  message naming this fix.
 - **Generated code.** A scaffolded app's `.editorconfig` marks `Migrations/` generated, so a migration builds as
   `dotnet ef migrations add` writes it; Levee's rules still hold it.
+
+A Tool runs the same definitions the tool prints, from the packages, never a copy of what `db` once printed embedded as
+SQL, which a Levee upgrade wouldn't refresh: Levee's schema by `LeveeSchema.Create` and `Upgrade` (in a migration,
+`AddLeveeSchema` and `UpgradeLeveeSchema`), Oxbow's side by `LeveeJobsSchema.Create` and `Upgrade` (`Levee.Oxbow`, after
+Levee's), and on every deploy the grants, Levee's first, since they reset the app's role, then the queue's, in one
+transaction. After its migrations, Oxbow's side is made the first time and brought up to the release after:
+
+<!-- snippet: tool-jobs-schema -->
+```csharp
+// Oxbow's tables, Levee's guard on them, the job table named for processes' keys: made once. After that, Oxbow's own
+// migrations from the version installed, then Levee's guard brought up to this release over what they made.
+string jobsSchema;
+await using (var installed = new NpgsqlCommand("select to_regclass('public.oxbow_migration') is not null", connection))
+{
+    jobsSchema = (bool)(await installed.ExecuteScalarAsync(ct))! ? "" : LeveeJobsSchema.Create();
+}
+if (jobsSchema.Length == 0)
+{
+    await using var version = new NpgsqlCommand("select coalesce(max(version), 0) from public.oxbow_migration", connection);
+    var at = (int)(await version.ExecuteScalarAsync(ct))!;
+    jobsSchema = string.Join("\n", OxbowSchema.GetMigrations(at).Select(m => m.Sql)) + "\n" + LeveeJobsSchema.Upgrade();
+}
+await using (var apply = new NpgsqlCommand(jobsSchema, connection))
+{
+    await apply.ExecuteNonQueryAsync(ct);
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: tool-grants -->
+```csharp
+// Levee's grants reset the app's role to its allow-list, so Oxbow's follow them, in the same transaction: both hold, or
+// neither. Each is the Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool
+// once printed.
+await using (var grant = await connection.BeginTransactionAsync(ct))
+{
+    await using var grants = new NpgsqlCommand($"{LeveeSchema.Grants(app)}\n{LeveeJobsSchema.Grants(app, jobs)}", connection, grant);
+    await grants.ExecuteNonQueryAsync(ct);
+    await grant.CommitAsync(ct);
+}
+```
+<!-- end-snippet -->
 
 `tests/Levee.IntegrationTests/PostgresFixture.cs` is the whole setup, run against Postgres 16 and 17 in CI; `Levee.Testing`
 runs the same for an app's own tests ([Testing](testing.md)).
@@ -185,6 +238,11 @@ The grants are an allow-list:
   lifetime: Levee's periodic job removes it once its job's row is gone, reading the job table as the owner of Levee's
   functions, only one the owner named (`levee_process_job_table`, which the role can't write), and never where row-level
   security would hide a job from that owner.
+- **Billed vendor sends:** `select` on `levee_billed_send`, held to the scope (an unscoped operation reads its own, kept
+  apart from the platform's), and adding to it only through `levee_billed_send_begin` (stamped with the transaction's time) and
+  `levee_billed_send_end` (an outcome set once, never changed), each held to the transaction's own scope
+  ([Vendor calls](providers.md#a-send-the-vendor-bills-for)). Its policies are its own, not an app table's, so `Grants`
+  grants its read by name; a Host with a billed action doesn't start while the role can't read it, or may write it.
 
 Levee's grants run first, then the app's own (a table with a policy of the app's; a view), since `Grants` revokes what
 came before. With jobs, the runtime role may only enqueue on Oxbow's queue: insert one of Levee's jobs, naming the caller
@@ -304,6 +362,54 @@ resolved, a hosted loop, `SaveChanges` in EF's own transaction. None of those is
 runs. EF's connection probe (`SELECT 1`, from `CanConnect` and a health check on the context) is let through: it reads
 and changes nothing. A Tool's owner work (migrations, the role bootstrap) runs inside `LeveeOwner.Run()`, which the
 build allows only in a Tool (LEVEE018).
+
+Row-level security binds the owner too: Levee forces it on every table it isolates or shares, so a table's owner is held
+to the scope its transaction sets, which is none. A Tool's bootstrap write (the first operator, seeded before any exists
+to add one through the platform) holds its own transaction across scopes first, `LeveeOwner.AcrossScopesAsync`, a
+Tool's alone (LEVEE018), never a `set local levee.platform` of the app's own; it ends with the transaction, and refuses
+a transaction of any role but the owner of Levee's schema. The first is held to be the first, into an empty table:
+
+<!-- snippet: tool-first-operator -->
+```csharp
+// The first operator, before any exists to add one through the platform: the owner's own write, in its own transaction.
+// Row-level security binds the owner too (Levee forces it), and only the platform writes the operators every scope
+// reads, so the transaction is held across scopes first. Only into an empty table, two runs at once taking turns:
+// every later operator is added through an operation, by an operator.
+if (args is ["first-operator", var subject])
+{
+    await using var seed = await connection.BeginTransactionAsync(ct);
+    await LeveeOwner.AcrossScopesAsync(seed, ct);
+    await using (var turn = new NpgsqlCommand($"lock table {AppDbContext.OperatorsTable} in share row exclusive mode", connection, seed))
+    {
+        await turn.ExecuteNonQueryAsync(ct);
+    }
+    await using var insert = new NpgsqlCommand($"""
+        insert into {AppDbContext.OperatorsTable} ("Id", "Subject", "AddedAt")
+          select gen_random_uuid(), $1, now() where not exists (select 1 from {AppDbContext.OperatorsTable})
+        """, connection, seed) { Parameters = { new() { Value = subject } } };
+    await insert.ExecuteNonQueryAsync(ct);
+    await seed.CommitAsync(ct);
+}
+```
+<!-- end-snippet -->
+
+What the seeded row grants is the app's to say: the docs' Host takes an operator's credential for what they are, and an
+admission (in Application, registered in Composition) for whether the platform still keeps them:
+
+<!-- snippet: operator-admission -->
+```csharp
+// An operator's credential says what they are; the operators table, which the Tool seeds first and operations add to
+// after, says whether they still are. Checked in the operation's transaction, before its handler runs.
+[Refuses("access.not_an_operator")]
+internal sealed class OperatorAdmission(IOperatorAccounts operators) : IAdmission
+{
+    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) =>
+        context.Principal.Kind == SubjectKind.Operator && !await operators.HoldsAsync(context.Principal.Subject, ct)
+            ? Error.Forbidden("access.not_an_operator", "This operator isn't one of the platform's.")
+            : null;
+}
+```
+<!-- end-snippet -->
 
 The guard is on the context `AddLeveePostgres` names, reached through its `DbContextOptions<TContext>`, so the host's
 start refuses what would run without it: another context registered beside it, by its options, as itself or behind an

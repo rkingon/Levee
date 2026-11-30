@@ -17,7 +17,11 @@ the delegate `MapLeveeOperations` takes ([the Host](operations.md#you-write)).
 // Public, as a principal the Host's tests send as is.
 public sealed record Member(string Subject, string Tenant) : Principal(Subject);
 
-internal sealed record Operator(string Subject) : Principal(Subject);
+internal sealed record Operator(string Subject) : Principal(Subject)
+{
+    // The company's own staff: what their work is recorded as, and left out of a drain of what customers did.
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
 
 internal static class Authentication
 {
@@ -55,6 +59,7 @@ internal sealed class AccessPolicy : IAccessPolicy
         {
             ("member", Member m) when request.Scope.Key == m.Tenant => null, // a member, in their own tenant only
             ("platform-admin", Operator) when request.Scope.Platform => null,
+            ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
         });
@@ -244,6 +249,8 @@ How each decision is enforced (once, before the handler; isolation by the databa
 
 - [Sign-in endpoints that run internal operations as a principal taken from the request](decisions/sign-in-endpoints-stay-in-the-host.md):
   in the Host, which authenticates.
+- Open: [a Host route that sends a link's token for the operation to check](decisions/link-route-in-the-host.md): the
+  token is the caller, made a principal where the app authenticates ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)).
 - [Reading tables before there's a caller](decisions/reads-before-a-caller-are-internal-operations.md): internal
   operations.
 - [Handing a secret to a vendor before the operation commits](decisions/secret-handover-as-a-job.md): a job, which

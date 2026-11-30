@@ -1,0 +1,85 @@
+namespace Levee;
+
+/// <summary>
+/// Every send of a billed vendor action (<c>[ProviderAction(..., Billed = true)]</c>), as Levee.Http recorded it: each one
+/// committed before anything of it left, in a transaction of its own, so neither its operation's rollback nor a crash
+/// mid-send loses it. Read in the operation's own transaction and scope, so a tenant reads only its own sends.
+/// </summary>
+[Brief("A record of each billed vendor call, to reconcile against the vendor's invoice",
+    Shape = "Nothing to record: Levee.Http records every send of a [ProviderAction(..., Billed = true)] action before it leaves, in a transaction of its own under the operation's scope, and its outcome after. Read them back with IBilledSends.ListAsync(from, to, ct) in a handler. No ledger, internal operation or Composition dispatcher of the app's own for it.",
+    Index = "`IBilledSends.ListAsync(from, to, ct)` in a handler: Levee.Http records each billed send itself",
+    Doc = "docs/providers.md#A send the vendor bills for")]
+public interface IBilledSends
+{
+    /// <summary>The billed sends recorded from <paramref name="from"/> up to <paramref name="to"/>, oldest first.</summary>
+    Task<IReadOnlyList<BilledSend>> ListAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct);
+}
+
+/// <summary>
+/// One billed send: its id (sent to the vendor in the action's <c>SendIdHeader</c>, where it names one), when it was recorded,
+/// which action of which provider, the operation and the principal's subject it was sent for, and how it ended.
+/// </summary>
+/// <param name="Id">The send's id, which its logs carry as the call's id.</param>
+/// <param name="At">When its record committed, just before it was sent.</param>
+/// <param name="Provider">The provider's name, as <c>[Provider]</c> declares it.</param>
+/// <param name="Action">The action's name, as <c>[ProviderAction]</c> declares it.</param>
+/// <param name="Operation">The operation whose handler sent it.</param>
+/// <param name="Subject">Who that operation ran for (<see cref="Principal.Subject"/>).</param>
+/// <param name="Outcome">How it ended, as far as the app knows.</param>
+/// <param name="Status">The vendor's status, when it answered.</param>
+/// <param name="Failure">Levee's code for how it failed (<c>provider.unavailable</c>, <c>operation.cancelled</c>, <c>internal</c>), when it did.</param>
+/// <param name="MayHaveReached">Whether the vendor may have received it, and so may bill it: true unless nothing of it was handed to the wire.</param>
+/// <param name="Elapsed">From its record to its outcome, when its outcome was recorded.</param>
+public sealed record BilledSend(Guid Id, DateTimeOffset At, string Provider, string Action, string Operation, string Subject, BilledOutcome Outcome,
+    int? Status, string? Failure, bool MayHaveReached, TimeSpan? Elapsed);
+
+/// <summary>How a billed send ended, as far as the app knows.</summary>
+public enum BilledOutcome
+{
+    /// <summary>No outcome was recorded: still in flight, or the process stopped (or its outcome's write failed) after it was recorded. It may have reached the vendor.</summary>
+    Unknown,
+
+    /// <summary>The vendor answered, with <see cref="BilledSend.Status"/>.</summary>
+    Answered,
+
+    /// <summary>It failed without an answer; <see cref="BilledSend.MayHaveReached"/> says whether it may have been received.</summary>
+    Failed,
+
+    /// <summary>Answered before anything reached the wire (a handler of the app's, from its cache): the vendor never received it.</summary>
+    Unsent,
+}
+
+/// <summary>
+/// Where Levee.Http records a billed send, around the wire: <see cref="SendingAsync"/> commits its record before anything
+/// leaves, <see cref="SentAsync"/> its outcome after. Levee.EntityFrameworkCore's, registered by <c>AddLeveePostgres</c>,
+/// records each in a unit of work of its own under the call's scope and principal; Levee.Testing's, in memory, for a test
+/// of an adapter alone.
+/// </summary>
+internal interface IBilledSendLedger
+{
+    /// <summary>
+    /// Whether it records a send made outside any operation's handler (a test's, of an adapter alone). The database's
+    /// doesn't: such a send has no operation or scope to be held to, so it's refused.
+    /// </summary>
+    bool RecordsOutsideOperations { get; }
+
+    /// <summary>
+    /// The send's record, committed; or why it couldn't be (the store's failure, classified), in which case nothing is sent.
+    /// The call is the operation whose handler sends it, null only where <see cref="RecordsOutsideOperations"/>.
+    /// </summary>
+    Task<Error?> SendingAsync(BilledSendStart send, ICallContext? call, CancellationToken ct);
+
+    /// <summary>The send's outcome, after it ended. Never throws: an outcome lost leaves the send <see cref="BilledOutcome.Unknown"/>, which is logged.</summary>
+    Task SentAsync(Guid id, BilledSendEnd end, ICallContext? call);
+}
+
+/// <summary>
+/// A provider's billed actions, registered by Levee.Http as its typed client is: what the database's start check knows a
+/// billed send will need recorded, before the first one is sent.
+/// </summary>
+internal sealed record BilledActions(string Provider, IReadOnlyList<string> Actions);
+
+internal sealed record BilledSendStart(Guid Id, string Provider, string Action);
+
+/// <summary>How a billed send ended: <see cref="BilledSend"/>'s outcome, status, failure and reach, and how many attempts it took.</summary>
+internal sealed record BilledSendEnd(BilledOutcome Outcome, int? Status, string? Failure, bool MayHaveReached, int Attempts);

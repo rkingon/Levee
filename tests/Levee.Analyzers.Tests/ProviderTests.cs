@@ -57,6 +57,31 @@ public sealed class ProviderTests
         Assert.Equal(refused, reference.Any(m => m.Contains("Levee.Http", StringComparison.Ordinal)));
     }
 
+    // A library named as the package is: what the rule reads is the reference's name.
+    private static readonly MetadataReference Testing = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Levee.Testing",
+            [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText("namespace Levee.Testing { public static class AdapterOperation; }")],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+        .ToMetadataReference();
+
+    [Theory]
+    [InlineData("Kernel", true)]
+    [InlineData("Application", true)]
+    [InlineData("Adapter", true)]
+    [InlineData("Infrastructure", true)]
+    [InlineData("Composition", true)]
+    [InlineData("Host", true)]
+    [InlineData("Tool", true)]
+    [InlineData("Test", false)]
+    [InlineData("TestSupport", false)]
+    public async Task Only_a_test_references_Levee_Testing(string role, bool refused)
+    {
+        var output = await Probe.CompileAsync(role, "public static class Mine;", "App", Levee, Testing);
+
+        var reference = output.Errors.Where(d => d.Id == "LEVEE002").Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        Assert.Equal(refused, reference.Any(m => m.Contains("may not reference Levee.Testing", StringComparison.Ordinal)));
+    }
+
     [Theory]
     [InlineData("public static class Calls { public static object Go() => new HttpClient(); }", "new HttpClient")]
     [InlineData("public static class Calls { public static object Go() => new HttpMessageInvoker(new SocketsHttpHandler()); }", "new HttpMessageInvoker")]

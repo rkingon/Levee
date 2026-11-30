@@ -12,6 +12,8 @@ Levee.Http.ProviderActionAttribute.KeyHeader.get -> string?
 Levee.Http.ProviderActionAttribute.KeyHeader.set -> void
 Levee.Http.ProviderActionAttribute.Name.get -> string!
 Levee.Http.ProviderActionAttribute.ProviderActionAttribute(string! name, Levee.Http.Acts acts) -> void
+Levee.Http.ProviderActionAttribute.SendIdHeader.get -> string?
+Levee.Http.ProviderActionAttribute.SendIdHeader.set -> void
 Levee.Http.ProviderAttribute
 Levee.Http.ProviderAttribute.Name.get -> string!
 Levee.Http.ProviderAttribute.Naming.get -> System.Text.Json.Serialization.JsonKnownNamingPolicy

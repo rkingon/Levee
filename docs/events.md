@@ -10,7 +10,10 @@ nothing downstream (funnels, destinations, identity, consent).
 
 ## You write
 
-The drains, on Oxbow's builder, where the app composes: each from where it starts, with a filter of its own.
+Nothing to track for what an operation does: every operation the dispatcher runs is already its event, under its catalog
+name, with its caller's subject and kind, its scope and how it ended. What you write is where they go: the drains, on
+Oxbow's builder, where the app composes, each from where it starts, with a filter of its own. The company's own staff
+are left out by what their principal declares (`SubjectKind.Operator`), never a flag the app keeps on its own records.
 
 <!-- snippet: event-drains -->
 ```csharp
@@ -19,8 +22,13 @@ internal static class Drains
     public static IOxbowBuilder AddDrains(this IOxbowBuilder oxbow, IConfiguration configuration) =>
         // A deployment with no drain role drains nothing.
         configuration.GetConnectionString("Drain") is not { } drainRole ? oxbow : oxbow
-            // Every event, the audit's first record first: a warehouse's backfill.
-            .AddLeveeEvents("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain("events"), o => o.ConnectionString = drainRole)
+            // Every operation and declared event, the audit's first record first: a warehouse's backfill, of what customers did,
+            // the company's own operators left out as their principal declares them.
+            .AddLeveeEvents("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain("events"), o =>
+            {
+                o.ConnectionString = drainRole;
+                o.Filter.WithoutSubjects(SubjectKind.Operator);
+            })
             // Only committed notes, from now: a receiver that acts on what it's sent is never sent history.
             .AddLeveeEvents("workflows", EventsFrom.Now, sp => new ObjectStoreDrain(sp.GetRequiredService<IObjectStore>()), o =>
             {
@@ -52,8 +60,10 @@ internal sealed class ObjectStoreDrain(IObjectStore store) : IEventDrain
 ```
 <!-- end-snippet -->
 
-What the operation itself doesn't say is an event of the app's own: a record in Contracts, its members marked as an
-input's are, tracked from the handler.
+`context.Track` is only for what no operation says: a milestone (the first import, a trial converted), a record in
+Contracts, its members marked as an input's are, tracked from the handler. Never an event that restates its operation
+(`NoteCreated` tracked beside `notes.create`), which every drain already has, and never a drain filtered to declared
+events alone (`On<NotesImported>()` and nothing else) for a warehouse, which leaves every operation out of it.
 
 <!-- snippet: event-declared -->
 ```csharp
@@ -228,8 +238,12 @@ of the audit still moves its cursor.
   counted, never left out unseen. Several widen the selection to each.
 - `Committed()` or `Observed()`: by source. A committed-only drain has no buffer at all.
 - `Outcomes(ProductEventOutcome.Ok, ...)`.
-- `Where(e => ...)`: the app's own condition (a subject kind, a scope), asking `e.Is<CreateNote>()`, never comparing
-  `e.Operation` to a name.
+- `WithoutSubjects(SubjectKind.Operator)`: not what the platform's own operators did (the company's staff, acting in a
+  customer's scope), as their principal declares them (`Principal.Kind`, which the app's operator principal overrides);
+  an event no principal ran is kept. A drain of the operators' work alone asks `Where(e => e.By(SubjectKind.Operator))`.
+  Never `e.SubjectKind == "operator"`, which LEVEE119 refuses, and never a flag of the app's own on its records.
+- `Where(e => ...)`: the app's own condition (a scope), asking `e.Is<CreateNote>()`, never comparing `e.Operation` to a
+  name.
 
 No filter widens anything: every event is redacted before it's built, so no drain sees what the audit doesn't keep.
 

@@ -29,6 +29,11 @@ internal static class Descriptors
         "A {0} project may not reference {1} ({2}); it may reference only {3}. Fix: move the shared type inward (Kernel for ids and values, Contracts for what clients see); if the application needs something from outside, declare a port in Application and let an Adapter implement it; a Client or a Web reaches the application only by sending its operations through the LeveeClient",
         WellKnownDiagnosticTags.CompilationEnd);
 
+    public static readonly DiagnosticDescriptor TestingReference = Rule(
+        "LEVEE002", "A role references only what it may",
+        "A {0} project may not reference Levee.Testing, which runs code as an operation's handler would without the pipeline that holds one: it's a test's. Fix: remove the reference; a test project (<LeveeRole>Test</LeveeRole>) or what several share (TestSupport) takes it",
+        WellKnownDiagnosticTags.CompilationEnd);
+
     public static readonly DiagnosticDescriptor ProviderReference = Rule(
         "LEVEE002", "A role references only what it may",
         "A {0} project may not reference Levee.Http, the provider client: a vendor is reached by an adapter, behind a port, never by the core, a client or a web. Fix: remove the reference; declare a port in Application named for what the application needs from the vendor, and implement it in an Adapter project over a typed provider client (in an Infrastructure project when several adapters share the vendor); a Client or a Web sends the operation whose handler takes that port",
@@ -166,7 +171,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor SideConnection = Rule(
         "LEVEE018", "Data is reached only through the operation's unit of work",
-        "{0} opens a connection of its own, outside the operation's transaction: it isn't read-only when declared, isn't rolled back, isn't audited, and can set its own scope. Fix: use the DbContext the unit of work holds, and its SqlQuery or ExecuteSql for SQL; a write that must outlive the operation is an internal operation sent as the system by code of Composition's or the Host's own, which makes the principal there and never hands it on (LEVEE021); to hear what changed (LISTEN), raise and watch IChangeSignals; work as the database's owner is a Tool's");
+        "{0} opens a connection of its own, outside the operation's transaction: it isn't read-only when declared, isn't rolled back, isn't audited, and can set its own scope. Fix: use the DbContext the unit of work holds, and its SqlQuery or ExecuteSql for SQL; a write that must outlive the operation is an internal operation a Composition class sends through the Dispatcher as the system, behind an interface the handler takes, the caller's subject in its input (LEVEE021); to hear what changed (LISTEN), raise and watch IChangeSignals; work as the database's owner is a Tool's");
 
     public static readonly DiagnosticDescriptor OperationConnection = Rule(
         "LEVEE018", "Data is reached only through the operation's unit of work",
@@ -182,7 +187,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor OwnerRun = Rule(
         "LEVEE018", "Data is reached only through the operation's unit of work",
-        "LeveeOwner.Run steps around the guard that keeps the app's context inside operations, for work as the database's owner. Fix: move migrations and bootstrap into a Tool project; everything else sends an operation through the Dispatcher");
+        "LeveeOwner.{0} steps around what holds the app's data to its operations (the guard that keeps the app's context inside them, the scope row-level security reads), for work as the database's owner. Fix: move migrations and bootstrap into a Tool project; everything else sends an operation through the Dispatcher");
 
     public static readonly DiagnosticDescriptor AggregatePlacement = Rule(
         "LEVEE019", "Aggregate roots live in Domain",
@@ -460,6 +465,10 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor LoadBeforeRender = Rule(
         "LEVEE036", "A component loads what it shows before it renders",
         "{0} overrides {1}, which static rendering doesn't wait for before it renders: the markup runs once before the await ends, so what it reads of the load is unloaded, a 500 against a real platform where a test whose stub answers at once passes. Fix: derive Fragment<TData> and load in LoadAsync, which ends before the one render, in {0}: @inherits Fragment<{2}> with protected override Task<Result<{2}>> LoadAsync(CancellationToken ct) => {3}.SendAsync({4}, ct); the markup reads Data, never null; a failure is answered as .OrFail() is, and a post's validation failure (or return Refuse(\"<your-field>\", \"<your-message>\")) is its form's Refused, 422; a component that sends nothing does its work in OnInitialized");
+
+    public static readonly DiagnosticDescriptor EventKindByName = Rule(
+        "LEVEE119", "A product event is declared, never improvised",
+        "ProductEvent.{0} is compared to \"{1}\", a kind written by hand: a typo compiles, and the filter it's in keeps or leaves out everything without a word. Fix: ask by Levee's enum, e.By(SubjectKind.Operator) (or !e.By(...)), as the principal declares it, never a flag of the app's own; to leave a kind out of a drain altogether (the company's own staff), o.Filter.WithoutSubjects(SubjectKind.Operator)");
 
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =

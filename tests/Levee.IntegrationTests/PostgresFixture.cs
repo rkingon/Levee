@@ -57,6 +57,19 @@ public sealed class PostgresFixture : IAsyncLifetime
 
     public async ValueTask DisposeAsync() => await _postgres.DisposeAsync();
 
+    /// <summary>A database of its own beside the fixture's, set up as the fixture's is: the app's connection string to it.</summary>
+    public async Task<string> DatabaseAsync(string name)
+    {
+        await ExecuteAsync($"create database {name}");
+        await using (var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(Owner) { Database = name }.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var command = new NpgsqlCommand($"{LeveeSchema.Sql}\n{SampleDbContext.Sql}\n{LeveeSchema.Grants("app")}", connection);
+            await command.ExecuteNonQueryAsync();
+        }
+        return new NpgsqlConnectionStringBuilder(App) { Database = name }.ConnectionString;
+    }
+
     public async Task ExecuteAsync(string sql)
     {
         await using var connection = new NpgsqlConnection(Owner);

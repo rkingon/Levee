@@ -14,10 +14,10 @@ namespace Levee;
 /// In-process callers (the host, jobs) reach internal operations; clients reach them only through the <c>FromClient</c>
 /// methods, which refuse them.
 /// </summary>
-[Brief("A record that outlives the operation's rollback (a paid vendor call)",
-    Shape = "An internal operation of its own, sent through the Dispatcher by a Composition class, as a principal it makes there, that implements an interface the handler takes: it commits whether or not the operation that called it does.",
-    Index = "an internal operation sent as the system by Composition, through the `Dispatcher`",
-    Doc = "LEVEE021")]
+[Brief("A record that outlives the operation's rollback (an attempt kept when what it tried fails)",
+    Shape = "An internal operation of its own, sent through the Dispatcher by a Composition class that implements an interface of Application's the handler takes, as a SystemPrincipal it makes there, with who caused it (context.Principal.Subject) a field of the record's input: it commits in a unit of work of its own, whether or not the operation that called it does. A billed vendor send's record is Levee's (Billed = true), never this.",
+    Index = "an internal operation a Composition class sends through the `Dispatcher`, behind an interface the handler takes",
+    Doc = "docs/operations.md#A record that outlives its operation's rollback")]
 public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCatalog catalog, IAccessPolicy access, LeveeOptions options,
     TimeProvider time, ILogger<Dispatcher> log)
 {
@@ -970,7 +970,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 unit.Name(named);
             }
-            var context = new OperationContext(principal, descriptor, scope, Now());
+            var context = new OperationContext(principal, descriptor, scope, Now()) { Unit = unit };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             foreach (var admission in services.ServiceProvider.GetServices<IAdmission>())
             {

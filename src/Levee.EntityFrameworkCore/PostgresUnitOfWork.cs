@@ -30,7 +30,10 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddSingleton<SignalHub<TContext>>();
         services.AddScoped<IChangeSignals, PostgresSignals<TContext>>();
         services.AddScoped<IAggregateHistory, PostgresAggregateHistory<TContext>>();
-        services.ConfigureDbContext<TContext>(o => o.AddInterceptors(OutsideOperationGuard.Instance, Aggregates.Instance));
+        services.AddScoped<IBilledSends, PostgresBilledSends<TContext>>();
+        services.TryAddSingleton<IBilledSendLedger, PostgresBilledSendLedger>();
+        services.ConfigureDbContext<TContext>(o => o.AddInterceptors(OutsideOperationGuard.Instance, Aggregates.Instance)
+            .ReplaceService<Microsoft.EntityFrameworkCore.Storage.IExceptionDetector, LeveeExceptionDetector>());
         // The guard is on TContext alone: a second context would reach the database around every operation.
         services.AddSingleton<IValidateOptions<OneContext>>(provider =>
             new OneContextValidation(services, typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>(), Validated.Log(provider)));
@@ -101,6 +104,40 @@ public static class LeveeOwner
     private static readonly AsyncLocal<StrongBox<int>> Depth = new();
 
     internal static bool IsActive => Depth.Value is { Value: > 0 };
+
+    /// <summary>
+    /// Holds <paramref name="transaction"/>, the owner's own, across every scope until it ends, as a platform operation's is.
+    /// Levee forces row-level security, so its policies bind the tables' owner too: a Tool's bootstrap write (the first
+    /// operator, seeded before any exists to add one through the platform) is refused without it. A Tool's alone (LEVEE018).
+    /// </summary>
+    public static Task AcrossScopesAsync(System.Data.Common.DbTransaction transaction, CancellationToken ct) => AcrossScopesAsync(transaction, "public", ct);
+
+    /// <summary>As <see cref="AcrossScopesAsync(System.Data.Common.DbTransaction, CancellationToken)"/>, where Levee's objects are in <paramref name="schema"/>.</summary>
+    public static async Task AcrossScopesAsync(System.Data.Common.DbTransaction transaction, string schema, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        ArgumentNullException.ThrowIfNull(schema);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(schema, "^[a-z_][a-z0-9_]{0,62}$"))
+        {
+            throw new ArgumentException(PostgresChecks.NotAnIdentifier.Format(schema, nameof(schema)), nameof(schema));
+        }
+        var connection = transaction.Connection
+            ?? throw new InvalidOperationException("The transaction has ended: hold an open one across scopes, before its first write.");
+        await using var platform = connection.CreateCommand();
+        platform.Transaction = transaction;
+        // The owner's alone, by name: a runtime role's transaction across scopes would be a platform operation no access policy
+        // decided, and a member of the owner's role may hold it without its rights (granted with neither inherit nor set).
+        // Local to the transaction: its commit or rollback ends it, so nothing after runs across scopes unasked.
+        platform.CommandText = $"""
+            select set_config('levee.platform', 'on', true), current_user::text
+            from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+            where n.nspname = '{schema}' and c.relname = 'levee_audit' and c.relowner = (select oid from pg_catalog.pg_roles where rolname = current_user)
+            """;
+        if (await platform.ExecuteScalarAsync(ct) is null)
+        {
+            throw new InvalidOperationException(PostgresChecks.AcrossScopesNotOwner.Format(schema));
+        }
+    }
 
     /// <summary>Lets the context run commands outside an operation until disposed.</summary>
     public static IDisposable Run()
@@ -488,7 +525,7 @@ internal sealed class IsolationChecked
 }
 
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
-    IEnumerable<OwnedRelations> owned, IsolationChecked isolated) : IUnitOfWorkFactory
+    IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -599,6 +636,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             refusals.AddRange(await verify(db.Database.GetDbConnection(), db.Database.CurrentTransaction?.GetDbTransaction(), ct));
         }
+        if (await BilledSendChecks.MissingAsync(db, billed, ct) is { } unrecordable)
+        {
+            refusals.Add(unrecordable);
+        }
         if (refusals.Count > 0)
         {
             throw new InvalidOperationException(string.Join(" ", refusals));
@@ -666,7 +707,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 var mapped = childPolicies.Select(p => Mapped(p, held)).ToList();
                 bool Same(Policy a, Policy b) => a.Name == b.Name && a.Command == b.Command && a.Permissive == b.Permissive && a.Roles == b.Roles
                     && a.Columns.SequenceEqual(b.Columns, StringComparer.Ordinal) && a.Using == b.Using && a.Check == b.Check;
-                if (mapped.Count != rootPolicies.Count || !rootPolicies.All(r => mapped.Any(m => Same(r, m))))
+                // Each column a child's policy reads is one of its key's to the root, so it's the root's scope by the key, never a
+                // column of the child's own that only shares the root's name (a root whose scope is its id, a child on its own id).
+                var keyed = held is null || childPolicies.All(p => p.Columns.All(c => held.Child.Contains(c, StringComparer.Ordinal)));
+                if (!keyed || mapped.Count != rootPolicies.Count || !rootPolicies.All(r => mapped.Any(m => Same(r, m))))
                 {
                     refusals.Add(scope.Count > 0 ? PostgresChecks.ChildPolicies.Format(found) : PostgresChecks.ChildNotShared.Format(found));
                 }
@@ -765,7 +809,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// and in the same round trip says where it resolves names.
     /// </summary>
     private Task<IsolationTarget> ScopeAsync(string key, string platform, Enqueuer caller, CancellationToken ct) => db.Database.SqlQuery<IsolationTarget>($"""
-        select inet_server_addr()::text as "Address", inet_server_port()::text as "Port", pg_postmaster_start_time()::text as "Started",
+        select inet_server_addr()::text as "Address", inet_server_port()::text as "Port", extract(epoch from pg_postmaster_start_time())::text as "Started",
           current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath"
         from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true),
           set_config('levee.subject', {caller.Subject}, true), set_config('levee.system', {(caller.System ? "on" : "off")}, true),
@@ -893,6 +937,17 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
     private (IdempotencyKey Key, string? Result)? _kept;
 
     public void Keep(IdempotencyKey key, string? result) => _kept = (key, result);
+
+    public async Task<Beside> BesideAsync(CancellationToken ct)
+    {
+        var own = (NpgsqlConnection)db.Database.GetDbConnection();
+        // Its own pool, keyed by its own connection string: the same server, database, role and search path as this one's, the
+        // credentials carried over by the clone, never enlisted in an ambient transaction.
+        var settings = new NpgsqlConnectionStringBuilder(own.ConnectionString) { Enlist = false };
+        settings.ApplicationName = $"{settings.ApplicationName}{(string.IsNullOrEmpty(settings.ApplicationName) ? "" : " ")}levee:beside";
+        // Asynchronously, as the app's password provider may be async alone.
+        return new Beside(await own.CloneWithAsync(settings.ConnectionString, ct), Schema, target);
+    }
 
     public async Task SweepProcessKeysAsync(string jobs, CancellationToken ct) =>
         await db.Database.ExecuteSqlAsync(System.Runtime.CompilerServices.FormattableStringFactory.Create(

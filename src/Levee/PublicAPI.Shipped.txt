@@ -41,6 +41,38 @@ Levee.AggregateChange.Subject.init -> void
 Levee.AnonymousPrincipal
 Levee.AnonymousPrincipal.AnonymousPrincipal() -> void
 Levee.AnonymousPrincipal.Equals(Levee.AnonymousPrincipal? other) -> bool
+Levee.BilledOutcome
+Levee.BilledOutcome.Answered = 1 -> Levee.BilledOutcome
+Levee.BilledOutcome.Failed = 2 -> Levee.BilledOutcome
+Levee.BilledOutcome.Unknown = 0 -> Levee.BilledOutcome
+Levee.BilledOutcome.Unsent = 3 -> Levee.BilledOutcome
+Levee.BilledSend
+Levee.BilledSend.<Clone>$() -> Levee.BilledSend!
+Levee.BilledSend.Action.get -> string!
+Levee.BilledSend.Action.init -> void
+Levee.BilledSend.At.get -> System.DateTimeOffset
+Levee.BilledSend.At.init -> void
+Levee.BilledSend.BilledSend(System.Guid Id, System.DateTimeOffset At, string! Provider, string! Action, string! Operation, string! Subject, Levee.BilledOutcome Outcome, int? Status, string? Failure, bool MayHaveReached, System.TimeSpan? Elapsed) -> void
+Levee.BilledSend.Deconstruct(out System.Guid Id, out System.DateTimeOffset At, out string! Provider, out string! Action, out string! Operation, out string! Subject, out Levee.BilledOutcome Outcome, out int? Status, out string? Failure, out bool MayHaveReached, out System.TimeSpan? Elapsed) -> void
+Levee.BilledSend.Elapsed.get -> System.TimeSpan?
+Levee.BilledSend.Elapsed.init -> void
+Levee.BilledSend.Equals(Levee.BilledSend? other) -> bool
+Levee.BilledSend.Failure.get -> string?
+Levee.BilledSend.Failure.init -> void
+Levee.BilledSend.Id.get -> System.Guid
+Levee.BilledSend.Id.init -> void
+Levee.BilledSend.MayHaveReached.get -> bool
+Levee.BilledSend.MayHaveReached.init -> void
+Levee.BilledSend.Operation.get -> string!
+Levee.BilledSend.Operation.init -> void
+Levee.BilledSend.Outcome.get -> Levee.BilledOutcome
+Levee.BilledSend.Outcome.init -> void
+Levee.BilledSend.Provider.get -> string!
+Levee.BilledSend.Provider.init -> void
+Levee.BilledSend.Status.get -> int?
+Levee.BilledSend.Status.init -> void
+Levee.BilledSend.Subject.get -> string!
+Levee.BilledSend.Subject.init -> void
 Levee.ChangeSignal
 Levee.ChangeSignal.<Clone>$() -> Levee.ChangeSignal!
 Levee.ChangeSignal.ChangeSignal(string! Kind, string? Key, string? Scope) -> void
@@ -70,6 +102,7 @@ Levee.DrainFilter.Observed() -> Levee.DrainFilter!
 Levee.DrainFilter.On<T>() -> Levee.DrainFilter!
 Levee.DrainFilter.Outcomes(params Levee.ProductEventOutcome[]! outcomes) -> Levee.DrainFilter!
 Levee.DrainFilter.Where(System.Func<Levee.ProductEvent!, bool>! predicate) -> Levee.DrainFilter!
+Levee.DrainFilter.WithoutSubjects(params Levee.SubjectKind[]! kinds) -> Levee.DrainFilter!
 Levee.Effects
 Levee.Effects.External = 4 -> Levee.Effects
 Levee.Effects.None = 0 -> Levee.Effects
@@ -131,6 +164,8 @@ Levee.IAdmission.AdmitAsync(Levee.IOperation! operation, Levee.OperationContext!
 Levee.IAggregateHistory
 Levee.IAggregateHistory.OfAsync<TId>(TId id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.AggregateChange!>!>!
 Levee.IAggregateRoot
+Levee.IBilledSends
+Levee.IBilledSends.ListAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!>!
 Levee.IChangeSignals
 Levee.IChangeSignals.RaiseAsync(string! kind, string? key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
 Levee.IChangeSignals.RaiseAsync(string! kind, string? key, string! scope, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
@@ -381,6 +416,7 @@ Levee.ProductEvent.AppVersion.get -> string?
 Levee.ProductEvent.AppVersion.init -> void
 Levee.ProductEvent.At.get -> System.DateTimeOffset
 Levee.ProductEvent.At.init -> void
+Levee.ProductEvent.By(Levee.SubjectKind kind) -> bool
 Levee.ProductEvent.Credential.get -> string?
 Levee.ProductEvent.Credential.init -> void
 Levee.ProductEvent.DurationMs.get -> double?
@@ -560,6 +596,9 @@ override Levee.AnonymousPrincipal.Equals(object? obj) -> bool
 override Levee.AnonymousPrincipal.GetHashCode() -> int
 override Levee.AnonymousPrincipal.Kind.get -> Levee.SubjectKind
 override Levee.AnonymousPrincipal.ToString() -> string!
+override Levee.BilledSend.Equals(object? obj) -> bool
+override Levee.BilledSend.GetHashCode() -> int
+override Levee.BilledSend.ToString() -> string!
 override Levee.ChangeSignal.Equals(object? obj) -> bool
 override Levee.ChangeSignal.GetHashCode() -> int
 override Levee.ChangeSignal.ToString() -> string!
@@ -615,6 +654,8 @@ static Levee.AggregateChange.operator !=(Levee.AggregateChange? left, Levee.Aggr
 static Levee.AggregateChange.operator ==(Levee.AggregateChange? left, Levee.AggregateChange? right) -> bool
 static Levee.AnonymousPrincipal.operator !=(Levee.AnonymousPrincipal? left, Levee.AnonymousPrincipal? right) -> bool
 static Levee.AnonymousPrincipal.operator ==(Levee.AnonymousPrincipal? left, Levee.AnonymousPrincipal? right) -> bool
+static Levee.BilledSend.operator !=(Levee.BilledSend? left, Levee.BilledSend? right) -> bool
+static Levee.BilledSend.operator ==(Levee.BilledSend? left, Levee.BilledSend? right) -> bool
 static Levee.ChangeSignal.operator !=(Levee.ChangeSignal? left, Levee.ChangeSignal? right) -> bool
 static Levee.ChangeSignal.operator ==(Levee.ChangeSignal? left, Levee.ChangeSignal? right) -> bool
 static Levee.Enqueued.operator !=(Levee.Enqueued left, Levee.Enqueued right) -> bool

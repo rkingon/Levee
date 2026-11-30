@@ -777,6 +777,102 @@ public sealed class ChildRowTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Contains(refused, failure.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: ", failure.Message, StringComparison.Ordinal);
     }
+    /// <summary>
+    /// The shape end to end, two firms: each reads and writes its own staff alone, through the pipeline, and a write of a staffer
+    /// under the other firm is refused by the database as well as hidden by it.
+    /// </summary>
+    [Fact]
+    public async Task Two_firms_that_are_their_scopes_each_read_and_write_their_own_staff_alone()
+    {
+        await A_child_of_a_root_that_is_its_scope_is_held_by_its_key_to_it("firm_id", null);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddDbContext<FirmsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<FirmsDb>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        builder.Logging.AddProvider(_logs);
+        using var host = builder.Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (acme, globex) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var (ada, grace) = (new Member($"ada@{acme}", acme.ToString()), new Member($"grace@{globex}", globex.ToString()));
+        Assert.True((await dispatcher.SendAsync(new OpenFirm(acme, "Acme"), ada, Ct)).IsSuccess, Logged);
+        Assert.True((await dispatcher.SendAsync(new OpenFirm(globex, "Globex"), grace, Ct)).IsSuccess, Logged);
+
+        await dispatcher.SendAsync(new HireStaffer(acme, acme, "one@acme.example"), ada, Ct);
+        await dispatcher.SendAsync(new HireStaffer(acme, acme, "two@acme.example"), ada, Ct);
+        await dispatcher.SendAsync(new HireStaffer(globex, globex, "one@globex.example"), grace, Ct);
+        var across = await dispatcher.SendAsync(new HireStaffer(globex, acme, "spy@globex.example"), grace, Ct);
+        var acmes = await dispatcher.SendAsync(new FirmStaff(acme), ada, Ct);
+        var globexes = await dispatcher.SendAsync(new FirmStaff(globex), grace, Ct);
+
+        Assert.Equal("probe.no_firm", across.Error?.Code);
+        Assert.Equal(["one@acme.example", "two@acme.example"], acmes.Value);
+        Assert.Equal(["one@globex.example"], globexes.Value);
+        // Past the pipeline, the app's role in Globex's scope can't put a staffer under Acme, nor see Acme's.
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        await using var tx = await app.BeginTransactionAsync(Ct);
+        await using (var scoped = new NpgsqlCommand($"select set_config('levee.scope', '{globex}', true)", app, tx))
+        {
+            await scoped.ExecuteNonQueryAsync(Ct);
+        }
+        await using (var seen = new NpgsqlCommand($"select count(*) from firm_staff where firm_id = '{acme}'", app, tx))
+        {
+            Assert.Equal(0L, await seen.ExecuteScalarAsync(Ct));
+        }
+        await using var planted = new NpgsqlCommand($"insert into firm_staff (id, firm_id, email) values (gen_random_uuid(), '{acme}', 'planted@globex.example')", app, tx);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => planted.ExecuteNonQueryAsync(Ct))).SqlState);
+    }
+
+    /// <summary>
+    /// A root that is its scope (a firm, whose id is the tenant's): its child is isolated on its own key to the root, which is
+    /// the root's scope column, so no copy of the scope is kept and the key holds the child to it.
+    /// </summary>
+    [Theory]
+    [InlineData("firm_id", null)]
+    [InlineData("id", "own_firm_staff, where Firm's Staff are kept, isn't held by the policies own_firms is")]
+    public async Task A_child_of_a_root_that_is_its_scope_is_held_by_its_key_to_it(string childScope, string? refused)
+    {
+        var (firms, staff) = refused is null ? ("firms", "firm_staff") : ("own_firms", "own_firm_staff");
+        if (await postgres.CountAsync("select count(*) from pg_class where relname = $1", firms) == 0)
+        {
+            await postgres.ExecuteAsync($"""
+                create table {firms} (id uuid primary key, name text not null);
+                {LeveeSchema.Isolation(firms, "id", "uuid")}
+                create table {staff} (id uuid primary key, firm_id uuid not null references {firms} (id) on delete cascade, email text not null);
+                {LeveeSchema.Isolation(staff, childScope, "uuid")}
+                """);
+        }
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        if (refused is null)
+        {
+            builder.Services.AddDbContext<FirmsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+            builder.Services.AddLeveePostgres<FirmsDb>();
+        }
+        else
+        {
+            builder.Services.AddDbContext<OwnFirmsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+            builder.Services.AddLeveePostgres<OwnFirmsDb>();
+        }
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        using var host = builder.Build();
+
+        var failure = await Record.ExceptionAsync(() => host.StartAsync(Ct));
+
+        if (refused is null)
+        {
+            Assert.Null(failure);
+            await host.StopAsync(Ct);
+        }
+        else
+        {
+            Assert.Contains(refused, failure?.Message ?? "", StringComparison.Ordinal);
+        }
+    }
 }
 
 /// <summary>An interceptor of the app's own: it promotes every member of an armed team it finds as a save begins.</summary>
@@ -847,6 +943,123 @@ internal sealed class NullableCrewsDb(DbContextOptions<NullableCrewsDb> options)
 
 /// <summary>Its hands keyed to a crew's scope by a key never validated.</summary>
 internal sealed class UnvalidatedCrewsDb(DbContextOptions<UnvalidatedCrewsDb> options) : CrewsDb(options, "unvalidated_crews", "unvalidated_hands");
+
+public sealed class Firm : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public string Name { get; private set; } = "";
+
+    public List<Staffer> Staff { get; private set; } = [];
+
+    public static Firm Open(Guid id, string name) => new() { Id = id, Name = name };
+
+    public void Hire(Guid id, string email) => Staff.Add(new Staffer(id, Id, email));
+}
+
+public sealed class Staffer(Guid id, Guid firmId, string email)
+{
+    public Guid Id { get; private set; } = id;
+
+    public Guid FirmId { get; private set; } = firmId;
+
+    public string Email { get; private set; } = email;
+}
+
+/// <summary>A firm is its tenant: its id is the scope every operation on it runs in.</summary>
+[Operation("probe.firm_open", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
+public sealed record OpenFirm(Guid Firm, string Name) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Firm.ToString();
+}
+
+/// <summary>Hires into <paramref name="Firm"/>, sent in <paramref name="Scope"/>: another's, where row-level security hides the firm.</summary>
+[Operation("probe.firm_hire", "member", Effects = Effects.Write, Idempotency = Idempotency.None, Errors = ["probe.no_firm"])]
+public sealed record HireStaffer(Guid Scope, Guid Firm, string Email) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope.ToString();
+}
+
+[Operation("probe.firm_staff", "member", Errors = ["probe.no_firm"])]
+public sealed record FirmStaff(Guid Firm) : IOperation<IReadOnlyList<string>>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Firm.ToString();
+}
+
+public interface IFirms : IRepository<Firm>
+{
+    void Add(Firm firm);
+
+    Task<Firm?> FindAsync(Guid id, CancellationToken ct);
+}
+
+[Adapter]
+internal sealed class EfFirms(FirmsDb db) : IFirms
+{
+    public void Add(Firm firm) => db.Add(firm);
+
+    public Task<Firm?> FindAsync(Guid id, CancellationToken ct) => db.Set<Firm>().SingleOrDefaultAsync(f => f.Id == id, ct);
+}
+
+internal sealed class OpenFirmHandler(IFirms firms) : IOperationHandler<OpenFirm, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(OpenFirm operation, OperationContext context, CancellationToken ct)
+    {
+        firms.Add(Firm.Open(operation.Firm, operation.Name));
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+internal sealed class HireStafferHandler(IFirms firms) : IOperationHandler<HireStaffer, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(HireStaffer operation, OperationContext context, CancellationToken ct)
+    {
+        if (await firms.FindAsync(operation.Firm, ct) is not { } firm)
+        {
+            return Error.NotFound("probe.no_firm", "No such firm here.");
+        }
+        firm.Hire(context.NewId(), operation.Email);
+        return Unit.Value;
+    }
+}
+
+internal sealed class FirmStaffHandler(IFirms firms) : IOperationHandler<FirmStaff, IReadOnlyList<string>>
+{
+    public async Task<Result<IReadOnlyList<string>>> HandleAsync(FirmStaff operation, OperationContext context, CancellationToken ct) =>
+        await firms.FindAsync(operation.Firm, ct) is { } firm
+            ? Result<IReadOnlyList<string>>.Success([.. firm.Staff.Select(s => s.Email).Order(StringComparer.Ordinal)])
+            : Error.NotFound("probe.no_firm", "No such firm here.");
+}
+
+internal abstract class FirmsBase(DbContextOptions options, string firms, string staff) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Firm>(e =>
+        {
+            e.ToTable(firms);
+            e.Property(f => f.Id).HasColumnName("id");
+            e.Property(f => f.Name).HasColumnName("name");
+            e.HasMany(f => f.Staff).WithOne().HasForeignKey(s => s.FirmId).IsRequired();
+        });
+        modelBuilder.Entity<Staffer>(e =>
+        {
+            e.ToTable(staff);
+            e.Property(s => s.Id).HasColumnName("id");
+            e.Property(s => s.FirmId).HasColumnName("firm_id");
+            e.Property(s => s.Email).HasColumnName("email");
+        });
+    }
+}
+
+/// <summary>Its staff isolated on their key to the firm, the firm's own scope.</summary>
+internal sealed class FirmsDb(DbContextOptions<FirmsDb> options) : FirmsBase(options, "firms", "firm_staff");
+
+/// <summary>Its staff isolated on their own ids, which name no firm.</summary>
+internal sealed class OwnFirmsDb(DbContextOptions<OwnFirmsDb> options) : FirmsBase(options, "own_firms", "own_firm_staff");
 
 /// <summary>Two operations taking turns over one member: one has read it, the other has committed.</summary>
 internal static class Interleave

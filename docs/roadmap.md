@@ -6,6 +6,34 @@ What's planned for the next releases; each item becomes a decision in `docs/deci
 
 - **Product analytics, first-party:** built, [its decision](decisions/product-analytics-first-party.md).
 
+## 0.0.1-alpha.5.1
+
+Fixes from the alpha.5 published trial.
+
+- **A billed send records itself:** built, [its decision](decisions/billed-provider-sends.md). A
+  `[ProviderAction(..., Billed = true)]` send from an operation's handler commits its record before it leaves, in a
+  transaction of its own under the operation's scope, and its outcome after; `IBilledSends` reads them back, and
+  `SendIdHeader` sends the id to the vendor. One outside any handler is refused (a test of an adapter alone records it
+  with `Levee.Testing`'s recorder), and a Host with a billed action doesn't start until the database has the record.
+- **A record that outlives its operation's rollback, compiled:** docs, [its decision](decisions/vendor-call-record-as-internal-operation.md).
+  An internal operation a Composition class sends as the system, the caller's subject in its input, with an example
+  and a test in `docs/Examples`.
+- **A link's route in the Host:** open, [its decision](decisions/link-route-in-the-host.md); the docs say the token
+  is the caller's principal, in a Host too.
+- **A send id made where it's sent:** open, [its decision](decisions/key-made-where-its-sent.md); the docs say the
+  operation that decides to send makes it, and their own example does.
+- **A stale refusal isn't logged as a failed query:** built.
+- **The brief's unlisted needs are Levee's gaps, not features to leave out:** built.
+- **Product events lead with what's already there:** built; staff left out by `WithoutSubjects(SubjectKind.Operator)`,
+  and LEVEE119 refuses a subject's kind compared by its text.
+- **An API reference:** built, generated from each package's public API and XML docs.
+- **A read that makes a billed send stays a read:** built; its record is Levee's write, in its own transaction.
+- **A keyed vendor action tested alone:** built, `AdapterOperation.Enter()` in `Levee.Testing`, which only a test may
+  reference (LEVEE002).
+- **Oxbow's schema and grants from a Tool:** built, `LeveeJobsSchema` (`Levee.Oxbow`), which `dotnet levee db` prints.
+- **A child of a root that is its scope:** built, isolated on its key to the root, with no copy of the scope.
+- **An owner's bootstrap write across scopes:** built, `LeveeOwner.AcrossScopesAsync`, a Tool's alone (LEVEE018).
+
 ## 0.0.1-alpha.6
 
 The web: one stack for every web an app serves (a marketing site, the app, an admin), each thin, each scaffolded whole.

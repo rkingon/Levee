@@ -2,7 +2,7 @@
 // follows the template, every link reaches a page and heading, every decision says what it is.
 import fs from 'node:fs';
 import path from 'node:path';
-import { decisions, manifest, pages, read, root, rules, statuses } from '../src/lib/source.mjs';
+import { checkout, decisions, manifest, pages, read, root, rules, statuses } from '../src/lib/source.mjs';
 import { expand, snippets, uncompiled } from '../src/lib/snippets.mjs';
 import { anchor } from '../src/lib/sync.mjs';
 
@@ -99,15 +99,19 @@ export function guideProblems(source, markdown, list = decisions()) {
 // --- Links. ---
 
 /** The site's pages, by slug, with the ids of their headings: a file's, or what the site generates. */
-export function siteAnchors() {
-	const { generated } = manifest();
-	const byslug = new Map(pages().map((p) => [p.slug, anchors(read(p.source))]));
-	const { list } = rules();
+export function siteAnchors(tree = checkout, { from = 1 } = {}) {
+	const { generated } = tree.manifest();
+	const byslug = new Map(pages(tree).map((p) => [p.slug, anchors(tree.read(p.source), { from })]));
+	const { list } = rules(tree);
 	byslug.set('rules', new Set());
 	for (const rule of list) byslug.set(`rules/${rule.slug}`, anchors(rule.body));
-	const all = decisions();
+	const all = decisions(tree);
 	const labels = { open: 'Open', built: 'Built', held: 'Held: the consumer changes', declined: 'Declined' };
-	const page = (wanted) => new Set([...wanted.map((s) => anchor(labels[s])), ...all.filter((d) => wanted.includes(d.status)).map((d) => anchor(d.title))]);
+	// A status's section is written only when a decision has it (sync.mjs).
+	const page = (wanted) => {
+		const listed = all.filter((d) => wanted.includes(d.status));
+		return new Set([...wanted.filter((s) => listed.some((d) => d.status === s)).map((s) => anchor(labels[s])), ...listed.map((d) => anchor(d.title))]);
+	};
 	byslug.set('decisions', page(statuses));
 	byslug.set('decisions/why-not', page(['declined', 'held']));
 	for (const slug of Object.keys(generated)) if (!byslug.has(slug)) throw new Error(`No anchors for the generated page ${slug}.`);

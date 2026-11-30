@@ -972,10 +972,10 @@ public sealed class CodeRules : DiagnosticAnalyzer
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.CatalogByHand, context.Operation.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}"));
             return;
         }
-        // The run-time guard's one way around, for a Tool's owner work.
-        if (role != Role.Tool && method.Name == "Run" && method.ContainingType.ToDisplayString() == "Levee.EntityFrameworkCore.LeveeOwner")
+        // The ways around the run-time guard and the scope, for a Tool's owner work.
+        if (role != Role.Tool && method.ContainingType.ToDisplayString() == "Levee.EntityFrameworkCore.LeveeOwner")
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.OwnerRun, context.Operation.Syntax.GetLocation()));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.OwnerRun, context.Operation.Syntax.GetLocation(), method.Name));
             return;
         }
         // Resolving it is holding it, wherever the app composes too.

@@ -139,6 +139,12 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 
 ## Postgres
 
+### Across scopes not owner
+
+```text wrap
+LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own …'s Levee schema: across scopes is the owner's bootstrap, never the app's. Fix: open the Tool's connection as the schema's owner (ConnectionStrings:Owner); what the app's role does across scopes is a platform operation, sent through the Dispatcher.
+```
+
 ### Not an identifier
 
 ```text wrap
@@ -271,6 +277,30 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … changes the vendor's state (Acts.…), and …: what an operation does outside the platform is declared in the catalog. Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]; or, if it changes nothing at the vendor (a lookup, a quote), declare it [ProviderAction(..., Acts.Reads)].
 ```
 
+### Billed handed twice
+
+```text wrap
+… … is billed, and a handler of the provider's sent one attempt of it to the vendor twice: each is a charge, and one send is recorded. Fix: send each attempt once from the provider's handlers (base.SendAsync once); Levee's retries are the ones that send again, and a billed send only after an attempt that failed before the wire.
+```
+
+### Billed outside operation
+
+```text wrap
+… … is billed, and is sent outside any operation's handler (an access policy, an admission, a hosted loop, a Tool's own work): there's no operation for its record to be held to, so it's refused before anything is sent. Fix: send it from the handler of the operation that needs it, through its port; scheduled work is an operation a periodic job sends. A test of the adapter alone registers Levee.Testing's recorder, services.AddLeveeBilledSendRecorder(), and asserts what it recorded.
+```
+
+### Billed unrecordable
+
+```text wrap
+… … is billed, and was sent from …'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.
+```
+
+### Elsewhere
+
+```text wrap
+A billed send's record would be written somewhere else than the operation's own transaction is (…): the record goes where the operation's data is, so nothing is sent. Fix: name the app's host, database, role and search path in its connection string, not a physical connection initializer or a list of hosts, so a connection made from it reaches what the operation's does.
+```
+
 ### Key header set by hand
 
 ```text wrap
@@ -287,4 +317,28 @@ A … written to the wire is default(…), never made by its own parse, and its 
 
 ```text wrap
 … … acts …, and was sent with an idempotency key, which it has no header for. Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key.
+```
+
+### No unit
+
+```text wrap
+… … is billed, and was sent from …'s handler, which runs in no unit of work Levee records beside (a subscription's). Fix: send it from an operation's handler: a subscription reads, and a lookup it needs is an operation it sends.
+```
+
+### Read outside operation
+
+```text wrap
+IBilledSends is read outside any operation (its handler or an admission's check), where no scope holds what it reads. Fix: read it in an operation's handler, or an IAdmission of it: a tenant's reads its own sends, a platform operation's every scope's.
+```
+
+### Send id header set by hand
+
+```text wrap
+… … sends its send id in …, and was sent with that header set by WithHeader: the id is the one its record is kept under. Fix: take the WithHeader off; Levee sends the id.
+```
+
+### Unacknowledged
+
+```text wrap
+… …'s record, send …, wasn't acknowledged by the database, so it isn't sent: something between Levee and its writer answered for it. Fix: let nothing intercept Levee's billed-send writer (levee_billed_send_begin), and run Levee's schema and grants as released.
 ```

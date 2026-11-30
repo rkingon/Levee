@@ -35,6 +35,10 @@ neither serves its public API nor calls it over the wire. So a Composition's reg
 the convention, not the rule: LEVEE002 holds what the Tool's own code names, and a Composition method that maps the
 Projection on the Tool's behalf (a `MapApp` the Tool calls) names it in a body the Tool's build can't read, so it isn't refused.
 
+Two of Levee's packages are held by role too: `Levee.Http` only where a vendor is reached or composed (an Adapter,
+Infrastructure, what composes them, tests), and `Levee.Testing` only in a test (`Test`, `TestSupport`), since it runs
+code as an operation's handler would without the pipeline that holds one (`AdapterOperation`).
+
 Every project an app builds declares a role, so none sits outside these rules: a project without Levee that another
 references fails the build. Code several adapters share (a vendor transport, `DelegatingHandler`s) is Infrastructure.
 
@@ -341,8 +345,8 @@ var json = await File.ReadAllTextAsync("rates.json", ct);
 internal sealed class QuoteHandler(IRates rates) : IOperationHandler<Quote, QuoteView> { ... }
 ```
 
-Levee's own ports reach the database or the queue (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the
-`Dispatcher`, a process's `ProcessContext`), so they're Application's alone, whether named, extended by an interface of
+Levee's own ports reach the database or the queue (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`,
+`IBilledSends`, the `Dispatcher`, a process's `ProcessContext`), so they're Application's alone, whether named, extended by an interface of
 anyone's, or called through one: a Domain type that takes one decides an invariant from what its caller's scope happens
 to hold. The handler takes the port and hands the aggregate what it read; a process sends from its own `RunAsync`, which
 is handed its `ProcessContext`. A name read for its text (`nameof`) is none.
@@ -521,7 +525,11 @@ A Tool runs as the database's owner before the app exists: migrations, the role 
 </PropertyGroup>
 ```
 
-Every other rule holds: it drives the application only through the dispatcher, like a Host.
+Every other rule holds: it drives the application only through the dispatcher, like a Host. Its owner work runs Levee's
+own definitions, `LeveeSchema` and `LeveeJobsSchema` (Levee.Oxbow), never SQL `dotnet levee db` printed once
+([Postgres](postgres.md#setup-as-the-owner)). Row-level security binds the owner too, since Levee forces it, so a
+bootstrap write (the first operator) holds its own transaction across scopes with `LeveeOwner.AcrossScopesAsync`
+([Postgres](postgres.md#outside-an-operation)).
 
 ## LEVEE018: Data is reached only through the operation's unit of work
 
@@ -552,9 +560,11 @@ and audited with the operation, but an update of a root's table isn't held to th
 operation's connection is Levee's alone: Oxbow's inserts join it through `IOxbowTransactionAccessor`, which is Oxbow's
 to read, so the app's code reading its `Current` fails the build (a job is enqueued through `IJobs`),
 and a connection an app's type takes is one of its own, a record's too. Hearing what changed (Postgres `LISTEN`) is Levee's own connection's: raise with `IChangeSignals.RaiseAsync`
-in the operation, and watch with `IChangeSignals.WatchAsync` in a subscription. A record that must survive the operation rolling back (a paid vendor call) is an internal operation,
-sent as the system by Composition's or the Host's own code, which makes the principal there and hands it to nothing
-(LEVEE021): the adapter takes a shared interface that Composition implements by dispatching, as LEVEE016 shows. Work as the database's owner is a Tool's; Composition and a Host may resolve the data source
+in the operation, and watch with `IChangeSignals.WatchAsync` in a subscription. A record that must survive the operation rolling back (an attempt kept when what it tried fails) is an internal
+operation a Composition class sends as the system, behind an interface the handler takes
+([Operations](operations.md#a-record-that-outlives-its-operations-rollback)); a billed vendor send's is Levee's. Work as
+the database's owner is a Tool's, `LeveeOwner.Run` around its context and `LeveeOwner.AcrossScopesAsync` for a write
+across scopes, each refused anywhere else; Composition and a Host may resolve the data source
 to configure the context with.
 
 Oxbow's client (`IOxbowClient`, `IOxbowNpgsqlClient`) is the queue's own, on the jobs role's data source: it reads,
@@ -682,8 +692,9 @@ Code in those roles acts as its caller, the one the context it's given names: a 
 subscription's `SubscriptionContext.Principal`, a process's `ProcessContext.SendAsync`. A helper that sends takes the
 principal as a method's argument. Work that must run as the system is Composition's own code (or the Host's), which
 makes the principal and sends through the `Dispatcher` there, and hands it to nothing. A record that outlives the
-operation's rollback (a paid vendor call) is an internal operation a Composition class sends, implementing a shared
-interface (LEVEE016's example). Scheduled work (a nightly sweep) is an Oxbow periodic job, which Oxbow's leader enqueues
+operation's rollback (an attempt kept when what it tried fails) is an internal operation a Composition class sends as
+the system, implementing an interface the handler takes, with the caller's subject a field of its input
+([Operations](operations.md#a-record-that-outlives-its-operations-rollback)). Scheduled work (a nightly sweep) is an Oxbow periodic job, which Oxbow's leader enqueues
 once whichever node it's on, never a hosted service's loop, which runs on every node: its worker sends an operation as a
 `SystemPrincipal`, and that operation starts a process per tenant ([jobs.md](jobs.md#scheduled-work)).
 
@@ -720,6 +731,13 @@ endpoints.MapSharedNote(http => ShareLinks.PrincipalAsync(http));
 // Composition's access policy: a link opens its one note (GetSharedNote is CallerScoped, in the link's tenant)
 LinkPrincipal link => request.Input is GetSharedNote shared && shared.Note == link.Note ? null : Error.Forbidden(...),
 ```
+
+The same holds a route of the Host's own, which no rule checks there, since a Host makes principals: a link's route in
+the Host reads the token, makes the `LinkPrincipal` there (or through the same delegate), and sends as it. A
+`SystemPrincipal` (or an `AnonymousPrincipal`) sending `GetSharedNote(token)` for the handler to compare authenticates in
+the operation, past the access policy, and reads a tenant's record as the system for anyone holding a string. Sign-in is
+the one route whose credential is the operation's input: establishing who the caller is is what it does, and every later
+request carries the principal it issued ([why this isn't a rule](decisions/link-route-in-the-host.md)).
 
 A Client or a Web isn't held to it: it holds no dispatcher, so a principal it makes goes nowhere. What it sends runs as
 whoever the platform makes of the credentials it forwards (a handler on the `LeveeClient`, LEVEE012's shape).
@@ -1731,8 +1749,10 @@ So the build holds four things:
 - **On an operation**, a name is never empty, and never given with `Ignore = true`.
 - **A drain asks an event what it is by type**: `e.Is<IssueInvoice>()`, or `o.Filter.On<IssueInvoice>()` on the
   drain, never `ProductEvent.Operation` or `ProductEvent.Event` compared to a name written by hand (`==`, `Equals`, a
-  pattern, a switch). A typo compiles, and renaming the operation or its event passes the comparison by. A test may
-  compare them: asserting the names its events go by is what it's for.
+  pattern, a switch). A typo compiles, and renaming the operation or its event passes the comparison by. Nor is
+  `ProductEvent.SubjectKind` compared to a kind's text: the platform's own operators (the company's staff) are left out
+  by `o.Filter.WithoutSubjects(SubjectKind.Operator)`, as their principal declares them. A test may compare them:
+  asserting the names its events go by is what it's for.
 
 Wrong: a name and a bag of properties, tracked as an event.
 

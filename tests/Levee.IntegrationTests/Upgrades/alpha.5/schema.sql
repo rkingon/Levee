@@ -282,3 +282,324 @@ begin
       || 'public.levee_audit_write(uuid, text, text, text, jsonb, jsonb, jsonb) to %I', public.levee_runtime());
   end if;
 end $levee$;
+-- Oxbow schema version 1
+CREATE TYPE public.oxbow_job_state AS ENUM (
+    'available',
+    'cancelled',
+    'completed',
+    'discarded',
+    'pending',
+    'retryable',
+    'running',
+    'scheduled'
+);
+
+CREATE TABLE public.oxbow_job (
+    id bigserial PRIMARY KEY,
+    state public.oxbow_job_state NOT NULL DEFAULT 'available',
+    attempt smallint NOT NULL DEFAULT 0,
+    max_attempts smallint NOT NULL DEFAULT 25,
+    attempted_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    finalized_at timestamptz,
+    scheduled_at timestamptz NOT NULL DEFAULT now(),
+    priority smallint NOT NULL DEFAULT 1,
+    args jsonb NOT NULL,
+    attempted_by text[],
+    errors jsonb[],
+    kind text NOT NULL,
+    metadata jsonb NOT NULL DEFAULT '{}',
+    queue text NOT NULL DEFAULT 'default',
+    tags varchar(255)[] NOT NULL DEFAULT '{}',
+    unique_key bytea,
+    unique_states bit(8),
+    CONSTRAINT oxbow_job_finalized_or_finalized_at_null CHECK (
+        (finalized_at IS NULL AND state NOT IN ('cancelled', 'completed', 'discarded')) OR
+        (finalized_at IS NOT NULL AND state IN ('cancelled', 'completed', 'discarded'))
+    ),
+    CONSTRAINT oxbow_job_max_attempts_is_positive CHECK (max_attempts > 0),
+    CONSTRAINT oxbow_job_priority_in_range CHECK (priority >= 1 AND priority <= 4),
+    CONSTRAINT oxbow_job_queue_length CHECK (char_length(queue) > 0 AND char_length(queue) < 128),
+    CONSTRAINT oxbow_job_kind_length CHECK (char_length(kind) > 0 AND char_length(kind) < 128)
+);
+
+CREATE INDEX oxbow_job_kind_idx ON public.oxbow_job USING btree (kind);
+
+CREATE INDEX oxbow_job_finalized_idx ON public.oxbow_job USING btree (state, finalized_at)
+    WHERE finalized_at IS NOT NULL;
+
+CREATE INDEX oxbow_job_fetch_idx ON public.oxbow_job USING btree (state, queue, priority, scheduled_at, id);
+
+CREATE INDEX oxbow_job_args_idx ON public.oxbow_job USING gin (args);
+
+CREATE INDEX oxbow_job_metadata_idx ON public.oxbow_job USING gin (metadata);
+
+-- Bit positions match the int the client sends: available = 1, cancelled = 2, ..., scheduled = 128.
+CREATE FUNCTION public.oxbow_job_state_in_bitmask(bitmask bit(8), state public.oxbow_job_state)
+RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+AS $$
+    SELECT CASE state
+        WHEN 'available' THEN get_bit(bitmask, 7)
+        WHEN 'cancelled' THEN get_bit(bitmask, 6)
+        WHEN 'completed' THEN get_bit(bitmask, 5)
+        WHEN 'discarded' THEN get_bit(bitmask, 4)
+        WHEN 'pending'   THEN get_bit(bitmask, 3)
+        WHEN 'retryable' THEN get_bit(bitmask, 2)
+        WHEN 'running'   THEN get_bit(bitmask, 1)
+        WHEN 'scheduled' THEN get_bit(bitmask, 0)
+        ELSE 0
+    END = 1;
+$$;
+
+CREATE UNIQUE INDEX oxbow_job_unique_idx ON public.oxbow_job (unique_key)
+    WHERE unique_key IS NOT NULL
+      AND unique_states IS NOT NULL
+      AND public.oxbow_job_state_in_bitmask(unique_states, state);
+
+CREATE UNLOGGED TABLE public.oxbow_leader (
+    elected_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL,
+    leader_id text NOT NULL,
+    name text PRIMARY KEY DEFAULT 'default',
+    CONSTRAINT oxbow_leader_name_default CHECK (name = 'default'),
+    CONSTRAINT oxbow_leader_leader_id_length CHECK (char_length(leader_id) > 0 AND char_length(leader_id) < 128)
+);
+
+CREATE TABLE public.oxbow_queue (
+    name text PRIMARY KEY,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    metadata jsonb NOT NULL DEFAULT '{}',
+    paused_at timestamptz,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE public.oxbow_migration (
+    version integer PRIMARY KEY,
+    applied_at timestamptz NOT NULL DEFAULT now()
+);
+
+INSERT INTO public.oxbow_migration (version) VALUES (1);
+
+-- Oxbow schema version 2
+-- durable periodic jobs
+CREATE TABLE public.oxbow_periodic_job (
+    name text PRIMARY KEY,
+    registered_in_code boolean NOT NULL DEFAULT false,
+    kind text,
+    args jsonb,
+    options jsonb,
+    cron text,
+    time_zone text,
+    every interval,
+    paused_at timestamptz,
+    next_run_at timestamptz,
+    last_run_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT oxbow_periodic_job_name_length CHECK (char_length(name) > 0 AND char_length(name) < 256),
+    CONSTRAINT oxbow_periodic_job_one_schedule CHECK ((cron IS NULL) <> (every IS NULL)),
+    CONSTRAINT oxbow_periodic_job_stored_definition CHECK (registered_in_code OR (kind IS NOT NULL AND args IS NOT NULL))
+);
+
+CREATE INDEX oxbow_periodic_job_next_run_at_idx ON public.oxbow_periodic_job USING btree (next_run_at)
+    WHERE paused_at IS NULL;
+
+-- batches
+CREATE TABLE public.oxbow_batch (
+    id bigserial PRIMARY KEY,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    finalized_at timestamptz,
+    total integer NOT NULL,
+    -- Member outcomes, snapshotted when the batch finishes so they survive the job cleaner.
+    completed integer,
+    discarded integer,
+    cancelled integer,
+    -- Callbacks, prepared at insert; the finisher inserts them as jobs.
+    on_complete jsonb,
+    on_success jsonb,
+    on_complete_job_id bigint,
+    on_success_job_id bigint,
+    CONSTRAINT oxbow_batch_total_not_negative CHECK (total >= 0)
+);
+
+CREATE INDEX oxbow_batch_unfinished_idx ON public.oxbow_batch USING btree (id) WHERE finalized_at IS NULL;
+
+CREATE INDEX oxbow_batch_finalized_idx ON public.oxbow_batch USING btree (finalized_at)
+    WHERE finalized_at IS NOT NULL;
+
+ALTER TABLE public.oxbow_job ADD COLUMN batch_id bigint;
+
+CREATE INDEX oxbow_job_batch_idx ON public.oxbow_job USING btree (batch_id, state) WHERE batch_id IS NOT NULL;
+
+-- sequences
+ALTER TABLE public.oxbow_job ADD COLUMN sequence_key text;
+
+-- Bits: 1 = continue past a cancelled job, 2 = past a discarded one. NULL halts on both.
+ALTER TABLE public.oxbow_job ADD COLUMN sequence_continue_on smallint;
+
+-- The oldest pending job of each sequence: the next one to promote.
+CREATE INDEX oxbow_job_sequence_pending_idx ON public.oxbow_job (sequence_key, id)
+    WHERE state = 'pending' AND sequence_key IS NOT NULL;
+
+-- At most one live job per sequence. Promotion is the only way in, and concurrent promoters that race lose here.
+CREATE UNIQUE INDEX oxbow_job_sequence_live_idx ON public.oxbow_job (sequence_key)
+    WHERE state IN ('available', 'retryable', 'running', 'scheduled') AND sequence_key IS NOT NULL;
+
+-- Cancelled and discarded jobs, which may halt their sequence.
+CREATE INDEX oxbow_job_sequence_failed_idx ON public.oxbow_job (sequence_key)
+    WHERE state IN ('cancelled', 'discarded') AND sequence_key IS NOT NULL;
+
+-- partitioned concurrency limits
+
+-- The partition key that queue concurrency limits apply to. NULL is unlimited.
+ALTER TABLE public.oxbow_job ADD COLUMN partition_key text
+    CONSTRAINT oxbow_job_partition_key_length CHECK (char_length(partition_key) > 0 AND char_length(partition_key) < 256);
+
+-- Running jobs per (queue, key), counted by every limited fetch. Running rows are few, so this stays small.
+CREATE INDEX oxbow_job_partition_idx ON public.oxbow_job USING btree (queue, partition_key)
+    WHERE state = 'running' AND partition_key IS NOT NULL;
+
+-- rate limiting
+
+-- The queue's GCRA theoretical arrival time: a start is allowed once it is within the burst tolerance of now().
+ALTER TABLE public.oxbow_queue ADD COLUMN rate_limit_tat timestamptz;
+
+-- The same, per (queue, partition key). A row whose tat has passed is the same as no row, so maintenance deletes them.
+CREATE TABLE public.oxbow_rate_limit (
+    queue text NOT NULL,
+    partition_key text NOT NULL,
+    tat timestamptz NOT NULL,
+    PRIMARY KEY (queue, partition_key)
+);
+
+INSERT INTO public.oxbow_migration (version) VALUES (2);
+
+-- Oxbow schema version 3
+-- GIN never removes an entry once a key has been indexed: vacuum empties its posting list and leaves it in place. Every
+-- distinct value ever written to args or metadata (IDs, outputs, heartbeat times) stays in these indexes, so they grow
+-- with every job inserted, not with the jobs kept, until a REINDEX. Nothing in Oxbow queries args by containment, and a
+-- metadata filter scans only the retained rows.
+DROP INDEX IF EXISTS public.oxbow_job_args_idx;
+DROP INDEX IF EXISTS public.oxbow_job_metadata_idx;
+
+-- job steps
+
+-- A step's recorded result. The first one recorded wins, and it goes with its job.
+CREATE TABLE public.oxbow_job_step (
+    job_id bigint NOT NULL REFERENCES public.oxbow_job (id) ON DELETE CASCADE,
+    name text NOT NULL,
+    output jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (job_id, name),
+    CONSTRAINT oxbow_job_step_name_length CHECK (char_length(name) > 0 AND char_length(name) < 256)
+);
+
+INSERT INTO public.oxbow_migration (version) VALUES (3);
+
+-- Levee: the app's role enqueues, and sees only what its own transaction enqueued
+alter table public.oxbow_job add column if not exists levee_enqueued_in xid8;
+alter table public.oxbow_job alter column levee_enqueued_in set default pg_current_xact_id();
+alter table public.oxbow_job enable row level security;
+alter table public.oxbow_job no force row level security;
+
+-- Who enqueued a job, as [subject, system, scope, unscoped]: what its stamp says, or, for one of Levee's envelopes queued
+-- before stamps, what the envelope Postgres can read says, under whatever naming its serializer used. A field written
+-- twice under two namings names no one, and neither does a sealed envelope queued before stamps.
+create or replace function public.levee_oxbow_field(args jsonb, name text) returns jsonb
+  language sql immutable set search_path = pg_catalog as $$
+  select case when jsonb_typeof(args) = 'object'
+    then (select case when count(*) = 1 then (array_agg(value))[1] end from jsonb_each(args) where lower(key) = name) end
+  $$;
+create or replace function public.levee_oxbow_caller(kind text, args jsonb, metadata jsonb) returns jsonb
+  language sql immutable set search_path = pg_catalog, public as $$
+  select case
+    when metadata ? 'levee:by' then jsonb_build_array(metadata -> 'levee:by' -> 'subject', metadata -> 'levee:by' -> 'system',
+      coalesce(metadata -> 'levee:by' -> 'scope', 'null'), coalesce(metadata -> 'levee:by' -> 'unscoped', 'false'))
+    when kind in ('levee_operation', 'levee_process') and jsonb_typeof(args) = 'object' then jsonb_build_array(
+      public.levee_oxbow_field(args, 'subject'), public.levee_oxbow_field(args, 'system'),
+      coalesce(public.levee_oxbow_field(args, 'scope'), 'null'), coalesce(public.levee_oxbow_field(args, 'unscoped'), 'false'))
+  end
+  $$;
+revoke all on function public.levee_oxbow_caller(text, jsonb, jsonb) from public;
+
+-- Earlier shapes of what follows, so a guard run again leaves none behind.
+drop function if exists public.levee_oxbow_live_job(bytea);
+drop function if exists public.levee_oxbow_live_job(bytea, bytea);
+
+-- The live job of the same caller a unique insert meets: by its key, or, queued before Levee partitioned keys, by the
+-- key Oxbow computed, once the job is known to be that caller's. The lock makes a concurrent insert of the same key
+-- wait, then find the first once it commits.
+create or replace function public.levee_oxbow_live_job(key bytea, computed bytea, caller jsonb) returns bigint
+  language plpgsql security definer set search_path = pg_catalog, public as $$
+  begin
+    perform pg_advisory_xact_lock(1818588773, hashtext(encode(key, 'hex')));
+    return (select id from public.oxbow_job
+            where (unique_key = key or (unique_key = computed and public.levee_oxbow_caller(kind, args, metadata) = caller))
+              and unique_states is not null and public.oxbow_job_state_in_bitmask(unique_states, state)
+            order by unique_key = key desc
+            limit 1);
+  end $$;
+revoke all on function public.levee_oxbow_live_job(bytea, bytea, jsonb) from public;
+
+-- As the owner, on every insert. A unique key is partitioned by who enqueued it, so one caller's key never meets
+-- another's job. Only an enqueue the insert policy admits whole (the caller the unit of work set, a job waiting to run
+-- in nothing shared) is looked up: a live duplicate of that caller's its own transaction didn't insert is skipped, its
+-- id left for Levee's insert middleware. Anything else goes on to Oxbow's ON CONFLICT and the policy, which refuses it
+-- before the conflict arbiter runs.
+create or replace function public.levee_oxbow_enqueue() returns trigger
+  language plpgsql security definer set search_path = pg_catalog, public as $$
+  declare
+    mark text := NEW.metadata ->> 'levee:enqueue';
+    computed bytea := NEW.unique_key;
+    live bigint;
+  begin
+    if mark is not null then
+      NEW.metadata := NEW.metadata - 'levee:enqueue';
+    end if;
+    if NEW.unique_key is not null and NEW.metadata ? 'levee:by' then
+      NEW.unique_key := sha256(NEW.unique_key || convert_to(public.levee_oxbow_caller(NEW.kind, NEW.args, NEW.metadata)::text, 'UTF8'));
+    end if;
+    if NEW.unique_key is null or NEW.unique_states is null
+       or not coalesce(public.levee_oxbow_admits(NEW.levee_enqueued_in, NEW.state::text, NEW.batch_id, NEW.sequence_key,
+         NEW.sequence_continue_on, NEW.partition_key, NEW.kind, NEW.args, NEW.metadata), false) then
+      return NEW;
+    end if;
+    live := public.levee_oxbow_live_job(NEW.unique_key, computed, public.levee_oxbow_caller(NEW.kind, NEW.args, NEW.metadata));
+    if live is null
+       or exists (select 1 from public.oxbow_job where id = live and unique_key = NEW.unique_key and levee_enqueued_in = pg_current_xact_id()) then
+      return NEW;
+    end if;
+    if mark is null then
+      raise exception 'A live job with this unique key exists, and this role can''t see it to return it'
+        using errcode = 'unique_violation', hint = 'Enqueue through Levee''s IJobs, which names the duplicate.';
+    end if;
+    perform set_config('levee.oxbow_skipped', coalesce(current_setting('levee.oxbow_skipped', true), '') || mark || '=' || live || ';', true);
+    return null;
+  end $$;
+revoke all on function public.levee_oxbow_enqueue() from public;
+drop trigger if exists levee_oxbow_enqueue on public.oxbow_job;
+create trigger levee_oxbow_enqueue before insert on public.oxbow_job for each row execute function public.levee_oxbow_enqueue();
+
+-- A process's write, held to its attempt in the write's own transaction: the share lock lasts as that transaction does,
+-- and the rescuer and the completer wait on it. Only for the process's own caller, where it may write (anywhere, for
+-- one the platform started): any other call, or an attempt no longer running, raises LVJ01 alike, and locks
+-- nothing.
+create or replace function public.levee_oxbow_hold_attempt(job bigint, attempted timestamptz) returns void
+  language plpgsql security definer set search_path = pg_catalog, public as $$
+  declare
+    held boolean;
+  begin
+    select coalesce(public.levee_oxbow_runs_as(j.kind, public.levee_oxbow_caller(j.kind, j.args, j.metadata), holding => true), false)
+      into held from public.oxbow_job j where j.id = job and j.state = 'running' and j.attempted_at = attempted;
+    if coalesce(held, false) then
+      perform 1 from public.oxbow_job where id = job and state = 'running' and attempted_at = attempted for share;
+      held := found;
+    end if;
+    if not coalesce(held, false) then
+      raise exception 'Job %''s attempt from % is no longer the one running', job, attempted using errcode = 'LVJ01';
+    end if;
+  end $$;
+revoke all on function public.levee_oxbow_hold_attempt(bigint, timestamptz) from public;
+insert into public.levee_process_job_table (job_table) values ('"public"."oxbow_job"'::regclass) on conflict do nothing;

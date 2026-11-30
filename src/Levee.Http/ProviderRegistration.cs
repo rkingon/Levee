@@ -55,7 +55,7 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
 }
 
 /// <summary>One of a typed client's actions, as its method declares it: <paramref name="KeyHeader"/> is the header a keyed one sends its key in.</summary>
-internal sealed record ProviderAction(string Name, Acts Acts, string? KeyHeader, bool Billed)
+internal sealed record ProviderAction(string Name, Acts Acts, string? KeyHeader, bool Billed, string? SendIdHeader = null)
 {
     /// <summary>The IETF's header for a request's idempotency key (draft-ietf-httpapi-idempotency-key-header), which most vendors take.</summary>
     public const string StandardKeyHeader = "Idempotency-Key";
@@ -67,6 +67,32 @@ internal static class ProviderChecks
     public static readonly StartupCheck KeyHeaderUnkeyed = new("Vendor calls",
         "{0}.{1} acts {2} and names a key header, {3}: a key is what an Acts.ByKey action is held by. "
         + "Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.");
+
+    public static readonly StartupCheck SendIdHeaderUnbilled = new("Vendor calls",
+        "{0}.{1} names a send id header, {2}, and isn't billed: a send id is what a billed send is recorded under. "
+        + "Fix: declare it [ProviderAction(..., Billed = true, SendIdHeader = \"{2}\")] if the vendor bills each send, or take SendIdHeader off.");
+
+    public static readonly StartupCheck SendIdHeaderIsTheKeys = new("Vendor calls",
+        "{0}.{1} sends its key and its send id in one header, {2}: a key is the same on every send of one act, and a send id is each send's own. "
+        + "Fix: name the header the vendor reads a request's id from, apart from its key's.");
+
+    public static readonly RunTimeCheck SendIdHeaderSetByHand = new("Vendor calls",
+        "{0} {1} sends its send id in {2}, and was sent with that header set by WithHeader: the id is the one its record is kept under. "
+        + "Fix: take the WithHeader off; Levee sends the id.");
+
+    public static readonly RunTimeCheck BilledOutsideOperation = new("Vendor calls",
+        "{0} {1} is billed, and is sent outside any operation's handler (an access policy, an admission, a hosted loop, a Tool's own work): "
+        + "there's no operation for its record to be held to, so it's refused before anything is sent. "
+        + "Fix: send it from the handler of the operation that needs it, through its port; scheduled work is an operation a periodic job sends. "
+        + "A test of the adapter alone registers Levee.Testing's recorder, services.AddLeveeBilledSendRecorder(), and asserts what it recorded.");
+
+    public static readonly RunTimeCheck BilledHandedTwice = new("Vendor calls",
+        "{0} {1} is billed, and a handler of the provider's sent one attempt of it to the vendor twice: each is a charge, and one send is recorded. "
+        + "Fix: send each attempt once from the provider's handlers (base.SendAsync once); Levee's retries are the ones that send again, and a billed send only after an attempt that failed before the wire.");
+
+    public static readonly RunTimeCheck BilledUnrecordable = new("Vendor calls",
+        "{0} {1} is billed, and was sent from {2}'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. "
+        + "Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.");
 
     public static readonly RunTimeCheck KeyHeaderSetByHand = new("Vendor calls",
         "{0} {1} sends its key in {2}, and was sent with that header set by WithHeader: a key has one value, the one it's held to. "
@@ -93,6 +119,9 @@ internal static class ProviderActions<TClient>
 
     /// <summary>Every action declared once, checked as the client is registered rather than at its first send.</summary>
     public static void Check() => _ = ByMethod.Value;
+
+    /// <summary>The names of the actions the vendor bills for.</summary>
+    public static IReadOnlyList<string> Billed() => [.. ByMethod.Value.Values.Where(a => a.Billed).Select(a => a.Name).Order(StringComparer.Ordinal)];
 
     public static ProviderAction Find(string method) =>
         ByMethod.Value.TryGetValue(method, out var action)
@@ -138,6 +167,22 @@ internal static class ProviderActions<TClient>
         {
             throw new InvalidOperationException($"{typeof(TClient).Name}.{method}'s [ProviderAction] names an empty key header.");
         }
-        return new(declared.Name, declared.Acts, declared.Acts == Acts.ByKey ? declared.KeyHeader ?? ProviderAction.StandardKeyHeader : null, declared.Billed);
+        if (declared.SendIdHeader is { } sendId)
+        {
+            if (string.IsNullOrWhiteSpace(sendId))
+            {
+                throw new InvalidOperationException($"{typeof(TClient).Name}.{method}'s [ProviderAction] names an empty send id header.");
+            }
+            if (!declared.Billed)
+            {
+                throw new InvalidOperationException(ProviderChecks.SendIdHeaderUnbilled.Format(typeof(TClient).Name, method, sendId));
+            }
+        }
+        var key = declared.Acts == Acts.ByKey ? declared.KeyHeader ?? ProviderAction.StandardKeyHeader : null;
+        if (key is not null && declared.SendIdHeader is { } both && string.Equals(both, key, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(ProviderChecks.SendIdHeaderIsTheKeys.Format(typeof(TClient).Name, method, both));
+        }
+        return new(declared.Name, declared.Acts, key, declared.Billed, declared.SendIdHeader);
     }
 }
