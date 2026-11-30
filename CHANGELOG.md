@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-The docs site only; no package changes.
+### Levee.Cli
+- `dotnet levee brief`, its Needs page and the scaffold's `AGENTS.md` ask for the shape as Levee writes it: each need's
+  types, names, project and wiring, never an equivalent of the agent's own, since the build refuses many wrong shapes and
+  not all. Where a page shows too little, they point at the code it's compiled from, `docs/Examples` and `tests/Sample`
+  at the tool's own tag (`main` for a local build). In the alpha.5 trial, one agent cloned Levee at its tag to read
+  those examples before writing, with nothing pointing it there.
 
 ### Documentation
 - The site deploys again after alpha.5. Its check that every link a release published still lands now reads a tag with

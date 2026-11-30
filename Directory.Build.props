@@ -23,6 +23,9 @@
     <_LeveeRelease>$([System.Text.RegularExpressions.Regex]::Replace('$(Version)', '(\.dev\.\d+)?(\+.*)?$', ''))</_LeveeRelease>
     <LeveeDocs>https://rkingon.github.io/Levee/</LeveeDocs>
     <LeveeDocs Condition="'$(_LeveeRelease)' != '$(_LeveeLocalVersion)'">$(LeveeDocs)v/$(_LeveeRelease)/</LeveeDocs>
+    <!-- The source a release's docs are built from: its tag, as its docs are, or main for a local build. -->
+    <LeveeSource>https://github.com/rkingon/Levee/tree/main/</LeveeSource>
+    <LeveeSource Condition="'$(_LeveeRelease)' != '$(_LeveeLocalVersion)'">https://github.com/rkingon/Levee/tree/v$(_LeveeRelease)/</LeveeSource>
     <Authors>rkingon</Authors>
     <Copyright>Copyright (c) rkingon</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

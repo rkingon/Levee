@@ -6,6 +6,12 @@ What `dotnet levee brief` prints, as a page: each need an app meets, what to wri
 need not listed has no shape in Levee yet: name it as a gap rather than build one. Inside an app, the pinned tool's
 `dotnet levee brief` is the version the app is on.
 
+Write each need in the shape it names, as Levee's own code writes it: its types, its names, the project it lives in
+and how it's wired, never an equivalent of your own. The build refuses many wrong shapes, not all, so one that
+compiles isn't the shape for that. Where a page shows too little, read the code it's compiled from before inventing:
+`docs/Examples` (an app, a project per role; `Wrong/` is what the build refuses) and `tests/Sample`, at
+this version's tag of https://github.com/rkingon/Levee.
+
 ## Index
 
 - [A caller bound to one tenant by its credentials (an API key issued to it)](#a-caller-bound-to-one-tenant-by-its-credentials-an-api-key-issued-to-it) → an `IScopedPrincipal`, its operations `CallerScoped = true`

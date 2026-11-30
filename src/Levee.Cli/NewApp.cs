@@ -228,6 +228,8 @@ internal static partial class NewApp
                 it doesn't list has no shape in Levee, so name it as a gap rather than build one. Levee {{version}}'s docs, as
                 one markdown file: {{Brief.Site}}llms-full.txt.
 
+                {{Brief.Idiomatic(Brief.Source)}}
+
                 - **This app's own:** the access policy is `{{policy}}`; the published catalog is
                   `src/{{name}}.Host/catalog.json`, which `dotnet levee diff` (and `check`) holds the build to; the pipeline's
                   tests share `tests/{{name}}.Tests/PipelineFixture.cs`, the Host on Postgres migrated as its owner migrates it.

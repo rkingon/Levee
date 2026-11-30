@@ -74,6 +74,8 @@ internal static partial class ReferencePages
             need not listed has no shape in Levee yet: name it as a gap rather than build one. Inside an app, the pinned tool's
             `dotnet levee brief` is the version the app is on.
 
+            {Brief.Idiomatic("this version's tag of https://github.com/rkingon/Levee.")}
+
             ## Index
 
 

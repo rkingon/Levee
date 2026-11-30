@@ -23,6 +23,23 @@ internal static partial class Brief
     public static string Site { get; } = typeof(Brief).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
         .Single(a => a.Key == "LeveeDocs").Value!;
 
+    /// <summary>The source the tool's version was built from (<c>LeveeSource</c>): its tag, or main for a local build.</summary>
+    public static string Source { get; } = typeof(Brief).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        .Single(a => a.Key == "LeveeSource").Value!;
+
+    /// <summary>
+    /// The brief's one ask beyond its shapes, said alike wherever an agent starts (the brief, its page, a scaffold's
+    /// AGENTS.md): many ways compile, and only the conventional one is the same in every app.
+    /// </summary>
+    /// <param name="source">Where that code is: the tool's own <see cref="Source"/>, or for a page shared by every version, words for it.</param>
+    public static string Idiomatic(string source) => $"""
+        Write each need in the shape it names, as Levee's own code writes it: its types, its names, the project it lives in
+        and how it's wired, never an equivalent of your own. The build refuses many wrong shapes, not all, so one that
+        compiles isn't the shape for that. Where a page shows too little, read the code it's compiled from before inventing:
+        `docs/Examples` (an app, a project per role; `Wrong/` is what the build refuses) and `tests/Sample`, at
+        {source}
+        """;
+
     public static void Run(TextWriter output) => output.Write(Render(Shapes(Types()), Rules()));
 
     /// <summary>A public type of one of Levee's packages, named as its <c>PublicAPI.*.txt</c> names it.</summary>
@@ -101,6 +118,8 @@ internal static partial class Brief
             its fix. A need not listed has no shape in Levee yet: name it as a gap rather than build one. This is the brief
             of the version the app pins, so it changes when the tool does. Every page and rule, as one markdown file:
             {Site}llms-full.txt
+
+            {Idiomatic(Source)}
 
             ## Index
 

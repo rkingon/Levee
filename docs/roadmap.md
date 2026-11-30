@@ -6,6 +6,17 @@ What's planned for the next releases; each item becomes a decision in `docs/deci
 
 - **Product analytics, first-party:** built, [its decision](decisions/product-analytics-first-party.md).
 
+## 0.0.1-alpha.5.1
+
+Fixes from the alpha.5 published trial.
+
+- **A billed send records itself.** A `[ProviderAction(..., Billed = true)]` send is recorded by Levee.Http, not the
+  app: before the wire, an attempt row (provider, action, operation, scope, subject, a send id) committed in a unit of
+  work of its own, under the operation's scope; after it, the outcome (answered, failed, may have reached the vendor);
+  read back for reconciliation. Trials have recorded it only once the vendor answered (alpha.3, alpha.3.1) or rebuilt the
+  shape from Levee's source (alpha.5), and leaving it out compiles. The general shape, a record that outlives its
+  operation's rollback (an internal operation sent from Composition), gets a compiled example beside it.
+
 ## 0.0.1-alpha.6
 
 - **A `Web` role.** A server-rendered web is a role beside `Client`: it references Kernel, Contracts, Client and Web,
