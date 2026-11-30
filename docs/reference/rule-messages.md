@@ -36,6 +36,10 @@ A Web project may not reference …, which projects the catalog through an in-pr
 ```
 
 ```text wrap
+… reads the wall clock in a web. Fix: a web's own time comes from TimeProvider, which a web may use: a new id is Guid.CreateVersion7(TimeProvider.System.GetUtcNow()), or Guid.CreateVersion7(time.GetUtcNow()) with a TimeProvider taken through the constructor so a test can fix it; a form's id is rendered by the server with the form (a hidden input) and kept across a 422, so a resubmit conflicts rather than writes twice; what the platform records is timed by its operation's handler, with OperationContext.Now
+```
+
+```text wrap
 … is a handler holding a …, a clock of its own: whatever it wraps, in production it's the wall clock, not the operation's one time (a port that answers a time without being handed one is the wall clock too, whatever it wraps). Fix: take nothing for time and no port that tells it; in an operation's handler, use OperationContext.Now (and OperationContext.NewId() for a new id); a subscription's handler reads time through the operations it sends. A TimeProvider (or NodaTime's IClock) through the constructor is for an adapter or a process, never a handler
 ```
 
@@ -79,6 +83,10 @@ A Web project may not reference …, which reaches the database or the queue: a 
 
 ```text wrap
 A Web project may not reference …: a web is ASP.NET Core, Microsoft.Extensions, OpenTelemetry and Levee.Client, and reaches the platform only through Levee.Client. Fix: a vendor capability a page needs is a port in Application, implemented by an Adapter, and the web sends the operation whose handler takes it through the LeveeClient; a pure library of values and functions (no I/O, like Markdig or Humanizer) goes in <LeveeAllowedReferences>; a browser script (Stripe.js) is the page's, outside this rule
+```
+
+```text wrap
+A Web project may not reference …, which retries HTTP calls: the LeveeClient already retries a transient failure itself, every attempt under the one idempotency key it keeps for the call, so the platform writes it once; a retry wrapped around it (a Polly pipeline, AddStandardResilienceHandler) sends the write again as a call of its own, under another key, and it's written twice. Fix: remove … (and Microsoft.Extensions.Http.Resilience, which brings it); the client's own retries are LeveeClientOptions.Retries and RetryWindow
 ```
 
 ```text wrap
@@ -304,7 +312,7 @@ ui/src/elements/….ts is an element no markup shows (this project's, or a share
 ## LEVEE028: A web's module only declares
 
 ```text wrap
-… runs … as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone. Fix: a module holds imports, its element's class, and pure helpers and constants; do the work in the element's connected(signal), where it ends with the connection, and what every page needs is an element in the layout; only src/main.ts imports a module for its effects (import 'levee';)
+… runs … as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone. Fix: a module holds imports, its element's class, and pure helpers and constants; do the work in the element's connected(signal), where it ends with the connection, and what every page needs is an element in the layout; a library's setup is work too: Chart.register(...) or dayjs.extend(...) goes in the connected hook of the element that uses it, where registering again is a no-op; only src/main.ts imports a module for its effects (import 'levee';)
 ```
 
 ## LEVEE029: Elements are defined only by Levee's loader
@@ -322,7 +330,7 @@ ui/src/elements/….ts …. Fix: the file's name is its tag (a lowercase prefix,
 ## LEVEE031: An element enhances markup, never renders its own
 
 ```text wrap
-… …: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in the element's markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment with htmx (hx-get, htmx.ajax); light DOM only, never a shadow root
+… …: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in the element's markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment with htmx (hx-get, htmx.ajax); light DOM only, never a shadow root or an element made with document.createElement; moving what the server rendered (list.append(item)) is enhancing
 ```
 
 ## LEVEE032: An element fetches only through htmx

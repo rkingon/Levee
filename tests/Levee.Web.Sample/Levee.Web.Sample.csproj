@@ -3,6 +3,8 @@
   <Import Project="../../src/Levee.Web/build/Levee.Web.props" />
   <PropertyGroup>
     <LeveeRole>Web</LeveeRole>
+    <!-- Its scripts are held by its tests' vite build, so the solution builds before its packages are installed. -->
+    <LeveeWebCheckScripts>false</LeveeWebCheckScripts>
     <RootNamespace>WebSample</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

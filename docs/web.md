@@ -142,8 +142,8 @@ provides the pnpm the app pins), checked as it starts and as it's published, eac
 
 An app has as many webs as it serves, each a project of the `Web` role with its own `ui/`, its own layout and, when it
 looks different, its own `LeveeTheme`. `dotnet levee new` takes the webs an app starts with, and
-`dotnet levee generate web` adds one: its Vite project, a page sending an operation, a live page, a form answering a 422,
-an element, and a test rendering them.
+`dotnet levee generate web` adds one: its Vite project, a page sending an operation, a form answering a 422, an element,
+a live page when Contracts has a subscription a route can carry, and a test rendering them.
 
 What every web of the app shares (the handler that forwards the browser's credentials, the client's registration, a
 component they all render) goes in a Web project of the app's own, a library of the same role that each web references:
@@ -160,6 +160,13 @@ An app's webs are one pnpm workspace: `pnpm-workspace.yaml` at the app's root li
 project's, once it has a `package.json` of its own), and the root's `package.json` pins pnpm (`packageManager`), so
 corepack runs that one. One install at the root is every web's, from one `pnpm-lock.yaml` there, committed with the code.
 `generate web` adds each web to it.
+
+A shared element's npm dependency (a date library an element every web shows imports) goes in the shared project's own
+`ui/package.json`, a member of the workspace: `generate web` adds `src/<App>.Web/ui` to it when that file is there (add
+it to `pnpm-workspace.yaml` by hand when the webs are already written), and the install at the root links the package
+where the shared element's import finds it, for each web's Vite and its typecheck alike. A `package.json` doesn't make
+the shared project a web: a web is a project whose `ui/` has a Vite config (`vite.config.ts`), so the shared project's
+elements are still held where they're defined, against the markup of the webs beside it.
 
 Each web's calls say which web sent them: product events' `ui.web` is its application name
 (`IHostEnvironment.ApplicationName`, its assembly's unless it's set), beside the page's route template and the htmx
@@ -265,16 +272,25 @@ declare global {
   request refused, or a live page closed) and `<levee-focus>` (focus after a swap), each filled from markup the layout
   renders.
 
-What an element never does, each refused by Levee's Vite plugin with its LEVEE id as `vite build` runs: work at its
+What an element never does, each refused with its LEVEE id by the web's `dotnet build` (so `dotnet levee check`, and
+the editor's build) and by Levee's Vite plugin as it serves and bundles: work at its
 module's top level ([LEVEE028](rules.md#levee028-a-webs-module-only-declares)), `customElements.define` by hand
 ([LEVEE029](rules.md#levee029-elements-are-defined-only-by-levees-loader)), a file not shaped as its tag
 ([LEVEE030](rules.md#levee030-an-element-file-default-exports-its-element-named-for-its-tag)), HTML of its own or a
 shadow root ([LEVEE031](rules.md#levee031-an-element-enhances-markup-never-renders-its-own)), a fetch htmx didn't make
 ([LEVEE032](rules.md#levee032-an-element-fetches-only-through-htmx)), a document or window listener without its
 connection's signal ([LEVEE033](rules.md#levee033-a-global-listener-ends-with-its-connection)), or a stylesheet
-imported from a script ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)). A page's script,
-its entry and the elements its tags load, stays within the web's budget
-([LEVEE034](rules.md#levee034-a-pages-script-stays-within-its-budget)).
+imported from a script ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)). Each is held
+however the global is reached: `const d = document`, `const get = globalThis.fetch`, `this.ownerDocument`; a package's
+own code, under `node_modules`, isn't held. A page's script, its entry and the elements its tags load, stays within the
+web's budget ([LEVEE034](rules.md#levee034-a-pages-script-stays-within-its-budget)), which needs the bundle, so only
+`vite build` (and `dotnet publish`) holds it.
+
+The build runs the script rules over the web's `ui/src` and its shared projects' with Node.js, from the web's installed
+packages (Vite's parser), again only when a script changed. Without Node.js on the build's PATH, or before the
+packages are installed, it warns that they didn't run (`LeveeWebScripts`) and says how to fix it, and
+`dotnet levee check` isn't green until they have; `<LeveeWebCheckScripts>false</LeveeWebCheckScripts>` turns them off
+for a web whose scripts something else holds (its own `vite build` in CI).
 
 ## Styles and the theme
 
@@ -472,8 +488,9 @@ directory and the certificate in their arguments; anything else a web reads is s
 - **`Levee.Web`'s rules, in a project that references it.** In the build: static rendering
   ([LEVEE025](rules.md#levee025-a-web-renders-on-the-server-statically)), no scoped CSS
   ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)), every tag its element and every
-  element its tag ([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)). In
-  Levee's Vite plugin, as `vite build` and `dotnet publish` run: LEVEE026 and LEVEE028 to LEVEE034, above.
+  element its tag ([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)), and the
+  scripts' rules, LEVEE026 and LEVEE028 to LEVEE033, above. In Levee's Vite plugin, as Vite serves and `vite build` and
+  `dotnet publish` bundle: the scripts' rules again, and a page's budget, LEVEE034, which only a bundle can measure.
 - **At start:** Node.js present and new enough, pnpm (or corepack) when the web's packages are installed, the web's Vite
   project where it's looked for, and, outside Development,
   Vite's manifest with every file it links ([startup checks](reference/startup-checks.md#webs)).

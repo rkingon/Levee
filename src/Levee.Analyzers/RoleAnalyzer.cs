@@ -19,7 +19,7 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.NoRole, Descriptors.RoleReference, Descriptors.ProviderReference, Descriptors.PackageReference, Descriptors.Unanalyzed,
-            Descriptors.ToolProcess, Descriptors.WebHosts, Descriptors.WebData, Descriptors.WebPackage);
+            Descriptors.ToolProcess, Descriptors.WebHosts, Descriptors.WebData, Descriptors.WebPackage, Descriptors.WebRetries);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -72,7 +72,7 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
             foreach (var entry in allowed.Where(e => Admits(e, Retries)))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.PackageReference, Location.None, role, entry,
-                    $"<LeveeAllowedReferences> admits only pure libraries, and {entry} retries HTTP calls: around the Levee.Client it sends a write again, outside the idempotency key the client keeps across its own retries. Fix: remove {entry} from <LeveeAllowedReferences>; Levee.Client retries a transient failure itself, under one key (LeveeClientOptions.Retries and RetryWindow)"));
+                    $"<LeveeAllowedReferences> admits only pure libraries, and {entry} retries HTTP calls: the LeveeClient already retries a transient failure itself, every attempt under the one idempotency key it keeps for the call, so a retry wrapped around it sends the write again as a call of its own, under another key, and it's written twice. Fix: remove {entry} from <LeveeAllowedReferences>; the client's own retries are LeveeClientOptions.Retries and RetryWindow"));
             }
         }
         foreach (var assembly in context.Compilation.SourceModule.ReferencedAssemblySymbols)
@@ -103,6 +103,11 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
             if (web && ReachesData(assembly.Name))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebData, Location.None, assembly.Name));
+                continue;
+            }
+            if (web && Retries.Any(r => assembly.Name == r || assembly.Name.StartsWith(r + ".", StringComparison.Ordinal)) && !allowed.Any(a => Matches(a, assembly.Name)))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebRetries, Location.None, assembly.Name));
                 continue;
             }
             if (!IsLevee(assembly.Name) && assembly.Modules.SelectMany(m => m.ReferencedAssemblies).Any(a => a.Name == "Levee"))

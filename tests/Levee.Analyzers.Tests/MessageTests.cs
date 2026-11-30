@@ -227,6 +227,44 @@ public sealed class MessageTests
         Assert.DoesNotContain(analyzed, d => d.CustomTags.Contains("LeveeVite"));
     }
 
+    [Fact]
+    public void A_libraries_setup_at_a_modules_top_level_is_told_to_go_in_the_connected_hook()
+    {
+        var fix = Fix("LEVEE028");
+
+        Assert.Contains("Chart.register(...) or dayjs.extend(...) goes in the connected hook of the element that uses it, where registering again is a no-op", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_webs_retries_say_the_client_retries_under_one_key_and_a_wrapped_retry_writes_twice()
+    {
+        var message = Rules.Single(r => r.Id == "LEVEE008" && r.MessageFormat.ToString(CultureInfo.InvariantCulture).Contains("which retries HTTP calls", StringComparison.Ordinal))
+            .MessageFormat.ToString(CultureInfo.InvariantCulture);
+
+        Assert.Contains("the LeveeClient already retries a transient failure itself, every attempt under the one idempotency key it keeps for the call", message, StringComparison.Ordinal);
+        Assert.Contains("sends the write again as a call of its own, under another key, and it's written twice", message, StringComparison.Ordinal);
+        Assert.Contains("Fix: remove {0} (and Microsoft.Extensions.Http.Resilience, which brings it)", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_webs_wall_clock_names_a_webs_own_id_and_a_form_rendered_with_it()
+    {
+        var fix = Fix("LEVEE003", "in a web");
+
+        Assert.Contains("Guid.CreateVersion7(TimeProvider.System.GetUtcNow())", fix, StringComparison.Ordinal);
+        Assert.Contains("a TimeProvider taken through the constructor", fix, StringComparison.Ordinal);
+        Assert.Contains("a form's id is rendered by the server with the form (a hidden input) and kept across a 422, so a resubmit conflicts", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_element_that_builds_dom_is_told_to_clone_the_servers_template()
+    {
+        var fix = Fix("LEVEE031");
+
+        Assert.Contains("never a shadow root or an element made with document.createElement", fix, StringComparison.Ordinal);
+        Assert.Contains("template.content.cloneNode(true)", fix, StringComparison.Ordinal);
+    }
+
     private static string Fix(string id, string? saying = null)
     {
         var message = Rules.Where(r => r.Id == id).Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture))

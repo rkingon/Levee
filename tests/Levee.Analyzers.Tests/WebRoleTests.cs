@@ -187,6 +187,36 @@ public sealed class WebRoleTests
     }
 
     [Theory]
+    [InlineData("Polly")]
+    [InlineData("Polly.Core")]
+    [InlineData("Polly.Extensions")]
+    public async Task A_web_that_references_a_retry_library_is_told_the_client_retries_under_one_key(string package)
+    {
+        var retries = await Probe.CompileAsync(new Probe.Settings(""), "public static class Retries;", package);
+
+        var web = await Probe.CompileAsync("Web", "public static class Mine;", "App", Levee, retries.Reference());
+        var host = await Probe.CompileAsync("Host", "public static class Mine;", "App", Levee, retries.Reference());
+
+        Assert.Contains(Messages(web, "LEVEE008"), m => m.StartsWith($"A Web project may not reference {package}, which retries HTTP calls: the LeveeClient already retries", StringComparison.Ordinal));
+        Assert.DoesNotContain("LEVEE008", host.Ids);
+    }
+
+    [Fact]
+    public async Task A_webs_wall_clock_is_told_a_webs_own_id_and_a_handlers_the_operations_time()
+    {
+        const string Source = "public static class Ids { public static Guid New() => Guid.CreateVersion7(); public static Guid At() => Guid.CreateVersion7(TimeProvider.System.GetUtcNow()); }";
+
+        var web = await Web(Source);
+        var adapter = await Probe.CompileAsync("Adapter", $"using System;\n{Source}", "App", Levee);
+
+        var said = Assert.Single(Messages(web, "LEVEE003"));
+        Assert.StartsWith("Guid.CreateVersion7() reads the wall clock in a web. Fix: ", said, StringComparison.Ordinal);
+        Assert.Contains("Guid.CreateVersion7(TimeProvider.System.GetUtcNow())", said, StringComparison.Ordinal);
+        Assert.DoesNotContain(Messages(adapter, "LEVEE003"), m => m.Contains("in a web", StringComparison.Ordinal));
+        Assert.Contains(Messages(adapter, "LEVEE003"), m => m.Contains("OperationContext.Now", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("Levee.AspNetCore")]
     [InlineData("Levee.Mcp")]
     public async Task A_web_that_serves_the_catalog_is_a_Host(string package)

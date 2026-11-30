@@ -74,6 +74,7 @@ internal static partial class Check
         // The compiler's error log is the one record of what a suppression silenced: the build output omits it.
         var logs = Directory.CreateTempSubdirectory("levee-check-");
         var unfinished = new ConcurrentDictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        var unscripted = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         try
         {
             await InOrderAsync(projects, Math.Max(1, Environment.ProcessorCount / 2), async project =>
@@ -86,6 +87,10 @@ internal static partial class Check
                 if (Unfinished(analyzed, text) is { } errors)
                 {
                     unfinished[Path.GetFileNameWithoutExtension(project)] = errors;
+                }
+                if (ScriptsUnchecked(text) is { } why)
+                {
+                    unscripted[Path.GetFileNameWithoutExtension(project)] = why;
                 }
             });
             foreach (var errorLog in logs.EnumerateFiles("*.sarif"))
@@ -108,12 +113,14 @@ internal static partial class Check
             .ThenBy(f => f.File, StringComparer.Ordinal).ThenBy(f => f.Line).ToList();
         // A project that doesn't compile fails its analyzed build too: it's named once, as broken.
         var incomplete = unfinished.Where(p => !broken.Contains(p.Key)).OrderBy(p => p.Key, StringComparer.Ordinal).ToList();
+        var scriptless = unscripted.Where(p => !broken.Contains(p.Key)).OrderBy(p => p.Key, StringComparer.Ordinal).ToList();
         if (args.Flag("json"))
         {
             List<Entry> entries = [
                 .. distinct.Select(f => new Entry(f.Rule, f.Project, f.File, f.Line, f.Message, f.Suppressed, Incomplete: false)),
                 .. broken.Select(p => new Entry(null, p, null, null, "Doesn't compile, analyzers aside, so its findings and those of the projects that reference it aren't all here.", null, Incomplete: true)),
                 .. incomplete.Select(p => new Entry(null, p.Key, null, null, Unanalyzed(p.Value), null, Incomplete: true)),
+                .. scriptless.Select(p => new Entry(null, p.Key, null, null, p.Value, null, Incomplete: true)),
                 .. uncompared.Select(p => new Entry(null, p.Project, p.Catalog, null, p.Uncompared!, null, Incomplete: true)),
                 .. unrecorded.SelectMany(p => p.Changes.Select(c => new Entry(CatalogRule, p.Project, p.Catalog, null, Diff.Line(c), null, Incomplete: false, c.Breaking))),
             ];
@@ -142,6 +149,10 @@ internal static partial class Check
                 }
             }
         }
+        foreach (var (project, unrun) in scriptless)
+        {
+            await output.WriteLineAsync($"{project}: {unrun}");
+        }
         foreach (var p in uncompared)
         {
             await output.WriteLineAsync($"{Path.GetRelativePath(root, p.Catalog)}: not compared. {p.Uncompared}");
@@ -150,7 +161,7 @@ internal static partial class Check
         {
             await Diff.WriteAsync(p.Changes, Path.GetRelativePath(root, p.Catalog), Diff.WriteCommand(Path.GetRelativePath(root, p.ProjectFile)), output);
         }
-        if (distinct.Count == 0 && broken.Count == 0 && incomplete.Count == 0 && unrecorded.Count == 0 && uncompared.Count == 0)
+        if (distinct.Count == 0 && broken.Count == 0 && incomplete.Count == 0 && scriptless.Count == 0 && unrecorded.Count == 0 && uncompared.Count == 0)
         {
             await output.WriteLineAsync($"No LEVEE findings in {projects.Count} projects."
                 + (published.Count == 0 ? "" : $" The catalog the build serves is the one published ({string.Join(", ", published.Select(p => Path.GetRelativePath(root, p.Catalog)))})."));
@@ -160,6 +171,7 @@ internal static partial class Check
             .. unrecorded.Select(p => $"{Path.GetRelativePath(root, p.Catalog)} doesn't record {Diff.Count(p.Changes.Count)} the build makes"
                 + (p.Changes.Count(c => c.Breaking) is var breaking and > 0 ? $" ({breaking} breaking)" : "")),
             .. uncompared.Select(p => $"{Path.GetRelativePath(root, p.Catalog)} wasn't compared with the build"),
+            .. scriptless.Select(p => $"{p.Key}'s script rules didn't run"),
         ];
         if (distinct.Count == 0 && broken.Count == 0 && incomplete.Count == 0)
         {
@@ -371,6 +383,16 @@ internal static partial class Check
         }
         return null;
     }
+
+    /// <summary>
+    /// Why a web's script rules didn't run in its build (Levee.Web's LeveeWebCheckScripts: no Node.js, or no packages to parse
+    /// with), or null when they ran: a check that didn't hold them isn't green.
+    /// </summary>
+    internal static string? ScriptsUnchecked(string buildOutput) =>
+        buildOutput.Split('\n').Select(line => ScriptsWarning().Match(line.Trim())).FirstOrDefault(m => m.Success)?.Groups["message"].Value;
+
+    [GeneratedRegex(@"warning LeveeWebScripts: (?<message>.*?)" + Project)]
+    private static partial Regex ScriptsWarning();
 
     /// <summary>The LEVEE errors in a build's output, one per diagnostic however often the build repeats it.</summary>
     internal static IEnumerable<Finding> Parse(string buildOutput) =>

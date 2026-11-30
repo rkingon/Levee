@@ -888,6 +888,21 @@ public sealed class CheckTests
     }
 
     [Fact]
+    public void A_webs_script_rules_found_are_findings_and_rules_that_didnt_run_say_why()
+    {
+        const string Output = """
+            /app/src/App.Site/ui/src/elements/x-load.ts(6,10): error LEVEE032: ui/src/elements/x-load.ts calls fetch: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch (dotnet levee explain LEVEE032) [/app/src/App.Site/App.Site.csproj]
+            /levee/build/Levee.Web.targets(70,5): warning LeveeWebScripts: This web's script rules (LEVEE026, LEVEE028 to LEVEE033) didn't run: they run on Node.js, which isn't on the PATH the build runs with. Fix: install Node.js [/app/src/App.Admin/App.Admin.csproj]
+            """;
+
+        Assert.Equal(new Levee.Cli.Check.Finding("LEVEE032", "App.Site", "/app/src/App.Site/ui/src/elements/x-load.ts", 6,
+            "ui/src/elements/x-load.ts calls fetch: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch (dotnet levee explain LEVEE032)"),
+            Assert.Single(Levee.Cli.Check.Parse(Output)));
+        Assert.StartsWith("This web's script rules (LEVEE026, LEVEE028 to LEVEE033) didn't run: they run on Node.js", Levee.Cli.Check.ScriptsUnchecked(Output), StringComparison.Ordinal);
+        Assert.Null(Levee.Cli.Check.ScriptsUnchecked(Output.Split('\n')[0]));
+    }
+
+    [Fact]
     public void An_analyzed_build_that_fails_beyond_Levees_rules_is_incomplete_with_its_errors_once_each()
     {
         const string Output = """

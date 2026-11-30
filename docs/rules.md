@@ -936,7 +936,8 @@ A web's styles are Tailwind's classes over the theme's roles (`LeveeTheme`, emit
 Levee's `theme.css`), in one stylesheet `<ViteAssets />` links in the head, so the first paint is styled and every brand
 shares it. Scoped CSS (`Component.razor.css`) is a stylesheet Tailwind never sees, bundled apart from the web's own; a
 stylesheet imported from a script (`import './money.css'`) is injected by Vite when the script runs, after the page painted
-without it. The build refuses the first; Levee's Vite plugin the second.
+without it. The build refuses both: the first by its analyzers, the second by the web's script rules, which `dotnet build`
+runs over its `ui/src` (and Levee's Vite plugin as it bundles).
 
 ```ts
 // Wrong: in ui/src/elements/x-money.ts
@@ -960,7 +961,8 @@ web's `.razor` files and its element files; the prefixes are those of its elemen
 An element more than one web shows lives in the app's shared Web project (`src/<App>.Web/ui/src/elements`). A web's tag
 resolves against its own elements and those of every shared Web project it references; a shared project's element is
 held where it's defined, counted as shown when its own markup or a web's beside it shows it (its build reads the markup
-of each project next to it with a Vite project, `../*/ui/package.json`).
+of each project next to it with a Vite project, `../*/ui/vite.config.*`). A shared project's `ui/` may have a
+`package.json` of its own, for its elements' packages: what makes a project a web is its Vite config, not its packages.
 
 ```razor
 @* Wrong: ui/src/elements/x-money.ts exists, but the tag is misspelled *@
@@ -976,7 +978,9 @@ A web's module is loaded once, the first time a page needs it, and never again: 
 the document, a timer, a DOM read, a `let` every element shares) happens at no time the page chose, and is never undone
 when the element leaves. A module holds imports, its element's class, and pure helpers and constants (literals, functions,
 `new Map()`, `new Intl.NumberFormat(...)`); work goes in the element's `connected(signal)`, and what every page needs is an
-element in the layout. Only `src/main.ts` imports a module for its effects (`import 'levee';`). Raised by Levee's Vite plugin.
+element in the layout. Only `src/main.ts` imports a module for its effects (`import 'levee';`). A library's setup
+(`Chart.register(...)`, `dayjs.extend(...)`) is work too: call it in the connected hook of the element that uses the
+library, where it runs once the page shows it; registering again is a no-op in both, so each connection may. Raised by the web's `dotnet build` (and so `dotnet levee check`) and by Levee's Vite plugin.
 
 ```ts
 // Wrong: runs once, whenever the module first loads, and never stops
@@ -992,11 +996,23 @@ export default class XMenu extends LeveeElement {
 }
 ```
 
+```ts
+// Wrong: a library set up as the module loads
+import { Chart, LineController, LineElement } from 'chart.js';
+Chart.register(LineController, LineElement);
+
+// Right: set up as the element that draws connects; registering again is a no-op
+export default class XChart extends LeveeElement {
+  protected connected(): void {
+    Chart.register(LineController, LineElement);
+  }
+}
+```
+
 ## LEVEE029: Elements are defined only by Levee's loader
 
 The loader defines an element the first time a page shows its tag, loading its module then. `customElements.define` by
-hand loads the module on every page (it has to run to define), and races the loader for the tag. Raised by Levee's Vite
-plugin.
+hand loads the module on every page (it has to run to define), and races the loader for the tag. Raised by the web's `dotnet build` (and so `dotnet levee check`) and by Levee's Vite plugin.
 
 ```ts
 // Wrong
@@ -1011,8 +1027,7 @@ export default class XMoney extends LeveeElement { ... }
 An element file is `ui/src/elements/<tag>.ts`, its name a custom element's (a lowercase prefix, a hyphen and a name), and
 it default-exports one class extending `LeveeElement` from `'levee'`, named for its tag (`x-money` is `XMoney`). The base
 class owns `connectedCallback` and `disconnectedCallback`: it opens each connection's `AbortController` and ends it, so an
-element that overrides them leaks what it set up. `HTMLElementTagNameMap` names the tag the file is. Raised by Levee's Vite
-plugin.
+element that overrides them leaks what it set up. `HTMLElementTagNameMap` names the tag the file is. Raised by the web's `dotnet build` (and so `dotnet levee check`) and by Levee's Vite plugin.
 
 ```ts
 // Wrong: in ui/src/elements/x-money.ts
@@ -1039,13 +1054,18 @@ declare global {
 ## LEVEE031: An element enhances markup, never renders its own
 
 The server renders what a page shows, so it has one source: styled, escaped and tested where the data is. An element that
-writes HTML (`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, a `DOMParser`) renders a second copy in the
-browser, unescaped unless it remembers to; one with a shadow root hides its markup from the theme and from htmx. Raised by
-Levee's Vite plugin.
+writes HTML (`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, a `DOMParser`) or builds DOM
+(`document.createElement`, however the document is reached, put in with `append`, `appendChild`, `replaceChildren` or
+`insertBefore`) renders a second copy in the browser, unescaped unless it remembers to; one with a shadow root hides its
+markup from the theme and from htmx. Moving what the server rendered (`list.append(item)`, a sort) and setting text are
+enhancing, never refused; a package's own code (under `node_modules`, a chart library drawing its canvas) isn't held. Raised by the web's `dotnet build` (and so `dotnet levee check`) and by Levee's Vite plugin.
 
 ```ts
 // Wrong
 this.innerHTML = `<li>${message}</li>`;
+const li = document.createElement('li');
+li.textContent = message;
+list.append(li);
 
 // Right: the server rendered a <template>; the element clones it and sets text
 const item = this.querySelector('template')!.content.cloneNode(true) as DocumentFragment;
@@ -1058,7 +1078,8 @@ this.querySelector('[data-items]')!.append(item);
 An element that fetches (`fetch`, `XMLHttpRequest`, `EventSource`, `WebSocket`, `navigator.sendBeacon`) decides what the
 page shows from data the server didn't render, and is the start of a client that renders it. htmx fetches HTML the server
 renders, with the page's antiforgery token and its failure handling; a live page follows its one stream with htmx's SSE
-extension. Raised by Levee's Vite plugin.
+extension. Held however the fetch is reached: `window.fetch`, `globalThis.fetch`, a name given it
+(`const get = globalThis.fetch`, `const { fetch: get } = window`) or passed on (`run(window.fetch)`). Raised by the web's `dotnet build` (and so `dotnet levee check`) and by Levee's Vite plugin.
 
 ```ts
 // Wrong
@@ -1073,8 +1094,8 @@ htmx.trigger(this.#input, 'search');
 
 A listener on `document` or `window` outlives the element that added it unless it's given the connection's signal: the
 element leaves (a swap, a morph that moves it), and its handler keeps running on a node that's gone, then is added again
-when it reconnects. `this.on(target, type, listener)` passes the connection's signal; so does `{ signal }` by hand. Raised
-by Levee's Vite plugin.
+when it reconnects. `this.on(target, type, listener)` passes the connection's signal; so does `{ signal }` by hand. Held
+however the global is reached: `document.body`, `this.ownerDocument`, or a name given one (`const d = document`). Raised by the web's `dotnet build` (and so `dotnet levee check`) and by Levee's Vite plugin.
 
 ```ts
 // Wrong
@@ -1090,7 +1111,8 @@ document.addEventListener('levee:toast', show, { signal });
 A web renders on the server; its script enhances. A page's script is its entry (`src/main.ts`, the runtime and htmx) and the
 chunks its tags load (its own markup's and its layout's), gzipped; over the budget (`levee({ scriptBudget: 40 })`, in KB),
 the build fails, since script that keeps growing is the client rendering. The budget is the web's to raise for what must
-run in the browser. Raised by Levee's Vite plugin as `vite build` (and so `dotnet publish`) runs.
+run in the browser. Raised by Levee's Vite plugin alone, as `vite build` (and so `dotnet publish`) runs: a page's size is
+its bundle's, which `dotnet build` doesn't make, so a green `dotnet build` or `dotnet levee check` says nothing of it.
 
 ```ts
 // vite.config.ts: a web with a chart that has to draw in the browser

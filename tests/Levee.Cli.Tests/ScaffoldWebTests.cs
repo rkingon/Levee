@@ -28,7 +28,7 @@ public sealed class ScaffoldWebTests : IDisposable
     // Generous for a cold runner, which restores what the machine's cache lacks, and installs the webs' packages from the registry.
     internal static Steps Plan() => new(Timeout,
         ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(10)), ("web tests", TimeSpan.FromMinutes(3)),
-        ("pnpm install", TimeSpan.FromMinutes(3)), ("vite build", TimeSpan.FromMinutes(3)), ("tsc", TimeSpan.FromMinutes(1)));
+        ("pnpm install", TimeSpan.FromMinutes(3)), ("rebuild", TimeSpan.FromMinutes(3)), ("vite build", TimeSpan.FromMinutes(3)), ("tsc", TimeSpan.FromMinutes(1)));
 
     private readonly Steps _steps = Plan();
 
@@ -94,7 +94,17 @@ public sealed class ScaffoldWebTests : IDisposable
                 }
             }
             """, Ct);
+        // A shared element's npm dependency goes in the shared project's own ui/package.json, a member of the workspace, which
+        // makes it no web: its elements are still counted as shown by the webs beside it (LEVEE027).
+        await File.WriteAllTextAsync(Path.Combine(app, "src", "Acme.Billing.Web", "ui", "package.json"), """
+            {
+              "name": "acme-billing-web",
+              "private": true,
+              "type": "module"
+            }
+            """, Ct);
         await Levee(app, "generate", "web", "Admin", "--public");
+        Assert.Contains("  - src/Acme.Billing.Web/ui\n", await File.ReadAllTextAsync(Path.Combine(app, "pnpm-workspace.yaml"), Ct), StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(app, "src", "Acme.Billing.Admin", "Components", "Pages", "Live.razor")));
 
         var scaffolded = global::Levee.Cli.Cli.Version;
@@ -132,6 +142,13 @@ public sealed class ScaffoldWebTests : IDisposable
         Assert.True(install.Code == 0, install.Output);
         Assert.True(File.Exists(Path.Combine(app, "pnpm-lock.yaml")));
         Assert.False(File.Exists(Path.Combine(admin, "ui", "pnpm-lock.yaml")));
+        Assert.Contains("didn't run: its packages aren't installed", build.Output, StringComparison.Ordinal);
+        // Installed, the web's build holds its scripts and the shared project's to the rules.
+        var rebuilt = await Processes.DotnetAsync(admin, ["build", "-c", Configuration, "--no-restore", "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], _steps.Next("rebuild"), Ct,
+            new Dictionary<string, string> { ["NUGET_PACKAGES"] = Path.Combine(_dir, "restored") });
+        Assert.True(rebuilt.Code == 0, rebuilt.Output);
+        Assert.DoesNotContain("LeveeWebScripts", rebuilt.Output, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(admin, "obj", Configuration, "net10.0", "levee-web-scripts.checked")), rebuilt.Output);
         var vite = await Processes.DotnetAsync(admin, ["msbuild", "-t:LeveeWebBuildUi", $"-p:Configuration={Configuration}", "-nologo", "-v:m", "-nodeReuse:false"], _steps.Next("vite build"), Ct);
         Assert.True(vite.Code == 0, vite.Output);
         var manifest = await File.ReadAllTextAsync(Path.Combine(admin, "wwwroot", "dist", ".vite", "manifest.json"), Ct);
