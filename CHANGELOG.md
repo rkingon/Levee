@@ -400,14 +400,26 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   browsers never send, so it could reach only `anyone` operations. Now the web holds its user's session and
   `ForwardCredentials` forwards the access token the sign-in saved as a bearer token (`GetTokenAsync("access_token")`),
   as the app's own sign-in (OpenID Connect with `SaveTokens`) will. In Development, `Levee.Web`'s
-  `AddAuthentication().AddLeveeDevelopmentSignIn()` and `MapLeveeDevelopmentSignIn()` (`/_levee/sign-in`: a subject and
-  a tenant, no password; `/_levee/sign-out`) save a Development token, and `Levee.AspNetCore`'s
-  `AddAuthentication().AddLeveeDevelopment()` makes the caller from it (claims `sub` and `tenant`). Each refuses to start
-  outside Development (startup check, area Security). `new` writes the Host's (`UseAuthentication`, a `Member` principal
-  (with `--composition`, Composition's, internal and visible to the Host),
-  an `AccessPolicy` granting `member` in the caller's own tenant), `generate web` the web's, and the web's page tests
-  sign in and see the token forwarded; `Levee.Tests` runs a member's operation from a signed-in web through a Host
+  `AddAuthentication().AddLeveeDevelopmentSignIn(fields)` and `MapLeveeDevelopmentSignIn()` (`/_levee/sign-in`, no
+  password; `/_levee/sign-out`) save a Development token carrying the fields the app names (`DevelopmentSignInField`: a
+  claim's name, a label, what the form holds first), and `Levee.AspNetCore`'s `AddAuthentication().AddLeveeDevelopment()`
+  makes each a claim of its name, which the Host's own delegate to `MapLeveeOperations` turns into its principal, as it
+  does the identity provider's token. The mechanism is Levee's and the shape the app's: Levee names no field, so an app
+  of orgs and workspaces, or with no tenants, signs in as itself. A sign-in naming none is the form again; with no field,
+  a field twice, or `returnUrl` as a name, registering it is refused with its `Fix:`, and so is mapping its endpoints
+  with none registered. Each refuses to start outside Development (startup check, area Security). `new` writes the
+  Host's (`UseAuthentication`, a `Member` principal (with `--composition`, Composition's, internal and visible to the
+  Host), `Authentication.Principal` reading the claims `sub` and `tenant`, an `AccessPolicy` granting `member` in the
+  caller's own tenant), `generate web` the web's, asking for `sub` and `tenant`: all of it the app's code, to change or
+  delete. A `--public` web, and every web `new` writes for a Host that serves no HTTP, has no sign-in. The web's page
+  tests sign in and see the token forwarded; `Levee.Tests` runs a member's operation from a signed-in web through a Host
+  in the scaffold's shape, an org's workspace and a subject alone
   ([Webs](docs/web.md#signing-in), [the decision](docs/decisions/web-development-sign-in.md)).
+- **A caller who didn't sign in is sent as no one.** A trial's published web, with no identity provider configured yet,
+  threw on an anonymous `anyone` operation: the scaffold's `ForwardCredentials` asked for the saved token, and with no
+  authentication scheme registered, asking throws. It asks only of a caller who signed in now, so an anonymous call goes
+  through carrying no credential, in Development and published, with or without an identity provider. The scaffold's
+  page tests hold it, the trial's case included; so does `Levee.Tests`, against a Host.
 - **No fixed port.** The scaffold's launch settings bind `http://127.0.0.1:0` (the Host's, now written too), so a project
   run alone takes a free port and logs it, and a web has no `Levee:Platform` of its own: run alone without it, it refuses to
   start, saying to set it or run `dotnet levee dev`. `dotnet levee dev` gives each process its port, `--port Name=NNNN`'s,

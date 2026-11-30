@@ -744,7 +744,7 @@ there to write it with.
 
 **`Levee.AspNetCore.LeveeDevelopmentAuthentication`**
 
-- `static AddLeveeDevelopment(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: Development's stand-in for the Host's own authentication: a request whose bearer token a web's Development sign-in made (`AddLeveeDevelopmentSignIn`) is its caller, with the claims `sub` and `tenant` the token names; any other request is left to the app's schemes. The Host refuses to start outside Development with it registered.
+- `static AddLeveeDevelopment(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: Development's stand-in for the Host's own authentication: a request whose bearer token a web's Development sign-in made (`AddLeveeDevelopmentSignIn`) is its caller, each value the web's form asked a claim of its name, as the identity provider's token would carry it; the delegate `MapLeveeOperations` takes makes the principal from them. Any other request is left to the app's schemes. The Host refuses to start outside Development with it registered.
 - `const Scheme = "LeveeDevelopment" -> string!`: The scheme's name, the default one in Development unless the app names another.
 
 **`Levee.AspNetCore.LeveeEndpointRouteBuilderExtensions`**
