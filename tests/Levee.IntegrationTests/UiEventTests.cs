@@ -125,6 +125,7 @@ public sealed class UiEventTests(PostgresFixture postgres) : IClassFixture<Postg
         await Run(owner, """
             create role app login password 'app' nosuperuser nobypassrls nocreatedb nocreaterole;
             create role drain login password 'drain' nosuperuser nobypassrls nocreatedb nocreaterole;
+            create role jobs login password 'jobs' nosuperuser nobypassrls nocreatedb nocreaterole;
             revoke create on schema public from public;
             """);
         foreach (var file in new[] { "schema.sql", "grants.sql", "drain.sql" })
