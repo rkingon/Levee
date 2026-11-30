@@ -64,6 +64,11 @@ internal sealed class EfNotes(AppDbContext db, IFlush flush) : INotes
 }
 // end-snippet
 
+internal sealed class EfOperatorAccounts(AppDbContext db) : IOperatorAccounts
+{
+    public Task<bool> HoldsAsync(string subject, CancellationToken ct) => db.Set<OperatorAccount>().AnyAsync(o => o.Subject == subject, ct);
+}
+
 internal sealed class EfRestoreAttempts(AppDbContext db) : IRestoreAttempts
 {
     public void Add(RestoreAttempt attempt) => db.Set<RestoreAttempt>().Add(attempt);

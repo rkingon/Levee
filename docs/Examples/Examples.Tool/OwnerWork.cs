@@ -46,14 +46,20 @@ public static class OwnerWork
         // begin-snippet: tool-first-operator
         // The first operator, before any exists to add one through the platform: the owner's own write, in its own transaction.
         // Row-level security binds the owner too (Levee forces it), and only the platform writes the operators every scope
-        // reads, so the transaction is held across scopes first. Every later operator is added through an operation.
+        // reads, so the transaction is held across scopes first. Only into an empty table, two runs at once taking turns:
+        // every later operator is added through an operation, by an operator.
         if (args is ["first-operator", var subject])
         {
             await using var seed = await connection.BeginTransactionAsync(ct);
             await LeveeOwner.AcrossScopesAsync(seed, ct);
-            await using var insert = new NpgsqlCommand(
-                $"insert into {AppDbContext.OperatorsTable} (\"Id\", \"Subject\", \"AddedAt\") values (gen_random_uuid(), $1, now()) on conflict (\"Subject\") do nothing",
-                connection, seed) { Parameters = { new() { Value = subject } } };
+            await using (var turn = new NpgsqlCommand($"lock table {AppDbContext.OperatorsTable} in share row exclusive mode", connection, seed))
+            {
+                await turn.ExecuteNonQueryAsync(ct);
+            }
+            await using var insert = new NpgsqlCommand($"""
+                insert into {AppDbContext.OperatorsTable} ("Id", "Subject", "AddedAt")
+                  select gen_random_uuid(), $1, now() where not exists (select 1 from {AppDbContext.OperatorsTable})
+                """, connection, seed) { Parameters = { new() { Value = subject } } };
             await insert.ExecuteNonQueryAsync(ct);
             await seed.CommitAsync(ct);
         }

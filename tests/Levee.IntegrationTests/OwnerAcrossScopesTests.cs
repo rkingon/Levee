@@ -8,21 +8,24 @@ public sealed class OwnerAcrossScopesTests(PostgresFixture postgres) : IClassFix
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    /// <summary>An ordinary owner (no superuser, row-level security binding it) of a Levee schema of its own.</summary>
     [Fact]
     public async Task An_owners_write_to_a_platform_table_passes_only_in_a_transaction_held_across_scopes()
     {
-        await postgres.ExecuteAsync($"""
-            create role seeding_owner login password 'seeding' nosuperuser nobypassrls;
-            grant usage, create on schema public to seeding_owner;
-            create table seeded_operators (id uuid primary key, subject text not null unique);
-            alter table seeded_operators owner to seeding_owner;
-            {LeveeSchema.Shared("seeded_operators")}
-            """);
+        await postgres.ExecuteAsync("create role seeding_owner login password 'seeding' nosuperuser nobypassrls; create schema seeding authorization seeding_owner;");
         await using var owner = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(postgres.Owner) { Username = "seeding_owner", Password = "seeding" }.ConnectionString);
         await owner.OpenAsync(Ct);
+        await using (var install = new NpgsqlCommand($"""
+            {LeveeSchema.Create("seeding")}
+            create table seeding.operators (id uuid primary key, subject text not null unique);
+            {LeveeSchema.Shared("seeding.operators", "seeding")}
+            """, owner))
+        {
+            await install.ExecuteNonQueryAsync(Ct);
+        }
         async Task InsertAsync(NpgsqlTransaction tx, string subject)
         {
-            await using var insert = new NpgsqlCommand("insert into seeded_operators (id, subject) values (gen_random_uuid(), $1)", owner, tx) { Parameters = { new() { Value = subject } } };
+            await using var insert = new NpgsqlCommand("insert into seeding.operators (id, subject) values (gen_random_uuid(), $1)", owner, tx) { Parameters = { new() { Value = subject } } };
             await insert.ExecuteNonQueryAsync(Ct);
         }
 
@@ -32,7 +35,7 @@ public sealed class OwnerAcrossScopesTests(PostgresFixture postgres) : IClassFix
         }
         await using (var seed = await owner.BeginTransactionAsync(Ct))
         {
-            await LeveeOwner.AcrossScopesAsync(seed, Ct);
+            await LeveeOwner.AcrossScopesAsync(seed, "seeding", Ct);
             await InsertAsync(seed, "ada");
             await seed.CommitAsync(Ct);
         }
@@ -42,6 +45,20 @@ public sealed class OwnerAcrossScopesTests(PostgresFixture postgres) : IClassFix
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => InsertAsync(after, "grace"))).SqlState);
         }
 
-        Assert.Equal(1, await postgres.CountAsync("select count(*) from seeded_operators"));
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from seeding.operators"));
+    }
+
+    [Fact]
+    public async Task The_runtime_roles_transaction_is_never_held_across_scopes()
+    {
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        await using var tx = await app.BeginTransactionAsync(Ct);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => LeveeOwner.AcrossScopesAsync(tx, Ct));
+
+        Assert.StartsWith("LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own public's Levee schema", refused.Message, StringComparison.Ordinal);
+        await using var platform = new NpgsqlCommand("select coalesce(current_setting('levee.platform', true), '')", app, tx);
+        Assert.Equal("", await platform.ExecuteScalarAsync(Ct));
     }
 }

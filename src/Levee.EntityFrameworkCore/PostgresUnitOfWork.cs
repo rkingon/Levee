@@ -110,16 +110,31 @@ public static class LeveeOwner
     /// Levee forces row-level security, so its policies bind the tables' owner too: a Tool's bootstrap write (the first
     /// operator, seeded before any exists to add one through the platform) is refused without it. A Tool's alone (LEVEE018).
     /// </summary>
-    public static async Task AcrossScopesAsync(System.Data.Common.DbTransaction transaction, CancellationToken ct)
+    public static Task AcrossScopesAsync(System.Data.Common.DbTransaction transaction, CancellationToken ct) => AcrossScopesAsync(transaction, "public", ct);
+
+    /// <summary>As <see cref="AcrossScopesAsync(System.Data.Common.DbTransaction, CancellationToken)"/>, where Levee's objects are in <paramref name="schema"/>.</summary>
+    public static async Task AcrossScopesAsync(System.Data.Common.DbTransaction transaction, string schema, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(transaction);
+        ArgumentNullException.ThrowIfNull(schema);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(schema, "^[a-z_][a-z0-9_]{0,62}$"))
+        {
+            throw new ArgumentException(PostgresChecks.NotAnIdentifier.Format(schema, nameof(schema)), nameof(schema));
+        }
         var connection = transaction.Connection
             ?? throw new InvalidOperationException("The transaction has ended: hold an open one across scopes, before its first write.");
         await using var platform = connection.CreateCommand();
         platform.Transaction = transaction;
+        // The owner's alone: a runtime role's transaction across scopes would be a platform operation no access policy decided.
         // Local to the transaction: its commit or rollback ends it, so nothing after runs across scopes unasked.
-        platform.CommandText = "select set_config('levee.platform', 'on', true)";
-        await platform.ExecuteNonQueryAsync(ct);
+        platform.CommandText = $"""
+            select set_config('levee.platform', 'on', true), current_user::text
+            from pg_catalog.pg_class c where c.oid = to_regclass('{schema}.levee_audit') and pg_catalog.pg_has_role(current_user, c.relowner, 'member')
+            """;
+        if (await platform.ExecuteScalarAsync(ct) is null)
+        {
+            throw new InvalidOperationException(PostgresChecks.AcrossScopesNotOwner.Format(schema));
+        }
     }
 
     /// <summary>Lets the context run commands outside an operation until disposed.</summary>

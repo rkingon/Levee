@@ -30,6 +30,7 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOIN
 // end-snippet
 
 builder.Services.AddRestoreLog(); // a record that outlives its operation's rollback
+builder.Services.AddOperatorAdmission(); // an operator's credential, held to the operators the platform keeps
 
 // begin-snippet: host
 builder.Services.AddLeveeOperations(builder.Configuration); // generated: the catalog, the dispatcher, every handler and adapter, ports bound

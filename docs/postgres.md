@@ -315,22 +315,47 @@ build allows only in a Tool (LEVEE018).
 Row-level security binds the owner too: Levee forces it on every table it isolates or shares, so a table's owner is held
 to the scope its transaction sets, which is none. A Tool's bootstrap write (the first operator, seeded before any exists
 to add one through the platform) holds its own transaction across scopes first, `LeveeOwner.AcrossScopesAsync`, a
-Tool's alone (LEVEE018), never a `set local levee.platform` of the app's own; it ends with the transaction:
+Tool's alone (LEVEE018), never a `set local levee.platform` of the app's own; it ends with the transaction, and refuses
+a transaction of any role but the owner of Levee's schema. The first is held to be the first, into an empty table:
 
 <!-- snippet: tool-first-operator -->
 ```csharp
 // The first operator, before any exists to add one through the platform: the owner's own write, in its own transaction.
 // Row-level security binds the owner too (Levee forces it), and only the platform writes the operators every scope
-// reads, so the transaction is held across scopes first. Every later operator is added through an operation.
+// reads, so the transaction is held across scopes first. Only into an empty table, two runs at once taking turns:
+// every later operator is added through an operation, by an operator.
 if (args is ["first-operator", var subject])
 {
     await using var seed = await connection.BeginTransactionAsync(ct);
     await LeveeOwner.AcrossScopesAsync(seed, ct);
-    await using var insert = new NpgsqlCommand(
-        $"insert into {AppDbContext.OperatorsTable} (\"Id\", \"Subject\", \"AddedAt\") values (gen_random_uuid(), $1, now()) on conflict (\"Subject\") do nothing",
-        connection, seed) { Parameters = { new() { Value = subject } } };
+    await using (var turn = new NpgsqlCommand($"lock table {AppDbContext.OperatorsTable} in share row exclusive mode", connection, seed))
+    {
+        await turn.ExecuteNonQueryAsync(ct);
+    }
+    await using var insert = new NpgsqlCommand($"""
+        insert into {AppDbContext.OperatorsTable} ("Id", "Subject", "AddedAt")
+          select gen_random_uuid(), $1, now() where not exists (select 1 from {AppDbContext.OperatorsTable})
+        """, connection, seed) { Parameters = { new() { Value = subject } } };
     await insert.ExecuteNonQueryAsync(ct);
     await seed.CommitAsync(ct);
+}
+```
+<!-- end-snippet -->
+
+What the seeded row grants is the app's to say: the docs' Host takes an operator's credential for what they are, and an
+admission (in Application, registered in Composition) for whether the platform still keeps them:
+
+<!-- snippet: operator-admission -->
+```csharp
+// An operator's credential says what they are; the operators table, which the Tool seeds first and operations add to
+// after, says whether they still are. Checked in the operation's transaction, before its handler runs.
+[Refuses("access.not_an_operator")]
+public sealed class OperatorAdmission(IOperatorAccounts operators) : IAdmission
+{
+    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) =>
+        context.Principal.Kind == SubjectKind.Operator && !await operators.HoldsAsync(context.Principal.Subject, ct)
+            ? Error.Forbidden("access.not_an_operator", "This operator isn't one of the platform's.")
+            : null;
 }
 ```
 <!-- end-snippet -->

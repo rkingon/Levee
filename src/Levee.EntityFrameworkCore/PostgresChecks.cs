@@ -81,6 +81,10 @@ internal static class PostgresChecks
         + "a {4}'s scope as it adds one; where {3}'s scope is its own key, isolate {0} on its key to it instead (EnableScopeIsolation(\"{0}\", \"{6}\")), "
         + "which the key EF writes holds, with no copy of the scope.";
 
+    public static readonly RunTimeCheck AcrossScopesNotOwner = new(Area,
+        "LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own {0}'s Levee schema: across scopes is the owner's bootstrap, never the app's. "
+        + "Fix: open the Tool's connection as the schema's owner (ConnectionStrings:Owner); what the app's role does across scopes is a platform operation, sent through the Dispatcher.");
+
     public static readonly StartupCheck ChildUnkeyed = new(Area,
         "{0}, where {1}'s {2} are kept, has no validated key to {3}, over columns that can't be null, of {1}'s id and its scope ({8}), "
         + "so a {4} of another scope could sit under a {1}, and a {1} would load without it. " + HoldChild);

@@ -22,12 +22,13 @@ public sealed class ToolTests
         }
 
         await OwnerWork.RunAsync(owner, "app", "jobs", ["first-operator", "ops-1"], Ct);
-        await OwnerWork.RunAsync(owner, "app", "jobs", ["first-operator", "ops-1"], Ct);
+        // A second first operator is no first: the table isn't empty, so nothing is added outside the platform.
+        await OwnerWork.RunAsync(owner, "app", "jobs", ["first-operator", "ops-2"], Ct);
 
         await using var check = new NpgsqlConnection(owner);
         await check.OpenAsync(Ct);
         await using var state = new NpgsqlCommand("""
-            select (select count(*) from operators where "Subject" = 'ops-1'),
+            select (select count(*) from operators) + (select count(*) from operators where "Subject" = 'ops-1') - 1,
               has_table_privilege('app', 'operators', 'select'),
               has_column_privilege('app', 'oxbow_job', 'args', 'insert'),
               has_table_privilege('jobs', 'oxbow_job', 'update')

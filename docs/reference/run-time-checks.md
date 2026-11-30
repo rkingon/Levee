@@ -139,6 +139,12 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 
 ## Postgres
 
+### Across scopes not owner
+
+```text wrap
+LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own …'s Levee schema: across scopes is the owner's bootstrap, never the app's. Fix: open the Tool's connection as the schema's owner (ConnectionStrings:Owner); what the app's role does across scopes is a platform operation, sent through the Dispatcher.
+```
+
 ### Not an identifier
 
 ```text wrap
@@ -289,6 +295,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … is billed, and was sent from …'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.
 ```
 
+### Elsewhere
+
+```text wrap
+A billed send's record would be written to …, where the operation's own transaction is on …: the record goes where the operation's data is, so nothing is sent. Fix: name the app's host, database, role and search path in its connection string, not a physical connection initializer or a list of hosts, so a connection made from it reaches what the operation's does.
+```
+
 ### Key header set by hand
 
 ```text wrap
@@ -316,7 +328,7 @@ A … written to the wire is default(…), never made by its own parse, and its 
 ### Read outside operation
 
 ```text wrap
-IBilledSends is read outside any operation's handler, where no scope holds what it reads. Fix: read it in the handler of an operation, which takes IBilledSends: a tenant's reads its own sends, a platform operation's every scope's.
+IBilledSends is read outside any operation (its handler or an admission's check), where no scope holds what it reads. Fix: read it in an operation's handler, or an IAdmission of it: a tenant's reads its own sends, a platform operation's every scope's.
 ```
 
 ### Send id header set by hand
