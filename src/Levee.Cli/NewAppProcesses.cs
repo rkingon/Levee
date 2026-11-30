@@ -179,12 +179,11 @@ internal static partial class NewApp
         ],
         (services, configuration, indent) => string.Join("\n", ((string[])
         [
-            $"var postgres = {configuration}.GetConnectionString(\"Postgres\")",
-            "    ?? throw new InvalidOperationException(\"ConnectionStrings:Postgres is required: the app's role, which owns nothing and doesn't bypass row-level security.\");",
-            .. shape.Jobs
-                ? [$"var jobs = {configuration}.GetConnectionString(\"Jobs\")",
-                   "    ?? throw new InvalidOperationException(\"ConnectionStrings:Jobs is required: the jobs role, which works Oxbow's queue and reaches none of the app's tables.\");"]
-                : Array.Empty<string>(),
+            "// The app's role, which owns nothing and doesn't bypass row-level security" + (shape.Jobs ? "; the jobs role, which works Oxbow's queue and reaches" : "."),
+            .. shape.Jobs ? ["// none of the app's tables."] : Array.Empty<string>(),
+            "// Unset, the Host refuses to start, naming what sets them: dotnet levee dev, in Development.",
+            $"var postgres = {configuration}.GetConnectionString(\"Postgres\") ?? \"\";",
+            .. shape.Jobs ? [$"var jobs = {configuration}.GetConnectionString(\"Jobs\") ?? \"\";"] : Array.Empty<string>(),
             "",
             $"{services}.AddSingleton(_ => NpgsqlDataSource.Create(postgres));",
             $"{services}.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));",

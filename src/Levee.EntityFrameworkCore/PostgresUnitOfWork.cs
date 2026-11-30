@@ -238,7 +238,7 @@ internal sealed class VersionedOperationsValidation(Type context, IServiceScopeF
             return ValidateOptionsResult.Success;
         }
         // A context unfit to run at all is refused for that, once.
-        if (OneContextValidation.BuiltElsewhere(services, context) is not null)
+        if ((OneContextValidation.Unconnected(services, context) ?? OneContextValidation.BuiltElsewhere(services, context)) is not null)
         {
             return ValidateOptionsResult.Success;
         }
@@ -286,9 +286,9 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
     /// <summary>The app's context and each separate one, as resolved: fit to run, each a library's alone, none connecting as the app.</summary>
     private ValidateOptionsResult Contexts(IServiceProvider resolved, HashSet<Type> sanctioned)
     {
-        if (BuiltElsewhere(resolved, context) is { } elsewhere)
+        if ((Unconnected(resolved, context) ?? BuiltElsewhere(resolved, context)) is { } unfit)
         {
-            return ValidateOptionsResult.Fail(elsewhere);
+            return ValidateOptionsResult.Fail(unfit);
         }
         var app = (DbContext)resolved.GetRequiredService(context);
         if (Unfit(app) is { } problem)
@@ -318,6 +318,24 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
     /// Read from the options, before the context is made: EF refuses to make one whose own provider the app built while
     /// Levee's interceptors (one runs as each entity is read, a singleton) are added to it.
     /// </summary>
+    /// <summary>Why <paramref name="context"/> can't be given a connection at all (its connection string unset, or naming no server), or null.</summary>
+    public static string? Unconnected(IServiceProvider services, Type context)
+    {
+        try
+        {
+            var options = (DbContextOptions)services.GetRequiredService(typeof(DbContextOptions<>).MakeGenericType(context));
+            return options.Extensions.OfType<RelationalOptionsExtension>().FirstOrDefault() is { Connection: null, ConnectionString: { } given }
+                && string.IsNullOrWhiteSpace(given)
+                ? PostgresChecks.NoConnection.Format(context.Name, "it's empty")
+                : null;
+        }
+        // Npgsql refuses an empty connection string as the data source the context's options take is built.
+        catch (ArgumentException refused)
+        {
+            return PostgresChecks.NoConnection.Format(context.Name, refused.Message);
+        }
+    }
+
     public static string? BuiltElsewhere(IServiceProvider services, Type context) =>
         ((DbContextOptions)services.GetRequiredService(typeof(DbContextOptions<>).MakeGenericType(context)))
             .FindExtension<Microsoft.EntityFrameworkCore.Infrastructure.CoreOptionsExtension>()?.InternalServiceProvider is null

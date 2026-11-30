@@ -289,6 +289,12 @@ Oxbow's queue isn't held to who enqueues: …. Fix: as the owner, run what dotne
 The jobs role … reaches the app's tables (…), where Oxbow's worker needs only its own: a job's operation runs through the pipeline as the app's role. Fix: revoke them from … (revoke all on <table> from …); it holds Oxbow's grants alone.
 ```
 
+### No connection
+
+```text wrap
+Oxbow's data source, …, has no database to connect to: its connection string is unset or names no server (…), so the Host doesn't start. Fix: in Development, run dotnet levee dev, which starts a Postgres for the app in Docker, migrates it as the owner and sets ConnectionStrings:Postgres and ConnectionStrings:Jobs for each Host it runs; elsewhere, set …, a login granted by what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.
+```
+
 ### No jobs role
 
 ```text wrap
@@ -337,6 +343,12 @@ This process works Oxbow's queue or periodic jobs (…) but was given no jobs ro
 
 ```text wrap
 … is configured with UseInternalServiceProvider, a provider of EF's services the app built: Levee's guard and aggregate interceptors can't be added to it, and what it holds runs unchecked. Fix: remove UseInternalServiceProvider and let EF build its own; an interceptor goes in the context's options (AddInterceptors), where Levee checks it.
+```
+
+### No connection
+
+```text wrap
+… has no database to connect to: its connection string is unset or names no server (…), so the Host doesn't start. Fix: in Development, run dotnet levee dev, which starts a Postgres for the app in Docker, migrates it as the owner and sets ConnectionStrings:Postgres (and ConnectionStrings:Jobs) for each Host it runs; elsewhere, set ConnectionStrings:Postgres to the app's role, which the owner makes with what dotnet levee db schema prints, the app's migrations and what dotnet levee db grants prints.
 ```
 
 ### No guard
