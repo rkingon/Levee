@@ -17,7 +17,7 @@
   "WebFetches": {
     "id": "LEVEE032",
     "title": "An element fetches only through htmx",
-    "message": "{0} {1}: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders: hx-get or hx-post on the markup, hx-trigger=\"name\" fired by htmx.trigger(this, 'name'), or htmx.ajax('get', url, {{ target }}); a live page follows its stream with hx-ext=\"sse\" and sse-connect (dotnet levee explain LEVEE032)"
+    "message": "{0} {1}: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders, a fragment (a component marked [Fragment(\"/route\")]): <HxRegion Get=\"@Name.For(...)\"> around the element, fetched again on its live page's event (Live=\"@event\"), or htmx.ajax('get', url, {{ target }}) with the URL the server rendered (data-url=\"@Name.For(...)\"); a live page follows its stream with hx-ext=\"sse\" and sse-connect (dotnet levee explain LEVEE032)"
   },
   "WebGlobalListener": {
     "id": "LEVEE033",
@@ -27,7 +27,7 @@
   "WebRenders": {
     "id": "LEVEE031",
     "title": "An element enhances markup, never renders its own",
-    "message": "{0} {1}: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in the element's markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment with htmx (hx-get, htmx.ajax); light DOM only, never a shadow root (dotnet levee explain LEVEE031)"
+    "message": "{0} {1}: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in the element's markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment (a component marked [Fragment(\"/route\")], in <HxRegion Get=\"@Name.For(...)\">); light DOM only, never a shadow root (dotnet levee explain LEVEE031)"
   },
   "WebScriptCss": {
     "id": "LEVEE026",

@@ -11,9 +11,9 @@ namespace Levee.Web;
 
 /// <summary>
 /// What a live page's stream sends for one item: an event named for what changed, which elements re-fetch on
-/// (<c>hx-trigger="sse:notes"</c>), or HTML made as it streams, which one swaps (<c>sse-swap="message"</c>).
+/// (<c>&lt;HxRegion Live="@NoteEvents.Changed"&gt;</c>), or HTML made as it streams, which one swaps (<c>sse-swap="message"</c>).
 /// </summary>
-/// <param name="Name">The event's name, as <c>sse-swap</c> and <c>hx-trigger="sse:…"</c> name it.</param>
+/// <param name="Name">The event's name, as <c>sse-swap</c> and an <see cref="SseEvent"/> name it.</param>
 /// <param name="Data">What it carries: HTML, or the key of what changed.</param>
 public readonly record struct LiveEvent(string Name, string Data)
 {
@@ -28,7 +28,7 @@ public readonly record struct LiveEvent(string Name, string Data)
 
 /// <summary>A page that follows a subscription, as the page's caller, over one stream of server-sent events.</summary>
 [Brief("A live screen",
-    Shape = "In a web, one stream per page: an endpoint answering LeveeClient.Live(subscription, item => LiveEvent.Changed(\"notes\", key)), the page's markup hx-ext=\"sse\" sse-connect to it, and what it shows fetched again from the server on hx-trigger=\"sse:notes\". The server renders what changed; the stream only says that it did.",
+    Shape = "In a web, one stream per page: an endpoint answering LeveeClient.Live(subscription, item => LiveEvent.Changed(\"notes\", key)), the page's markup hx-ext=\"sse\" sse-connect to it, and what it shows a <HxRegion Get=\"@NoteList.For(Tenant)\" Live=\"@NoteEvents.Changed\"> that fetches it again on the event, named once as an SseEvent (new(\"notes\")) for both. The server renders what changed; the stream only says that it did.",
     Index = "in a web, `LeveeClient.Live(subscription, ...)` and `sse-connect`",
     Doc = "docs/web.md#Live pages")]
 public static class LeveeLive

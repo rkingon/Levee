@@ -10,7 +10,9 @@ namespace Levee.Analyzers;
 /// <summary>
 /// A project that references Levee.Web is held to its stack. LEVEE025: pages render on the server, statically (no interactive
 /// render mode, no Blazor script, no streamed render, no Razor Pages or MVC views). LEVEE026: no scoped CSS, which Tailwind never sees. LEVEE027:
-/// a tag with the web's elements' prefix has its element file, and an element file is shown by some markup. Levee.Web's Vite
+/// a tag with the web's elements' prefix has its element file, and an element file is shown by some markup. LEVEE035: no
+/// htmx request, target, trigger or swap written by hand, in markup or in a string, but the few that are the markup's own
+/// (<see cref="Htmx"/>); Levee.Web's components write the rest. Levee.Web's Vite
 /// plugin holds the scripts themselves; this reads the markup Razor gives the analyzers and the files Levee.Web's targets add:
 /// a web's element files and those of the shared Web projects it references, and, in a shared project, the markup of the
 /// app's webs beside it (<see cref="WebsMarkup"/>).
@@ -52,7 +54,8 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
     private static readonly Regex Tag = new(@"<([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?=[\s/>])", RegexOptions.Compiled);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.WebInteractive, Descriptors.WebStreamRendering, Descriptors.WebViews, Descriptors.WebScopedCss, Descriptors.WebTagWithoutElement, Descriptors.WebElementUnused);
+        ImmutableArray.Create(Descriptors.WebInteractive, Descriptors.WebStreamRendering, Descriptors.WebViews, Descriptors.WebScopedCss, Descriptors.WebTagWithoutElement, Descriptors.WebElementUnused,
+            Descriptors.HtmxByHand);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -66,6 +69,7 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
             }
             start.RegisterOperationAction(OnSetup, OperationKind.Invocation, OperationKind.PropertyReference, OperationKind.ObjectCreation);
             start.RegisterSymbolAction(OnComponent, SymbolKind.NamedType);
+            start.RegisterOperationAction(OnLiteral, OperationKind.Literal);
             var web = new Lazy<Markup>(() => Markup.Read(start.Options, start.CancellationToken));
             start.RegisterAdditionalFileAction(file => OnFile(file, web.Value));
         });
@@ -108,6 +112,17 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebStreamRendering,
                     Location.Create(syntax.SyntaxTree, syntax.Span), context.Symbol.Name));
             }
+        }
+    }
+
+    /// <summary>An htmx attribute's name as a string in C# (an attribute dictionary, a RenderTreeBuilder): markup written another way.</summary>
+    private static void OnLiteral(OperationAnalysisContext context)
+    {
+        if (context.Operation.ConstantValue is { HasValue: true, Value: string text } && Htmx.IsOwned(text)
+            && string.Equals(text, text.ToLowerInvariant(), StringComparison.Ordinal) && !Known.IsLeveeGenerated(context.Operation.Syntax.SyntaxTree))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.HtmxByHand, context.Operation.Syntax.GetLocation(),
+                $"A string in {Path.GetFileName(context.Operation.Syntax.SyntaxTree.FilePath)}", $"\"{text}\""));
         }
     }
 
@@ -154,6 +169,15 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebInteractive, At(path, text, script), $"{name}'s {script.Value}", "Blazor's script, which opens a circuit"));
         }
+        foreach (var (element, attribute) in Htmx.ByHand(source, web.Prefixes))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.HtmxByHand, At(path, text, attribute.Start, attribute.End - attribute.Start),
+                $"{name}'s <{element}>", source.Substring(attribute.Start, attribute.End - attribute.Start)));
+        }
+        foreach (Match quoted in Htmx.Quoted.Matches(source))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.HtmxByHand, At(path, text, quoted), $"A string in {name}", quoted.Value));
+        }
         foreach (Match found in Tag.Matches(source))
         {
             var tag = found.Groups[1].Value;
@@ -170,10 +194,12 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
 
     private static Location Whole(string path) => Location.Create(path, default, default);
 
-    private static Location At(string path, SourceText text, Match match)
+    private static Location At(string path, SourceText text, Match match) => At(path, text, match.Index, match.Length);
+
+    private static Location At(string path, SourceText text, int start, int length)
     {
         // Comments were blanked to the same length, so an offset in the uncommented source is the file's.
-        var span = new TextSpan(match.Index, match.Length);
+        var span = new TextSpan(start, length);
         return Location.Create(path, span, text.Lines.GetLinePositionSpan(span));
     }
 

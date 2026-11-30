@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { runnerImport } from 'vite';
+
+const { module: focus } = await runnerImport(new URL('../runtime/focus.ts', import.meta.url).pathname, { configFile: false, logLevel: 'silent' });
+
+/** An element as much as whereFocusGoes reads of one: its attributes, its children, whether it's on the page. */
+class Node {
+  constructor(name, attributes = {}, children = []) {
+    this.name = name;
+    this.attributes = attributes;
+    this.children = children;
+    this.isConnected = true;
+  }
+
+  matches(selector) {
+    const [, attribute, value] = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(selector);
+    return attribute in this.attributes && (value === undefined || this.attributes[attribute] === value);
+  }
+
+  *descendants() {
+    for (const child of this.children) {
+      yield child;
+      yield* child.descendants();
+    }
+  }
+
+  querySelectorAll(selector) {
+    return [...this.descendants()].filter((node) => node.matches(selector));
+  }
+
+  contains(other) {
+    return other === this || [...this.descendants()].includes(other);
+  }
+
+  /** Taken away by the swap, as htmx's outerHTML takes the old form: it, and all it held, off the page. */
+  detach() {
+    this.isConnected = false;
+    for (const node of this.descendants()) node.isConnected = false;
+    return this;
+  }
+}
+
+/** The form shape the guide documents, its text field refused or not. */
+const form = (refused) => {
+  const field = new Node('textarea', { 'aria-invalid': refused ? 'true' : 'false' });
+  return { form: new Node('form', {}, [new Node('input', { type: 'hidden' }), field, new Node('button')]), field };
+};
+
+describe('whereFocusGoes', () => {
+  it('focuses the first invalid field of the new form a 422 swapped in, never one of the old form it replaced', () => {
+    // A second refusal: the old form's field was marked too, and focusing it would leave focus on the body.
+    const old = form(true);
+    old.form.detach();
+    const answered = form(true);
+
+    assert.equal(focus.whereFocusGoes(answered.form, null, new WeakSet()), answered.field);
+    // The old form, which a swap's target still is, is off the page: nothing in it can take focus.
+    assert.equal(focus.whereFocusGoes(old.form, null, new WeakSet()), null);
+  });
+
+  it('leaves focus where it is when it is already inside what settled', () => {
+    const answered = form(true);
+    const button = answered.form.children[2];
+
+    assert.equal(focus.whereFocusGoes(answered.form, button, new WeakSet()), null);
+  });
+
+  it('otherwise focuses the first [data-focus] the swap brought, once', () => {
+    const heading = new Node('h2', { 'data-focus': '' });
+    const step = new Node('section', {}, [heading]);
+    const seen = new WeakSet();
+
+    assert.equal(focus.whereFocusGoes(step, null, seen), heading);
+    assert.equal(focus.whereFocusGoes(step, null, seen), null);
+  });
+
+  it('reads the settled element itself, as a morph or a swap that brought it settles it', () => {
+    const heading = new Node('h2', { 'data-focus': '' });
+
+    assert.equal(focus.whereFocusGoes(heading, null, new WeakSet()), heading);
+  });
+
+  it('moves nothing when a form is answered without a refusal', () => {
+    assert.equal(focus.whereFocusGoes(form(false).form, null, new WeakSet()), null);
+  });
+});

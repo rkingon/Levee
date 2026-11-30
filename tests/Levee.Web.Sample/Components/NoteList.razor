@@ -1,10 +1,21 @@
+@attribute [Fragment("/notes")]
+@inject LeveeClient Platform
+
 <ul id="notes" class="flex flex-col gap-2">
-    @foreach (var note in Notes)
+    @foreach (var note in _notes)
     {
-        <li class="rounded-card bg-card p-4 text-card-foreground">@note.Text</li>
+        <li class="rounded-card bg-card p-4 text-card-foreground">
+            @note.Text
+            <HxButton Post="@Archive.For(note.Id)" Confirm="Archive this note?" class="text-sm text-muted-foreground">Archive</HxButton>
+        </li>
     }
 </ul>
 
 @code {
-    [Parameter, EditorRequired] public IReadOnlyList<NoteView> Notes { get; set; } = [];
+    [CascadingParameter] public HttpContext Http { get; set; } = null!;
+
+    private IReadOnlyList<NoteView> _notes = [];
+
+    protected override async Task OnInitializedAsync() =>
+        _notes = await Platform.SendAsync(new ListNotes("acme"), Http.RequestAborted).OrFail();
 }

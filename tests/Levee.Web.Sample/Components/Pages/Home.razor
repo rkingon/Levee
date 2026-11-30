@@ -4,6 +4,6 @@
     <x-hello class="block"><output class="text-muted-foreground"></output></x-hello>
     <NoteForm />
     <div hx-ext="sse" sse-connect="/notes/live">
-        <div hx-get="/notes" hx-trigger="load, sse:notes" hx-swap="morph:innerHTML" hx-ext="morph"></div>
+        <HxRegion Get="@NoteList.For()" Live="@NoteEvents.Changed" />
     </div>
 </main>

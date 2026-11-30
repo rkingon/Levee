@@ -48,7 +48,16 @@ public sealed partial class SampleWebTests(BuiltSample built) : IClassFixture<Bu
             Assert.Skip(why);
         }
         var platform = new FakePlatform(_ => FakePlatform.Json(Notes));
-        var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(web =>
+        return (Factory(platform, environment, options), platform);
+    }
+
+    private WebApplicationFactory<Program> Factory(FakePlatform platform, string environment = "Production", Action<LeveeWebOptions>? options = null)
+    {
+        if (built.Skipped is { } why)
+        {
+            Assert.Skip(why);
+        }
+        return new WebApplicationFactory<Program>().WithWebHostBuilder(web =>
         {
             web.UseEnvironment(environment);
             web.ConfigureTestServices(services =>
@@ -60,7 +69,6 @@ public sealed partial class SampleWebTests(BuiltSample built) : IClassFixture<Bu
                 }
             });
         });
-        return (factory, platform);
     }
 
     [Fact]
@@ -158,8 +166,8 @@ public sealed partial class SampleWebTests(BuiltSample built) : IClassFixture<Bu
         using var response = await client.SendAsync(request, Ct);
         var fragment = await response.Content.ReadAsStringAsync(Ct);
 
-        // An outer morph would replace the fetching element with the fragment, which has no hx-get, and the list would stop.
-        Assert.Contains("""<div hx-get="/notes" hx-trigger="load, sse:notes" hx-swap="morph:innerHTML" hx-ext="morph">""", page, StringComparison.Ordinal);
+        // HxRegion morphs its children: an outer morph would replace it with the fragment, which has no hx-get, and the list would stop.
+        Assert.Contains("""<div hx-get="/notes" hx-trigger="load, sse:notes" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region>""", page, StringComparison.Ordinal);
         Assert.DoesNotContain("hx-get", fragment, StringComparison.Ordinal);
     }
 
@@ -185,6 +193,81 @@ public sealed partial class SampleWebTests(BuiltSample built) : IClassFixture<Bu
         Assert.Equal("/notes", ui.GetProperty("route").GetString());
         Assert.Equal("notes", ui.GetProperty("trigger_id").GetString());
         Assert.Equal("Levee.Web.Sample", ui.GetProperty("web").GetString());
+    }
+
+    [Fact]
+    public async Task A_form_posts_to_its_fragment_and_is_answered_in_its_own_place()
+    {
+        var (factory, _) = Web();
+        await using var _ = factory;
+
+        var page = await factory.CreateClient().GetStringAsync("/", Ct);
+
+        Assert.Equal("""<form id="note-form" class="flex flex-col gap-2" hx-post="/notes" hx-target="this" hx-swap="outerHTML" method="post" action="/notes">""", Regex.Match(page, "<form[^>]*>").Value);
+    }
+
+    [Fact]
+    public async Task A_button_posts_its_one_thing_and_morphs_the_region_its_in_with_what_it_is_after()
+    {
+        var archived = false;
+        var platform = new FakePlatform(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/ops/notes.archive")
+            {
+                archived = true;
+                return FakePlatform.Json("{}");
+            }
+            return FakePlatform.Json(archived ? "[]" : Notes);
+        });
+        await using var factory = Factory(platform);
+        var client = factory.CreateClient();
+        var token = await TokenAsync(client);
+        using var list = new HttpRequestMessage(HttpMethod.Get, "/notes");
+        list.Headers.Add("HX-Request", "true");
+
+        var button = await (await client.SendAsync(list, Ct)).Content.ReadAsStringAsync(Ct);
+        using var archive = new HttpRequestMessage(HttpMethod.Post, "/notes/5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10/archive");
+        archive.Headers.Add("HX-Request", "true");
+        archive.Headers.Add("RequestVerificationToken", token);
+        using var response = await client.SendAsync(archive, Ct);
+        var after = await response.Content.ReadAsStringAsync(Ct);
+
+        Assert.Contains("""<button type="button" class="text-sm text-muted-foreground" hx-post="/notes/5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10/archive" """
+            + """hx-target="closest [data-levee-region]" hx-swap="morph:innerHTML" hx-ext="morph" hx-confirm="Archive this note?">Archive</button>""", button, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.StartsWith("<ul id=\"notes\"", after.Trim(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Ship it", after, StringComparison.Ordinal);
+        Assert.Equal(["/ops/notes.list", "/ops/notes.archive", "/ops/notes.list"], platform.Sent.Select(r => r.RequestUri!.AbsolutePath));
+    }
+
+    [Fact]
+    public async Task A_fragment_whose_operation_fails_is_answered_as_the_failure_htmx_shows()
+    {
+        await using var factory = Factory(new FakePlatform(_ => FakePlatform.Refused(Error.Forbidden("notes.hidden", "Not yours to see."))));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/notes");
+        request.Headers.Add("HX-Request", "true");
+
+        using var response = await factory.CreateClient().SendAsync(request, Ct);
+        var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement;
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("notes.hidden", problem.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task A_route_value_that_isnt_its_parameters_type_is_no_fragment()
+    {
+        var (factory, platform) = Web();
+        await using var _ = factory;
+        var client = factory.CreateClient();
+        using var archive = new HttpRequestMessage(HttpMethod.Post, "/notes/not-a-guid/archive");
+        archive.Headers.Add("RequestVerificationToken", await TokenAsync(client));
+
+        using var response = await client.SendAsync(archive, Ct);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.DoesNotContain(platform.Sent, r => r.RequestUri!.AbsolutePath == "/ops/notes.archive");
     }
 
     [Fact]

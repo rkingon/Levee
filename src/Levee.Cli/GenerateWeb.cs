@@ -452,9 +452,12 @@ internal static partial class GenerateWeb
                     """,
                 [$"{Dir}/Components/_Imports.razor"] = $"""
                     @using System.Globalization
+                    @using Levee
+                    @using Levee.Client
                     @using Levee.Web
                     @using Microsoft.AspNetCore.Components.Routing
                     @using Microsoft.AspNetCore.Components.Web
+                    @using Microsoft.AspNetCore.Http
                     @using {Contracts}.Health
                     @using {Project}
                     @using {Project}.Components
@@ -500,23 +503,72 @@ internal static partial class GenerateWeb
                     <main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
                         <h1 class="text-2xl font-semibold">{App.Name}: {Name}</h1>
                         @* The page is sent at once; what waits on the platform asks for itself once it's shown. Not [StreamRendering], whose updates only Blazor's script applies (LEVEE025). *@
-                        <section id="ping" hx-get="/ping" hx-trigger="load" class="rounded-card bg-card p-4 text-card-foreground">
+                        <HxRegion Get="@PingAnswer.For()" id="ping" class="rounded-card bg-card p-4 text-card-foreground">
                             <p class="text-muted-foreground">Asking the platform...</p>
-                        </section>
+                        </HxRegion>
                         <HelloForm />{(Live is null ? "" : $"\n    <a href=\"{Live.SamplePath}\" class=\"text-primary\">Live</a>")}
                     </main>
 
                     """,
                 [$"{Dir}/Components/PingAnswer.razor"] = $$"""
-                    <p>The platform answered at {{Time("Pong.At")}}.</p>
+                    @attribute [Fragment("/ping")]
+                    @inject LeveeClient Client
+
+                    <p>The platform answered at {{Time("Pong!.At")}}.</p>
 
                     @code {
-                        [Parameter, EditorRequired] public Pong Pong { get; set; } = null!;
+                        [CascadingParameter] public HttpContext Http { get; set; } = null!;
+
+                        // Given by a component that has it; asked for as a fragment otherwise, its failure the page's <levee-failure>.
+                        [Parameter] public Pong? Pong { get; set; }
+
+                        protected override async Task OnInitializedAsync() =>
+                            Pong ??= await Client.SendAsync(new Ping(), Http.RequestAborted).OrFail();
+                    }
+
+                    """,
+                [$"{Dir}/Components/SayHello.razor"] = $$"""
+                    @attribute [Fragment("/hello", Method = FragmentMethod.Post)]
+                    @inject LeveeClient Client
+
+                    <HelloForm Name="@Name" Error="@_error" Answered="@_answered" />
+
+                    @code {
+                        [CascadingParameter] public HttpContext Http { get; set; } = null!;
+
+                        // A post's parameters are its form's fields, by name.
+                        [Parameter] public string? Name { get; set; }
+
+                        private string? _error;
+                        private Pong? _answered;
+
+                        // A form refused is answered 422, the form again with what's wrong, swapped where it is.
+                        protected override async Task OnInitializedAsync()
+                        {
+                            if (string.IsNullOrWhiteSpace(Name))
+                            {
+                                Refuse("Write your name first.");
+                                return;
+                            }
+                            var pong = await Client.SendAsync(new Ping(), Http.RequestAborted);
+                            if (pong.Error is { Kind: ErrorKind.Validation } refused)
+                            {
+                                Refuse(refused.Message);
+                                return;
+                            }
+                            _answered = pong.OrFail();
+                        }
+
+                        private void Refuse(string error)
+                        {
+                            _error = error;
+                            Http.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+                        }
                     }
 
                     """,
                 [$"{Dir}/Components/HelloForm.razor"] = $$"""
-                    <form id="hello" hx-post="/hello" hx-target="this" hx-swap="outerHTML" class="flex flex-col gap-2 rounded-card bg-card p-4 text-card-foreground">
+                    <HxForm Post="@SayHello.For()" id="hello" class="flex flex-col gap-2 rounded-card bg-card p-4 text-card-foreground">
                         <label for="name" class="text-sm font-medium">Your name</label>
                         <{{Prefix}}-count class="flex flex-col gap-1">
                             <input id="name" name="name" value="@Name" maxlength="80" aria-invalid="@(Error is null ? "false" : "true")" aria-describedby="name-error"
@@ -533,7 +585,7 @@ internal static partial class GenerateWeb
                             <PingAnswer Pong="Answered" />
                         }
                         <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Say hello</button>
-                    </form>
+                    </HxForm>
 
                     @code {
                         [Parameter] public string? Name { get; set; }
@@ -640,7 +692,6 @@ internal static partial class GenerateWeb
             [
                 "Levee.Client",
                 "Levee.Web",
-                "Microsoft.AspNetCore.Mvc",
                 Contracts,
                 $"{Contracts}.Health",
                 .. Live is not null && Live.Namespace != $"{Contracts}.Health" && Live.Namespace != Contracts ? [Live.Namespace] : Array.Empty<string>(),
@@ -672,24 +723,9 @@ internal static partial class GenerateWeb
                     ?? throw new InvalidOperationException("Platform is required: the URL of the Host that serves the app's catalog at /ops."));
                 {{client}}
 
-                var app = builder.Build();
+                var app = builder.Build();{{live}}
 
-                // A fragment for htmx: what the platform answered, or its failure as the page shows one.
-                app.MapGet("/ping", async (LeveeClient client, CancellationToken ct) =>
-                    LeveeResults.Answer(await client.SendAsync(new Ping(), ct), pong => LeveeResults.Fragment<PingAnswer>(new { Pong = pong })));
-
-                // A form refused is answered 422, the form again with what's wrong, swapped where it is.
-                app.MapPost("/hello", async ([FromForm] string? name, LeveeClient client, CancellationToken ct) =>
-                {
-                    if (string.IsNullOrWhiteSpace(name))
-                    {
-                        return LeveeResults.Invalid<HelloForm>(new { Name = name, Error = "Write your name first." });
-                    }
-                    return LeveeResults.Answer(await client.SendAsync(new Ping(), ct),
-                        pong => LeveeResults.Fragment<HelloForm>(new { Name = name, Answered = pong }),
-                        refused => LeveeResults.Invalid<HelloForm>(new { Name = name, Error = refused.Message }));
-                });{{live}}
-
+                // The pages, and each fragment (PingAnswer, SayHello) at its route: what htmx asks for, typed by the components that ask.
                 app.MapLeveeWeb<App>();
 
                 app.Run();

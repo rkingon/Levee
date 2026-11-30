@@ -274,7 +274,7 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ## LEVEE025: A web renders on the server, statically
 
 ```text wrap
-… makes this web interactive (…), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render the component statically (no @rendermode, no AddInteractive*Components or AddInteractive*RenderMode, no blazor.web.js); give what needs the browser a light-DOM element around the server's markup (ui/src/elements/x-name.ts, export default class XName extends LeveeElement), and fetch with htmx (hx-get, hx-post) from an endpoint answering LeveeResults.Fragment<T>()
+… makes this web interactive (…), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render the component statically (no @rendermode, no AddInteractive*Components or AddInteractive*RenderMode, no blazor.web.js); give what needs the browser a light-DOM element around the server's markup (ui/src/elements/x-name.ts, export default class XName extends LeveeElement), and what changes after the first paint is a fragment (a component marked [Fragment("/route")]) that <HxRegion Get="@Name.For(...)"> fetches and <HxForm> posts to
 ```
 
 ```text wrap
@@ -282,7 +282,7 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ```
 
 ```text wrap
-… is a Razor Pages or MVC view in a Levee web, whose pages are Razor components. Fix: make it a component (Pages/Name.razor beginning @page "/route"), mapped by app.MapLeveeWeb<App>(); what htmx swaps is a component an endpoint answers with LeveeResults.Fragment<T>()
+… is a Razor Pages or MVC view in a Levee web, whose pages are Razor components. Fix: make it a component (Pages/Name.razor beginning @page "/route"), mapped by app.MapLeveeWeb<App>(); what htmx swaps is a fragment, a component marked [Fragment("/route")], which MapLeveeWeb maps too
 ```
 
 ## LEVEE026: A web's styles are Tailwind's, linked in the head
@@ -326,13 +326,13 @@ ui/src/elements/….ts …. Fix: the file's name is its tag (a lowercase prefix,
 ## LEVEE031: An element enhances markup, never renders its own
 
 ```text wrap
-… …: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in the element's markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment with htmx (hx-get, htmx.ajax); light DOM only, never a shadow root
+… …: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in the element's markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment (a component marked [Fragment("/route")], in <HxRegion Get="@Name.For(...)">); light DOM only, never a shadow root
 ```
 
 ## LEVEE032: An element fetches only through htmx
 
 ```text wrap
-… …: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders: hx-get or hx-post on the markup, hx-trigger="name" fired by htmx.trigger(this, 'name'), or htmx.ajax('get', url, { target }); a live page follows its stream with hx-ext="sse" and sse-connect
+… …: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders, a fragment (a component marked [Fragment("/route")]): <HxRegion Get="@Name.For(...)"> around the element, fetched again on its live page's event (Live="@event"), or htmx.ajax('get', url, { target }) with the URL the server rendered (data-url="@Name.For(...)"); a live page follows its stream with hx-ext="sse" and sse-connect
 ```
 
 ## LEVEE033: A global listener ends with its connection
@@ -345,6 +345,24 @@ ui/src/elements/….ts …. Fix: the file's name is its tag (a lowercase prefix,
 
 ```text wrap
 … loads … KB of script, gzipped (…), over the web's … KB budget: a web renders on the server, so script that grows is the client rendering. Fix: move the work to the server (a fragment htmx swaps, a value the server computes), or split the element so a page loads only what it shows; raise the budget (levee({ scriptBudget: n })) only for what has to run in the browser
+```
+
+## LEVEE035: htmx is wired by Levee.Web's components, to typed fragments
+
+```text wrap
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away. Fix: let Levee.Web's components write it, to the URL the build writes for a fragment (a component marked [Fragment("/{team}/products/list")], ProductList.For(team)): <HxRegion Get="@ProductList.For(Team)"> fetches into itself (Live="@event" again on the page's stream, its content the first paint), <HxForm Post="@SaveNote.For(Tenant)"> posts and is answered in its own place, <HxButton Post="@ArchiveNote.For(Tenant, note.Id)"> sends one thing and morphs its region; yours to write are hx-target="this", hx-target="closest x-tag" (an element of this web's) and, beside sse-swap, an hx-swap that keeps the element (innerHTML, beforeend, afterbegin, beforebegin, afterend, morph:innerHTML)
+```
+
+```text wrap
+… is marked [Fragment("…")], but …, so the build can't write its URL. Fix: a fragment is a Razor component of no type parameters, its route a path of literal segments and {name} segments (a constraint may follow, {id:guid}), each a [Parameter] it declares, by that name, in its @code block or its code-behind: @attribute [Fragment("/{team}/products/list")] with [Parameter] public string Team { get; set; } = ""; the build writes ProductList.For(team)
+```
+
+```text wrap
+…'s route names {…}, but …. Fix: declare it on the component itself, by that name, as a type a route carries: [Parameter] public string … { get; set; } = "" (or a Guid, a number, a date, or a value object that parses, IParsable<T>); what a route carries is text, read back as the parameter's type
+```
+
+```text wrap
+… makes a fragment's URL by hand, where nothing checks that a fragment answers it or that it carries the route's values. Fix: call the URL the build writes for the fragment, ProductList.For(team), on the component marked [Fragment("/{team}/products/list")]
 ```
 
 ## LEVEE101: Every operation has a handler

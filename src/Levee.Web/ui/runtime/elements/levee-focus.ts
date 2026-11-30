@@ -1,4 +1,5 @@
 import { LeveeElement } from '../element.ts';
+import { whereFocusGoes } from '../focus.ts';
 
 /**
  * Where focus goes after a swap, in the layout. A form answered 422 focuses its first field marked `aria-invalid="true"`,
@@ -7,24 +8,20 @@ import { LeveeElement } from '../element.ts';
  * move focus again.
  */
 export default class LeveeFocus extends LeveeElement {
-  readonly #seen = new WeakSet<Element>();
+  readonly #seen = new WeakSet<object>();
 
   protected connected(): void {
     for (const element of document.querySelectorAll('[data-focus]')) this.#seen.add(element);
+    // htmx settles each element a swap brought, each with the swap's one detail: focus moves once per swap.
+    const moved = new WeakSet<object>();
     this.on(document, 'htmx:afterSettle', (event) => {
-      const target = event.detail.target;
-      if (!(target instanceof Element)) return;
-      const invalid = target.querySelector<HTMLElement>('[aria-invalid="true"]');
-      if (invalid !== null && !target.contains(document.activeElement)) {
-        invalid.focus();
-        return;
-      }
-      for (const element of target.querySelectorAll<HTMLElement>('[data-focus]')) {
-        if (this.#seen.has(element)) continue;
-        this.#seen.add(element);
-        element.focus({ preventScroll: false });
-        return;
-      }
+      // The element settled, never detail.target: a form that replaced itself (outerHTML) is the new one, its target the old.
+      const settled = event.target;
+      if (!(settled instanceof HTMLElement) || moved.has(event.detail)) return;
+      const next = whereFocusGoes(settled, document.activeElement, this.#seen);
+      if (next === null) return;
+      moved.add(event.detail);
+      next.focus();
     });
   }
 }

@@ -364,7 +364,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebInteractive = Rule(
         "LEVEE025", "A web renders on the server, statically",
-        "{0} makes this web interactive ({1}), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render the component statically (no @rendermode, no AddInteractive*Components or AddInteractive*RenderMode, no blazor.web.js); give what needs the browser a light-DOM element around the server's markup (ui/src/elements/x-name.ts, export default class XName extends LeveeElement), and fetch with htmx (hx-get, hx-post) from an endpoint answering LeveeResults.Fragment<T>()");
+        "{0} makes this web interactive ({1}), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render the component statically (no @rendermode, no AddInteractive*Components or AddInteractive*RenderMode, no blazor.web.js); give what needs the browser a light-DOM element around the server's markup (ui/src/elements/x-name.ts, export default class XName extends LeveeElement), and what changes after the first paint is a fragment (a component marked [Fragment(\"/route\")]) that <HxRegion Get=\"@Name.For(...)\"> fetches and <HxForm> posts to");
 
     public static readonly DiagnosticDescriptor WebStreamRendering = Rule(
         "LEVEE025", "A web renders on the server, statically",
@@ -372,7 +372,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebViews = Rule(
         "LEVEE025", "A web renders on the server, statically",
-        "{0} is a Razor Pages or MVC view in a Levee web, whose pages are Razor components. Fix: make it a component (Pages/Name.razor beginning @page \"/route\"), mapped by app.MapLeveeWeb<App>(); what htmx swaps is a component an endpoint answers with LeveeResults.Fragment<T>()");
+        "{0} is a Razor Pages or MVC view in a Levee web, whose pages are Razor components. Fix: make it a component (Pages/Name.razor beginning @page \"/route\"), mapped by app.MapLeveeWeb<App>(); what htmx swaps is a fragment, a component marked [Fragment(\"/route\")], which MapLeveeWeb maps too");
 
     public static readonly DiagnosticDescriptor WebScopedCss = Rule(
         "LEVEE026", "A web's styles are Tailwind's, linked in the head",
@@ -408,12 +408,12 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebRenders = Rule(
         "LEVEE031", "An element enhances markup, never renders its own",
-        "{0} {1}: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in the element's markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment with htmx (hx-get, htmx.ajax); light DOM only, never a shadow root",
+        "{0} {1}: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in the element's markup (a <template> it clones with template.content.cloneNode(true), its text set with textContent), or fetch it as a fragment (a component marked [Fragment(\"/route\")], in <HxRegion Get=\"@Name.For(...)\">); light DOM only, never a shadow root",
         Vite);
 
     public static readonly DiagnosticDescriptor WebFetches = Rule(
         "LEVEE032", "An element fetches only through htmx",
-        "{0} {1}: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders: hx-get or hx-post on the markup, hx-trigger=\"name\" fired by htmx.trigger(this, 'name'), or htmx.ajax('get', url, {{ target }}); a live page follows its stream with hx-ext=\"sse\" and sse-connect",
+        "{0} {1}: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders, a fragment (a component marked [Fragment(\"/route\")]): <HxRegion Get=\"@Name.For(...)\"> around the element, fetched again on its live page's event (Live=\"@event\"), or htmx.ajax('get', url, {{ target }}) with the URL the server rendered (data-url=\"@Name.For(...)\"); a live page follows its stream with hx-ext=\"sse\" and sse-connect",
         Vite);
 
     public static readonly DiagnosticDescriptor WebGlobalListener = Rule(
@@ -426,13 +426,29 @@ internal static class Descriptors
         "{0} loads {1} KB of script, gzipped ({2}), over the web's {3} KB budget: a web renders on the server, so script that grows is the client rendering. Fix: move the work to the server (a fragment htmx swaps, a value the server computes), or split the element so a page loads only what it shows; raise the budget (levee({{ scriptBudget: n }})) only for what has to run in the browser",
         Vite);
 
+    public static readonly DiagnosticDescriptor HtmxByHand = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        "{0} writes {1} by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away. Fix: let Levee.Web's components write it, to the URL the build writes for a fragment (a component marked [Fragment(\"/{{team}}/products/list\")], ProductList.For(team)): <HxRegion Get=\"@ProductList.For(Team)\"> fetches into itself (Live=\"@event\" again on the page's stream, its content the first paint), <HxForm Post=\"@SaveNote.For(Tenant)\"> posts and is answered in its own place, <HxButton Post=\"@ArchiveNote.For(Tenant, note.Id)\"> sends one thing and morphs its region; yours to write are hx-target=\"this\", hx-target=\"closest x-tag\" (an element of this web's) and, beside sse-swap, an hx-swap that keeps the element (innerHTML, beforeend, afterbegin, beforebegin, afterend, morph:innerHTML)");
+
+    public static readonly DiagnosticDescriptor FragmentShape = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        "{0} is marked [Fragment(\"{1}\")], but {2}, so the build can't write its URL. Fix: a fragment is a Razor component of no type parameters, its route a path of literal segments and {{name}} segments (a constraint may follow, {{id:guid}}), each a [Parameter] it declares, by that name, in its @code block or its code-behind: @attribute [Fragment(\"/{{team}}/products/list\")] with [Parameter] public string Team {{ get; set; }} = \"\"; the build writes ProductList.For(team)");
+
+    public static readonly DiagnosticDescriptor FragmentParameter = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        "{0}'s route names {{{1}}}, but {2}. Fix: declare it on the component itself, by that name, as a type a route carries: [Parameter] public string {3} {{ get; set; }} = \"\" (or a Guid, a number, a date, or a value object that parses, IParsable<T>); what a route carries is text, read back as the parameter's type");
+
+    public static readonly DiagnosticDescriptor FragmentUrlByHand = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        "{0} makes a fragment's URL by hand, where nothing checks that a fragment answers it or that it carries the route's values. Fix: call the URL the build writes for the fragment, ProductList.For(team), on the component marked [Fragment(\"/{{team}}/products/list\")]");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
         "LEVEE001", "LEVEE002", "LEVEE003", "LEVEE004", "LEVEE005", "LEVEE006", "LEVEE007", "LEVEE008", "LEVEE009",
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
         "LEVEE021", "LEVEE022", "LEVEE023", "LEVEE025", "LEVEE026", "LEVEE027", "LEVEE028", "LEVEE029", "LEVEE030",
-        "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034",
+        "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034", "LEVEE035",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119",
     ];

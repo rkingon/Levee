@@ -4,9 +4,9 @@
 <main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
     <h1 class="font-heading text-2xl font-semibold">Activity</h1>
     @* The page is sent at once; what waits on the platform asks for itself once it's shown, and says so until it's answered. *@
-    <section hx-get="/@Tenant/notes/activity" hx-trigger="load" class="rounded-card bg-card p-4 text-card-foreground">
+    <HxRegion Get="@NoteActivity.For(Tenant)" class="rounded-card bg-card p-4 text-card-foreground">
         <p class="text-muted-foreground">Counting notes...</p>
-    </section>
+    </HxRegion>
 </main>
 
 @code {

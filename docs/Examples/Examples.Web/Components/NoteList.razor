@@ -1,20 +1,27 @@
-@using System.Globalization
+@* begin-snippet: web-fragment *@
+@attribute [Fragment("/{tenant}/notes/list")]
+@inject LeveeClient Platform
 
 <ul class="flex flex-col gap-2">
-    @foreach (var note in Notes)
+    @foreach (var note in Notes ?? [])
     {
         <li class="rounded-card bg-card p-4 text-card-foreground shadow-card">
             <p>@note.Text</p>
-            @* begin-snippet: web-element-markup *@
-            @* The server renders the time; <x-ago> says it relative to now, and owns what it wrote, so a morph leaves it. *@
-            <x-ago class="text-sm text-muted-foreground">
-                <time datetime="@note.CreatedAt.ToString("O", CultureInfo.InvariantCulture)">@note.CreatedAt.ToString("u", CultureInfo.InvariantCulture)</time>
-            </x-ago>
-            @* end-snippet *@
+            <NoteTime At="@note.CreatedAt" />
         </li>
     }
 </ul>
 
 @code {
-    [Parameter, EditorRequired] public IReadOnlyList<NoteView> Notes { get; set; } = [];
+    [CascadingParameter] public HttpContext Http { get; set; } = null!;
+
+    [Parameter, EditorRequired] public string Tenant { get; set; } = "";
+
+    // Given by a page that already has them; otherwise the fragment asks.
+    [Parameter] public IReadOnlyList<NoteView>? Notes { get; set; }
+
+    // Sent as the page's caller; a failure ends the render, answered as the browser should see it.
+    protected override async Task OnInitializedAsync() =>
+        Notes ??= await Platform.SendAsync(new ListNotes(Tenant), Http.RequestAborted).OrFail();
 }
+@* end-snippet *@

@@ -185,7 +185,7 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
 - LEVEE025 refuses streaming rendering in a web (`[StreamRendering]`, a `.razor` file's `@attribute` or a component's
   class; `[StreamRendering(false)]` builds): its updates come after `</html>` for Blazor's script to apply, which a Levee
   web doesn't load, so the page showed its placeholder for good, a boosted navigation too. What waits on the platform is
-  a region that asks for itself (`hx-trigger="load"`), as the scaffold's home page does
+  a region that asks for itself (an `HxRegion`), as the scaffold's home page does
   ([the decision](docs/decisions/web-stream-rendering.md)).
 - The runtime's own tests run its modules as a web's dev server serves them, in happy-dom (`src/Levee.Web/ui/test/runtime.test.js`):
   a move with and without `moveBefore`, a morph over what an element owns, the development warnings, view transitions.
@@ -194,6 +194,43 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   between pages" and "A page that waits on the platform". Held: [a page streamed as it
   renders](docs/decisions/web-stream-rendering.md); open: [a tooltip shown on hover, with no
   script](docs/decisions/web-hover-tooltips.md).
+
+### Levee.Web, htmx typed
+- Fragments: a Razor component marked `[Fragment("/{tenant}/notes/list")]` (`Method = FragmentMethod.Post` for a form's
+  or a button's) is mapped by `MapLeveeWeb`, in the web and each shared Web project it references, and rendered alone,
+  whole, as `LeveeResults.Fragment<T>()` renders one. Its route's values bind to the `[Parameter]`s of their names, read
+  back as their types (`string`, or `IParsable<T>`: a number, a `Guid`, a date, a value object), a value that doesn't
+  read a 404; a post's other `[Parameter]`s bind to its form's fields by name (a repeated field to `T[]` or
+  `IReadOnlyList<T>`), one that doesn't read refused as `input.invalid`. A post fragment wins over a page's own post at
+  the same route. A route value no `[Parameter]` takes refuses the start (startup check, area Webs).
+- `FragmentUrl` (its `Path` and `Method`; its text the path): what the build writes for each fragment, a static
+  `For(...)` on the component taking its route's values, typed as the parameters (`NoteList.For(string tenant)`), escaped,
+  dates and times as they read back. `FragmentUrl.FromRoute` is the generated code's, refused by hand.
+- `.OrFail()` on a `Result<T>` (or its `Task`): the value, or the render ended with the failure, answered as
+  `LeveeResults.Failure(error)` would be (the problem to htmx, the status to a whole page) by `MapLeveeWeb`'s pipeline,
+  nothing the render wrote kept. A fragment gets its data in `OnInitializedAsync`, through the `LeveeClient`.
+- `HxRegion` (`Get`, `Live`, its content the first paint), `HxForm` (`Post`, `On` for an element's event in place of its
+  submit) and `HxButton` (`Post`, `Confirm`): each takes a `FragmentUrl` and writes htmx's request, target, trigger and
+  swap itself. A region morphs its children (`morph:innerHTML`), so it stays the element that fetches, its trigger with
+  it; a live one fetches again on its `SseEvent` (`sse:<name>`), and on load only without content. A form targets itself
+  (`outerHTML`), a 422 swapped as a success; a button morphs the region it's in. Given an attribute of htmx's they write,
+  or a URL of the other method, they refuse to render. `SseEvent`: a stream's event, named once for the stream and the
+  regions that follow it, checked as a trigger can name it. The speculation rules' exclusion of `hx-post` holds for
+  what the components write: they write the attributes plain.
+- `<levee-focus>` reads the element htmx settled, not the swap's target: a form that replaced itself (`outerHTML`)
+  focuses the first `aria-invalid="true"` field of the new form, where it looked in the old one, detached, and focus
+  fell to the body; once per swap. Tested in Node (`src/Levee.Web/ui/test/focus.test.js`).
+- LEVEE035, in a project that references `Levee.Web`: `hx-get`, `hx-post`, `hx-put`, `hx-patch`, `hx-delete`,
+  `hx-target`, `hx-trigger`, `hx-select` and `hx-swap` (and `data-hx-`) written in a `.razor` file, given to a component,
+  or named in a string (C# or `@code`) are refused, but `hx-target="this"`, `hx-target="closest x-tag"` naming an
+  element of the web's, and, on an element with `sse-swap`, a swap that keeps it (`innerHTML`, `beforeend`,
+  `afterbegin`, `beforebegin`, `afterend`, `morph:innerHTML`). A fragment whose route its URL can't be written for, a
+  route value with no `[Parameter]` of a type a route carries, a fragment that isn't a component or is generic, and one
+  whose parameters the build couldn't read are refused, each with its `Fix:`. `FragmentGenerator` writes the URLs: from
+  a `.razor` file's `@attribute`, `@code` block, usings and namespace as Razor makes them, or a code-behind's symbols.
+- Levee.Web's sample, the docs' web and `generate web`'s scaffold are on fragments and the components, building clean
+  under LEVEE035; LEVEE025's, LEVEE031's and LEVEE032's fixes name them
+  ([the decision](docs/decisions/web-htmx-is-typed.md)).
 
 ### Documentation
 - [Webs](docs/web.md): a guide in the template. The stack and why, several webs and the shared Web project, the dev

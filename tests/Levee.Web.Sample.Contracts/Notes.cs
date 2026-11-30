@@ -10,6 +10,12 @@ public sealed record ListNotes(string Tenant) : IOperation<IReadOnlyList<NoteVie
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+[Operation("notes.archive", "member", Summary = "Takes a note off the tenant's list.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ArchiveNote(string Tenant, Guid Id) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
 [Operation("notes.watch", "member", Summary = "A tenant's notes, then each one as it changes.")]
 public sealed record WatchNotes(string Tenant) : ISubscription<NoteView>, IScopedOperation
 {

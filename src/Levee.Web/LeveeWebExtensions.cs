@@ -14,7 +14,7 @@ using Microsoft.Extensions.Options;
 namespace Levee.Web;
 
 [Brief("Pages a browser shows (a marketing site, the app, an admin)",
-    Shape = "A Web project (<LeveeRole>Web</LeveeRole>) referencing Levee.Web: AddLeveeWeb(), AddLeveeClient(LeveeCatalog.Catalog, ...) with the browser's credentials forwarded by a DelegatingHandler, then MapLeveeWeb<App>(). Its pages are Razor components rendered on the server; what one shows is an operation sent through the LeveeClient by the endpoint htmx asks, answered LeveeResults.Answer(result, value => LeveeResults.Fragment<T>(...)). No handler, DbContext, HttpClient or vendor of its own.",
+    Shape = "A Web project (<LeveeRole>Web</LeveeRole>) referencing Levee.Web: AddLeveeWeb(), AddLeveeClient(LeveeCatalog.Catalog, ...) with the browser's credentials forwarded by a DelegatingHandler, then MapLeveeWeb<App>(). Its pages are Razor components rendered on the server; what changes after the first paint is a fragment (a component marked [Fragment(\"/route\")]) sending through the LeveeClient in OnInitializedAsync, wired by <HxRegion>, <HxForm> and <HxButton>. No handler, DbContext, HttpClient or vendor of its own.",
     Index = "a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, its endpoints sending through `LeveeClient`",
     Doc = "docs/web.md#You write")]
 public static class LeveeWebServiceCollectionExtensions
@@ -52,7 +52,8 @@ public static class LeveeWebApplicationExtensions
     /// <summary>
     /// Maps the web's pages, <typeparamref name="TApp"/> its root component, and what serves them: Vite's build (hashed,
     /// cached for good) or, in Development, Vite itself on the host's own origin, its HMR websocket included; antiforgery,
-    /// checked on every request that isn't a GET. Call it after <c>UseAuthentication</c> and <c>UseAuthorization</c>.
+    /// checked on every request that isn't a GET; and each component marked [Fragment], at its route. Call it after
+    /// <c>UseAuthentication</c> and <c>UseAuthorization</c>.
     /// </summary>
     public static RazorComponentsEndpointConventionBuilder MapLeveeWeb<TApp>(this WebApplication app) where TApp : IComponent
     {
@@ -87,9 +88,19 @@ public static class LeveeWebApplicationExtensions
         {
             using (UiOrigin.Use(web, (http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText, http.Request.Headers["HX-Trigger"], http.Request.Headers["HX-Trigger-Name"]))
             {
-                await next(http);
+                try
+                {
+                    await next(http);
+                }
+                // A fragment that failed as it rendered (OrFail) is answered as an endpoint's failure would be, nothing it wrote kept.
+                catch (FragmentFailedException failed) when (!http.Response.HasStarted)
+                {
+                    http.Response.Clear();
+                    await LeveeResults.Failure(failed.Error).ExecuteAsync(http);
+                }
             }
         });
+        FragmentEndpoints.Map(app, typeof(TApp).Assembly);
         return app.MapRazorComponents<TApp>();
     }
 }

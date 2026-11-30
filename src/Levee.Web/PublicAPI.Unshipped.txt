@@ -1,4 +1,26 @@
 #nullable enable
+Levee.Web.FragmentAttribute
+Levee.Web.FragmentAttribute.FragmentAttribute(string! route) -> void
+Levee.Web.FragmentAttribute.Method.get -> Levee.Web.FragmentMethod
+Levee.Web.FragmentAttribute.Method.set -> void
+Levee.Web.FragmentAttribute.Route.get -> string!
+Levee.Web.FragmentFailure
+static Levee.Web.FragmentFailure.OrFail<T>(this Levee.Result<T> result) -> T
+static Levee.Web.FragmentFailure.OrFail<T>(this System.Threading.Tasks.Task<Levee.Result<T>>! result) -> System.Threading.Tasks.Task<T>!
+Levee.Web.FragmentMethod
+Levee.Web.FragmentMethod.Get = 0 -> Levee.Web.FragmentMethod
+Levee.Web.FragmentMethod.Post = 1 -> Levee.Web.FragmentMethod
+Levee.Web.FragmentUrl
+Levee.Web.FragmentUrl.Equals(Levee.Web.FragmentUrl other) -> bool
+override Levee.Web.FragmentUrl.Equals(object? obj) -> bool
+Levee.Web.FragmentUrl.FragmentUrl() -> void
+static Levee.Web.FragmentUrl.FromRoute(string! route, Levee.Web.FragmentMethod method, params object?[]! values) -> Levee.Web.FragmentUrl
+override Levee.Web.FragmentUrl.GetHashCode() -> int
+Levee.Web.FragmentUrl.Method.get -> Levee.Web.FragmentMethod
+Levee.Web.FragmentUrl.Path.get -> string?
+override Levee.Web.FragmentUrl.ToString() -> string!
+static Levee.Web.FragmentUrl.operator !=(Levee.Web.FragmentUrl left, Levee.Web.FragmentUrl right) -> bool
+static Levee.Web.FragmentUrl.operator ==(Levee.Web.FragmentUrl left, Levee.Web.FragmentUrl right) -> bool
 Levee.Web.Fragments
 Levee.Web.Fragments.Fragments(System.IServiceProvider! services, Microsoft.Extensions.Logging.ILoggerFactory! logs) -> void
 Levee.Web.Fragments.RenderAsync<TComponent>(object? parameters = null) -> System.Threading.Tasks.Task<string!>!
@@ -21,6 +43,36 @@ static Levee.Web.HtmxResponseExtensions.HxReswap(this Microsoft.AspNetCore.Http.
 static Levee.Web.HtmxResponseExtensions.HxRetarget(this Microsoft.AspNetCore.Http.HttpResponse! response, string! selector) -> Microsoft.AspNetCore.Http.HttpResponse!
 static Levee.Web.HtmxResponseExtensions.HxToast(this Microsoft.AspNetCore.Http.HttpResponse! response, string! message, string! kind = "info") -> Microsoft.AspNetCore.Http.HttpResponse!
 static Levee.Web.HtmxResponseExtensions.HxTrigger(this Microsoft.AspNetCore.Http.HttpResponse! response, string! name, object? detail = null) -> Microsoft.AspNetCore.Http.HttpResponse!
+Levee.Web.HxButton
+Levee.Web.HxButton.AdditionalAttributes.get -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?
+Levee.Web.HxButton.AdditionalAttributes.set -> void
+Levee.Web.HxButton.ChildContent.get -> Microsoft.AspNetCore.Components.RenderFragment?
+Levee.Web.HxButton.ChildContent.set -> void
+Levee.Web.HxButton.Confirm.get -> string?
+Levee.Web.HxButton.Confirm.set -> void
+Levee.Web.HxButton.HxButton() -> void
+Levee.Web.HxButton.Post.get -> Levee.Web.FragmentUrl
+Levee.Web.HxButton.Post.set -> void
+Levee.Web.HxForm
+Levee.Web.HxForm.AdditionalAttributes.get -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?
+Levee.Web.HxForm.AdditionalAttributes.set -> void
+Levee.Web.HxForm.ChildContent.get -> Microsoft.AspNetCore.Components.RenderFragment?
+Levee.Web.HxForm.ChildContent.set -> void
+Levee.Web.HxForm.HxForm() -> void
+Levee.Web.HxForm.On.get -> string?
+Levee.Web.HxForm.On.set -> void
+Levee.Web.HxForm.Post.get -> Levee.Web.FragmentUrl
+Levee.Web.HxForm.Post.set -> void
+Levee.Web.HxRegion
+Levee.Web.HxRegion.AdditionalAttributes.get -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?
+Levee.Web.HxRegion.AdditionalAttributes.set -> void
+Levee.Web.HxRegion.ChildContent.get -> Microsoft.AspNetCore.Components.RenderFragment?
+Levee.Web.HxRegion.ChildContent.set -> void
+Levee.Web.HxRegion.Get.get -> Levee.Web.FragmentUrl
+Levee.Web.HxRegion.Get.set -> void
+Levee.Web.HxRegion.HxRegion() -> void
+Levee.Web.HxRegion.Live.get -> Levee.Web.SseEvent?
+Levee.Web.HxRegion.Live.set -> void
 Levee.Web.LeveeAntiforgery
 static Levee.Web.LeveeAntiforgery.RotateAntiforgery(this Microsoft.AspNetCore.Http.HttpContext! http, System.Security.Claims.ClaimsPrincipal! signedIn) -> Microsoft.AspNetCore.Http.HttpContext!
 Levee.Web.LeveeLive
@@ -94,12 +146,12 @@ Levee.Web.LeveeWebOptions.RunVite.get -> bool
 Levee.Web.LeveeWebOptions.RunVite.set -> void
 Levee.Web.LeveeWebOptions.Ui.get -> string!
 Levee.Web.LeveeWebOptions.Ui.set -> void
+Levee.Web.LeveeWebOptions.ViewTransitions.get -> bool
+Levee.Web.LeveeWebOptions.ViewTransitions.set -> void
 Levee.Web.LeveeWebOptions.VitePort.get -> int
 Levee.Web.LeveeWebOptions.VitePort.set -> void
 Levee.Web.LeveeWebOptions.ViteStartTimeout.get -> System.TimeSpan
 Levee.Web.LeveeWebOptions.ViteStartTimeout.set -> void
-Levee.Web.LeveeWebOptions.ViewTransitions.get -> bool
-Levee.Web.LeveeWebOptions.ViewTransitions.set -> void
 Levee.Web.LeveeWebServiceCollectionExtensions
 static Levee.Web.LeveeWebServiceCollectionExtensions.AddLeveeWeb(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Levee.Web.LeveeWebOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 Levee.Web.LiveEvent
@@ -123,6 +175,16 @@ Levee.Web.Prefetch.Conservative = 1 -> Levee.Web.Prefetch
 Levee.Web.Prefetch.Eager = 3 -> Levee.Web.Prefetch
 Levee.Web.Prefetch.Moderate = 2 -> Levee.Web.Prefetch
 Levee.Web.Prefetch.None = 0 -> Levee.Web.Prefetch
+Levee.Web.SseEvent
+Levee.Web.SseEvent.Equals(Levee.Web.SseEvent other) -> bool
+~override Levee.Web.SseEvent.Equals(object obj) -> bool
+override Levee.Web.SseEvent.GetHashCode() -> int
+Levee.Web.SseEvent.Name.get -> string!
+Levee.Web.SseEvent.SseEvent() -> void
+Levee.Web.SseEvent.SseEvent(string! name) -> void
+override Levee.Web.SseEvent.ToString() -> string!
+static Levee.Web.SseEvent.operator !=(Levee.Web.SseEvent left, Levee.Web.SseEvent right) -> bool
+static Levee.Web.SseEvent.operator ==(Levee.Web.SseEvent left, Levee.Web.SseEvent right) -> bool
 Levee.Web.ThemeColor
 Levee.Web.ThemeColor.<Clone>$() -> Levee.Web.ThemeColor!
 Levee.Web.ThemeColor.Dark.get -> string?

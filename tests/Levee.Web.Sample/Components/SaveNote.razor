@@ -1,0 +1,22 @@
+@attribute [Fragment("/notes", Method = FragmentMethod.Post)]
+
+<NoteForm Text="@(_error is null ? "" : Text)" Error="@_error" />
+
+@code {
+    [CascadingParameter] public HttpContext Http { get; set; } = null!;
+
+    [Parameter] public string? Text { get; set; }
+
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        if (string.IsNullOrWhiteSpace(Text))
+        {
+            _error = "Write something first.";
+            Http.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+            return;
+        }
+        Http.Response.HxToast("Saved.");
+    }
+}

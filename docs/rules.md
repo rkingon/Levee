@@ -928,8 +928,8 @@ app.MapLeveeWeb<App>();
 @rendermode InteractiveServer
 <button @onclick="Add">Add</button>
 
-@* Right: the server renders, htmx asks it again *@
-<button hx-post="/notes" hx-target="#notes" hx-swap="beforeend">Add</button>
+@* Right: the server renders, and a fragment answers the post in the region the button is in *@
+<HxButton Post="@AddNote.For(Tenant)">Add</HxButton>
 ```
 
 ```razor
@@ -1074,9 +1074,9 @@ extension. Raised by Levee's Vite plugin.
 // Wrong
 const options = await (await fetch(`/addresses?q=${query}`)).json();
 
-// Right: the markup says what to fetch; the element only triggers it
-// <input hx-get="/addresses" hx-trigger="search" hx-target="#options">
-htmx.trigger(this.#input, 'search');
+// Right: the server renders a fragment; the element asks htmx for it, at the URL the server rendered
+// <x-preview data-url="@NotePreview.For(Tenant, note.Id)"><button type="button">Preview</button><div></div></x-preview>
+htmx.ajax('get', this.dataset['url']!, { target: this.querySelector('div')!, swap: 'innerHTML' });
 ```
 
 ## LEVEE033: A global listener ends with its connection
@@ -1105,6 +1105,39 @@ run in the browser. Raised by Levee's Vite plugin as `vite build` (and so `dotne
 ```ts
 // vite.config.ts: a web with a chart that has to draw in the browser
 export default defineConfig({ plugins: [levee({ scriptBudget: 60 }), tailwindcss()] });
+```
+
+## LEVEE035: htmx is wired by Levee.Web's components, to typed fragments
+
+htmx wired by hand is strings: a URL no endpoint answers, a target that names what the last swap took away, a swap that
+replaces the element that fetches. The last is the one a trial kept meeting: `hx-swap="morph"` on an element that
+fetches morphs it into the fragment, which has no `hx-get`, so the element stops listening and the list never refreshes.
+In a project that references Levee.Web, the parts of a page htmx fetches are fragments: a component marked
+`[Fragment("/{team}/products/list")]`, each `{name}` a `[Parameter]` it declares by that name, which `MapLeveeWeb` maps
+and the build writes a URL for (`ProductList.For(team)`, typed as the parameters). Three components take that URL and
+write the rest, so the target, the trigger and the swap are always the ones that work:
+
+- `<HxRegion Get="@ProductList.For(Team)">` fetches into itself on load, morphing its children, so it stays the element
+  that fetches; `Live="@event"` fetches it again on the page's stream, and its content is the first paint.
+- `<HxForm Post="@SaveNote.For(Tenant)">` posts to a `Method = FragmentMethod.Post` fragment and is replaced by its
+  answer, a refusal (422) as a success; focus goes to the first field the new form marks `aria-invalid="true"`.
+- `<HxButton Post="@ArchiveNote.For(Tenant, note.Id)">` sends one thing and morphs the region it's in with the answer.
+
+The build refuses `hx-get`, `hx-post`, `hx-put`, `hx-patch`, `hx-delete`, `hx-target`, `hx-trigger`, `hx-select` and
+`hx-swap` (and their `data-hx-` forms) written in a web's `.razor` markup, given to a component, or named in a string, but
+for what stays the markup's own: `hx-target="this"`; `hx-target="closest x-tag"` naming an element of the web's (a
+stable anchor, where a class or an id drifts); and, on an element with `sse-swap`, an `hx-swap` that keeps the element
+the stream swaps into (`innerHTML`, `beforeend`, `afterbegin`, `beforebegin`, `afterend`, `morph:innerHTML`). It refuses a
+fragment's route the URL can't be written for (an optional, a catch-all, a value beside text), a `{name}` with no
+`[Parameter]` of that name on the component, one of a type no route carries (a route carries text, a number, a `Guid`, a
+date, or a value object that parses, `IParsable<T>`), and a `FragmentUrl` made by hand.
+
+```razor
+@* Wrong: a morph that replaces the element that fetches; the next signal finds no hx-get *@
+<div hx-get="/@Tenant/notes/list" hx-trigger="load, sse:notes" hx-swap="morph" hx-ext="morph"></div>
+
+@* Right: NoteList is @attribute [Fragment("/{tenant}/notes/list")], its Tenant a [Parameter] *@
+<HxRegion Get="@NoteList.For(Tenant)" Live="@NoteEvents.Changed" />
 ```
 
 ## LEVEE101: Every operation has a handler
