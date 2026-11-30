@@ -59,6 +59,24 @@ describe('levee()', () => {
     assert.ok(!(manifest['src/main.ts'].imports ?? []).includes(key));
   });
 
+  it('loads a tag two shared Web projects define from the first, as the build types it', async () => {
+    const app = mkdtempSync(join(tmpdir(), 'levee-shared-'));
+    outputs.push(app);
+    const ui = join(app, 'Web', 'ui');
+    mkdirSync(join(ui, '.levee'), { recursive: true });
+    const projects = ['SharedA', 'SharedB'].map((name) => join(app, name));
+    for (const project of projects) {
+      mkdirSync(join(project, 'ui', 'src', 'elements'), { recursive: true });
+      writeFileSync(join(project, 'ui', 'src', 'elements', 'x-time.ts'), 'export default class XTime {}\n');
+    }
+    writeFileSync(join(ui, '.levee', 'shared.json'), JSON.stringify({ projects }));
+    const [config, sharing] = levee();
+    config.config({ root: ui }, { command: 'build' });
+    const listed = sharing.load('\0virtual:levee/shared-elements');
+    assert.equal(listed.match(/"x-time"/g)?.length, 1, listed);
+    assert.ok(listed.includes('SharedA/ui/src/elements/x-time.ts'), listed);
+  });
+
   it("holds a shared Web project's elements to the rules", async () => {
     await assert.rejects(built('shared-bad', 'App.Site', ['App.Web']), (error) => {
       assert.match(error.message, /acme-bad\.ts\(3,1\): error LEVEE028: /);

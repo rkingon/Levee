@@ -339,7 +339,7 @@ public sealed class MessageTests
         var shape = Fix("LEVEE030", "{1}. Fix:");
         var declared = Fix("LEVEE030", "by hand");
 
-        Assert.StartsWith("Fix: delete its declare global block; the build declares every element the web shows, its own and its shared Web projects', in ui/.levee/elements.d.ts", declared, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: delete its HTMLElementTagNameMap, and the declare global block around it once nothing else is in it; the build declares every element the web shows, its own and its shared Web projects', in ui/.levee/elements.d.ts", declared, StringComparison.Ordinal);
         Assert.Contains("so document.querySelector('{0}') is typed {1} already", declared, StringComparison.Ordinal);
         Assert.Contains("the build types document.querySelector('{0}') as {2}", shape, StringComparison.Ordinal);
     }

@@ -352,8 +352,8 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   `events.d.ts` and included by `tsconfig.base.json`, so `document.querySelector('acme-time')` is an `AcmeTime` in any
   of the web's scripts and the build's `tsc` holds it. An element file's own
   `declare global { interface HTMLElementTagNameMap { ... } }`, which could name another class or a stale tag and
-  compile, is LEVEE030's now (`WebElementTypes`: delete it); LEVEE030's shape Fix no longer tells an element to write
-  one. The scaffold's elements, the sample's and the docs' declare none.
+  compile, is LEVEE030's now (`WebElementTypes`: delete the map, and the block once it's empty); LEVEE030's shape Fix no
+  longer tells an element to write one. The scaffold's elements, the sample's and the docs' declare none.
 
 ### Levee (subscriptions)
 - A subscription's stream over HTTP says where its handler has sent what is and follows what changes: one `following`

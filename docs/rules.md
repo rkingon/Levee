@@ -1058,8 +1058,8 @@ base class owns `connectedCallback` and `disconnectedCallback`: it opens each co
 it, so an element that overrides them leaks what it set up. Its type is the build's: every element the web shows, its
 own and its shared Web projects', is declared in `ui/.levee/elements.d.ts`
 (`'x-money': InstanceType<typeof import('../src/elements/x-money').default>`), so `document.querySelector('x-money')` is
-an `XMoney`. A `declare global { interface HTMLElementTagNameMap { ... } }` in the file is refused: nothing holds it to
-the file, so another class or a tag gone stale there compiles. Raised by the web's `dotnet build` (and so
+an `XMoney`. An `HTMLElementTagNameMap` the file declares in `declare global` is refused: nothing holds it to the file,
+so another class or a tag gone stale there compiles. The rest of the block (a `Window` member the element adds) stays. Raised by the web's `dotnet build` (and so
 `dotnet levee check`) and by Levee's Vite plugin.
 
 ```ts
