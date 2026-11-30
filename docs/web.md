@@ -959,6 +959,113 @@ builder.Services.AddDataProtection()
 directory and the certificate in their arguments; anything else a web reads is still held
 ([LEVEE012](rules.md#levee012-the-core-and-a-web-do-no-io-of-their-own)).
 
+## When not to use Levee.Web
+
+Levee.Web renders on the server, and that suits what most screens are: forms, lists, dashboards, live status. Each one
+shows what the platform answered and sends what the reader did, and the server stays the one source of what a page
+shows. Some screens don't fit that. An editor-heavy screen has rich local state, and every keystroke changes a large
+model the browser holds (a document editor, a diagram, a spreadsheet). A round trip per change is too slow for it, and a
+morph would fight it. Such a screen takes one of two shapes:
+
+- **An island in an element,** inside a Levee web. A component library (Preact, React, Lit) renders the screen into
+  the element's children, which the element owns (`static override readonly owns = 'children'`), so a morph leaves
+  them. The element mounts it in `connected(signal)` and unmounts it as the signal aborts. Everything around the island
+  stays server-rendered: the page, the form that saves it, the list it came from.
+- **A separate frontend,** a project of the `Web` role that doesn't reference `Levee.Web` (a Vite and React app, served
+  by its own host). It's still thin: the role holds its references, its packages and its I/O, so it reaches the
+  platform only through `Levee.Client`. `Levee.Web`'s rules don't apply, since it references nothing they hold.
+
+An island is the element's own: it starts from what the server rendered, a field of the form it's in, writes its model
+back to that field, and the form saves it with htmx:
+
+<!-- snippet: web-island -->
+```ts
+import { LeveeElement } from 'levee';
+import { h, render } from 'preact';
+import { useState } from 'preact/hooks';
+
+interface Props {
+  readonly initial: readonly string[];
+  readonly changed: (paragraphs: readonly string[]) => void;
+}
+
+/** The island's own model: paragraphs the reader adds and edits, held in the browser as they type. */
+function Paragraphs({ initial, changed }: Props) {
+  const [paragraphs, setParagraphs] = useState(initial);
+  const update = (next: readonly string[]): void => {
+    setParagraphs(next);
+    changed(next);
+  };
+  return h('div', { class: 'flex flex-col gap-2' }, [
+    ...paragraphs.map((text, index) =>
+      h('textarea', {
+        key: index,
+        value: text,
+        'aria-label': `Paragraph ${index + 1}`,
+        class: 'rounded-control border border-input bg-background p-2',
+        onInput: (event) => update(paragraphs.map((p, i) => (i === index ? (event.currentTarget as HTMLTextAreaElement).value : p))),
+      }),
+    ),
+    h('button', { type: 'button', class: 'self-start text-sm text-primary', onClick: () => update([...paragraphs, '']) }, 'Add a paragraph'),
+  ]);
+}
+
+/**
+ * An island: a screen whose every keystroke changes a model the browser holds, rendered by Preact into the children the
+ * element owns. It starts from the field the server rendered, writes back to it, and the form it's in saves it with htmx.
+ */
+export default class XEditor extends LeveeElement {
+  // Preact renders what's inside, so a morph that brings the page up to date leaves it as the reader has it.
+  static override readonly owns = 'children';
+
+  protected connected(signal: AbortSignal): void {
+    const field = this.querySelector('textarea[name]');
+    const island = this.querySelector<HTMLElement>('[data-island]');
+    if (!(field instanceof HTMLTextAreaElement) || island === null) return;
+    field.hidden = true;
+    const changed = (paragraphs: readonly string[]): void => {
+      field.value = paragraphs.join('\n\n');
+    };
+    render(h(Paragraphs, { initial: field.value.split(/\n{2,}/), changed }), island);
+    // Unmounted with the connection: a swap that takes the element away ends the island with it.
+    signal.addEventListener('abort', () => render(null, island));
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'x-editor': XEditor;
+  }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: web-island-markup -->
+```razor
+@* The server renders the field and the form; <x-editor> mounts the island over the field, and the form saves what it wrote. *@
+<HxForm Post="@SaveNote.For(Tenant)" class="flex flex-col gap-2">
+    <input type="hidden" name="id" value="@Id" />
+    <x-editor class="block">
+        <textarea name="text" aria-label="Note" class="rounded-control border border-input bg-background p-2"></textarea>
+        <div data-island></div>
+    </x-editor>
+    <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Save</button>
+</HxForm>
+```
+<!-- end-snippet -->
+
+- **LEVEE031 holds the web's own code, not a library's.** An element never writes HTML or builds DOM itself
+  (`innerHTML`, `document.createElement`). What a library renders into children the element owns is the library's, as
+  Chart.js's canvas is, and it escapes what it renders. The island's components describe what to render (`h('textarea',
+  ...)`), and Preact makes it.
+- **The other rules still hold the island.** It fetches nothing of its own (LEVEE032): it starts from what the server
+  rendered and saves through the form htmx posts. Its library's weight counts against the budget of every page that
+  shows it (LEVEE034). This one is about 6 KB gzipped, Preact and its hooks included. React with its DOM renderer is
+  45 KB or more, over the default budget on its own, so a web that takes it raises the budget on purpose.
+- **Keep the island small.** Only the part where every keystroke matters is the island: the editor, not the page around
+  it, its navigation or its save. A screen that grows islands until little is left server-rendered is the second shape,
+  and is better written as one.
+
 ## What holds it
 
 - **The `Web` role, whatever a web renders with:** its references are Kernel, Contracts, Client and other webs, never
@@ -1007,7 +1114,8 @@ directory and the certificate in their arguments; anything else a web reads is s
 - **The package manager:** pnpm, as Levee writes it; an app that commits npm's or yarn's lockfile instead is installed
   with that manager ([the decision](decisions/web-packages-are-one-pnpm-workspace.md)).
 - **Another stack:** a web that renders with something else (React, Razor Pages) holds the `Web` role all the same, its
-  references, packages and I/O; `Levee.Web`'s rules hold only a project that references it.
+  references, packages and I/O; `Levee.Web`'s rules hold only a project that references it
+  ([When not to use Levee.Web](#when-not-to-use-leveeweb)).
 
 ## Not here
 
@@ -1021,3 +1129,6 @@ directory and the certificate in their arguments; anything else a web reads is s
   platform is a region that asks for itself (`<HxRegion Get="@...">`).
 - [A tooltip shown on hover, with no script](decisions/web-hover-tooltips.md): a toggletip, a popover its button opens;
   `title` for a plain hint.
+- [An editor-heavy screen rendered in the browser](decisions/web-editor-heavy-screens.md): an island in an element
+  that owns its children, or a separate frontend under the `Web` role
+  ([When not to use Levee.Web](#when-not-to-use-leveeweb)).

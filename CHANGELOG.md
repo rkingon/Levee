@@ -411,6 +411,14 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   `fetch(` and its kin, `innerHTML` and its kin, `createElement(`, a document or window listener without its signal,
   `customElements.define(`, scoped CSS or a stylesheet imported from a script, `[StreamRendering]`, an interactive render
   mode, and an async lifecycle override ([the decision](docs/decisions/every-fix-obeys-every-rule.md)).
+- **When not to use Levee.Web** ([Webs](docs/web.md#when-not-to-use-leveeweb)): an editor-heavy screen, whose every
+  keystroke changes a large model the browser holds, is an island. A library renders it into the children of an element
+  that owns them, mounted in `connected(signal)` and unmounted as the signal aborts, starting from a field the server
+  rendered and saved by the form it's in. Or it's a separate frontend under the `Web` role, which `Levee.Web`'s rules
+  don't hold. Forms, lists, dashboards and live status stay server-rendered. LEVEE031 allows an island as it stands: it
+  holds a web's own code, and what a library renders into children the element owns is the library's. The docs' web
+  shows one, `<x-editor>` over Preact (about 6 KB gzipped), compiled and built with the rest
+  ([the decision](docs/decisions/web-editor-heavy-screens.md)).
 
 ## 0.0.1-alpha.5 (2026-11-29)
 

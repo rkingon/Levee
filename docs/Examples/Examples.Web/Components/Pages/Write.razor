@@ -1,0 +1,22 @@
+@page "/{tenant}/write"
+
+<main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
+    <h1 class="font-heading text-2xl font-semibold">Write</h1>
+    @* begin-snippet: web-island-markup *@
+    @* The server renders the field and the form; <x-editor> mounts the island over the field, and the form saves what it wrote. *@
+    <HxForm Post="@SaveNote.For(Tenant)" class="flex flex-col gap-2">
+        <input type="hidden" name="id" value="@Id" />
+        <x-editor class="block">
+            <textarea name="text" aria-label="Note" class="rounded-control border border-input bg-background p-2"></textarea>
+            <div data-island></div>
+        </x-editor>
+        <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Save</button>
+    </HxForm>
+    @* end-snippet *@
+</main>
+
+@code {
+    [Parameter] public string Tenant { get; set; } = "";
+
+    private Guid Id { get; } = Guid.CreateVersion7(TimeProvider.System.GetUtcNow());
+}
