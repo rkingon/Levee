@@ -119,6 +119,28 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
 - **Generated code.** A scaffolded app's `.editorconfig` marks `Migrations/` generated, so a migration builds as
   `dotnet ef migrations add` writes it; Levee's rules still hold it.
 
+A Tool runs the same definitions the tool prints, from the packages, never a copy of what `db` once printed embedded as
+SQL, which a Levee upgrade wouldn't refresh: Levee's schema by `LeveeSchema.Create` and `Upgrade` (in a migration,
+`AddLeveeSchema` and `UpgradeLeveeSchema`), Oxbow's side by `LeveeJobsSchema.Create` and `Upgrade` (`Levee.Oxbow`, after
+Levee's), and on every deploy the grants, Levee's first, since they reset the app's role, then the queue's, in one
+transaction:
+
+<!-- snippet: tool-grants -->
+```csharp
+// Levee's grants reset the app's role to its allow-list, so Oxbow's follow them, in the same transaction: both hold, or
+// neither. Each is the Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool
+// once printed.
+await using var connection = new NpgsqlConnection(owner);
+await connection.OpenAsync();
+await using (var grant = await connection.BeginTransactionAsync())
+{
+    await using var grants = new NpgsqlCommand($"{LeveeSchema.Grants("app")}\n{LeveeJobsSchema.Grants("app", "jobs")}", connection, grant);
+    await grants.ExecuteNonQueryAsync();
+    await grant.CommitAsync();
+}
+```
+<!-- end-snippet -->
+
 `tests/Levee.IntegrationTests/PostgresFixture.cs` is the whole setup, run against Postgres 16 and 17 in CI; `Levee.Testing`
 runs the same for an app's own tests ([Testing](testing.md)).
 

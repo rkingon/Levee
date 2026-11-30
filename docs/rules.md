@@ -438,7 +438,9 @@ A Tool runs as the database's owner before the app exists: migrations, the role 
 </PropertyGroup>
 ```
 
-Every other rule holds: it drives the application only through the dispatcher, like a Host.
+Every other rule holds: it drives the application only through the dispatcher, like a Host. Its owner work runs Levee's
+own definitions, `LeveeSchema` and `LeveeJobsSchema` (Levee.Oxbow), never SQL `dotnet levee db` printed once
+([Postgres](postgres.md#setup-as-the-owner)).
 
 ## LEVEE018: Data is reached only through the operation's unit of work
 

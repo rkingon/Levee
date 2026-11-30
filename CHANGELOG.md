@@ -55,6 +55,14 @@ the same point and read back with `IBilledSends`.
   exception a query throws is logged as before. Every app logged an error on an ordinary conflict, as the alpha.5 trial's
   two did.
 
+### Levee.Oxbow
+- `LeveeJobsSchema.Create`, `Upgrade` and `Grants(app, jobs)` give a Tool, or a migration, Oxbow's side of the schema as
+  `LeveeSchema` gives Levee's: Oxbow's tables, Levee's guard on them and the job table named for processes' keys, and the
+  two roles' grants on the queue, run after Levee's in one transaction. `dotnet levee db schema --jobs`, `db jobs-guard`
+  and `db grants --jobs-role` print from the same definitions. In the alpha.5 trial both agents embedded what the tool
+  printed as SQL resources in their Tool, which a Levee upgrade wouldn't refresh, since the definition was internal.
+  `db jobs-guard` now names the job table for processes' keys too, where Levee's schema is there.
+
 ### Levee.Testing
 - `AdapterOperation.Enter()` runs what follows as an External operation's handler, so a test of an adapter alone sends
   its keyed (`Acts.ByKey`) and billed actions over a faked wire as production sends them, the key held as there; the

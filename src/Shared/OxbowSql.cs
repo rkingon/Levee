@@ -227,6 +227,50 @@ internal static class OxbowSql
         create policy levee_oxbow_worker on public.{prefix}job to {jobs} using (true) with check (true);
         """);
 
+    /// <summary>Oxbow's tables, the guard, and the job table named for processes' keys: <c>LeveeJobsSchema.Create</c>, and <c>db schema --jobs</c>.</summary>
+    public static string Create(string schema)
+    {
+        Named(schema, nameof(schema));
+        return Sql + "\n" + ProcessJobTable(schema);
+    }
+
+    /// <summary>The guard and the job table's name again, safe to rerun: <c>LeveeJobsSchema.Upgrade</c>, and <c>db jobs-guard</c>.</summary>
+    public static string Upgrade(string schema)
+    {
+        Named(schema, nameof(schema));
+        return Guard() + "\n" + ProcessJobTable(schema);
+    }
+
+    /// <summary><see cref="Grants"/> for two roles named as Postgres writes them unquoted, never one role twice.</summary>
+    public static string Granted(string app, string jobs, string schema)
+    {
+        Named(app, nameof(app));
+        Named(jobs, nameof(jobs));
+        Named(schema, nameof(schema));
+        return app == jobs
+            ? throw new ArgumentException($"{app} can't be both: the app's role only enqueues, and the jobs role works the queue. Fix: a login of its own for the jobs role.", nameof(jobs))
+            : Grants(app, jobs, schema);
+    }
+
+    // Where Levee's schema is there: the sweep of processes' keys reads only a job table the owner named.
+    private static string ProcessJobTable(string schema) => $"""
+        do $levee$
+        begin
+          if to_regclass('{schema}.levee_process_job_table') is not null then
+            insert into {schema}.levee_process_job_table (job_table) values ('"public"."oxbow_job"'::regclass) on conflict do nothing;
+          end if;
+        end $levee$;
+        """;
+
+    private static void Named(string name, string parameter)
+    {
+        ArgumentNullException.ThrowIfNull(name, parameter);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(name, "^[a-z_][a-z0-9_]{0,62}$"))
+        {
+            throw new ArgumentException($"\"{name}\" isn't a Postgres name Levee writes unquoted: lowercase letters, digits and underscores, starting with a letter or underscore.", parameter);
+        }
+    }
+
     /// <summary>The SQL for Oxbow's tables at <paramref name="prefix"/> (in <c>public</c>, as Levee holds them), its name checked first.</summary>
     private static string Prefixed(string prefix, string sql) =>
         System.Text.RegularExpressions.Regex.IsMatch(prefix, "^[a-z_][a-z0-9_]{0,40}$")

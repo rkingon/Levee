@@ -18,12 +18,11 @@ internal static partial class Db
                 output.WriteLine(LeveeSchema.Create(schema));
                 if (args.Flag("jobs"))
                 {
-                    output.WriteLine(OxbowSql.Sql);
-                    output.WriteLine(LeveeSchema.ProcessJobTable(schema: schema));
+                    output.WriteLine(OxbowSql.Create(schema));
                 }
                 return;
             case "jobs-guard":
-                output.WriteLine(OxbowSql.Guard());
+                output.WriteLine(OxbowSql.Upgrade(schema));
                 return;
             case "isolate":
                 output.WriteLine(LeveeSchema.Isolation(
@@ -56,7 +55,7 @@ internal static partial class Db
                 }
                 // One statement, so Levee's and Oxbow's grants hold together or not at all, standalone or in a caller's transaction.
                 // Oxbow's tables are in public whatever the app's schema is.
-                output.WriteLine(LeveeSchema.Grants(role, schema, jobs is null ? null : OxbowSql.Grants(role, jobs, schema)));
+                output.WriteLine(LeveeSchema.Grants(role, schema, jobs is null ? null : OxbowSql.Granted(role, jobs, schema)));
                 return;
             case "drain":
                 // After the app's grants: the audit, every scope's, and the drains' cursors, to a role of their own.

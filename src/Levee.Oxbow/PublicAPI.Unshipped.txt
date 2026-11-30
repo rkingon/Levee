@@ -1,1 +1,5 @@
 #nullable enable
+Levee.Oxbow.LeveeJobsSchema
+static Levee.Oxbow.LeveeJobsSchema.Create(string! schema = "public") -> string!
+static Levee.Oxbow.LeveeJobsSchema.Grants(string! app, string! jobs, string! schema = "public") -> string!
+static Levee.Oxbow.LeveeJobsSchema.Upgrade(string! schema = "public") -> string!
