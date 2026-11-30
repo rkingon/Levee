@@ -32,6 +32,8 @@ static Levee.Web.LeveeResults.Failure(Levee.Error! error) -> Microsoft.AspNetCor
 static Levee.Web.LeveeResults.Fragment<TComponent>(object? parameters = null) -> Microsoft.AspNetCore.Http.IResult!
 static Levee.Web.LeveeResults.Invalid<TForm>(object? parameters = null) -> Microsoft.AspNetCore.Http.IResult!
 Levee.Web.LeveeTheme
+Levee.Web.LeveeTheme.<Clone>$() -> Levee.Web.LeveeTheme!
+Levee.Web.LeveeTheme.Equals(Levee.Web.LeveeTheme? other) -> bool
 Levee.Web.LeveeTheme.Accent.get -> Levee.Web.ThemeColor!
 Levee.Web.LeveeTheme.Accent.init -> void
 Levee.Web.LeveeTheme.AccentForeground.get -> Levee.Web.ThemeColor!
@@ -120,6 +122,11 @@ Levee.Web.ThemeColor.Dark.get -> string?
 Levee.Web.ThemeColor.Dark.init -> void
 Levee.Web.ThemeColor.Deconstruct(out string! Light, out string? Dark) -> void
 Levee.Web.ThemeColor.Equals(Levee.Web.ThemeColor? other) -> bool
+override Levee.Web.LeveeTheme.Equals(object? obj) -> bool
+override Levee.Web.LeveeTheme.GetHashCode() -> int
+override Levee.Web.LeveeTheme.ToString() -> string!
+static Levee.Web.LeveeTheme.operator !=(Levee.Web.LeveeTheme? left, Levee.Web.LeveeTheme? right) -> bool
+static Levee.Web.LeveeTheme.operator ==(Levee.Web.LeveeTheme? left, Levee.Web.LeveeTheme? right) -> bool
 override Levee.Web.ThemeColor.Equals(object? obj) -> bool
 override Levee.Web.ThemeColor.GetHashCode() -> int
 Levee.Web.ThemeColor.Light.get -> string!

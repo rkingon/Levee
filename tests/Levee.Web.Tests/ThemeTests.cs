@@ -44,6 +44,23 @@ public sealed class ThemeTests
         Assert.All(mapped, variable => Assert.Contains(variable + ":", css, StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void A_brand_derived_from_another_with_with_changes_what_it_says_and_keeps_the_rest()
+    {
+        var store = Theme();
+        _ = store.Css;
+
+        var admin = store with { Primary = new ThemeColor("#0f766e", "#14b8a6") };
+
+        Assert.Contains("--theme-color-primary:#0f766e;", admin.Css, StringComparison.Ordinal);
+        Assert.Contains("--theme-color-primary:#14b8a6;", admin.Css, StringComparison.Ordinal);
+        Assert.Contains("--theme-color-primary:#4f46e5;", store.Css, StringComparison.Ordinal);
+        Assert.Equal(store.Css.Replace("--theme-color-primary:#4f46e5;", "--theme-color-primary:#0f766e;", StringComparison.Ordinal),
+            admin.Css.Replace("@media (prefers-color-scheme: dark){:root{--theme-color-background:#000;--theme-color-primary:#14b8a6;}}", "@media (prefers-color-scheme: dark){:root{--theme-color-background:#000;}}", StringComparison.Ordinal));
+        Assert.NotEqual(store, admin);
+        Assert.Equal(admin, admin with { });
+    }
+
     [Theory]
     [InlineData("red;} body{display:none")]
     [InlineData("</style><script>")]

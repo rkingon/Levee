@@ -329,7 +329,9 @@ public static LeveeTheme Theme { get; } = new()
 `<ThemeVariables>` writes it into the layout's head as CSS variables (`--theme-color-primary`), before the stylesheet,
 so the first paint has every role. Levee's `theme.css` maps Tailwind's theme onto them with Tailwind's defaults removed:
 `bg-primary`, `text-muted-foreground`, `rounded-card` and `shadow-card` produce what the brand says, and a palette color
-(`bg-blue-500`) produces nothing. One stylesheet serves every brand, so a tenant's brand is another `LeveeTheme`. A role
+(`bg-blue-500`) produces nothing. One stylesheet serves every brand, so a tenant's brand is another `LeveeTheme`. A
+`LeveeTheme` is a record: a web that differs from the app's brand in a role or two derives its own,
+`Brand.Theme with { Primary = new ThemeColor("#0f766e", "#14b8a6") }`, and keeps the rest. A role
 of the app's own (`chart-1`) goes in `Colors`, mapped in `main.css`'s `@theme` as `theme.css` maps these.
 
 A component's styles are Tailwind's classes in its markup; what a class can't say goes in `ui/src/main.css`. Scoped CSS
