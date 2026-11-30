@@ -15,13 +15,14 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 - [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission` in Composition, declaring `[Refuses]`
 - [A drain whose receiver acts on what it's sent (a workflow), or a second destination beside a warehouse](#a-drain-whose-receiver-acts-on-what-its-sent-a-workflow-or-a-second-destination-beside-a-warehouse) → `AddLeveeEvents(name, EventsFrom.Now, ...)` with `o.Filter.On<T>()`
 - [A fact the operation itself doesn't say (First Invoice Sent, a trial converted)](#a-fact-the-operation-itself-doesnt-say-first-invoice-sent-a-trial-converted) → a `[ProductEvent]` record, `context.Track(...)`
-- [A form whose input may be refused](#a-form-whose-input-may-be-refused) → `LeveeResults.Invalid<TForm>(...)`, or `LeveeResults.Answer(result, ok, invalid: ...)`
+- [A form whose input may be refused](#a-form-whose-input-may-be-refused) → `<HxForm Post="@SaveNote.For(tenant)">` to a post fragment answering the form again, 422
 - [A job that runs as its enqueuer is now (their roles today, not at enqueue)](#a-job-that-runs-as-its-enqueuer-is-now-their-roles-today-not-at-enqueue) → an `IJobPrincipals` in Composition
 - [A key, a password or a token](#a-key-a-password-or-a-token) → `[Secret]` on the property
 - [A later query in the same operation must see its own pending writes](#a-later-query-in-the-same-operation-must-see-its-own-pending-writes) → `IFlush.FlushAsync`, never `SaveChanges`
 - [A library that keeps tables of its own (OpenIddict, an identity store)](#a-library-that-keeps-tables-of-its-own-openiddict-an-identity-store) → `[SeparateContext("Library")]`, registered with `AddLeveeSeparateContext<T>`
 - [A live screen](#a-live-screen) → `IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription; an `ISubscription<TItem>` and its `ISubscriptionHandler`; in a web, `LeveeClient.Live(subscription, ...)` and `sse-connect`
 - [A nightly run over thousands of rows](#a-nightly-run-over-thousands-of-rows) → Oxbow's `AddPeriodicJob`, sending an operation that starts an `IProcess<TInput>` per tenant
+- [A part of a page htmx fetches, posts to or refreshes](#a-part-of-a-page-htmx-fetches-posts-to-or-refreshes) → `[Fragment("/{tenant}/notes/list")]` on a component; `<HxRegion Get="@NoteList.For(tenant)">`
 - [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → a Projection project's routes onto the `Dispatcher`, failing through `LeveeProblems`
 - [A record of how every operation ended, a refusal included](#a-record-of-how-every-operation-ended-a-refusal-included) → an `IOperationOutcome`, keeping what it keeps through an operation
 - [A record that outlives the operation's rollback (a paid vendor call)](#a-record-that-outlives-the-operations-rollback-a-paid-vendor-call) → an internal operation sent as the system by Composition, through the `Dispatcher`
@@ -84,7 +85,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ### A form whose input may be refused
 
-- `LeveeResults`: The endpoint the form posts to (hx-post, hx-target="this", hx-swap="outerHTML") answers LeveeResults.Invalid&lt;TForm>(...) when it's refused: the form again, 422, its error beside the field it names (aria-invalid, aria-describedby), swapped where it is. The platform's own refusal comes the same way, LeveeResults.Answer(result, ok, invalid: error => LeveeResults.Invalid&lt;TForm>(...)); any other failure is the layout's &lt;levee-failure>. ([Webs: Failures and 422](../web.md#failures-and-422))
+- `LeveeResults`: &lt;HxForm Post="@SaveNote.For(Tenant)"> around the fields, posting to a fragment marked [Fragment("/{tenant}/notes", Method = FragmentMethod.Post)], whose [Parameter]s are the route's values and the form's fields: refused, it renders the form again with its error beside the field it names (aria-invalid="true", aria-describedby) and sets Http.Response.StatusCode = 422, swapped where the form is, focus on the field; the platform's own refusal (ErrorKind.Validation) the same way; any other failure .OrFail(), the layout's &lt;levee-failure>. An endpoint of the app's own answers LeveeResults.Invalid&lt;TForm>(...) the same way. ([Webs: Failures and 422](../web.md#failures-and-422))
 
 ### A job that runs as its enqueuer is now (their roles today, not at enqueue)
 
@@ -106,11 +107,15 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 - `IChangeSignals`: The operation that changes something raises a signal (RaiseAsync), delivered only if it commits, and the subscription's handler watches (WatchAsync) and reads again. A signal is a kind and a key, never the data. ([Subscriptions: Following changes](../subscriptions.md#following-changes))
 - `ISubscription<TItem>`: A subscription: an ISubscription&lt;TItem> declared like an operation, its ISubscriptionHandler streaming items as they change, projected as server-sent events. It holds no transaction, so it reads through operations. ([Subscriptions](../subscriptions.md))
-- `LeveeLive`: In a web, one stream per page: an endpoint answering LeveeClient.Live(subscription, item => LiveEvent.Changed("notes", key)), the page's markup hx-ext="sse" sse-connect to it, and what it shows fetched again from the server on hx-trigger="sse:notes". The server renders what changed; the stream only says that it did. ([Webs: Live pages](../web.md#live-pages))
+- `LeveeLive`: In a web, one stream per page: an endpoint answering LeveeClient.Live(subscription, item => LiveEvent.Changed("notes", key)), the page's markup hx-ext="sse" sse-connect to it, and what it shows a &lt;HxRegion Get="@NoteList.For(Tenant)" Live="@NoteEvents.Changed"> that fetches it again on the event, named once as an SseEvent (new("notes")) for both. The server renders what changed; the stream only says that it did. ([Webs: Live pages](../web.md#live-pages))
 
 ### A nightly run over thousands of rows
 
 - `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob, in Composition) whose worker sends an internal, platform operation as a SystemPrincipal; that operation starts an IProcess&lt;TInput> per tenant, so each retries and resumes on its own. Never a hosted loop, which runs on every node. ([Jobs & processes: Scheduled work](../jobs.md#scheduled-work))
+
+### A part of a page htmx fetches, posts to or refreshes
+
+- `[Fragment]`: A Razor component marked @attribute [Fragment("/{tenant}/notes/list")] (Method = FragmentMethod.Post for a form's or a button's), each {name} a [Parameter] it declares by that name; it sends through an @inject'ed LeveeClient in OnInitializedAsync, the value .OrFail(), and MapLeveeWeb maps it. The page wires it with Levee.Web's components to the URL the build writes, NoteList.For(tenant): &lt;HxRegion Get="@NoteList.For(Tenant)" Live="@NoteEvents.Changed"> fetches into itself, &lt;HxForm Post="@SaveNote.For(Tenant)"> posts and is answered in its place, &lt;HxButton Post="@..."> sends one thing and morphs its region. No hx-get, hx-post, hx-target, hx-trigger or hx-swap by hand. ([Webs: Fragments](../web.md#fragments))
 
 ### A public API of the app's own design (routes, versions)
 
@@ -184,7 +189,7 @@ need not listed has no shape in Levee yet: name it as a gap rather than build on
 
 ### Pages a browser shows (a marketing site, the app, an admin)
 
-- `LeveeWebServiceCollectionExtensions`: A Web project (&lt;LeveeRole>Web&lt;/LeveeRole>) referencing Levee.Web: AddLeveeWeb(), AddLeveeClient(LeveeCatalog.Catalog, ...) with the browser's credentials forwarded by a DelegatingHandler, then MapLeveeWeb&lt;App>(). Its pages are Razor components rendered on the server; what one shows is an operation sent through the LeveeClient by the endpoint htmx asks, answered LeveeResults.Answer(result, value => LeveeResults.Fragment&lt;T>(...)). No handler, DbContext, HttpClient or vendor of its own. ([Webs: You write](../web.md#you-write))
+- `LeveeWebServiceCollectionExtensions`: A Web project (&lt;LeveeRole>Web&lt;/LeveeRole>) referencing Levee.Web: AddLeveeWeb(), AddLeveeClient(LeveeCatalog.Catalog, ...) with the browser's credentials forwarded by a DelegatingHandler, then MapLeveeWeb&lt;App>(). Its pages are Razor components rendered on the server; what changes after the first paint is a fragment (a component marked [Fragment("/route")]) sending through the LeveeClient in OnInitializedAsync, wired by &lt;HxRegion>, &lt;HxForm> and &lt;HxButton>. No handler, DbContext, HttpClient or vendor of its own. ([Webs: You write](../web.md#you-write))
 
 ### Product analytics: what every caller did, without instrumenting each screen
 

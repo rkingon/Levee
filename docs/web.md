@@ -94,9 +94,11 @@ A page, its route a template the app's events group by:
 <main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
     <h1 class="font-heading text-2xl font-semibold">Notes</h1>
     <NoteForm Tenant="@Tenant" />
-    @* One stream per page; the list fetches itself again each time the stream says notes changed. *@
+    @* One stream per page. The list is in the first paint, and fetches itself again each time the stream says notes changed. *@
     <div hx-ext="sse" sse-connect="/@Tenant/notes/live">
-        <div hx-get="/@Tenant/notes/list" hx-trigger="load, sse:notes" hx-swap="morph:innerHTML" hx-ext="morph"></div>
+        <HxRegion Get="@NoteList.For(Tenant)" Live="@NoteEvents.Changed">
+            <NoteList Tenant="@Tenant" />
+        </HxRegion>
     </div>
 </main>
 
@@ -106,14 +108,37 @@ A page, its route a template the app's events group by:
 ```
 <!-- end-snippet -->
 
-What it asks the server for, once it's shown: an endpoint that sends an operation through the `LeveeClient` and answers
-the component that renders it, or the failure as the browser should see it:
+What changes after the first paint is a fragment: a component marked `[Fragment]` at a route of its own, which
+`MapLeveeWeb` maps, sending its operation through the `LeveeClient` as the page's caller. The build writes its URL,
+`NoteList.For(tenant)`, typed as the parameters its route names, which the page's `<HxRegion>` takes:
 
 <!-- snippet: web-fragment -->
-```csharp
-// The operation sent as the page's caller; its answer rendered as a fragment, its failure as the browser should see it.
-app.MapGet("/{tenant}/notes/list", async (string tenant, LeveeClient platform, CancellationToken ct) =>
-    LeveeResults.Answer(await platform.SendAsync(new ListNotes(tenant), ct), notes => LeveeResults.Fragment<NoteList>(new { Notes = notes })));
+```razor
+@attribute [Fragment("/{tenant}/notes/list")]
+@inject LeveeClient Platform
+
+<ul class="flex flex-col gap-2">
+    @foreach (var note in Notes ?? [])
+    {
+        <li class="rounded-card bg-card p-4 text-card-foreground shadow-card">
+            <p>@note.Text</p>
+            <NoteTime At="@note.CreatedAt" />
+        </li>
+    }
+</ul>
+
+@code {
+    [CascadingParameter] public HttpContext Http { get; set; } = null!;
+
+    [Parameter, EditorRequired] public string Tenant { get; set; } = "";
+
+    // Given by a page that already has them; otherwise the fragment asks.
+    [Parameter] public IReadOnlyList<NoteView>? Notes { get; set; }
+
+    // Sent as the page's caller; a failure ends the render, answered as the browser should see it.
+    protected override async Task OnInitializedAsync() =>
+        Notes ??= await Platform.SendAsync(new ListNotes(Tenant), Http.RequestAborted).OrFail();
+}
 ```
 <!-- end-snippet -->
 
@@ -125,9 +150,10 @@ authorized, scoped and audited.
 - **Razor components, rendered on the server, statically.** One page model, server-side state the platform already
   holds, and no circuit or WebAssembly: an interactive render mode is a socket per tab and a second way to do everything
   ([LEVEE025](rules.md#levee025-a-web-renders-on-the-server-statically)).
-- **htmx, with idiomorph,** for what changes after the first paint: the markup says what to fetch and where it goes, and
-  the server answers HTML. A morph keeps what the browser holds (focus, a caret, what the client owns) where a swap
-  would replace it.
+- **htmx, with idiomorph,** for what changes after the first paint, wired by Levee.Web's components to the typed URL of
+  a fragment, so what's fetched, where it goes and how it's swapped are never strings
+  ([Fragments](#fragments)); the server answers HTML. A morph keeps what the browser holds (focus, a caret, what the
+  client owns) where a swap would replace it.
 - **Vite,** run by the host in development and built by `dotnet publish`: modules reloaded as they're edited, and hashed
   files linked from its manifest in production. Nothing ships to npm: the package's runtime and Vite plugin are copied
   into the web's `ui/.levee` by its build.
@@ -138,6 +164,49 @@ authorized, scoped and audited.
 
 Node.js 20.19 or 22.12 and later is a prerequisite of a web, and so is pnpm (or corepack, which ships with Node.js and
 provides the pnpm the app pins), checked as it starts and as it's published, each with its `Fix:`.
+
+## Fragments
+
+A fragment is a Razor component marked `@attribute [Fragment("/{tenant}/notes/list")]`. `MapLeveeWeb` maps each one in
+the web and in the shared Web projects it references, and renders it alone, whole before it's sent, as
+`LeveeResults.Fragment<T>()` does. Its route's values bind to the `[Parameter]`s of the same names, read back as their
+types (text, a number, a `Guid`, a date, a value object that parses: `IParsable<T>`); a value that doesn't read is a 404.
+A post (`Method = FragmentMethod.Post`) binds its other `[Parameter]`s to its form's fields by name, a repeated field to
+a `T[]` or an `IReadOnlyList<T>`. The build writes the URL of each as a static `For` on the component, its arguments
+the route's values: `NoteList.For(string tenant)`, `SaveNote.For(string tenant)`.
+
+A fragment gets what it shows itself, in `OnInitializedAsync`, through the `LeveeClient` as the page's caller (the
+`HttpContext` is a cascading parameter, as in any component rendered statically). `.OrFail()` is a result's value, or
+ends the render with its failure, answered as `LeveeResults.Failure(error)` would be: the problem to htmx, which
+`<levee-failure>` shows, the status alone to a whole page. A component a page renders inline (the region's first paint)
+can take what the page already has as a parameter, and ask only when it wasn't given it.
+
+Three components wire htmx to a fragment, and own the target, the trigger and the swap:
+
+| Component | Writes | For |
+|---|---|---|
+| `<HxRegion Get="@NoteList.For(Tenant)">` | `hx-get`, `hx-trigger="load"`, `hx-swap="morph:innerHTML"` | a part of the page that fetches itself into itself, so it stays the element that fetches, its trigger with it |
+| `<HxRegion ... Live="@NoteEvents.Changed">` | `hx-trigger="sse:notes"` (and `load` without content) | the same, fetched again on its page's stream's event; its content is the first paint |
+| `<HxForm Post="@SaveNote.For(Tenant)">` | `hx-post`, `hx-target="this"`, `hx-swap="outerHTML"` | a form answered in its own place, a 422 as a success; `On="sorted"` sends it on an element's event instead of its submit |
+| `<HxButton Post="@Archive.For(note.Id)" Confirm="...">` | `hx-post`, `hx-target` its region, `hx-swap="morph:innerHTML"` | a button that sends one thing and morphs the region it's in with what that region is after it |
+
+An `SseEvent` names a stream's event once, for the stream that sends it and the regions that follow it:
+
+<!-- snippet: web-live-event -->
+```csharp
+/// <summary>The notes page's stream's events, named once for the stream that sends them and the regions that follow them.</summary>
+internal static class NoteEvents
+{
+    public static SseEvent Changed { get; } = new("notes");
+}
+```
+<!-- end-snippet -->
+
+Each is given what isn't htmx's (`class`, `id`); given `hx-get`, `hx-target` or `hx-swap` itself, it refuses to render,
+and the build refuses the attribute first
+([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments)). What stays the markup's own
+is `hx-target="this"`, `hx-target="closest x-tag"` naming an element of the web's, and, on an element with `sse-swap`, an
+`hx-swap` that keeps the element the stream swaps into.
 
 ## Several webs, and the shared Web project
 
@@ -250,7 +319,7 @@ declare global {
 ```razor
 @* The server renders the time; <x-ago> says it relative to now, and owns what it wrote, so a morph leaves it. *@
 <x-ago class="text-sm text-muted-foreground">
-    <time datetime="@note.CreatedAt.ToString("O", CultureInfo.InvariantCulture)">@note.CreatedAt.ToString("u", CultureInfo.InvariantCulture)</time>
+    <time datetime="@At.ToString("O", CultureInfo.InvariantCulture)">@At.ToString("u", CultureInfo.InvariantCulture)</time>
 </x-ago>
 ```
 <!-- end-snippet -->
@@ -395,8 +464,8 @@ declare global {
 
 <!-- snippet: web-sortable-markup -->
 ```razor
-@* Each drop posts the order. Sortable leaves draggable on the item it moved, which the item names, so a morph leaves it. *@
-<form hx-post="/@Tenant/notes/order" hx-trigger="sorted" hx-swap="none">
+@* Each drop posts the order (On: the event that sends it). Sortable leaves draggable on the item it moved, which the item names, so a morph leaves it. *@
+<HxForm Post="@OrderNotes.For(Tenant)" On="sorted">
     <x-sortable class="block">
         <ul class="flex flex-col gap-2">
             @foreach (var note in Notes)
@@ -407,7 +476,7 @@ declare global {
             }
         </ul>
     </x-sortable>
-</form>
+</HxForm>
 ```
 <!-- end-snippet -->
 
@@ -534,7 +603,7 @@ The runtime configures htmx once, for every web:
 - **A swapped element works at once:** `defaultSettleDelay` 0, so what's typed straight away isn't missed.
 - **An element's `hx-*` is its own:** attribute inheritance is off, so no `hx-target` or `hx-swap` comes from a
   container it happens to sit in. `hx-ext` is still inherited.
-- **A morph is scoped:** `hx-ext="morph"` where one is used, with `hx-swap="morph"` (its outer HTML) or
+- **A morph is scoped:** `hx-ext="morph"` where one is used, which `HxRegion` and `HxButton` write with
   `morph:innerHTML`; a morph with no extension around it is said in the console, and refused in development.
 - **A swap is a view transition** where the browser has them (`globalViewTransitions`), but for a reader who asked for
   less motion ([Moving between pages](#moving-between-pages)).
@@ -566,8 +635,8 @@ A Content-Security-Policy that limits inline scripts allows the rules with `'inl
 ## A page that waits on the platform
 
 A page is sent at once. What it shows that waits on the platform (a report, a chart, a count) is a region that asks for
-itself once the page is shown, saying so until it's answered, from an endpoint answering the fragment
-([You write](#you-write)):
+itself once the page is shown, saying so until it's answered: an `HxRegion` with what it says meanwhile, its fragment
+sending the operation ([Fragments](#fragments)):
 
 <!-- snippet: web-waits -->
 ```razor
@@ -576,9 +645,9 @@ itself once the page is shown, saying so until it's answered, from an endpoint a
 <main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
     <h1 class="font-heading text-2xl font-semibold">Activity</h1>
     @* The page is sent at once; what waits on the platform asks for itself once it's shown, and says so until it's answered. *@
-    <section hx-get="/@Tenant/notes/activity" hx-trigger="load" class="rounded-card bg-card p-4 text-card-foreground">
+    <HxRegion Get="@NoteActivity.For(Tenant)" class="rounded-card bg-card p-4 text-card-foreground">
         <p class="text-muted-foreground">Counting notes...</p>
-    </section>
+    </HxRegion>
 </main>
 
 @code {
@@ -591,7 +660,7 @@ Blazor's streaming rendering (`[StreamRendering]`) is refused in a web
 ([LEVEE025](rules.md#levee025-a-web-renders-on-the-server-statically)): the page it sends holds what it rendered
 before its first await, and the rest comes after `</html>` as an update only Blazor's script applies, which a Levee web
 doesn't load, so the page would show its placeholder for good, and so would a boosted navigation to it. A fragment
-(`LeveeResults.Fragment<T>()`, `Fragments.RenderAsync<T>()`) is always rendered whole, whatever it awaits
+(a `[Fragment]`, `LeveeResults.Fragment<T>()`, `Fragments.RenderAsync<T>()`) is always rendered whole, whatever it awaits
 ([the decision](decisions/web-stream-rendering.md)).
 
 ## Live pages
@@ -603,12 +672,12 @@ the page shows fetches itself again on, so the server stays the one source of wh
 ```csharp
 // One stream per page, as its caller: each note that changes is an event the list fetches itself again on.
 app.MapGet("/{tenant}/notes/live", (string tenant, LeveeClient platform) =>
-    platform.Live(new WatchNotes(tenant), note => LiveEvent.Changed("notes", note.Id.ToString())));
+    platform.Live(new WatchNotes(tenant), note => LiveEvent.Changed(NoteEvents.Changed.Name, note.Id.ToString())));
 ```
 <!-- end-snippet -->
 
-The page connects to it once (`hx-ext="sse" sse-connect`) and the list re-fetches on `hx-trigger="sse:notes"`, as the
-page above does. Content that streams as it's made (a reply as it's written) comes as HTML instead: `LiveEvent.Html`,
+The page connects to it once (`hx-ext="sse" sse-connect`), and a region inside follows its event,
+`<HxRegion Get="@NoteList.For(Tenant)" Live="@NoteEvents.Changed">`, as the page above does. Content that streams as it's made (a reply as it's written) comes as HTML instead: `LiveEvent.Html`,
 rendered with `Fragments.RenderAsync<T>()` and swapped where `sse-swap` names it.
 
 - **One stream per page,** which every live element on it shares; a page that opens more is said in the console in
@@ -622,34 +691,67 @@ rendered with `Fragments.RenderAsync<T>()` and swapped where `sse-swap` names it
 
 ## Failures and 422
 
-A form posts with htmx and is answered in its own place. Refused by the web or by the platform, it comes back as it was
-sent, 422, saying what's wrong:
+A form is an `HxForm` posting to a fragment, and is answered in its own place. Refused by the web or by the platform,
+it comes back as it was sent, 422, saying what's wrong:
 
 <!-- snippet: web-form -->
-```csharp
-// Refused by the web or by the platform, the form comes back as it was sent, answered 422, saying what's wrong.
-app.MapPost("/{tenant}/notes", async (string tenant, [FromForm] Guid id, [FromForm] string? text, LeveeClient platform, HttpResponse response,
-    CancellationToken ct) =>
+```razor
+@attribute [Fragment("/{tenant}/notes", Method = FragmentMethod.Post)]
+@inject LeveeClient Platform
+
+@if (_saved is null)
 {
-    if (string.IsNullOrWhiteSpace(text))
+    <NoteForm Tenant="@Tenant" Id="@Id" Text="@Text" Error="@_error" />
+}
+else
+{
+    <NoteForm Tenant="@Tenant" />
+}
+
+@code {
+    [CascadingParameter] public HttpContext Http { get; set; } = null!;
+
+    [Parameter] public string Tenant { get; set; } = "";
+
+    // A post's other parameters are its form's fields, by name.
+    [Parameter] public Guid Id { get; set; }
+
+    [Parameter] public string? Text { get; set; }
+
+    private string? _error;
+    private NoteView? _saved;
+
+    // Refused by the web or by the platform, the form comes back as it was sent, answered 422, saying what's wrong.
+    protected override async Task OnInitializedAsync()
     {
-        return LeveeResults.Invalid<NoteForm>(new { Tenant = tenant, Id = id, Text = text, Error = "Write something first." });
-    }
-    var created = await platform.SendAsync(new CreateNote(id, tenant, text), ct);
-    return LeveeResults.Answer(created,
-        _ =>
+        if (string.IsNullOrWhiteSpace(Text))
         {
-            response.HxToast("Saved.");
-            return LeveeResults.Fragment<NoteForm>(new { Tenant = tenant });
-        },
-        invalid: refused => LeveeResults.Invalid<NoteForm>(new { Tenant = tenant, Id = id, Text = text, Error = refused.Message }));
-});
+            Refuse("Write something first.");
+            return;
+        }
+        var created = await Platform.SendAsync(new CreateNote(Id, Tenant, Text), Http.RequestAborted);
+        if (created.Error is { Kind: ErrorKind.Validation } refused)
+        {
+            Refuse(refused.Message);
+            return;
+        }
+        _saved = created.OrFail();
+        Http.Response.HxToast("Saved.");
+    }
+
+    private void Refuse(string error)
+    {
+        _error = error;
+        Http.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+    }
+}
 ```
 <!-- end-snippet -->
 
 <!-- snippet: web-form-markup -->
 ```razor
-<form hx-post="/@Tenant/notes" hx-target="this" hx-swap="outerHTML" class="flex flex-col gap-2">
+@* Posts to SaveNote, and is answered in its own place: the form again, refused or fresh. *@
+<HxForm Post="@SaveNote.For(Tenant)" class="flex flex-col gap-2">
     @* The note's id, kept across a 422: sent twice, it conflicts rather than writes a second note. *@
     <input type="hidden" name="id" value="@Id" />
     <label for="note-text" class="text-sm font-medium">Note</label>
@@ -660,7 +762,7 @@ app.MapPost("/{tenant}/notes", async (string tenant, [FromForm] Guid id, [FromFo
         <p id="note-text-error" class="text-sm text-destructive">@Error</p>
     }
     <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Save</button>
-</form>
+</HxForm>
 
 @code {
     [Parameter, EditorRequired] public string Tenant { get; set; } = "";
@@ -674,13 +776,15 @@ app.MapPost("/{tenant}/notes", async (string tenant, [FromForm] Guid id, [FromFo
 ```
 <!-- end-snippet -->
 
-- **`LeveeResults.Answer(result, ok, invalid)`** answers a success through `ok`, a validation failure through `invalid`
-  (the form again, its error from the platform's `Error`), and any other failure as `LeveeResults.Failure(error)`.
+- **The post fragment answers each case:** a success the form fresh, a validation failure the form again with its
+  error (from the platform's `Error`) and 422, and any other failure `.OrFail()`, as `LeveeResults.Failure(error)`. An
+  endpoint of the app's own (a post from elsewhere) answers the same way with `LeveeResults.Answer(result, ok, invalid)`
+  and `LeveeResults.Invalid<TForm>()`.
 - **A failure, to htmx,** is the problem (`application/problem+json`) at its kind's status, which `<levee-failure>`
   shows with its trace. Signed out, the page reloads so the sign-in takes over. **To a whole page** it's the status
   alone, for the app's status pages (`UseStatusCodePagesWithReExecute`).
-- **Focus follows the refusal:** `<levee-focus>` moves to the first field marked `aria-invalid="true"`, whose
-  description is its error.
+- **Focus follows the refusal:** `<levee-focus>` moves to the first field marked `aria-invalid="true"` in the form the
+  answer brought, whose description is its error: the element htmx settled, never the form the swap took away.
 - **A form sent twice is written once:** the note's id is the form's, rendered with it and kept across a 422, so a
   second submit of the same note is the operation's own conflict. A transient failure is the `LeveeClient`'s to retry,
   under the idempotency key it keeps across attempts ([A typed client](clients.md#a-typed-client)); a retry wrapped
@@ -724,7 +828,11 @@ directory and the certificate in their arguments; anything else a web reads is s
 - **`Levee.Web`'s rules, in a project that references it.** In the build: static rendering, never streamed
   ([LEVEE025](rules.md#levee025-a-web-renders-on-the-server-statically)), no scoped CSS
   ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)), every tag its element and every
-  element its tag ([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)). In
+  element its tag ([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)), htmx
+  wired by its components to typed fragments, never by hand, and each fragment's route one its URL can be written for,
+  each value a parameter
+  ([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments);
+  [the decision](decisions/web-htmx-is-typed.md)). In
   Levee's Vite plugin, as `vite build` and `dotnet publish` run: LEVEE026 and LEVEE028 to LEVEE034, above.
 - **At start:** Node.js present and new enough, pnpm (or corepack) when the web's packages are installed, the web's Vite
   project where it's looked for, and, outside Development,
@@ -761,6 +869,6 @@ directory and the certificate in their arguments; anything else a web reads is s
 - [A default `display: block` for every element](decisions/web-element-display-default.md): say it on the tag, or in
   `main.css`.
 - [A page streamed as it renders](decisions/web-stream-rendering.md): the page is sent at once, and what waits on the
-  platform is a region that asks for itself (`hx-trigger="load"`).
+  platform is a region that asks for itself (`<HxRegion Get="@...">`).
 - [A tooltip shown on hover, with no script](decisions/web-hover-tooltips.md): a toggletip, a popover its button opens;
   `title` for a plain hint.
