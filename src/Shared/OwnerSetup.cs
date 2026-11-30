@@ -1,6 +1,5 @@
 using System.Text.RegularExpressions;
 using Npgsql;
-using Oxbow;
 
 namespace Levee;
 
@@ -37,23 +36,19 @@ internal static partial class OwnerSetup
         do $levee$ begin execute format('revoke temporary on database %I from public', current_database()); end $levee$;
         """;
 
-    /// <summary>Levee's schema: made where it isn't (<c>dotnet levee db schema</c>), brought up to date where it is.</summary>
-    public static string LeveeSchema(OwnerState state, string schema) => state.LeveeSchema
-        ? EntityFrameworkCore.LeveeSchema.Upgrade(schema)
-        : $"create schema if not exists {Identifier(schema)};\n{EntityFrameworkCore.LeveeSchema.Create(schema)}";
+    /// <summary>
+    /// Levee's schema, as the app's first migration makes it (<c>AddLeveeSchema</c>, <c>dotnet levee db schema</c>): made where
+    /// it isn't, brought up to date where it is, so it's the same before or after a migration that makes it too.
+    /// </summary>
+    public static string LeveeSchema(string schema) =>
+        $"create schema if not exists {Identifier(schema)};\n{EntityFrameworkCore.LeveeSchema.Create(schema)}";
 
     /// <summary>
     /// Oxbow's tables: installed where they aren't, migrated to this release's version where they're older, and held to who
-    /// enqueues, as <c>LeveeJobsSchema.Create</c> and <c>Upgrade</c> do; their job table is named after the migrations, in <see cref="Grants"/>,
+    /// enqueues, as <c>LeveeJobsSchema.Create</c> does; their job table is named after the migrations, in <see cref="Grants"/>,
     /// whoever made the tables.
     /// </summary>
-    public static string JobsSchema(OwnerState state) => state.JobsVersion switch
-    {
-        0 => OxbowSql.Sql,
-        var version when version < OxbowSchema.LatestVersion =>
-            string.Join("\n", OxbowSchema.GetMigrations(version, OxbowSchema.LatestVersion).Select(m => $"-- Oxbow schema version {m.Version}\n{m.Sql}")) + "\n" + OxbowSql.Guard(),
-        _ => OxbowSql.Guard(),
-    };
+    public static string JobsSchema() => OxbowSql.Sql;
 
     /// <summary>
     /// After the migrations: Oxbow's job table named for processes' keys, then the grants <c>dotnet levee db grants</c> prints,

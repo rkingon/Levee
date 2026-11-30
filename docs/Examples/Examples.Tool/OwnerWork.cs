@@ -3,7 +3,6 @@ using Levee.EntityFrameworkCore;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
-using Oxbow;
 
 namespace Examples.Tool;
 
@@ -24,22 +23,11 @@ public static class OwnerWork
         await connection.OpenAsync(ct);
 
         // begin-snippet: tool-jobs-schema
-        // Oxbow's tables, Levee's guard on them, the job table named for processes' keys: made once. After that, Oxbow's own
-        // migrations from the version installed, then Levee's guard brought up to this release over what they made.
-        string jobsSchema;
-        await using (var installed = new NpgsqlCommand("select to_regclass('public.oxbow_migration') is not null", connection))
+        // Oxbow's tables, Levee's guard on them, the job table named for processes' keys, every deploy: installed the first
+        // time, and after that Oxbow's migrations past the version installed, with Levee's guard brought up to this release.
+        await using (var jobsSchema = new NpgsqlCommand(LeveeJobsSchema.Create(), connection))
         {
-            jobsSchema = (bool)(await installed.ExecuteScalarAsync(ct))! ? "" : LeveeJobsSchema.Create();
-        }
-        if (jobsSchema.Length == 0)
-        {
-            await using var version = new NpgsqlCommand("select coalesce(max(version), 0) from public.oxbow_migration", connection);
-            var at = (int)(await version.ExecuteScalarAsync(ct))!;
-            jobsSchema = string.Join("\n", OxbowSchema.GetMigrations(at).Select(m => m.Sql)) + "\n" + LeveeJobsSchema.Upgrade();
-        }
-        await using (var apply = new NpgsqlCommand(jobsSchema, connection))
-        {
-            await apply.ExecuteNonQueryAsync(ct);
+            await jobsSchema.ExecuteNonQueryAsync(ct);
         }
         // end-snippet
 

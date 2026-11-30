@@ -444,18 +444,13 @@ internal static partial class DevDatabase
         await owner.ReadyAsync(ct);
         var state = await owner.StateAsync(ct);
         var pending = app.Migrations.Where(m => !state.Applied.Contains(m.Id)).ToList();
-        if (state.LeveeSchema && pending.FirstOrDefault(m => m.AddsLeveeSchema) is { } adds)
-        {
-            throw new CliException($"{adds.Id} makes Levee's schema (AddLeveeSchema), which the app's development database already has: dev made it before any "
-                + "migration of the app's did. Fix: dotnet levee dev --reset-database, which starts it empty, so the migration makes it.");
-        }
         var leveeByMigration = app.ToolMakesLeveeSchema || app.Migrations.Any(m => m.AddsLeveeSchema);
         var jobsByMigration = app.ToolInstallsJobs || app.Migrations.Any(m => m.InstallsJobs);
         List<string> did = [];
         await owner.ExecuteAsync(string.Join("\n",
             OwnerSetup.Roles([AppRole, .. app.Jobs ? [JobsRole] : Array.Empty<string>()]),
-            leveeByMigration ? "" : OwnerSetup.LeveeSchema(state, Schema),
-            app.Jobs && !jobsByMigration ? OwnerSetup.JobsSchema(state) : ""), ct);
+            leveeByMigration ? "" : OwnerSetup.LeveeSchema(Schema),
+            app.Jobs && !jobsByMigration ? OwnerSetup.JobsSchema() : ""), ct);
         if (!leveeByMigration)
         {
             did.Add(state.LeveeSchema ? "Levee's schema up to date" : "Levee's schema made");

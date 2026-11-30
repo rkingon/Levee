@@ -11,7 +11,9 @@ public static class LeveeJobsSchema
 {
     /// <summary>
     /// Oxbow's tables, Levee's guard on them, and the job table named for processes' keys: run by the owner after
-    /// <c>LeveeSchema.Create(schema)</c>, in the same migration, as <c>dotnet levee db schema --jobs</c> prints both.
+    /// <c>LeveeSchema.Create(schema)</c>, in the same migration, as <c>dotnet levee db schema --jobs</c> prints both. Safe to
+    /// run again, as <c>LeveeSchema.Create</c> is: each of Oxbow's migrations runs only where the version Oxbow records is
+    /// below it, so tables already installed are kept, and older ones are migrated to this release's version.
     /// </summary>
     public static string Create(string schema = "public") => OxbowSql.Create(schema);
 
