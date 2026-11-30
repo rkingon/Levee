@@ -504,6 +504,16 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   by guess. Docker missing or not running fails the run with its `Fix:`; a connection string a Host has is its own;
   `--no-database` opts out and `--reset-database` removes the container and its volume first
   ([Postgres](docs/postgres.md#in-development), [the decision](docs/decisions/dev-provisions-a-database.md)).
+- **The app's first migration applies after `dev`.** On a database a fresh `dotnet levee dev` had made Levee's schema
+  and Oxbow's tables in, the documented first migration (`migrationBuilder.AddLeveeSchema()`) failed with `function
+  levee_scope already exists`. `LeveeSchema.Create` (`AddLeveeSchema`, `db schema`) and `LeveeJobsSchema.Create`
+  (`db schema --jobs`) are now safe to run where their objects are: functions `create or replace`, tables and indexes
+  `if not exists`, then `Upgrade` as before, and each of Oxbow's migrations only past the version Oxbow records. Run
+  twice they leave the catalog once left, keep every row and rewrite no table, and over an earlier release's
+  installation `Create` upgrades it as `Upgrade` does. dev and `Levee.Testing` run the same definitions every time;
+  dev's refusal of such a migration (`--reset-database`) is gone. A Tool runs `LeveeJobsSchema.Create()` every deploy
+  rather than checking Oxbow's version first ([Postgres](docs/postgres.md#setup-as-the-owner),
+  [the decision](docs/decisions/levee-schema-made-again.md)).
 - **A Host with no connection string refuses to start with a `Fix:`** naming `ConnectionStrings:Postgres` or
   `ConnectionStrings:Jobs`, pointing at `dotnet levee dev` in Development and the `db` commands elsewhere, rather than
   Npgsql's `ArgumentNullException`: the context's connection is checked with the rest at start

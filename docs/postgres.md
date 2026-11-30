@@ -17,7 +17,7 @@ A migration, run by the owner, that makes Levee's schema and gives each table it
 ```csharp
 protected override void Up(MigrationBuilder migrationBuilder)
 {
-    migrationBuilder.AddLeveeSchema(); // Levee's functions and its audit, once
+    migrationBuilder.AddLeveeSchema(); // Levee's functions and its audit, made where they're missing
     migrationBuilder.CreateTable("notes", table => new
     {
         Id = table.Column<Guid>(type: "uuid"),
@@ -118,9 +118,14 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   its children by their key to it, isolated on that column, with no copy of the scope. [Aggregates](aggregates.md) has the
   mapping and what a save does.
 - **Append-only.** `MakeAppendOnly(table)` refuses every update and delete on a table of the app's own, whoever asks.
+- **Made again.** `LeveeSchema.Create` (`AddLeveeSchema`, `db schema`) and `LeveeJobsSchema.Create` (`db schema --jobs`)
+  are safe to run where their objects are already there: what's there is kept, never dropped or rewritten, and what's
+  missing is made, so run twice they leave what running once did. Oxbow's migrations run only past the version Oxbow
+  records. So the app's first migration applies over a database `dotnet levee dev` made Levee's schema in before it had
+  one, and a Tool runs `LeveeJobsSchema.Create` every deploy. Over an installation from an earlier release, `Create` does
+  what `Upgrade` does; it never refuses one.
 - **Upgrading.** An installation from an earlier release runs `migrationBuilder.UpgradeLeveeSchema()`
-  (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. `db schema` prints a fresh
-  installation, not an upgrade. The upgrade names Oxbow's job table (`public.oxbow_job`) for processes' keys where it's
+  (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. The upgrade names Oxbow's job table (`public.oxbow_job`) for processes' keys where it's
   there; one configured otherwise (another schema or prefix) is named by `LeveeSchema.ProcessJobTable(jobs)`. Until an
   installation from before 0.0.1-alpha.5.1 is upgraded, a Host that registers a billed vendor action doesn't start, its
   message naming this fix.
@@ -131,26 +136,15 @@ A Tool runs the same definitions the tool prints, from the packages, never a cop
 SQL, which a Levee upgrade wouldn't refresh: Levee's schema by `LeveeSchema.Create` and `Upgrade` (in a migration,
 `AddLeveeSchema` and `UpgradeLeveeSchema`), Oxbow's side by `LeveeJobsSchema.Create` and `Upgrade` (`Levee.Oxbow`, after
 Levee's), and on every deploy the grants, Levee's first, since they reset the app's role, then the queue's, in one
-transaction. After its migrations, Oxbow's side is made the first time and brought up to the release after:
+transaction. After its migrations, Oxbow's side, made the first time and brought up to the release after:
 
 <!-- snippet: tool-jobs-schema -->
 ```csharp
-// Oxbow's tables, Levee's guard on them, the job table named for processes' keys: made once. After that, Oxbow's own
-// migrations from the version installed, then Levee's guard brought up to this release over what they made.
-string jobsSchema;
-await using (var installed = new NpgsqlCommand("select to_regclass('public.oxbow_migration') is not null", connection))
+// Oxbow's tables, Levee's guard on them, the job table named for processes' keys, every deploy: installed the first
+// time, and after that Oxbow's migrations past the version installed, with Levee's guard brought up to this release.
+await using (var jobsSchema = new NpgsqlCommand(LeveeJobsSchema.Create(), connection))
 {
-    jobsSchema = (bool)(await installed.ExecuteScalarAsync(ct))! ? "" : LeveeJobsSchema.Create();
-}
-if (jobsSchema.Length == 0)
-{
-    await using var version = new NpgsqlCommand("select coalesce(max(version), 0) from public.oxbow_migration", connection);
-    var at = (int)(await version.ExecuteScalarAsync(ct))!;
-    jobsSchema = string.Join("\n", OxbowSchema.GetMigrations(at).Select(m => m.Sql)) + "\n" + LeveeJobsSchema.Upgrade();
-}
-await using (var apply = new NpgsqlCommand(jobsSchema, connection))
-{
-    await apply.ExecuteNonQueryAsync(ct);
+    await jobsSchema.ExecuteNonQueryAsync(ct);
 }
 ```
 <!-- end-snippet -->
@@ -188,6 +182,11 @@ database up one way:
   not yet applied; then the job table named and `db grants app --jobs-role jobs`. A step that's done is done again
   harmlessly, so a rerun brings the database up to the code. What the app's migrations or its Tool make (`AddLeveeSchema()`, `LeveeSchema.Create`,
   `LeveeJobsSchema.Create`, Oxbow's migrations) dev leaves to them.
+- **The first migration after dev.** A fresh scaffold has no migration, so its first `dev` makes Levee's schema and
+  Oxbow's tables itself. The app's first migration still calls `AddLeveeSchema()` (and, if it installs Oxbow's tables,
+  `LeveeJobsSchema.Create()`), as it must for production: the next `dev` applies it over what's there, which it keeps
+  ([made again](#setup-as-the-owner)), with no `--reset-database`. Oxbow's own migrations from version 0
+  (`OxbowSchema.GetMigrations(0)`) aren't safe to run again; `LeveeJobsSchema.Create()` is what a migration runs.
 - **Each Host** is given `ConnectionStrings__Postgres` as `app` and, with jobs, `ConnectionStrings__Jobs` as `jobs`, never
   the owner. A Host with a connection string of its own (its appsettings, user secrets, launch profile or the
   environment) keeps it, and `--no-database` provisions nothing. Docker missing or not running fails the run with the fix.
@@ -226,7 +225,8 @@ internal sealed class DesignTimeAppDbContext : IDesignTimeDbContextFactory<AppDb
 <!-- end-snippet -->
 
 Then each change to the model is a migration, with the policy of each table it adds written into it
-(`EnableScopeIsolation`, as [above](#you-write); the first also `AddLeveeSchema()`):
+(`EnableScopeIsolation`, as [above](#you-write); the first also `AddLeveeSchema()`, though `dotnet levee dev` made Levee's
+schema before it, [in development](#in-development)):
 
 ```sh
 dotnet ef migrations add Notes --project src/Acme.Billing.Adapters --startup-project src/Acme.Billing.Adapters

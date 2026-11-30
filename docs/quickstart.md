@@ -51,6 +51,11 @@ provider), and its pages send operations as that member. Nothing needs configuri
 `ConnectionStrings:Postgres` gets the development database, one that has its own keeps it, and outside Development a Host
 with none refuses to start, saying which setting to set ([Postgres](postgres.md#in-development)).
 
+The scaffold has no migration yet, so that first `dev` makes Levee's schema and Oxbow's tables itself. The app's first
+migration still starts with `migrationBuilder.AddLeveeSchema()`, as production needs, then its tables and their policies
+([Migrations](postgres.md#migrations)); the next `dotnet levee dev` applies it over the database it made, keeping what's
+in it: `AddLeveeSchema` makes only what's missing.
+
 ## The CLI
 
 Inside the app, in order, each line as written:
