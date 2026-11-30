@@ -633,6 +633,9 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   `Microsoft.Bcl.Cryptography`, which LEVEE008 refused in a Web. The BCL's out-of-band packages (`Microsoft.Bcl.*`) are
   admitted with the framework that brings them, and the docs' web builds the production sign-in `docs/web.md` documents
   (its cookie with OpenID Connect; the Host's `JwtBearer`).
+- **`dotnet levee dev`'s build starts no build server** (`-nodeReuse:false --disable-build-servers`, as every other build
+  the tool runs): on Linux one it started kept the build's output open, so dev waited on it and never reached its Hosts.
+- **The site's llms check reads a code span that wraps onto the next line as code,** not as prose holding HTML.
 
 ## 0.0.1-alpha.5.1 (2026-11-30)
 
