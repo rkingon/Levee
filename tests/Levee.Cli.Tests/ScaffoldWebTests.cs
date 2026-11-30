@@ -131,7 +131,7 @@ public sealed class ScaffoldWebTests : IDisposable
             "-xml", results], _steps.Next("web tests"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
         var ran = XDocument.Load(results).Descendants("test").ToList();
-        Assert.Equal(15, ran.Count);
+        Assert.Equal(16, ran.Count);
         Assert.All(ran, t => Assert.Equal("Pass", (string?)t.Attribute("result")));
 
         if (Node() is { } why)

@@ -26,7 +26,8 @@ internal static partial class NewApp
         var webs = choices.Webs ?? [];
         foreach (var web in webs)
         {
-            GenerateWeb.Write(WebApp.Find(root, web), web, isPublic: false, output);
+            // A Host that serves no HTTP makes no members from a request, so a web would sign in as no one it knows.
+            GenerateWeb.Write(WebApp.Find(root, web), web, isPublic: !choices.Shape.Http, output);
         }
 
         var cd = Shell.Quote(Path.GetRelativePath(workingDirectory, root));

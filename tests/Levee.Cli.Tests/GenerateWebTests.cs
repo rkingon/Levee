@@ -58,9 +58,14 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains("the Levee__Platform environment variable", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("web.UseSetting(\"Levee:Platform\", ", Read("tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
         // Signed in for development, with the Host authenticating what the web forwards.
-        Assert.Contains("authentication.AddLeveeDevelopmentSignIn();", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        // The sign-in's fields are the app's, the claims its Host's Authentication.Principal reads: nothing of Levee's names them.
+        Assert.Contains("authentication.AddLeveeDevelopmentSignIn(new(\"sub\", \"Subject\", \"ada\"), new(\"tenant\", \"Tenant\", \"acme\"));", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("http.User.FindFirstValue(\"tenant\")", Read("src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeDevelopmentSignIn();", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
-        Assert.Contains("await http.GetTokenAsync(\"access_token\")", Read("src", "Acme.Billing.Web", "ForwardCredentials.cs"), StringComparison.Ordinal);
+        // Only a caller who signed in has a token to send: asking with no sign-in registered (published, before the identity
+        // provider is wired) throws.
+        Assert.Contains("accessor.HttpContext is { User.Identity.IsAuthenticated: true } http && await http.GetTokenAsync(\"access_token\")", Read("src", "Acme.Billing.Web", "ForwardCredentials.cs"), StringComparison.Ordinal);
+        Assert.Contains("Published_before_the_identity_provider_is_wired_a_caller_who_didnt_sign_in_is_sent_as_no_one", Read("tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
         Assert.Contains("authentication.AddLeveeDevelopment();", Read("src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("app.UseAuthentication();\napp.MapLeveeOperations(Authentication.Principal);", Read("src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("(\"member\", Member member) when", Read("src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
@@ -184,6 +189,18 @@ public sealed class GenerateWebTests : IDisposable
         var program = Read("src", "Acme.Billing.Site", "Program.cs");
         Assert.Contains("options => options.IdempotencyKeys = false", program, StringComparison.Ordinal);
         Assert.DoesNotContain("ForwardCredentials", program, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_web_of_an_app_whose_Host_serves_no_HTTP_is_written_with_no_sign_in()
+    {
+        var (code, _, error) = await Run(_dir, "new", "Acme.Billing", "--surface", "mcp", "--web", "Site", "--no-build");
+
+        Assert.Equal((0, ""), (code, error));
+        var program = Read("src", "Acme.Billing.Site", "Program.cs");
+        Assert.DoesNotContain("AddLeveeDevelopmentSignIn", program, StringComparison.Ordinal);
+        Assert.DoesNotContain("ForwardCredentials", program, StringComparison.Ordinal);
+        Assert.DoesNotContain("/_levee/sign-in", Read("tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
     }
 
     [Fact]
