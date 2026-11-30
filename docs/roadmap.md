@@ -76,3 +76,12 @@ hold only a project that references it.
 - **`dotnet levee generate live <Page> --from <Subscription>`:** a live page over a subscription the app adds after
   its webs, whole and tested: the list, the stream pushing it, the page following it.
 - **Product events' `ui` field:** the page's route template and the htmx trigger a request came from.
+
+## 0.0.1-alpha.7
+
+- **A component's images are the component's.** An image beside a `.razor` component (`Features/Tickets/TicketCard.razor`,
+  `empty-state.png`) is built by Vite like a script (hashed, compressed, a few widths in modern formats, in the manifest),
+  and the component gains a typed member for it (`TicketCard.Images.EmptyState`, carrying its URL, variants and intrinsic
+  size), so a renamed or deleted image fails the build wherever it's used. `<Picture>` renders it (`<picture>`, `srcset`,
+  `sizes`, `width` and `height`, so nothing shifts as it loads); an `<img src>` naming a co-located file by hand is
+  refused with a LEVEE id and its `Fix:`. A shared Web project's images reach every web, as its elements do.
