@@ -267,7 +267,9 @@ declare global {
 - **Levee's own** are `LeveeEvents`: a toast is `Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))`,
   shown by the layout's `<levee-toasts>`, its `Kind` the toast's `data-kind`.
 - **Written as the web compiles,** by Levee's generator and copied into `ui/.levee` with the runtime, never committed:
-  `tsconfig.base.json` includes it, so `tsc` checks a listener against the server's record.
+  `tsconfig.base.json` includes it, so `tsc` checks a listener against the server's record. The web's build runs that
+  check, once the compile has written the events, so `event.detail.titel` for a record's `Title` fails `dotnet build`,
+  `dotnet levee check` and `dotnet publish` ([Scripts as elements](#scripts-as-elements)).
 
 ## Several webs, and the shared Web project
 
@@ -342,7 +344,8 @@ pnpm. Development installs as you would by hand (`pnpm install`), bringing the l
 added; a publish installs exactly what it says.
 
 `dotnet publish` builds the assets: the package's `LeveeWebBuildUi` target installs from the lockfile
-(`pnpm install --frozen-lockfile` at the root, once for every web a build publishes) and runs the web's own
+(`pnpm install --frozen-lockfile` at the root, once for every web a build publishes), checks the web's TypeScript
+(`tsc --noEmit -p ui/tsconfig.json`, since Vite strips types without checking them) and runs the web's own
 `vite build` into `wwwroot/dist`, whose files are named for their content and served cached for good. A Dockerfile with
 a Node stage of its own sets `LeveeWebSkipUi=true` and copies `wwwroot/dist` in; that stage installs at the root, from
 its `package.json`, `pnpm-workspace.yaml` and `pnpm-lock.yaml` (`corepack enable`, then
@@ -456,6 +459,17 @@ packages (Vite's parser), again only when a script changed. Without Node.js on t
 packages are installed, it warns that they didn't run (`LeveeWebScripts`) and says how to fix it, and
 `dotnet levee check` isn't green until they have; `<LeveeWebCheckScripts>false</LeveeWebCheckScripts>` turns them off
 for a web whose scripts something else holds (its own `vite build` in CI).
+
+The same build typechecks them: `tsc --noEmit -p ui/tsconfig.json`, with the web's own TypeScript from its packages,
+after the compile has written the web's events (`ui/.levee/events.d.ts`), so a listener is held to the record the server
+sends now. Each error is TypeScript's, at its file and line (`x-saved.ts(6,39): error TS2551: Property 'titel' does not
+exist on type '{ readonly title: string; }'. Did you mean 'title'?`), with no LEVEE id; `dotnet levee check` lists them
+beside Levee's findings and isn't green until they're gone, and `dotnet publish` runs it before `vite build`. It runs
+again only when what it reads changed (the scripts, `ui/tsconfig.json`, the events), is turned off with the script
+rules, and, like them, warns (`LeveeWebScripts`) when it can't run: no `typescript` among the web's packages, or no
+`ui/tsconfig.json`. The scaffold's `tsconfig.json` extends `.levee/tsconfig.base.json`, which is `strict` (with
+`noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`), and an event's detail is typed member by member, so a
+misspelled member is an error, not an `any`.
 
 ## Libraries in an element
 
@@ -728,10 +742,13 @@ Two things the browser does for a web that asks, on by default, with nothing for
 
 - **What changes, cross-fades.** Every swap htmx makes (a morph, a boosted navigation, a fragment) runs as a view
   transition (`document.startViewTransition`) where the browser has one, and a navigation from one page to another does
-  too, by the theme's `@view-transition { navigation: auto; }`. Neither runs for a reader whose system asks for less
-  motion (`prefers-reduced-motion`), and a browser without them changes the page at once, as before. One swap that
-  shouldn't animate (a list a stream refreshes every second) says `transition:false` in its `hx-swap`; a web turns them
-  all off with `LeveeWebOptions.ViewTransitions`.
+  too, by `@view-transition { navigation: auto; }`, which `<ViteAssets />` writes inline as the head's first rule: the
+  page a navigation arrives at has to have opted in by its first render, or Chromium skips the transition the page it
+  left started, so the opt-in is never a stylesheet's, which may not have loaded by then. Neither runs for a reader
+  whose system asks for less motion (`prefers-reduced-motion`), and a browser without them changes the page at once, as
+  before. One swap that shouldn't animate (a list a stream refreshes every second) says `transition:false` in its
+  `hx-swap`; a web turns them all off with `LeveeWebOptions.ViewTransitions`, and `<ViteAssets />` then writes no
+  opt-in, only `<meta name="levee-view-transitions" content="off">` for the runtime.
 - **The next page is fetched as the reader reaches for it.** `<ViteAssets />` writes the page's speculation rules: a
   same-origin link is prefetched as the pointer rests on it, or it's pressed (`moderate`), so the page it goes to is
   there by the click. Never a link marked `data-no-prefetch` or inside one, which is how a link that does something as
@@ -947,6 +964,8 @@ Before the identity provider is wired, Development has a stand-in for both sides
 - **The web:** `AddAuthentication().AddLeveeDevelopmentSignIn()` and `app.MapLeveeDevelopmentSignIn()`.
   `/_levee/sign-in` asks who you are, a subject and a tenant, no password, and signs you in with a cookie holding a
   Development token, which `ForwardCredentials` forwards as it would the provider's. `POST /_levee/sign-out` signs out.
+  The cookie is named for the web (`.Levee.DevelopmentSignIn.<ApplicationName>`): an app's webs all run on localhost in
+  development, where a browser sends each the cookies the others set, so signing into one never signs you out of another.
 - **The Host:** `AddAuthentication().AddLeveeDevelopment()` and `app.UseAuthentication()` before `MapLeveeOperations`:
   a Development token is the caller, with the claims `sub` and `tenant`, so an operation a member may send runs as them,
   in their tenant only, as the scaffold's `AccessPolicy` grants it.
@@ -965,6 +984,9 @@ Blazor's `<AntiforgeryToken />`. Without it, or with one no longer valid, the re
 - **A sign-in mid-page** hands the page a token for its new caller: `HttpContext.RotateAntiforgery(user)` in the
   endpoint that signed in, so the next request isn't refused.
 - **A post from elsewhere** (a payment provider's return) is an endpoint that says so, `DisableAntiforgery()`.
+- **Each web's cookie is its own,** `.Levee.Antiforgery.<ApplicationName>` (`IHostEnvironment.ApplicationName`), so two
+  webs on localhost, whose key rings differ, never read each other's token. A web that names the cookie itself
+  (`AddAntiforgery(o => o.Cookie.Name = ...)`) keeps its name.
 - **The key ring** that protects the tokens and the sign-in's cookie is the web's own state, kept where it composes,
   so every instance reads the same keys and a restart doesn't sign anyone out:
 
@@ -1106,9 +1128,10 @@ declare global {
   ([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments);
   [the decision](decisions/web-htmx-is-typed.md)), what a component shows loaded before it renders, never awaited in
   `OnInitializedAsync` ([LEVEE036](rules.md#levee036-a-component-loads-what-it-shows-before-it-renders);
-  [the decision](decisions/web-fragments-load-first.md)), and the scripts' rules, LEVEE026 and LEVEE028 to LEVEE033, above. In
-  Levee's Vite plugin, as Vite serves and `vite build` and `dotnet publish` bundle: the scripts' rules again, and a
-  page's budget, LEVEE034, which only a bundle can measure.
+  [the decision](decisions/web-fragments-load-first.md)), the scripts' rules, LEVEE026 and LEVEE028 to LEVEE033, and
+  the web's TypeScript, `tsc` against the events the build wrote, above; `dotnet publish` checks its TypeScript again
+  before `vite build`. In Levee's Vite plugin, as Vite serves and `vite build` and `dotnet publish` bundle: the scripts'
+  rules again, and a page's budget, LEVEE034, which only a bundle can measure.
 - **At start:** Node.js present and new enough, pnpm (or corepack) when the web's packages are installed, the web's Vite
   project where it's looked for, and, outside Development,
   Vite's manifest with every file it links ([startup checks](reference/startup-checks.md#webs)); and no Development

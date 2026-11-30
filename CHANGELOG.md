@@ -187,11 +187,11 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
 ### Levee.Web, what the browser does itself
 - View transitions, on by default: every swap htmx makes (a morph, a boosted navigation, a fragment) runs as one where
   the browser has `document.startViewTransition` (`htmx.config.globalViewTransitions`; one swap opts out with
-  `transition:false`), and a navigation between pages by `theme.css`'s `@view-transition { navigation: auto; }`. Neither
-  for a reader who asked for less motion (`prefers-reduced-motion`: the swap's `htmx:beforeTransition` is cancelled, the
-  stylesheet's rule is inside `@media (prefers-reduced-motion: no-preference)`). `LeveeWebOptions.ViewTransitions = false`
-  turns both off: `<ViteAssets />` writes `<meta name="levee-view-transitions" content="off">`, which the runtime reads,
-  and `@view-transition { navigation: none; }` after the stylesheet.
+  `transition:false`), and a navigation between pages by `@view-transition { navigation: auto; }`, which `<ViteAssets />`
+  writes inline as the head's first rule ([from the trial](#from-the-alpha6-trial)). Neither for a reader who asked for
+  less motion (`prefers-reduced-motion`: the swap's `htmx:beforeTransition` is cancelled, the opt-in is inside
+  `@media (prefers-reduced-motion: no-preference)`). `LeveeWebOptions.ViewTransitions = false` turns both off:
+  `<ViteAssets />` writes no opt-in, and `<meta name="levee-view-transitions" content="off">`, which the runtime reads.
 - Speculation rules, on by default: `<ViteAssets />` writes a `<script type="speculationrules">` prefetching same-origin
   links as the pointer rests on them (`moderate`), never a link marked `data-no-prefetch` (or inside one), one htmx sends
   with another verb (`hx-post`, `hx-put`, `hx-patch`, `hx-delete`) or one it boosts. `LeveeWebOptions.Prefetch`
@@ -323,6 +323,29 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   `LeveeWebScripts` warning says the rules didn't run and how to fix it, and `dotnet levee check` names the web as
   incomplete until they have; `<LeveeWebCheckScripts>false</LeveeWebCheckScripts>` turns them off. LEVEE034, a page's
   budget, needs the bundle, so it stays `vite build`'s and `dotnet publish`'s, as its docs say.
+- **A web's build typechecks its scripts.** `e.detail.titel` (for a record's `Title`) passed `dotnet build`,
+  `dotnet levee check` and `dotnet publish`, and the toast showed "undefined": only a separate `tsc --noEmit` caught it,
+  though Levee writes the `.d.ts` it failed against. Levee.Web's `LeveeWebCheckTypes` target runs
+  `tsc --noEmit -p ui/tsconfig.json` with the web's own TypeScript (`ui/types.js`, run from the package), after the
+  compile has written `ui/.levee/events.d.ts`, so a listener is held to the server's record as it is now; again only when
+  what it reads changed (`obj/levee-web-types.checked`). Each error is TypeScript's, an MSBuild error at its file, line and
+  column with its `TS` code, no LEVEE id. `dotnet levee check` lists them as findings (`TS2551 (1), a web's TypeScript`)
+  and its verdict says the web's TypeScript has errors; `dotnet publish`'s `LeveeWebBuildUi` runs it before `vite build`
+  and stops there. Off with the script rules (`LeveeWebCheckScripts=false`) and quiet when they are (no Node.js, no
+  packages); a web with packages but no `typescript`, or no `ui/tsconfig.json`, is warned (`LeveeWebScripts`), so check
+  isn't green. The scaffold's and samples' `tsconfig.json` extend `.levee/tsconfig.base.json`, `strict`, and an event's
+  detail is typed member by member, so a misspelled member is an error; the scaffold's web test misspells one and sees
+  the build and the publish fail.
+- **Each web's cookies are its own.** Signing into Admin signed Portal out in the same browser: both on localhost, where a
+  browser sends a host's cookies to every port, with one cookie name. The Development sign-in's cookie is
+  `.Levee.DevelopmentSignIn.<ApplicationName>` and `AddLeveeWeb`'s antiforgery cookie `.Levee.Antiforgery.<ApplicationName>`
+  (`IHostEnvironment.ApplicationName`, anything a cookie name can't hold made `-`), where they were one name for every
+  web, and ASP.NET's, named for the key ring. A name the app sets itself stays; they're the only cookies Levee.Web sets.
+- **A navigation's view transition opts in first.** In Chromium the page a navigation left started its transition and the
+  page it arrived at skipped it; the trial's fix was an opt-in early in the head. `<ViteAssets />` writes
+  `<style>@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}</style>` before anything
+  else, when `LeveeWebOptions.ViewTransitions` is on, and `theme.css`'s copy (with the rule that undid it) is gone. A
+  browser test holds a navigation's and a boosted one's transitions finishing, not skipped, in Chromium and WebKit.
 - **The script rules hold however a global is reached:** LEVEE033 a listener on `const d = document`, `document.body`'s
   name or `this.ownerDocument`; LEVEE032 `fetch` by another name (`const get = globalThis.fetch`,
   `const { fetch: get } = window`, an alias of an alias) or passed on (`run(window.fetch)`, `window.fetch.bind(...)`);
