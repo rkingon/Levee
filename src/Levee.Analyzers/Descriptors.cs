@@ -380,7 +380,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebInteractive = Rule(
         "LEVEE025", "A web renders on the server, statically",
-        "{0} makes this web interactive ({1}), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render the component statically (no @rendermode, no AddInteractive*Components or AddInteractive*RenderMode, no blazor.web.js); give what needs the browser a light-DOM element around the server's markup (ui/src/elements/<your-tag>.ts, export default class <YourTag> extends LeveeElement), and what changes after the first paint is a fragment (a component marked [Fragment(\"/<your-route>\")]) that <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> fetches and <HxForm> posts to");
+        "{0} makes this web interactive ({1}), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render the component statically (no @rendermode, no AddInteractive*Components or AddInteractive*RenderMode, no blazor.web.js); give what needs the browser a light-DOM element around the server's markup (ui/src/elements/<your-tag>.ts, export default class <YourTag> extends LeveeElement), and what changes after the first paint is a fragment (a component marked [Fragment(\"/<your-route>\")]) that <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> fetches, or one marked Method = FragmentMethod.Post that <HxForm Post=\"@<YourFragment>.For(<YourRouteValues>)\"> posts to");
 
     public static readonly DiagnosticDescriptor WebStreamRendering = Rule(
         "LEVEE025", "A web renders on the server, statically",

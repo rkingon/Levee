@@ -517,6 +517,21 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   library's included.
 - `dotnet levee dev` runs from the app's real path, as `check` does: through a link (macOS's `/tmp` and `/var`) Razor
   named a web's components by a path the build didn't share, and its webs didn't compile.
+- **A rule's `Fix:` fits the code it fixes, not only the compiler.** A trial pasted LEVEE035's `<HxForm Post="@PingAnswer.For()">`
+  for a GET fragment: it built, and the request was answered 405. LEVEE035 now shows the one component that sends what
+  the fragment answers, never a list: a GET fragment's `<HxRegion Get=...>`; a POST one's `<HxForm Post=...>` in place
+  of a `<form>`, `<HxButton Post=...>` of a `<button>`, either elsewhere; a target, trigger or swap read beside the
+  request its element sends; where no fragment answers the URL, the request written chooses and the fragment is a
+  placeholder. `sse-connect` is told `<HxLive Stream=...>` with the path it wrote, `sse-swap` a region's `Push` or a feed's
+  `Html` and the `SseEvent` of the name it wrote, and htmx written on an `Hx` component to remove it. The Vite rules'
+  code declares what it uses where it's pasted: LEVEE031 clones `this.querySelector('template')`; LEVEE032 imports
+  `htmx` from `'levee'`, reads `this.dataset.url` and targets `this`, and follows what the element did (a fetch that
+  sends, or `sendBeacon`, posts to a `Method = FragmentMethod.Post` fragment; an `EventSource` or `WebSocket` follows the
+  page's stream); LEVEE033 passes `this.signal` in an element and, outside one, takes the calling connection's signal as
+  a parameter; LEVEE028's library calls (`Chart.register`) are `docs/rules.md`'s, not the message's; LEVEE025's form
+  posts to a POST fragment. `MessageTests` pastes LEVEE035's Fix, builds it and renders the component with the URL it
+  pasted, asserting the request's method is the fragment's; `checks.test.js` pastes each Vite rule's code into an
+  element and type-checks it with `tsc` against the runtime's types.
 
 ## 0.0.1-alpha.5.1 (2026-11-30)
 

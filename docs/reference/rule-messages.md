@@ -286,7 +286,7 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ## LEVEE025: A web renders on the server, statically
 
 ```text wrap
-… makes this web interactive (…), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render the component statically (no @rendermode, no AddInteractive*Components or AddInteractive*RenderMode, no blazor.web.js); give what needs the browser a light-DOM element around the server's markup (ui/src/elements/<your-tag>.ts, export default class <YourTag> extends LeveeElement), and what changes after the first paint is a fragment (a component marked [Fragment("/<your-route>")]) that <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"> fetches and <HxForm> posts to
+… makes this web interactive (…), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render the component statically (no @rendermode, no AddInteractive*Components or AddInteractive*RenderMode, no blazor.web.js); give what needs the browser a light-DOM element around the server's markup (ui/src/elements/<your-tag>.ts, export default class <YourTag> extends LeveeElement), and what changes after the first paint is a fragment (a component marked [Fragment("/<your-route>")]) that <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"> fetches, or one marked Method = FragmentMethod.Post that <HxForm Post="@<YourFragment>.For(<YourRouteValues>)"> posts to
 ```
 
 ```text wrap

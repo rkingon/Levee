@@ -107,9 +107,17 @@ pasted with one in it builds by accident. A Fix never shows a name from Levee's 
 and never writes `...` or `…` for code: both build in the docs' app and nowhere else. A type's own parameter, as the API
 declares it (`Fragment<TData>`, `IAdapters<TPort>`), names the API, not code to paste.
 
+A Fix must fit the code it fixes, not just compile: pasted, it does what the code meant. Where the diagnostic knows
+enough to choose (the fragment's method, the element a request is on, whether a listener is in an element), the Fix shows
+the one shape that fits, never a list with the wrong one first; a choice the code can't settle is said as when each
+applies. Its code declares what it uses where it's pasted (`this.signal` in an element, `import { htmx } from 'levee'`),
+or is a placeholder. A secondary pattern (a library's own call, what's enhancing rather than rendering) is the rule's
+section in `docs/rules.md`, not the message's.
+
 `MessageTests` holds every Fix to this, the descriptors' and those a report site writes into a hole, and pastes the Fix a
-real diagnostic shows for a set of rules back into the code to show it builds clean; `checks.test.js` does the same for
-the Vite rules.
+real diagnostic shows for a set of rules back into the code to show it builds clean, and, for LEVEE035, renders the
+pasted component to show it sends the request its fragment answers; `checks.test.js` does the same for the Vite rules,
+type-checking what it pasted against the runtime's types with `tsc`.
 
 ## Generated pages
 
