@@ -1,0 +1,62 @@
+using Examples.Adapters;
+using Levee.EntityFrameworkCore;
+using Levee.Oxbow;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace Examples.Tool;
+
+/// <summary>The owner's work, before the app runs: the database's migrations, Oxbow's side, then each role's grants, every deploy.</summary>
+public static class OwnerWork
+{
+    /// <param name="owner">The schema owner's connection: the Tool runs as the owner, never the app's role.</param>
+    /// <param name="app">The app's runtime role.</param>
+    /// <param name="jobs">The role that works the queue.</param>
+    public static async Task RunAsync(string owner, string app, string jobs, string[] args, CancellationToken ct)
+    {
+        using (LeveeOwner.Run())
+        {
+            await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
+            await db.Database.MigrateAsync(ct);
+        }
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(ct);
+
+        // begin-snippet: tool-jobs-schema
+        // Oxbow's tables, Levee's guard on them, the job table named for processes' keys: made once, brought up to this release after.
+        await using (var installed = new NpgsqlCommand("select to_regclass('public.oxbow_job') is not null", connection))
+        await using (var jobsSchema = new NpgsqlCommand((bool)(await installed.ExecuteScalarAsync(ct))! ? LeveeJobsSchema.Upgrade() : LeveeJobsSchema.Create(), connection))
+        {
+            await jobsSchema.ExecuteNonQueryAsync(ct);
+        }
+        // end-snippet
+
+        // begin-snippet: tool-grants
+        // Levee's grants reset the app's role to its allow-list, so Oxbow's follow them, in the same transaction: both hold, or
+        // neither. Each is the Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool
+        // once printed.
+        await using (var grant = await connection.BeginTransactionAsync(ct))
+        {
+            await using var grants = new NpgsqlCommand($"{LeveeSchema.Grants(app)}\n{LeveeJobsSchema.Grants(app, jobs)}", connection, grant);
+            await grants.ExecuteNonQueryAsync(ct);
+            await grant.CommitAsync(ct);
+        }
+        // end-snippet
+
+        // begin-snippet: tool-first-operator
+        // The first operator, before any exists to add one through the platform: the owner's own write, in its own transaction.
+        // Row-level security binds the owner too (Levee forces it), and only the platform writes the operators every scope
+        // reads, so the transaction is held across scopes first. Every later operator is added through an operation.
+        if (args is ["first-operator", var subject])
+        {
+            await using var seed = await connection.BeginTransactionAsync(ct);
+            await LeveeOwner.AcrossScopesAsync(seed, ct);
+            await using var insert = new NpgsqlCommand(
+                $"insert into {AppDbContext.OperatorsTable} (\"Id\", \"Subject\", \"AddedAt\") values (gen_random_uuid(), $1, now()) on conflict (\"Subject\") do nothing",
+                connection, seed) { Parameters = { new() { Value = subject } } };
+            await insert.ExecuteNonQueryAsync(ct);
+            await seed.CommitAsync(ct);
+        }
+        // end-snippet
+    }
+}

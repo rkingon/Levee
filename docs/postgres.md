@@ -131,20 +131,29 @@ A Tool runs the same definitions the tool prints, from the packages, never a cop
 SQL, which a Levee upgrade wouldn't refresh: Levee's schema by `LeveeSchema.Create` and `Upgrade` (in a migration,
 `AddLeveeSchema` and `UpgradeLeveeSchema`), Oxbow's side by `LeveeJobsSchema.Create` and `Upgrade` (`Levee.Oxbow`, after
 Levee's), and on every deploy the grants, Levee's first, since they reset the app's role, then the queue's, in one
-transaction:
+transaction. After its migrations, Oxbow's side is made the first time and brought up to the release after:
+
+<!-- snippet: tool-jobs-schema -->
+```csharp
+// Oxbow's tables, Levee's guard on them, the job table named for processes' keys: made once, brought up to this release after.
+await using (var installed = new NpgsqlCommand("select to_regclass('public.oxbow_job') is not null", connection))
+await using (var jobsSchema = new NpgsqlCommand((bool)(await installed.ExecuteScalarAsync(ct))! ? LeveeJobsSchema.Upgrade() : LeveeJobsSchema.Create(), connection))
+{
+    await jobsSchema.ExecuteNonQueryAsync(ct);
+}
+```
+<!-- end-snippet -->
 
 <!-- snippet: tool-grants -->
 ```csharp
 // Levee's grants reset the app's role to its allow-list, so Oxbow's follow them, in the same transaction: both hold, or
 // neither. Each is the Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool
 // once printed.
-await using var connection = new NpgsqlConnection(owner);
-await connection.OpenAsync();
-await using (var grant = await connection.BeginTransactionAsync())
+await using (var grant = await connection.BeginTransactionAsync(ct))
 {
-    await using var grants = new NpgsqlCommand($"{LeveeSchema.Grants("app")}\n{LeveeJobsSchema.Grants("app", "jobs")}", connection, grant);
-    await grants.ExecuteNonQueryAsync();
-    await grant.CommitAsync();
+    await using var grants = new NpgsqlCommand($"{LeveeSchema.Grants(app)}\n{LeveeJobsSchema.Grants(app, jobs)}", connection, grant);
+    await grants.ExecuteNonQueryAsync(ct);
+    await grant.CommitAsync(ct);
 }
 ```
 <!-- end-snippet -->
@@ -315,13 +324,13 @@ Tool's alone (LEVEE018), never a `set local levee.platform` of the app's own; it
 // reads, so the transaction is held across scopes first. Every later operator is added through an operation.
 if (args is ["first-operator", var subject])
 {
-    await using var seed = await connection.BeginTransactionAsync();
-    await LeveeOwner.AcrossScopesAsync(seed, CancellationToken.None);
+    await using var seed = await connection.BeginTransactionAsync(ct);
+    await LeveeOwner.AcrossScopesAsync(seed, ct);
     await using var insert = new NpgsqlCommand(
         $"insert into {AppDbContext.OperatorsTable} (\"Id\", \"Subject\", \"AddedAt\") values (gen_random_uuid(), $1, now()) on conflict (\"Subject\") do nothing",
         connection, seed) { Parameters = { new() { Value = subject } } };
-    await insert.ExecuteNonQueryAsync();
-    await seed.CommitAsync();
+    await insert.ExecuteNonQueryAsync(ct);
+    await seed.CommitAsync(ct);
 }
 ```
 <!-- end-snippet -->

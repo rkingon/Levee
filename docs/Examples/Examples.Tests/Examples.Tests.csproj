@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Examples.Host/Examples.Host.csproj" />
+    <ProjectReference Include="../Examples.Tool/Examples.Tool.csproj" />
     <ProjectReference Include="../../../src/Levee.Testing/Levee.Testing.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
