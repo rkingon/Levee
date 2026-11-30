@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.0.1-alpha.5.1 (2026-11-30)
 
 **Upgrading:** an installation from alpha.5 or earlier runs `LeveeSchema.Upgrade` as the owner
 (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It adds `levee_billed_send` and its two writers.
