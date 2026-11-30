@@ -681,6 +681,7 @@ internal static partial class GenerateWeb
                 $"{Contracts}.Health",
                 .. Live is not null && Live.Namespace != $"{Contracts}.Health" && Live.Namespace != Contracts ? [Live.Namespace] : Array.Empty<string>(),
                 .. Public ? Array.Empty<string>() : [$"{App.Name}.{Shared}"],
+                .. Live is not null ? [Project] : Array.Empty<string>(),
                 $"{Project}.Components",
             ];
             var client = Public

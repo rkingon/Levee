@@ -424,7 +424,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebFetches = Rule(
         "LEVEE032", "An element fetches only through htmx",
-        "{0} {1}: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders, a fragment (a component marked [Fragment(\"/route\")]): <HxRegion Get=\"@Name.For(...)\"> around the element, fetched again on its live page's event (Live=\"@event\"), or htmx.ajax('get', url, {{ target }}) with the URL the server rendered (data-url=\"@Name.For(...)\"); a live page follows its stream with hx-ext=\"sse\" and sse-connect",
+        "{0} {1}: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders, a fragment (a component marked [Fragment(\"/route\")]): <HxRegion Get=\"@Name.For(...)\"> around the element, kept up to date by its live page's stream (Push=\"@event\"), or htmx.ajax('get', url, {{ target }}) with the URL the server rendered (data-url=\"@Name.For(...)\"); a live page opens its one stream with <HxLive Stream=\"...\">",
         Vite);
 
     public static readonly DiagnosticDescriptor WebGlobalListener = Rule(
