@@ -173,6 +173,45 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task Check_builds_apart_from_the_bin_and_obj_a_running_dev_builds_into_and_reads_nothing_of_theirs()
+    {
+        var repo = RepoRoot();
+        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
+        var analyzers = Path.Combine(repo, "src", "Levee.Analyzers", "bin", configuration, "netstandard2.0", "Levee.Analyzers.dll");
+        var site = Path.Combine(_dir, "Site");
+        Directory.CreateDirectory(Path.Combine(site, "wwwroot"));
+        // A web, whose static web assets are what a running watch held when check built beside it.
+        File.WriteAllText(Path.Combine(site, "Site.csproj"), $"""
+            <Project Sdk="Microsoft.NET.Sdk.Web">
+              <Import Project="{repo}/src/Levee/build/Levee.props" />
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework><LeveeRole>Adapter</LeveeRole></PropertyGroup>
+              <ItemGroup>
+                <Reference Include="Levee" HintPath="{Path.Combine(AppContext.BaseDirectory, "Levee.dll")}" />
+                <Analyzer Include="{analyzers}" />
+              </ItemGroup>
+              <Import Project="{repo}/src/Levee/build/Levee.targets" />
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(site, "Program.cs"), "public static class Program { public static void Main() { } }");
+        File.WriteAllText(Path.Combine(site, "wwwroot", "site.css"), "body { margin: 0; }");
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"), """<Solution><Project Path="Site/Site.csproj" /></Solution>""");
+        var built = await Processes.DotnetAsync(_dir, ["build", "App.slnx", "-nologo", "-v:q", .. Child.NoBuildServers], TimeSpan.FromMinutes(3), TestContext.Current.CancellationToken);
+        Assert.True(built.Code == 0, built.Output);
+        Dictionary<string, DateTime> Usual() => Directory.EnumerateFiles(site, "*", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}levee-check{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Where(f => f.StartsWith(Path.Combine(site, "bin"), StringComparison.Ordinal) || f.StartsWith(Path.Combine(site, "obj"), StringComparison.Ordinal))
+            .ToDictionary(f => f, File.GetLastWriteTimeUtc, StringComparer.Ordinal);
+        var before = Usual();
+
+        var (code, output, _) = await Run(_dir, "check", _dir);
+
+        Assert.True(code == 0 && output.StartsWith("No LEVEE findings in 1 project", StringComparison.Ordinal), output);
+        Assert.Equal(before, Usual());
+        Assert.True(File.Exists(Path.Combine(site, "bin", "levee-check", "Debug", "net10.0", "Site.dll")));
+        Assert.True(File.Exists(Path.Combine(site, "obj", "levee-check", "project.assets.json")));
+    }
+
+    [Fact]
     public async Task Explain_prints_a_rule_and_lists_them_all()
     {
         var (code, output, _) = await Run(_dir, "explain", "levee004");

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using Levee.Web.Vite;
 
 namespace Levee.Cli;
@@ -10,10 +11,10 @@ namespace Levee.Cli;
 /// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c> at once, after one build of the solution,
 /// so no two watches build the same project together, and one install of the webs' packages, so no two hosts install the
 /// same workspace together. Each listens on the port <see cref="DevPorts"/> gives it, and each web is given the Host's URL
-/// as its <c>Platform</c>; once all of them listen, it says where. Each web's host runs its own Vite on a port it picks.
-/// Every line is prefixed with its project; Ctrl+C stops them all, each with everything it started.
+/// as its <see cref="PlatformSetting"/>; once all of them listen, it says where. Each web's host runs its own Vite on a port
+/// it picks. Every line is prefixed with its project; Ctrl+C stops them all, each with everything it started.
 /// </summary>
-internal static class Dev
+internal static partial class Dev
 {
     public const string Command = "dev";
 
@@ -59,30 +60,28 @@ internal static class Dev
             }
         }
         output.WriteLine($"Running {string.Join(", ", chosen.Select(r => r.Name))} under dotnet watch; Ctrl+C stops them all.");
-        var environment = new Dictionary<string, string> { ["DOTNET_WATCH_SUPPRESS_EMOJIS"] = "1" };
-        if (Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") is null && Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") is null)
+        return await RunAllAsync([.. Commands(ports, root, Variables(Environment.GetEnvironmentVariable)).Select(c => (c.Runnable.Name, c.Start))], output, stop.Token,
+            () => Say(output, Listening(ports)));
+    }
+
+    /// <summary>
+    /// What dev sets for every process beside what it inherits. Each is a property of every build its watch runs too, so
+    /// none is named as one MSBuild or the SDK reads.
+    /// </summary>
+    internal static Dictionary<string, string> Variables(Func<string, string?> inherited)
+    {
+        var variables = new Dictionary<string, string>(StringComparer.Ordinal) { ["DOTNET_WATCH_SUPPRESS_EMOJIS"] = "1" };
+        if (inherited("ASPNETCORE_ENVIRONMENT") is null && inherited("DOTNET_ENVIRONMENT") is null)
         {
             // A launch profile says its own; a Host with none would otherwise run as Production.
-            environment["ASPNETCORE_ENVIRONMENT"] = "Development";
+            variables["ASPNETCORE_ENVIRONMENT"] = "Development";
         }
-        var listening = new HashSet<string>(StringComparer.Ordinal);
-        void Heard(string name, string line)
-        {
-            lock (listening)
-            {
-                if (!line.Contains("Now listening on:", StringComparison.Ordinal) || !listening.Add(name) || listening.Count != ports.Count)
-                {
-                    return;
-                }
-            }
-            Say(output, Listening(ports));
-        }
-        return await RunAllAsync([.. Commands(ports, root, environment).Select(c => (c.Runnable.Name, c.Start))], output, stop.Token, Heard);
+        return variables;
     }
 
     /// <summary>
     /// Each process's <c>dotnet watch</c>, listening on its port (<c>--urls</c>, over what its launch profile says), each web
-    /// given the Host's URL as its <c>Platform</c> when dev runs one Host.
+    /// given the Host's URL as its <see cref="PlatformSetting"/> when dev runs one Host.
     /// </summary>
     internal static IReadOnlyList<(Runnable Runnable, ProcessStartInfo Start)> Commands(IReadOnlyList<DevPorts.Assigned> ports, string root,
         IReadOnlyDictionary<string, string> environment)
@@ -95,15 +94,21 @@ internal static class Dev
                 var each = new Dictionary<string, string>(environment, StringComparer.Ordinal);
                 if (p.Runnable.Web && hosts.Count == 1)
                 {
-                    each[Platform] = hosts[0].Url;
+                    each[PlatformVariable] = hosts[0].Url;
                 }
                 return (p.Runnable, Child.Dotnet(["watch", "--project", p.Runnable.Project, "--non-interactive", "--", "--urls", p.Url], root, each));
             }),
         ];
     }
 
-    /// <summary>The setting a web reads its Host's URL from, as generate web writes it.</summary>
-    internal const string Platform = "Platform";
+    /// <summary>The setting a web reads its Host's URL from, as generate web writes it: in Levee's section, so no one else's.</summary>
+    internal const string PlatformSetting = "Levee:Platform";
+
+    /// <summary>
+    /// <see cref="PlatformSetting"/> as the environment variable dev sets. Every variable a build runs with is an MSBuild
+    /// property too: a bare <c>Platform</c> is MSBuild's CPU platform, and a web given it built for a CPU named by a URL.
+    /// </summary>
+    internal const string PlatformVariable = "Levee__Platform";
 
     /// <summary>Where each process listens, once they all do: the list a developer opens them from.</summary>
     internal static string Listening(IReadOnlyList<DevPorts.Assigned> ports)
@@ -222,35 +227,152 @@ internal static class Dev
         }
     }
 
+    /// <summary>How many of a process's last lines a report of its failure repeats together, where the others' don't interleave.</summary>
+    internal const int Recent = 20;
+
     /// <summary>
-    /// Runs each process until it ends or <paramref name="ct"/> stops them all, each line it writes prefixed with its name.
-    /// A process that ends on its own is said, and the rest go on. Stopped, every process is killed with everything it started.
+    /// Runs each process until it ends or <paramref name="ct"/> stops them all, each line it writes prefixed with its name,
+    /// and calls <paramref name="listening"/> once every one has listened. A failure before a process is up is reported at
+    /// once with its last lines: the app under a watch exiting before it listened, or its build failing, leaves the rest
+    /// running, since the watch starts it again on the save that fixes it; a watch itself ending before it listened stops
+    /// them all, since nothing would start it again. One that ends after it listened is said, and the rest go on. Stopped,
+    /// every process is killed with everything it started.
     /// </summary>
     internal static async Task<int> RunAllAsync(IReadOnlyList<(string Name, ProcessStartInfo Start)> processes, TextWriter output, CancellationToken ct,
-        Action<string, string>? heard = null)
+        Action? listening = null)
     {
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var width = processes.Max(p => p.Name.Length);
+        var listened = new HashSet<string>(StringComparer.Ordinal);
+        int? ended = null;
         var codes = await Task.WhenAll(processes.Select(async p =>
         {
             var prefix = $"{p.Name.PadRight(width)} | ";
+            var recent = new Queue<string>();
+            bool Listened()
+            {
+                lock (listened)
+                {
+                    return listened.Contains(p.Name);
+                }
+            }
+            string[] Last()
+            {
+                lock (recent)
+                {
+                    return [.. recent];
+                }
+            }
             void Line(string line)
             {
                 Say(output, prefix + line);
-                heard?.Invoke(p.Name, line);
+                // An exception's frames would push its message out of the lines a report repeats.
+                if (!StackFrame(line))
+                {
+                    lock (recent)
+                    {
+                        recent.Enqueue(line);
+                        if (recent.Count > Recent)
+                        {
+                            recent.Dequeue();
+                        }
+                    }
+                }
+                if (line.Contains("Now listening on:", StringComparison.Ordinal))
+                {
+                    bool all;
+                    lock (listened)
+                    {
+                        all = listened.Add(p.Name) && listened.Count == processes.Count;
+                    }
+                    if (all)
+                    {
+                        listening?.Invoke();
+                    }
+                }
+                else if (!stopping.IsCancellationRequested && Watched(line) is { } failure && (failure.Build || !Listened()))
+                {
+                    Say(output, Report(p.Name, failure, Last()));
+                }
             }
             try
             {
-                var ran = await Child.RunAsync(p.Start, Timeout.InfiniteTimeSpan, ct, Line, Line);
-                Say(output, $"{prefix}exited ({ran.Code})");
+                var ran = await Child.RunAsync(p.Start, Timeout.InfiniteTimeSpan, stopping.Token, Line, Line);
+                if (stopping.IsCancellationRequested)
+                {
+                    return 0;
+                }
+                if (Listened())
+                {
+                    Say(output, $"{prefix}exited ({ran.Code})");
+                    return ran.Code;
+                }
+                lock (listened)
+                {
+                    ended ??= ran.Code == 0 ? 1 : ran.Code;
+                }
+                Say(output, Ended(p.Name, ran.Code, Last()));
+                await stopping.CancelAsync();
                 return ran.Code;
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
                 return 0;
             }
         }));
-        return ct.IsCancellationRequested ? 0 : codes.FirstOrDefault(c => c != 0);
+        return ct.IsCancellationRequested ? 0 : ended ?? codes.FirstOrDefault(c => c != 0);
     }
+
+    /// <summary>What a watch said of the app it runs: its build failed, or the app exited, with its code when the watch knew it.</summary>
+    internal sealed record Failure(bool Build, int? Code);
+
+    /// <summary>
+    /// The failure a line of <c>dotnet watch</c> reports, or null. A hot reload's compile errors aren't one: the app runs on,
+    /// and the watch writes the errors after the line saying so.
+    /// </summary>
+    internal static Failure? Watched(string line)
+    {
+        if (!line.StartsWith("dotnet watch", StringComparison.Ordinal))
+        {
+            return null;
+        }
+        if (line.Contains("Fix the error to continue", StringComparison.Ordinal))
+        {
+            return new(Build: true, null);
+        }
+        var exited = WatchExited().Match(line);
+        return !exited.Success ? null
+            : new(Build: false, exited.Groups["code"].Success ? int.Parse(exited.Groups["code"].Value, CultureInfo.InvariantCulture)
+                : exited.Groups["unknown"].Success ? null : 0);
+    }
+
+    [GeneratedRegex(@"\bExited(?: with error code (?<code>-?\d+)|(?<unknown> with unknown error code))?\s*$")]
+    private static partial Regex WatchExited();
+
+    private static bool StackFrame(string line)
+    {
+        var trimmed = line.TrimStart();
+        return line.Length > trimmed.Length && (trimmed.StartsWith("at ", StringComparison.Ordinal) || trimmed.StartsWith("--- End of", StringComparison.Ordinal));
+    }
+
+    internal static string Report(string name, Failure failure, IReadOnlyList<string> last) =>
+        (failure.Build ? $"{name}'s build failed under dotnet watch." : $"{name} exited ({Code(failure.Code)}) before it listened.")
+        + " Its last lines:" + Lines(last)
+        + $"\n  Fix: correct what they say and save: dotnet watch builds and starts {name} again, and the rest go on running.";
+
+    internal static string Ended(string name, int code, IReadOnlyList<string> last) =>
+        $"{name}'s dotnet watch ended ({Code(code)}) before {name} listened, so dev stops the rest. Its last lines:" + Lines(last)
+        + "\n  Fix: correct what they say, then run dotnet levee dev again.";
+
+    // A runtime that can't start exits with an HRESULT, which is looked up in hex.
+    private static string Code(int? code) => code switch
+    {
+        null => "its exit code unknown",
+        < 0 => $"exit {code.Value.ToString(CultureInfo.InvariantCulture)}, 0x{code.Value.ToString("X8", CultureInfo.InvariantCulture)}",
+        _ => $"exit {code.Value.ToString(CultureInfo.InvariantCulture)}",
+    };
+
+    private static string Lines(IReadOnlyList<string> last) => last.Count == 0 ? " (none)" : string.Concat(last.Select(l => $"\n    {l}"));
 
     /// <summary>Ctrl+C (and a terminal closing, or a kill) stops the processes rather than this alone, so none is left running.</summary>
     private static Registrations Signals(CancellationTokenSource stop, TextWriter output)
