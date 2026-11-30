@@ -44,10 +44,12 @@ internal static partial class Brief
     /// AGENTS.md): many ways compile, and only the conventional one is the same in every app.
     /// </summary>
     /// <param name="source">Where that code is: the tool's own <see cref="Source"/>, or for a page shared by every version, words for it.</param>
-    public static string Idiomatic(string source) => $"""
+    /// <param name="api">Where every public signature is: the version's API page.</param>
+    public static string Idiomatic(string source, string api) => $"""
         Write each need in the shape it names, as Levee's own code writes it: its types, its names, the project it lives in
         and how it's wired, never an equivalent of your own. The build refuses many wrong shapes, not all, so one that
-        compiles isn't the shape for that. Where a page shows too little, read the code it's compiled from before inventing:
+        compiles isn't the shape for that. Every public type and member, with its signature and summary, is on the API
+        page, {api}. Where a page shows too little, read the code it's compiled from before inventing:
         `docs/Examples` (an app, a project per role; `Wrong/` is what the build refuses) and `tests/Sample`, at
         {source}
         """;
@@ -132,7 +134,7 @@ internal static partial class Brief
 
             {Unlisted}
 
-            {Idiomatic(Source)}
+            {Idiomatic(Source, $"{Site}reference/api/")}
 
             ## Index
 

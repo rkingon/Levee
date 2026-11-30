@@ -33,6 +33,9 @@ public sealed partial class ReferencePagesTests
     public void The_options_are_the_options_types() => Repo.Holds("docs/reference/options.md", ReferencePages.Options());
 
     [Fact]
+    public void The_api_is_what_each_package_declares() => Repo.Holds("docs/reference/api.md", ReferencePages.Api());
+
+    [Fact]
     public void The_product_event_is_its_record() => Repo.Holds("docs/reference/product-events.md", ReferencePages.ProductEvents());
 
     [Theory]

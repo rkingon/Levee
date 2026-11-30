@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
     <Description>$(LeveeTagline) Oxbow enlisted in Levee's unit of work: every job inserted in the operation's transaction, and operations themselves as jobs.</Description>
   </PropertyGroup>
   <ItemGroup>

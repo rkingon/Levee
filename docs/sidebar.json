@@ -38,6 +38,7 @@
         "reference/startup-checks",
         "reference/run-time-checks",
         "reference/options",
+        "reference/api",
         "reference/product-events",
         "benchmarks"
       ]

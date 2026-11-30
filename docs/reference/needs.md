@@ -13,7 +13,8 @@ doesn't name it, nor build a framework's kind of shape (a pipeline, a ledger, a 
 
 Write each need in the shape it names, as Levee's own code writes it: its types, its names, the project it lives in
 and how it's wired, never an equivalent of your own. The build refuses many wrong shapes, not all, so one that
-compiles isn't the shape for that. Where a page shows too little, read the code it's compiled from before inventing:
+compiles isn't the shape for that. Every public type and member, with its signature and summary, is on the API
+page, [API](api.md). Where a page shows too little, read the code it's compiled from before inventing:
 `docs/Examples` (an app, a project per role; `Wrong/` is what the build refuses) and `tests/Sample`, at
 this version's tag of https://github.com/rkingon/Levee.
 

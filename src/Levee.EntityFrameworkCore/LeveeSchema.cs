@@ -533,7 +533,7 @@ public static class LeveeSchema
     }
 
     /// <summary>
-    /// The runtime role's grant on a table Levee has just put a policy on, once <see cref="Grants"/> has named the role: a
+    /// The runtime role's grant on a table Levee has just put a policy on, once <see cref="Grants(string, string)"/> has named the role: a
     /// table is reachable by the app only once row-level security holds it, so one without a policy is never reachable.
     /// <paramref name="table"/> is as SQL names it, already checked: it's written into a string literal.
     /// </summary>
@@ -806,9 +806,9 @@ public static class LeveeSchema
     }
 
     /// <summary>
-    /// What a drain's role may reach, run by the owner after <see cref="Grants"/>: the audit and the aggregates it names, every
+    /// What a drain's role may reach, run by the owner after <see cref="Grants(string, string)"/>: the audit and the aggregates it names, every
     /// scope's (a policy of their own, for this role alone), its place in it (<c>levee_event_cursor</c>) and what it rejected
-    /// for good (<c>levee_event_rejected</c>), and nothing else. Like <see cref="Grants"/>, it resets the role to that list
+    /// for good (<c>levee_event_rejected</c>), and nothing else. Like <see cref="Grants(string, string)"/>, it resets the role to that list
     /// (whatever it held from before, in any schema, is revoked), and refuses one that would still reach more, so it's run
     /// again on a role reused from an earlier setup. A role of its own, never the app's runtime role, which reads one scope at a
     /// time, nor the jobs role, which reaches none of the app's tables: a drain reads every scope's audit. It writes nothing of
