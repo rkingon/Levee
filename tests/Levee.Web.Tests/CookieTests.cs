@@ -38,7 +38,7 @@ public sealed partial class CookieTests : IAsyncDisposable
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         builder.Services.AddLeveeWeb();
-        builder.Services.AddAuthentication().AddLeveeDevelopmentSignIn();
+        builder.Services.AddAuthentication().AddLeveeDevelopmentSignIn(new("sub", "Subject"), new("tenant", "Tenant"));
         var web = builder.Build();
         _webs.Add(web);
         web.UseAuthentication();
@@ -75,7 +75,7 @@ public sealed partial class CookieTests : IAsyncDisposable
         var token = Token().Match(await FormAsync(web)).Groups[1].Value;
         using var signedIn = await SendAsync(web, new HttpRequestMessage(HttpMethod.Post, "/_levee/sign-in")
         {
-            Content = new FormUrlEncodedContent([new("__RequestVerificationToken", token), new("subject", subject), new("tenant", "acme")]),
+            Content = new FormUrlEncodedContent([new("__RequestVerificationToken", token), new("sub", subject), new("tenant", "acme")]),
         });
         return signedIn.StatusCode;
     }
