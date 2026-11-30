@@ -427,12 +427,15 @@ export function checkCssImport(source, importer) {
   return { rule: 'WebScriptCss', file: importer, line: 1, column: 1, args: [importer, source] };
 }
 
+/** @typedef {{ name: string, kind: 'layout' | 'component' | 'fragment' }} Step what renders a tag on a page, from the page down */
+/** @typedef {{ file: string, tags: { tag: string, via: Step[] }[] }} Page */
+
 /**
- * The script a page loads: the entry and its static imports, then each element chunk its tags load. A page's tags are its
- * own markup's and its layout's (a component with @Body, or the root with <html>); with no markup to read, every element.
+ * The script a page loads: the entry and its static imports, then each element chunk its tags load (`pageTags`); with no
+ * markup to read, every element. Over the budget, the message names the heaviest tags and what brings each in.
  *
  * @param {{ fileName: string, size: number, imports: string[], tag: string | null, entry: boolean }[]} chunks gzipped sizes
- * @param {{ file: string, tags: string[] }[]} pages
+ * @param {Page[]} pages
  * @param {number} budget KB, gzipped
  * @returns {Problem[]}
  */
@@ -446,20 +449,104 @@ export function checkBudget(chunks, pages, budget) {
     }
     return into;
   };
+  const size = (names) => [...names].reduce((sum, name) => sum + byName.get(name).size, 0);
+  const kb = (bytes) => (bytes / 1024).toFixed(1);
   const entry = closure(chunks.filter((c) => c.entry).map((c) => c.fileName), new Set());
   const byTag = new Map(chunks.filter((c) => c.tag !== null).map((c) => [c.tag, c]));
-  const read = pages.length > 0 ? pages : [{ file: 'every element', tags: [...byTag.keys()] }];
+  const read = pages.length > 0 ? pages : [{ file: 'every element', tags: [...byTag.keys()].map((tag) => ({ tag, via: [] })) }];
   const problems = [];
   for (const page of read) {
     const loaded = new Set(entry);
-    for (const tag of page.tags) if (byTag.has(tag)) closure([byTag.get(tag).fileName], loaded);
-    const total = [...loaded].reduce((sum, name) => sum + byName.get(name).size, 0);
-    if (total > budget * 1024) {
-      const parts = [...loaded].map((name) => `${basename(name)} ${(byName.get(name).size / 1024).toFixed(1)}`).join(', ');
-      problems.push({ rule: 'WebBudget', file: page.file, line: 1, column: 1, args: [page.file, (total / 1024).toFixed(1), parts, String(budget)] });
+    const weighed = [];
+    for (const { tag, via } of page.tags) {
+      if (!byTag.has(tag)) continue;
+      const own = [...closure([byTag.get(tag).fileName], new Set())].filter((name) => !entry.has(name));
+      own.forEach((name) => loaded.add(name));
+      weighed.push({ tag, via, size: size(own) });
     }
+    const total = size(loaded);
+    if (total <= budget * 1024) continue;
+    weighed.sort((a, b) => b.size - a.size || a.tag.localeCompare(b.tag));
+    const heaviest = weighed.slice(0, 3).map(({ tag, via, size }) => `<${tag}> ${kb(size)} KB (${brought(via)})`);
+    if (weighed.length > 3) heaviest.push(`${weighed.length - 3} more`);
+    const parts = [`the entry ${kb(size(entry))} KB`, ...heaviest].join(', ');
+    problems.push({ rule: 'WebBudget', file: page.file, line: 1, column: 1, args: [page.file, kb(total), String(budget), parts] });
   }
   return problems;
+}
+
+/** What brings a tag in, as the message says it: `fragment NoteActivity > component Chart`. */
+const brought = (via) => (via.length === 0 ? 'its own markup' : via.map((step) => `${step.kind} ${step.name}`).join(' > '));
+
+const markupComments = /@\*[\s\S]*?\*@|<!--[\s\S]*?-->/g;
+const componentTag = /(?<![\w.])<((?:[A-Za-z_]\w*\.)*([A-Z]\w*))(?=[\s/>])/g;
+const fragmentUrl = /\b([A-Z]\w*)\s*\.\s*For\s*\(/g;
+const followsEvent = /\b(?:Push|Html)\s*=\s*"\s*@?\(?\s*((?:global::)?[\w.]+)/g;
+const pushed = /\bLiveEvent\s*\.\s*Push\s*\(\s*((?:global::)?[\w.]+)\s*,\s*(?:(?:global::)?[\w.]+\.)?([A-Z]\w*)\s*\.\s*For\s*\(/g;
+const rendered = /\bLiveEvent\s*\.\s*Html\s*\(\s*((?:global::)?[\w.]+)\s*,[^;]*?\bRenderAsync\s*<\s*(?:(?:global::)?[\w.]+\.)?([A-Z]\w*)\s*>/g;
+
+/** An event as markup and C# both name it, its type and field: `NoteEvents.Changed`, however qualified. */
+const eventKey = (name) => name.replace(/^global::/, '').split('.').slice(-2).join('.');
+
+/**
+ * Each page's tags, each with what brings it in: the page's own markup, its layouts (a component with @Body, or the root
+ * with <html>, on every page), every component it renders (`<Name ...>`), every fragment it loads (`Name.For(...)`: an
+ * HxRegion's Get, an HxForm's or HxButton's Post, a URL it renders), and what its stream sends a region or a feed that
+ * follows an event (`Push="@NoteEvents.Changed"`, `<HxFeed Html="@ReplyEvents.Written">`), as the web's C# says
+ * (`LiveEvent.Push(NoteEvents.Changed, NoteList.For(...))`, `LiveEvent.Html(ReplyEvents.Written, await
+ * fragments.RenderAsync<Reply>(...))`); and theirs in turn, each component read once. A component is found by its name
+ * across the web's markup and its shared projects', every one of that name when several namespaces have it; one no markup
+ * defines (Levee.Web's, ASP.NET Core's) brings in nothing.
+ *
+ * @param {{ file: string, text: string }[]} own the web's .razor files, each with its code-behind's text
+ * @param {{ file: string, text: string }[]} [shared] the shared Web projects'
+ * @param {{ file: string, text: string }[]} [code] the C# of the web and its shared projects, where a stream says what it sends
+ * @returns {Page[]}
+ */
+export function pageTags(own, shared = [], code = []) {
+  /** @type {Map<string, Step[]>} what the web's streams send for each event */
+  const sent = new Map();
+  const send = (event, step) => sent.set(eventKey(event), [...(sent.get(eventKey(event)) ?? []), step]);
+  for (const { text } of code) {
+    for (const [, event, name] of text.matchAll(pushed)) send(event, { name, kind: 'fragment' });
+    for (const [, event, name] of text.matchAll(rendered)) send(event, { name, kind: 'component' });
+  }
+  const components = [...own, ...shared].map((m) => {
+    const text = m.text.replace(markupComments, '');
+    const name = basename(m.file).replace(/\.razor$/, '').replace(/[^\w]/g, '_');
+    const renders = [...text.matchAll(componentTag)].map((t) => ({ name: t[2], kind: 'component' }));
+    const loads = [...text.matchAll(fragmentUrl)].map((f) => ({ name: f[1], kind: 'fragment' }));
+    const follows = [...text.matchAll(followsEvent)].flatMap((f) => sent.get(eventKey(f[1])) ?? []);
+    return { file: m.file, name, text, tags: tagsIn(text), uses: [...renders, ...loads, ...follows] };
+  });
+  const byName = new Map();
+  for (const c of components) byName.set(c.name, [...(byName.get(c.name) ?? []), c]);
+  const layouts = components.filter((c) => /@Body\b|<html[\s>]/.test(c.text));
+  return components
+    .filter((c) => own.some((m) => m.file === c.file) && /^[ \t]*@page\b/m.test(c.text))
+    .map((page) => {
+      const tags = new Map();
+      const seen = new Set([page]);
+      /** @type {{ component: typeof page, via: Step[] }[]} */
+      const queue = [{ component: page, via: [] }];
+      for (const layout of layouts) {
+        if (seen.has(layout)) continue;
+        seen.add(layout);
+        queue.push({ component: layout, via: [{ name: layout.name, kind: 'layout' }] });
+      }
+      // Breadth first, so what a tag is said to come through is the shortest way it does.
+      for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+        for (const tag of next.component.tags) if (!tags.has(tag)) tags.set(tag, next.via);
+        for (const use of next.component.uses) {
+          for (const component of byName.get(use.name) ?? []) {
+            if (seen.has(component)) continue;
+            seen.add(component);
+            queue.push({ component, via: [...next.via, use] });
+          }
+        }
+      }
+      return { file: page.file, tags: [...tags].map(([tag, via]) => ({ tag, via })) };
+    });
 }
 
 /** The custom-element tags markup shows. */
