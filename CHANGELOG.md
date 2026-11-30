@@ -224,7 +224,8 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   dates and times as they read back. `FragmentUrl.FromRoute` is the generated code's, refused by hand.
 - `.OrFail()` on a `Result<T>` (or its `Task`): the value, or the render ended with the failure, answered as
   `LeveeResults.Failure(error)` would be (the problem to htmx, the status to a whole page) by `MapLeveeWeb`'s pipeline,
-  nothing the render wrote kept. A fragment gets its data in `OnInitializedAsync`, through the `LeveeClient`.
+  nothing the render wrote kept. A fragment gets its data through the `LeveeClient` before it renders
+  (`Fragment<TData>`, [from the trial](#from-the-alpha6-trial)).
 - `HxRegion` (`Get`, `Live`, its content the first paint), `HxForm` (`Post`, `On` for an element's event in place of its
   submit) and `HxButton` (`Post`, `Confirm`): each takes a `FragmentUrl` and writes htmx's request, target, trigger and
   swap itself. A region morphs its children (`morph:innerHTML`), so it stays the element that fetches, its trigger with
