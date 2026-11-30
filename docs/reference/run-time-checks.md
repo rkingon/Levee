@@ -298,7 +298,7 @@ A … written to the wire is default(…), never made by its own parse, and its 
 ### Elsewhere
 
 ```text wrap
-A billed send's record would be written to …, where the operation's own transaction is on …: the record goes where the operation's data is, so nothing is sent. Fix: name the app's host, database, role and search path in its connection string, not a physical connection initializer or a list of hosts, so a connection made from it reaches what the operation's does.
+A billed send's record would be written somewhere else than the operation's own transaction is (…): the record goes where the operation's data is, so nothing is sent. Fix: name the app's host, database, role and search path in its connection string, not a physical connection initializer or a list of hosts, so a connection made from it reaches what the operation's does.
 ```
 
 ### Key header set by hand
