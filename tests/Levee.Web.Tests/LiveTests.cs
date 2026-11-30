@@ -187,6 +187,8 @@ public sealed class LiveTests
         Assert.Null(LiveCaller.Of(new ClaimsPrincipal(new ClaimsIdentity())));
         Assert.Equal(LiveCaller.Of(Member("ada")), LiveCaller.Of(new(new ClaimsIdentity([new("tenant", "acme"), new("sub", "ada"), new("exp", "1")], "oidc"))));
         Assert.NotEqual(LiveCaller.Of(Member("ada")), LiveCaller.Of(Member("bea")));
+        // Signed in by an identity that isn't the principal's first.
+        Assert.Equal(LiveCaller.Of(Member("ada")), LiveCaller.Of(new ClaimsPrincipal([new ClaimsIdentity(), .. Member("ada").Identities])));
         Assert.Null(LiveCaller.Changed(LiveCaller.Of(Member("ada")), LiveCaller.Of(Member("ada"))));
         Assert.Equal(LeveeErrors.CallerChanged, LiveCaller.Changed(LiveCaller.Of(Member("ada")), null)?.Code);
     }
@@ -246,6 +248,36 @@ public sealed class LiveTests
         Assert.EndsWith("\n\n", said, StringComparison.Ordinal);
         Assert.Contains("event: levee:closed\ndata: ", said[said.LastIndexOf("event: ", StringComparison.Ordinal)..], StringComparison.Ordinal);
         Assert.Contains("You signed in as someone else since this page opened", said, StringComparison.Ordinal);
+    }
+
+    /// <summary>A subscription that never pauses puts off neither a recheck nor the end an answer brings.</summary>
+    [Fact]
+    public async Task A_busy_stream_is_rechecked_on_time_and_sends_nothing_once_its_caller_changed()
+    {
+        var (streaming, body, ended, held) = await Held(Member("ada"), "event: levee:recheck");
+        using var _ = ended;
+        using var busy = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var writing = Task.Run(async () =>
+        {
+            while (!busy.IsCancellationRequested)
+            {
+                // As fast as it's read: an item is always waiting.
+                await held.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat(Note("busy"), 64))), CancellationToken.None);
+            }
+        }, CancellationToken.None);
+        await body.Written.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        var asked = Said(body);
+        LiveCaller.Answer(Token(asked), Member("bea"));
+        await streaming.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await busy.CancelAsync();
+        await writing;
+        await held.Writer.CompleteAsync();
+
+        var said = Said(body);
+        var closed = said.IndexOf("event: levee:closed", StringComparison.Ordinal);
+        Assert.True(closed > 0, said);
+        Assert.DoesNotContain("event: ", said[(closed + 1)..], StringComparison.Ordinal);
     }
 
     [Fact]

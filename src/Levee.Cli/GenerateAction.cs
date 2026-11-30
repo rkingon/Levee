@@ -407,7 +407,7 @@ internal static partial class GenerateAction
                         Assert.Contains({Samples.Literal($"\"{f.Member.WireName}\":{Samples.Of(item, f.Row!, 1)}")}, _platform.Inputs["{operation}"], StringComparison.Ordinal);
                 """));
             // The button keeps its id across the push, its row's and its own, so the morph keeps the reader's focus on it.
-            var kept = GenerateLive.SampleRowId(_page.Name, item, moved is null ? 2 : 1) is { } row
+            var kept = GenerateLive.SampleRowId(Samples, _page.Name, item, moved is null ? 2 : 1) is { } row
                 ? $"\n            Assert.Contains(\"id=\\\"{row}-{GenerateLive.Kebab(_name)}\\\"\", stream, StringComparison.Ordinal);"
                 : "";
             var stale = _version is null ? "" : $$"""

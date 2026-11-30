@@ -87,6 +87,38 @@ public sealed class GenerateLiveTests : IDisposable
         Assert.Contains("dotnet test --filter Acme.Billing.Tests.Site.NotesPageTests", output, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A row is keyed by what tells it from every other: its Id, or the member named for the row, never another id the rows
+    /// share; and the test expects the id its fixture's sample renders, however the member's type is written.
+    /// </summary>
+    [Theory]
+    [InlineData("Guid TenantId, Guid NoteId, string Text", "NoteId", "00000000-0000-0000-0000-000000000002")]
+    [InlineData("Guid TenantId, string Text", null, null)]
+    [InlineData("System.Guid? Id, string Text", "Id", "00000000-0000-0000-0000-000000000002")]
+    [InlineData("int Id, string Text", "Id", "2")]
+    public async Task A_row_is_keyed_by_its_own_identity_and_its_test_by_its_sample(string members, string? identity, string? second)
+    {
+        await Scaffold("Site");
+        await List();
+        await File.WriteAllTextAsync(Path.Combine(App, "src", "Acme.Billing.Contracts", "Notes", "NoteView.cs"), $"""
+            namespace Acme.Billing.Contracts.Notes;
+
+            public sealed record NoteView({members});
+            """, TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, (await Run(App, "generate", "live", "Notes", "--from", "WatchNotes")).Code);
+
+        var fragment = Read("src", "Acme.Billing.Site", "Components", "NotesList.razor");
+        var test = Read("tests", "Acme.Billing.Tests", "Site", "NotesPageTests.cs");
+        if (identity is null)
+        {
+            Assert.DoesNotContain("<li id=", fragment, StringComparison.Ordinal);
+            return;
+        }
+        Assert.Contains($"<li id=\"@($\"notes-{{item.{identity}}}\")\" class=", fragment, StringComparison.Ordinal);
+        Assert.Contains($"Assert.Contains(\"id=\\\"notes-{second}\\\"\", stream, StringComparison.Ordinal);", test, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Its_tests_fixtures_have_a_value_for_every_member_and_a_method_named_for_one_they_cant_make()
     {

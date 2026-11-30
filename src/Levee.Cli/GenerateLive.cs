@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Levee.Cli;
@@ -162,18 +163,47 @@ internal static partial class GenerateLive
     private static string Area(string operation) => operation.Split('.')[0];
 
     /// <summary>
-    /// A row's DOM id, from its identity (its Id, else the first member named for one) and the page: what the morph matches a
-    /// pushed row by, so a row inserted above keeps the reader's focus on the row it was on. Null for a row with no identity.
+    /// A row's DOM id, from its identity and the page: what the morph matches a pushed row by, so a row inserted above keeps the
+    /// reader's focus on the row it was on. Null for a row with no identity it can name.
     /// </summary>
     /// <param name="part">What in the row it's the id of (a button's kebab name), or null for the row's own.</param>
     internal static string? RowId(string page, ContractTypes.Type? item, string? part = null) =>
         Identity(item) is { } identity ? $"@($\"{Kebab(page)}-{{item.{identity.Name}}}{(part is null ? "" : "-" + part)}\")" : null;
 
-    /// <summary>The <paramref name="n"/>th sample row's id, as <see cref="RowId"/> renders it, or null.</summary>
-    internal static string? SampleRowId(string page, ContractTypes.Type? item, int n) => Identity(item) is { } identity ? $"{Kebab(page)}-{Live.Plain(identity, n)}" : null;
+    /// <summary>The <paramref name="n"/>th sample row's id as <see cref="RowId"/> renders it, from the sample the fixtures hold; null where there's none.</summary>
+    internal static string? SampleRowId(Samples samples, string page, ContractTypes.Type? item, int n)
+    {
+        if (item is null || Identity(item) is not { } identity)
+        {
+            return null;
+        }
+        try
+        {
+            var sample = JsonDocument.Parse(samples.Of(item, identity, n)).RootElement;
+            return sample.ValueKind is JsonValueKind.String or JsonValueKind.Number
+                ? $"{Kebab(page)}-{(sample.ValueKind == JsonValueKind.String ? sample.GetString() : sample.GetRawText())}"
+                : null;
+        }
+        catch (JsonException)
+        {
+            // A value the fixtures leave to a method of the app's (a hole) has no sample to assert.
+            return null;
+        }
+    }
 
-    private static ContractTypes.Member? Identity(ContractTypes.Type? item) =>
-        item?.Members.FirstOrDefault(m => m.Name == "Id") ?? item?.Members.FirstOrDefault(m => m.Name.EndsWith("Id", StringComparison.Ordinal) && !ContractTypes.IsList(m.Type));
+    /// <summary>
+    /// The member that tells a row from every other: its Id, or the one named for the row (TicketId on a TicketView). Another
+    /// member named for an id (a TenantId) is shared by rows, so it's no row's identity.
+    /// </summary>
+    private static ContractTypes.Member? Identity(ContractTypes.Type? item)
+    {
+        if (item is null)
+        {
+            return null;
+        }
+        var stem = Regex.Replace(item.Name, "(View|Item|Row|Summary)$", "");
+        return item.Members.FirstOrDefault(m => m.Name == "Id") ?? item.Members.FirstOrDefault(m => m.Name == $"{stem}Id" && !ContractTypes.IsList(m.Type));
+    }
 
     /// <summary>The kebab-case of a PascalCase name: OpenOrders is open-orders.</summary>
     internal static string Kebab(string name) => string.Concat(name.Select((c, i) => char.IsUpper(c) ? (i > 0 ? "-" : "") + char.ToLowerInvariant(c) : c.ToString()));
@@ -599,11 +629,11 @@ internal static partial class GenerateLive
         /// That each row pushed carries its identity's id, which the morph matches it by: without it, a row inserted above moves
         /// the reader's focus to another row's button.
         /// </summary>
-        private string Keyed(string haystack) => SampleRowId(page, item, 1) is not { } first ? "" : $"""
+        private string Keyed(string haystack) => SampleRowId(Samples, page, item, 1) is not { } first ? "" : $"""
 
                     // Each row by its identity's id, so the morph keeps the reader's focus on the row it was on as one is inserted above.
                     Assert.Contains("id=\"{first}\"", {haystack}, StringComparison.Ordinal);
-                    Assert.Contains("id=\"{SampleRowId(page, item, 2)}\"", {haystack}, StringComparison.Ordinal);
+                    Assert.Contains("id=\"{SampleRowId(Samples, page, item, 2)}\"", {haystack}, StringComparison.Ordinal);
             """;
 
         /// <summary>The list's answer of <paramref name="count"/> items.</summary>
@@ -613,7 +643,7 @@ internal static partial class GenerateLive
         private string Item(int n) => item is null ? "{}" : Samples.Of(item, n);
 
         /// <summary>A marker member's value as the list shows it.</summary>
-        internal static string Plain(ContractTypes.Member m, int n) => m.Type switch
+        private static string Plain(ContractTypes.Member m, int n) => m.Type switch
         {
             "string" => $"{m.Name} {n}",
             "Guid" => ContractTypes.SampleGuid(n),

@@ -280,6 +280,10 @@ internal static partial class NewApp
                 Assert.Equal(ErrorKind.Forbidden, (await Authorize("member", Ada, new WorkScope(null, ReadOnly: true)))?.Kind);
 
             [Fact]
+            public async Task An_access_nothing_grants_is_refused_until_its_written_here() =>
+                Assert.Equal("access.unconfigured", (await Authorize("operator", Ada, new WorkScope("acme", ReadOnly: true)))?.Code);
+
+            [Fact]
             public async Task Anyone_is_granted_no_ones_scope_alone()
             {
                 var anonymous = new AnonymousPrincipal();

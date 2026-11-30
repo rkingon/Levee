@@ -145,6 +145,6 @@ public sealed class ScaffoldOneLineTests : IDisposable
             "-class", "Acme.Shaped.Tests.Health.PingTests", "-class", "Acme.Shaped.Tests.AccessPolicyTests", "-xml", results], _steps.Next("pipeline test"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
         // The policy's own tests, where the Composition project holds it.
-        Assert.Equal(Enumerable.Repeat("Pass", 5), XDocument.Load(results).Descendants("test").Select(t => (string?)t.Attribute("result")));
+        Assert.Equal(Enumerable.Repeat("Pass", 6), XDocument.Load(results).Descendants("test").Select(t => (string?)t.Attribute("result")));
     }
 }

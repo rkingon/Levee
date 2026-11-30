@@ -198,6 +198,28 @@ public static class LeveeLive
             {
                 while (true)
                 {
+                    // Before anything else is sent, however busy the subscription: a caller changed is never pushed to again,
+                    // and a recheck is never put off by items that keep coming.
+                    if (asked is { Answered.IsCompleted: true } answered)
+                    {
+                        asked = null;
+                        if (await answered.Answered is { } changed)
+                        {
+                            yield return Closing(changed, http)!.Value;
+                            yield break;
+                        }
+                    }
+                    if (DateTimeOffset.UtcNow >= recheckAt)
+                    {
+                        // Unanswered since the last: ended, so the browser opens it again, and its opening checks who it is.
+                        if (asked is not null)
+                        {
+                            yield break;
+                        }
+                        asked = LiveCaller.Ask(caller!);
+                        recheckAt = DateTimeOffset.UtcNow + options.LiveRecheck;
+                        yield return new SseItem<string>($"{http.Request.PathBase}{LiveCaller.RecheckPath}?token={asked.Value.Token}", LiveCaller.RecheckEvent);
+                    }
                     CatchUp();
                     var wait = batch.Count > 0 ? flushAt - DateTimeOffset.UtcNow : options.LiveKeepAlive;
                     if (recheckAt - DateTimeOffset.UtcNow < wait)
@@ -221,27 +243,10 @@ public static class LeveeLive
                         await idle.CancelAsync();
                         continue;
                     }
-                    if (asked is { } answered && woke == answered.Answered)
+                    // An answer, or a recheck due, whatever else woke it: the top of the loop takes it first.
+                    if (!ct.IsCancellationRequested && (asked is { Answered.IsCompleted: true } || DateTimeOffset.UtcNow >= recheckAt))
                     {
                         await idle.CancelAsync();
-                        asked = null;
-                        if (await answered.Answered is { } changed)
-                        {
-                            yield return Closing(changed, http)!.Value;
-                            yield break;
-                        }
-                        continue;
-                    }
-                    if (woke == timer && !ct.IsCancellationRequested && DateTimeOffset.UtcNow >= recheckAt)
-                    {
-                        // Unanswered since the last: ended, so the browser opens it again, and its opening checks who it is.
-                        if (asked is not null)
-                        {
-                            yield break;
-                        }
-                        asked = LiveCaller.Ask(caller!);
-                        recheckAt = DateTimeOffset.UtcNow + options.LiveRecheck;
-                        yield return new SseItem<string>($"{http.Request.PathBase}{LiveCaller.RecheckPath}?token={asked.Value.Token}", LiveCaller.RecheckEvent);
                         continue;
                     }
                     if (woke != next)

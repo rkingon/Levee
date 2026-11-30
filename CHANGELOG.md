@@ -603,7 +603,8 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   only where it is, so a catalog with none reads as it did), and the diff refuses its removal as breaking, naming the
   client it strands and the Fix (keep it an `IVersionedOperation<<YourRootId>>`; an edit not held to one is an operation
   of its own); becoming versioned is a change that strands no one. **Upgrading:** an app with a versioned operation
-  records its catalog again (`dotnet levee catalog --write`), whose one change is the operation becoming versioned.
+  records its catalog again (`dotnet levee catalog --write`) before any other change, its one change each versioned
+  operation becoming so: a catalog from before says nothing of it, so a removal made with the upgrade isn't seen.
   ([the decision](docs/decisions/a-dropped-version-precondition-strands-clients.md))
 - **The scaffold tests its default access policy.** No rule can know an app's tenancy, so deleting the tenant comparison
   from `AccessPolicy` compiled and passed `check`. `dotnet levee new` writes `tests/<App>.Tests/AccessPolicyTests.cs`: a
