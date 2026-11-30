@@ -221,8 +221,8 @@ public sealed class MessageTests
     {
         var fix = Fix("LEVEE035", "by hand: htmx wired by strings");
 
-        Assert.StartsWith("Fix: let Levee.Web's components write it, to the URL the build writes for a fragment (a component marked [Fragment(\"/{{shop}}/products/list\")], ProductList.For(shop))", fix, StringComparison.Ordinal);
-        Assert.Contains("<HxRegion Get=\"@ProductList.For(Shop)\"> fetches into itself (Live=\"@event\" again on the page's stream", fix, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: let Levee.Web's components write it, to the URL the build writes for a fragment (a component marked [Fragment(\"/{{team}}/products/list\")], ProductList.For(team))", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxRegion Get=\"@ProductList.For(Team)\"> fetches into itself (Live=\"@event\" again on the page's stream", fix, StringComparison.Ordinal);
         Assert.Contains("<HxForm Post=\"@SaveNote.For(Tenant)\"> posts and is answered in its own place", fix, StringComparison.Ordinal);
         Assert.Contains("<HxButton Post=\"@ArchiveNote.For(Tenant, note.Id)\"> sends one thing and morphs its region", fix, StringComparison.Ordinal);
         Assert.Contains("hx-target=\"this\", hx-target=\"closest x-tag\"", fix, StringComparison.Ordinal);
@@ -232,10 +232,10 @@ public sealed class MessageTests
     [Fact]
     public void A_fragment_the_build_cant_write_a_url_for_is_told_its_conventional_shape()
     {
-        Assert.Contains("@attribute [Fragment(\"/{{shop}}/products/list\")] with [Parameter] public string Shop {{ get; set; }} = \"\"", Fix("LEVEE035", "so the build can't write its URL"), StringComparison.Ordinal);
+        Assert.Contains("@attribute [Fragment(\"/{{team}}/products/list\")] with [Parameter] public string Team {{ get; set; }} = \"\"", Fix("LEVEE035", "so the build can't write its URL"), StringComparison.Ordinal);
         Assert.StartsWith("Fix: declare it on the component itself, by that name, as a type a route carries: [Parameter] public string {3} {{ get; set; }}", Fix("LEVEE035", "'s route names"), StringComparison.Ordinal);
         Assert.Contains("value object that parses, IParsable<T>", Fix("LEVEE035", "'s route names"), StringComparison.Ordinal);
-        Assert.StartsWith("Fix: call the URL the build writes for the fragment, ProductList.For(shop)", Fix("LEVEE035", "makes a fragment's URL by hand"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: call the URL the build writes for the fragment, ProductList.For(team)", Fix("LEVEE035", "makes a fragment's URL by hand"), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -9,7 +9,7 @@ namespace Levee.Analyzers;
 
 /// <summary>
 /// In a project that references Levee.Web: each component marked [Fragment] gets its URL, a static <c>For</c> taking its
-/// route's values, typed as the [Parameter]s they bind (<c>ProductList.For(string shop)</c>). A source generator can't see
+/// route's values, typed as the [Parameter]s they bind (<c>ProductList.For(string team)</c>). A source generator can't see
 /// what Razor generates, so a .razor file is read as the analyzers get it: its <c>@attribute [Fragment(...)]</c>, its
 /// <c>@code</c> block's [Parameter]s and the usings they're typed under, its namespace as Razor makes it; a code-behind's
 /// are read from its symbols. What's wrong (a parameter missing, a type no route carries) is the analyzer's to say, over

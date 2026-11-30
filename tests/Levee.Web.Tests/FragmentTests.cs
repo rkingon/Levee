@@ -14,7 +14,7 @@ public sealed class FragmentTests
     [Fact]
     public void A_url_fills_its_route_in_order_each_value_escaped_and_as_its_parameter_reads_it_back()
     {
-        var url = FragmentUrl.FromRoute("/{shop}/days/{day}/{id:guid}/{n}", FragmentMethod.Get,
+        var url = FragmentUrl.FromRoute("/{team}/days/{day}/{id:guid}/{n}", FragmentMethod.Get,
             "a b/c", new DateOnly(2026, 11, 29), Guid.Parse("5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10"), 1.5m);
 
         Assert.Equal("/a%20b%2Fc/days/2026-11-29/5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10/1.5", url.Path);
@@ -26,10 +26,10 @@ public sealed class FragmentTests
     [Fact]
     public void A_url_is_refused_an_empty_value_or_a_count_its_route_doesnt_have()
     {
-        Assert.Throws<ArgumentException>(() => FragmentUrl.FromRoute("/{shop}/list", FragmentMethod.Get, ""));
-        Assert.Throws<ArgumentException>(() => FragmentUrl.FromRoute("/{shop}/list", FragmentMethod.Get, [null]));
-        Assert.Throws<ArgumentException>(() => FragmentUrl.FromRoute("/{shop}/list", FragmentMethod.Get));
-        Assert.Throws<ArgumentException>(() => FragmentUrl.FromRoute("/{shop}/list", FragmentMethod.Get, "a", "b"));
+        Assert.Throws<ArgumentException>(() => FragmentUrl.FromRoute("/{team}/list", FragmentMethod.Get, ""));
+        Assert.Throws<ArgumentException>(() => FragmentUrl.FromRoute("/{team}/list", FragmentMethod.Get, [null]));
+        Assert.Throws<ArgumentException>(() => FragmentUrl.FromRoute("/{team}/list", FragmentMethod.Get));
+        Assert.Throws<ArgumentException>(() => FragmentUrl.FromRoute("/{team}/list", FragmentMethod.Get, "a", "b"));
     }
 
     [Fact]

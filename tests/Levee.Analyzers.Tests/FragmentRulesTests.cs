@@ -127,13 +127,13 @@ public sealed class FragmentRulesTests
     // --- fragments ---
 
     private const string ProductListMarkup = """
-        @attribute [Fragment("/{shop}/products/{day}")]
+        @attribute [Fragment("/{team}/products/{day}")]
         @inject LeveeClient Platform
 
         <ul></ul>
 
         @code {
-            [Parameter, EditorRequired] public string Shop { get; set; } = "";
+            [Parameter, EditorRequired] public string Team { get; set; } = "";
 
             [EditorRequired]
             [Parameter] public DateOnly Day { get; set; }
@@ -146,10 +146,10 @@ public sealed class FragmentRulesTests
     private const string ProductList = """
         namespace App.Web.Components.Products
         {
-            [global::Levee.Web.Fragment("/{shop}/products/{day}")]
+            [global::Levee.Web.Fragment("/{team}/products/{day}")]
             public partial class ProductList : global::Microsoft.AspNetCore.Components.ComponentBase
             {
-                [global::Microsoft.AspNetCore.Components.Parameter] public string Shop { get; set; } = "";
+                [global::Microsoft.AspNetCore.Components.Parameter] public string Team { get; set; } = "";
                 [global::Microsoft.AspNetCore.Components.Parameter] public global::System.DateOnly Day { get; set; }
             }
         }
@@ -173,8 +173,8 @@ public sealed class FragmentRulesTests
         var url = output.Generated("App.Web.Components.Products.ProductList.Fragment.g.cs");
         Assert.Contains("namespace App.Web.Components.Products", url, StringComparison.Ordinal);
         Assert.Contains("using Levee.Client;", url, StringComparison.Ordinal);
-        Assert.Contains("public static global::Levee.Web.FragmentUrl For(string shop, DateOnly day) =>", url, StringComparison.Ordinal);
-        Assert.Contains("global::Levee.Web.FragmentUrl.FromRoute(\"/{shop}/products/{day}\", global::Levee.Web.FragmentMethod.Get, shop, day);", url, StringComparison.Ordinal);
+        Assert.Contains("public static global::Levee.Web.FragmentUrl For(string team, DateOnly day) =>", url, StringComparison.Ordinal);
+        Assert.Contains("global::Levee.Web.FragmentUrl.FromRoute(\"/{team}/products/{day}\", global::Levee.Web.FragmentMethod.Get, team, day);", url, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -245,23 +245,23 @@ public sealed class FragmentRulesTests
 
     [Theory]
     [InlineData("[Parameter] public string Store { get; set; } = \"\";", "public string Store { get; set; } = \"\";",
-        "ProductList's route names {shop}, but the component declares no [Parameter] of that name. Fix: declare it on the component itself, by that name, as a type a route carries: [Parameter] public string Shop { get; set; }")]
-    [InlineData("public string Shop { get; set; } = \"\";", "public string Shop { get; set; } = \"\";",
-        "ProductList's route names {shop}, but its Shop isn't a [Parameter].")]
-    [InlineData("[Parameter] public IReadOnlyList<string> Shop { get; set; } = [];", "public global::System.Collections.Generic.IReadOnlyList<string> Shop { get; set; } = [];",
-        "ProductList's route names {shop}, but its [Parameter] Shop is a IReadOnlyList<string>, which a route can't carry.")]
-    [InlineData("[Parameter] public int? Shop { get; set; }", "public int? Shop { get; set; }",
-        "ProductList's route names {shop}, but its [Parameter] Shop is a int?, which a route can't carry.")]
+        "ProductList's route names {team}, but the component declares no [Parameter] of that name. Fix: declare it on the component itself, by that name, as a type a route carries: [Parameter] public string Team { get; set; }")]
+    [InlineData("public string Team { get; set; } = \"\";", "public string Team { get; set; } = \"\";",
+        "ProductList's route names {team}, but its Team isn't a [Parameter].")]
+    [InlineData("[Parameter] public IReadOnlyList<string> Team { get; set; } = [];", "public global::System.Collections.Generic.IReadOnlyList<string> Team { get; set; } = [];",
+        "ProductList's route names {team}, but its [Parameter] Team is a IReadOnlyList<string>, which a route can't carry.")]
+    [InlineData("[Parameter] public int? Team { get; set; }", "public int? Team { get; set; }",
+        "ProductList's route names {team}, but its [Parameter] Team is a int?, which a route can't carry.")]
     public async Task A_route_value_with_no_parameter_a_route_carries_is_refused(string markup, string generated, string says)
     {
-        var attribute = generated.Contains("Shop", StringComparison.Ordinal) && markup.StartsWith('[') ? "[global::Microsoft.AspNetCore.Components.Parameter] " : "";
-        var output = await Web(Files(("Components/ProductList.razor", "@attribute [Fragment(\"/{shop}/products\")]\n@code {\n    " + markup + "\n}")),
+        var attribute = generated.Contains("Team", StringComparison.Ordinal) && markup.StartsWith('[') ? "[global::Microsoft.AspNetCore.Components.Parameter] " : "";
+        var output = await Web(Files(("Components/ProductList.razor", "@attribute [Fragment(\"/{team}/products\")]\n@code {\n    " + markup + "\n}")),
             razor: new Dictionary<string, string>
             {
                 ["/app/App.Web/obj/ProductList.razor.g.cs"] = $$"""
                     namespace App.Web.Components
                     {
-                        [global::Levee.Web.Fragment("/{shop}/products")]
+                        [global::Levee.Web.Fragment("/{team}/products")]
                         public partial class ProductList : global::Microsoft.AspNetCore.Components.ComponentBase
                         {
                             {{attribute}}{{generated}}
@@ -276,9 +276,9 @@ public sealed class FragmentRulesTests
     [Theory]
     [InlineData("products", "its route doesn't start with /")]
     [InlineData("/{*rest}", "its segment {*rest} isn't a literal or a {name} segment")]
-    [InlineData("/{shop?}", "its segment {shop?} isn't a literal or a {name} segment")]
-    [InlineData("/p-{shop}", "its segment p-{shop} isn't a literal or a {name} segment")]
-    [InlineData("/{shop}/{Shop}", "its route names {Shop} twice")]
+    [InlineData("/{team?}", "its segment {team?} isn't a literal or a {name} segment")]
+    [InlineData("/p-{team}", "its segment p-{team} isn't a literal or a {name} segment")]
+    [InlineData("/{team}/{Team}", "its route names {Team} twice")]
     [InlineData("/products//list", "its route has an empty segment")]
     public async Task A_route_the_build_cant_write_a_url_for_is_refused(string route, string problem)
     {
@@ -290,7 +290,7 @@ public sealed class FragmentRulesTests
                     [global::Levee.Web.Fragment("{{route}}")]
                     public partial class ProductList : global::Microsoft.AspNetCore.Components.ComponentBase
                     {
-                        [global::Microsoft.AspNetCore.Components.Parameter] public string Shop { get; set; } = "";
+                        [global::Microsoft.AspNetCore.Components.Parameter] public string Team { get; set; } = "";
                     }
                 }
                 """,

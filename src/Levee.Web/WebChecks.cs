@@ -55,5 +55,5 @@ internal static class WebChecks
     public static readonly StartupCheck FragmentUnbound = new(Area,
         "{0} is a fragment ([Fragment(\"{1}\")]) whose route names {{{2}}}, but the component {3}, so MapLeveeWeb can't render it. "
         + "Fix: declare it on the component, by that name, as a type a route carries (text, a number, a Guid, a date, a value object "
-        + "that parses, IParsable<T>): [Parameter] public string Shop {{ get; set; }} = \"\"; LEVEE035 refuses this in the build.");
+        + "that parses, IParsable<T>): [Parameter] public string Team {{ get; set; }} = \"\"; LEVEE035 refuses this in the build.");
 }

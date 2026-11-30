@@ -350,11 +350,11 @@ ui/src/elements/….ts …. Fix: the file's name is its tag (a lowercase prefix,
 ## LEVEE035: htmx is wired by Levee.Web's components, to typed fragments
 
 ```text wrap
-… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away. Fix: let Levee.Web's components write it, to the URL the build writes for a fragment (a component marked [Fragment("/{shop}/products/list")], ProductList.For(shop)): <HxRegion Get="@ProductList.For(Shop)"> fetches into itself (Live="@event" again on the page's stream, its content the first paint), <HxForm Post="@SaveNote.For(Tenant)"> posts and is answered in its own place, <HxButton Post="@ArchiveNote.For(Tenant, note.Id)"> sends one thing and morphs its region; yours to write are hx-target="this", hx-target="closest x-tag" (an element of this web's) and, beside sse-swap, an hx-swap that keeps the element (innerHTML, beforeend, afterbegin, beforebegin, afterend, morph:innerHTML)
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away. Fix: let Levee.Web's components write it, to the URL the build writes for a fragment (a component marked [Fragment("/{team}/products/list")], ProductList.For(team)): <HxRegion Get="@ProductList.For(Team)"> fetches into itself (Live="@event" again on the page's stream, its content the first paint), <HxForm Post="@SaveNote.For(Tenant)"> posts and is answered in its own place, <HxButton Post="@ArchiveNote.For(Tenant, note.Id)"> sends one thing and morphs its region; yours to write are hx-target="this", hx-target="closest x-tag" (an element of this web's) and, beside sse-swap, an hx-swap that keeps the element (innerHTML, beforeend, afterbegin, beforebegin, afterend, morph:innerHTML)
 ```
 
 ```text wrap
-… is marked [Fragment("…")], but …, so the build can't write its URL. Fix: a fragment is a Razor component of no type parameters, its route a path of literal segments and {name} segments (a constraint may follow, {id:guid}), each a [Parameter] it declares, by that name, in its @code block or its code-behind: @attribute [Fragment("/{shop}/products/list")] with [Parameter] public string Shop { get; set; } = ""; the build writes ProductList.For(shop)
+… is marked [Fragment("…")], but …, so the build can't write its URL. Fix: a fragment is a Razor component of no type parameters, its route a path of literal segments and {name} segments (a constraint may follow, {id:guid}), each a [Parameter] it declares, by that name, in its @code block or its code-behind: @attribute [Fragment("/{team}/products/list")] with [Parameter] public string Team { get; set; } = ""; the build writes ProductList.For(team)
 ```
 
 ```text wrap
@@ -362,7 +362,7 @@ ui/src/elements/….ts …. Fix: the file's name is its tag (a lowercase prefix,
 ```
 
 ```text wrap
-… makes a fragment's URL by hand, where nothing checks that a fragment answers it or that it carries the route's values. Fix: call the URL the build writes for the fragment, ProductList.For(shop), on the component marked [Fragment("/{shop}/products/list")]
+… makes a fragment's URL by hand, where nothing checks that a fragment answers it or that it carries the route's values. Fix: call the URL the build writes for the fragment, ProductList.For(team), on the component marked [Fragment("/{team}/products/list")]
 ```
 
 ## LEVEE101: Every operation has a handler

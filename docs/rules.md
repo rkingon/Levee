@@ -1113,11 +1113,11 @@ htmx wired by hand is strings: a URL no endpoint answers, a target that names wh
 replaces the element that fetches. The last is the one a trial kept meeting: `hx-swap="morph"` on an element that
 fetches morphs it into the fragment, which has no `hx-get`, so the element stops listening and the list never refreshes.
 In a project that references Levee.Web, the parts of a page htmx fetches are fragments: a component marked
-`[Fragment("/{shop}/products/list")]`, each `{name}` a `[Parameter]` it declares by that name, which `MapLeveeWeb` maps
-and the build writes a URL for (`ProductList.For(shop)`, typed as the parameters). Three components take that URL and
+`[Fragment("/{team}/products/list")]`, each `{name}` a `[Parameter]` it declares by that name, which `MapLeveeWeb` maps
+and the build writes a URL for (`ProductList.For(team)`, typed as the parameters). Three components take that URL and
 write the rest, so the target, the trigger and the swap are always the ones that work:
 
-- `<HxRegion Get="@ProductList.For(Shop)">` fetches into itself on load, morphing its children, so it stays the element
+- `<HxRegion Get="@ProductList.For(Team)">` fetches into itself on load, morphing its children, so it stays the element
   that fetches; `Live="@event"` fetches it again on the page's stream, and its content is the first paint.
 - `<HxForm Post="@SaveNote.For(Tenant)">` posts to a `Method = FragmentMethod.Post` fragment and is replaced by its
   answer, a refusal (422) as a success; focus goes to the first field the new form marks `aria-invalid="true"`.

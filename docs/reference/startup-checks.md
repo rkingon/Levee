@@ -468,7 +468,7 @@ The web's Vite manifest (…) has no …, an entry <ViteAssets> links on every p
 ### Fragment unbound
 
 ```text wrap
-… is a fragment ([Fragment("…")]) whose route names {…}, but the component …, so MapLeveeWeb can't render it. Fix: declare it on the component, by that name, as a type a route carries (text, a number, a Guid, a date, a value object that parses, IParsable<T>): [Parameter] public string Shop { get; set; } = ""; LEVEE035 refuses this in the build.
+… is a fragment ([Fragment("…")]) whose route names {…}, but the component …, so MapLeveeWeb can't render it. Fix: declare it on the component, by that name, as a type a route carries (text, a number, a Guid, a date, a value object that parses, IParsable<T>): [Parameter] public string Team { get; set; } = ""; LEVEE035 refuses this in the build.
 ```
 
 ### Install failed

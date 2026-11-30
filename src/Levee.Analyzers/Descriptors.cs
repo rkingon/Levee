@@ -428,11 +428,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor HtmxByHand = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
-        "{0} writes {1} by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away. Fix: let Levee.Web's components write it, to the URL the build writes for a fragment (a component marked [Fragment(\"/{{shop}}/products/list\")], ProductList.For(shop)): <HxRegion Get=\"@ProductList.For(Shop)\"> fetches into itself (Live=\"@event\" again on the page's stream, its content the first paint), <HxForm Post=\"@SaveNote.For(Tenant)\"> posts and is answered in its own place, <HxButton Post=\"@ArchiveNote.For(Tenant, note.Id)\"> sends one thing and morphs its region; yours to write are hx-target=\"this\", hx-target=\"closest x-tag\" (an element of this web's) and, beside sse-swap, an hx-swap that keeps the element (innerHTML, beforeend, afterbegin, beforebegin, afterend, morph:innerHTML)");
+        "{0} writes {1} by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away. Fix: let Levee.Web's components write it, to the URL the build writes for a fragment (a component marked [Fragment(\"/{{team}}/products/list\")], ProductList.For(team)): <HxRegion Get=\"@ProductList.For(Team)\"> fetches into itself (Live=\"@event\" again on the page's stream, its content the first paint), <HxForm Post=\"@SaveNote.For(Tenant)\"> posts and is answered in its own place, <HxButton Post=\"@ArchiveNote.For(Tenant, note.Id)\"> sends one thing and morphs its region; yours to write are hx-target=\"this\", hx-target=\"closest x-tag\" (an element of this web's) and, beside sse-swap, an hx-swap that keeps the element (innerHTML, beforeend, afterbegin, beforebegin, afterend, morph:innerHTML)");
 
     public static readonly DiagnosticDescriptor FragmentShape = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
-        "{0} is marked [Fragment(\"{1}\")], but {2}, so the build can't write its URL. Fix: a fragment is a Razor component of no type parameters, its route a path of literal segments and {{name}} segments (a constraint may follow, {{id:guid}}), each a [Parameter] it declares, by that name, in its @code block or its code-behind: @attribute [Fragment(\"/{{shop}}/products/list\")] with [Parameter] public string Shop {{ get; set; }} = \"\"; the build writes ProductList.For(shop)");
+        "{0} is marked [Fragment(\"{1}\")], but {2}, so the build can't write its URL. Fix: a fragment is a Razor component of no type parameters, its route a path of literal segments and {{name}} segments (a constraint may follow, {{id:guid}}), each a [Parameter] it declares, by that name, in its @code block or its code-behind: @attribute [Fragment(\"/{{team}}/products/list\")] with [Parameter] public string Team {{ get; set; }} = \"\"; the build writes ProductList.For(team)");
 
     public static readonly DiagnosticDescriptor FragmentParameter = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
@@ -440,7 +440,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor FragmentUrlByHand = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
-        "{0} makes a fragment's URL by hand, where nothing checks that a fragment answers it or that it carries the route's values. Fix: call the URL the build writes for the fragment, ProductList.For(shop), on the component marked [Fragment(\"/{{shop}}/products/list\")]");
+        "{0} makes a fragment's URL by hand, where nothing checks that a fragment answers it or that it carries the route's values. Fix: call the URL the build writes for the fragment, ProductList.For(team), on the component marked [Fragment(\"/{{team}}/products/list\")]");
 
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =

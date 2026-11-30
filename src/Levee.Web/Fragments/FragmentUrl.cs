@@ -6,8 +6,8 @@ namespace Levee.Web;
 
 /// <summary>
 /// Where a fragment is, and how it's asked for: what the build writes for each component marked [Fragment]
-/// (<c>ProductList.For(shop)</c>), and what <see cref="HxRegion"/>, <see cref="HxForm"/> and <see cref="HxButton"/> take, so
-/// a URL in a page is always one a fragment answers. Its text is its path (<c>data-url="@ProductList.For(Shop)"</c>).
+/// (<c>ProductList.For(team)</c>), and what <see cref="HxRegion"/>, <see cref="HxForm"/> and <see cref="HxButton"/> take, so
+/// a URL in a page is always one a fragment answers. Its text is its path (<c>data-url="@ProductList.For(Team)"</c>).
 /// </summary>
 public readonly struct FragmentUrl : IEquatable<FragmentUrl>
 {
