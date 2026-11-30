@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.0.1-alpha.6 (unreleased)
+## 0.0.1-alpha.6 (2026-11-30)
 
 The web: a `Web` role and `Levee.Web` ([the roadmap](docs/roadmap.md#001-alpha6)).
 

@@ -1,4 +1,1 @@
 #nullable enable
-Levee.AspNetCore.LeveeDevelopmentAuthentication
-const Levee.AspNetCore.LeveeDevelopmentAuthentication.Scheme = "LeveeDevelopment" -> string!
-static Levee.AspNetCore.LeveeDevelopmentAuthentication.AddLeveeDevelopment(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!

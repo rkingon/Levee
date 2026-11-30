@@ -546,7 +546,7 @@ there to write it with.
 - `Subject { get; init; } -> string?`: The principal's subject: a surrogate id, never a person's name or address.
 - `SubjectKind { get; init; } -> string?`: `user`, `anonymous`, `system` or `operator`, as the principal declares (`Principal.Kind`).
 - `TraceId { get; init; } -> string?`
-- `Ui { get; get; init; } -> System.Text.Json.JsonElement?`: For an operation a web sent through `Levee.Client`: the page and the element it came from, as the web says. Asserted by the client, so analytics alone: nothing authorizes, scopes or decides by it. Null when no web sent it, or what was sent wasn't well-formed.
+- `Ui { get; init; } -> Levee.ProductEventUi?`: For an operation a web sent through `Levee.Client`: the page and the element it came from, as the web says. Asserted by the client, so analytics alone: nothing authorizes, scopes or decides by it. Null when no web sent it, or what was sent wasn't well-formed.
 
 **`Levee.ProductEventAggregate`**: An aggregate a committed write saved: its table, its id, and its version as the write found it (null when the write added it) and left it (null when it removed it). Events aren't delivered in the order they committed: one aggregate's are put in order by these, each write's `ProductEventAggregate.VersionFrom` the `ProductEventAggregate.VersionTo` of the one before it.
 

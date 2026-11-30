@@ -6,3 +6,6 @@ static Levee.AspNetCore.LeveeEndpointRouteBuilderExtensions.MapLeveeOperations(t
 static Levee.AspNetCore.LeveeProblems.Problem(Levee.Error! error, Microsoft.AspNetCore.Http.HttpContext! http) -> Levee.ProblemView!
 static Levee.AspNetCore.LeveeProblems.Result(Levee.Error! error, Microsoft.AspNetCore.Http.HttpContext! http, System.Text.Json.JsonSerializerOptions? json = null) -> Microsoft.AspNetCore.Http.IResult!
 static Levee.AspNetCore.LeveeProblems.Status(Levee.ErrorKind kind) -> int
+Levee.AspNetCore.LeveeDevelopmentAuthentication
+const Levee.AspNetCore.LeveeDevelopmentAuthentication.Scheme = "LeveeDevelopment" -> string!
+static Levee.AspNetCore.LeveeDevelopmentAuthentication.AddLeveeDevelopment(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!
