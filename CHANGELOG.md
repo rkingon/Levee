@@ -56,6 +56,11 @@ the same point and read back with `IBilledSends`.
   two did.
 
 ### Levee.Testing
+- `AdapterOperation.Enter()` runs what follows as an External operation's handler, so a test of an adapter alone sends
+  its keyed (`Acts.ByKey`) and billed actions over a faked wire as production sends them, the key held as there; the
+  testing guide shows it, compiled. Only a test may reference `Levee.Testing`: LEVEE002 now refuses it in any other
+  role, so nothing that ships runs code this way. In the alpha.5 trial neither agent could test its texting adapter
+  alone, since a keyed action is refused outside an External operation's handler.
 - `services.AddLeveeBilledSendRecorder()` records billed vendor sends in memory, in place of the database's record, and
   returns the `BilledSendRecorder` whose `Sends` a test of an adapter alone asserts: outside any operation, a billed send
   is otherwise refused.

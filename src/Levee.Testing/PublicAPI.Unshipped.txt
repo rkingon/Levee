@@ -1,5 +1,8 @@
 #nullable enable
+Levee.Testing.AdapterOperation
 Levee.Testing.BilledSendRecorder
 Levee.Testing.BilledSendRecorder.Sends.get -> System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!
 Levee.Testing.BilledSendRecorderServiceCollectionExtensions
+const Levee.Testing.AdapterOperation.Name = "adapter.test" -> string!
+static Levee.Testing.AdapterOperation.Enter(Levee.Effects effects = Levee.Effects.Write | Levee.Effects.External) -> System.IDisposable!
 static Levee.Testing.BilledSendRecorderServiceCollectionExtensions.AddLeveeBilledSendRecorder(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.BilledSendRecorder!

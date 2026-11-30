@@ -18,6 +18,10 @@ A … project may not reference … (…); it may reference only …. Fix: move 
 ```
 
 ```text wrap
+A … project may not reference Levee.Testing, which runs code as an operation's handler would without the pipeline that holds one: it's a test's. Fix: remove the reference; a test project (<LeveeRole>Test</LeveeRole>) or what several share (TestSupport) takes it
+```
+
+```text wrap
 A … project may not reference Levee.Http, the provider client: a vendor is reached by an adapter, behind a port, never by the core or a client. Fix: remove the reference; declare a port in Application named for what the application needs from the vendor, and implement it in an Adapter project over a typed provider client (in an Infrastructure project when several adapters share the vendor)
 ```
 

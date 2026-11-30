@@ -35,6 +35,10 @@ neither serves its public API nor calls it over the wire. So a Composition's reg
 holds what the Tool's own code names, and a Composition method that maps the Projection on the Tool's behalf (a `MapApp`
 the Tool calls) names it in a body the Tool's build can't read, so it isn't refused.
 
+Two of Levee's packages are held by role too: `Levee.Http` only where a vendor is reached or composed (an Adapter,
+Infrastructure, what composes them, tests), and `Levee.Testing` only in a test (`Test`, `TestSupport`), since it runs
+code as an operation's handler would without the pipeline that holds one (`AdapterOperation`).
+
 Every project an app builds declares a role, so none sits outside these rules: a project without Levee that another
 references fails the build. Code several adapters share (a vendor transport, `DelegatingHandler`s) is Infrastructure.
 

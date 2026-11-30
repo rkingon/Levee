@@ -864,6 +864,11 @@ there to write it with.
 
 ## Levee.Testing
 
+**`Levee.Testing.AdapterOperation`**: An operation's handler, as a test of an adapter alone runs one: what an adapter's keyed or state-changing vendor actions are sent from in production (an `Effects.External` operation's handler), so its test sends them over a faked wire as production does, its key held as there. Levee.Testing is a test's alone (LEVEE002), so nothing that ships runs code this way.
+
+- `static Enter(Levee.Effects effects = Levee.Effects.Write | Levee.Effects.External) -> System.IDisposable!`: Runs what follows, until disposed, as the handler of an operation declaring `effects`, sent by the system in no tenant's scope: a billed send is recorded under it by `AddLeveeBilledSendRecorder`'s recorder.
+- `const Name = "adapter.test" -> string!`: The operation the adapter's test runs as, by its name in a billed send's record.
+
 **`Levee.Testing.BilledSendRecorder`**: The billed vendor sends a test made, recorded in memory where the app records them in its database: what a test of an adapter alone, outside any operation, asserts instead of a database. A send from an operation's handler is recorded under that operation and its caller; one from outside any, under `(none)`.
 
 - `Sends { get; } -> System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!`: Every send recorded, oldest first, each with its outcome once it ended.
