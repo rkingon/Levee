@@ -82,6 +82,39 @@ public sealed class GenerateLiveTests : IDisposable
     }
 
     [Fact]
+    public async Task Its_tests_fixtures_have_a_value_for_every_member_and_a_method_named_for_one_they_cant_make()
+    {
+        await Scaffold("Site");
+        await List();
+        await File.WriteAllTextAsync(Path.Combine(App, "src", "Acme.Billing.Contracts", "Notes", "NoteView.cs"), """
+            using System.Text.Json.Serialization;
+            using Levee;
+
+            namespace Acme.Billing.Contracts.Notes;
+
+            public sealed record NoteView(Guid Id, string Text, uint Version, ushort Pages, decimal Cost, DateOnly Due, NoteState State, Guid? Parent,
+                IReadOnlyList<string> Tags, Zip Area);
+
+            public enum NoteState { Open, Done }
+
+            [JsonConverter(typeof(ZipJson))]
+            [ValueObject(typeof(string), Pattern = "^[0-9]{5}$")]
+            public readonly record struct Zip(string Value);
+            """, TestContext.Current.CancellationToken);
+
+        var (code, output, _) = await Run(App, "generate", "live", "Notes", "--from", "WatchNotes");
+
+        Assert.Equal(0, code);
+        var test = Read("tests", "Acme.Billing.Tests", "Site", "NotesPageTests.cs");
+        Assert.Contains(""""
+            private static string One => """[{"id":"00000000-0000-0000-0000-000000000001","text":"Text 1","version":1,"pages":1,"cost":1,"due":"2026-11-29","state":"open","parent":"00000000-0000-0000-0000-000000000001","tags":["Tags 1"],"area":""" + NoteViewArea(1) + """}]""";
+            """", test, StringComparison.Ordinal);
+        Assert.Contains("private static string NoteViewArea(int n) => throw new NotImplementedException(\"NoteView.Area is a Zip this test has no value of", test, StringComparison.Ordinal);
+        Assert.Contains("Its test has no value of NoteView.Area: Zip is written as a string matching ^[0-9]{5}$, which the test can't make one of. Fix: write NoteViewArea in tests/Acme.Billing.Tests/Site/NotesPageTests.cs",
+            output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_second_page_maps_its_stream_beside_the_first()
     {
         await Scaffold("Site");

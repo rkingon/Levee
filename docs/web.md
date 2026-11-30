@@ -812,6 +812,10 @@ dotnet levee generate live Notes --from WatchNotes          # --web Site when th
   pages): `/notes/{tenant}/stream`, pushing the list on each change, as below.
 - **The page,** `/notes/{tenant}`: the list its first paint, inside an `<HxRegion Push>` inside the page's `<HxLive>`.
 - **A test** in the app's tests: the page renders the list, and a change the stubbed platform streams pushes it again.
+  Its fixtures are each item as the platform writes it, a value for every member the contract language allows (a
+  nullable one too, a list one item, a nested record, a choice's first case, a value object's primitive); a member it
+  can't make one of (a value object held to a pattern, a type Contracts doesn't declare) is a method the fixture calls,
+  named for the member and throwing until it's written, which the command's output names.
 
 The subscription's positional members are the page's route (text, a `Guid`, an `int`, a `long`); one that takes more
 (a filter) is refused, a page written by hand that follows a signal instead (below). The handlers are left to write:
@@ -853,6 +857,39 @@ is the first paint, and the stream pushes the list again when notes change.
   refused ends it the same way. The platform rechecks an open stream as it does any other
   ([Subscriptions](subscriptions.md#opening-and-rechecking)).
 - **Kept open through proxies:** an idle stream sends a keep-alive every `LeveeWebOptions.LiveKeepAlive`.
+
+### Actions on a live list's rows
+
+A button on each row (archive it, mark it done, set its status) holds four things at once: the version the reader saw,
+the post's answer, the change it signals, and the list the stream pushes after it. `dotnet levee generate action`
+writes them as one shape, over a page `generate live` wrote:
+
+```sh
+dotnet levee generate action Archive --on Notes --operation ArchiveNote --confirm "Archive this note?"
+dotnet levee generate action MarkDone --on Notes --operation MarkNote --set State=Done
+```
+
+- **The post fragment,** `Archive` (`Fragment<TResult>` at `/notes/{tenant}/{id:guid}/{version}/archive`), sending the
+  operation as the page's caller. Its input is filled from the page's route (`Tenant`), the row (each member the row
+  has by name: `Id`, and for an `IVersionedOperation` the version it showed, `Version`), each `--set` (an enum, a bool,
+  a number, text or a `Guid` every row's button sends) or its default. What none of them fills is refused, naming the
+  member, with its `Fix:`; so is a row value no URL carries, and a versioned operation whose row has no version.
+- **Its answer is the list read again,** `<NotesList Tenant="@Tenant" />`, as the page's caller: the button's region is
+  the list's `<HxRegion>`, which it morphs. The stream pushes the same render when the write's signal comes, so the
+  action's answer and the push agree, whichever lands first.
+- **The button,** `<HxButton Post="@Archive.For(Tenant, item.Id, item.Version)">`, at the end of each row of `NotesList`:
+  its URL is the row's, so each push renders it with the version the row has now, and the next press sends that one.
+- **A stale version** (`store.stale`: the note changed since the reader saw it) changes nothing, and is answered as the
+  list read again with the row as it is now and why above it, 422, which htmx swaps where it was asked for: the fragment
+  returns `Refuse("version", "...")` for it. **A refusal** (the platform's validation failure) is answered the same way
+  with the platform's message, as `Http.Refuse` answers a form. Any other failure is the page's `<levee-failure>`.
+- **A test** in the app's tests: the button sends the row's identity and version and is answered with the list read
+  again, the change it makes is pushed with the button at the row's new version, a stale version answers the row as it
+  is now, and a refusal what the platform said. Its `StubPlatform` refuses an operation (`Refuse(operation, error)`) and
+  keeps what each was sent (`Inputs`).
+
+A button whose operation takes what no row has (a filter, a text the reader types) is a form instead
+([Failures and 422](#failures-and-422)).
 
 ## Failures and 422
 

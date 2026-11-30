@@ -162,6 +162,27 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   live page of its own (it was a feed of the subscription's items, a second shape): its "Next:" names `generate live`,
   as `generate operation --subscription`'s does beside a web
   ([the decision](docs/decisions/web-live-page-generated.md)).
+- **`generate live`'s test has a value of every member type the contract language allows.** A trial's item with a
+  `uint` version was written `null`, which the strict wire refuses, so the test failed until fixed by hand. Every integer
+  width (unsigned too), `decimal`, `double`, `bool`, `char`, `Guid`, the dates and times, `Uri`, `Version`, `byte[]`,
+  an enum (its first member), a nullable (a value), a list (one item), a dictionary, a nested record, a choice (its
+  first case, with its `$type`) and a value object (its primitive, by its `Format` where it names one) is sampled as the
+  wire writes it, held by a test that reads each back and writes it again. What it can't make one of (a value object
+  held to a `Pattern`, a type Contracts and the projects it references don't declare) is a method the fixture calls,
+  named for the member and throwing until it's written, which the command's output names with its `Fix:`. Contracts'
+  types are read with those of the projects it references (a Kernel's typed ids), and an array member is read as one.
+- **`dotnet levee generate action <Name> --on <Page> --operation <Op> [--set MEMBER=VALUE]... [--confirm Q]`:** a button
+  on each row of a live page `generate live` wrote, which a trial named its hardest part to write by hand. A post
+  fragment, `<Name>` (`Fragment<TResult>`), sending the operation as the page's caller, its input filled from the page's
+  route, the row (each member it has by name; for an `IVersionedOperation` the version the reader saw) and `--set`, or
+  left to its default; answering the list read again, which is what the stream pushes too. A stale version
+  (`store.stale`) answers that list with the row as it is now and why nothing was done, and a refusal that list and the
+  platform's message, each 422. The `<HxButton>` goes at the end of each row of the list, its URL the row's, so each
+  push renders it at the row's version. A test of the send, the push and a stale version runs against the stubbed
+  platform, whose `StubPlatform` (as `generate web` writes it now) refuses an operation (`Refuse(operation, error)`)
+  and keeps each input (`Inputs`); one written before is refused with its `Fix:`. A member the row can't fill, a row
+  value no URL carries, a versioned operation whose row has no version and a taken name are refused with their `Fix:`,
+  writing nothing ([Webs](docs/web.md#actions-on-a-live-lists-rows), [the decision](docs/decisions/a-row-action-is-generated.md)).
 - `dotnet levee new --web Site --web Admin` writes each web through the same generator after the backend; the wizard
   asks (`--web`). The scaffold's `AGENTS.md` names the webs and `dev`, and its "Next:" names `dev` (or `generate web`).
 - `dotnet levee dev [NAME...] [--no-build]`: every Host and web of the app (or those named) under `dotnet watch` at once,
