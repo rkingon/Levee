@@ -4,9 +4,26 @@ import { owned } from './owned.ts';
 import { morphing, removing, watchSwaps } from './watch.ts';
 
 /*
- * A morph leaves what the client owns (owned.ts) and brings everything else to what the server rendered: one policy for
- * every element, so none fights the morph with an observer of its own.
+ * A morph leaves what the client owns (owned.ts), and what the reader is typing into the control they're in, and brings
+ * everything else to what the server rendered: one policy for every element, so none fights the morph with an observer of
+ * its own.
  */
+
+/** An input whose value is its label or a constant, never what the reader types: morphed focused or not. */
+const fixedValue = new Set(['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'hidden']);
+
+/**
+ * The control the reader is editing: focused, and one whose value they type or pick. Only its value is kept; a focused
+ * button or link is morphed as any element, its text and URL the server's.
+ */
+const editing = (node: Node): node is HTMLElement => {
+  if (!(node instanceof HTMLElement) || node !== node.ownerDocument.activeElement) return false;
+  if (node instanceof HTMLInputElement) return !fixedValue.has(node.type);
+  return node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement || node.isContentEditable;
+};
+
+/** What a select being edited had picked, put back once its options are morphed. */
+const picked = new WeakMap<HTMLSelectElement, string[]>();
 
 /** The server's attributes on `to`, but for those it owns. */
 function syncAttributes(to: Element, from: Element): void {
@@ -20,12 +37,23 @@ function syncAttributes(to: Element, from: Element): void {
 }
 
 const callbacks = {
-  beforeAttributeUpdated: (name: string, element: Element): boolean => !owned(element).has(name),
+  beforeAttributeUpdated: (name: string, element: Element): boolean => !owned(element).has(name) && !(name === 'value' && editing(element)),
   beforeNodeMorphed: (old: Node, next: Node): boolean => {
     if (import.meta.env.DEV) morphing(old, next);
-    if (!(old instanceof Element) || !owned(old).has('children')) return true;
+    if (!(old instanceof Element)) return true;
+    if (old instanceof HTMLSelectElement && editing(old)) picked.set(old, [...old.selectedOptions].map((option) => option.value));
+    // A textarea's text, or an editable element's, is what's being typed: its attributes are the server's, its content the reader's.
+    const keepsChildren = owned(old).has('children') || (editing(old) && !(old instanceof HTMLInputElement) && !(old instanceof HTMLSelectElement));
+    if (!keepsChildren) return true;
     if (next instanceof Element) syncAttributes(old, next);
     return false;
+  },
+  afterNodeMorphed: (old: Node): void => {
+    if (!(old instanceof HTMLSelectElement)) return;
+    const values = picked.get(old);
+    picked.delete(old);
+    if (values === undefined || !values.some((value) => [...old.options].some((option) => option.value === value))) return;
+    for (const option of old.options) option.selected = values.includes(option.value);
   },
   beforeNodeRemoved: (node: Node): boolean => {
     if (import.meta.env.DEV) removing(node);
@@ -52,7 +80,7 @@ export function defineMorph(): void {
         loud(`hx-swap="${swapStyle}" isn't a morph: it's morph (or morph:outerHTML), or morph:innerHTML.`);
         return false;
       }
-      return Idiomorph.morph(target, (fragment as DocumentFragment).children, { morphStyle, ignoreActiveValue: true, callbacks }) as Node[];
+      return Idiomorph.morph(target, (fragment as DocumentFragment).children, { morphStyle, callbacks }) as Node[];
     },
   });
 }

@@ -13,6 +13,7 @@ let server;
 let LeveeElement;
 let htmx;
 let configureHtmx;
+let quietSkips;
 
 /** A tag no other test has defined. */
 let tags = 0;
@@ -95,6 +96,7 @@ before(async () => {
   ({ LeveeElement } = await server.ssrLoadModule('/runtime/element.ts'));
   ({ default: htmx } = await server.ssrLoadModule('htmx.org'));
   ({ configureHtmx } = await server.ssrLoadModule('/runtime/htmx.ts'));
+  ({ quietSkips } = await server.ssrLoadModule('/runtime/transitions.ts'));
   configureHtmx();
 });
 
@@ -213,6 +215,64 @@ describe('what an element owns', () => {
   });
 });
 
+describe('a morph over the focused element', () => {
+  it('brings a focused button to the server\'s text and URL, and keeps it focused', () => {
+    render('<div hx-ext="morph" id="region"><button id="act" hx-post="/tickets/1/close">Close ticket</button></div>');
+    document.getElementById('act').focus();
+
+    morph(document.getElementById('region'), '<button id="act" hx-post="/tickets/1/reopen">Reopen ticket</button>');
+
+    const button = document.getElementById('act');
+    assert.equal(button.textContent, 'Reopen ticket');
+    assert.equal(button.getAttribute('hx-post'), '/tickets/1/reopen');
+    assert.equal(document.activeElement, button);
+  });
+
+  it('brings a focused link and a focused submit input to the server\'s, a submit\'s value being its label', () => {
+    render('<div hx-ext="morph" id="region"><a id="go" href="/a">Open</a><input id="send" type="submit" value="Close ticket" /></div>');
+    document.getElementById('go').focus();
+    morph(document.getElementById('region'), '<a id="go" href="/b">Opened</a><input id="send" type="submit" value="Close ticket" />');
+    document.getElementById('send').focus();
+    morph(document.getElementById('region'), '<a id="go" href="/b">Opened</a><input id="send" type="submit" value="Reopen ticket" />');
+
+    assert.equal(document.getElementById('go').getAttribute('href'), '/b');
+    assert.equal(document.getElementById('go').textContent, 'Opened');
+    assert.equal(document.getElementById('send').value, 'Reopen ticket');
+  });
+
+  it('keeps only what the reader is typing into a focused input or textarea, and morphs the rest of it', () => {
+    render('<div hx-ext="morph" id="region"><input id="title" value="" class="a" /><textarea id="body" class="a"></textarea><input id="other" value="" /></div>');
+    const [title, body, other] = ['title', 'body', 'other'].map((id) => document.getElementById(id));
+    title.value = 'Half a tit';
+    other.value = 'not focused';
+    title.focus();
+
+    morph(document.getElementById('region'), '<input id="title" value="Server" class="b" /><textarea id="body" class="b">Server</textarea><input id="other" value="Server" />');
+    assert.equal(title.value, 'Half a tit');
+    assert.equal(title.className, 'b');
+    assert.equal(other.value, 'Server', 'a control the reader isn\'t in is the server\'s');
+
+    body.value = 'Typing';
+    body.focus();
+    morph(document.getElementById('region'), '<input id="title" value="Server" class="c" /><textarea id="body" class="c">Server again</textarea><input id="other" value="Server" />');
+    assert.equal(body.value, 'Typing');
+    assert.equal(body.className, 'c');
+    assert.equal(title.value, 'Server', 'left, the input is the server\'s again');
+  });
+
+  it('keeps what a focused select has picked, its options the server\'s', () => {
+    render('<div hx-ext="morph" id="region"><select id="state"><option value="open" selected>Open</option><option value="closed">Closed</option></select></div>');
+    const select = document.getElementById('state');
+    select.value = 'closed';
+    select.focus();
+
+    morph(document.getElementById('region'), '<select id="state"><option value="open" selected>Open</option><option value="closed">Closed</option><option value="held">Held</option></select>');
+
+    assert.equal(select.value, 'closed');
+    assert.equal(select.options.length, 3);
+  });
+});
+
 describe('in development, a morph over what a script changed', () => {
   it('is said once per element, naming it and its Fix', async () => {
     const tag = define(charted(''));
@@ -301,6 +361,41 @@ describe('view transitions', () => {
     } finally {
       window.matchMedia = matchMedia;
     }
+  });
+});
+
+describe('a view transition skipped', () => {
+  /**
+   * What reaches the page as a transition's promises reject with `reasons`: the rejections its handlers throw again. Each
+   * promise is one whose handler the test calls, as a rejection would.
+   */
+  function reaching(reasons) {
+    const handlers = {};
+    const promise = (name) => ({ catch: (handler) => (handlers[name] = handler) });
+    const doc = { startViewTransition: () => ({ updateCallbackDone: promise('updateCallbackDone'), ready: promise('ready'), finished: promise('finished') }) };
+    quietSkips(doc);
+    quietSkips(doc);
+    doc.startViewTransition(() => {});
+    const thrown = [];
+    for (const [name, reason] of Object.entries(reasons)) {
+      try {
+        handlers[name](reason);
+      } catch (again) {
+        thrown.push(again);
+      }
+    }
+    return thrown;
+  }
+
+  it('by a newer one or a navigation reaches the page as nothing', () => {
+    assert.deepEqual(reaching({ ready: new DOMException('Transition was skipped', 'AbortError') }), []);
+    assert.deepEqual(reaching({ ready: new DOMException('Transition was aborted because of invalid state', 'InvalidStateError') }), []);
+  });
+
+  it('because its swap failed still reaches the page, once', () => {
+    const failure = new TypeError('the swap failed');
+
+    assert.deepEqual(reaching({ updateCallbackDone: failure, ready: failure, finished: failure }), [failure]);
   });
 });
 
