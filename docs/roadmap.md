@@ -44,6 +44,7 @@ hold only a project that references it.
   every Host and web of the app at once.
 - **`dotnet levee generate web <Name>`,** and `new --web Site --web Admin`, which calls it: a web with `Levee.Web`, its
   Vite project, the app's shared Web project on the first, a page sending one operation through the typed client, a
-  live page, a form answering a 422, an element, and a test rendering them, building clean. `--public` for a web with
-  no sign-in.
+  form answering a 422, an element, and a test rendering them, building clean. `--public` for a web with no sign-in.
+- **`dotnet levee generate live <Page> --from <Subscription>`:** a live page over a subscription the app adds after
+  its webs, whole and tested: the list, the stream pushing it, the page following it.
 - **Product events' `ui` field:** the page's route template and the htmx trigger a request came from.

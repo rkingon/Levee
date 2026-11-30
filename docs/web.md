@@ -274,7 +274,7 @@ declare global {
 An app has as many webs as it serves, each a project of the `Web` role with its own `ui/`, its own layout and, when it
 looks different, its own `LeveeTheme`. `dotnet levee new` takes the webs an app starts with, and
 `dotnet levee generate web` adds one: its Vite project, a page sending an operation, a form answering a 422, an element,
-a live page when Contracts has a subscription a route can carry, and a test rendering them.
+and a test rendering them; `dotnet levee generate live` adds a live page to it ([Live pages](#live-pages)).
 
 What every web of the app shares (the handler that forwards the browser's credentials, the client's registration, a
 component they all render) goes in a Web project of the app's own, a library of the same role that each web references:
@@ -777,7 +777,29 @@ doesn't load, so the page would show its placeholder for good, and so would a bo
 
 A page follows a subscription over one stream, opened as the page's caller. Each time the subscription says something
 changed, the stream renders the fragment a region shows, on the server, as the page's caller, and pushes it; the region
-morphs it in, with no fetch of its own. The endpoint:
+morphs it in, with no fetch of its own.
+
+Start from what `dotnet levee generate live` writes, the whole of it in one web, building clean and tested:
+
+```sh
+dotnet levee generate operation notes.watch WatchNotes --subscription --result NoteView --scoped-by Tenant --access member --summary "..."
+dotnet levee generate operation notes.list ListNotes --result "IReadOnlyList<NoteView>" --scoped-by Tenant --access member --summary "..."
+dotnet levee generate live Notes --from WatchNotes          # --web Site when the app has more than one
+```
+
+- **The list,** `NotesList` (`Fragment<IReadOnlyList<NoteView>>` at `/notes/{tenant}/list`), loading the list operation
+  that takes what the subscription takes, each item's members shown plainly to restyle. None is refused with the
+  command that writes it: the page's first paint and every push load the same read, as the page's caller, so the list
+  is an operation of its own rather than the subscription's opening read, which would open a stream per render.
+- **The stream,** `NotesLive` (its `SseEvent`, `Changed`, and `MapNotesLive()`, mapped in `Program.cs` before the
+  pages): `/notes/{tenant}/stream`, pushing the list on each change, as below.
+- **The page,** `/notes/{tenant}`: the list its first paint, inside an `<HxRegion Push>` inside the page's `<HxLive>`.
+- **A test** in the app's tests: the page renders the list, and a change the stubbed platform streams pushes it again.
+
+The subscription's positional members are the page's route (text, a `Guid`, an `int`, a `long`); one that takes more
+(a filter) is refused, a page written by hand that follows a signal instead (below). The handlers are left to write:
+the subscription's watch, read, follow ([Subscriptions](subscriptions.md)) and the list's read; a write that signals
+what the subscription watches is what makes the page change. The endpoint it maps, as the docs' web writes it:
 
 <!-- snippet: web-live -->
 ```csharp

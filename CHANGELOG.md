@@ -126,9 +126,8 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   the Contracts catalog and the shared `ForwardCredentials` handler (`--public`: none, and no idempotency keys, for a
   site no one signs in to); a layout with `<ThemeVariables>`, `<ViteAssets />` and `<PageWide />`; its Vite project
   (`levee()` and Tailwind, `src/main.ts`, `src/main.css`, an element, `ui/src/elements/<prefix>-count.ts`); a page
-  fetching `health.ping` through the typed client as a fragment, a form answered 422 by `LeveeResults.Invalid`, and,
-  when Contracts has a subscription whose members a route can carry, a live page streaming its items; its own port in
-  `launchSettings.json`; and a test of its pages in the app's test project, through `WebApplicationFactory` against a
+  fetching `health.ping` through the typed client as a fragment, and a form answered 422 by `LeveeResults.Invalid`; its
+  own port in `launchSettings.json`; and a test of its pages in the app's test project, through `WebApplicationFactory` against a
   stubbed platform. The first web also writes `src/<App>.Web`, a Razor library of the `Web` role: the theme
   (`Brand.Theme`), the handler, the page-wide elements (`<PageWide />`) and a shared element
   (`ui/src/elements/<prefix>-time.ts`). It refuses a name that's taken, `Web`, or a directory outside an app, with its
@@ -137,6 +136,19 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   first web and extended by the next (the shared project's `ui/` too, once it has a `package.json`), and a root
   `package.json` pinning pnpm (`"packageManager": "pnpm@10.34.9"`) for corepack. Its "Next:" says to commit
   `pnpm-lock.yaml`, at the app's root.
+- **`dotnet levee generate live <Page> --from <Subscription> [--web NAME] [--list OPERATION]`:** a live page in a web
+  (the app's only one, or `--web`'s) following a subscription in Contracts, its positional members the page's route
+  (text, a `Guid`, an `int`, a `long`; any other refused with its `Fix:`): a list fragment, `<Page>List`
+  (`Fragment<IReadOnlyList<TItem>>`, each item's members shown plainly), loading the list operation that takes what the
+  subscription takes (`--list` names one; none is refused with the `generate operation` command that writes it, rather
+  than a fragment reading the subscription's opening, a stream per render); the page's stream, `<Page>Live` (its
+  `SseEvent` and `Map<Page>Live()`, mapped in `Program.cs` before the pages), pushing the list on each change; the page,
+  the list its first paint inside `<HxRegion Push>` inside `<HxLive>`; and a test in the app's tests of the first paint
+  and a push, against the stubbed platform, whose `StubPlatform` now streams a subscription (`Stream(subscription,
+  events)`). It refuses a page, component or class name that's taken, writing nothing. `generate web` no longer writes a
+  live page of its own (it was a feed of the subscription's items, a second shape): its "Next:" names `generate live`,
+  as `generate operation --subscription`'s does beside a web
+  ([the decision](docs/decisions/web-live-page-generated.md)).
 - `dotnet levee new --web Site --web Admin` writes each web through the same generator after the backend; the wizard
   asks (`--web`). The scaffold's `AGENTS.md` names the webs and `dev`, and its "Next:" names `dev` (or `generate web`).
 - `dotnet levee dev [NAME...] [--no-build]`: every Host and web of the app (or those named) under `dotnet watch` at once,

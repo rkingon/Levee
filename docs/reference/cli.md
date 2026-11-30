@@ -34,7 +34,15 @@ An app with a project per role, wired to Levee, its tool pinned at the version t
 dotnet levee generate web <Name> [--public]
 ```
 
-A web of the app, src/&lt;App>.&lt;Name>: a process serving pages that reaches the platform only through Levee.Client (its catalog, and a DelegatingHandler forwarding the token the caller's sign-in saved, Development's sign-in at /_levee/sign-in until the app's own; --public, none, for a site with no sign-in), Levee.Web, its Vite project with an element, a page sending health.ping, a form answering a 422, a live page when Contracts has a subscription, and a test of its pages against a stubbed platform. The first web also writes src/&lt;App>.Web, what the app's webs share: the theme, the handler forwarding credentials, the page-wide elements, and elements more than one web shows. Each web's ui/ joins the app's pnpm workspace (pnpm-workspace.yaml and package.json at its root, pinning pnpm), one install and one pnpm-lock.yaml for every web. Refuses a name that's taken, writing nothing.
+A web of the app, src/&lt;App>.&lt;Name>: a process serving pages that reaches the platform only through Levee.Client (its catalog, and a DelegatingHandler forwarding the token the caller's sign-in saved, Development's sign-in at /_levee/sign-in until the app's own; --public, none, for a site with no sign-in), Levee.Web, its Vite project with an element, a page sending health.ping, a form answering a 422, and a test of its pages against a stubbed platform; a live page is generate live's. The first web also writes src/&lt;App>.Web, what the app's webs share: the theme, the handler forwarding credentials, the page-wide elements, and elements more than one web shows. Each web's ui/ joins the app's pnpm workspace (pnpm-workspace.yaml and package.json at its root, pinning pnpm), one install and one pnpm-lock.yaml for every web. Refuses a name that's taken, writing nothing.
+
+## generate live
+
+```sh
+dotnet levee generate live <Page> --from SUBSCRIPTION [--web NAME] [--list OPERATION]
+```
+
+A live page in a web (the app's one, or --web's) following a subscription Contracts declares, its positional members the page's route (string, Guid, int or long): a list fragment, &lt;Page>List (Fragment&lt;IReadOnlyList&lt;TItem>>, each item's members shown plainly), loading the list operation that takes what the subscription takes (an IOperation&lt;IReadOnlyList&lt;TItem>>; --list names one, and none is refused with the command that writes it); the page's stream, &lt;Page>Live, opening the subscription through LeveeClient as the page's caller and pushing the list rendered again on each change (LiveEvent.Push: a burst one push, what it opens with skipped), mapped in Program.cs; the page, the list its first paint, &lt;HxLive> opening the stream and &lt;HxRegion Push=...> morphing each push in; and a test in the app's tests of the first paint and a push, against the stubbed platform. Refuses a page, component or class name that's taken, writing nothing.
 
 ## generate operation
 
