@@ -14,7 +14,10 @@
     </dialog>
     <x-hello class="block"><output class="text-muted-foreground"></output></x-hello>
     <NoteForm />
+    @* The list is the first paint, and its stream pushes it again only for what changed since. *@
     <HxLive Stream="/notes/live">
-        <HxRegion Get="@NoteList.For()" Push="@NoteEvents.Changed" />
+        <HxRegion Get="@NoteList.For()" Push="@NoteEvents.Changed">
+            <NoteList />
+        </HxRegion>
     </HxLive>
 </main>

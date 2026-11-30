@@ -280,7 +280,7 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
     private readonly HttpResponseMessage _response;
     private readonly OperationDescriptor _descriptor;
     private int _read;
-    private volatile bool _following;
+    private readonly TaskCompletionSource _following = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     internal LeveeSubscription(HttpResponseMessage response, OperationDescriptor descriptor)
     {
@@ -293,7 +293,13 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
     /// one that changed since the stream opened, any before it the subscription's opening read. A web whose page already
     /// shows what is skips those (Levee.Web's live pages).
     /// </summary>
-    internal bool Following => _following;
+    internal bool Following => _following.Task.IsCompleted;
+
+    /// <summary>
+    /// Done once the platform says so (<see cref="Following"/>), while the stream is read: what a reader that brings its page
+    /// up to date as the subscription starts following waits on, since no item need come with it.
+    /// </summary>
+    internal Task Followed => _following.Task;
 
     public ValueTask DisposeAsync()
     {
@@ -327,7 +333,7 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
                 }
                 if (items.Current.EventType == "following")
                 {
-                    _following = true;
+                    _following.TrySetResult();
                     continue;
                 }
                 // An item is a message, the stream's end an error; any other event (a keepalive) carries neither.

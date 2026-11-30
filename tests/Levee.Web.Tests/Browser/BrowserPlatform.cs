@@ -18,11 +18,25 @@ internal sealed class BrowserPlatform : HttpMessageHandler
     private readonly List<Pipe> _streams = [];
 
     private readonly TaskCompletionSource _opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _watching = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource? _held;
+    private int _listed;
 
     public Guid First => _notes[0].Id;
 
     /// <summary>Done once a page's stream is open, so what changes after reaches it.</summary>
     public Task Opened => _opened.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+    /// <summary>Done once a page's stream has asked to open, held or not.</summary>
+    public Task Watching => _watching.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+    /// <summary>How many times the list was read: the page's, and each stream's as it follows.</summary>
+    public int Listed => Volatile.Read(ref _listed);
+
+    /// <summary>Each stream's opening held until <see cref="ReleaseStreams"/>: what changes meanwhile, no stream hears.</summary>
+    public void HoldStreams() => _held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public void ReleaseStreams() => _held?.TrySetResult();
 
     /// <summary>How long the list takes to answer.</summary>
     public TimeSpan ListDelay { get; set; }
@@ -35,6 +49,11 @@ internal sealed class BrowserPlatform : HttpMessageHandler
         switch (request.RequestUri!.AbsolutePath)
         {
             case "/ops/notes.watch/events":
+                _watching.TrySetResult();
+                if (_held is { } held)
+                {
+                    await held.Task.WaitAsync(cancellationToken);
+                }
                 var pipe = new Pipe();
                 lock (_gate)
                 {
@@ -45,6 +64,7 @@ internal sealed class BrowserPlatform : HttpMessageHandler
                 _opened.TrySetResult();
                 return new(HttpStatusCode.OK) { Content = new StreamContent(pipe.Reader.AsStream()) { Headers = { ContentType = new("text/event-stream") } } };
             case "/ops/notes.list":
+                Interlocked.Increment(ref _listed);
                 await Task.Delay(ListDelay, cancellationToken);
                 lock (_gate)
                 {

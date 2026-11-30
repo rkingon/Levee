@@ -12,11 +12,11 @@ namespace Levee.Web;
 /// A fragment rendered where no endpoint renders it, as the request's caller: what a live page's stream pushes. It's the
 /// component its URL names, its route's values its [Parameter]s of those names, and the request's <c>HttpContext</c>
 /// cascaded to it as an endpoint's rendering cascades it, so the fragment sends through the <c>LeveeClient</c> as it does
-/// when htmx fetches it.
+/// when htmx fetches it. Its digest is of the data it loaded, as a page's first paint says it (<see cref="FirstPaint"/>).
 /// </summary>
 internal static class FragmentRenderer
 {
-    public static async Task<string> RenderAsync(HttpContext http, FragmentUrl url, CancellationToken ct)
+    public static async Task<(string Html, string? Digest)> RenderAsync(HttpContext http, FragmentUrl url, CancellationToken ct)
     {
         var type = url.Component ?? throw new InvalidOperationException($"{url.Path} names no fragment: give the URL the build writes, NoteList.For(tenant).");
         var parameters = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
@@ -32,15 +32,24 @@ internal static class FragmentRenderer
         ct.ThrowIfCancellationRequested();
         // One renderer per render: an HtmlRenderer keeps each root it rendered until it's disposed, which a long stream would pile up.
         await using var renderer = new HtmlRenderer(http.RequestServices, http.RequestServices.GetRequiredService<ILoggerFactory>());
-        return await renderer.Dispatcher.InvokeAsync(async () =>
+        string? digest = null;
+        var load = new FragmentLoad(type, loaded => digest = loaded);
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
         {
             void Fragment(RenderTreeBuilder builder)
             {
-                builder.OpenComponent(0, type);
-                foreach (var (name, value) in values)
+                builder.OpenComponent<CascadingValue<FragmentLoad>>(0);
+                builder.AddComponentParameter(1, nameof(CascadingValue<FragmentLoad>.Value), load);
+                builder.AddComponentParameter(2, nameof(CascadingValue<FragmentLoad>.IsFixed), true);
+                builder.AddComponentParameter(3, nameof(CascadingValue<FragmentLoad>.ChildContent), (RenderFragment)(inner =>
                 {
-                    builder.AddComponentParameter(1, name, value);
-                }
+                    inner.OpenComponent(0, type);
+                    foreach (var (name, value) in values)
+                    {
+                        inner.AddComponentParameter(1, name, value);
+                    }
+                    inner.CloseComponent();
+                }));
                 builder.CloseComponent();
             }
             var root = await renderer.RenderComponentAsync<CascadingValue<HttpContext>>(ParameterView.FromDictionary(new Dictionary<string, object?>
@@ -51,5 +60,6 @@ internal static class FragmentRenderer
             }));
             return root.ToHtmlString();
         });
+        return (html, digest);
     }
 }

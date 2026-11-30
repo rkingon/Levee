@@ -30,6 +30,10 @@ public abstract class Fragment<TData> : ComponentBase where TData : notnull
     [CascadingParameter]
     protected HttpContext Http { get; set; } = null!;
 
+    /// <summary>The live region it's the first paint of, or the stream rendering it to push: told what it loaded.</summary>
+    [CascadingParameter]
+    private FragmentLoad? LeveeLoad { get; set; }
+
     /// <summary>What <see cref="LoadAsync"/> answered, for the markup to read: it renders only once it's loaded.</summary>
     protected TData Data => _loaded
         ? _data!
@@ -90,6 +94,7 @@ public abstract class Fragment<TData> : ComponentBase where TData : notnull
         {
             _data = loaded.Value;
             _loaded = true;
+            LeveeLoad?.Loaded(GetType(), _data);
             return;
         }
         if (loaded.Error is { Kind: ErrorKind.Validation } refused && Http is not null && Posts.GetOrAdd(GetType(), IsPost))

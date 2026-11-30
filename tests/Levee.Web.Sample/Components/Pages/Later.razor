@@ -1,0 +1,8 @@
+@page "/later"
+<main class="mx-auto max-w-2xl p-4">
+    <h1 class="text-2xl font-semibold">Notes, shown once they're read</h1>
+    @* No first paint: the page is sent at once, and its stream fills the list as it opens. *@
+    <HxLive Stream="/notes/live">
+        <HxRegion Get="@NoteList.For()" Push="@NoteEvents.Changed" />
+    </HxLive>
+</main>

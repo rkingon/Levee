@@ -169,15 +169,24 @@ public sealed partial class SampleWebTests(BuiltSample built)
     [Fact]
     public async Task The_live_list_follows_its_pages_one_stream_morphing_in_what_it_pushes_inside_the_element_that_fetched_it()
     {
-        var (factory, _) = Web();
+        var (factory, platform) = Web();
         await using var _ = factory;
 
         var page = await factory.CreateClient().GetStringAsync("/", Ct);
+        var later = await factory.CreateClient().GetStringAsync("/later", Ct);
 
-        // No sse-* written by hand: <HxLive> opens the stream, the region swaps the event it names, morphing its children only.
-        Assert.Contains("""<div hx-ext="sse" sse-connect="/notes/live"><div hx-get="/notes" hx-trigger="load" sse-swap="notes" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region></div></div>""",
-            page, StringComparison.Ordinal);
+        // No sse-* written by hand: <HxLive> opens the stream, saying what the list it painted loaded, and the region swaps the
+        // event it names, morphing its children only.
+        Assert.Matches("""<div hx-ext="sse" sse-connect="/notes/live\?levee-seen=notes%3A[\w-]{22}"><div sse-swap="notes" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region>\s*<ul id="notes" """,
+            page);
+        // With no first paint, the stream fills it as it opens: it fetches nothing of its own.
+        Assert.Contains("""<div hx-ext="sse" sse-connect="/notes/live"><div sse-swap="notes" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region></div></div>""",
+            later, StringComparison.Ordinal);
+        Assert.Equal(["/ops/notes.list"], platform.Sent.Select(r => r.RequestUri!.AbsolutePath));
     }
+
+    /// <summary>The stream's URL as the page wrote it.</summary>
+    private static string StreamOf(string page) => WebUtility.HtmlDecode(Regex.Match(page, "sse-connect=\"([^\"]+)\"").Groups[1].Value);
 
     private const string Note = """data: {"id":"5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"Ship it","createdAt":"2026-11-29T09:00:00Z"}""" + "\n\n";
 
@@ -187,15 +196,48 @@ public sealed partial class SampleWebTests(BuiltSample built)
         new(request => request.RequestUri!.AbsolutePath.EndsWith("/events", StringComparison.Ordinal) ? FakePlatform.Events(events) : FakePlatform.Json(Notes));
 
     [Fact]
-    public async Task Opening_a_live_page_fetches_and_pushes_nothing_for_what_its_subscription_opens_with()
+    public async Task Opening_a_live_page_pushes_nothing_when_nothing_changed_since_its_first_paint()
     {
         var platform = Streaming(Note + Note + Following);
         await using var factory = Factory(platform);
+        var page = await factory.CreateClient().GetStringAsync("/", Ct);
 
-        var stream = await factory.CreateClient().GetStringAsync("/notes/live", Ct);
+        var stream = await factory.CreateClient().GetStringAsync(StreamOf(page), Ct);
 
         Assert.DoesNotContain("event: notes", stream, StringComparison.Ordinal);
-        Assert.Equal(["/ops/notes.watch/events"], platform.Sent.Select(r => r.RequestUri!.AbsolutePath));
+        // The page's list, then the stream's: what it opened with skipped, the list read once as it follows.
+        Assert.Equal(["/ops/notes.list", "/ops/notes.watch/events", "/ops/notes.list"], platform.Sent.Select(r => r.RequestUri!.AbsolutePath));
+    }
+
+    [Fact]
+    public async Task A_write_between_a_pages_first_paint_and_its_streams_opening_is_pushed_as_it_opens()
+    {
+        var written = false;
+        var platform = new FakePlatform(request => request.RequestUri!.AbsolutePath.EndsWith("/events", StringComparison.Ordinal)
+            ? FakePlatform.Events(Note + Following)
+            : FakePlatform.Json(written ? WrittenSince : Notes));
+        await using var factory = Factory(platform);
+        var page = await factory.CreateClient().GetStringAsync("/", Ct);
+
+        written = true;
+        var stream = await factory.CreateClient().GetStringAsync(StreamOf(page), Ct);
+
+        var pushed = Assert.Single(Regex.Matches(stream, @"event: notes\ndata: (.*)\n"));
+        Assert.Contains("Written since", pushed.Groups[1].Value, StringComparison.Ordinal);
+    }
+
+    private const string WrittenSince = """[{"id":"5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"Ship it","createdAt":"2026-11-29T09:00:00Z","version":1},{"id":"9a2e0c1b-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"Written since","createdAt":"2026-11-29T09:05:00Z","version":1}]""";
+
+    [Fact]
+    public async Task A_page_with_no_first_paint_is_filled_by_its_stream_as_it_follows()
+    {
+        var platform = Streaming(Note + Following);
+        await using var factory = Factory(platform);
+        var page = await factory.CreateClient().GetStringAsync("/later", Ct);
+
+        var stream = await factory.CreateClient().GetStringAsync(StreamOf(page), Ct);
+
+        Assert.StartsWith("<ul id=\"notes\"", Assert.Single(Regex.Matches(stream, @"event: notes\ndata: (.*)\n")).Groups[1].Value, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -403,8 +445,9 @@ public sealed partial class SampleWebTests(BuiltSample built)
         Assert.True(exit == 0, output);
     }
 
+    // From a page that asks the platform nothing as it renders.
     private static async Task<string> TokenAsync(HttpClient client) =>
-        Regex.Match(await client.GetStringAsync("/", Ct), @"name=""levee-antiforgery"" content=""([^""]+)""").Groups[1].Value;
+        Regex.Match(await client.GetStringAsync("/later", Ct), @"name=""levee-antiforgery"" content=""([^""]+)""").Groups[1].Value;
 
     private static HttpRequestMessage Post(string text, string? token)
     {

@@ -8,7 +8,8 @@ namespace Levee.Web;
 /// the stream pushes for <see cref="Push"/>, or fetched again on the signal <see cref="Live"/> names. It morphs what comes
 /// into its children (<c>morph:innerHTML</c>), so it stays the element that fetches and follows; what the client owns
 /// inside survives the morph. Its content (<see cref="ChildContent"/>) is the first paint: a placeholder until the fragment
-/// arrives or, on a live region, what the page already has, which it isn't sent again until something changes.
+/// arrives or, on a live region, what the page already has, which the stream sends again as it opens only when it changed
+/// since. A pushed region with no content is filled by its stream as it opens, rather than fetched.
 /// </summary>
 public sealed class HxRegion : ComponentBase
 {
@@ -36,6 +37,11 @@ public sealed class HxRegion : ComponentBase
     /// <summary>The element's other attributes (<c>class</c>, <c>id</c>); never htmx's, which are the region's.</summary>
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
+    /// <summary>The first paint of the <see cref="HxLive"/> it's in, told what its content loaded.</summary>
+    [CascadingParameter] private FirstPaint? Page { get; set; }
+
+    private FragmentLoad? _load;
+
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -44,14 +50,20 @@ public sealed class HxRegion : ComponentBase
         {
             throw new InvalidOperationException("<HxRegion> is given Push and Live: it follows its stream one way, the HTML the stream pushes (Push) or a signal it fetches again on (Live).");
         }
-        // Content is what the page has now; without it, a placeholder, so it asks once it's shown.
+        // Content is what the page has now; without it, a placeholder, so it asks once it's shown. A pushed one in a live page
+        // doesn't: what it would fetch could be older than the stream's opening, which pushes it once it follows.
         var trigger = (Live, Push, ChildContent) switch
         {
             ({ } live, _, null) => $"load, sse:{live.Name}",
             ({ } live, _, _) => $"sse:{live.Name}",
             (null, { }, { }) => null,
+            (null, { }, null) when Page is not null => null,
             _ => "load",
         };
+        if (Push is { } shown && ChildContent is not null && Page is { } page)
+        {
+            _load ??= new FragmentLoad(Get.Component, digest => page.Showed(shown, digest));
+        }
         builder.OpenElement(0, "div");
         builder.AddMultipleAttributes(1, Hx.Passed(AdditionalAttributes, nameof(HxRegion), extends: true));
         if (trigger is not null)
@@ -66,14 +78,26 @@ public sealed class HxRegion : ComponentBase
         builder.AddAttribute(5, "hx-swap", "morph:innerHTML");
         builder.AddAttribute(6, "hx-ext", Hx.Extensions(AdditionalAttributes, "morph"));
         builder.AddAttribute(7, Marker, true);
-        builder.AddContent(8, ChildContent);
+        if (_load is not null)
+        {
+            builder.OpenComponent<CascadingValue<FragmentLoad>>(8);
+            builder.AddComponentParameter(9, nameof(CascadingValue<FragmentLoad>.Value), _load);
+            builder.AddComponentParameter(10, nameof(CascadingValue<FragmentLoad>.IsFixed), true);
+            builder.AddComponentParameter(11, nameof(CascadingValue<FragmentLoad>.ChildContent), ChildContent);
+            builder.CloseComponent();
+        }
+        else
+        {
+            builder.AddContent(12, ChildContent);
+        }
         builder.CloseElement();
     }
 }
 
 /// <summary>
 /// A live page's one stream: the element whose <c>sse-connect</c> opens <see cref="Stream"/>, the endpoint answering
-/// <c>LeveeClient.Live(...)</c>, which every <see cref="HxRegion"/> and <see cref="HxFeed"/> inside it follows.
+/// <c>LeveeClient.Live(...)</c>, which every <see cref="HxRegion"/> and <see cref="HxFeed"/> inside it follows. Its URL
+/// carries what each pushed region's first paint loaded, so the stream sends it again as it opens only if it changed since.
 /// </summary>
 public sealed class HxLive : ComponentBase
 {
@@ -85,6 +109,11 @@ public sealed class HxLive : ComponentBase
     /// <summary>The element's other attributes (<c>class</c>, <c>id</c>); never htmx's, which are the stream's.</summary>
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
+    private FirstPaint? _page;
+
+    // A region's fragment loads after this renders, so the URL is written again once it has.
+    protected override void OnInitialized() => _page = new FirstPaint(() => _ = InvokeAsync(StateHasChanged));
+
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -95,8 +124,12 @@ public sealed class HxLive : ComponentBase
         builder.OpenElement(0, "div");
         builder.AddMultipleAttributes(1, Hx.Passed(AdditionalAttributes, nameof(HxLive), extends: true));
         builder.AddAttribute(2, "hx-ext", Hx.Extensions(AdditionalAttributes, "sse"));
-        builder.AddAttribute(3, "sse-connect", Stream);
-        builder.AddContent(4, ChildContent);
+        builder.AddAttribute(3, "sse-connect", _page!.Url(Stream));
+        builder.OpenComponent<CascadingValue<FirstPaint>>(4);
+        builder.AddComponentParameter(5, nameof(CascadingValue<FirstPaint>.Value), _page);
+        builder.AddComponentParameter(6, nameof(CascadingValue<FirstPaint>.IsFixed), true);
+        builder.AddComponentParameter(7, nameof(CascadingValue<FirstPaint>.ChildContent), ChildContent);
+        builder.CloseComponent();
         builder.CloseElement();
     }
 }
