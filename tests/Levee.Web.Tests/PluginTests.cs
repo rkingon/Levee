@@ -50,6 +50,7 @@ public sealed class PluginTests
             var ui = Directory.CreateDirectory(Path.Combine(web.FullName, "ui", "src", "elements")).Parent!.Parent!.FullName;
             File.WriteAllText(Path.Combine(ui, "package.json"), """{ "type": "module" }""");
             File.WriteAllText(Path.Combine(ui, "vite.config.ts"), "export default {};\n");
+            File.WriteAllText(Path.Combine(ui, "tsconfig.json"), """{ "extends": "./.levee/tsconfig.base.json", "include": ["src"] }""");
             var element = Path.Combine(ui, "src", "elements", "x-load.ts");
             File.WriteAllText(element, """
                 import { LeveeElement } from 'levee';
@@ -100,6 +101,64 @@ public sealed class PluginTests
             var (_, nodeless) = await NodeRun.RunAsync(Dotnet(), ["build", web.FullName, "-nologo", "-v:m", "--disable-build-servers"], web.FullName, Ct,
                 new Dictionary<string, string> { ["PATH"] = string.Join(Path.PathSeparator, path) });
             Assert.Contains("warning LeveeWebScripts: This web's script rules (LEVEE026, LEVEE028 to LEVEE033) didn't run: they run on Node.js, which isn't on the PATH", nodeless, StringComparison.Ordinal);
+        }
+        finally
+        {
+            web.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_webs_build_typechecks_its_scripts_says_when_it_didnt_and_checks_again_only_for_a_change()
+    {
+        await InstalledAsync();
+        var web = Directory.CreateTempSubdirectory("levee-web-types-");
+        try
+        {
+            File.WriteAllText(Path.Combine(web.FullName, "Web.csproj"), $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <Import Project="{Repo.Path("src", "Levee.Web", "build", "Levee.Web.props")}" />
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+                  <Import Project="{Repo.Path("src", "Levee.Web", "build", "Levee.Web.targets")}" />
+                </Project>
+                """);
+            var ui = Directory.CreateDirectory(Path.Combine(web.FullName, "ui", "src", "elements")).Parent!.Parent!.FullName;
+            File.WriteAllText(Path.Combine(ui, "package.json"), """{ "type": "module" }""");
+            File.WriteAllText(Path.Combine(ui, "vite.config.ts"), "export default {};\n");
+            Directory.CreateSymbolicLink(Path.Combine(ui, "node_modules"), Path.Combine(Ui, "node_modules"));
+            var element = Path.Combine(ui, "src", "elements", "x-toast.ts");
+            File.WriteAllText(element, """
+                import { LeveeElement } from 'levee';
+
+                export default class XToast extends LeveeElement {
+                  protected connected(): void {
+                    this.on(document, 'levee:toast', (event) => {
+                      this.textContent = event.detail.mesage;
+                    });
+                  }
+                }
+
+                """);
+            var stamp = Path.Combine(web.FullName, "obj", "Debug", "net10.0", "levee-web-types.checked");
+
+            var (_, untyped) = await BuildAsync(web.FullName);
+            Assert.Contains("warning LeveeWebScripts: This web's TypeScript check (tsc --noEmit) didn't run: it has no ui/tsconfig.json. Fix: ", untyped, StringComparison.Ordinal);
+
+            File.WriteAllText(Path.Combine(ui, "tsconfig.json"), """{ "extends": "./.levee/tsconfig.base.json", "include": ["src"] }""");
+            var (failed, refused) = await BuildAsync(web.FullName);
+            Assert.NotEqual(0, failed);
+            // TypeScript's own error, at the file and line, with no LEVEE id: the message is tsc's.
+            Assert.Contains($"{element}(6,39): error TS2551: Property 'mesage' does not exist on type 'ToastDetail'. Did you mean 'message'?", refused, StringComparison.Ordinal);
+            Assert.False(File.Exists(stamp));
+
+            File.WriteAllText(element, File.ReadAllText(element).Replace("mesage", "message", StringComparison.Ordinal));
+            var (passed, built) = await BuildAsync(web.FullName);
+            Assert.True(passed == 0, built);
+            Assert.DoesNotContain("LeveeWebScripts", built, StringComparison.Ordinal);
+            Assert.True(File.Exists(stamp), built);
+
+            var (_, again) = await BuildAsync(web.FullName, "-v:d");
+            Assert.Contains("Skipping target \"LeveeWebCheckTypes\" because all output files are up-to-date", again, StringComparison.Ordinal);
         }
         finally
         {

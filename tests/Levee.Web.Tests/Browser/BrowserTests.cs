@@ -185,6 +185,53 @@ public sealed class BrowserTests(BuiltSample built, Browsers browsers)
         Assert.Empty(sample.Logged);
     }
 
+    /// <summary>How a view transition ended: 'finished', 'skipped: AbortError' and the like, or 'none' where none ran.</summary>
+    private const string Ended = "t => t ? t.ready.then(() => t.finished).then(() => 'finished', e => `skipped: ${e?.name}`) : Promise.resolve('none')";
+
+    [Theory]
+    [InlineData("chromium")]
+    [InlineData("webkit")]
+    public async Task A_navigation_between_pages_and_a_boosted_one_each_run_their_view_transition_to_the_end(string engine)
+    {
+        // The region's list answers once a transition is over, so its own swap's transition doesn't cut the navigation's short.
+        await using var sample = await OpenAsync(engine, new BrowserPlatform { ListDelay = TimeSpan.FromSeconds(1) });
+        var page = sample.Page;
+        // What the page a navigation arrives at does with the transition the page it left started.
+        await page.AddInitScriptAsync($"addEventListener('pagereveal', e => {{ window.revealed = ({Ended})(e.viewTransition); }}, {{ once: true }});");
+        await page.GotoAsync("/");
+        await Expect(page.Locator("#notes > li")).ToHaveCountAsync(1);
+        var opens = page.GetByRole(AriaRole.Button, new() { Name = "Menu" });
+
+        await opens.ClickAsync();
+        var arrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        page.Load += (_, _) => arrived.TrySetResult();
+        await page.Locator("#page-again").ClickAsync();
+        await arrived.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Equal("finished", await page.EvaluateAsync<string>("""
+            () => new Promise(heard => { const revealed = () => window.revealed ? heard(window.revealed) : setTimeout(revealed, 20); revealed(); })
+            """));
+
+        await Expect(page.Locator("#notes > li")).ToHaveCountAsync(1);
+        await page.EvaluateAsync($$"""
+            () => {
+              const start = document.startViewTransition;
+              window.boosted = new Promise(heard => {
+                document.startViewTransition = function (...args) {
+                  const transition = start.apply(this, args);
+                  ({{Ended}})(transition).then(heard);
+                  return transition;
+                };
+              });
+            }
+            """);
+        await opens.ClickAsync();
+        await page.Locator("#page-menu a[hx-boost]").ClickAsync();
+        Assert.Equal("finished", await page.EvaluateAsync<string>("() => window.boosted"));
+        Assert.Empty(sample.Thrown);
+        // WebKit's own note of a link the pointer rested on, prefetched only over HTTPS, is all it logs.
+        Assert.All(sample.Logged, line => Assert.StartsWith("Prefetch request denied: URL must be secure", line, StringComparison.Ordinal));
+    }
+
     /// <summary>The URL `act` made the page post to.</summary>
     private static async Task<string> PostedAsync(IPage page, Func<Task> act)
     {
