@@ -405,7 +405,9 @@ declare global {
   (`hidden aria-expanded`), or its children when it names `children`, are left as the browser has them; the server
   renders the rest. An element that owns something whatever its markup says declares it in its class,
   `static override readonly owns = 'children'`, which it writes into its `data-client-owned` as it connects
-  ([Libraries in an element](#libraries-in-an-element)).
+  ([Libraries in an element](#libraries-in-an-element)). What the reader is typing is theirs too: the control they're in
+  (an input, a textarea, a select, an editable element) keeps its value; everything else on it, and on a focused button
+  or link (its label, its URL), is the server's.
 - **What spans the page is an element in the layout:** `<levee-toasts>` (a response's `LeveeEvents.Toast`), `<levee-failure>` (a
   request refused, or a live page closed) and `<levee-focus>` (focus after a swap), each filled from markup the layout
   renders.
@@ -665,7 +667,8 @@ A tooltip is a toggletip, a hint its button opens, so it works by touch and keyb
 <!-- end-snippet -->
 
 - **A disclosure** (more of a card, a section's details) is `<details>` and `<summary>`; **a dialog** that takes the page
-  is `<dialog>`, which only `showModal()` opens modal, so that one is an element's.
+  is `<dialog closedby="any">`, which its button opens with `commandfor` and `command="show-modal"`, and Escape or a
+  click outside it closes, with no script, in WebKit as elsewhere ([the decision](decisions/web-dialog-light-dismiss.md)).
 - **Each popover's id is the page's,** and so is its anchor's name: one per menu, written with the record it belongs to
   where a list repeats it (`--note-@note.Id`).
 - **A morph keeps it open:** whether a popover is open isn't an attribute, so a morph that keeps its node leaves it as
@@ -688,7 +691,8 @@ The runtime configures htmx once, for every web:
 - **A morph is scoped:** `hx-ext="morph"` where one is used, which `HxRegion` and `HxButton` write with
   `morph:innerHTML`; a morph with no extension around it is said in the console, and refused in development.
 - **A swap is a view transition** where the browser has them (`globalViewTransitions`), but for a reader who asked for
-  less motion ([Moving between pages](#moving-between-pages)).
+  less motion ([Moving between pages](#moving-between-pages)); one cut short, by a newer swap or a navigation, is no page
+  error.
 
 The server's side of the conversation is `HtmxRequestExtensions` (`IsHtmx`, `WantsFragment`, `HtmxTrigger`) and
 `HtmxResponseExtensions` (`Trigger`, [typed](#events-a-response-raises); `HxRetarget`, `HxReswap`, `HxLocation`,
@@ -962,8 +966,8 @@ directory and the certificate in their arguments; anything else a web reads is s
 - **In the browser:** a tag with no element, a morph with no extension and a page with more than one stream are said in
   the console, and in development, a morph putting back what a script changed in an element that doesn't own it. The
   class names a web's markup uses aren't checked against the theme yet
-  ([open](decisions/web-design-system-class-check.md)), nor is the runtime tested in a browser by Levee's own tests,
-  only in a DOM of Node's ([open](decisions/web-browser-scenarios.md)).
+  ([open](decisions/web-design-system-class-check.md)). Levee's own tests hold the runtime in Chromium, Firefox and
+  WebKit ([the decision](decisions/web-browser-scenarios.md)).
 
 ## Your choice
 
