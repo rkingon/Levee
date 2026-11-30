@@ -49,7 +49,7 @@ internal static partial class DevPorts
             var parts = value.Split('=', 2, StringSplitOptions.TrimEntries);
             if (parts.Length != 2 || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var port) || port is < 1 or > 65535)
             {
-                throw new CliException($"--port {value} isn't a project and a port. Fix: --port Store=5101, a project's name and the port it listens on.");
+                throw new CliException($"--port {value} isn't a project and a port. Fix: --port Site=5101, a project's name and the port it listens on.");
             }
             var runnable = all.FirstOrDefault(r => string.Equals(r.Name, parts[0], StringComparison.OrdinalIgnoreCase)
                     || string.Equals(Path.GetFileNameWithoutExtension(r.Project), parts[0], StringComparison.OrdinalIgnoreCase))

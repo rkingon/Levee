@@ -385,7 +385,7 @@ public sealed class DevTests : IDisposable
     {
         var flags = DevPorts.Flags(["Site=5101", "acme.host=5200"], [Host, Site]);
         Assert.Equal((5101, 5200, 2), (flags[Site.Project], flags[Host.Project], flags.Count));
-        Assert.Contains("Fix: --port Store=5101", Assert.Throws<CliException>(() => DevPorts.Flags(["Site:5101"], [Host, Site])).Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: --port Site=5101", Assert.Throws<CliException>(() => DevPorts.Flags(["Site:5101"], [Host, Site])).Message, StringComparison.Ordinal);
         Assert.Contains("isn't one of the app's Hosts or webs (Host, Site)", Assert.Throws<CliException>(() => DevPorts.Flags(["Admin=5101"], [Host, Site])).Message, StringComparison.Ordinal);
     }
 

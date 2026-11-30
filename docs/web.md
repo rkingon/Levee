@@ -181,7 +181,7 @@ a script or a stylesheet through Vite. Vite's output is the host's log, and it s
 runs every Host and web of the app at once, installing first, once at the root, what any web is missing, so no two
 hosts install the workspace together ([the CLI](reference/cli.md)).
 
-No port is fixed. Each process `dev` runs listens on its own: `--port Store=5101`'s, else the one its
+No port is fixed. Each process `dev` runs listens on its own: `--port Site=5101`'s, else the one its
 `launchSettings.json`'s `applicationUrl` names, else the one it had last time (remembered in the app's
 `.levee/dev-ports.json`, which ignores itself) while it's free, else a free one from 5100 up, past what macOS holds
 (AirPlay's 5000 and 7000). A port named on purpose that's taken refuses the run, naming what holds it; a remembered one

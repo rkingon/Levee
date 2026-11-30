@@ -168,6 +168,64 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   data, calls no vendor from the server and hosts no dispatcher; why the role's allowlist, key ring and references are
   what they are, and why Polly isn't on it.
 
+### From the alpha.6 trial
+- **A web's `dotnet build` holds its scripts to the rules** (LEVEE026, LEVEE028 to LEVEE033), not only Vite: Levee.Web's
+  `LeveeWebCheckScripts` target runs the plugin's checks (`ui/.levee/check.js`, no bundle) over the web's `ui/src` and its
+  shared Web projects', each problem an MSBuild error with its LEVEE id at the file and line, again only when a script
+  changed (`obj/levee-web-scripts.checked`). A script's error leaves the build going, so the compiler's rules are
+  reported beside it. Without Node.js, or before the packages are installed (Vite's parser is what it reads with), a
+  `LeveeWebScripts` warning says the rules didn't run and how to fix it, and `dotnet levee check` names the web as
+  incomplete until they have; `<LeveeWebCheckScripts>false</LeveeWebCheckScripts>` turns them off. LEVEE034, a page's
+  budget, needs the bundle, so it stays `vite build`'s and `dotnet publish`'s, as its docs say.
+- **The script rules hold however a global is reached:** LEVEE033 a listener on `const d = document`, `document.body`'s
+  name or `this.ownerDocument`; LEVEE032 `fetch` by another name (`const get = globalThis.fetch`,
+  `const { fetch: get } = window`, an alias of an alias) or passed on (`run(window.fetch)`, `window.fetch.bind(...)`);
+  LEVEE031 DOM an element builds (`document.createElement`, put in with `append`, `appendChild`, `replaceChildren`,
+  `insertBefore` and the like), said once per element made, where moving what the server rendered and setting text
+  stay allowed. A package's code, under `node_modules`, is never held.
+- **A web is a project whose `ui/` has a Vite config** (`vite.config.ts`), no longer any with a `ui/package.json`: a
+  shared Web project's own `ui/package.json`, where a shared element's npm dependency goes as a member of the app's pnpm
+  workspace, made every shared element read as unused (LEVEE027) and copied Levee's runtime into it. `generate web`
+  adds it to `pnpm-workspace.yaml` when it's there ([Webs](docs/web.md#several-webs-and-the-shared-web-project)).
+- **Messages:** LEVEE028 names a library's setup (`Chart.register(...)`, `dayjs.extend(...)`) at a module's top level and
+  where it goes (the element's connected hook, where registering again is a no-op); LEVEE008 in a web refuses Polly
+  however it came (`Microsoft.Extensions.Http.Resilience` brings it) with the real cost: the `LeveeClient` already
+  retries under one idempotency key, and a retry wrapped around it sends a write again under another; LEVEE003 in a web
+  gives a web's fix (`Guid.CreateVersion7(TimeProvider.System.GetUtcNow())` or an injected `TimeProvider`, a form's id
+  rendered by the server so a resubmit conflicts); LEVEE031's fix names `document.createElement`.
+- **A Development sign-in for webs and Hosts.** A scaffolded web forwarded the browser's `Authorization` header, which
+  browsers never send, so it could reach only `anyone` operations. Now the web holds its user's session and
+  `ForwardCredentials` forwards the access token the sign-in saved as a bearer token (`GetTokenAsync("access_token")`),
+  as the app's own sign-in (OpenID Connect with `SaveTokens`) will. In Development, `Levee.Web`'s
+  `AddAuthentication().AddLeveeDevelopmentSignIn()` and `MapLeveeDevelopmentSignIn()` (`/_levee/sign-in`: a subject and
+  a tenant, no password; `/_levee/sign-out`) save a Development token, and `Levee.AspNetCore`'s
+  `AddAuthentication().AddLeveeDevelopment()` makes the caller from it (claims `sub` and `tenant`). Each refuses to start
+  outside Development (startup check, area Security). `new` writes the Host's (`UseAuthentication`, a `Member` principal
+  (with `--composition`, Composition's, internal and visible to the Host),
+  an `AccessPolicy` granting `member` in the caller's own tenant), `generate web` the web's, and the web's page tests
+  sign in and see the token forwarded; `Levee.Tests` runs a member's operation from a signed-in web through a Host
+  ([Webs](docs/web.md#signing-in), [the decision](docs/decisions/web-development-sign-in.md)).
+- **No fixed port.** The scaffold's launch settings bind `http://127.0.0.1:0` (the Host's, now written too), so a project
+  run alone takes a free port and logs it, and a web has no `Platform` of its own: run alone without it, it refuses to
+  start, saying to set it or run `dotnet levee dev`. `dotnet levee dev` gives each process its port, `--port Name=NNNN`'s,
+  else its `launchSettings.json`'s `applicationUrl`, else the one it had last time (the app's `.levee/dev-ports.json`,
+  which ignores itself) while it's free, else a free one from 5100 up (macOS's AirPlay holds 5000 on every address);
+  `--urls` over the launch profile, each web given the Host's URL as `Platform`, and a list of where each listens once
+  they all do. A port named on purpose that's taken refuses the run, naming what holds it; a remembered one moves, saying
+  so ([the decision](docs/decisions/dev-ports-are-chosen-and-remembered.md)).
+- **`LeveeTheme` is a record**, so a web derives its brand from the app's: `Brand.Theme with { Primary = ... }`. Its
+  `Css` is rendered from what it holds each time, never cached across a `with`.
+- **`dotnet levee generate operation`** takes a generic result (`--result IReadOnlyList<NoteView>`, nested ones too),
+  declaring as a record each type of it the app hasn't, and naming the namespace of each it has; `--subscription` writes
+  an `ISubscription<TItem>` and its handler in the watch, read, follow shape (refusing until its reads are written), and
+  refuses `--writes` or a list for an item. Every command's `--help` (and `-h`) prints its usage and runs nothing;
+  `generate --help` lists each `generate` command; `--summary --help` is still a summary.
+- **Docs:** an EF Core migrations how-to ([Postgres](docs/postgres.md#migrations): the `dotnet-ef` tool, the Design
+  package, a design-time context factory, `migrations add`, applying as the owner); `Error.Validation`'s fields typed
+  (`IReadOnlyDictionary<string, IReadOnlyList<string>>`, read back as `Error.Fields`); `generate web` writes a live page
+  only when Contracts has a subscription, as [Webs](docs/web.md) now says. A scaffolded web's layout links no icon
+  (`<link rel="icon" href="data:," />`), so a fresh web's console has no 404.
+
 ## 0.0.1-alpha.5 (2026-11-29)
 
 **Upgrading:** an installation from any earlier release runs `LeveeSchema.Upgrade` as the owner

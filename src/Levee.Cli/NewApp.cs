@@ -495,10 +495,12 @@ internal static partial class NewApp
         """)]
     private static partial Regex PingType();
 
-    private static string Project(string role, string sdk = "Microsoft.NET.Sdk", string[]? references = null, string[]? packages = null, bool test = false, bool exe = false)
+    private static string Project(string role, string sdk = "Microsoft.NET.Sdk", string[]? references = null, string[]? packages = null, bool test = false, bool exe = false,
+        string[]? visibleTo = null)
     {
         var items = (references ?? []).Select(r => $"""    <ProjectReference Include="{r}" />""")
             .Concat((packages ?? []).Select(p => $"""    <PackageReference Include="{p}" />"""))
+            .Concat((visibleTo ?? []).Select(v => $"""    <InternalsVisibleTo Include="{v}" />"""))
             .ToList();
         var properties = test || exe ? $"""
                 <LeveeRole>{role}</LeveeRole>

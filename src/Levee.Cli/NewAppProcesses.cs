@@ -104,8 +104,9 @@ internal static partial class NewApp
                 {authentication}
 
                 """;
+            // The Host makes the principals the policy here reads; Composition exposes nothing else (LEVEE014).
             files[$"src/{name}.Composition/{name}.Composition.csproj"] = Project("Composition", references: [$"../{name}.Adapters/{name}.Adapters.csproj"],
-                packages: shape.Jobs ? ["Levee.Oxbow"] : null);
+                packages: shape.Jobs ? ["Levee.Oxbow"] : null, visibleTo: [$"{name}.Host"]);
             var composition = Registration(name, shape);
             files[$"src/{name}.Composition/{register[3..]}Composition.cs"] = $$"""
                 {{Usings(name, composition.Usings)}}
@@ -129,7 +130,7 @@ internal static partial class NewApp
 
                 namespace {{name}}.Composition;
 
-                {{AccessPolicy}}
+                {{AccessPolicy(composition: true)}}
                 """;
         }
         else
@@ -140,7 +141,7 @@ internal static partial class NewApp
 
                 {authentication}
 
-                {AccessPolicy}
+                {AccessPolicy(composition: false)}
                 """;
         }
 
@@ -229,9 +230,17 @@ internal static partial class NewApp
             }
         """;
 
-    private const string AccessPolicy = """
+    private static string AccessPolicy(bool composition) => (composition
+        ? """
+        /// <summary>A tenant's member, as the Host's authentication verified them: the Host makes it, and sees it (InternalsVisibleTo).</summary>
+        internal sealed record Member(string Subject, string Tenant) : Principal(Subject);
+        """
+        : """
         /// <summary>A tenant's member, as the Host's authentication verified them: public, as a principal the Host's tests send as is.</summary>
         public sealed record Member(string Subject, string Tenant) : Principal(Subject);
+        """) + "\n" + Policy;
+
+    private const string Policy = """
 
         /// <summary>
         /// The app's authorization: who may act, and in which scope. Refuses every access it doesn't know, so a new one is

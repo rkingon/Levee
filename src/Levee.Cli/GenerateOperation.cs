@@ -69,9 +69,9 @@ internal static partial class GenerateOperation
             throw new CliException($"'{badCode}' isn't an error code: lowercase and dotted, like notes.too_long.");
         }
         var result = args.Option("result")
-            ?? (subscription ? throw new CliException("A subscription says what it streams, each item: --result ProductView.") : "Unit");
+            ?? (subscription ? throw new CliException("A subscription says what it streams, each item: --result NoteView.") : "Unit");
         var named = TypeNames(result)
-            ?? throw new CliException($"'{result}' isn't a type: a name (ProductView), or a generic of names (IReadOnlyList<ProductView>).");
+            ?? throw new CliException($"'{result}' isn't a type: a name (NoteView), or a generic of names (IReadOnlyList<NoteView>).");
         if (subscription && named[0] is "IReadOnlyList" or "IReadOnlyCollection" or "IEnumerable" or "List")
         {
             throw new CliException($"A subscription streams its items one by one, so its result is the item, not {result}. Fix: --result {named[^1]}.");
@@ -239,8 +239,8 @@ internal static partial class GenerateOperation
     };
 
     /// <summary>
-    /// The names a result's type is made of, outermost first (<c>IReadOnlyList&lt;ProductView&gt;</c> is IReadOnlyList and
-    /// ProductView), or null when it isn't a name or a generic of names.
+    /// The names a result's type is made of, outermost first (<c>IReadOnlyList&lt;NoteView&gt;</c> is IReadOnlyList and
+    /// NoteView), or null when it isn't a name or a generic of names.
     /// </summary>
     internal static IReadOnlyList<string>? TypeNames(string type)
     {
