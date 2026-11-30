@@ -73,10 +73,10 @@ The project's build (by default, the app's one Host) against the catalog.json be
 ## dev
 
 ```sh
-dotnet levee dev [NAME...] [--no-build]
+dotnet levee dev [NAME...] [--port NAME=PORT]... [--no-build]
 ```
 
-Every Host and web of the app (or those named, as Site or Acme.Billing.Site) under dotnet watch at once, after one build of the solution: each line prefixed with its project, each web's host running its own Vite on a port it picks, Ctrl+C stopping them all with everything they started. Node.js is checked first when a web runs, and a web's packages missing are installed once, at the app's root (its pnpm workspace; pnpm, or corepack, to install them). Its watches run until it's stopped.
+Every Host and web of the app (or those named, as Site or Acme.Billing.Site) under dotnet watch at once, after one build of the solution: each line prefixed with its project, each web's host running its own Vite on a port it picks, Ctrl+C stopping them all with everything they started. Each listens on its own port: --port's, else the one its launchSettings.json's applicationUrl names (http://127.0.0.1:0, as the scaffold writes it, names none), else the one it had last time (remembered in the app's .levee/dev-ports.json) while it's free, else a free one from 5100 up; a port named on purpose that's taken refuses the run, saying what holds it, and a remembered one moves, saying so. Each web is given the Host's URL as its Platform, and once every process listens, dev lists where. Node.js is checked first when a web runs, and a web's packages missing are installed once, at the app's root (its pnpm workspace; pnpm, or corepack, to install them). Its watches run until it's stopped.
 
 ## check
 

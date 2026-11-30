@@ -146,3 +146,8 @@ Levee.Web.ViteAssets
 Levee.Web.ViteAssets.Attach(Microsoft.AspNetCore.Components.RenderHandle renderHandle) -> void
 Levee.Web.ViteAssets.SetParametersAsync(Microsoft.AspNetCore.Components.ParameterView parameters) -> System.Threading.Tasks.Task!
 Levee.Web.ViteAssets.ViteAssets() -> void
+Levee.Web.LeveeDevelopmentSignIn
+const Levee.Web.LeveeDevelopmentSignIn.Path = "/_levee/sign-in" -> string!
+const Levee.Web.LeveeDevelopmentSignIn.Scheme = "LeveeDevelopmentSignIn" -> string!
+static Levee.Web.LeveeDevelopmentSignIn.AddLeveeDevelopmentSignIn(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!
+static Levee.Web.LeveeDevelopmentSignIn.MapLeveeDevelopmentSignIn(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!

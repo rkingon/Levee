@@ -16,16 +16,16 @@ internal static partial class GenerateWeb
     /// <summary>The app's shared Web project's own name, beside its webs (src/Acme.Billing.Web).</summary>
     private const string Shared = "Web";
 
-    /// <summary>The Host's URL when it says none: Kestrel's default.</summary>
-    private const string DefaultPlatform = "http://localhost:5000";
-
-    /// <summary>The first web's port, the next one's after it.</summary>
-    private const int FirstPort = 5101;
-
     /// <summary>The pnpm the app's root package.json pins: corepack runs that one, and a pnpm of another version switches to it.</summary>
     internal const string PnpmVersion = "10.34.9";
 
     /// <summary>A web's Vite project's packages, as Levee.Web's sample pins them; Levee's own come from its package, never npm.</summary>
+    /// <summary>
+    /// What a project run alone (dotnet run, dotnet watch) listens on: a free port, which it logs. dotnet levee dev gives each
+    /// its own instead, and remembers it.
+    /// </summary>
+    internal const string LaunchUrl = "http://127.0.0.1:0";
+
     internal static readonly IReadOnlyList<(string Name, string Version, bool Dev)> UiPackages =
     [
         ("htmx-ext-sse", "2.2.4", false),
@@ -81,7 +81,7 @@ internal static partial class GenerateWeb
         var sharedTime = writesShared || File.Exists(Path.Combine(Path.GetDirectoryName(shared)!, "ui", "src", "elements", $"{prefix}-time.ts"));
         var central = GenerateAdapter.Central(app.Solution, app.Root);
         var version = central is null ? GenerateAdapter.LeveeVersion(File.ReadAllText(app.Contracts)) : null;
-        var web = new Web(app, name, prefix, isPublic, sharedTime, version, Subscription.Find(app), Port(app));
+        var web = new Web(app, name, prefix, isPublic, sharedTime, version, Subscription.Find(app));
 
         foreach (var (path, content) in writesShared ? SharedFiles(app, prefix, version) : [])
         {
@@ -150,36 +150,6 @@ internal static partial class GenerateWeb
     {
         var first = new string([.. app.Split('.')[0].ToLowerInvariant().Where(char.IsAsciiLetterOrDigit)]);
         return first.Length > 0 && char.IsAsciiLetterLower(first[0]) ? first : "x";
-    }
-
-    /// <summary>A port no web of the app's launch settings has yet.</summary>
-    private static int Port(WebApp app)
-    {
-        var taken = Directory.EnumerateDirectories(Path.Combine(app.Root, "src"))
-            .Select(d => Path.Combine(d, "Properties", "launchSettings.json"))
-            .Where(File.Exists)
-            .SelectMany(f => LocalPort().Matches(File.ReadAllText(f)).Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)))
-            .ToHashSet();
-        var port = FirstPort;
-        while (taken.Contains(port))
-        {
-            port++;
-        }
-        return port;
-    }
-
-    /// <summary>The Host's URL as its launch settings say it, or Kestrel's default.</summary>
-    private static string Platform(WebApp app)
-    {
-        foreach (var host in Files.ProjectsOf(app.Root, "Host"))
-        {
-            var settings = Path.Combine(Path.GetDirectoryName(host)!, "Properties", "launchSettings.json");
-            if (File.Exists(settings) && LocalUrl().Match(File.ReadAllText(settings)) is { Success: true } url)
-            {
-                return url.Value;
-            }
-        }
-        return DefaultPlatform;
     }
 
     private static string AddToSolution(string text, IReadOnlyList<string> projects)
@@ -352,25 +322,28 @@ internal static partial class GenerateWeb
     }
 
     private static string ForwardCredentials(WebApp app) => $$"""
+        using System.Net.Http.Headers;
+        using Microsoft.AspNetCore.Authentication;
         using Microsoft.AspNetCore.Http;
 
         namespace {{app.Name}}.{{Shared}};
 
         /// <summary>
-        /// The page's caller on each platform call, for every web that signs in: the credentials the browser sent go with it, so
-        /// the platform makes the principal and no web decides who anyone is. With a sign-in of the webs' own (a cookie), forward
-        /// its token instead (await http.GetTokenAsync("access_token")).
+        /// The page's caller on each platform call, for every web that signs in: the access token their sign-in saved goes with
+        /// it as a bearer token, which the Host authenticates, so the platform makes the principal and no web decides who anyone
+        /// is. Development's sign-in saves one the Host's Development authentication reads; the app's own (a cookie with OpenID
+        /// Connect, SaveTokens) saves its identity provider's, which the Host's JwtBearer validates.
         /// </summary>
         public sealed class ForwardCredentials(IHttpContextAccessor accessor) : DelegatingHandler
         {
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             {
                 ArgumentNullException.ThrowIfNull(request);
-                if (accessor.HttpContext?.Request.Headers.Authorization.ToString() is { Length: > 0 } authorization)
+                if (accessor.HttpContext is { } http && await http.GetTokenAsync("access_token") is { Length: > 0 } token)
                 {
-                    request.Headers.TryAddWithoutValidation("Authorization", authorization);
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 }
-                return base.SendAsync(request, cancellationToken);
+                return await base.SendAsync(request, cancellationToken);
             }
         }
 
@@ -379,7 +352,7 @@ internal static partial class GenerateWeb
     private static string Class(string tag) => string.Concat(tag.Split('-').Select(p => char.ToUpperInvariant(p[0]) + p[1..]));
 
     /// <summary>One web's files, its test's and the platform stub its tests share.</summary>
-    private sealed record Web(WebApp App, string Name, string Prefix, bool Public, bool SharedTime, string? Version, Subscription? Live, int Port)
+    private sealed record Web(WebApp App, string Name, string Prefix, bool Public, bool SharedTime, string? Version, Subscription? Live)
     {
         private string Project => $"{App.Name}.{Name}";
 
@@ -422,7 +395,6 @@ internal static partial class GenerateWeb
                     """,
                 [$"{Dir}/appsettings.json"] = $$"""
                     {
-                      "Platform": "{{Platform(App)}}",
                       "Logging": {
                         "LogLevel": {
                           "Default": "Information",
@@ -438,7 +410,7 @@ internal static partial class GenerateWeb
                         "{{Project}}": {
                           "commandName": "Project",
                           "launchBrowser": false,
-                          "applicationUrl": "http://localhost:{{Port.ToString(CultureInfo.InvariantCulture)}}",
+                          "applicationUrl": "{{LaunchUrl}}",
                           "environmentVariables": {
                             "ASPNETCORE_ENVIRONMENT": "Development"
                           }
@@ -642,10 +614,27 @@ internal static partial class GenerateWeb
                     builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform, options => options.IdempotencyKeys = false);
                     """
                 : """
-                    // The platform, reached only through its typed client, each call as the page's caller: the credentials the browser sent go with it.
+                    // The platform, reached only through its typed client, each call as the page's caller: the token their sign-in holds goes with it.
                     builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();
                     builder.Services.AddTransient<ForwardCredentials>();
+                    // Who the page's caller is: Development's sign-in (/_levee/sign-in, a subject and a tenant, no password) until the
+                    // app's own takes its place (a cookie with OpenID Connect, its tokens saved); it refuses to start outside Development.
+                    var authentication = builder.Services.AddAuthentication();
+                    if (builder.Environment.IsDevelopment())
+                    {
+                        authentication.AddLeveeDevelopmentSignIn();
+                    }
+                    builder.Services.AddAuthorization();
                     """;
+            var signIn = Public ? "" : """
+
+                app.UseAuthentication();
+                app.UseAuthorization();
+                if (app.Environment.IsDevelopment())
+                {
+                    app.MapLeveeDevelopmentSignIn();
+                }
+                """;
             var live = Live is null ? "" : $$"""
 
                 // One stream per page: each item {{Live.Name}} sends, rendered as it comes, for htmx's SSE extension to add to the list.
@@ -657,10 +646,12 @@ internal static partial class GenerateWeb
                 var builder = WebApplication.CreateBuilder(args);
                 builder.Services.AddLeveeWeb();
                 var platform = new Uri(builder.Configuration["Platform"]
-                    ?? throw new InvalidOperationException("Platform is required: the URL of the Host that serves the app's catalog at /ops."));
+                    ?? throw new InvalidOperationException("Platform isn't set: the URL of the Host that serves the app's catalog at /ops. Fix: run the app with "
+                        + "dotnet levee dev, which starts its Host and gives each web its URL, or set Platform to the Host's URL (appsettings.Development.json, "
+                        + "or the Platform environment variable)."));
                 {{client}}
 
-                var app = builder.Build();
+                var app = builder.Build();{{signIn}}
 
                 // A fragment for htmx: what the platform answered, or its failure as the page shows one.
                 app.MapGet("/ping", async (LeveeClient client, CancellationToken ct) =>
@@ -698,6 +689,9 @@ internal static partial class GenerateWeb
 
                 public List<string> Sent { get; } = [];
 
+                /// <summary>Each call's Authorization, as the web forwarded it: null for a call that carried none.</summary>
+                public List<string?> Credentials { get; } = [];
+
                 /// <summary>What <paramref name="operation"/> answers from now on, as the platform writes it.</summary>
                 public void Answer(string operation, string json) => _answers[operation] = json;
 
@@ -705,6 +699,7 @@ internal static partial class GenerateWeb
                 {
                     var operation = request.RequestUri!.AbsolutePath.Replace("/ops/", "", StringComparison.Ordinal);
                     Sent.Add(operation);
+                    Credentials.Add(request.Headers.Authorization?.ToString());
                     return Task.FromResult(_answers.TryGetValue(operation, out var json)
                         ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") }
                         : new HttpResponseMessage(HttpStatusCode.NotFound));
@@ -738,6 +733,7 @@ internal static partial class GenerateWeb
                 public {{Name}}PagesTests() => _web = new WebApplicationFactory<{{Project}}.Entry>().WithWebHostBuilder(web =>
                 {
                     web.UseEnvironment("Development");
+                    web.UseSetting("Platform", "http://platform.test");
                     web.ConfigureTestServices(services => services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => _platform));
                 });
 
@@ -790,7 +786,7 @@ internal static partial class GenerateWeb
                     Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
                     Assert.Contains("Hello, Ada.", await sent.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
                     Assert.Equal("health.ping", Assert.Single(_platform.Sent));
-                }{{LiveTest()}}
+                }{{SignInTest()}}{{LiveTest()}}
 
                 /// <summary>The page's antiforgery token, which htmx sends as a header on every request that isn't a GET.</summary>
                 private static string Token(string page)
@@ -811,6 +807,36 @@ internal static partial class GenerateWeb
 
             """";
 
+        private string SignInTest() => Public ? "" : $$""""
+
+
+                [Fact]
+                public async Task Signed_in_for_development_each_platform_call_carries_the_callers_token()
+                {
+                    _platform.Answer("health.ping", Pong);
+                    var client = _web.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+                    var form = await client.GetStringAsync("/_levee/sign-in", Ct);
+
+                    using var signedIn = await client.PostAsync("/_levee/sign-in", new FormUrlEncodedContent(
+                        [new("subject", "ada"), new("tenant", "acme"), new("returnUrl", "/"), new("__RequestVerificationToken", Field(form))]), Ct);
+                    using var ping = new HttpRequestMessage(HttpMethod.Get, "/ping");
+                    ping.Headers.Add("HX-Request", "true");
+                    using var answered = await client.SendAsync(ping, Ct);
+
+                    Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+                    Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+                    Assert.StartsWith("Bearer levee-dev.", Assert.Single(_platform.Credentials), StringComparison.Ordinal);
+                }
+
+                /// <summary>The sign-in form's antiforgery field, which a plain form posts.</summary>
+                private static string Field(string form)
+                {
+                    const string Name = "name=\"__RequestVerificationToken\" value=\"";
+                    var start = form.IndexOf(Name, StringComparison.Ordinal) + Name.Length;
+                    return form[start..form.IndexOf('"', start)];
+                }
+            """";
+
         private string LiveTest() => Live is null ? "" : $$"""
 
 
@@ -827,11 +853,6 @@ internal static partial class GenerateWeb
     [GeneratedRegex("""^(?<indent>[ \t]*)<Project\s+Path="src/[^"]*"[^\n]*/>[ \t]*\n""", RegexOptions.Multiline)]
     private static partial Regex SourceProject();
 
-    [GeneratedRegex("""https?://localhost:(\d+)""")]
-    private static partial Regex LocalPort();
-
-    [GeneratedRegex("""https?://localhost:\d+""")]
-    private static partial Regex LocalUrl();
 }
 
 /// <summary>The app a web is written into: its solution, its Contracts project, and its tests', from the directory it's run in.</summary>

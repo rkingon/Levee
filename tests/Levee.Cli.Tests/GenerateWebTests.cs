@@ -45,8 +45,21 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains("<ProjectReference Include=\"../../src/Acme.Billing.Admin/Acme.Billing.Admin.csproj\" />", tests, StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(App, "tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs")));
         Assert.True(File.Exists(Path.Combine(App, "tests", "Acme.Billing.Tests", "Admin", "AdminPagesTests.cs")));
-        Assert.Contains("http://localhost:5101", Read("src", "Acme.Billing.Site", "Properties", "launchSettings.json"), StringComparison.Ordinal);
-        Assert.Contains("http://localhost:5102", Read("src", "Acme.Billing.Admin", "Properties", "launchSettings.json"), StringComparison.Ordinal);
+        // No port of its own: run alone it takes a free one, and dev gives each its own and gives each web the Host's URL.
+        foreach (var project in new[] { "Acme.Billing.Host", "Acme.Billing.Site", "Acme.Billing.Admin" })
+        {
+            Assert.Contains("\"applicationUrl\": \"http://127.0.0.1:0\"", Read("src", project, "Properties", "launchSettings.json"), StringComparison.Ordinal);
+            Assert.Null(DevPorts.Settings(Path.Combine(App, "src", project, $"{project}.csproj")));
+        }
+        Assert.DoesNotContain("Platform", Read("src", "Acme.Billing.Site", "appsettings.json"), StringComparison.Ordinal);
+        Assert.Contains("dotnet levee dev, which starts its Host and gives each web its URL", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        // Signed in for development, with the Host authenticating what the web forwards.
+        Assert.Contains("authentication.AddLeveeDevelopmentSignIn();", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("app.MapLeveeDevelopmentSignIn();", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("await http.GetTokenAsync(\"access_token\")", Read("src", "Acme.Billing.Web", "ForwardCredentials.cs"), StringComparison.Ordinal);
+        Assert.Contains("authentication.AddLeveeDevelopment();", Read("src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("app.UseAuthentication();\napp.MapLeveeOperations(Authentication.Principal);", Read("src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("(\"member\", Member member) when", Read("src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Web", "ui", "src", "elements", "acme-time.ts")));
         Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "ui", "src", "elements", "acme-count.ts")));
         Assert.Contains("<acme-time><time", Read("src", "Acme.Billing.Admin", "Components", "PingAnswer.razor"), StringComparison.Ordinal);
@@ -316,6 +329,123 @@ public sealed class DevTests : IDisposable
         Assert.Equal("Admin isn't one of the app's Hosts or webs (Host, Site). Fix: name one of them, or none to run them all.", unknown.Message);
         Assert.Contains("The app has no Host or web to run", nothing.Message, StringComparison.Ordinal);
         Assert.Contains(" Fix: ", nothing.Message, StringComparison.Ordinal);
+    }
+
+    private static readonly Dev.Runnable Admin = new("Admin", "/app/src/Acme.Admin/Acme.Admin.csproj", Web: true);
+
+    private static IReadOnlyList<DevPorts.Assigned> Assign(IReadOnlyList<Dev.Runnable> chosen, IReadOnlyDictionary<string, int>? flags = null,
+        IReadOnlyDictionary<string, int>? settings = null, IReadOnlyDictionary<string, int>? remembered = null, params int[] taken) =>
+        DevPorts.Assign(chosen, flags ?? new Dictionary<string, int>(), project => settings?.GetValueOrDefault(project) is { } port and > 0 ? port : null,
+            remembered ?? new Dictionary<string, int>(), port => !taken.Contains(port), port => port == 5000 ? "ControlCenter (pid 619)" : null);
+
+    [Fact]
+    public void A_port_is_the_flags_then_its_settings_then_the_one_it_had_then_a_free_one()
+    {
+        var ports = Assign([Host, Site, Admin],
+            flags: new Dictionary<string, int> { [Host.Project] = 5300 },
+            settings: new Dictionary<string, int> { [Host.Project] = 5400, [Site.Project] = 5401 },
+            remembered: new Dictionary<string, int> { ["Acme.Site"] = 5500, ["Acme.Admin"] = 5501 });
+
+        Assert.Equal([(5300, DevPorts.Source.Flag), (5401, DevPorts.Source.Settings), (5501, DevPorts.Source.Remembered)], ports.Select(p => (p.Port, p.Source)));
+        Assert.All(ports, p => Assert.Null(p.Moved));
+    }
+
+    [Fact]
+    public void A_new_port_is_free_from_5100_up_and_keeps_clear_of_what_others_remember()
+    {
+        var ports = Assign([Host, Site], remembered: new Dictionary<string, int> { ["Acme.Admin"] = 5100 }, taken: [5101]);
+
+        Assert.Equal([5102, 5103], ports.Select(p => p.Port));
+        Assert.All(ports, p => Assert.Equal(DevPorts.Source.Chosen, p.Source));
+    }
+
+    [Fact]
+    public void A_remembered_port_thats_taken_moves_and_says_so()
+    {
+        var ports = Assign([Host, Site], remembered: new Dictionary<string, int> { ["Acme.Host"] = 5200, ["Acme.Site"] = 5201 }, taken: [5201]);
+
+        Assert.Equal((5200, DevPorts.Source.Remembered, (int?)null), (ports[0].Port, ports[0].Source, ports[0].Moved));
+        Assert.Equal((5100, DevPorts.Source.Chosen, (int?)5201), (ports[1].Port, ports[1].Source, ports[1].Moved));
+        Assert.Contains("Site  http://localhost:5100  (moved: 5201, its port last time, was taken)", Dev.Listening(ports), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_port_chosen_on_purpose_thats_taken_refuses_the_run_naming_what_holds_it()
+    {
+        var flagged = Assert.Throws<CliException>(() => Assign([Host, Site], flags: new Dictionary<string, int> { [Site.Project] = 5000 }, taken: [5000]));
+        var set = Assert.Throws<CliException>(() => Assign([Host, Site], settings: new Dictionary<string, int> { [Host.Project] = 5200, [Site.Project] = 5200 }));
+
+        Assert.StartsWith("Site is to listen on port 5000 (--port Site=5000), which is taken by ControlCenter (pid 619). Fix: ", flagged.Message, StringComparison.Ordinal);
+        Assert.Contains("dotnet levee dev --port Site=NNNN", flagged.Message, StringComparison.Ordinal);
+        Assert.StartsWith("Site is to listen on port 5200 (its launchSettings.json's applicationUrl), which is taken by Host, which dev runs too.", set.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_flag_names_a_project_by_either_name_and_refuses_what_isnt_one()
+    {
+        var flags = DevPorts.Flags(["Site=5101", "acme.host=5200"], [Host, Site]);
+        Assert.Equal((5101, 5200, 2), (flags[Site.Project], flags[Host.Project], flags.Count));
+        Assert.Contains("Fix: --port Store=5101", Assert.Throws<CliException>(() => DevPorts.Flags(["Site:5101"], [Host, Site])).Message, StringComparison.Ordinal);
+        Assert.Contains("isn't one of the app's Hosts or webs (Host, Site)", Assert.Throws<CliException>(() => DevPorts.Flags(["Admin=5101"], [Host, Site])).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Each_port_is_remembered_by_its_project_beside_the_others_in_a_file_that_ignores_itself()
+    {
+        DevPorts.Remember(_dir, Assign([Host], remembered: new Dictionary<string, int> { ["Acme.Host"] = 5200 }));
+        DevPorts.Remember(_dir, Assign([Site], remembered: DevPorts.Remembered(_dir)));
+
+        Assert.Equal(new Dictionary<string, int> { ["Acme.Host"] = 5200, ["Acme.Site"] = 5100 }, DevPorts.Remembered(_dir));
+        Assert.Equal(5100, Assign([Site], remembered: DevPorts.Remembered(_dir)).Single().Port);
+        Assert.Contains("*", File.ReadAllText(Path.Combine(_dir, ".levee", ".gitignore")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Each_process_listens_where_its_given_and_each_web_is_given_the_Hosts_url()
+    {
+        var ports = Assign([Host, Site, Admin], remembered: new Dictionary<string, int> { ["Acme.Host"] = 5200 });
+
+        var commands = Dev.Commands(ports, "/app", new Dictionary<string, string> { ["ASPNETCORE_ENVIRONMENT"] = "Development" });
+
+        Assert.Equal(["watch", "--project", Host.Project, "--non-interactive", "--", "--urls", "http://localhost:5200"], commands[0].Start.ArgumentList);
+        Assert.False(commands[0].Start.Environment.ContainsKey("Platform"));
+        Assert.Equal("http://localhost:5200", commands[1].Start.Environment["Platform"]);
+        Assert.Equal("http://localhost:5200", commands[2].Start.Environment["Platform"]);
+        Assert.Equal("Development", commands[2].Start.Environment["ASPNETCORE_ENVIRONMENT"]);
+        Assert.Equal("--urls http://localhost:5100", string.Join(' ', commands[1].Start.ArgumentList.TakeLast(2)));
+    }
+
+    [Fact]
+    public void With_no_Host_or_several_no_web_is_given_one()
+    {
+        var other = new Dev.Runnable("Jobs", "/app/src/Acme.Jobs/Acme.Jobs.csproj", Web: false);
+
+        Assert.False(Dev.Commands(Assign([Site]), "/app", new Dictionary<string, string>())[0].Start.Environment.ContainsKey("Platform"));
+        Assert.False(Dev.Commands(Assign([Host, other, Site]), "/app", new Dictionary<string, string>())[2].Start.Environment.ContainsKey("Platform"));
+    }
+
+    [Fact]
+    public void A_port_its_settings_name_is_honored_and_one_its_settings_leave_to_dev_isnt()
+    {
+        var project = Path.Combine(_dir, "Acme.Site", "Acme.Site.csproj");
+        Directory.CreateDirectory(Path.Combine(_dir, "Acme.Site", "Properties"));
+        File.WriteAllText(Path.Combine(_dir, "Acme.Site", "Properties", "launchSettings.json"),
+            """{ "profiles": { "Acme.Site": { "commandName": "Project", "applicationUrl": "https://localhost:7101;http://localhost:5101" } } }""");
+        Assert.Equal(5101, DevPorts.Settings(project));
+
+        File.WriteAllText(Path.Combine(_dir, "Acme.Site", "Properties", "launchSettings.json"),
+            """{ "profiles": { "Acme.Site": { "commandName": "Project", "applicationUrl": "http://127.0.0.1:0" } } }""");
+        Assert.Null(DevPorts.Settings(project));
+    }
+
+    [Fact]
+    public void A_port_something_listens_on_everywhere_isnt_free()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Any, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+
+        Assert.False(DevPorts.Free(port));
     }
 
     [Fact]

@@ -181,6 +181,15 @@ a script or a stylesheet through Vite. Vite's output is the host's log, and it s
 runs every Host and web of the app at once, installing first, once at the root, what any web is missing, so no two
 hosts install the workspace together ([the CLI](reference/cli.md)).
 
+No port is fixed. Each process `dev` runs listens on its own: `--port Store=5101`'s, else the one its
+`launchSettings.json`'s `applicationUrl` names, else the one it had last time (remembered in the app's
+`.levee/dev-ports.json`, which ignores itself) while it's free, else a free one from 5100 up, past what macOS holds
+(AirPlay's 5000 and 7000). A port named on purpose that's taken refuses the run, naming what holds it; a remembered one
+that's taken moves, and the list says so. Each web is given the Host's URL as its `Platform`, and once every process
+listens, `dev` lists where to open each. The scaffold's `applicationUrl` is `http://127.0.0.1:0`: a project run alone
+(`dotnet watch` on it) takes a free port and logs it, and a web run alone without `Platform` set refuses to start,
+saying to set it or run `dotnet levee dev`.
+
 The lockfile is the nearest from the web's `ui/` up to the app's root (the directory with its solution), and names the
 manager: `pnpm-lock.yaml` pnpm's, `package-lock.json` npm's, `yarn.lock` yarn's, so an app on npm keeps it; with none,
 pnpm. Development installs as you would by hand (`pnpm install`), bringing the lockfile up to date with a web just
@@ -454,6 +463,27 @@ app.MapPost("/{tenant}/notes", async (string tenant, [FromForm] Guid id, [FromFo
   under the idempotency key it keeps across attempts ([A typed client](clients.md#a-typed-client)); a retry wrapped
   around it sends the write again under another key.
 
+## Signing in
+
+The web holds its user's session, and the platform decides who they are. The web signs its user in (its own cookie,
+over the app's identity provider) and keeps the access token the sign-in saved; `ForwardCredentials`, in the shared Web
+project, sends it with each platform call as a bearer token (`await http.GetTokenAsync("access_token")`); the Host
+authenticates it and makes the principal (`Authentication.Principal`, a `Member` of the token's tenant). No web decides
+who anyone is, and a browser never sends the platform a credential of its own.
+
+Before the identity provider is wired, Development has a stand-in for both sides, which `generate web` and `new` write:
+
+- **The web:** `AddAuthentication().AddLeveeDevelopmentSignIn()` and `app.MapLeveeDevelopmentSignIn()`.
+  `/_levee/sign-in` asks who you are, a subject and a tenant, no password, and signs you in with a cookie holding a
+  Development token, which `ForwardCredentials` forwards as it would the provider's. `POST /_levee/sign-out` signs out.
+- **The Host:** `AddAuthentication().AddLeveeDevelopment()` and `app.UseAuthentication()` before `MapLeveeOperations`:
+  a Development token is the caller, with the claims `sub` and `tenant`, so an operation a member may send runs as them,
+  in their tenant only, as the scaffold's `AccessPolicy` grants it.
+- **Only in Development.** Each is registered behind `builder.Environment.IsDevelopment()`, and each refuses to start
+  anywhere else ([startup checks](reference/startup-checks.md#security)): the token is unsigned, whoever a request says it
+  is. Outside Development the same places hold the app's own: the web's cookie with OpenID Connect (`SaveTokens`, so the
+  same `ForwardCredentials` forwards its access token) and the Host's `JwtBearer` validating it.
+
 ## Antiforgery
 
 Every request that isn't a GET carries the page's antiforgery token, whatever it binds: `<ViteAssets />` writes it into a
@@ -497,7 +527,8 @@ directory and the certificate in their arguments; anything else a web reads is s
   `dotnet publish` bundle: the scripts' rules again, and a page's budget, LEVEE034, which only a bundle can measure.
 - **At start:** Node.js present and new enough, pnpm (or corepack) when the web's packages are installed, the web's Vite
   project where it's looked for, and, outside Development,
-  Vite's manifest with every file it links ([startup checks](reference/startup-checks.md#webs)).
+  Vite's manifest with every file it links ([startup checks](reference/startup-checks.md#webs)); and no Development
+  sign-in, on the web or the Host, outside Development ([startup checks](reference/startup-checks.md#security)).
 - **In the browser:** a tag with no element, a morph with no extension and a page with more than one stream are said in
   the console. The class names a web's markup uses aren't checked against the theme yet
   ([open](decisions/web-design-system-class-check.md)), nor is the runtime tested in a browser by Levee's own tests
@@ -509,8 +540,9 @@ directory and the certificate in their arguments; anything else a web reads is s
 - **The budget:** `levee({ scriptBudget: n })` in `vite.config.ts`, raised only for what has to run in the browser.
 - **The prefix:** a web's elements' tags (`x-` by default, as its files name them; `<LeveeElementPrefix>` before its
   first).
-- **The sign-in:** the authentication handler is the app's (a cookie, OpenID Connect), and so is the `DelegatingHandler`
-  that forwards what it holds to the platform, which makes the caller from it.
+- **The sign-in:** the authentication handler is the app's (a cookie, OpenID Connect saving its tokens), and so is the
+  Host's (`JwtBearer`); `ForwardCredentials` forwards the access token the sign-in saved, and the platform makes the
+  caller from it ([Signing in](#signing-in)). Development's stand-in is Levee's, and holds only there.
 - **Where Vite runs, and how long it may take:** [`LeveeWebOptions`](reference/options.md#leveeweboptions).
 - **The package manager:** pnpm, as Levee writes it; an app that commits npm's or yarn's lockfile instead is installed
   with that manager ([the decision](decisions/web-packages-are-one-pnpm-workspace.md)).

@@ -48,7 +48,7 @@ internal static partial class NewApp
         files[$"src/{name}.Host/Program.cs"] = $$"""
             {{Usings(name, usings)}}
             var builder = WebApplication.CreateBuilder(args);
-            {{registration}}{{(shape.Mcp ? "\n// The catalog as MCP tools at /mcp, for the platform's own agents: each call through the pipeline, as the principal Agent makes.\nbuilder.Services.AddMcpServer().WithHttpTransport().WithLeveeOperations(Authentication.Agent);" : "")}}
+            {{registration}}{{(shape.Mcp ? "\n// The catalog as MCP tools at /mcp, for the platform's own agents: each call through the pipeline, as the principal Agent makes.\nbuilder.Services.AddMcpServer().WithHttpTransport().WithLeveeOperations(Authentication.Agent);" : "")}}{{(shape.Http ? DevelopmentAuthentication : "")}}
             // Levee's spans and metric{{(shape.Jobs ? ", Oxbow's" : "")}} and ASP.NET Core's; exported over OTLP to OTEL_EXPORTER_OTLP_ENDPOINT (Aspire's
             // dashboard, the product's collector) when it's set. A request's span names its route, never a value in its path.
             var telemetry = builder.Services.AddOpenTelemetry()
@@ -60,22 +60,41 @@ internal static partial class NewApp
             }
 
             var app = builder.Build();
-            {{string.Join("\n", (string[])[.. shape.Http ? ["app.MapLeveeOperations(Authentication.Principal);"] : Array.Empty<string>(),
+            {{string.Join("\n", (string[])[.. shape.Http ? ["app.UseAuthentication();", "app.MapLeveeOperations(Authentication.Principal);"] : Array.Empty<string>(),
                 .. shape.Mcp ? ["app.MapMcp(\"/mcp\");"] : Array.Empty<string>()])}}
             app.Run();
 
             """;
 
         var authentication = $$"""
-            /// <summary>Who a {{(shape.Http ? "request" : "call")}} runs as. Replace with the app's authentication; until then, everyone is anonymous.</summary>
+            /// <summary>
+            /// Who a {{(shape.Http ? "request" : "call")}} runs as, from what the Host's authentication verified{{(shape.Http ? ": in Development, a web's Development sign-in; the app's own (JwtBearer) everywhere else" : "")}}.
+            /// </summary>
             internal static class Authentication
             {
             {{string.Join("\n\n", (string[])[
-                .. shape.Http ? ["    // Levee's own: the dispatcher answers it 401 for what needs a caller (its own scope, every tenant's).\n    public static Principal? Principal(HttpContext http) => new AnonymousPrincipal();"] : Array.Empty<string>(),
+                .. shape.Http ? [HttpPrincipal] : Array.Empty<string>(),
                 .. shape.Mcp ? ["    // An MCP call's, as its session authenticated it.\n    public static ValueTask<Principal?> Agent(RequestContext<CallToolRequestParams> request) => ValueTask.FromResult<Principal?>(new AnonymousPrincipal());"] : Array.Empty<string>()])}}
             }
             """;
-        string[] authenticationUsings = ["Levee", .. shape.Mcp ? ["ModelContextProtocol.Protocol", "ModelContextProtocol.Server"] : Array.Empty<string>()];
+        string[] authenticationUsings = ["Levee", .. shape.Http ? ["System.Security.Claims"] : Array.Empty<string>(),
+            .. shape.Mcp ? ["ModelContextProtocol.Protocol", "ModelContextProtocol.Server"] : Array.Empty<string>(),
+            .. shape.Http && shape.Composition ? [$"{name}.Composition"] : Array.Empty<string>()];
+        files[$"src/{name}.Host/Properties/launchSettings.json"] = $$"""
+            {
+              "profiles": {
+                "{{name}}.Host": {
+                  "commandName": "Project",
+                  "launchBrowser": false,
+                  "applicationUrl": "{{GenerateWeb.LaunchUrl}}",
+                  "environmentVariables": {
+                    "ASPNETCORE_ENVIRONMENT": "Development"
+                  }
+                }
+              }
+            }
+
+            """;
         if (shape.Composition)
         {
             files[$"src/{name}.Host/Authentication.cs"] = $"""
@@ -182,7 +201,38 @@ internal static partial class NewApp
         string.Concat(namespaces.Distinct().OrderBy(n => n.StartsWith(name + ".", StringComparison.Ordinal)).ThenBy(n => n, StringComparer.Ordinal)
             .Select(n => $"using {n};\n"));
 
+    /// <summary>The Host's Development authentication, refused at start anywhere else.</summary>
+    private const string DevelopmentAuthentication = """
+
+        // Who a request runs as: in Development, the token a web's Development sign-in made (a subject and a tenant, no
+        // password), until the app's own takes its place (JwtBearer, validating its identity provider's tokens); it refuses to
+        // start outside Development.
+        var authentication = builder.Services.AddAuthentication();
+        if (builder.Environment.IsDevelopment())
+        {
+            authentication.AddLeveeDevelopment();
+        }
+        """;
+
+    private const string HttpPrincipal = """
+            // A caller signed in is a member of their tenant; one who isn't is Levee's own anonymous caller, which the dispatcher
+            // answers 401 for what needs one (its own scope, every tenant's). Null answers 401: signed in, but naming no tenant.
+            public static Principal? Principal(HttpContext http)
+            {
+                if (http.User.Identity?.IsAuthenticated != true)
+                {
+                    return new AnonymousPrincipal();
+                }
+                var subject = http.User.FindFirstValue("sub");
+                var tenant = http.User.FindFirstValue("tenant");
+                return string.IsNullOrWhiteSpace(subject) || string.IsNullOrWhiteSpace(tenant) ? null : new Member(subject, tenant);
+            }
+        """;
+
     private const string AccessPolicy = """
+        /// <summary>A tenant's member, as the Host's authentication verified them: public, as a principal the Host's tests send as is.</summary>
+        public sealed record Member(string Subject, string Tenant) : Principal(Subject);
+
         /// <summary>
         /// The app's authorization: who may act, and in which scope. Refuses every access it doesn't know, so a new one is
         /// closed until it's written here. A tenant's operation grants a caller whose own tenant is request.Scope.Key.
@@ -191,12 +241,13 @@ internal static partial class NewApp
         internal sealed class AccessPolicy : IAccessPolicy
         {
             public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
-                ValueTask.FromResult(request.Operation.Access switch
+                ValueTask.FromResult((request.Operation.Access, request.Principal) switch
                 {
                     // Anyone may call what's in no one's scope: it sees no tenant's rows. The platform's scope (every tenant's)
-                    // is an operator's, and no caller here belongs to a tenant yet.
-                    "anyone" when request.Scope is { Unscoped: true, Key: null } => null,
-                    var access => Error.Forbidden("access.unconfigured", $"Nothing grants '{access}' here yet: write it in AccessPolicy."),
+                    // is an operator's, and no operator is written here yet.
+                    ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
+                    ("member", Member member) when request.Scope is { Platform: false, Key: { } tenant } && tenant == member.Tenant => null,
+                    var (access, _) => Error.Forbidden("access.unconfigured", $"Nothing grants '{access}' here yet: write it in AccessPolicy."),
                 });
         }
 

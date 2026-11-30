@@ -28,7 +28,7 @@ public sealed class ScaffoldWebTests : IDisposable
     // Generous for a cold runner, which restores what the machine's cache lacks, and installs the webs' packages from the registry.
     internal static Steps Plan() => new(Timeout,
         ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(10)), ("web tests", TimeSpan.FromMinutes(3)),
-        ("pnpm install", TimeSpan.FromMinutes(3)), ("rebuild", TimeSpan.FromMinutes(3)), ("vite build", TimeSpan.FromMinutes(3)), ("tsc", TimeSpan.FromMinutes(1)));
+        ("pnpm install", TimeSpan.FromMinutes(3)), ("rebuild", TimeSpan.FromMinutes(2)), ("vite build", TimeSpan.FromMinutes(3)), ("tsc", TimeSpan.FromMinutes(1)));
 
     private readonly Steps _steps = Plan();
 
@@ -127,7 +127,7 @@ public sealed class ScaffoldWebTests : IDisposable
             "-class", "Acme.Billing.Tests.Site.SitePagesTests", "-class", "Acme.Billing.Tests.Admin.AdminPagesTests", "-xml", results], _steps.Next("web tests"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
         var ran = XDocument.Load(results).Descendants("test").ToList();
-        Assert.Equal(7, ran.Count);
+        Assert.Equal(8, ran.Count);
         Assert.All(ran, t => Assert.Equal("Pass", (string?)t.Attribute("result")));
 
         if (Node() is { } why)
