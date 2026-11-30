@@ -128,7 +128,8 @@ internal sealed class PostNoteHandler(INotes notes, IJobs jobs, IChangeSignals s
 
 `GET /ops/{name}/events?input={json}` streams server-sent events: each item a `message` event holding its JSON, a
 `keepalive` event as it opens (so the status goes out at once) and every `LeveeOptions.SubscriptionKeepAlive` (15
-seconds) while idle, and one last `error` event when it fails.
+seconds) while idle, one `following` event where the handler has sent what is and follows what changes, and one last
+`error` event when it fails.
 
 ```text
 event: keepalive
@@ -136,12 +137,22 @@ data:
 
 data: {"id":"5f0c…","text":"Ship it","createdAt":"2026-11-29T09:00:00Z"}
 
+event: following
+data:
+
+data: {"id":"9a2e…","text":"Written since","createdAt":"2026-11-29T09:05:00Z"}
+
 event: error
 data: {"title":"Forbidden","status":403,"code":"access.denied","kind":"forbidden","transient":false,…}
 ```
 
 Every subscription's items are `message` events, one wire for all of them. `LeveeClient.SubscribeAsync` reads the stream as an
 `IAsyncEnumerable` of the subscription's items, closed when it's disposed.
+
+`following` divides what is from what changed: it comes once the handler first reads the signals it watches, so every
+item before it is its opening read, and every item after it came from a change. A handler that watches no signals is
+following from its first item. A reader that already shows what is (a web's page, rendered by the server) skips up to
+it ([Live pages](web.md#live-pages)); a reader that doesn't know it skips it, as it does a keepalive.
 
 ## Failures mid-stream
 

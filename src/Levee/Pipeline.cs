@@ -130,6 +130,50 @@ internal sealed class CurrentSubscription
 {
     /// <summary>The subscription streaming in this DI scope, as the dispatcher authorized it: what a watch is scoped by.</summary>
     public SubscriptionContext? Context { get; set; }
+
+    /// <summary>Where its handler starts following what changes, which the stream that reads it is told.</summary>
+    public SubscriptionFollowing Follow { get; set; } = new();
+
+    /// <summary><paramref name="signals"/>, a watch the handler opened, telling <see cref="Follow"/> when it's first read.</summary>
+    public IAsyncEnumerable<ChangeSignal> Followed(IAsyncEnumerable<ChangeSignal> signals)
+    {
+        Follow.Watches = true;
+        return Read(signals, Follow);
+    }
+
+    private static async IAsyncEnumerable<ChangeSignal> Read(IAsyncEnumerable<ChangeSignal> signals, SubscriptionFollowing follow,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+        follow.Start();
+        await foreach (var signal in signals.WithCancellation(ct).ConfigureAwait(false))
+        {
+            yield return signal;
+        }
+    }
+}
+
+/// <summary>
+/// Where a subscription's handler has yielded what is (its opening read) and follows what changes: what a projection tells
+/// its reader, so one that already shows what is (a page rendered by the server) skips up to it. A handler that watches
+/// signals follows from its first read of them; one that watches none, from its first item.
+/// </summary>
+internal sealed class SubscriptionFollowing
+{
+    /// <summary>The server-sent event a projection writes there; a client that doesn't know it skips it, as it does a keepalive.</summary>
+    public const string Event = "following";
+
+    private readonly TaskCompletionSource _following = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Whether the handler opened a watch.</summary>
+    public bool Watches { get; set; }
+
+    /// <summary>Done when the handler first reads the signals it watches.</summary>
+    public Task Following => _following.Task;
+
+    public void Start() => _following.TrySetResult();
+
+    /// <summary>Whether an item read now is what changed rather than what is.</summary>
+    public bool Follows => _following.Task.IsCompleted || !Watches;
 }
 
 internal sealed class CurrentOperation
