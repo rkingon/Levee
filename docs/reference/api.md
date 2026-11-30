@@ -692,6 +692,7 @@ there to write it with.
 
 **`Levee.EntityFrameworkCore.LeveeOwner`**: Work as the database's owner, outside any operation: a Tool's migrations and role bootstrap. Everything else reaches the database only inside an operation's unit of work (LEVEE018 holds this to Tools and tests).
 
+- `static AcrossScopesAsync(System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Holds `transaction`, the owner's own, across every scope until it ends, as a platform operation's is. Levee forces row-level security, so its policies bind the tables' owner too: a Tool's bootstrap write (the first operator, seeded before any exists to add one through the platform) is refused without it. A Tool's alone (LEVEE018).
 - `static Run() -> System.IDisposable!`: Lets the context run commands outside an operation until disposed.
 
 **`Levee.EntityFrameworkCore.LeveePostgresServiceCollectionExtensions`**

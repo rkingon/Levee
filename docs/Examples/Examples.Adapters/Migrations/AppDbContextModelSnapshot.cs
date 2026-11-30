@@ -126,6 +126,33 @@ namespace Examples.Adapters.Migrations
                     b.ToTable("notes", (string)null);
                 });
 
+            modelBuilder.Entity("Examples.Domain.OperatorAccount", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("AddedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Subject")
+                        .IsUnique();
+
+                    b.ToTable("operators", (string)null);
+                });
+
             modelBuilder.Entity("Examples.Domain.RestoreAttempt", b =>
                 {
                     b.Property<Guid>("Id")

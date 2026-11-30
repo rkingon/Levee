@@ -154,7 +154,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor OwnerRun = Rule(
         "LEVEE018", "Data is reached only through the operation's unit of work",
-        "LeveeOwner.Run steps around the guard that keeps the app's context inside operations, for work as the database's owner. Fix: move migrations and bootstrap into a Tool project; everything else sends an operation through the Dispatcher");
+        "LeveeOwner.{0} steps around what holds the app's data to its operations (the guard that keeps the app's context inside them, the scope row-level security reads), for work as the database's owner. Fix: move migrations and bootstrap into a Tool project; everything else sends an operation through the Dispatcher");
 
     public static readonly DiagnosticDescriptor AggregatePlacement = Rule(
         "LEVEE019", "Aggregate roots live in Domain",

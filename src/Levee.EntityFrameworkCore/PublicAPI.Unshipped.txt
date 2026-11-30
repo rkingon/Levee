@@ -1,1 +1,2 @@
 #nullable enable
+static Levee.EntityFrameworkCore.LeveeOwner.AcrossScopesAsync(System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!

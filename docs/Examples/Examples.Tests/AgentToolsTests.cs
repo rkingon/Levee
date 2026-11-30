@@ -52,6 +52,8 @@ public sealed class AgentToolsTests : IAsyncLifetime
                 {LeveeSchema.ChildOf("team_members", "team_id", "teams", "id", "tenant")}
                 create table restore_attempts ("Id" uuid primary key, "Tenant" text not null, "Export" text not null, "Lines" integer not null, "TriedBy" text not null, "At" timestamptz not null);
                 {LeveeSchema.Isolation("restore_attempts", "Tenant")}
+                create table operators ("Id" uuid primary key, "Subject" text not null unique, "AddedAt" timestamptz not null);
+                {LeveeSchema.Shared("operators")}
                 """,
         });
 

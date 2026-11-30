@@ -45,6 +45,12 @@ the same point and read back with `IBilledSends`.
   alpha.5 trial's agent declared its price lookup a write for its own ledger's sake.
 
 ### Levee.EntityFrameworkCore
+- `LeveeOwner.AcrossScopesAsync(transaction, ct)` holds a Tool's own transaction across scopes until it ends, as a
+  platform operation's is: Levee forces row-level security, so it binds the tables' owner too, and a bootstrap write
+  (the first operator, before any exists to add one through the platform) is refused without it. LEVEE018 holds every
+  member of `LeveeOwner` to a Tool, as it held `Run`. Postgres's guide and LEVEE017's and LEVEE018's sections say so, and
+  the docs' Tool seeds its first operator with it. In the alpha.5 trial both agents set `levee.platform` by hand in
+  their Tool, which nothing in the docs pointed at.
 - A child of a root that is its scope (a firm whose id is the tenant's) is isolated on its key to the root, with no copy
   of the scope on either table and no `HoldChildToRoot`: the key EF writes holds it, and the start check takes it.
   The check now also requires each column a child's policy reads to be one of its key's to the root: a child isolated on

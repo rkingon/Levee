@@ -36,6 +36,8 @@ A context the unit of work holds: Levee's conventions (every root's version) and
 ```csharp
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
+    public const string OperatorsTable = "operators";
+
     public DbSet<Note> Notes => Set<Note>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
@@ -51,6 +53,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapTeams();
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
         modelBuilder.Entity<RestoreAttempt>(e => e.ToTable("restore_attempts"));
+        modelBuilder.Entity<OperatorAccount>(e =>
+        {
+            e.ToTable(OperatorsTable);
+            e.HasIndex(o => o.Subject).IsUnique();
+        });
     }
 }
 ```
@@ -294,6 +301,29 @@ resolved, a hosted loop, `SaveChanges` in EF's own transaction. None of those is
 runs. EF's connection probe (`SELECT 1`, from `CanConnect` and a health check on the context) is let through: it reads
 and changes nothing. A Tool's owner work (migrations, the role bootstrap) runs inside `LeveeOwner.Run()`, which the
 build allows only in a Tool (LEVEE018).
+
+Row-level security binds the owner too: Levee forces it on every table it isolates or shares, so a table's owner is held
+to the scope its transaction sets, which is none. A Tool's bootstrap write (the first operator, seeded before any exists
+to add one through the platform) holds its own transaction across scopes first, `LeveeOwner.AcrossScopesAsync`, a
+Tool's alone (LEVEE018), never a `set local levee.platform` of the app's own; it ends with the transaction:
+
+<!-- snippet: tool-first-operator -->
+```csharp
+// The first operator, before any exists to add one through the platform: the owner's own write, in its own transaction.
+// Row-level security binds the owner too (Levee forces it), and only the platform writes the operators every scope
+// reads, so the transaction is held across scopes first. Every later operator is added through an operation.
+if (args is ["first-operator", var subject])
+{
+    await using var seed = await connection.BeginTransactionAsync();
+    await LeveeOwner.AcrossScopesAsync(seed, CancellationToken.None);
+    await using var insert = new NpgsqlCommand(
+        $"insert into {AppDbContext.OperatorsTable} (\"Id\", \"Subject\", \"AddedAt\") values (gen_random_uuid(), $1, now()) on conflict (\"Subject\") do nothing",
+        connection, seed) { Parameters = { new() { Value = subject } } };
+    await insert.ExecuteNonQueryAsync();
+    await seed.CommitAsync();
+}
+```
+<!-- end-snippet -->
 
 The guard is on the context `AddLeveePostgres` names, reached through its `DbContextOptions<TContext>`, so the host's
 start refuses what would run without it: another context registered beside it, by its options, as itself or behind an

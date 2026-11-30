@@ -27,3 +27,19 @@ await using (var grant = await connection.BeginTransactionAsync())
     await grant.CommitAsync();
 }
 // end-snippet
+
+// begin-snippet: tool-first-operator
+// The first operator, before any exists to add one through the platform: the owner's own write, in its own transaction.
+// Row-level security binds the owner too (Levee forces it), and only the platform writes the operators every scope
+// reads, so the transaction is held across scopes first. Every later operator is added through an operation.
+if (args is ["first-operator", var subject])
+{
+    await using var seed = await connection.BeginTransactionAsync();
+    await LeveeOwner.AcrossScopesAsync(seed, CancellationToken.None);
+    await using var insert = new NpgsqlCommand(
+        $"insert into {AppDbContext.OperatorsTable} (\"Id\", \"Subject\", \"AddedAt\") values (gen_random_uuid(), $1, now()) on conflict (\"Subject\") do nothing",
+        connection, seed) { Parameters = { new() { Value = subject } } };
+    await insert.ExecuteNonQueryAsync();
+    await seed.CommitAsync();
+}
+// end-snippet

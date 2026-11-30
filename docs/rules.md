@@ -440,7 +440,9 @@ A Tool runs as the database's owner before the app exists: migrations, the role 
 
 Every other rule holds: it drives the application only through the dispatcher, like a Host. Its owner work runs Levee's
 own definitions, `LeveeSchema` and `LeveeJobsSchema` (Levee.Oxbow), never SQL `dotnet levee db` printed once
-([Postgres](postgres.md#setup-as-the-owner)).
+([Postgres](postgres.md#setup-as-the-owner)). Row-level security binds the owner too, since Levee forces it, so a
+bootstrap write (the first operator) holds its own transaction across scopes with `LeveeOwner.AcrossScopesAsync`
+([Postgres](postgres.md#outside-an-operation)).
 
 ## LEVEE018: Data is reached only through the operation's unit of work
 
@@ -471,9 +473,11 @@ and audited with the operation, but an update of a root's table isn't held to th
 operation's connection is Levee's alone: Oxbow's inserts join it through `IOxbowTransactionAccessor`, which is Oxbow's
 to read, so the app's code reading its `Current` fails the build (a job is enqueued through `IJobs`),
 and a connection an app's type takes is one of its own, a record's too. Hearing what changed (Postgres `LISTEN`) is Levee's own connection's: raise with `IChangeSignals.RaiseAsync`
-in the operation, and watch with `IChangeSignals.WatchAsync` in a subscription. A record that must survive the operation rolling back (a paid vendor call) is an internal operation,
-sent as the system by Composition's or the Host's own code, which makes the principal there and hands it to nothing
-(LEVEE021): the adapter takes a shared interface that Composition implements by dispatching, as LEVEE016 shows. Work as the database's owner is a Tool's; Composition and a Host may resolve the data source
+in the operation, and watch with `IChangeSignals.WatchAsync` in a subscription. A record that must survive the operation rolling back (an attempt kept when what it tried fails) is an internal
+operation a Composition class sends as the system, behind an interface the handler takes
+([Operations](operations.md#a-record-that-outlives-its-operations-rollback)); a billed vendor send's is Levee's. Work as
+the database's owner is a Tool's, `LeveeOwner.Run` around its context and `LeveeOwner.AcrossScopesAsync` for a write
+across scopes, each refused anywhere else; Composition and a Host may resolve the data source
 to configure the context with.
 
 Oxbow's client (`IOxbowClient`, `IOxbowNpgsqlClient`) is the queue's own, on the jobs role's data source: it reads,

@@ -157,6 +157,22 @@ public sealed class SecondAuditTests
 
     [Theory]
     [InlineData("Adapter", true)]
+    [InlineData("Host", true)]
+    [InlineData("Tool", false)]
+    public async Task Only_a_tool_holds_its_transaction_across_scopes(string role, bool refused)
+    {
+        var owner = await Probe.CompileAsync(new Probe.Settings(""),
+            "namespace Levee.EntityFrameworkCore; public static class LeveeOwner { public static System.Threading.Tasks.Task AcrossScopesAsync(System.Data.Common.DbTransaction t, System.Threading.CancellationToken ct) => null!; }",
+            "Levee.EntityFrameworkCore");
+        var output = await Probe.CompileAsync(new Probe.Settings(role, Exe: role is "Tool" or "Host"),
+            "using Levee;\npublic static class Seed { public static System.Threading.Tasks.Task Go(System.Data.Common.DbTransaction t) => Levee.EntityFrameworkCore.LeveeOwner.AcrossScopesAsync(t, default); public static void Main() { } }",
+            "App", Levee, owner.Reference());
+
+        Assert.Equal(refused, output.Errors.Any(e => e.Id == "LEVEE018" && e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).StartsWith("LeveeOwner.AcrossScopesAsync steps around", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("Adapter", true)]
     [InlineData("Tool", false)]
     public async Task Only_a_tool_steps_outside_the_guard(string role, bool refused)
     {

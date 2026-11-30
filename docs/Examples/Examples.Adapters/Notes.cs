@@ -10,6 +10,8 @@ namespace Examples.Adapters;
 // begin-snippet: postgres-context
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
+    public const string OperatorsTable = "operators";
+
     public DbSet<Note> Notes => Set<Note>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
@@ -25,6 +27,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapTeams();
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
         modelBuilder.Entity<RestoreAttempt>(e => e.ToTable("restore_attempts"));
+        modelBuilder.Entity<OperatorAccount>(e =>
+        {
+            e.ToTable(OperatorsTable);
+            e.HasIndex(o => o.Subject).IsUnique();
+        });
     }
 }
 // end-snippet

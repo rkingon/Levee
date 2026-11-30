@@ -105,6 +105,23 @@ public static class LeveeOwner
 
     internal static bool IsActive => Depth.Value is { Value: > 0 };
 
+    /// <summary>
+    /// Holds <paramref name="transaction"/>, the owner's own, across every scope until it ends, as a platform operation's is.
+    /// Levee forces row-level security, so its policies bind the tables' owner too: a Tool's bootstrap write (the first
+    /// operator, seeded before any exists to add one through the platform) is refused without it. A Tool's alone (LEVEE018).
+    /// </summary>
+    public static async Task AcrossScopesAsync(System.Data.Common.DbTransaction transaction, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        var connection = transaction.Connection
+            ?? throw new InvalidOperationException("The transaction has ended: hold an open one across scopes, before its first write.");
+        await using var platform = connection.CreateCommand();
+        platform.Transaction = transaction;
+        // Local to the transaction: its commit or rollback ends it, so nothing after runs across scopes unasked.
+        platform.CommandText = "select set_config('levee.platform', 'on', true)";
+        await platform.ExecuteNonQueryAsync(ct);
+    }
+
     /// <summary>Lets the context run commands outside an operation until disposed.</summary>
     public static IDisposable Run()
     {
