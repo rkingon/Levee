@@ -225,7 +225,7 @@ public sealed class MessageTests
         Assert.Contains("<HxRegion Get=\"@ProductList.For(Team)\"> fetches into itself (its content the first paint; Push=\"@ProductEvents.Changed\" morphs in what its page's stream pushes", fix, StringComparison.Ordinal);
         Assert.Contains("<HxForm Post=\"@SaveNote.For(Tenant)\"> posts and is answered in its own place", fix, StringComparison.Ordinal);
         Assert.Contains("<HxButton Post=\"@ArchiveNote.For(Tenant, note.Id)\"> sends one thing and morphs its region", fix, StringComparison.Ordinal);
-        Assert.Contains("hx-target=\"this\", hx-target=\"closest x-tag\"", fix, StringComparison.Ordinal);
+        Assert.Contains("yours to write are hx-target=\"this\" and hx-target=\"closest x-tag\"", fix, StringComparison.Ordinal);
         Assert.Contains("<HxLive Stream=\"@($\"/{{Team}}/products/live\")\"> opens the page's one stream (sse-connect)", fix, StringComparison.Ordinal);
         Assert.Contains("<HxFeed Html=\"@event\"> adds what it streams (sse-swap)", fix, StringComparison.Ordinal);
     }

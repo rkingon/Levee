@@ -53,7 +53,8 @@ public sealed class FragmentRulesTests
     [InlineData("<div hx-target=\"#notes\"></div>", "Home.razor's <div> writes hx-target=\"#notes\" by hand")]
     [InlineData("<div hx-target=\"closest .row\"></div>", "Home.razor's <div> writes hx-target=\"closest .row\" by hand")]
     [InlineData("<div hx-target=\"closest sl-row\"></div>", "Home.razor's <div> writes hx-target=\"closest sl-row\" by hand")]
-    [InlineData("<ol sse-swap=\"item\" hx-swap=\"outerHTML\"></ol>", "Home.razor's <ol> writes hx-swap=\"outerHTML\" by hand")]
+    [InlineData("<div hx-ext=\"sse\" sse-connect=\"/live\"></div>", "Home.razor's <div> writes sse-connect=\"/live\" by hand")]
+    [InlineData("<ol sse-swap=\"item\"></ol>", "Home.razor's <ol> writes sse-swap=\"item\" by hand")]
     [InlineData("<HxRegion Get=\"@List.For()\" hx-swap=\"outerHTML\" />", "Home.razor's <HxRegion> writes hx-swap=\"outerHTML\" by hand")]
     public async Task Htmx_written_in_markup_is_refused_where_it_is(string markup, string says)
     {
@@ -83,11 +84,12 @@ public sealed class FragmentRulesTests
                 @page "/"
                 @* <div hx-get="/commented-out"></div> *@
                 <!-- <div hx-post="/commented-out"></div> -->
-                <x-row><div sse-swap="row" hx-target="closest x-row" hx-swap="innerHTML"></div></x-row>
-                <div hx-ext="sse" sse-connect="/live">
-                    <ol sse-swap="item" hx-swap="beforeend scroll:bottom"></ol>
-                    <div sse-swap="status" hx-swap="morph:innerHTML" hx-target="this"></div>
-                </div>
+                <x-row><button hx-target="closest x-row">Save</button></x-row>
+                <HxLive Stream="/live">
+                    <HxFeed Html="@Item" />
+                    <div hx-target="this"></div>
+                </HxLive>
+                <p>sse-swap and hx-get, said in a sentence, are text.</p>
                 <p>hx-get, said in a sentence, is text.</p>
                 """),
             ("ui/src/elements/x-row.ts", "export default class XRow {}")));
@@ -174,7 +176,7 @@ public sealed class FragmentRulesTests
         Assert.Contains("namespace App.Web.Components.Products", url, StringComparison.Ordinal);
         Assert.Contains("using Levee.Client;", url, StringComparison.Ordinal);
         Assert.Contains("public static global::Levee.Web.FragmentUrl For(string team, DateOnly day) =>", url, StringComparison.Ordinal);
-        Assert.Contains("global::Levee.Web.FragmentUrl.FromRoute(\"/{team}/products/{day}\", global::Levee.Web.FragmentMethod.Get, team, day);", url, StringComparison.Ordinal);
+        Assert.Contains("global::Levee.Web.FragmentUrl.FromRoute(typeof(ProductList), \"/{team}/products/{day}\", global::Levee.Web.FragmentMethod.Get, team, day);", url, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -339,10 +341,101 @@ public sealed class FragmentRulesTests
             public static class Program
             {
                 public static void Main(string[] args) =>
-                    System.Console.WriteLine(Levee.Web.FragmentUrl.FromRoute("/notes", Levee.Web.FragmentMethod.Get).Path);
+                    System.Console.WriteLine(Levee.Web.FragmentUrl.FromRoute(typeof(Program), "/notes", Levee.Web.FragmentMethod.Get).Path);
             }
             """);
 
         Assert.StartsWith("FragmentUrl.FromRoute makes a fragment's URL by hand", Assert.Single(Messages(output)), StringComparison.Ordinal);
+    }
+
+    // --- events ---
+
+    private const string Events = """
+        using System;
+        using System.Collections.Generic;
+        using Levee.Web;
+
+        namespace App.Web
+        {
+            public static class NoteEvents
+            {
+                public static readonly HxEvent<NoteSaved> Saved = new("note-saved");
+
+                public static HxEvent Cleared { get; } = new("notes-cleared");
+            }
+
+            public sealed record NoteSaved(Guid Id, string Text, int Words, bool Pinned, DateTimeOffset At, IReadOnlyList<Tag> Tags, Tag? Main, int? Rank, string? By,
+                [property: System.Text.Json.Serialization.JsonPropertyName("URL")] string Url, [property: System.Text.Json.Serialization.JsonIgnore] string Secret);
+
+            public sealed record Tag(string Name);
+        }
+        """;
+
+    [Fact]
+    public async Task An_event_is_typed_for_an_elements_listener_from_its_declaration()
+    {
+        var output = await Web(source: Events + Program);
+
+        Assert.Empty(output.Errors);
+        var file = output.Generated("LeveeWebEvents.g.cs");
+        Assert.Contains("""  'note-saved': CustomEvent<{ readonly id: string; readonly text: string; readonly words: number; readonly pinned: boolean; readonly at: string; """
+            + """readonly tags: readonly { readonly name: string }[]; readonly main: { readonly name: string } | null; readonly rank: number | null; readonly by: string | null; readonly URL: string }>;""",
+            file, StringComparison.Ordinal);
+        Assert.Contains("  'notes-cleared': CustomEvent<{ readonly value: null }>;", file, StringComparison.Ordinal);
+        Assert.Contains("  // App.Web.NoteEvents.Saved", file, StringComparison.Ordinal);
+        Assert.Contains("interface HTMLElementEventMap extends LeveeWebEvents {}", file, StringComparison.Ordinal);
+        // What a web referencing this project reads of its events.
+        Assert.Contains("[assembly: global::System.Reflection.AssemblyMetadata(\"Levee.Web.HxEvents\", \"note-saved\\tCustomEvent<", file, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_web_types_the_events_its_shared_web_projects_declare_too()
+    {
+        var shared = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("App.Shared",
+            [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText("""[assembly: System.Reflection.AssemblyMetadata("Levee.Web.HxEvents", "tenant-switched\tCustomEvent<{ readonly tenant: string }>\tApp.Shared.TenantEvents.Switched")]""", cancellationToken: TestContext.Current.CancellationToken)],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        Assert.True(shared.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+
+        var output = await Probe.CompileAsync(new Probe.Settings("Web", Exe: true, Properties: Project, WarningsAsErrors: true),
+            Events + Program, "App.Web", [.. Stack, MetadataReference.CreateFromImage(image.ToArray())]);
+
+        var file = output.Generated("LeveeWebEvents.g.cs");
+        Assert.Contains("  // App.Shared.TenantEvents.Switched\n  'tenant-switched': CustomEvent<{ readonly tenant: string }>;", file.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("'note-saved'", file, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("public static readonly HxEvent<Detail> E = new(\"e\"); public sealed class Detail { public string Text { get; set; } = \"\"; }",
+        "App.Web.Events.E declares an HxEvent, but its detail, Detail, isn't a record")]
+    [InlineData("public static readonly HxEvent<string> E = new(\"e\");", "App.Web.Events.E declares an HxEvent, but its detail, string, isn't a record")]
+    [InlineData("public static readonly HxEvent<Detail> E = new(\"e\"); public enum Kind { A } public sealed record Detail(Kind Kind);",
+        "App.Web.Events.E declares an HxEvent, but Kind isn't what TypeScript reads as it's sent")]
+    [InlineData("public static readonly HxEvent<Detail> E = new(\"e\"); public sealed record Detail(IReadOnlyDictionary<string, int> Counts);",
+        "App.Web.Events.E declares an HxEvent, but IReadOnlyDictionary<string, int> isn't what TypeScript reads as it's sent")]
+    [InlineData("public static readonly HxEvent<Detail> E = new(\"e\"); public sealed record Detail(string Target);",
+        "App.Web.Events.E declares an HxEvent, but Detail.Target is sent as 'target', which htmx takes for itself")]
+    [InlineData("public static readonly HxEvent<Detail> E = new(\"e\"); public sealed record Detail(Detail? Next);",
+        "App.Web.Events.E declares an HxEvent, but Detail holds itself")]
+    [InlineData("public static readonly HxEvent E = new(Name); const string Prefix = \"a\"; static string Name => Prefix + \"b\";",
+        "App.Web.Events.E declares an HxEvent, but it isn't made from its name as a constant")]
+    [InlineData("public static readonly HxEvent E = new(\"note saved\");", "App.Web.Events.E declares an HxEvent, but 'note saved' isn't an event's name")]
+    public async Task An_event_the_build_cant_type_is_refused_where_its_declared(string members, string says)
+    {
+        var output = await Web(source: $$"""
+            using System.Collections.Generic;
+            using Levee.Web;
+
+            namespace App.Web
+            {
+                public static class Events
+                {
+                    {{members}}
+                }
+            }
+            """ + Program);
+
+        Assert.StartsWith(says, Assert.Single(Messages(output)), StringComparison.Ordinal);
     }
 }
