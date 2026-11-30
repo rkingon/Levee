@@ -42,7 +42,11 @@ internal static partial class OwnerSetup
         ? EntityFrameworkCore.LeveeSchema.Upgrade(schema)
         : $"create schema if not exists {Identifier(schema)};\n{EntityFrameworkCore.LeveeSchema.Create(schema)}";
 
-    /// <summary>Oxbow's tables: installed where they aren't, migrated to this release's version where they're older, and held to who enqueues.</summary>
+    /// <summary>
+    /// Oxbow's tables: installed where they aren't, migrated to this release's version where they're older, and held to who
+    /// enqueues, as <c>LeveeJobsSchema.Create</c> and <c>Upgrade</c> do; their job table is named after the migrations, in <see cref="Grants"/>,
+    /// whoever made the tables.
+    /// </summary>
     public static string JobsSchema(OwnerState state) => state.JobsVersion switch
     {
         0 => OxbowSql.Sql,
@@ -51,10 +55,13 @@ internal static partial class OwnerSetup
         _ => OxbowSql.Guard(),
     };
 
-    /// <summary>After the migrations: Oxbow's job table named for processes' keys, then the grants <c>dotnet levee db grants</c> prints.</summary>
+    /// <summary>
+    /// After the migrations: Oxbow's job table named for processes' keys, then the grants <c>dotnet levee db grants</c> prints,
+    /// Oxbow's as <c>LeveeJobsSchema.Grants</c> gives them.
+    /// </summary>
     public static string Grants(string schema, string app, string? jobs) =>
         (jobs is null ? "" : EntityFrameworkCore.LeveeSchema.DefaultJobTable(schema) + "\n")
-        + EntityFrameworkCore.LeveeSchema.Grants(Identifier(app), schema, jobs is null ? null : OxbowSql.Grants(app, Identifier(jobs), schema));
+        + EntityFrameworkCore.LeveeSchema.Grants(Identifier(app), schema, jobs is null ? null : OxbowSql.Granted(app, jobs, schema));
 
     public static async Task<OwnerState> StateAsync(string owner, string schema, CancellationToken ct)
     {

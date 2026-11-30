@@ -277,6 +277,28 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
+    public async Task What_the_apps_Tool_makes_as_the_owner_dev_leaves_to_it()
+    {
+        var tool = Directory.CreateDirectory(Path.Combine(_dir, "src", "Acme.Desk.Tool")).FullName;
+        File.WriteAllText(Path.Combine(_dir, "Acme.Desk.slnx"), "<Solution />");
+        File.WriteAllText(Path.Combine(tool, "Acme.Desk.Tool.csproj"), "<Project><PropertyGroup><LeveeRole>Tool</LeveeRole></PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(tool, "Owner.cs"), "internal static class Owner { public static string Sql => LeveeSchema.Create() + LeveeJobsSchema.Create(); }");
+        var app = DevDatabase.Read(_dir) with { Jobs = true };
+        var owner = new Owner(OwnerState.Empty);
+
+        await DevDatabase.ProvisionAsync(app, owner, Connection, _dir, (_, _) =>
+        {
+            owner.State = owner.State with { LeveeSchema = true, JobsVersion = Oxbow.OxbowSchema.LatestVersion, JobsGuard = true };
+            return Task.FromResult((0, "Migrated."));
+        }, Ct);
+
+        Assert.True(app.ToolMakesLeveeSchema && app.ToolInstallsJobs);
+        Assert.DoesNotContain("levee_audit", owner.Ran[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("Oxbow schema version", owner.Ran[0], StringComparison.Ordinal);
+        Assert.Contains("create role jobs", owner.Ran[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_table_no_policy_holds_is_named_with_the_command_for_each_never_a_guess()
     {
         var provisioned = await DevDatabase.ProvisionAsync(App(), new Owner(OwnerState.Empty, "notes", "billing.invoices"), Connection, "/app",

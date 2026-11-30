@@ -186,8 +186,8 @@ database up one way:
   Oxbow's tables installed, or migrated to the release's version; then the app's migrations, by its Tool
   (`ConnectionStrings__Owner` set) or, without one, by `dotnet ef database update` with the owner's connection, only those
   not yet applied; then the job table named and `db grants app --jobs-role jobs`. A step that's done is done again
-  harmlessly, so a rerun brings the database up to the code. What the app's migrations make (`AddLeveeSchema()`, Oxbow's
-  migrations) dev leaves to them.
+  harmlessly, so a rerun brings the database up to the code. What the app's migrations or its Tool make (`AddLeveeSchema()`, `LeveeSchema.Create`,
+  `LeveeJobsSchema.Create`, Oxbow's migrations) dev leaves to them.
 - **Each Host** is given `ConnectionStrings__Postgres` as `app` and, with jobs, `ConnectionStrings__Jobs` as `jobs`, never
   the owner. A Host with a connection string of its own (its appsettings, user secrets, launch profile or the
   environment) keeps it, and `--no-database` provisions nothing. Docker missing or not running fails the run with the fix.

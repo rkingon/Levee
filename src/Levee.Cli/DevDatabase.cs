@@ -49,8 +49,12 @@ internal static partial class DevDatabase
     /// <summary>A migration of the app's: its id, the project it's in, and whether it makes what dev otherwise makes before it.</summary>
     internal sealed record Migration(string Id, string Project, bool AddsLeveeSchema, bool InstallsJobs);
 
-    /// <summary>What provisioning reads of the app: whether it runs jobs, its Tool, its migrations, and whether dotnet ef is its tool.</summary>
-    internal sealed record App(string Name, bool Jobs, string? Tool, IReadOnlyList<Migration> Migrations, bool DotnetEf);
+    /// <summary>
+    /// What provisioning reads of the app: whether it runs jobs, its Tool, its migrations, whether dotnet ef is its tool, and
+    /// what of dev's own steps its Tool's owner work does itself (LeveeSchema.Create, LeveeJobsSchema.Create).
+    /// </summary>
+    internal sealed record App(string Name, bool Jobs, string? Tool, IReadOnlyList<Migration> Migrations, bool DotnetEf,
+        bool ToolMakesLeveeSchema = false, bool ToolInstallsJobs = false);
 
     internal static App Read(string root)
     {
@@ -59,16 +63,22 @@ internal static partial class DevDatabase
         var tools = Files.ProjectsOf(root, "Tool");
         var tool = tools.Count > 0 ? tools[0] : null;
         var manifest = Path.Combine(root, ".config", "dotnet-tools.json");
+        var owned = tool is null ? "" : string.Concat(Sources(Path.GetDirectoryName(tool)!, "*.cs").Select(File.ReadAllText));
         return new(name,
             Jobs: projects.Any(p => File.ReadAllText(p).Contains("Include=\"Levee.Oxbow\"", StringComparison.Ordinal)),
             tool,
             [.. Sources(root, "*.cs").Select(f => (File: f, Text: File.ReadAllText(f))).Select(f => (f.File, f.Text, Id: MigrationId().Match(f.Text)))
                 .Where(f => f.Id.Success)
                 .Select(f => new Migration(f.Id.Groups[1].Value, ProjectOf(f.File, root),
-                    f.Text.Contains("AddLeveeSchema(", StringComparison.Ordinal), f.Text.Contains("OxbowSchema.GetMigrations", StringComparison.Ordinal)))
+                    f.Text.Contains("AddLeveeSchema(", StringComparison.Ordinal), InstallsJobs(f.Text)))
                 .OrderBy(m => m.Id, StringComparer.Ordinal)],
-            DotnetEf: File.Exists(manifest) && File.ReadAllText(manifest).Contains("\"dotnet-ef\"", StringComparison.OrdinalIgnoreCase));
+            DotnetEf: File.Exists(manifest) && File.ReadAllText(manifest).Contains("\"dotnet-ef\"", StringComparison.OrdinalIgnoreCase),
+            ToolMakesLeveeSchema: owned.Contains("LeveeSchema.Create(", StringComparison.Ordinal),
+            ToolInstallsJobs: InstallsJobs(owned));
     }
+
+    private static bool InstallsJobs(string code) =>
+        code.Contains("OxbowSchema.GetMigrations", StringComparison.Ordinal) || code.Contains("LeveeJobsSchema.Create(", StringComparison.Ordinal);
 
     private static IEnumerable<string> Sources(string root, string pattern) =>
         Directory.EnumerateFiles(root, pattern, SearchOption.AllDirectories)
@@ -439,8 +449,8 @@ internal static partial class DevDatabase
             throw new CliException($"{adds.Id} makes Levee's schema (AddLeveeSchema), which the app's development database already has: dev made it before any "
                 + "migration of the app's did. Fix: dotnet levee dev --reset-database, which starts it empty, so the migration makes it.");
         }
-        var leveeByMigration = app.Migrations.Any(m => m.AddsLeveeSchema);
-        var jobsByMigration = app.Migrations.Any(m => m.InstallsJobs);
+        var leveeByMigration = app.ToolMakesLeveeSchema || app.Migrations.Any(m => m.AddsLeveeSchema);
+        var jobsByMigration = app.ToolInstallsJobs || app.Migrations.Any(m => m.InstallsJobs);
         List<string> did = [];
         await owner.ExecuteAsync(string.Join("\n",
             OwnerSetup.Roles([AppRole, .. app.Jobs ? [JobsRole] : Array.Empty<string>()]),
