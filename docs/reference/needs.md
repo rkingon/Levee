@@ -23,7 +23,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A caller bound to one tenant by its credentials (an API key issued to it)](#a-caller-bound-to-one-tenant-by-its-credentials-an-api-key-issued-to-it) → an `IScopedPrincipal`, its operations `CallerScoped = true`
 - [A capability: anything a caller, an agent or a job does](#a-capability-anything-a-caller-an-agent-or-a-job-does) → an `[Operation(name, access)]` record and its handler: `dotnet levee generate operation`
 - [A change to an operation clients or queued jobs were built against](#a-change-to-an-operation-clients-or-queued-jobs-were-built-against) → `[Retired("name")]` on the record; `dotnet levee diff`
-- [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission` in Composition, declaring `[Refuses]`
+- [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission`, declaring `[Refuses]`: in Application over a port, registered by Composition
 - [A drain whose receiver acts on what it's sent (a workflow), or a second destination beside a warehouse](#a-drain-whose-receiver-acts-on-what-its-sent-a-workflow-or-a-second-destination-beside-a-warehouse) → `AddLeveeEvents(name, EventsFrom.Now, ...)` with `o.Filter.On<T>()`
 - [A fact the operation itself doesn't say (First Invoice Sent, a trial converted)](#a-fact-the-operation-itself-doesnt-say-first-invoice-sent-a-trial-converted) → a `[ProductEvent]` record, `context.Track(...)`
 - [A job that runs as its enqueuer is now (their roles today, not at enqueue)](#a-job-that-runs-as-its-enqueuer-is-now-their-roles-today-not-at-enqueue) → an `IJobPrincipals` in Composition
@@ -78,7 +78,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### A check that needs the database (a membership row, a lease)
 
-- `IAdmission`: An IAdmission in Composition, run in the operation's transaction before its handler, declaring what it refuses with [Refuses]. It decides, and sends, enqueues or calls nothing. ([LEVEE117](../rules.md#levee117-a-check-decides-it-doesnt-act))
+- `IAdmission`: An IAdmission, run in the operation's transaction before its handler, declaring what it refuses with [Refuses]: in Application when it reads through a port (internal, registered by Composition, which Application's InternalsVisibleTo names), in Composition when it reads nothing of the app's. It decides, and sends, enqueues or calls nothing. ([LEVEE117](../rules.md#levee117-a-check-decides-it-doesnt-act))
 
 ### A drain whose receiver acts on what it's sent (a workflow), or a second destination beside a warehouse
 

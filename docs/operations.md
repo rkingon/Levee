@@ -72,9 +72,12 @@ stay the app's.
 
 ## An operation
 
-- `Access` is the app's vocabulary; its `IAccessPolicy` decides, once, before the unit of work opens. Checks that need
-  the transaction (a membership row, a lease) are an `IAdmission`. Both live in Composition (or the Host when there's
-  none), where the catalog is composed, so their `[Refuses]` codes reach every client. A caller with no credentials is an
+- `Access` is the app's vocabulary; its `IAccessPolicy` decides, once, before the unit of work opens, in Composition (or
+  the Host when there's none). Checks that need the transaction (a membership row, a lease) are an `IAdmission`: one that
+  reads through a port lives in Application beside the port, internal, and Composition registers it
+  (`services.AddScoped<IAdmission, ...>()`, Application's `InternalsVisibleTo` naming Composition), since Composition
+  calls no port (LEVEE015); one that reads nothing of the app's lives in Composition. Either way their `[Refuses]` codes
+  reach every client. A caller with no credentials is an
   `AnonymousPrincipal`, for what anyone may do.
 - An operation declares only reads unless it says otherwise, and runs in a `read only` transaction: an undeclared write
   is `effects.undeclared`, refused by Postgres. What it sends from its handler is what it does: an operation sent there

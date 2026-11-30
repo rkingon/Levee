@@ -183,8 +183,8 @@ public interface IAccessPolicy
 /// and before the handler. Registered as scoped; every one is asked, in registration order.
 /// </summary>
 [Brief("A check that needs the database (a membership row, a lease)",
-    Shape = "An IAdmission in Composition, run in the operation's transaction before its handler, declaring what it refuses with [Refuses]. It decides, and sends, enqueues or calls nothing.",
-    Index = "an `IAdmission` in Composition, declaring `[Refuses]`",
+    Shape = "An IAdmission, run in the operation's transaction before its handler, declaring what it refuses with [Refuses]: in Application when it reads through a port (internal, registered by Composition, which Application's InternalsVisibleTo names), in Composition when it reads nothing of the app's. It decides, and sends, enqueues or calls nothing.",
+    Index = "an `IAdmission`, declaring `[Refuses]`: in Application over a port, registered by Composition",
     Doc = "LEVEE117")]
 public interface IAdmission
 {

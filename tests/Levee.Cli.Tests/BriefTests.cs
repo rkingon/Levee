@@ -204,6 +204,7 @@ public sealed class BriefTests
             ("Agents calling the platform's operations as tools", "`.WithLeveeOperations()`"),
             ("A record that outlives the operation's rollback", "an internal operation a Composition class sends through the `Dispatcher`"),
             ("A record of each billed vendor call", "Levee.Http records each billed send itself"),
+            ("A check that needs the database", "in Application over a port, registered by Composition"),
         })
         {
             Assert.Contains(writes, Assert.Single(lines[index..entries], l => l.StartsWith($"- {need}", StringComparison.Ordinal)), StringComparison.Ordinal);

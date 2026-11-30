@@ -6,6 +6,6 @@ namespace Examples.Composition;
 
 public static class OperatorComposition
 {
-    /// <summary>The operators' admission, registered where the app composes, as an app's admissions are.</summary>
+    /// <summary>The operators' admission, Application's own, registered where the app composes, as an app's admissions are.</summary>
     public static IServiceCollection AddOperatorAdmission(this IServiceCollection services) => services.AddScoped<IAdmission, OperatorAdmission>();
 }

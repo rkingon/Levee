@@ -126,6 +126,9 @@ the same point and read back with `IBilledSends`.
   those examples before writing, with nothing pointing it there.
 
 ### Documentation
+- Where an admission lives: one that reads through a port is Application's, internal, registered by Composition
+  (Application's `InternalsVisibleTo` naming it), since LEVEE015 keeps Composition from calling a port; the guide and the
+  `IAdmission` brief used to put every admission in Composition.
 - An API reference: [API](docs/reference/api.md) lists every public type and member of each package, its signature as
   its `PublicAPI.*.txt` tracks it and its summary from its XML docs, generated and held to the code by
   `tests/Levee.Docs.Tests`, in the site's Reference and in `llms-full.txt`. A generic type is its own entry beside its

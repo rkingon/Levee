@@ -350,7 +350,7 @@ admission (in Application, registered in Composition) for whether the platform s
 // An operator's credential says what they are; the operators table, which the Tool seeds first and operations add to
 // after, says whether they still are. Checked in the operation's transaction, before its handler runs.
 [Refuses("access.not_an_operator")]
-public sealed class OperatorAdmission(IOperatorAccounts operators) : IAdmission
+internal sealed class OperatorAdmission(IOperatorAccounts operators) : IAdmission
 {
     public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) =>
         context.Principal.Kind == SubjectKind.Operator && !await operators.HoldsAsync(context.Principal.Subject, ct)
