@@ -48,17 +48,33 @@ public enum BilledOutcome
 
 /// <summary>
 /// Where Levee.Http records a billed send, around the wire: <see cref="SendingAsync"/> commits its record before anything
-/// leaves, <see cref="SentAsync"/> its outcome after, each in a unit of work of its own under the call's scope and
-/// principal. Levee.EntityFrameworkCore's, registered by <c>AddLeveePostgres</c>.
+/// leaves, <see cref="SentAsync"/> its outcome after. Levee.EntityFrameworkCore's, registered by <c>AddLeveePostgres</c>,
+/// records each in a unit of work of its own under the call's scope and principal; Levee.Testing's, in memory, for a test
+/// of an adapter alone.
 /// </summary>
 internal interface IBilledSendLedger
 {
-    /// <summary>The send's record, committed; or why it couldn't be (the store's failure, classified), in which case nothing is sent.</summary>
-    Task<Error?> SendingAsync(BilledSendStart send, ICallContext call, CancellationToken ct);
+    /// <summary>
+    /// Whether it records a send made outside any operation's handler (a test's, of an adapter alone). The database's
+    /// doesn't: such a send has no operation or scope to be held to, so it's refused.
+    /// </summary>
+    bool RecordsOutsideOperations { get; }
+
+    /// <summary>
+    /// The send's record, committed; or why it couldn't be (the store's failure, classified), in which case nothing is sent.
+    /// The call is the operation whose handler sends it, null only where <see cref="RecordsOutsideOperations"/>.
+    /// </summary>
+    Task<Error?> SendingAsync(BilledSendStart send, ICallContext? call, CancellationToken ct);
 
     /// <summary>The send's outcome, after it ended. Never throws: an outcome lost leaves the send <see cref="BilledOutcome.Unknown"/>, which is logged.</summary>
-    Task SentAsync(Guid id, BilledSendEnd end, ICallContext call);
+    Task SentAsync(Guid id, BilledSendEnd end, ICallContext? call);
 }
+
+/// <summary>
+/// A provider's billed actions, registered by Levee.Http as its typed client is: what the database's start check knows a
+/// billed send will need recorded, before the first one is sent.
+/// </summary>
+internal sealed record BilledActions(string Provider, IReadOnlyList<string> Actions);
 
 internal sealed record BilledSendStart(Guid Id, string Provider, string Action);
 

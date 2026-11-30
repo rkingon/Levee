@@ -490,7 +490,7 @@ internal sealed class IsolationChecked
 }
 
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
-    IEnumerable<OwnedRelations> owned, IsolationChecked isolated) : IUnitOfWorkFactory
+    IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -600,6 +600,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         foreach (var verify in owned.Select(o => o.Verify).OfType<Func<System.Data.Common.DbConnection, System.Data.Common.DbTransaction?, CancellationToken, Task<IReadOnlyList<string>>>>())
         {
             refusals.AddRange(await verify(db.Database.GetDbConnection(), db.Database.CurrentTransaction?.GetDbTransaction(), ct));
+        }
+        if (await BilledSendChecks.MissingAsync(db, billed, ct) is { } unrecordable)
+        {
+            refusals.Add(unrecordable);
         }
         if (refusals.Count > 0)
         {

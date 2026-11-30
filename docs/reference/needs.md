@@ -141,7 +141,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### A vendor call that's billed per request
 
-- `[ProviderAction]`: [ProviderAction(..., Billed = true)], and SendIdHeader = "..." where the vendor takes a request's id: Levee records each send before it leaves, in a transaction of its own under the operation's scope, and its outcome after, so neither a rollback nor a crash mid-send loses a charge; read them back with IBilledSends. Sent again within the call only after an attempt that failed before it reached the wire; one the vendor may have answered comes back transient, for its caller to decide. No record of the app's own. ([Vendor calls: A send the vendor bills for](../providers.md#a-send-the-vendor-bills-for))
+- `[ProviderAction]`: [ProviderAction(..., Billed = true)], and SendIdHeader = "..." where the vendor takes a request's id: Levee records each send before it leaves, in a transaction of its own under the operation's scope, and its outcome after, so neither a rollback nor a crash mid-send loses a charge; read them back with IBilledSends. Sent only from an operation's handler; a test of the adapter alone registers services.AddLeveeBilledSendRecorder() (Levee.Testing) and asserts its Sends. Sent again within the call only after an attempt that failed before it reached the wire; one the vendor may have answered comes back transient, for its caller to decide. No record of the app's own. ([Vendor calls: A send the vendor bills for](../providers.md#a-send-the-vendor-bills-for))
 
 ### A vendor's API over HTTP
 

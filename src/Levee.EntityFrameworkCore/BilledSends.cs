@@ -16,20 +16,19 @@ internal sealed partial class PostgresBilledSendLedger<TContext>(IServiceScopeFa
 {
     private readonly ILogger _log = logs.CreateLogger("Levee.Http");
 
-    // Installations whose schema records billed sends, by connection and schema: once it does, it stays.
-    private static readonly ConcurrentDictionary<string, bool> Installed = new(StringComparer.Ordinal);
+    public bool RecordsOutsideOperations => false;
 
-    public async Task<Error?> SendingAsync(BilledSendStart send, ICallContext call, CancellationToken ct)
+    public async Task<Error?> SendingAsync(BilledSendStart send, ICallContext? call, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(call);
         await using var owned = OwnedScope.Of(scopes, _log, $"{call.Descriptor.Name}'s billed send");
         var factory = owned.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
         try
         {
             await using var unit = await factory.BeginAsync(call.Scope with { ReadOnly = false }, call.Principal, Unwitnessed.Instance, ct);
             var db = owned.ServiceProvider.GetRequiredService<TContext>();
-            var schema = await SchemaAsync(db, send, ct);
             await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create(
-                $"select {schema}.levee_billed_send_begin({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}})",
+                $"select {Schema(db)}.levee_billed_send_begin({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}})",
                 send.Id, call.Scope.Key, call.Principal.Subject, call.Descriptor.Name, send.Provider, send.Action), ct);
             await unit.CommitAsync(ct);
             return null;
@@ -41,8 +40,9 @@ internal sealed partial class PostgresBilledSendLedger<TContext>(IServiceScopeFa
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "An outcome lost leaves its send unknown, logged; the vendor's answer stands.")]
-    public async Task SentAsync(Guid id, BilledSendEnd end, ICallContext call)
+    public async Task SentAsync(Guid id, BilledSendEnd end, ICallContext? call)
     {
+        ArgumentNullException.ThrowIfNull(call);
         try
         {
             await using var owned = OwnedScope.Of(scopes, _log, $"{call.Descriptor.Name}'s billed send");
@@ -62,23 +62,6 @@ internal sealed partial class PostgresBilledSendLedger<TContext>(IServiceScopeFa
     }
 
     private static string Schema(DbContext db) => db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
-
-    /// <summary>
-    /// The schema the record goes to, once it's known to have the writer: an installation from before 0.0.1-alpha.5.1 refuses
-    /// the send, by name, until its owner upgrades it, rather than sending it unrecorded.
-    /// </summary>
-    private static async Task<string> SchemaAsync(DbContext db, BilledSendStart send, CancellationToken ct)
-    {
-        var schema = Schema(db);
-        var installation = $"{db.Database.GetConnectionString()}|{schema}";
-        if (!Installed.ContainsKey(installation))
-        {
-            var installed = await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
-                $"select to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text)') is not null as \"Value\"")).SingleAsync(ct);
-            _ = installed ? Installed.TryAdd(installation, true) : throw new InvalidOperationException(BilledSendChecks.NotInstalled.Format(send.Provider, send.Action, schema));
-        }
-        return schema;
-    }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Billed send {Send}'s outcome wasn't recorded (operation {Operation}): it reads as unknown, as if it may have reached the vendor")]
     private static partial void LogOutcomeLost(ILogger logger, Exception exception, Guid send, string operation);
@@ -111,7 +94,36 @@ internal sealed class PostgresBilledSends<TContext>(TContext db) : IBilledSends
 
 internal static class BilledSendChecks
 {
-    public static readonly RunTimeCheck NotInstalled = new("Vendor calls",
-        "{0} {1} is billed, and its send has nowhere to be recorded: {2}'s Levee schema is from before 0.0.1-alpha.5.1, so it's refused before anything is sent. "
-        + "Fix: as the schema's owner, run LeveeSchema.Upgrade (UpgradeLeveeSchema in a migration), then the runtime role's grants (dotnet levee db grants).");
+    public static readonly StartupCheck NotInstalled = new("Vendor calls",
+        "{0} billed, and {1}: each billed send is recorded there before it's sent, so the app doesn't start. "
+        + "Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants "
+        + "(LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.");
+
+    /// <summary>What the runtime role, in its own transaction, finds of the record's table and writers: null when they're there and its own.</summary>
+    public static async Task<string?> MissingAsync(DbContext db, IEnumerable<BilledActions> billed, CancellationToken ct)
+    {
+        var actions = billed.SelectMany(b => b.Actions.Select(a => $"{b.Provider} {a}")).Order(StringComparer.Ordinal).ToList();
+        if (actions.Count == 0)
+        {
+            return null;
+        }
+        var schema = db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
+        var (begin, end) = ($"{schema}.levee_billed_send_begin(uuid, text, text, text, text, text)", $"{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer)");
+        var found = await db.Database.SqlQuery<string>(FormattableStringFactory.Create($$"""
+            select case
+              when to_regclass('{{schema}}.{{LeveeSchema.BilledSendTable}}') is null or to_regprocedure('{{begin}}') is null or to_regprocedure('{{end}}') is null
+                then 'missing'
+              when not (has_table_privilege(to_regclass('{{schema}}.{{LeveeSchema.BilledSendTable}}'), 'select')
+                and has_function_privilege(to_regprocedure('{{begin}}'), 'execute') and has_function_privilege(to_regprocedure('{{end}}'), 'execute'))
+                then 'ungranted'
+              else 'ok' end as "Value"
+            """)).SingleAsync(ct);
+        var named = actions.Count == 1 ? $"{actions[0]} is" : $"{string.Join(", ", actions)} are";
+        return found switch
+        {
+            "missing" => BilledSendChecks.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.BilledSendTable} or its writers (an installation from before 0.0.1-alpha.5.1)"),
+            "ungranted" => BilledSendChecks.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.BilledSendTable}'s read and its writers"),
+            _ => null,
+        };
+    }
 }

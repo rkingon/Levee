@@ -240,10 +240,13 @@ internal sealed class BilledQuotesHandler(IBilledSends sends) : IOperationHandle
 <!-- end-snippet -->
 
 The cost is two commits per billed send, on a connection apart from the operation's (its pool counts two while one is
-in flight), and the send waits for the first. A billed send sent outside any operation's handler (an access policy, an
-admission, a test of the adapter alone) has no operation or scope to be held to, so it's sent unrecorded, with a
-warning in the log. An installation from before 0.0.1-alpha.5.1 refuses a billed send, unsent, until its owner upgrades
-it ([Postgres](postgres.md#setup-as-the-owner)).
+in flight), and the send waits for the first. A billed send outside any operation's handler (an access policy, an
+admission, a hosted loop, a Tool's own work) has no operation or scope to be held to, so it's refused before anything is
+sent ([run-time checks](reference/run-time-checks.md#vendor-calls)): send it from the handler of the operation that
+needs it. A test of the adapter alone, outside any operation, registers `Levee.Testing`'s in-memory recorder and asserts
+what it recorded ([below](#testing-an-adapter)). A Host that registers a billed action doesn't start against an
+installation from before 0.0.1-alpha.5.1, or a runtime role not granted the record's writers, until its owner upgrades
+it ([startup checks](reference/startup-checks.md#vendor-calls), [Postgres](postgres.md#setup-as-the-owner)).
 
 Levee's retries are the one repeat the app can't see, so a billed action is sent again within its call only after an
 attempt that failed before the wire (a provider's handler, its authentication). One handed to the wire may have reached
@@ -348,7 +351,10 @@ The vendor's wire is the one thing faked: compose as the app does (`AddLeveeOper
 client a fake primary handler,
 `services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => fake))`. Everything above it
 (the typed client, its retries, its reading, the adapter's mapping) is what runs in production; set `RetryDelay` to zero
-in the test's configuration and the retries don't wait. `tests/Sample/Sample.Tests/TranslationTests.cs` is one.
+in the test's configuration and the retries don't wait. A billed action's send, outside any operation there, is recorded
+by `services.AddLeveeBilledSendRecorder()` (`Levee.Testing`), which returns the recorder: assert its `Sends`, the
+record the app's database keeps in production (`generate adapter --billed` writes it so).
+`tests/Sample/Sample.Tests/TranslationTests.cs` is a test of an adapter.
 
 ## Scaffolding an adapter
 

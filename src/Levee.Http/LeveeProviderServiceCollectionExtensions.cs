@@ -30,6 +30,10 @@ public static class LeveeProviderServiceCollectionExtensions
             throw new InvalidOperationException($"{typeof(TClient).Name} is registered as a typed provider client twice: register it once, in its adapter's registration.");
         }
         services.AddSingleton(provider);
+        if (ProviderActions<TClient>.Billed() is { Count: > 0 } billed)
+        {
+            services.AddSingleton(new BilledActions(provider.Name, billed));
+        }
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHttpMessageHandlerBuilderFilter, ProviderPipeline>());
         services.AddTransient(s =>

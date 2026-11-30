@@ -271,6 +271,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … changes the vendor's state (Acts.…), and …: what an operation does outside the platform is declared in the catalog. Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]; or, if it changes nothing at the vendor (a lookup, a quote), declare it [ProviderAction(..., Acts.Reads)].
 ```
 
+### Billed outside operation
+
+```text wrap
+… … is billed, and is sent outside any operation's handler (an access policy, an admission, a hosted loop, a Tool's own work): there's no operation for its record to be held to, so it's refused before anything is sent. Fix: send it from the handler of the operation that needs it, through its port; scheduled work is an operation a periodic job sends. A test of the adapter alone registers Levee.Testing's recorder, services.AddLeveeBilledSendRecorder(), and asserts what it recorded.
+```
+
 ### Billed unrecordable
 
 ```text wrap
@@ -293,12 +299,6 @@ A … written to the wire is default(…), never made by its own parse, and its 
 
 ```text wrap
 … … acts …, and was sent with an idempotency key, which it has no header for. Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key.
-```
-
-### Not installed
-
-```text wrap
-… … is billed, and its send has nowhere to be recorded: …'s Levee schema is from before 0.0.1-alpha.5.1, so it's refused before anything is sent. Fix: as the schema's owner, run LeveeSchema.Upgrade (UpgradeLeveeSchema in a migration), then the runtime role's grants (dotnet levee db grants).
 ```
 
 ### Send id header set by hand

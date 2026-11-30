@@ -20,7 +20,7 @@ namespace Levee.Http;
 /// within the call when it names none; an answer the action doesn't read <see cref="LeveeErrors.ProviderUnexpectedResponse"/>.
 /// The caller's cancellation is thrown, never answered.
 /// </remarks>
-public sealed partial class ProviderClient<TClient>
+public sealed class ProviderClient<TClient>
     where TClient : class
 {
     private readonly HttpClient _http;
@@ -82,7 +82,7 @@ public sealed partial class ProviderClient<TClient>
         try
         {
             var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString());
-            if (recorded is { } send && await _ledger!.SendingAsync(send, running!, ct) is { } unrecorded)
+            if (recorded is { } send && await _ledger!.SendingAsync(send, running, ct) is { } unrecorded)
             {
                 // Nothing left: a send is made only once its record has committed.
                 call.Ended(Result<TResponse>.Failure(unrecorded));
@@ -113,7 +113,7 @@ public sealed partial class ProviderClient<TClient>
             {
                 if (recorded is { } sent)
                 {
-                    await _ledger!.SentAsync(sent.Id, ended!, running!);
+                    await _ledger!.SentAsync(sent.Id, ended!, running);
                 }
             }
         }
@@ -124,9 +124,8 @@ public sealed partial class ProviderClient<TClient>
     }
 
     /// <summary>
-    /// A billed send's record, to commit before anything leaves: under the operation whose handler sends it. Outside any
-    /// handler (an access policy, a test of the adapter alone) no operation or scope holds it, so it's sent unrecorded, and
-    /// logged as such.
+    /// A billed send's record, to commit before anything leaves, under the operation whose handler sends it. Outside any
+    /// handler there's no operation or scope to hold it to, so it's refused, unless what records it is a test's.
     /// </summary>
     private BilledSendStart? Recorded(ProviderAction action, ICallContext? running)
     {
@@ -134,13 +133,12 @@ public sealed partial class ProviderClient<TClient>
         {
             return null;
         }
-        if (running is null)
+        if (running is null && _ledger?.RecordsOutsideOperations != true)
         {
-            LogUnrecorded(_log, _provider.Name, action.Name);
-            return null;
+            throw new InvalidOperationException(ProviderChecks.BilledOutsideOperation.Format(_provider.Name, action.Name));
         }
         return _ledger is null
-            ? throw new InvalidOperationException(ProviderChecks.BilledUnrecordable.Format(_provider.Name, action.Name, running.Descriptor.Name))
+            ? throw new InvalidOperationException(ProviderChecks.BilledUnrecordable.Format(_provider.Name, action.Name, running!.Descriptor.Name))
             : new BilledSendStart(Guid.CreateVersion7(), _provider.Name, action.Name);
     }
 
@@ -186,9 +184,6 @@ public sealed partial class ProviderClient<TClient>
         throw new InvalidOperationException(ProviderChecks.ActsOutsideExternal.Format(_provider.Name, action.Name, action.Acts,
             operation is null ? "is sent outside any operation's handler" : $"{operation.Name} doesn't declare Effects.External"));
     }
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Provider} {Action} is billed and was sent outside any operation's handler, so it isn't recorded")]
-    private static partial void LogUnrecorded(ILogger logger, string provider, string action);
 
     private static Result<TResponse> Succeeded<TResponse>(ProviderReply reply)
         where TResponse : notnull =>

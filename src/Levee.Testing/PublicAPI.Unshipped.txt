@@ -1,1 +1,5 @@
 #nullable enable
+Levee.Testing.BilledSendRecorder
+Levee.Testing.BilledSendRecorder.Sends.get -> System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!
+Levee.Testing.BilledSendRecorderServiceCollectionExtensions
+static Levee.Testing.BilledSendRecorderServiceCollectionExtensions.AddLeveeBilledSendRecorder(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.BilledSendRecorder!

@@ -4,10 +4,13 @@
 
 **Upgrading:** an installation from alpha.5 or earlier runs `LeveeSchema.Upgrade` as the owner
 (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It adds `levee_billed_send` and its two writers.
-Until then, a send of a `[ProviderAction(..., Billed = true)]` action from an operation's handler is refused before
-anything is sent, answered `internal`, its log naming what to run. An app that recorded its billed sends itself (an
-internal operation sent from Composition before the call) can drop that record: Levee's is written at the same point and
-read back with `IBilledSends`.
+Until then, a Host that registers a `[ProviderAction(..., Billed = true)]` action doesn't start, its message naming
+`LeveeSchema.Upgrade` and the grants; one built but never started refuses its first operation the same way, answered
+`internal`, before anything is sent. A billed send from outside any operation's handler (an access policy, an admission,
+a hosted loop, a Tool) is now refused: send it from the handler of the operation that needs it. A test of an adapter
+alone that sends one registers `services.AddLeveeBilledSendRecorder()` (`Levee.Testing`). An app that recorded its billed
+sends itself (an internal operation sent from Composition before the call) can drop that record: Levee's is written at
+the same point and read back with `IBilledSends`.
 
 ### Levee
 - `IBilledSends.ListAsync(from, to, ct)`, a port a handler takes: every billed vendor send Levee.Http recorded in the
@@ -25,8 +28,10 @@ read back with `IBilledSends`.
   is the call's id in its logs and span, and goes to the vendor in `SendIdHeader` where the action names one
   (`[ProviderAction(..., Billed = true, SendIdHeader = "X-Request-Id")]`); a send id header on an action that isn't
   billed, or the same as its key's, stops the app as it composes, and one set by `WithHeader` is thrown before anything
-  is sent. Outside any operation's handler (an access policy, a test of the adapter alone) a billed send is sent
-  unrecorded, logged at Warning. Each billed send costs two commits, on a connection apart from the operation's. In the
+  is sent. A billed send outside any operation's handler (an access policy, an admission, a hosted loop, a Tool) is
+  refused before anything is sent, a run-time check with its fix, since there's no operation or scope to hold its record
+  to. A Host that registers a billed action doesn't start until the database has the record's table and writers, granted
+  to the runtime role (a startup check). Each billed send costs two commits, on a connection apart from the operation's. In the
   alpha.5 trial, one agent recorded each billed lookup only once the vendor answered, so a crash between the charge and
   the record lost it, and leaving the record out compiled.
 
@@ -36,7 +41,14 @@ read back with `IBilledSends`.
   `levee_billed_send_end` (an outcome set once); `Grants` grants them, and `AddLeveePostgres` registers the recorder and
   `IBilledSends`. `dotnet levee db schema` and `Levee.Testing`'s database include it.
 
+### Levee.Testing
+- `services.AddLeveeBilledSendRecorder()` records billed vendor sends in memory, in place of the database's record, and
+  returns the `BilledSendRecorder` whose `Sends` a test of an adapter alone asserts: outside any operation, a billed send
+  is otherwise refused.
+
 ### Levee.Cli
+- `dotnet levee generate adapter --billed` writes a test that registers the recorder and asserts each send was recorded
+  as answered, and adds `Levee.Testing` to the Test project where it isn't referenced.
 - `dotnet levee brief`, its Needs page and the scaffold's `AGENTS.md` ask for the shape as Levee writes it: each need's
   types, names, project and wiring, never an equivalent of the agent's own, since the build refuses many wrong shapes and
   not all. Where a page shows too little, they point at the code it's compiled from, `docs/Examples` and `tests/Sample`

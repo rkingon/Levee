@@ -5,6 +5,7 @@ using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Http;
 using Levee.Oxbow;
+using Levee.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -320,14 +321,52 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
     }
 }
 
+/// <summary>A billed vendor's adapter tested alone, outside any operation: Levee.Testing's recorder keeps what the database would.</summary>
+public sealed class BilledSendRecorderTests
+{
+    [Fact]
+    public async Task A_billed_send_outside_any_operation_is_recorded_by_the_tests_recorder_with_its_outcome()
+    {
+        using var wire = new MeterWire();
+        wire.Answers("p-1", 2m);
+        var services = new ServiceCollection().AddLogging();
+        services.AddLeveeProvider<MeterApi>(http => http.BaseAddress = new Uri("https://meter.test/")).ConfigurePrimaryHttpMessageHandler(() => wire);
+        var billed = services.AddLeveeBilledSendRecorder();
+        await using var provider = services.BuildServiceProvider();
+
+        var read = await provider.GetRequiredService<MeterApi>().ReadAsync("p-1", TestContext.Current.CancellationToken);
+
+        Assert.Equal(2m, read.Value.Value);
+        var send = Assert.Single(billed.Sends);
+        Assert.Equal(("meter", "reading", "(none)", BilledOutcome.Answered, 200, true), (send.Provider, send.Action, send.Operation, send.Outcome, send.Status, send.MayHaveReached));
+        Assert.Equal(send.Id.ToString(), Assert.Single(wire.Sent).SendId);
+    }
+
+    [Fact]
+    public async Task Without_the_recorder_a_billed_send_outside_any_operation_is_refused_unsent()
+    {
+        using var wire = new MeterWire();
+        wire.Answers("p-1", 2m);
+        var services = new ServiceCollection().AddLogging();
+        services.AddLeveeProvider<MeterApi>(http => http.BaseAddress = new Uri("https://meter.test/")).ConfigurePrimaryHttpMessageHandler(() => wire);
+        await using var provider = services.BuildServiceProvider();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetRequiredService<MeterApi>().ReadAsync("p-1", TestContext.Current.CancellationToken));
+
+        Assert.Contains("services.AddLeveeBilledSendRecorder()", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(wire.Sent);
+    }
+}
+
 /// <summary>
-/// An installation from alpha.5, as its own <c>dotnet levee db schema --jobs</c> and grants made it: a billed send is
-/// refused before it's sent, with the fix, until the owner upgrades it (<c>LeveeSchema.Upgrade</c>, then the grants).
+/// An installation from alpha.5, as its own <c>dotnet levee db schema --jobs</c> and grants made it: a Host that registers a
+/// billed action doesn't start until the owner upgrades it (<c>LeveeSchema.Upgrade</c>, then the grants), and one built but
+/// never started refuses its first operation, before anything is sent.
 /// </summary>
 public sealed class BilledSendUpgradeFromAlpha5Tests
 {
     [Fact]
-    public async Task A_billed_send_is_refused_unsent_until_the_installation_is_upgraded_then_recorded()
+    public async Task A_host_with_a_billed_action_doesnt_start_until_the_installation_is_upgraded_then_records()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var container = new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
@@ -345,31 +384,40 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         await AsOwner(SampleDbContext.Sql);
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), ct));
         var app = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Username = "app", Password = "app" }.ConnectionString;
+        var jobs = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Username = "jobs", Password = "jobs" }.ConnectionString;
         using var wire = new MeterWire();
         wire.Answers("p-1", 1m);
         using var logs = new Logs();
-        var builder = Host.CreateApplicationBuilder();
-        builder.Logging.AddProvider(logs);
-        builder.Configuration["Sample:BannedWords"] = "list";
-        builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(app));
-        builder.Services.AddLeveeOperations(builder.Configuration);
-        builder.Services.AddLeveePostgres<SampleDbContext>();
-        var jobs = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Username = "jobs", Password = "jobs" }.ConnectionString;
-        builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs));
-        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
-        builder.Services.AddLeveeProvider<MeterApi>(http => http.BaseAddress = new Uri("https://meter.test/")).ConfigurePrimaryHttpMessageHandler(() => wire);
-        using var host = builder.Build();
-        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        IHost Build()
+        {
+            var builder = Host.CreateApplicationBuilder();
+            builder.Logging.AddProvider(logs);
+            builder.Configuration["Sample:BannedWords"] = "list";
+            builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(app));
+            builder.Services.AddLeveeOperations(builder.Configuration);
+            builder.Services.AddLeveePostgres<SampleDbContext>();
+            builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs));
+            builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+            builder.Services.AddLeveeProvider<MeterApi>(http => http.BaseAddress = new Uri("https://meter.test/")).ConfigurePrimaryHttpMessageHandler(() => wire);
+            return builder.Build();
+        }
+        const string refusal = "meter reading is billed, and public's Levee schema has no levee_billed_send or its writers (an installation from before 0.0.1-alpha.5.1)";
         var ada = new Member("ada@acme", "acme");
 
+        using (var starting = Build())
+        {
+            var refused = await Record.ExceptionAsync(() => starting.StartAsync(ct));
+            Assert.Contains(refusal, refused?.ToString() ?? "", StringComparison.Ordinal);
+        }
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var before = await dispatcher.SendAsync(new ReadMeter("acme", "p-1"), ada, ct);
         await AsOwner(LeveeSchema.Upgrade());
         await AsOwner(PostgresFixture.Grants);
         var after = await dispatcher.SendAsync(new ReadMeter("acme", "p-1"), ada, ct);
 
         Assert.Equal(LeveeErrors.Internal, before.Error?.Code);
-        Assert.Contains(logs.Entries, e => e.Exception?.Message.StartsWith(
-            "meter reading is billed, and its send has nowhere to be recorded: public's Levee schema is from before 0.0.1-alpha.5.1", StringComparison.Ordinal) == true);
+        Assert.Contains(logs.Entries, e => e.Exception?.Message.Contains(refusal, StringComparison.Ordinal) == true);
         Assert.True(after.IsSuccess, string.Join("\n", logs.Entries.Select(e => e.Exception?.ToString()).OfType<string>()));
         Assert.Equal(1m, after.Value);
         Assert.Single(wire.Sent);

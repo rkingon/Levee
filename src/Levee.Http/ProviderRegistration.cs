@@ -80,6 +80,12 @@ internal static class ProviderChecks
         "{0} {1} sends its send id in {2}, and was sent with that header set by WithHeader: the id is the one its record is kept under. "
         + "Fix: take the WithHeader off; Levee sends the id.");
 
+    public static readonly RunTimeCheck BilledOutsideOperation = new("Vendor calls",
+        "{0} {1} is billed, and is sent outside any operation's handler (an access policy, an admission, a hosted loop, a Tool's own work): "
+        + "there's no operation for its record to be held to, so it's refused before anything is sent. "
+        + "Fix: send it from the handler of the operation that needs it, through its port; scheduled work is an operation a periodic job sends. "
+        + "A test of the adapter alone registers Levee.Testing's recorder, services.AddLeveeBilledSendRecorder(), and asserts what it recorded.");
+
     public static readonly RunTimeCheck BilledUnrecordable = new("Vendor calls",
         "{0} {1} is billed, and was sent from {2}'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. "
         + "Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.");
@@ -109,6 +115,9 @@ internal static class ProviderActions<TClient>
 
     /// <summary>Every action declared once, checked as the client is registered rather than at its first send.</summary>
     public static void Check() => _ = ByMethod.Value;
+
+    /// <summary>The names of the actions the vendor bills for.</summary>
+    public static IReadOnlyList<string> Billed() => [.. ByMethod.Value.Values.Where(a => a.Billed).Select(a => a.Name).Order(StringComparer.Ordinal)];
 
     public static ProviderAction Find(string method) =>
         ByMethod.Value.TryGetValue(method, out var action)

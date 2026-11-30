@@ -451,6 +451,12 @@ The drain … has no connection string, so it can't read the audit. Fix: set o.C
 ….… acts … and names a key header, …: a key is what an Acts.ByKey action is held by. Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.
 ```
 
+### Not installed
+
+```text wrap
+… billed, and …: each billed send is recorded there before it's sent, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.
+```
+
 ### Send id header is the keys
 
 ```text wrap

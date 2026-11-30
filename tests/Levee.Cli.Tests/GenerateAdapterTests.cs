@@ -224,6 +224,23 @@ public sealed class GenerateAdapterTests : IDisposable
     }
 
     [Fact]
+    public async Task A_billed_vendors_test_asserts_what_Levee_recorded_of_its_send()
+    {
+        App();
+
+        var (code, output, _) = await Run([.. Generate, "--billed", "--write"]);
+
+        Assert.Equal(0, code);
+        Assert.Contains("Acts.Reads, Billed = true)]", Read("src/App.Adapters/AcmePrices.cs"), StringComparison.Ordinal);
+        var test = Read("tests/App.Tests/AcmePricesTests.cs");
+        Assert.Contains("using Levee.Testing;", test, StringComparison.Ordinal);
+        Assert.Contains("_billed = services.AddLeveeBilledSendRecorder();", test, StringComparison.Ordinal);
+        Assert.Contains("Assert.Equal(BilledOutcome.Answered, Assert.Single(_billed!.Sends).Outcome);", test, StringComparison.Ordinal);
+        Assert.Contains("\"Levee.Testing\"", Read("tests/App.Tests/App.Tests.csproj"), StringComparison.Ordinal);
+        Assert.Contains("  update  tests/App.Tests/App.Tests.csproj", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_rerun_for_a_port_with_one_adapter_takes_its_own_adapter_for_its_own()
     {
         App(Prices + "\n[Port]\npublic interface ISingle { Task<Result<int>> CountAsync(CancellationToken ct); }\n");

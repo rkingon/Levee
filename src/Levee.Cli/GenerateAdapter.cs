@@ -77,6 +77,18 @@ internal static partial class GenerateAdapter
             plan.Create(testFile!, scaffold.Test());
             plan.Edit(tests, text => References(text, adapters) ? text
                 : AddItem(text, "ProjectReference", $"""<ProjectReference Include="{Relative(Path.GetDirectoryName(tests)!, adapters)}" />"""));
+            // A billed action's test asserts what Levee recorded of its send, which Levee.Testing records for it in memory.
+            if (args.Flag("billed") && !File.ReadAllText(tests).Contains("\"Levee.Testing\"", StringComparison.Ordinal))
+            {
+                var packages = Central(tests, root);
+                plan.Edit(tests, text => AddItem(text, "PackageReference", packages is null
+                    ? $"""<PackageReference Include="Levee.Testing" Version="{LeveeVersion(text)}" />"""
+                    : """<PackageReference Include="Levee.Testing" />"""));
+                if (packages is not null)
+                {
+                    plan.Edit(packages, text => AddPackageVersion(text, "Levee.Testing"));
+                }
+            }
         }
         List<string> left = [];
         // The adapter's setup is registered by its project's own generated registration: a root need only reference the project.
@@ -590,7 +602,8 @@ internal static partial class GenerateAdapter
             var fake = $"Fake{name}";
             var faked = "_" + Field;
             var usings = TestUsings
-                .Concat(port.Many ? ["Levee"] : [])
+                .Concat(port.Many || billed ? ["Levee"] : [])
+                .Concat(billed ? ["Levee.Testing"] : [])
                 .Concat(xunitImported ? [] : ["Xunit"])
                 .Concat(port.Namespaces)
                 .Append(adaptersNamespace)
@@ -643,7 +656,7 @@ internal static partial class GenerateAdapter
                 public sealed class {{name}}Tests : {{Q("System.IDisposable")}}
                 {
                     private readonly {{fake}} {{faked}} = new();
-
+                {{(billed ? $"\n    // What Levee recorded of each billed send: in memory, since the adapter is tested outside any operation.\n    private BilledSendRecorder? _billed;\n" : "")}}
                     private static {{ct}} Ct => TestContext.Current.CancellationToken;
 
                     public void Dispose() => {{faked}}.Dispose();
@@ -656,7 +669,7 @@ internal static partial class GenerateAdapter
                             ["{{name}}:Key"] = "key-1",
                             ["{{name}}:Calls:RetryDelay"] = "00:00:00",
                         }).Build();
-                        var services = new {{Q("Microsoft.Extensions.DependencyInjection.ServiceCollection")}}().AddLogging().AddLeveeOperations(configuration);
+                        var services = new {{Q("Microsoft.Extensions.DependencyInjection.ServiceCollection")}}().AddLogging().AddLeveeOperations(configuration);{{(billed ? "\n            _billed = services.AddLeveeBilledSendRecorder();" : "")}}
                         services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => {{faked}}));
                         await using var provider = services.BuildServiceProvider();
                         await using var scope = provider.CreateAsyncScope();
@@ -683,7 +696,7 @@ internal static partial class GenerateAdapter
 
                             Assert.True(answered.IsSuccess, answered.Error?.Message);
                             Assert.Equal(expected, answered.Value);
-                            Assert.Equal(("{{url}}{{Action(m)}}", "Bearer key-1"), Assert.Single({{faked}}.Sent));
+                            Assert.Equal(("{{url}}{{Action(m)}}", "Bearer key-1"), Assert.Single({{faked}}.Sent));{{(billed ? $"\n            Assert.Equal(BilledOutcome.Answered, Assert.Single(_billed!.Sends).Outcome);" : "")}}
                         }
 
                     """;
@@ -872,15 +885,17 @@ internal static partial class GenerateAdapter
     }
 
     /// <summary>Levee.Http at Levee's own version: the packages move together.</summary>
-    private static string AddPackageVersion(string text)
+    private static string AddPackageVersion(string text) => AddPackageVersion(text, "Levee.Http");
+
+    private static string AddPackageVersion(string text, string package)
     {
-        if (text.Contains("""<PackageVersion Include="Levee.Http" """, StringComparison.Ordinal))
+        if (text.Contains($"""<PackageVersion Include="{package}" """, StringComparison.Ordinal))
         {
             return text;
         }
         return LeveePackageVersion().Match(text) is { Success: true } levee
-            ? text.Insert(levee.Index + levee.Length, $"{levee.Groups["indent"].Value}<PackageVersion Include=\"Levee.Http\" Version=\"{levee.Groups["version"].Value}\" />\n")
-            : AddItem(text, "PackageVersion", $"""<PackageVersion Include="Levee.Http" Version="{Cli.Version}" />""");
+            ? text.Insert(levee.Index + levee.Length, $"{levee.Groups["indent"].Value}<PackageVersion Include=\"{package}\" Version=\"{levee.Groups["version"].Value}\" />\n")
+            : AddItem(text, "PackageVersion", $"""<PackageVersion Include="{package}" Version="{Cli.Version}" />""");
     }
 
     private static string LeveeVersion(string csproj) => LeveePackageReference().Match(csproj) is { Success: true } m ? m.Groups[1].Value : Cli.Version;

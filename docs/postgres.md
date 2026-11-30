@@ -114,7 +114,8 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. `db schema` prints a fresh
   installation, not an upgrade. The upgrade names Oxbow's job table (`public.oxbow_job`) for processes' keys where it's
   there; one configured otherwise (another schema or prefix) is named by `LeveeSchema.ProcessJobTable(jobs)`. Until an
-  installation from before 0.0.1-alpha.5.1 is upgraded, a billed vendor send is refused before it's sent, with this fix.
+  installation from before 0.0.1-alpha.5.1 is upgraded, a Host that registers a billed vendor action doesn't start, its
+  message naming this fix.
 - **Generated code.** A scaffolded app's `.editorconfig` marks `Migrations/` generated, so a migration builds as
   `dotnet ef migrations add` writes it; Levee's rules still hold it.
 

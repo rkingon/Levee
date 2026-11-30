@@ -21,8 +21,12 @@ the other rebuilt the shape from Levee's source. Every billed send needs the sam
 only the client knows (before the wire, and how the call ended), so it's Levee's. It costs two commits per billed send,
 on a connection apart from the operation's, and the send waits for the first: a vendor that bills per call is already
 the slow, costly step, and a record that can be lost is what reconciling an invoice can't use. A send whose record can't
-commit isn't sent. Outside any operation's handler (an access policy, a test of the adapter alone) there's no operation
-or scope to hold the record to, so the send goes unrecorded and is logged. No rule, because nothing in the code says a
+commit isn't sent. Outside any operation's handler (an access policy, an admission, a hosted loop, a Tool's own work)
+there's no operation or scope to hold the record to, and every such place is already the wrong one to send from, so the
+send is refused, never sent unrecorded: an unrecorded billed send is what this closes. A test of the adapter alone
+registers `Levee.Testing`'s in-memory recorder and asserts the record. A Host that registers a billed action doesn't start
+against a database without the record's table and writers, as it doesn't start against one that doesn't hold, rather
+than refusing at the first billed send. No rule, because nothing in the code says a
 vendor bills, so leaving `Billed` off compiles whatever Levee holds, and the docs carry it. Not a fourth kind, which would
 hold an action to one send across every runner: a billed send's repeat costs, it doesn't act twice. What a send costs is
 apart from what it does: a vendor may hold a charge to its key and still bill each request.

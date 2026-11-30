@@ -245,25 +245,30 @@ internal sealed class SendIdIsTheKey(ProviderClient<SendIdIsTheKey> client)
     public Task<Result<Unit>> ChargeAsync(string key, CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Post("a").WithIdempotencyKey(key), ct);
 }
 
-/// <summary>Where a billed send is recorded, as a test sees it: each record with how many requests had left as it was made.</summary>
-internal sealed class Ledger(Transport transport) : IBilledSendLedger
+/// <summary>
+/// Where a billed send is recorded, as a test sees it: each record with how many requests had left as it was made. It records
+/// outside any handler as a test's recorder does, unless <paramref name="outside"/> says it's the database's.
+/// </summary>
+internal sealed class Ledger(Transport transport, bool outside = true) : IBilledSendLedger
 {
-    public ConcurrentQueue<(BilledSendStart Send, string Operation, string? Scope, int SentBefore)> Started { get; } = new();
+    public bool RecordsOutsideOperations => outside;
+
+    public ConcurrentQueue<(BilledSendStart Send, string? Operation, string? Scope, int SentBefore)> Started { get; } = new();
 
     public ConcurrentQueue<(Guid Id, BilledSendEnd End)> Ended { get; } = new();
 
     public Error? Refusal { get; set; }
 
-    public Task<Error?> SendingAsync(BilledSendStart send, ICallContext call, CancellationToken ct)
+    public Task<Error?> SendingAsync(BilledSendStart send, ICallContext? call, CancellationToken ct)
     {
         if (Refusal is null)
         {
-            Started.Enqueue((send, call.Descriptor.Name, call.Scope.Key, transport.Sent.Count));
+            Started.Enqueue((send, call?.Descriptor.Name, call?.Scope.Key, transport.Sent.Count));
         }
         return Task.FromResult(Refusal);
     }
 
-    public Task SentAsync(Guid id, BilledSendEnd end, ICallContext call)
+    public Task SentAsync(Guid id, BilledSendEnd end, ICallContext? call)
     {
         Ended.Enqueue((id, end));
         return Task.CompletedTask;
@@ -482,10 +487,16 @@ public sealed class ProviderTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private ServiceProvider Services(Action<ProviderOptions>? options = null, Action<IHttpClientBuilder>? client = null, Action<IServiceCollection>? more = null)
+    /// <param name="ledger">Whether billed sends are recorded, as a test's recorder does unless <paramref name="more"/> registers another.</param>
+    private ServiceProvider Services(Action<ProviderOptions>? options = null, Action<IHttpClientBuilder>? client = null, Action<IServiceCollection>? more = null,
+        bool ledger = true)
     {
         var services = new ServiceCollection().AddLogging(l => l.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
         more?.Invoke(services);
+        if (ledger && !services.Any(d => d.ServiceType == typeof(IBilledSendLedger)))
+        {
+            services.AddSingleton<IBilledSendLedger>(new Ledger(_transport));
+        }
         var builder = services.AddLeveeProvider<Vendor>(http => http.BaseAddress = new Uri("https://vendor.test/v1/"), o =>
         {
             o.RetryDelay = TimeSpan.Zero;
@@ -495,8 +506,9 @@ public sealed class ProviderTests : IDisposable
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
     }
 
-    private Vendor Vendor(Action<ProviderOptions>? options = null, Action<IHttpClientBuilder>? client = null, Action<IServiceCollection>? more = null) =>
-        Services(options, client, more).GetRequiredService<Vendor>();
+    private Vendor Vendor(Action<ProviderOptions>? options = null, Action<IHttpClientBuilder>? client = null, Action<IServiceCollection>? more = null,
+        bool ledger = true) =>
+        Services(options, client, more, ledger).GetRequiredService<Vendor>();
 
     private static readonly OrderRequest Ordered = new("p-1", 2, "ada@example.com", "4242424242424242");
 
@@ -939,7 +951,23 @@ public sealed class ProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task A_billed_send_outside_any_handler_is_sent_unrecorded_and_logged_so()
+    public async Task A_billed_send_outside_any_handler_is_refused_before_anything_leaves()
+    {
+        var ledger = new Ledger(_transport, outside: false);
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", Ct));
+        var unrecorded = await Assert.ThrowsAsync<InvalidOperationException>(() => Vendor(ledger: false).PriceAsync("p", Ct));
+
+        Assert.StartsWith("vendor price is billed, and is sent outside any operation's handler", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: send it from the handler of the operation that needs it", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(refused.Message, unrecorded.Message);
+        Assert.Empty(ledger.Started);
+        Assert.Empty(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task A_billed_send_outside_any_handler_is_recorded_by_a_tests_recorder()
     {
         var ledger = new Ledger(_transport);
         _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
@@ -947,14 +975,14 @@ public sealed class ProviderTests : IDisposable
         var quote = await Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", Ct);
 
         Assert.True(quote.IsSuccess);
-        Assert.Empty(ledger.Started);
-        Assert.Single(_logs.Entries, e => e.Level == LogLevel.Warning && e.Message == "vendor price is billed and was sent outside any operation's handler, so it isn't recorded");
+        Assert.Equal((null, null, 0), Assert.Single(ledger.Started) is var (_, operation, scope, before) ? (operation, scope, before) : default);
+        Assert.Equal(BilledOutcome.Answered, Assert.Single(ledger.Ended).End.Outcome);
     }
 
     [Fact]
     public async Task A_billed_send_from_a_handler_with_nothing_to_record_it_is_refused_before_anything_leaves()
     {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => Vendor().PriceAsync("p", Ct)));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => Vendor(ledger: false).PriceAsync("p", Ct)));
 
         Assert.StartsWith("vendor price is billed, and was sent from probe.charge's handler where nothing records it", refused.Message, StringComparison.Ordinal);
         Assert.Empty(_transport.Sent);
