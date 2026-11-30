@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+The docs site only; no package changes.
+
+### Documentation
+- The site deploys again after alpha.5. Its check that every link a release published still lands now reads a tag with
+  `docs/sidebar.json` from that tag's own manifest: its pages and headings, its generated pages, and its old URLs. The
+  check used to count every markdown file in the tag, which put alpha.5's `docs/contributing.md` and its README's
+  headings, neither ever on the site, down as published. Tags from before the sidebar are read as before.
+
 ## 0.0.1-alpha.5 (2026-11-29)
 
 **Upgrading:** an installation from any earlier release runs `LeveeSchema.Upgrade` as the owner
