@@ -60,19 +60,23 @@ public static class LeveeSchema
     /// <summary>Levee's objects in <c>public</c>: <see cref="Create"/>.</summary>
     public static string Sql { get; } = Create();
 
-    /// <summary>Run once by the schema's owner, before anything uses Levee: in a migration, <see cref="LeveeMigrationBuilderExtensions.AddLeveeSchema"/>.</summary>
+    /// <summary>
+    /// Run by the schema's owner, before anything uses Levee: in a migration, <see cref="LeveeMigrationBuilderExtensions.AddLeveeSchema"/>.
+    /// Safe to run again: what's there is kept, never dropped or rewritten, and what's missing is made, so on an installation
+    /// of this release it changes nothing, and on one from an earlier release it does what <see cref="Upgrade"/> does.
+    /// </summary>
     public static string Create(string schema = "public")
     {
         Identifier(schema, nameof(schema));
         return $"""
-            create function {schema}.levee_scope() returns text language sql stable
+            create or replace function {schema}.levee_scope() returns text language sql stable
               as $$ select coalesce(current_setting('levee.scope', true), '') $$;
-            create function {schema}.levee_platform() returns boolean language sql stable
+            create or replace function {schema}.levee_platform() returns boolean language sql stable
               as $$ select coalesce(current_setting('levee.platform', true), '') = 'on' $$;
-            create function {schema}.levee_append_only() returns trigger language plpgsql
+            create or replace function {schema}.levee_append_only() returns trigger language plpgsql
               as $$ begin raise exception '% is append-only', tg_table_name; end $$;
 
-            create table {schema}.{AuditTable} (
+            create table if not exists {schema}.{AuditTable} (
               id uuid primary key,
               at timestamptz not null,
               scope text,
@@ -80,7 +84,8 @@ public static class LeveeSchema
               operation text not null,
               input jsonb not null
             );
-            create index {AuditTable}_scope_at on {schema}.{AuditTable} (scope, at);
+            create index if not exists {AuditTable}_scope_at on {schema}.{AuditTable} (scope, at);
+            drop trigger if exists {AuditTable}_append_only on {schema}.{AuditTable};
             {AppendOnly($"{schema}.{AuditTable}", schema)}
             alter table {schema}.{AuditTable} enable row level security;
             alter table {schema}.{AuditTable} force row level security;
@@ -972,6 +977,10 @@ public static class LeveeModelBuilderExtensions
 
 public static class LeveeMigrationBuilderExtensions
 {
+    /// <summary>
+    /// In the app's first migration: <see cref="LeveeSchema.Create"/>, whether or not the database has Levee's schema already
+    /// (<c>dotnet levee dev</c> makes it before the app has a migration).
+    /// </summary>
     public static MigrationBuilder AddLeveeSchema(this MigrationBuilder migrationBuilder, string schema = "public")
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);

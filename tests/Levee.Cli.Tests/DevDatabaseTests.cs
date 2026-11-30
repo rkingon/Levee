@@ -159,7 +159,7 @@ public sealed class DevDatabaseTests : IDisposable
             Ran.Add(sql);
             State = State with
             {
-                LeveeSchema = State.LeveeSchema || sql.Contains("create table public.levee_audit", StringComparison.Ordinal),
+                LeveeSchema = State.LeveeSchema || sql.Contains("create table if not exists public.levee_audit", StringComparison.Ordinal),
                 JobsVersion = sql.Contains("-- Oxbow schema version", StringComparison.Ordinal) ? Oxbow.OxbowSchema.LatestVersion : State.JobsVersion,
                 JobsGuard = State.JobsGuard || sql.Contains("levee_oxbow_enqueue", StringComparison.Ordinal),
             };
@@ -192,7 +192,7 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.True(before.IndexOf("create role app", StringComparison.Ordinal) < before.IndexOf("create role jobs", StringComparison.Ordinal), before);
         Assert.Contains("alter role app login password 'levee' nosuperuser nobypassrls nocreaterole nocreatedb;", before, StringComparison.Ordinal);
         Assert.Contains("revoke create on schema public from public;", before, StringComparison.Ordinal);
-        Assert.Contains("create table public.levee_audit", before, StringComparison.Ordinal);
+        Assert.Contains("create table if not exists public.levee_audit", before, StringComparison.Ordinal);
         Assert.Contains("-- Oxbow schema version 1", before, StringComparison.Ordinal);
         var tool = Assert.Single(ran);
         Assert.Equal(["run", "--project", "/app/src/Acme.Desk.Tool/Acme.Desk.Tool.csproj", "--no-build", "--no-launch-profile"], tool.ArgumentList);
@@ -203,20 +203,17 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
-    public async Task Run_again_on_what_it_made_it_upgrades_rather_than_makes_and_grants_again()
+    public async Task Run_again_on_what_it_made_it_runs_the_same_steps_which_make_only_whats_missing_and_grants_again()
     {
         var owner = new Owner(OwnerState.Empty);
         Task<(int, string)> Tool(ProcessStartInfo start, CancellationToken ct) => Task.FromResult((0, "Migrated."));
         await DevDatabase.ProvisionAsync(App(), owner, Connection, "/app", Tool, Ct);
+        var first = owner.Ran.ToList();
         owner.Ran.Clear();
 
         var again = await DevDatabase.ProvisionAsync(App(), owner, Connection, "/app", Tool, Ct);
 
-        Assert.DoesNotContain("create table public.levee_audit", owner.Ran[0], StringComparison.Ordinal);
-        Assert.DoesNotContain("-- Oxbow schema version", owner.Ran[0], StringComparison.Ordinal);
-        Assert.Contains("create role app", owner.Ran[0], StringComparison.Ordinal);
-        Assert.Contains("levee_oxbow_enqueue", owner.Ran[0], StringComparison.Ordinal);
-        Assert.Contains("levee_idempotency", owner.Ran[0], StringComparison.Ordinal);
+        Assert.Equal(first, owner.Ran);
         Assert.Equal(["Levee's schema up to date", "Oxbow's tables up to date", "no migrations yet", "app and jobs granted"], again.Did);
     }
 
@@ -257,7 +254,7 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
-    public async Task What_the_apps_migrations_make_dev_leaves_to_them_and_one_that_would_make_it_again_is_refused()
+    public async Task What_the_apps_migrations_make_dev_leaves_to_them_and_one_pending_where_dev_made_it_first_is_applied()
     {
         var app = App(tool: null, dotnetEf: true, new DevDatabase.Migration("1_Init", "/app/src/A/A.csproj", AddsLeveeSchema: true, InstallsJobs: true));
         var owner = new Owner(OwnerState.Empty);
@@ -270,10 +267,17 @@ public sealed class DevDatabaseTests : IDisposable
 
         Assert.DoesNotContain("levee_audit", owner.Ran[0], StringComparison.Ordinal);
         Assert.DoesNotContain("Oxbow schema version", owner.Ran[0], StringComparison.Ordinal);
-        var made = new Owner(OwnerState.Empty with { LeveeSchema = true });
-        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(app, made, Connection, "/app", (_, _) => Task.FromResult((0, "")), Ct));
-        Assert.Contains("1_Init makes Levee's schema (AddLeveeSchema)", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: dotnet levee dev --reset-database", refused.Message, StringComparison.Ordinal);
+        // dev made both before the app had a migration: AddLeveeSchema and LeveeJobsSchema.Create make them again harmlessly.
+        var made = new Owner(OwnerState.Empty with { LeveeSchema = true, JobsVersion = Oxbow.OxbowSchema.LatestVersion, JobsGuard = true });
+        var ran = new List<ProcessStartInfo>();
+        var provisioned = await DevDatabase.ProvisionAsync(app, made, Connection, "/app", (start, _) =>
+        {
+            ran.Add(start);
+            made.State = made.State with { Applied = new HashSet<string>(["1_Init"]) };
+            return Task.FromResult((0, ""));
+        }, Ct);
+        Assert.Equal("ef", Assert.Single(ran).ArgumentList[0]);
+        Assert.Contains("1 migration applied", provisioned.Did);
     }
 
     [Fact]

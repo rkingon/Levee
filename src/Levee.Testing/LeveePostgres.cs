@@ -17,7 +17,8 @@ public sealed record LeveePostgresOptions
 
     /// <summary>
     /// Whether Levee's schema is run before <see cref="Migrate"/>, as <c>dotnet levee db schema</c> prints it. Off when the
-    /// app's own migrations add it (<c>migrationBuilder.AddLeveeSchema()</c>), as they do in production.
+    /// app's own migrations add it (<c>migrationBuilder.AddLeveeSchema()</c>), as they do in production; on, they still may,
+    /// since it's made again harmlessly.
     /// </summary>
     public bool LeveeSchema { get; init; } = true;
 
@@ -103,11 +104,10 @@ public sealed class LeveePostgres : IAsyncDisposable
             var role = options.Role;
             var jobsRole = options.Jobs ? options.JobsRole : null;
             // Its roles' password is the test's alone: the container lives as long as the run.
-            var state = await OwnerSetup.StateAsync(owner, options.Schema, ct).ConfigureAwait(false);
             await ExecuteAsync(owner, $"""
                 {OwnerSetup.Roles([role, .. jobsRole is null ? Array.Empty<string>() : [jobsRole]])}
-                {(options.LeveeSchema ? OwnerSetup.LeveeSchema(state, options.Schema) : "")}
-                {(options.Jobs && options.JobsSchema ? OwnerSetup.JobsSchema(state) : "")}
+                {(options.LeveeSchema ? OwnerSetup.LeveeSchema(options.Schema) : "")}
+                {(options.Jobs && options.JobsSchema ? OwnerSetup.JobsSchema() : "")}
                 """, ct).ConfigureAwait(false);
             if (options.Migrate is { } migrate)
             {

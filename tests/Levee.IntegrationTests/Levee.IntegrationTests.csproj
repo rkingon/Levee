@@ -15,4 +15,8 @@
     <!-- An earlier release's DDL, as its own dotnet levee db printed it: what an upgrade starts from. -->
     <None Include="Upgrades/**/*.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- dev's owner steps, as Levee.Testing and dotnet levee dev compile them. -->
+    <Compile Include="../../src/Shared/OwnerSetup.cs" Link="OwnerSetup.cs" />
+  </ItemGroup>
 </Project>
