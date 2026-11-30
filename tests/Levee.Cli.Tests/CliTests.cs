@@ -173,6 +173,89 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task Check_fails_on_a_webs_TypeScript_error_a_listener_reading_what_its_event_doesnt_carry()
+    {
+        var repo = RepoRoot();
+        var packages = Path.Combine(repo, "src", "Levee.Web", "ui", "node_modules");
+        if (NodeMissing() is { } why)
+        {
+            Assert.Skip($"A web's TypeScript is checked with Node.js: {why}.");
+        }
+        if (!Directory.Exists(packages))
+        {
+            var installed = await Processes.RunAsync(new System.Diagnostics.ProcessStartInfo("npm", ["ci", "--no-audit", "--no-fund"]) { WorkingDirectory = Path.GetDirectoryName(packages)! },
+                TimeSpan.FromMinutes(3), TestContext.Current.CancellationToken);
+            Assert.True(installed.Code == 0, installed.Output);
+        }
+        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
+        string Built(string project) => Path.Combine(repo, "src", project, "bin", configuration, "net10.0", $"{project}.dll");
+        var analyzers = Path.Combine(repo, "src", "Levee.Analyzers", "bin", configuration, "netstandard2.0", "Levee.Analyzers.dll");
+        var site = Path.Combine(_dir, "Site");
+        var ui = Directory.CreateDirectory(Path.Combine(site, "ui", "src", "lib")).Parent!.Parent!.FullName;
+        File.WriteAllText(Path.Combine(site, "Site.csproj"), $"""
+            <Project Sdk="Microsoft.NET.Sdk.Web">
+              <Import Project="{repo}/src/Levee/build/Levee.props" />
+              <Import Project="{repo}/src/Levee.Web/build/Levee.Web.props" />
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework><LeveeRole>Web</LeveeRole></PropertyGroup>
+              <ItemGroup>
+                <Reference Include="Levee" HintPath="{Built("Levee")}" />
+                <Reference Include="Levee.Client" HintPath="{Built("Levee.Client")}" />
+                <Reference Include="Levee.Web" HintPath="{Built("Levee.Web")}" />
+                <Analyzer Include="{analyzers}" />
+              </ItemGroup>
+              <Import Project="{repo}/src/Levee/build/Levee.targets" />
+              <Import Project="{repo}/src/Levee.Web/build/Levee.Web.targets" />
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(site, "Program.cs"), """
+            public static class Program { public static void Main() { } }
+
+            public static class SiteEvents { public static readonly Levee.Web.HxEvent<Saved> Saved = new("note-saved"); }
+
+            public sealed record Saved(string Title);
+            """);
+        File.WriteAllText(Path.Combine(ui, "package.json"), """{ "type": "module" }""");
+        File.WriteAllText(Path.Combine(ui, "vite.config.ts"), "export default {};\n");
+        File.WriteAllText(Path.Combine(ui, "tsconfig.json"), """{ "extends": "./.levee/tsconfig.base.json", "include": ["src"] }""");
+        Directory.CreateSymbolicLink(Path.Combine(ui, "node_modules"), packages);
+        var said = Path.Combine(ui, "src", "lib", "said.ts");
+        File.WriteAllText(said, "export const said = (event: DocumentEventMap['note-saved']): string => `Saved ${event.detail.titel}.`;\n");
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"), """<Solution><Project Path="Site/Site.csproj" /></Solution>""");
+
+        var (code, output, _) = await Run(_dir, "check", _dir);
+        var (jsonCode, json, _) = await Run(_dir, "check", _dir, "--json");
+
+        Assert.True(code == 1, output);
+        Assert.Contains("TS2551 (1), a web's TypeScript (tsc --noEmit -p ui/tsconfig.json)", output, StringComparison.Ordinal);
+        Assert.Contains("  Site  Site/ui/src/lib/said.ts:1: Property 'titel' does not exist on type '{ readonly title: string; }'. Did you mean 'title'?", output, StringComparison.Ordinal);
+        Assert.Equal("Not on Levee yet: a web's TypeScript has 1 error. The app is on Levee when this check is green.", output.TrimEnd().Split('\n')[^1].TrimEnd());
+        Assert.Equal(1, jsonCode);
+        using var entries = System.Text.Json.JsonDocument.Parse(json);
+        var finding = Assert.Single(entries.RootElement.EnumerateArray());
+        Assert.Equal(("TS2551", "Site", false), (finding.GetProperty("rule").GetString(), finding.GetProperty("project").GetString(), finding.GetProperty("incomplete").GetBoolean()));
+
+        File.WriteAllText(said, File.ReadAllText(said).Replace("titel", "title", StringComparison.Ordinal));
+        var (green, greenOutput, _) = await Run(_dir, "check", _dir);
+
+        Assert.True(green == 0, greenOutput);
+        Assert.Equal("No LEVEE findings in 1 projects.", greenOutput.Trim());
+    }
+
+    private static string? NodeMissing()
+    {
+        try
+        {
+            using var node = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("node", "--version") { RedirectStandardOutput = true, UseShellExecute = false })!;
+            node.WaitForExit();
+            return node.ExitCode == 0 ? null : $"node --version exited {node.ExitCode}";
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return "Node.js isn't on the PATH";
+        }
+    }
+
+    [Fact]
     public async Task Check_builds_apart_from_the_bin_and_obj_a_running_dev_builds_into_and_reads_nothing_of_theirs()
     {
         var repo = RepoRoot();
@@ -1038,6 +1121,23 @@ public sealed class CheckTests
             Assert.Single(Levee.Cli.Check.Parse(Output)));
         Assert.StartsWith("This web's script rules (LEVEE026, LEVEE028 to LEVEE033) didn't run: they run on Node.js", Levee.Cli.Check.ScriptsUnchecked(Output), StringComparison.Ordinal);
         Assert.Null(Levee.Cli.Check.ScriptsUnchecked(Output.Split('\n')[0]));
+    }
+
+    [Fact]
+    public void A_webs_TypeScript_errors_are_findings_of_a_complete_analysis_not_a_broken_build()
+    {
+        const string Output = """
+            /app/src/App.Site/ui/src/elements/x-saved.ts(6,39): error TS2551: Property 'titel' does not exist on type '{ readonly title: string; }'. Did you mean 'title'? [/app/src/App.Site/App.Site.csproj]
+            /app/src/App.Site/ui/tsconfig.json: error TS18003: No inputs were found in config file. [/app/src/App.Site/App.Site.csproj]
+            """;
+
+        Assert.Equal([
+            new Levee.Cli.Check.Finding("TS2551", "App.Site", "/app/src/App.Site/ui/src/elements/x-saved.ts", 6,
+                "Property 'titel' does not exist on type '{ readonly title: string; }'. Did you mean 'title'?"),
+            new Levee.Cli.Check.Finding("TS18003", "App.Site", "/app/src/App.Site/ui/tsconfig.json", null, "No inputs were found in config file."),
+        ], Levee.Cli.Check.Parse(Output));
+        Assert.Null(Levee.Cli.Check.Unfinished(succeeded: false, Output));
+        Assert.Empty(Levee.Cli.Check.Broken(Output));
     }
 
     [Fact]

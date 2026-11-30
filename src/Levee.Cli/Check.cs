@@ -202,9 +202,14 @@ internal static partial class Check
         }
         // An agent reads the last line as the verdict: a suppression is a rule still broken, so it's never "done".
         List<string> why = [];
-        if (distinct.Count > 0)
+        var typed = distinct.Count(f => TypeScript(f.Rule));
+        if (distinct.Count > typed)
         {
-            why.Add($"{distinct.Count} rule{(distinct.Count == 1 ? " is" : "s are")} still broken");
+            why.Add($"{distinct.Count - typed} rule{(distinct.Count - typed == 1 ? " is" : "s are")} still broken");
+        }
+        if (typed > 0)
+        {
+            why.Add($"a web's TypeScript has {typed} error{(typed == 1 ? "" : "s")}");
         }
         if (broken.Count > 0)
         {
@@ -315,12 +320,12 @@ internal static partial class Check
     {
         foreach (var rule in findings.GroupBy(f => f.Rule))
         {
-            var hint = $" (dotnet levee explain {rule.Key})";
-            await output.WriteLineAsync($"{rule.Key} ({rule.Count()}){hint}");
+            var hint = TypeScript(rule.Key) ? "" : $" (dotnet levee explain {rule.Key})";
+            await output.WriteLineAsync($"{rule.Key} ({rule.Count()}){(TypeScript(rule.Key) ? ", a web's TypeScript (tsc --noEmit -p ui/tsconfig.json)" : hint)}");
             foreach (var f in rule)
             {
                 var where = f.File is null ? "" : $"{Path.GetRelativePath(root, f.File)}{(f.Line is { } line ? $":{line}" : "")}: ";
-                var message = f.Message.EndsWith(hint, StringComparison.Ordinal) ? f.Message[..^hint.Length] : f.Message;
+                var message = hint.Length > 0 && f.Message.EndsWith(hint, StringComparison.Ordinal) ? f.Message[..^hint.Length] : f.Message;
                 await output.WriteLineAsync(f.Suppressed is { } reason
                     ? $"  {f.Project}  {where}{message}{Environment.NewLine}      suppressed: {reason}"
                     : $"  {f.Project}  {where}{message}");
@@ -394,7 +399,9 @@ internal static partial class Check
     [GeneratedRegex(@"warning LeveeWebScripts: (?<message>.*?)" + Project)]
     private static partial Regex ScriptsWarning();
 
-    /// <summary>The LEVEE errors in a build's output, one per diagnostic however often the build repeats it.</summary>
+    private static bool TypeScript(string rule) => rule.StartsWith("TS", StringComparison.Ordinal);
+
+    /// <summary>The LEVEE errors and a web's TypeScript errors in a build's output, one per diagnostic however often the build repeats it.</summary>
     internal static IEnumerable<Finding> Parse(string buildOutput) =>
         buildOutput.Split('\n')
             .Select(line => Diagnostic().Match(line.Trim()))
@@ -441,10 +448,11 @@ internal static partial class Check
     // A multi-target project's diagnostics name it with the target they came from: [App.csproj::TargetFramework=net10.0].
     private const string Project = @"\s*\[(?<project>[^\]]+?\.csproj)(?:::[^\]]*)?\]$";
 
-    [GeneratedRegex(@"\berror (?!LEVEE)[A-Z]+\d+:.*?" + Project)]
+    [GeneratedRegex(@"\berror (?!LEVEE|TS\d)[A-Z]+\d+:.*?" + Project)]
     private static partial Regex OtherError();
 
-    [GeneratedRegex(@"^(?:(?<file>[^:(]+(?::[^:(]+)?)(?:\((?<line>\d+),\d+\))?\s*:\s*)?error (?<rule>LEVEE\d+): (?<message>.*?)" + Project)]
+    // A web's TypeScript errors (Levee.Web's LeveeWebCheckTypes) are findings beside Levee's: the web's scripts are the app's code.
+    [GeneratedRegex(@"^(?:(?<file>[^:(]+(?::[^:(]+)?)(?:\((?<line>\d+),\d+\))?\s*:\s*)?error (?<rule>LEVEE\d+|TS\d+): (?<message>.*?)" + Project)]
     private static partial Regex Diagnostic();
 
     // MSBuild's canonical error, with or without a code: "file(1,2): error CA1822:", "CSC : error CS0006:", "error MSB1009:".

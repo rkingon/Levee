@@ -8,7 +8,8 @@ namespace Levee.Cli.Tests;
 /// packed from this build, under the scaffold's own warnings as errors: two webs (one public) and the shared project, a live
 /// page in each over a subscription the app adds after them, LEVEE027 holding a shared element a web shows, and the webs'
 /// page tests passing against a stubbed platform, a push among them. With Node.js and pnpm (or corepack), the webs' one install at the app's root as dev makes it, then a
-/// web's Vite build as its publish makes it: the shared element a chunk of its own, the scripts typechecked.
+/// web's Vite build as its publish makes it: the shared element a chunk of its own, the scripts typechecked, and a listener
+/// misspelling what its event carries failing the build and the publish.
 /// </summary>
 [Collection(ScaffoldBuilds.Name)]
 public sealed class ScaffoldWebTests : IDisposable
@@ -23,12 +24,13 @@ public sealed class ScaffoldWebTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    internal const int Timeout = 35 * 60_000;
+    internal const int Timeout = 40 * 60_000;
 
     // Generous for a cold runner, which restores what the machine's cache lacks, and installs the webs' packages from the registry.
     internal static Steps Plan() => new(Timeout,
         ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(10)), ("web tests", TimeSpan.FromMinutes(3)),
-        ("pnpm install", TimeSpan.FromMinutes(3)), ("rebuild", TimeSpan.FromMinutes(2)), ("vite build", TimeSpan.FromMinutes(3)), ("tsc", TimeSpan.FromMinutes(1)));
+        ("pnpm install", TimeSpan.FromMinutes(3)), ("rebuild", TimeSpan.FromMinutes(2)), ("vite build", TimeSpan.FromMinutes(3)),
+        ("mistyped build", TimeSpan.FromMinutes(2)), ("mistyped vite build", TimeSpan.FromMinutes(2)));
 
     private readonly Steps _steps = Plan();
 
@@ -138,13 +140,36 @@ public sealed class ScaffoldWebTests : IDisposable
         Assert.True(rebuilt.Code == 0, rebuilt.Output);
         Assert.DoesNotContain("LeveeWebScripts", rebuilt.Output, StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(admin, "obj", Configuration, "net10.0", "levee-web-scripts.checked")), rebuilt.Output);
+        // Its scripts and the shared project's typechecked by the same build, against the events it wrote.
+        Assert.True(File.Exists(Path.Combine(admin, "obj", Configuration, "net10.0", "levee-web-types.checked")), rebuilt.Output);
         var vite = await Processes.DotnetAsync(admin, ["msbuild", "-t:LeveeWebBuildUi", $"-p:Configuration={Configuration}", "-nologo", "-v:m", "-nodeReuse:false"], _steps.Next("vite build"), Ct);
         Assert.True(vite.Code == 0, vite.Output);
         var manifest = await File.ReadAllTextAsync(Path.Combine(admin, "wwwroot", "dist", ".vite", "manifest.json"), Ct);
         Assert.Contains("Acme.Billing.Web/ui/src/elements/acme-time.ts", manifest, StringComparison.Ordinal);
-        var tsc = await Processes.RunAsync(new ProcessStartInfo("node", ["node_modules/typescript/bin/tsc", "--noEmit", "-p", "tsconfig.json"]) { WorkingDirectory = Path.Combine(admin, "ui") },
-            _steps.Next("tsc"), Ct);
-        Assert.True(tsc.Code == 0, tsc.Output);
+
+        // An event the web raises, and an element's listener misspelling what it carries: the trial's toast showed "undefined".
+        await File.WriteAllTextAsync(Path.Combine(admin, "AdminEvents.cs"), """
+            using Levee.Web;
+
+            namespace Acme.Billing.Admin;
+
+            public static class AdminEvents
+            {
+                public static readonly HxEvent<Saved> Saved = new("admin-saved");
+            }
+
+            public sealed record Saved(string Title);
+            """, Ct);
+        var element = Directory.GetFiles(Path.Combine(admin, "ui", "src", "elements"), "*-count.ts").Single();
+        await Edit(element, "this.on(field, 'input', show);", "this.on(field, 'input', show);\n    this.on(document, 'admin-saved', (event) => { output.textContent = event.detail.titel; });");
+        var mistyped = await Processes.DotnetAsync(admin, ["build", "-c", Configuration, "--no-restore", "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], _steps.Next("mistyped build"), Ct,
+            new Dictionary<string, string> { ["NUGET_PACKAGES"] = Path.Combine(_dir, "restored") });
+        Assert.NotEqual(0, mistyped.Code);
+        Assert.Matches(@"-count\.ts\(\d+,\d+\): error TS2551: Property 'titel' does not exist on type '\{ readonly title: string; \}'\. Did you mean 'title'\?", mistyped.Output);
+        var unshipped = await Processes.DotnetAsync(admin, ["msbuild", "-t:LeveeWebBuildUi", $"-p:Configuration={Configuration}", "-nologo", "-v:m", "-nodeReuse:false"], _steps.Next("mistyped vite build"), Ct);
+        Assert.NotEqual(0, unshipped.Code);
+        Assert.Contains("error TS2551: Property 'titel' does not exist", unshipped.Output, StringComparison.Ordinal);
+        Assert.Contains("This web's TypeScript has the errors above, so its Vite build didn't run.", unshipped.Output, StringComparison.Ordinal);
     }
 
     private static ProcessStartInfo Command(IReadOnlyList<string> command, string directory)

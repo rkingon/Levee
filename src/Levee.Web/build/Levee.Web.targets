@@ -81,6 +81,42 @@
     </ItemGroup>
   </Target>
 
+  <!--
+    The web's TypeScript checked by dotnet build, so by dotnet levee check too: tsc, no emit, over ui/tsconfig.json with the
+    web's own TypeScript, each error TypeScript's (file(line,col): error TSnnnn), no LEVEE id. After the compile, so a
+    listener is held to the events it has just written (ui/.levee/events.d.ts), and run again only when what tsc reads
+    changed. Off, and quiet without Node.js or packages, as the script rules are, whose warning already says so; a web
+    with its packages but no TypeScript or no tsconfig.json is warned it didn't run.
+  -->
+  <Target Name="LeveeWebCheckTypes" AfterTargets="LeveeWebEvents" DependsOnTargets="_LeveeWebScripts;_LeveeWebTyped"
+          Condition="'$(_LeveeWebIsWeb)' == 'true' and '$(LeveeWebCheckScripts)' != 'false' and '$(RunAnalyzers)' != 'false' and '$(DesignTimeBuild)' != 'true'"
+          Inputs="@(_LeveeWebScript);@(_LeveeWebTyped)" Outputs="$(IntermediateOutputPath)levee-web-types.checked">
+    <Exec Command="node --version" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="_LeveeWebTypesNode" />
+    </Exec>
+    <Exec Condition="'$(_LeveeWebTypesNode)' == '0'" Command="node &quot;$(_LeveeWebPackageUi)types.js&quot; &quot;$(LeveeWebUi)&quot;" ConsoleToMSBuild="true"
+          IgnoreExitCode="true" EnvironmentVariables="NO_COLOR=1" ContinueOnError="ErrorAndContinue" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_LeveeWebTypesSaid" />
+      <Output TaskParameter="ExitCode" PropertyName="_LeveeWebTypesExit" />
+    </Exec>
+    <Warning Code="LeveeWebScripts" Condition="'$(_LeveeWebTypesExit)' == '3'" Text="This web's TypeScript check (tsc --noEmit) didn't run: $(_LeveeWebTypesSaid)" />
+    <Error Condition="'$(_LeveeWebTypesExit)' != '' and '$(_LeveeWebTypesExit)' != '0' and '$(_LeveeWebTypesExit)' != '1' and '$(_LeveeWebTypesExit)' != '3' and '$(_LeveeWebTypesExit)' != '4'"
+           Text="This web's TypeScript check (tsc --noEmit) couldn't run: $(_LeveeWebTypesSaid)" ContinueOnError="ErrorAndContinue" />
+    <Touch Files="$(IntermediateOutputPath)levee-web-types.checked" AlwaysCreate="true" Condition="'$(_LeveeWebTypesExit)' == '0'" />
+    <Delete Files="$(IntermediateOutputPath)levee-web-types.checked" Condition="'$(_LeveeWebTypesExit)' != '0'" />
+    <ItemGroup>
+      <FileWrites Include="$(IntermediateOutputPath)levee-web-types.checked" />
+    </ItemGroup>
+  </Target>
+
+  <!-- What tsc reads beside the scripts: the web's tsconfig and packages, and what its build copied and wrote into ui/.levee. -->
+  <Target Name="_LeveeWebTyped">
+    <ItemGroup>
+      <_LeveeWebTyped Include="$(LeveeWebUi)/tsconfig.json;$(LeveeWebUi)/package.json;$(_LeveeWebPackageUi)types.js" />
+      <_LeveeWebTyped Include="$(_LeveeWebLevee)*.d.ts;$(_LeveeWebLevee)*.json;$(_LeveeWebLevee)runtime/**/*.ts" />
+    </ItemGroup>
+  </Target>
+
   <!-- What LeveeWebCheckScripts reads: the scripts under the web's ui/src and each shared Web project's. -->
   <Target Name="_LeveeWebScripts" DependsOnTargets="_LeveeWebShared">
     <ItemGroup>
@@ -225,6 +261,16 @@
     </Exec>
     <Error Condition="'$(_LeveeWebViteExit)' != '0'"
            Text="$(LeveeWebUi) has no node_modules/vite after its install, so the web's Vite can't build. Fix: add vite to ui/package.json's devDependencies ($(_LeveeWebManager) add -D vite in ui/) and commit the lockfile." />
+    <!-- Vite strips types without checking them: what ships has passed tsc, each error TypeScript's at its file and line. -->
+    <Exec Command="node &quot;$(_LeveeWebPackageUi)types.js&quot; &quot;$(LeveeWebUi)&quot;" ConsoleToMSBuild="true" IgnoreExitCode="true" EnvironmentVariables="NO_COLOR=1"
+          StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_LeveeWebTypesSaid" />
+      <Output TaskParameter="ExitCode" PropertyName="_LeveeWebTypesExit" />
+    </Exec>
+    <Error Condition="'$(_LeveeWebTypesExit)' == '1'"
+           Text="This web's TypeScript has the errors above, so its Vite build didn't run. Fix: each is TypeScript's, at its file and line (dotnet build says them too)." />
+    <Error Condition="'$(_LeveeWebTypesExit)' != '0' and '$(_LeveeWebTypesExit)' != '1'"
+           Text="This web's TypeScript check (tsc --noEmit), which its Vite build waits on, didn't run: $(_LeveeWebTypesSaid)" />
     <Exec Command="node &quot;$(_LeveeWebVite)&quot; build" WorkingDirectory="$(LeveeWebUi)"
           EnvironmentVariables="NO_COLOR=1;LEVEE_WEB_ROOT=$(MSBuildProjectDirectory)/wwwroot" />
   </Target>
