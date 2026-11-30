@@ -35,7 +35,8 @@ the same point and read back with `IBilledSends`.
   status, unsent (a handler of the app's answered it before the wire, from its cache), or failed with Levee's code (a
   cancellation included), and whether it may have reached the vendor. One record is one send: the last handler before
   the wire refuses a handler of the provider's handing one attempt to it twice, and holds the send id as it holds the key.
-  What's held is one recorded call per attempt, its send id on every physical request of it: .NET's own handler, beneath
+  What's held is one record per logical call (its attempts before the wire included), its send id on every physical
+  request of it, which a vendor sees where the action names a `SendIdHeader`: .NET's own handler, beneath
   every handler Levee counts, resends a bodyless request on a new connection after a pooled one closed before answering,
   and a test with a server that does so holds both requests to the one id. The docs say to reconcile a vendor's bill by
   send id, and name a vendor billing that resend twice under one id as the one case the record can't prevent.

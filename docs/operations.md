@@ -248,8 +248,9 @@ connections while it runs; a test of the handler alone takes a fake of the inter
 
 ## Your choice
 
-`IAccessPolicy` decides who may run what, once, before the unit of work opens; an `IAdmission` is a check that needs the
-transaction (a membership row, a lease). Both live where the app composes, and declare what they refuse with
+`IAccessPolicy` decides who may run what, once, before the unit of work opens, where the app composes; an `IAdmission`
+is a check that needs the transaction (a membership row, a lease): one that reads through a port lives in Application,
+registered by Composition, and one that reads nothing of the app's in Composition. Both declare what they refuse with
 (`[Refuses]`). Everything else about the pipeline is Levee's.
 
 ## Not here

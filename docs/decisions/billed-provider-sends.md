@@ -12,11 +12,12 @@ the operation's scope and principal; after it, its outcome (answered with a stat
 reached the vendor). The app reads them back through `IBilledSends`, held to its scope. The send id goes to the vendor in
 the action's `SendIdHeader`, where it names one. Levee sends a billed action again within the call only after an attempt
 that failed before the wire; one handed to the wire is answered, transient, for its caller to decide. `Billed` goes on
-any kind, `ByKey` included. No rule. What's held is one recorded call per attempt, its send id the same on every
-physical request of it: beneath every handler, .NET's own handler sends a request without a body again on a new
-connection when a pooled one closed before answering, which Levee can't turn off, and the vendor then receives one
-attempt twice under one send id. Reconciliation matches the vendor's bill by send id; a vendor that bills a transport's
-resend twice under one id is the one case the record can't prevent.
+any kind, `ByKey` included. No rule. The ledger keeps one row per logical call, its attempts before the wire included,
+under one send id that's the same on every physical request of it: beneath every handler, .NET's own handler sends a
+request without a body again on a new connection when a pooled one closed before answering, which Levee can't turn off,
+and the vendor then receives one attempt twice under one send id. Reconciliation matches the vendor's receipts by send
+id, which needs the action's `SendIdHeader` (without it the vendor never sees the id); a vendor that bills a
+transport's resend twice under one id is the one case the record can't prevent.
 
 **Why:** In alpha.4.1 the record was the app's: an internal operation of its own, dispatched from Composition before the
 call. Leaving it out compiled, and so did writing it after the vendor answered: in the alpha.5 trial one agent recorded

@@ -233,7 +233,9 @@ whatever a handler of the app's made of it for the caller (a cache's fallback af
 record is one send: a handler of the provider's that hands an attempt to the wire a second time, or changes its send id,
 is refused there, before it leaves. Beneath every handler, .NET's own handler sends a request without a body again on a
 new connection when a pooled one closed before answering, which Levee can't turn off: the vendor then receives one
-attempt twice, both carrying its one send id. So reconcile the vendor's bill against the record by send id; a vendor
+attempt twice, both carrying its one send id. The record is one row per call, its attempts before the wire included.
+So reconcile the vendor's receipts against it by send id, which the vendor sees only where the action names a
+`SendIdHeader`; a vendor
 that bills a transport's resend twice under one id is the one case the record can't prevent. The operation's rollback takes neither with it, and a process that stops
 mid-send leaves its record with no outcome, read back as `BilledOutcome.Unknown` that may have reached the vendor. The
 send id is the call's id in the logs, and goes to the vendor in `SendIdHeader` where the action names one.
