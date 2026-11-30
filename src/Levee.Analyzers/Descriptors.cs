@@ -434,7 +434,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebBudget = Rule(
         "LEVEE034", "A page's script stays within its budget",
-        "{0} loads {1} KB of script, gzipped ({2}), over the web's {3} KB budget: a web renders on the server, so script that grows is the client rendering. Fix: move the work to the server (a fragment htmx swaps, a value the server computes), or split the element so a page loads only what it shows; raise the budget (levee({{ scriptBudget: n }})) only for what has to run in the browser",
+        "{0} loads {1} KB of script, gzipped, over the web's {2} KB budget: {3}. A page loads every element its markup, its layouts, the components it renders and the fragments it loads show, and a web renders on the server, so script that grows is the client rendering. Fix: a web that has to run it in the browser raises its budget, levee({{ scriptBudget: n }}) in ui/vite.config.ts; otherwise move the heavy element to a page of its own, so only that page loads it, or use a lighter library",
         Vite);
 
     public static readonly DiagnosticDescriptor HtmxByHand = Rule(

@@ -1118,15 +1118,22 @@ document.addEventListener('levee:toast', show, { signal });
 
 ## LEVEE034: A page's script stays within its budget
 
-A web renders on the server; its script enhances. A page's script is its entry (`src/main.ts`, the runtime and htmx) and the
-chunks its tags load (its own markup's and its layout's), gzipped; over the budget (`levee({ scriptBudget: 40 })`, in KB),
-the build fails, since script that keeps growing is the client rendering. The budget is the web's to raise for what must
-run in the browser. Raised by Levee's Vite plugin alone, as `vite build` (and so `dotnet publish`) runs: a page's size is
-its bundle's, which `dotnet build` doesn't make, so a green `dotnet build` or `dotnet levee check` says nothing of it.
+A web renders on the server; its script enhances. A page's script is its entry (`src/main.ts`, the runtime and htmx) and
+the chunk of every element it shows, gzipped. What it shows is more than its own markup: its layouts, every component
+it renders (`<NoteList />`, the web's or its shared project's) and every fragment it loads
+(`<HxRegion Get="@NoteActivity.For(Team)">`, an `HxForm` or `HxButton` posting to one, a URL it renders), and theirs in
+turn, since each lands on the same page. Over the budget (`levee({ scriptBudget: 40 })`, in KB), the build fails,
+naming the page, its total and its heaviest tags with what brings each in (`<x-chart> 46.5 KB (fragment NoteActivity)`),
+since script that keeps growing is the client rendering. Raised by Levee's Vite plugin alone, as `vite build` (and so `dotnet publish`) runs: a page's size is its
+bundle's, which `dotnet build` doesn't make, so a green `dotnet build` or `dotnet levee check` says nothing of it.
+
+The wrong shape is a heavy library on a page that didn't mean to carry it: a list's fragment that grew a chart puts the
+chart's 50 KB on every page that loads the list. The right one is the element on a page of its own, so only that page
+loads it, or a lighter library; a web that has to draw it in the browser raises its budget:
 
 ```ts
 // vite.config.ts: a web with a chart that has to draw in the browser
-export default defineConfig({ plugins: [levee({ scriptBudget: 60 }), tailwindcss()] });
+export default defineConfig({ plugins: [levee({ scriptBudget: 80 }), tailwindcss()] });
 ```
 
 ## LEVEE035: htmx is wired by Levee.Web's components, to typed fragments

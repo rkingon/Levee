@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
-import { checkBudget, checkCssImport, checkModule, className, format, rules, tagsIn } from '../checks.js';
+import { checkBudget, checkCssImport, checkModule, className, format, pageTags, rules, tagsIn } from '../checks.js';
 
 const element = (tag, body) => checkModule(body, `src/elements/${tag}.ts`, { element: tag });
 const module = (body, what = {}) => checkModule(body, 'src/lib/money.ts', what);
@@ -189,11 +189,76 @@ describe('LEVEE034: a page over its budget', () => {
     { fileName: 'assets/x-chart.js', size: 12 * 1024, imports: ['assets/shared.js'], tag: 'x-chart', entry: false },
     { fileName: 'assets/x-money.js', size: 1024, imports: [], tag: 'x-money', entry: false },
   ];
+  const razor = (files) => Object.entries(files).map(([file, text]) => ({ file, text }));
+  const over = (pages) => checkBudget(chunks, pages, 40).map((p) => [rules[p.rule].id, p.file, p.args[1], p.args[3]]);
+  const layout = { 'Components/App.razor': '<html><body><SiteHeader /><Routes /></body></html>', 'Components/SiteHeader.razor': '<header><x-money></x-money></header>' };
+
   it('fires for the page whose tags load too much', () => {
-    const found = checkBudget(chunks, [{ file: 'Pages/Chart.razor', tags: ['x-chart'] }, { file: 'Pages/Money.razor', tags: ['x-money'] }], 40);
-    assert.deepEqual(found.map((p) => [rules[p.rule].id, p.file, p.args[1]]), [['LEVEE034', 'Pages/Chart.razor', '44.0']]);
+    assert.deepEqual(over([{ file: 'Pages/Chart.razor', tags: [{ tag: 'x-chart', via: [] }] }, { file: 'Pages/Money.razor', tags: [{ tag: 'x-money', via: [] }] }]), [
+      ['LEVEE034', 'Pages/Chart.razor', '44.0', 'the entry 32.0 KB, <x-chart> 12.0 KB (its own markup)'],
+    ]);
   });
-  it("doesn't fire within it", () => assert.deepEqual(checkBudget(chunks, [{ file: 'Pages/Money.razor', tags: ['x-money'] }], 40), []));
+
+  it("fires for a page whose region's fragment carries the heavy element, naming the fragment", () => {
+    const pages = pageTags(razor({
+      ...layout,
+      'Pages/Activity.razor': '@page "/{team}/activity"\n<HxRegion Get="@NoteActivity.For(Team)"><p>Counting...</p></HxRegion>',
+      'NoteActivity.razor': '@attribute [Fragment("/{team}/notes/activity")]\n@* <x-other> in a comment is no tag *@\n<x-chart data-points="@Points"><canvas></canvas></x-chart>',
+    }));
+    assert.deepEqual(over(pages), [
+      ['LEVEE034', 'Pages/Activity.razor', '45.0', 'the entry 32.0 KB, <x-chart> 12.0 KB (fragment NoteActivity), <x-money> 1.0 KB (layout App > component SiteHeader)'],
+    ]);
+  });
+
+  it('fires through a component and the fragment its region loads, and a form posting to one', () => {
+    const pages = pageTags(razor({
+      'Pages/Dashboard.razor': '@page "/dashboard"\n<Panel Team="@Team" />',
+      'Panel.razor': '<section><HxRegion Get="@Sales.For(Team)" /></section>',
+      'Sales.razor': '@attribute [Fragment("/{team}/sales")]\n<Levee.Web.HxRegion Get="@SalesChart.For(Team)" />',
+      'SalesChart.razor': '@attribute [Fragment("/{team}/sales/chart")]\n<x-chart></x-chart>',
+      'Pages/Order.razor': '@page "/order"\n<HxForm Post="@SaveOrder.For(Team)"></HxForm>',
+      'SaveOrder.razor': '@attribute [Fragment("/{team}/order", Method = FragmentMethod.Post)]\n<x-chart></x-chart>',
+    }));
+    assert.deepEqual(over(pages), [
+      ['LEVEE034', 'Pages/Dashboard.razor', '44.0', 'the entry 32.0 KB, <x-chart> 12.0 KB (component Panel > fragment Sales > fragment SalesChart)'],
+      ['LEVEE034', 'Pages/Order.razor', '44.0', 'the entry 32.0 KB, <x-chart> 12.0 KB (fragment SaveOrder)'],
+    ]);
+  });
+
+  it("follows a fragment's URL its code-behind makes, and a shared project's component", () => {
+    const pages = pageTags(
+      razor({ 'Pages/Home.razor': '@page "/"\n<HxRegion Get="@Url" />\n@code { FragmentUrl Url => Trend.For(); }', 'Trend.razor': '<Shared.Spark />' }),
+      razor({ '../App.Web/Spark.razor': '<x-chart></x-chart>' }),
+    );
+    assert.deepEqual(pages, [{ file: 'Pages/Home.razor', tags: [{ tag: 'x-chart', via: [{ name: 'Trend', kind: 'fragment' }, { name: 'Spark', kind: 'component' }] }] }]);
+  });
+
+  it('terminates on a cycle of fragments and components', () => {
+    const pages = pageTags(razor({
+      'Pages/Loop.razor': '@page "/loop"\n<HxRegion Get="@Ping.For()" />',
+      'Ping.razor': '<HxButton Post="@Pong.For()">Pong</HxButton><x-money></x-money>',
+      'Pong.razor': '<Ping /><HxRegion Get="@Ping.For()" /><Pages.Loop />',
+    }));
+    assert.deepEqual(pages, [{ file: 'Pages/Loop.razor', tags: [{ tag: 'x-money', via: [{ name: 'Ping', kind: 'fragment' }] }] }]);
+  });
+
+  it("doesn't fire within it, nor for a page that loads no heavy element", () => {
+    const pages = pageTags(razor({
+      ...layout,
+      'Pages/Notes.razor': '@page "/notes"\n<HxRegion Get="@NoteList.For(Team)"><NoteList /></HxRegion>\n@code { IReadOnlyList<SalesChart> charts = []; }',
+      'NoteList.razor': '@attribute [Fragment("/notes/list")]\n<ul><li><x-money></x-money></li></ul>',
+      'SalesChart.razor': '<x-chart></x-chart>',
+    }));
+    assert.deepEqual(over(pages), []);
+    assert.deepEqual(checkBudget(chunks, [{ file: 'Pages/Money.razor', tags: [{ tag: 'x-money', via: [] }] }], 40), []);
+  });
+
+  it('names the three heaviest and counts the rest', () => {
+    const many = ['x-a', 'x-b', 'x-c', 'x-d'].map((tag, i) => ({ fileName: `assets/${tag}.js`, size: (4 + i) * 1024, imports: [], tag, entry: false }));
+    const [problem] = checkBudget([chunks[0], chunks[1], ...many], [{ file: 'P.razor', tags: many.map((c) => ({ tag: c.tag, via: [] })) }], 40);
+    assert.equal(problem.args[3], 'the entry 32.0 KB, <x-d> 7.0 KB (its own markup), <x-c> 6.0 KB (its own markup), <x-b> 5.0 KB (its own markup), 1 more');
+    assert.match(format(problem), /^P\.razor\(1,1\): error LEVEE034: P\.razor loads 54\.0 KB of script, gzipped, over the web's 40 KB budget: the entry 32\.0 KB, <x-d> .*Fix: a web that has to run it in the browser raises its budget/);
+  });
 });
 
 describe('messages', () => {

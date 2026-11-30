@@ -213,7 +213,8 @@ public sealed class MessageTests
         Assert.StartsWith("Fix: add ui/src/elements/{0}.ts (in the app's shared Web project when more than one web shows it), export default class {2} extends LeveeElement", Fix("LEVEE027", "nothing ever defines it"), StringComparison.Ordinal);
         Assert.Contains("connected(signal)", Fix("LEVEE028"), StringComparison.Ordinal);
         Assert.Contains("this.on({1}, 'type', listener)", Fix("LEVEE033"), StringComparison.Ordinal);
-        Assert.Contains("levee({{ scriptBudget: n }})", Fix("LEVEE034"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: a web that has to run it in the browser raises its budget, levee({{ scriptBudget: n }}) in ui/vite.config.ts", Fix("LEVEE034"), StringComparison.Ordinal);
+        Assert.Contains("move the heavy element to a page of its own, so only that page loads it, or use a lighter library", Fix("LEVEE034"), StringComparison.Ordinal);
     }
 
     [Fact]

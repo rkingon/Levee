@@ -14,7 +14,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { normalizePath, searchForWorkspaceRoot } from 'vite';
-import { checkBudget, checkCssImport, checkModule, format, own, scriptOf, sharedProjects, tagsIn, uis } from './checks.js';
+import { checkBudget, checkCssImport, checkModule, format, own, pageTags, scriptOf, sharedProjects, uis } from './checks.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -26,7 +26,7 @@ const sharedElements = 'virtual:levee/shared-elements';
 
 /**
  * @param {{ scriptBudget?: number }} [options] `scriptBudget`: the most script, in KB gzipped, one page may load (its
- * entry and the elements its tags load), 40 unless the web says otherwise.
+ * entry and the elements its tags load, through its layouts, components and fragments), 40 unless the web says otherwise.
  * @returns {import('vite').Plugin[]}
  */
 export default function levee(options = {}) {
@@ -158,20 +158,10 @@ function elementFiles(project) {
     .map((name) => join(dir, name));
 }
 
-/**
- * Each page's tags: a component's own markup's and its layout's. A layout (a component with @Body, or the root with <html>)
- * is on every page, so its tags are added to each, and so are a shared project's, whose components any page may show.
- */
-function pages(root, shared) {
-  const markup = razor(resolve(root, '..'));
-  const everywhere = [
-    ...markup.filter((m) => /@Body\b|<html[\s>]/.test(m.text)).flatMap((m) => tagsIn(m.text)),
-    ...shared.flatMap((project) => razor(project)).flatMap((m) => tagsIn(m.text)),
-  ];
-  return markup.filter((m) => /^@page\b/m.test(m.text)).map((m) => ({ file: m.file, tags: [...new Set([...tagsIn(m.text), ...everywhere])] }));
-}
+/** Each page's tags, through its layouts, the components it renders and the fragments it loads, the shared projects' too. */
+const pages = (root, shared) => pageTags(razor(resolve(root, '..')), shared.flatMap((project) => razor(project)));
 
-/** A project's .razor files and their text. */
+/** A project's .razor files, each with its code-behind's text (X.razor.cs), where a fragment's URL may be made. */
 function razor(project) {
   const files = [];
   const read = (dir) => {
@@ -183,7 +173,10 @@ function razor(project) {
     }
   };
   if (existsSync(project)) read(project);
-  return files.map((file) => ({ file: relative(process.cwd(), file), text: readFileSync(file, 'utf8') }));
+  return files.map((file) => ({
+    file: relative(process.cwd(), file),
+    text: readFileSync(file, 'utf8') + (existsSync(`${file}.cs`) ? `\n${readFileSync(`${file}.cs`, 'utf8')}` : ''),
+  }));
 }
 
 /** Started by the host (LEVEE_HOST_PID): Vite exits when the host does, however it died, so none is left behind. */
