@@ -256,42 +256,105 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
-    public async Task Check_builds_apart_from_the_bin_and_obj_a_running_dev_builds_into_and_reads_nothing_of_theirs()
+    public async Task Check_builds_apart_from_the_bin_and_obj_a_running_dev_builds_into_and_reads_nothing_of_theirs_or_their_references()
     {
         var repo = RepoRoot();
         var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
         var analyzers = Path.Combine(repo, "src", "Levee.Analyzers", "bin", configuration, "netstandard2.0", "Levee.Analyzers.dll");
-        var site = Path.Combine(_dir, "Site");
-        Directory.CreateDirectory(Path.Combine(site, "wwwroot"));
-        // A web, whose static web assets are what a running watch held when check built beside it.
-        File.WriteAllText(Path.Combine(site, "Site.csproj"), $"""
-            <Project Sdk="Microsoft.NET.Sdk.Web">
-              <Import Project="{repo}/src/Levee/build/Levee.props" />
-              <PropertyGroup><TargetFramework>net10.0</TargetFramework><LeveeRole>Adapter</LeveeRole></PropertyGroup>
-              <ItemGroup>
-                <Reference Include="Levee" HintPath="{Path.Combine(AppContext.BaseDirectory, "Levee.dll")}" />
-                <Analyzer Include="{analyzers}" />
-              </ItemGroup>
-              <Import Project="{repo}/src/Levee/build/Levee.targets" />
-            </Project>
-            """);
-        File.WriteAllText(Path.Combine(site, "Program.cs"), "public static class Program { public static void Main() { } }");
-        File.WriteAllText(Path.Combine(site, "wwwroot", "site.css"), "body { margin: 0; }");
-        File.WriteAllText(Path.Combine(_dir, "App.slnx"), """<Solution><Project Path="Site/Site.csproj" /></Solution>""");
+        string Project(string name, string sdk, string role, params string[] references)
+        {
+            var dir = Path.Combine(_dir, name);
+            Directory.CreateDirectory(Path.Combine(dir, "wwwroot"));
+            var items = string.Concat(references.Select(r => $"""<ProjectReference Include="../{r}/{r}.csproj" />"""));
+            File.WriteAllText(Path.Combine(dir, $"{name}.csproj"), $"""
+                <Project Sdk="{sdk}">
+                  <Import Project="{repo}/src/Levee/build/Levee.props" />
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework><LeveeRole>{role}</LeveeRole></PropertyGroup>
+                  <ItemGroup>
+                    <Reference Include="Levee" HintPath="{Path.Combine(AppContext.BaseDirectory, "Levee.dll")}" />
+                    <Analyzer Include="{analyzers}" />
+                    {items}
+                  </ItemGroup>
+                  <Import Project="{repo}/src/Levee/build/Levee.targets" />
+                </Project>
+                """);
+            File.WriteAllText(Path.Combine(dir, "wwwroot", $"{name.ToLowerInvariant()}.css"), "body { margin: 0; }");
+            return dir;
+        }
+        // Webs and the library of static web assets they reference, as an app's webs and its shared Web project: a web's
+        // build writes the library's asset cache, which a running watch held, and so does check's build of each other web.
+        string[] projects = [Project("Shared", "Microsoft.NET.Sdk.Razor", "Infrastructure"),
+            .. new[] { "Site", "Admin", "Portal", "Ops" }.Select(web => Project(web, "Microsoft.NET.Sdk.Web", "Adapter", "Shared"))];
+        File.WriteAllText(Path.Combine(projects[0], "Marker.cs"), "namespace Shared; public static class Marker;");
+        foreach (var web in projects[1..])
+        {
+            File.WriteAllText(Path.Combine(web, "Program.cs"), "public static class Program { public static void Main() { } }");
+        }
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"),
+            $"<Solution>{string.Concat(projects.Select(p => $"""<Project Path="{Path.GetFileName(p)}/{Path.GetFileName(p)}.csproj" />"""))}</Solution>");
         var built = await Processes.DotnetAsync(_dir, ["build", "App.slnx", "-nologo", "-v:q", .. Child.NoBuildServers], TimeSpan.FromMinutes(3), TestContext.Current.CancellationToken);
         Assert.True(built.Code == 0, built.Output);
-        Dictionary<string, DateTime> Usual() => Directory.EnumerateFiles(site, "*", SearchOption.AllDirectories)
+        Dictionary<string, DateTime> Usual() => projects
+            .SelectMany(p => Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories)
+                .Where(f => f.StartsWith(Path.Combine(p, "bin"), StringComparison.Ordinal) || f.StartsWith(Path.Combine(p, "obj"), StringComparison.Ordinal)))
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}levee-check{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .Where(f => f.StartsWith(Path.Combine(site, "bin"), StringComparison.Ordinal) || f.StartsWith(Path.Combine(site, "obj"), StringComparison.Ordinal))
             .ToDictionary(f => f, File.GetLastWriteTimeUtc, StringComparer.Ordinal);
         var before = Usual();
 
         var (code, output, _) = await Run(_dir, "check", _dir);
 
-        Assert.True(code == 0 && output.StartsWith("No LEVEE findings in 1 project", StringComparison.Ordinal), output);
+        Assert.True(code == 0 && output.StartsWith("No LEVEE findings in 5 projects", StringComparison.Ordinal), output);
         Assert.Equal(before, Usual());
-        Assert.True(File.Exists(Path.Combine(site, "bin", "levee-check", "Debug", "net10.0", "Site.dll")));
-        Assert.True(File.Exists(Path.Combine(site, "obj", "levee-check", "project.assets.json")));
+        foreach (var project in projects)
+        {
+            var name = Path.GetFileName(project);
+            Assert.True(File.Exists(Path.Combine(project, "bin", "levee-check", "Debug", "net10.0", $"{name}.dll")), name);
+            Assert.True(File.Exists(Path.Combine(project, "obj", "levee-check", "project.assets.json")), name);
+        }
+    }
+
+    [Fact]
+    public async Task Projects_referencing_one_with_static_web_assets_are_analyzed_one_at_a_time()
+    {
+        string Project(string name, string? sdk, params string[] references)
+        {
+            var path = Path.Combine(_dir, name, $"{name}.csproj");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var items = string.Concat(references.Select(r => $"""<ProjectReference Include="..\{r}\{r}.csproj" />"""));
+            File.WriteAllText(path, sdk is null ? $"<Project><ItemGroup>{items}</ItemGroup></Project>" : $"""<Project Sdk="{sdk}"><ItemGroup>{items}</ItemGroup></Project>""");
+            return path;
+        }
+        List<string> projects = [Project("Web", "Microsoft.NET.Sdk.Razor"), Project("Contracts", null), Project("Site", "Microsoft.NET.Sdk.Web", "Web", "Contracts"),
+            Project("Admin", "Microsoft.NET.Sdk.Web", "Web", "Contracts"), Project("Application", null, "Contracts"), Project("Adapters", null, "Contracts")];
+        var running = new HashSet<string>(StringComparer.Ordinal);
+        var overlapped = false;
+        var sideBySide = new TaskCompletionSource();
+
+        await Levee.Cli.Check.InOrderAsync(projects, parallel: 4, async project =>
+        {
+            var name = Path.GetFileNameWithoutExtension(project);
+            lock (running)
+            {
+                running.Add(name);
+                overlapped |= running.IsSupersetOf(["Site", "Admin"]);
+                if (running.IsSupersetOf(["Application", "Adapters"]))
+                {
+                    sideBySide.TrySetResult();
+                }
+            }
+            // Sharing only Contracts, which has no static web assets, they still run at once: each waits to see the other.
+            if (name is "Application" or "Adapters")
+            {
+                await sideBySide.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+            }
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+            lock (running)
+            {
+                running.Remove(name);
+            }
+        });
+
+        Assert.False(overlapped);
     }
 
     [Fact]
