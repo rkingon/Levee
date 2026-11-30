@@ -1,5 +1,6 @@
 using Levee.Client;
 using Levee.Web.Vite;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Hosting;
@@ -34,6 +35,13 @@ public static class LeveeWebServiceCollectionExtensions
         }
         services.AddRazorComponents();
         services.AddAntiforgery(o => o.HeaderName = LeveeAntiforgery.Header);
+        services.AddOptions<AntiforgeryOptions>().Configure<IHostEnvironment>((o, environment) =>
+        {
+            if (LeveeCookies.AspNetDefault(o.Cookie.Name))
+            {
+                o.Cookie.Name = LeveeCookies.Name(LeveeCookies.Antiforgery, environment.ApplicationName);
+            }
+        });
         services.AddHttpContextAccessor();
         services.AddScoped<Fragments>();
         services.AddSingleton<ViteManifest>();

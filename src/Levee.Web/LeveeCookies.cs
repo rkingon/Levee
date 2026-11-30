@@ -1,0 +1,27 @@
+using System.Text.RegularExpressions;
+
+namespace Levee.Web;
+
+/// <summary>
+/// The cookies Levee.Web sets, each named for its web (<c>.Levee.Antiforgery.Acme.Admin</c>): an app's webs all run on
+/// localhost in development, and a browser sends a host's cookies to every port, so one name two webs share is one web's
+/// sign-in signing the other out.
+/// </summary>
+internal static partial class LeveeCookies
+{
+    public const string Antiforgery = "Antiforgery";
+
+    public const string DevelopmentSignIn = "DevelopmentSignIn";
+
+    /// <summary>ASP.NET's own antiforgery cookie, named for the key ring rather than the web.</summary>
+    private const string AspNetAntiforgery = ".AspNetCore.Antiforgery.";
+
+    /// <param name="web">The web's application name, <c>IHostEnvironment.ApplicationName</c>.</param>
+    public static string Name(string cookie, string web) => $".Levee.{cookie}.{NotInAName().Replace(web, "-")}";
+
+    /// <summary>Whether an antiforgery cookie's name is still ASP.NET's default, not one the app chose.</summary>
+    public static bool AspNetDefault(string? name) => name is null || name.StartsWith(AspNetAntiforgery, StringComparison.Ordinal);
+
+    [GeneratedRegex("[^A-Za-z0-9._-]")]
+    private static partial Regex NotInAName();
+}

@@ -32,19 +32,22 @@ public static class LeveeDevelopmentSignIn
 
     /// <summary>
     /// The cookie a Development sign-in holds, the default scheme unless the app names one, its sign-in page
-    /// <see cref="Path"/>. Map its endpoints with <see cref="MapLeveeDevelopmentSignIn"/>.
+    /// <see cref="Path"/>, named for the web (<c>.Levee.DevelopmentSignIn.Acme.Admin</c>), so the app's webs on localhost each
+    /// keep their own. Map its endpoints with <see cref="MapLeveeDevelopmentSignIn"/>.
     /// </summary>
     public static AuthenticationBuilder AddLeveeDevelopmentSignIn(this AuthenticationBuilder authentication)
     {
         ArgumentNullException.ThrowIfNull(authentication);
         authentication.Services.AddHostedService<OnlyInDevelopment>();
         authentication.Services.PostConfigure<AuthenticationOptions>(o => o.DefaultScheme ??= Scheme);
-        return authentication.AddCookie(Scheme, o =>
+        authentication.AddCookie(Scheme, o =>
         {
             o.LoginPath = Path;
             o.LogoutPath = SignOutPath;
-            o.Cookie.Name = ".Levee.DevelopmentSignIn";
         });
+        authentication.Services.AddOptions<CookieAuthenticationOptions>(Scheme).Configure<IHostEnvironment>((o, environment) =>
+            o.Cookie.Name ??= LeveeCookies.Name(LeveeCookies.DevelopmentSignIn, environment.ApplicationName));
+        return authentication;
     }
 
     /// <summary>
