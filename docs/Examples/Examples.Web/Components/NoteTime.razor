@@ -1,0 +1,12 @@
+@using System.Globalization
+
+@* begin-snippet: web-element-markup *@
+@* The server renders the time; <x-ago> says it relative to now, and owns what it wrote, so a morph leaves it. *@
+<x-ago class="text-sm text-muted-foreground">
+    <time datetime="@At.ToString("O", CultureInfo.InvariantCulture)">@At.ToString("u", CultureInfo.InvariantCulture)</time>
+</x-ago>
+@* end-snippet *@
+
+@code {
+    [Parameter, EditorRequired] public DateTimeOffset At { get; set; }
+}

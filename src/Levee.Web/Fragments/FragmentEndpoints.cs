@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Primitives;
 
 namespace Levee.Web;
 
@@ -29,8 +30,8 @@ internal static class FragmentEndpoints
                     : throw new InvalidOperationException(WebChecks.FragmentUnbound.Format(type.FullName, fragment.Route, name, "has no [Parameter] of that name"))).ToList();
             var post = fragment.Method == FragmentMethod.Post;
             var fields = post
-                ? parameters.Where(p => route.All(r => r.Parameter != p)).Select(p => Binder(p.PropertyType) is { } bind ? new Bound(p.Name, p, bind) : null)
-                    .OfType<Bound>().ToList()
+                ? parameters.Where(p => route.All(r => r.Parameter != p)).Select(p => Fields(p.PropertyType) is { } bind ? new Field(p.Name, p, bind) : null)
+                    .OfType<Field>().ToList()
                 : [];
             var endpoint = app.MapMethods(fragment.Route, [post ? HttpMethods.Post : HttpMethods.Get], (HttpContext http) => RenderAsync(http, type, route, fields));
             // A page answers a post to its own route too (Blazor's form handling), which a fragment's post means instead.
@@ -41,7 +42,7 @@ internal static class FragmentEndpoints
         }
     }
 
-    private static async Task RenderAsync(HttpContext http, Type type, IReadOnlyList<Bound> route, IReadOnlyList<Bound> fields)
+    private static async Task RenderAsync(HttpContext http, Type type, IReadOnlyList<Bound> route, IReadOnlyList<Field> fields)
     {
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var bound in route)
@@ -65,7 +66,7 @@ internal static class FragmentEndpoints
                 {
                     continue;
                 }
-                if (!bound.Bind(form[field].ToString(), out var value))
+                if (!bound.Bind(form[field], out var value))
                 {
                     await LeveeResults.Failure(Error.Validation(LeveeErrors.InvalidInput, $"The form's {field} isn't a {bound.Parameter.PropertyType.Name}.",
                         new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal) { [field] = [$"Not a {bound.Parameter.PropertyType.Name}."] })).ExecuteAsync(http);
@@ -102,6 +103,41 @@ internal static class FragmentEndpoints
     private delegate bool BindText(string text, out object? value);
 
     private sealed record Bound(string Name, PropertyInfo Parameter, BindText Bind);
+
+    private delegate bool BindValues(StringValues values, out object? value);
+
+    private sealed record Field(string Name, PropertyInfo Parameter, BindValues Bind);
+
+    /// <summary>How a form's field becomes a parameter: one value as a route's would, or each of a repeated field's (T[], IReadOnlyList&lt;T&gt;) in order.</summary>
+    private static BindValues? Fields(Type type)
+    {
+        if (Binder(type) is { } one)
+        {
+            return (StringValues values, out object? value) => one(values.ToString(), out value);
+        }
+        Type[] lists = [typeof(IReadOnlyList<>), typeof(IReadOnlyCollection<>), typeof(IEnumerable<>)];
+        var element = type.IsArray ? type.GetElementType()
+            : type.IsGenericType && lists.Contains(type.GetGenericTypeDefinition()) ? type.GetGenericArguments()[0] : null;
+        if (element is null || Binder(element) is not { } each)
+        {
+            return null;
+        }
+        return (StringValues values, out object? value) =>
+        {
+            var read = Array.CreateInstance(element, values.Count);
+            for (var i = 0; i < values.Count; i++)
+            {
+                if (!each(values[i] ?? "", out var item))
+                {
+                    value = null;
+                    return false;
+                }
+                read.SetValue(item, i);
+            }
+            value = read;
+            return true;
+        };
+    }
 
     /// <summary>How text becomes a parameter's type: as itself, or by the type's own parse (<see cref="IParsable{TSelf}"/>), invariant.</summary>
     private static BindText? Binder(Type type)

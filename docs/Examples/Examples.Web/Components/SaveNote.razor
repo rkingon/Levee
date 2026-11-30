@@ -1,0 +1,51 @@
+@* begin-snippet: web-form *@
+@attribute [Fragment("/{tenant}/notes", Method = FragmentMethod.Post)]
+@inject LeveeClient Platform
+
+@if (_saved is null)
+{
+    <NoteForm Tenant="@Tenant" Id="@Id" Text="@Text" Error="@_error" />
+}
+else
+{
+    <NoteForm Tenant="@Tenant" />
+}
+
+@code {
+    [CascadingParameter] public HttpContext Http { get; set; } = null!;
+
+    [Parameter] public string Tenant { get; set; } = "";
+
+    // A post's other parameters are its form's fields, by name.
+    [Parameter] public Guid Id { get; set; }
+
+    [Parameter] public string? Text { get; set; }
+
+    private string? _error;
+    private NoteView? _saved;
+
+    // Refused by the web or by the platform, the form comes back as it was sent, answered 422, saying what's wrong.
+    protected override async Task OnInitializedAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Text))
+        {
+            Refuse("Write something first.");
+            return;
+        }
+        var created = await Platform.SendAsync(new CreateNote(Id, Tenant, Text), Http.RequestAborted);
+        if (created.Error is { Kind: ErrorKind.Validation } refused)
+        {
+            Refuse(refused.Message);
+            return;
+        }
+        _saved = created.OrFail();
+        Http.Response.HxToast("Saved.");
+    }
+
+    private void Refuse(string error)
+    {
+        _error = error;
+        Http.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+    }
+}
+@* end-snippet *@

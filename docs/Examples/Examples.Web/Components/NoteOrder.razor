@@ -1,6 +1,6 @@
 @* begin-snippet: web-sortable-markup *@
-@* Each drop posts the order. Sortable leaves draggable on the item it moved, which the item names, so a morph leaves it. *@
-<form hx-post="/@Tenant/notes/order" hx-trigger="sorted" hx-swap="none">
+@* Each drop posts the order (On: the event that sends it). Sortable leaves draggable on the item it moved, which the item names, so a morph leaves it. *@
+<HxForm Post="@OrderNotes.For(Tenant)" On="sorted">
     <x-sortable class="block">
         <ul class="flex flex-col gap-2">
             @foreach (var note in Notes)
@@ -11,7 +11,7 @@
             }
         </ul>
     </x-sortable>
-</form>
+</HxForm>
 @* end-snippet *@
 
 @code {

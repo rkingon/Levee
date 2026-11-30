@@ -1,5 +1,7 @@
+@attribute [Fragment("/{tenant}/notes/activity")]
 @using System.Globalization
 @using System.Text.Json
+@inject LeveeClient Platform
 
 @* begin-snippet: web-chart-markup *@
 @* The server renders the points and the canvas; <x-chart> draws them, and a morph brings it newer points. *@
@@ -9,7 +11,14 @@
 @* end-snippet *@
 
 @code {
-    [Parameter, EditorRequired] public IReadOnlyList<NoteView> Notes { get; set; } = [];
+    [CascadingParameter] public HttpContext Http { get; set; } = null!;
+
+    [Parameter, EditorRequired] public string Tenant { get; set; } = "";
+
+    private IReadOnlyList<NoteView> Notes { get; set; } = [];
+
+    protected override async Task OnInitializedAsync() =>
+        Notes = await Platform.SendAsync(new ListNotes(Tenant), Http.RequestAborted).OrFail();
 
     private sealed record Point(string Label, int Value);
 

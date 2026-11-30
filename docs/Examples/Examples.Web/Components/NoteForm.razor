@@ -1,5 +1,6 @@
 @* begin-snippet: web-form-markup *@
-<form hx-post="/@Tenant/notes" hx-target="this" hx-swap="outerHTML" class="flex flex-col gap-2">
+@* Posts to SaveNote, and is answered in its own place: the form again, refused or fresh. *@
+<HxForm Post="@SaveNote.For(Tenant)" class="flex flex-col gap-2">
     @* The note's id, kept across a 422: sent twice, it conflicts rather than writes a second note. *@
     <input type="hidden" name="id" value="@Id" />
     <label for="note-text" class="text-sm font-medium">Note</label>
@@ -10,7 +11,7 @@
         <p id="note-text-error" class="text-sm text-destructive">@Error</p>
     }
     <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Save</button>
-</form>
+</HxForm>
 
 @code {
     [Parameter, EditorRequired] public string Tenant { get; set; } = "";

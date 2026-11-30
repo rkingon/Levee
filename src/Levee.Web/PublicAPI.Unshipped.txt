@@ -59,6 +59,8 @@ Levee.Web.HxForm.AdditionalAttributes.set -> void
 Levee.Web.HxForm.ChildContent.get -> Microsoft.AspNetCore.Components.RenderFragment?
 Levee.Web.HxForm.ChildContent.set -> void
 Levee.Web.HxForm.HxForm() -> void
+Levee.Web.HxForm.On.get -> string?
+Levee.Web.HxForm.On.set -> void
 Levee.Web.HxForm.Post.get -> Levee.Web.FragmentUrl
 Levee.Web.HxForm.Post.set -> void
 Levee.Web.HxRegion

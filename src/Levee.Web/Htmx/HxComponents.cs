@@ -56,6 +56,11 @@ public sealed class HxForm : ComponentBase
     /// <summary>The fragment it posts to, marked <c>[Fragment(..., Method = FragmentMethod.Post)]</c>: <c>Post="@SaveNote.For(Tenant)"</c>.</summary>
     [Parameter, EditorRequired] public FragmentUrl Post { get; set; }
 
+    /// <summary>
+    /// The event that sends it, when it isn't its submit: one an element inside fires (<c>htmx.trigger(form, 'sorted')</c> on a drop).
+    /// </summary>
+    [Parameter] public string? On { get; set; }
+
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
     /// <summary>The form's other attributes (<c>class</c>, <c>id</c>); never htmx's, which are the form's.</summary>
@@ -70,6 +75,10 @@ public sealed class HxForm : ComponentBase
         builder.AddAttribute(2, "hx-post", url);
         builder.AddAttribute(3, "hx-target", "this");
         builder.AddAttribute(4, "hx-swap", "outerHTML");
+        if (On is not null)
+        {
+            builder.AddAttribute(8, "hx-trigger", new SseEvent(On).Name);
+        }
         // Static rendering gives a form without one the page's own URL, which no fragment is.
         builder.AddAttribute(5, "method", "post");
         builder.AddAttribute(6, "action", url);
