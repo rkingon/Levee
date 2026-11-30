@@ -1739,13 +1739,13 @@ internal sealed record AuditedPart(AuditedAggregate Root, string Relation, strin
 internal sealed class StaleRootException(string message) : DbUpdateConcurrencyException(message);
 
 /// <summary>
-/// EF's own judgment of a cancellation (its internal detector's, which Npgsql keeps), and Levee's stale refusal with it, so
-/// EF logs that as it logs a cancelled query: otherwise every exception a query's enumeration throws is logged at Error,
-/// with its stack, as a failure of the query (Query[10100]), which a conflict every app meets isn't. Every other exception
-/// is judged as EF judges it, so a real query failure is logged as before.
+/// EF's own judgment of a cancellation (its internal detector's, which Npgsql keeps: by the exception's type alone), and
+/// Levee's stale refusal with it, so EF logs that as it logs a cancelled query: otherwise every exception a query's
+/// enumeration throws is logged at Error, with its stack, as a failure of the query (Query[10100]), which a conflict every
+/// app meets isn't. Every other exception is judged as EF judges it, a real one thrown as its caller cancels included, so a
+/// real query failure is logged as before.
 /// </summary>
 internal sealed class LeveeExceptionDetector : Microsoft.EntityFrameworkCore.Storage.IExceptionDetector
 {
-    public bool IsCancellation(Exception exception, CancellationToken cancellationToken = default) =>
-        exception is OperationCanceledException or StaleRootException || cancellationToken.IsCancellationRequested;
+    public bool IsCancellation(Exception exception, CancellationToken cancellationToken = default) => exception is OperationCanceledException or StaleRootException;
 }

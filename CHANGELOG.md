@@ -80,7 +80,8 @@ the same point and read back with `IBilledSends`.
 - A stale edit refused as its versioned root loads (`store.stale`) is no longer logged by EF Core as a failed query
   (`fail: Microsoft.EntityFrameworkCore.Query[10100]`, with its stack) before Levee's own line: `AddLeveePostgres` gives
   the context an `IExceptionDetector` that takes that refusal, alone, for what EF logs a cancelled query as. Any other
-  exception a query throws is logged as before. Every app logged an error on an ordinary conflict, as the alpha.5 trial's
+  exception a query throws is logged as before, judged by its type as EF's own detector judges it, one thrown as its
+  caller cancels included. Every app logged an error on an ordinary conflict, as the alpha.5 trial's
   two did.
 
 ### Levee.Oxbow

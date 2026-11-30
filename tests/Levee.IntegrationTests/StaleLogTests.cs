@@ -107,3 +107,35 @@ public sealed class StaleLogTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Contains(logs.Entries, e => EfError(e) && e.Exception?.Message == "this note can't be read");
     }
 }
+
+/// <summary>Levee's exception detector judges as EF's own does, the stale refusal alone apart.</summary>
+public sealed class ExceptionDetectorTests
+{
+    public static TheoryData<Exception, bool> Exceptions() => new()
+    {
+        { new InvalidOperationException("a real failure"), false },
+        { new InvalidOperationException("a real failure"), true },
+        { new OperationCanceledException(), false },
+        { new OperationCanceledException(), true },
+        { new TaskCanceledException(), true },
+    };
+
+    [Theory]
+    [MemberData(nameof(Exceptions))]
+    public void A_failure_that_isnt_the_stale_refusal_is_judged_as_EFs_own_detector_judges_it(Exception exception, bool cancelled)
+    {
+        var efs = (Microsoft.EntityFrameworkCore.Storage.IExceptionDetector)Activator.CreateInstance(
+            typeof(DbContext).Assembly.GetType("Microsoft.EntityFrameworkCore.Storage.Internal.ExceptionDetector", throwOnError: true)!)!;
+        using var source = new CancellationTokenSource();
+        if (cancelled)
+        {
+            source.Cancel();
+        }
+
+        Assert.Equal(efs.IsCancellation(exception, source.Token), new LeveeExceptionDetector().IsCancellation(exception, source.Token));
+    }
+
+    [Fact]
+    public void The_stale_refusal_is_taken_for_a_cancellation() =>
+        Assert.True(new LeveeExceptionDetector().IsCancellation(new StaleRootException("Note was at version 2"), CancellationToken.None));
+}
