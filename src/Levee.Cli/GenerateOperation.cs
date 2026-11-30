@@ -220,6 +220,14 @@ internal static partial class GenerateOperation
             files = files.ToDictionary(f => f.Key, f => f.Value.Replace("using Levee;\n", $"using Levee;\n{usings}", StringComparison.Ordinal));
         }
         Files.WriteNew(files, output);
+        if (subscription && Files.ProjectsOf(root, "Web").Count > 0 && WebApp.Of(root, "where its Contracts project is") is var app && app.Webs().Count > 0)
+        {
+            output.WriteLine($"""
+
+                Next, once its handler reads what it streams:
+                  {GenerateLive.Hint(app, app.Webs().Count > 1 ? "<Web>" : null, type)}
+                """);
+        }
     }
 
     /// <summary>The name's first segment as a folder and namespace: <c>user_profiles.create</c> is UserProfiles.</summary>

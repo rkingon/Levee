@@ -422,6 +422,7 @@ public sealed class CliTests : IDisposable
         Assert.Contains("dotnet levee generate web", output, StringComparison.Ordinal);
         Assert.Contains("dotnet levee generate operation", output, StringComparison.Ordinal);
         Assert.Contains("dotnet levee generate adapter", output, StringComparison.Ordinal);
+        Assert.Contains("dotnet levee generate live", output, StringComparison.Ordinal);
         Assert.Equal(1, asValue);
         Assert.Contains("--access is required", error, StringComparison.Ordinal);
     }
