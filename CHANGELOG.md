@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+**Upgrading:** an installation from alpha.5 or earlier runs `LeveeSchema.Upgrade` as the owner
+(`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It adds `levee_billed_send` and its two writers.
+Until then, a send of a `[ProviderAction(..., Billed = true)]` action from an operation's handler is refused before
+anything is sent, answered `internal`, its log naming what to run. An app that recorded its billed sends itself (an
+internal operation sent from Composition before the call) can drop that record: Levee's is written at the same point and
+read back with `IBilledSends`.
+
+### Levee
+- `IBilledSends.ListAsync(from, to, ct)`, a port a handler takes: every billed vendor send Levee.Http recorded in the
+  range, oldest first, read in the operation's own transaction and scope (`BilledSend`: its send id, when, the provider,
+  action, operation and subject, its `BilledOutcome` (`Unknown`, `Answered`, `Failed`), the vendor's status or Levee's
+  failure code, and whether it may have reached the vendor). LEVEE012 holds it to Application, as Levee's other ports.
+
+### Levee.Http
+- A billed send records itself. A send of a `[ProviderAction(..., Billed = true)]` action from an operation's handler
+  commits a record (provider, action, operation, subject, scope, a send id, when) in a unit of work of its own, opened
+  under the operation's scope and principal, before anything leaves, and its outcome after: answered with the vendor's
+  status, or failed with Levee's code (a cancellation included), and whether it may have reached the vendor. A send
+  whose record can't commit isn't sent, and answers the store's failure; an outcome that can't be written leaves the
+  send `Unknown`, logged at Warning. Neither the operation's rollback nor a crash mid-send loses the record. The send id
+  is the call's id in its logs and span, and goes to the vendor in `SendIdHeader` where the action names one
+  (`[ProviderAction(..., Billed = true, SendIdHeader = "X-Request-Id")]`); a send id header on an action that isn't
+  billed, or the same as its key's, stops the app as it composes, and one set by `WithHeader` is thrown before anything
+  is sent. Outside any operation's handler (an access policy, a test of the adapter alone) a billed send is sent
+  unrecorded, logged at Warning. Each billed send costs two commits, on a connection apart from the operation's. In the
+  alpha.5 trial, one agent recorded each billed lookup only once the vendor answered, so a crash between the charge and
+  the record lost it, and leaving the record out compiled.
+
+### Levee.EntityFrameworkCore
+- `LeveeSchema.Create`/`Upgrade` add `levee_billed_send`, forced row-level security held to the scope, which the runtime
+  role reads and adds to only through `levee_billed_send_begin` (stamped with the transaction's time) and
+  `levee_billed_send_end` (an outcome set once); `Grants` grants them, and `AddLeveePostgres` registers the recorder and
+  `IBilledSends`. `dotnet levee db schema` and `Levee.Testing`'s database include it.
+
 ### Levee.Cli
 - `dotnet levee brief`, its Needs page and the scaffold's `AGENTS.md` ask for the shape as Levee writes it: each need's
   types, names, project and wiring, never an equivalent of the agent's own, since the build refuses many wrong shapes and

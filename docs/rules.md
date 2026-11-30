@@ -309,8 +309,8 @@ var json = await File.ReadAllTextAsync("rates.json", ct);
 internal sealed class QuoteHandler(IRates rates) : IOperationHandler<Quote, QuoteView> { ... }
 ```
 
-Levee's own ports reach the database or the queue (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`, the
-`Dispatcher`, a process's `ProcessContext`), so they're Application's alone, whether named, extended by an interface of
+Levee's own ports reach the database or the queue (`IJobs`, `IFlush`, `IChangeSignals`, `IAggregateHistory`,
+`IBilledSends`, the `Dispatcher`, a process's `ProcessContext`), so they're Application's alone, whether named, extended by an interface of
 anyone's, or called through one: a Domain type that takes one decides an invariant from what its caller's scope happens
 to hold. The handler takes the port and hands the aggregate what it read; a process sends from its own `RunAsync`, which
 is handed its `ProcessContext`. A name read for its text (`nameof`) is none.

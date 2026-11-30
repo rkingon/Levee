@@ -93,7 +93,8 @@ public sealed class ProviderRequest
     /// body one of the vendor's records, written once, so every attempt sends the same bytes; and its key where the action
     /// repeats by one.
     /// </summary>
-    internal ProviderSnapshot Snapshot(Uri baseAddress, JsonSerializerOptions wire, ProviderAction action, string provider)
+    /// <param name="sendId">A billed send's id, sent in its action's <c>SendIdHeader</c> where it names one.</param>
+    internal ProviderSnapshot Snapshot(Uri baseAddress, JsonSerializerOptions wire, ProviderAction action, string provider, Guid? sendId = null)
     {
         var query = string.Join('&', _query.Select(q => $"{Uri.EscapeDataString(q.Key)}={Uri.EscapeDataString(q.Value)}"));
         var target = new Uri(baseAddress, query.Length == 0 ? _path : $"{_path}{(_path.Contains('?', StringComparison.Ordinal) ? '&' : '?')}{query}");
@@ -106,7 +107,19 @@ public sealed class ProviderRequest
         {
             VendorRecords.Hold(_bodyType);
         }
-        return new(_method, target, baseAddress, _headers, Keyed(action, provider), _body is null ? null : JsonSerializer.SerializeToUtf8Bytes(_body, _bodyType!, wire));
+        var headers = _headers;
+        if (action.SendIdHeader is { } named)
+        {
+            if (_headers.Any(h => string.Equals(h.Key, named, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException(ProviderChecks.SendIdHeaderSetByHand.Format(provider, action.Name, named));
+            }
+            if (sendId is { } id)
+            {
+                headers = [.. _headers, new(named, id.ToString())];
+            }
+        }
+        return new(_method, target, baseAddress, headers, Keyed(action, provider), _body is null ? null : JsonSerializer.SerializeToUtf8Bytes(_body, _bodyType!, wire));
     }
 
     private KeyValuePair<string, string>? Keyed(ProviderAction action, string provider) => (action.KeyHeader, _key) switch

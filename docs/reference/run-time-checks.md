@@ -271,6 +271,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … changes the vendor's state (Acts.…), and …: what an operation does outside the platform is declared in the catalog. Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]; or, if it changes nothing at the vendor (a lookup, a quote), declare it [ProviderAction(..., Acts.Reads)].
 ```
 
+### Billed unrecordable
+
+```text wrap
+… … is billed, and was sent from …'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.
+```
+
 ### Key header set by hand
 
 ```text wrap
@@ -287,4 +293,16 @@ A … written to the wire is default(…), never made by its own parse, and its 
 
 ```text wrap
 … … acts …, and was sent with an idempotency key, which it has no header for. Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key.
+```
+
+### Not installed
+
+```text wrap
+… … is billed, and its send has nowhere to be recorded: …'s Levee schema is from before 0.0.1-alpha.5.1, so it's refused before anything is sent. Fix: as the schema's owner, run LeveeSchema.Upgrade (UpgradeLeveeSchema in a migration), then the runtime role's grants (dotnet levee db grants).
+```
+
+### Send id header set by hand
+
+```text wrap
+… … sends its send id in …, and was sent with that header set by WithHeader: the id is the one its record is kept under. Fix: take the WithHeader off; Levee sends the id.
 ```

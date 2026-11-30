@@ -1,1 +1,3 @@
 #nullable enable
+Levee.Http.ProviderActionAttribute.SendIdHeader.get -> string?
+Levee.Http.ProviderActionAttribute.SendIdHeader.set -> void

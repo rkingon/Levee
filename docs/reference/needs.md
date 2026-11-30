@@ -27,13 +27,14 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A live screen](#a-live-screen) → `IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription; an `ISubscription<TItem>` and its `ISubscriptionHandler`
 - [A nightly run over thousands of rows](#a-nightly-run-over-thousands-of-rows) → Oxbow's `AddPeriodicJob`, sending an operation that starts an `IProcess<TInput>` per tenant
 - [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → a Projection project's routes onto the `Dispatcher`, failing through `LeveeProblems`
+- [A record of each billed vendor call, to reconcile against the vendor's invoice](#a-record-of-each-billed-vendor-call-to-reconcile-against-the-vendors-invoice) → `IBilledSends.ListAsync(from, to, ct)` in a handler: Levee.Http records each billed send itself
 - [A record of how every operation ended, a refusal included](#a-record-of-how-every-operation-ended-a-refusal-included) → an `IOperationOutcome`, keeping what it keeps through an operation
 - [A record that outlives the operation's rollback (a paid vendor call)](#a-record-that-outlives-the-operations-rollback-a-paid-vendor-call) → an internal operation sent as the system by Composition, through the `Dispatcher`
 - [A rule across several rows that concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer](#a-rule-across-several-rows-that-concurrent-changes-mustnt-break-a-team-keeps-a-lead-or-work-split-across-workers-where-a-row-lock-looks-like-the-answer) → the rule a method of the one `IAggregateRoot` whose child rows those are, whose version every change moves; one job per item through `IJobs.EnqueueAsync(..., new JobOptions(Unique: true))`, its handler checking what's persisted, not a row lock
 - [A test of the pipeline as production runs it](#a-test-of-the-pipeline-as-production-runs-it) → `LeveePostgres.StartAsync` (Levee.Testing)
 - [A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)](#a-value-with-rules-of-its-own-an-email-address-a-postcode-a-typed-id-a-code-or-identifier-with-a-fixed-format-a-serial-number-a-registration) → `[ValueObject(typeof(string), Pattern = ...)]` in Kernel, its converter the check
 - [A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)](#a-vendor-call-that-acts-once-per-send-the-app-decides-on-a-charge-each-billing-period-a-message-each-event-that-calls-for-one) → `[ProviderAction("name", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`: each intended send its own stable key in the job's input (the subscription and its billing period, the event's id); the entity's id alone only for an action meant once per entity, ever
-- [A vendor call that's billed per request](#a-vendor-call-thats-billed-per-request) → `[ProviderAction(..., Billed = true)]`
+- [A vendor call that's billed per request](#a-vendor-call-thats-billed-per-request) → `[ProviderAction(..., Billed = true)]`: Levee records each send before it leaves, read back with `IBilledSends`
 - [A vendor's API over HTTP](#a-vendors-api-over-http) → a `[Provider("name")]` class taking `ProviderClient<itself>`; `dotnet levee generate adapter`
 - [A write a client may send again (a lost answer, a retry)](#a-write-a-client-may-send-again-a-lost-answer-a-retry) → its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send
 - [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
@@ -109,6 +110,10 @@ this version's tag of https://github.com/rkingon/Levee.
 
 - `LeveeProblems`: A Projection project: routes mapped onto operations sent through the Dispatcher, failing through LeveeProblems, the caller a delegate the Host or Composition supplies (MapX(http => ...)). ([LEVEE021](../rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes))
 
+### A record of each billed vendor call, to reconcile against the vendor's invoice
+
+- `IBilledSends`: Nothing to record: Levee.Http records every send of a [ProviderAction(..., Billed = true)] action before it leaves, in a transaction of its own under the operation's scope, and its outcome after. Read them back with IBilledSends.ListAsync(from, to, ct) in a handler. No ledger, internal operation or Composition dispatcher of the app's own for it. ([Vendor calls: A send the vendor bills for](../providers.md#a-send-the-vendor-bills-for))
+
 ### A record of how every operation ended, a refusal included
 
 - `IOperationOutcome`: An IOperationOutcome, told after each operation's unit of work commits or rolls back, with the input and a success's Result redacted as the audit keeps them, within LeveeOptions.OutcomeTimeout: what it keeps, it keeps by dispatching an operation of its own. ([Operations & the pipeline: How an operation ended](../operations.md#how-an-operation-ended))
@@ -136,7 +141,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### A vendor call that's billed per request
 
-- `[ProviderAction]`: [ProviderAction(..., Billed = true)]: sent again within the call only after an attempt that failed before it reached the wire; one the vendor may have answered comes back transient, for its caller to decide. ([Vendor calls: A send the vendor bills for](../providers.md#a-send-the-vendor-bills-for))
+- `[ProviderAction]`: [ProviderAction(..., Billed = true)], and SendIdHeader = "..." where the vendor takes a request's id: Levee records each send before it leaves, in a transaction of its own under the operation's scope, and its outcome after, so neither a rollback nor a crash mid-send loses a charge; read them back with IBilledSends. Sent again within the call only after an attempt that failed before it reached the wire; one the vendor may have answered comes back transient, for its caller to decide. No record of the app's own. ([Vendor calls: A send the vendor bills for](../providers.md#a-send-the-vendor-bills-for))
 
 ### A vendor's API over HTTP
 

@@ -450,3 +450,15 @@ The drain … has no connection string, so it can't read the audit. Fix: set o.C
 ```text wrap
 ….… acts … and names a key header, …: a key is what an Acts.ByKey action is held by. Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.
 ```
+
+### Send id header is the keys
+
+```text wrap
+….… sends its key and its send id in one header, …: a key is the same on every send of one act, and a send id is each send's own. Fix: name the header the vendor reads a request's id from, apart from its key's.
+```
+
+### Send id header unbilled
+
+```text wrap
+….… names a send id header, …, and isn't billed: a send id is what a billed send is recorded under. Fix: declare it [ProviderAction(..., Billed = true, SendIdHeader = "…")] if the vendor bills each send, or take SendIdHeader off.
+```

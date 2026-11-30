@@ -21,9 +21,12 @@ internal sealed partial class ProviderCall
     private readonly TimeProvider _time;
     private int _attempts;
     private int _reached;
+    private int _status;
 
+    /// <param name="id">The call's id, as it's logged and traced: a billed send's own id, so its record, its logs and the
+    /// vendor's are matched; otherwise its span's.</param>
     public ProviderCall(ProviderRegistration provider, ProviderAction action, ProviderSnapshot request, string? operation, Activity? activity, ILogger log,
-        TimeProvider time)
+        TimeProvider time, string? id = null)
     {
         Provider = provider;
         Action = action;
@@ -32,7 +35,7 @@ internal sealed partial class ProviderCall
         Activity = activity;
         _log = log;
         _time = time;
-        Id = activity?.SpanId.ToHexString() ?? ActivitySpanId.CreateRandom().ToHexString();
+        Id = id ?? activity?.SpanId.ToHexString() ?? ActivitySpanId.CreateRandom().ToHexString();
         activity?.SetTag("levee.provider", provider.Name);
         activity?.SetTag("levee.provider.action", action.Name);
         activity?.SetTag("levee.provider.call", Id);
@@ -60,8 +63,12 @@ internal sealed partial class ProviderCall
     public int Begin()
     {
         Volatile.Write(ref _reached, 0);
+        Volatile.Write(ref _status, 0);
         return Interlocked.Increment(ref _attempts);
     }
+
+    /// <summary>The status the current attempt was answered with, or null when it wasn't.</summary>
+    public int? Status => Volatile.Read(ref _status) is var status and > 0 ? status : null;
 
     /// <summary>
     /// Whether the current attempt was handed to the wire. Once it was, no failure proves it never reached the vendor: .NET's
@@ -79,20 +86,24 @@ internal sealed partial class ProviderCall
     /// retries decide on. Its length is measured apart: one that can't be read is unknown, and the attempt is told by its
     /// status all the same.
     /// </summary>
-    public void Answered(int attempt, HttpResponseMessage response, long since) => Tell(() =>
+    public void Answered(int attempt, HttpResponseMessage response, long since)
     {
-        var status = response.StatusCode;
-        var length = Length(response);
-        var elapsed = (long)_time.GetElapsedTime(since).TotalMilliseconds;
-        Activity?.AddEvent(new ActivityEvent("levee.provider.attempt", tags: new ActivityTagsCollection
+        Volatile.Write(ref _status, (int)response.StatusCode);
+        Tell(() =>
         {
-            ["levee.provider.attempt"] = attempt,
-            ["http.response.status_code"] = (int)status,
-            ["http.response.body.size"] = length,
-            ["levee.provider.elapsed_ms"] = elapsed,
-        }));
-        LogAnswered(_log, Provider.Name, Action.Name, attempt, (int)status, length, elapsed, Id, Operation);
-    });
+            var status = response.StatusCode;
+            var length = Length(response);
+            var elapsed = (long)_time.GetElapsedTime(since).TotalMilliseconds;
+            Activity?.AddEvent(new ActivityEvent("levee.provider.attempt", tags: new ActivityTagsCollection
+            {
+                ["levee.provider.attempt"] = attempt,
+                ["http.response.status_code"] = (int)status,
+                ["http.response.body.size"] = length,
+                ["levee.provider.elapsed_ms"] = elapsed,
+            }));
+            LogAnswered(_log, Provider.Name, Action.Name, attempt, (int)status, length, elapsed, Id, Operation);
+        });
+    }
 
     private static long? Length(HttpResponseMessage response)
     {

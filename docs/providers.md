@@ -197,22 +197,60 @@ decides share it, and Postgres's `xmin` wraps.
 
 A vendor that charges for every send it receives isn't harmless to send again: the answer is the same, but each send is
 a charge. Declare the action by what it does, and `Billed = true`, on any kind (a keyed charge billed per request is
-`Acts.ByKey` with `Billed = true`):
+`Acts.ByKey` with `Billed = true`), and `SendIdHeader` where the vendor takes a request's id and names it on its invoice:
 
 <!-- snippet: provider-billed -->
 ```csharp
-[ProviderAction("prices.quote", Acts.Reads, Billed = true)]
+[ProviderAction("prices.quote", Acts.Reads, Billed = true, SendIdHeader = "X-Request-Id")]
 public Task<Result<AcmePrice>> QuoteAsync(string zip3, CancellationToken ct) =>
     acme.SendAsync<AcmePrice>(ProviderRequest.Get($"quotes/{Uri.EscapeDataString(zip3)}"), ct);
 ```
 <!-- end-snippet -->
 
+Levee records each send of it, and the app writes no record of its own. Before anything leaves, a row (the provider,
+the action, the operation whose handler sent it, the principal's subject, its scope, a send id, when) commits in a
+transaction of its own, opened under the operation's scope and principal; a send whose record can't commit is never
+sent, and answers the store's failure (`store.unavailable`). After the call, its outcome commits the same way: answered
+(with the vendor's status), or failed (with Levee's code), and whether it may have reached the vendor (false only when
+every attempt failed before the wire). The operation's rollback takes neither with it, and a process that stops
+mid-send leaves its record with no outcome, read back as `BilledOutcome.Unknown` that may have reached the vendor. The
+send id is the call's id in the logs, and goes to the vendor in `SendIdHeader` where the action names one.
+
+`IBilledSends` reads them back, in the operation's own transaction and scope, so a tenant reads its own and a platform
+operation every tenant's:
+
+<!-- snippet: billed-sends-read -->
+```csharp
+// Acme's invoice, reconciled: every quote Levee recorded in the month, in this tenant's scope, that may have reached Acme.
+internal sealed class BilledQuotesHandler(IBilledSends sends) : IOperationHandler<BilledQuotes, IReadOnlyList<BilledQuoteView>>
+{
+    public async Task<Result<IReadOnlyList<BilledQuoteView>>> HandleAsync(BilledQuotes operation, OperationContext context, CancellationToken ct)
+    {
+        if (!DateTimeOffset.TryParseExact(operation.Month, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var from))
+        {
+            return Error.Validation("quotes.month", "A month is written 2026-11.");
+        }
+        var billed = await sends.ListAsync(from, from.AddMonths(1), ct);
+        return Result<IReadOnlyList<BilledQuoteView>>.Success([.. billed
+            .Where(s => s.Provider == "acme_quotes" && s.MayHaveReached)
+            .Select(s => new BilledQuoteView(s.Id, s.At, s.Operation, s.Outcome.ToString()))]);
+    }
+}
+```
+<!-- end-snippet -->
+
+The cost is two commits per billed send, on a connection apart from the operation's (its pool counts two while one is
+in flight), and the send waits for the first. A billed send sent outside any operation's handler (an access policy, an
+admission, a test of the adapter alone) has no operation or scope to be held to, so it's sent unrecorded, with a
+warning in the log. An installation from before 0.0.1-alpha.5.1 refuses a billed send, unsent, until its owner upgrades
+it ([Postgres](postgres.md#setup-as-the-owner)).
+
 Levee's retries are the one repeat the app can't see, so a billed action is sent again within its call only after an
 attempt that failed before the wire (a provider's handler, its authentication). One handed to the wire may have reached
 the vendor whatever it ended in, since .NET's own handler may resend on a fresh connection after a pooled one closed
 under it, so its failure is answered transient, and its caller decides: a client's retry, a job's or a process's next run
-runs the handler again, which records the lookup as it records every one. `Retries` isn't how a billed read is held: it
-holds every action of the provider, and an operator who raises it bills twice again.
+runs the handler again, which sends, and records, again. `Retries` isn't how a billed read is held: it holds every action
+of the provider, and an operator who raises it bills twice again.
 
 ## Reading the answer
 
@@ -354,21 +392,24 @@ handler, which a test of the adapter alone runs in none of, so one is declared b
   options out of bounds stop the app as it composes.
 - **The send:** an action that acts, sent from anything but an External operation's handler; a keyed one without its key,
   or another with one ([run-time checks](reference/run-time-checks.md#vendor-calls)); a request off its provider's
-  origin; a handler that moves it or changes its key. Each is thrown before anything leaves.
+  origin; a handler that moves it or changes its key; a billed one whose record can't commit. Each is thrown, or
+  answered, before anything leaves.
+- **The database:** a billed send's record is added to, and its outcome set once, only through Levee's writers; the
+  runtime role reads it, held to its scope ([Postgres](postgres.md#the-runtime-role)).
 
 `src/Shared/VendorBodies.cs` is LEVEE023's own predicate for a body, compiled into both the analyzer and the client, so
 its refusal is the rule's message rather than a startup check.
 
 ## Your choice
 
-The vendor's contract is the typed client's: its records, its actions and their kinds, `Naming`, `KeyHeader` and
-`Billed`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`), the base address, the authentication
+The vendor's contract is the typed client's: its records, its actions and their kinds, `Naming`, `KeyHeader`,
+`Billed` and `SendIdHeader`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`), the base address, the authentication
 handler, and which adapter serves the port (its setting). How the calls are sent again, failed and logged is Levee's.
 
 ## Not here
 
-- [A paid vendor call's record that outlives a rollback](decisions/vendor-call-record-as-internal-operation.md): an
-  internal operation of its own, dispatched as the system.
+- [A record that outlives its operation's rollback](decisions/vendor-call-record-as-internal-operation.md): an
+  internal operation of its own, sent from Composition; a billed send's is Levee's ([above](#a-send-the-vendor-bills-for)).
 - [A secret handed to a vendor before the operation commits](decisions/secret-handover-as-a-job.md): a job, which commits
   with the operation.
 - Open: [a vendor's SDK that takes an `HttpClient`](decisions/vendor-sdk-that-takes-an-httpclient.md),

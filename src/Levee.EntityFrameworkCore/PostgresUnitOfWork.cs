@@ -30,6 +30,8 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddSingleton<SignalHub<TContext>>();
         services.AddScoped<IChangeSignals, PostgresSignals<TContext>>();
         services.AddScoped<IAggregateHistory, PostgresAggregateHistory<TContext>>();
+        services.AddScoped<IBilledSends, PostgresBilledSends<TContext>>();
+        services.AddSingleton<IBilledSendLedger, PostgresBilledSendLedger<TContext>>();
         services.ConfigureDbContext<TContext>(o => o.AddInterceptors(OutsideOperationGuard.Instance, Aggregates.Instance));
         // The guard is on TContext alone: a second context would reach the database around every operation.
         services.AddSingleton<IValidateOptions<OneContext>>(provider =>
