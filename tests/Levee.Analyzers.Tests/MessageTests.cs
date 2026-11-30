@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Levee.Analyzers.Tests;
 
@@ -236,15 +237,31 @@ public sealed class MessageTests
     [Fact]
     public void Htmx_by_hand_is_told_which_component_writes_it_and_what_stays_the_markups()
     {
-        var fix = Fix("LEVEE035", "by hand: htmx wired by strings");
+        var fix = Fix("LEVEE035", "write it, to the URL the build writes for the fragment it asks for");
 
-        Assert.StartsWith("Fix: let Levee.Web's components write it, to the URL the build writes for {2}, the fragment marked [Fragment(\"{3}\")], {2}.For({4})", fix, StringComparison.Ordinal);
-        Assert.Contains("<HxRegion Get=\"@{2}.For({4})\"> fetches into itself (its content the first paint; Push=\"@<YourEvent>\" morphs in what its page's stream pushes", fix, StringComparison.Ordinal);
-        Assert.Contains("<HxForm Post=\"@{2}.For({4})\"> posts and is answered in its own place", fix, StringComparison.Ordinal);
-        Assert.Contains("<HxButton Post=\"@{2}.For({4})\"> sends one thing and morphs its region", fix, StringComparison.Ordinal);
-        Assert.Contains("yours to write are hx-target=\"this\" and hx-target=\"closest x-tag\"", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> fetches a fragment into itself (its content the first paint; Push=\"@<YourEvent>\" morphs in what its page's stream pushes", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxForm Post=\"@<YourFragment>.For(<YourRouteValues>)\"> posts its fields and is answered in its own place", fix, StringComparison.Ordinal);
+        Assert.Contains("<HxButton Post=\"@<YourFragment>.For(<YourRouteValues>)\"> sends one thing and morphs its region, each to a fragment marked Method = FragmentMethod.Post", fix, StringComparison.Ordinal);
         Assert.Contains("<HxLive Stream=\"@<YourStreamUrl>\"> opens the page's one stream (sse-connect)", fix, StringComparison.Ordinal);
         Assert.Contains("<HxFeed Html=\"@<YourEvent>\"> adds what it streams (sse-swap)", fix, StringComparison.Ordinal);
+
+        // A request's Fix shows the one component that sends what its fragment answers, and only that one.
+        var get = Fix("LEVEE035", "let <HxRegion> write it");
+        Assert.Contains("<HxRegion Get=\"@{2}.For({4})\"> fetches into itself", get, StringComparison.Ordinal);
+        Assert.DoesNotContain("<HxForm", get, StringComparison.Ordinal);
+        Assert.DoesNotContain("<HxButton", get, StringComparison.Ordinal);
+        Assert.Contains("<HxForm Post=\"@{2}.For({4})\"> posts its fields", Fix("LEVEE035", "let <HxForm> write it"), StringComparison.Ordinal);
+        Assert.DoesNotContain("<HxRegion Get", Fix("LEVEE035", "let <HxForm> write it"), StringComparison.Ordinal);
+        Assert.Contains("<HxButton Post=\"@{2}.For({4})\"> sends one thing", Fix("LEVEE035", "let <HxButton> write it"), StringComparison.Ordinal);
+        var either = Fix("LEVEE035", "let Levee.Web's components write it, posting to");
+        Assert.Contains("<HxForm Post=\"@{2}.For({4})\"> where it sends a form's fields", either, StringComparison.Ordinal);
+        Assert.Contains("<HxButton Post=\"@{2}.For({4})\"> where it sends one thing", either, StringComparison.Ordinal);
+        Assert.DoesNotContain("<HxRegion Get", either, StringComparison.Ordinal);
+        Assert.Contains("<HxLive Stream=\"{2}\">", Fix("LEVEE035", "let <HxLive> open it"), StringComparison.Ordinal);
+        Assert.Contains("public static readonly SseEvent <YourEvent> = new(\"{2}\")", Fix("LEVEE035", "follow the stream's event"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: remove {1}", Fix("LEVEE035", "which writes its own request"), StringComparison.Ordinal);
+        Assert.All(Rules.Where(r => r.Id == "LEVEE035" && r.MessageFormat.ToString(CultureInfo.InvariantCulture).Contains(" by hand: htmx wired by strings", StringComparison.Ordinal)),
+            r => Assert.Contains("yours to write are hx-target=\"this\" and hx-target=\"closest x-tag\"", r.MessageFormat.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
     }
 
     [Fact]
@@ -610,8 +627,17 @@ public sealed class MessageTests
         ["/app/App.Web/obj/TicketList.razor.g.cs"] = "namespace App.Web.Components { public partial class TicketList : global::Microsoft.AspNetCore.Components.ComponentBase { } }",
     };
 
-    [Fact]
-    public async Task Htmx_by_hands_fix_names_the_fragment_its_url_reaches_and_fills_it_as_the_markup_did()
+    /// <summary>
+    /// What a trial pasted: a Fix that showed a form posting to a GET fragment built, and was answered 405. The Fix a real
+    /// diagnostic shows is pasted, built, and rendered: the component it names sends the request its fragment answers.
+    /// </summary>
+    [Theory]
+    [InlineData("<div hx-get=\"/@Team/tickets\"></div>", "Get", "HxRegion")]
+    [InlineData("<div hx-post=\"/@Team/tickets\" hx-swap=\"outerHTML\"></div>", "Get", "HxRegion")]
+    [InlineData("<form hx-post=\"/@Team/tickets\"></form>", "Post", "HxForm")]
+    [InlineData("<button hx-get=\"/@Team/tickets\"></button>", "Post", "HxButton")]
+    [InlineData("<div hx-post=\"/@Team/tickets\"></div>", "Post", "HxForm")]
+    public async Task Htmx_by_hands_fix_sends_the_request_its_fragment_answers_with_the_values_the_markup_wrote(string markup, string method, string component)
     {
         const string Page = "@page \"/{team}\"\n{0}\n@code { [Parameter] public string Team { get; set; } = \"\"; }";
         var page = new Dictionary<string, string>(TicketRazor)
@@ -623,21 +649,55 @@ public sealed class MessageTests
                     public partial class Tickets : global::Microsoft.AspNetCore.Components.ComponentBase
                     {
                         [global::Microsoft.AspNetCore.Components.Parameter] public string Team { get; set; } = "";
-                        private object Url => {0};
+                        public object Url => {0};
                     }
                 }
                 """,
         };
-        var refused = await FragmentRulesTests.Web(FragmentRulesTests.Files(("Components/Pages/Tickets.razor", Page.Replace("{0}", "<div hx-get=\"/@Team/tickets\"></div>", StringComparison.Ordinal))),
-            FragmentRulesTests.Program + TicketList, page.ToDictionary(p => p.Key, p => p.Value.Replace("{0}", "\"\"", StringComparison.Ordinal)));
+        var fragment = method == "Post" ? TicketList.Replace("\")]", "\", Method = global::Levee.Web.FragmentMethod.Post)]", StringComparison.Ordinal) : TicketList;
+        var refused = await FragmentRulesTests.Web(FragmentRulesTests.Files(("Components/Pages/Tickets.razor", Page.Replace("{0}", markup, StringComparison.Ordinal))),
+            FragmentRulesTests.Program + fragment, page.ToDictionary(p => p.Key, p => p.Value.Replace("{0}", "\"\"", StringComparison.Ordinal)));
 
-        var fix = Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE035"));
-        Assert.Contains("[Fragment(\"/{team}/tickets\")]", fix, StringComparison.Ordinal);
-        var url = Pasted(fix, @"<HxRegion Get=""@(?<code>TicketList\.For\(Team\))"">");
-        var output = await FragmentRulesTests.Web(FragmentRulesTests.Files(("Components/Pages/Tickets.razor", Page.Replace("{0}", $"<HxRegion Get=\"@{url}\"></HxRegion>", StringComparison.Ordinal))),
-            FragmentRulesTests.Program + TicketList, page.ToDictionary(p => p.Key, p => p.Value.Replace("{0}", url, StringComparison.Ordinal)));
-
+        // Each attribute's Fix, a request's and a swap's beside it, leads with the same component, and shows none that sends another method.
+        var fixes = refused.Errors.Where(d => d.Id == "LEVEE035").Select(Shown).ToList();
+        Assert.NotEmpty(fixes);
+        const string Wired = @"<(?<component>Hx(?:Region|Form|Button)) (?<parameter>Get|Post)=""@(?<code>TicketList\.For\(Team\))"">";
+        var shown = fixes.Select(f => Regex.Match(f, Wired)).ToList();
+        Assert.All(shown, s => Assert.Equal(component, s.Groups["component"].Value));
+        Assert.All(fixes.SelectMany(f => Regex.Matches(f, Wired)), m => Assert.Equal(method, m.Groups["parameter"].Value));
+        Assert.All(fixes, f => Assert.Contains(method == "Post" ? "[Fragment(\"/{team}/tickets\", Method = FragmentMethod.Post)]" : "[Fragment(\"/{team}/tickets\")]", f, StringComparison.Ordinal));
+        var url = Pasted(fixes[0], @"<Hx(?:Region|Form|Button) (?:Get|Post)=""@(?<code>TicketList\.For\(Team\))"">");
+        var output = await FragmentRulesTests.Web(
+            FragmentRulesTests.Files(("Components/Pages/Tickets.razor", Page.Replace("{0}", $"<{component} {shown[0].Groups["parameter"].Value}=\"@{url}\"></{component}>", StringComparison.Ordinal))),
+            FragmentRulesTests.Program + fragment, page.ToDictionary(p => p.Key, p => p.Value.Replace("{0}", url, StringComparison.Ordinal)));
         Assert.Empty(output.Errors);
+
+        var html = await Rendered(output, "App.Web.Components.Pages.Tickets", component, shown[0].Groups["parameter"].Value);
+        Assert.Contains($"hx-{method.ToLowerInvariant()}=\"/acme/tickets\"", html, StringComparison.Ordinal);
+    }
+
+    /// <summary>The page's URL, as the pasted expression makes it for team acme, given to the pasted component and rendered.</summary>
+    private static async Task<string> Rendered(Probe.Output output, string page, string component, string parameter)
+    {
+        using var image = new MemoryStream();
+        Assert.True(output.Compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        image.Position = 0;
+        var images = new System.Runtime.Loader.AssemblyLoadContext("pasted", isCollectible: true);
+        try
+        {
+            var made = Activator.CreateInstance(images.LoadFromStream(image).GetType(page, throwOnError: true)!)!;
+            made.GetType().GetProperty("Team")!.SetValue(made, "acme");
+            var url = made.GetType().GetProperty("Url")!.GetValue(made)!;
+            var type = typeof(global::Levee.Web.HxRegion).Assembly.GetType($"Levee.Web.{component}", throwOnError: true)!;
+            await using var renderer = new Microsoft.AspNetCore.Components.Web.HtmlRenderer(
+                new ServiceCollection().BuildServiceProvider(), Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance);
+            return await renderer.Dispatcher.InvokeAsync(async () => (await renderer.RenderComponentAsync(type,
+                Microsoft.AspNetCore.Components.ParameterView.FromDictionary(new Dictionary<string, object?> { [parameter] = url }))).ToHtmlString());
+        }
+        finally
+        {
+            images.Unload();
+        }
     }
 
     [Fact]

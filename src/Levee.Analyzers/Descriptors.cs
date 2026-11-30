@@ -442,9 +442,44 @@ internal static class Descriptors
         "{0} loads {1} KB of script, gzipped, over the web's {2} KB budget: {3}. A page loads every element its markup, its layouts, the components it renders and the fragments it loads or its stream pushes show, and a web renders on the server, so script that grows is the client rendering. Fix: a web that has to run it in the browser raises its budget, levee({{ scriptBudget: {4} }}) in ui/vite.config.ts; otherwise move the heavy element to a page of its own, so only that page loads it, or use a lighter library",
         Vite);
 
+    private const string HtmxWired =
+        "{0} writes {1} by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: ";
+
+    private const string HtmxOwn = "; yours to write are hx-target=\"this\" and hx-target=\"closest x-tag\" (an element of this web's)";
+
+    // A Fix fits what it fixes: the component is chosen by the fragment's method (or, where no fragment is found, the
+    // attribute's) and by the element, so what's pasted builds and sends the request the fragment answers.
     public static readonly DiagnosticDescriptor HtmxByHand = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
-        "{0} writes {1} by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's components write it, to the URL the build writes for {2}, the fragment marked [Fragment(\"{3}\")], {2}.For({4}): <HxRegion Get=\"@{2}.For({4})\"> fetches into itself (its content the first paint; Push=\"@<YourEvent>\" morphs in what its page's stream pushes, Live=\"@<YourEvent>\" fetches again on its signal), <HxForm Post=\"@{2}.For({4})\"> posts and is answered in its own place, <HxButton Post=\"@{2}.For({4})\"> sends one thing and morphs its region, <HxLive Stream=\"@<YourStreamUrl>\"> opens the page's one stream (sse-connect) and <HxFeed Html=\"@<YourEvent>\"> adds what it streams (sse-swap); yours to write are hx-target=\"this\" and hx-target=\"closest x-tag\" (an element of this web's)");
+        HtmxWired + "let Levee.Web's component for what the element does write it, to the URL the build writes for the fragment it asks for: <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> fetches a fragment into itself (its content the first paint; Push=\"@<YourEvent>\" morphs in what its page's stream pushes, Live=\"@<YourEvent>\" fetches again on its signal); <HxForm Post=\"@<YourFragment>.For(<YourRouteValues>)\"> posts its fields and is answered in its own place, and <HxButton Post=\"@<YourFragment>.For(<YourRouteValues>)\"> sends one thing and morphs its region, each to a fragment marked Method = FragmentMethod.Post; <HxLive Stream=\"@<YourStreamUrl>\"> opens the page's one stream (sse-connect) and <HxFeed Html=\"@<YourEvent>\"> adds what it streams (sse-swap)" + HtmxOwn);
+
+    public static readonly DiagnosticDescriptor HtmxGetByHand = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        HtmxWired + "let <HxRegion> write it, which fetches {2}, the fragment marked [Fragment(\"{3}\")], a GET, at the URL the build writes for it: <HxRegion Get=\"@{2}.For({4})\"> fetches into itself, its content the first paint (Push=\"@<YourEvent>\" morphs in what its page's stream pushes, Live=\"@<YourEvent>\" fetches again on its signal); {2} is fetched, never posted to: what a form or a button sends goes to a fragment marked Method = FragmentMethod.Post" + HtmxOwn);
+
+    public static readonly DiagnosticDescriptor HtmxFormByHand = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        HtmxWired + "let <HxForm> write it, in place of the <form>, posting to {2}, the fragment marked [Fragment(\"{3}\", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxForm Post=\"@{2}.For({4})\"> posts its fields and is answered in its own place, a refusal (422) as the form again, each error by its field" + HtmxOwn);
+
+    public static readonly DiagnosticDescriptor HtmxButtonByHand = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        HtmxWired + "let <HxButton> write it, in place of the <button>, posting to {2}, the fragment marked [Fragment(\"{3}\", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxButton Post=\"@{2}.For({4})\"> sends one thing and morphs the <HxRegion> it's in with the answer (Confirm=\"<your-question>\" asks first)" + HtmxOwn);
+
+    public static readonly DiagnosticDescriptor HtmxPostByHand = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        HtmxWired + "let Levee.Web's components write it, posting to {2}, the fragment marked [Fragment(\"{3}\", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxForm Post=\"@{2}.For({4})\"> where it sends a form's fields, answered in its own place, or <HxButton Post=\"@{2}.For({4})\"> where it sends one thing and morphs the <HxRegion> it's in" + HtmxOwn);
+
+    public static readonly DiagnosticDescriptor HtmxStreamByHand = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        HtmxWired + "let <HxLive> open it, the page's one stream, around what follows it: <HxLive Stream=\"{2}\">, the path of the web's stream endpoint, with <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\" Push=\"@<YourEvent>\"> and <HxFeed Html=\"@<YourEvent>\"> inside it" + HtmxOwn);
+
+    public static readonly DiagnosticDescriptor HtmxSwapByHand = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        HtmxWired + "let Levee.Web's components follow the stream's event, inside the page's <HxLive>: <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\" Push=\"@<YourEvent>\"> morphs in the fragment it pushes, or <HxFeed Html=\"@<YourEvent>\"> adds each one's HTML to its end, <YourEvent> declared once: public static readonly SseEvent <YourEvent> = new(\"{2}\")" + HtmxOwn);
+
+    public static readonly DiagnosticDescriptor HtmxOnComponent = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        "{0} writes {1} by hand, on <{2}>, which writes its own request, target, trigger and swap from the fragment's URL it's given, as they work together (and refuses {1} as it renders). Fix: remove {1}; what <{2}> takes besides its URL is its parameters (a region's Push or Live, a form's On, a button's Confirm) and the element's own attributes (class, id)");
 
     public static readonly DiagnosticDescriptor HxEventShape = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",

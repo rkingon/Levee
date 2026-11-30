@@ -1184,6 +1184,14 @@ can't be written for (an optional, a catch-all, a value beside text), a `{name}`
 component, one of a type no route carries (a route carries text, a number, a `Guid`, a date, or a value object that
 parses, `IParsable<T>`), and a `FragmentUrl` made by hand.
 
+Its Fix shows the one component that sends what the fragment answers, never a list to choose from: a GET fragment's
+`<HxRegion Get=...>`; a POST one's `<HxForm Post=...>` in place of a `<form>`, `<HxButton Post=...>` in place of a
+`<button>`, either elsewhere. The URL written by hand names the fragment (`/@Tenant/notes/list` is `NoteList.For(Tenant)`),
+and a target, trigger or swap is read beside the request its element sends. Where no fragment answers the URL, the
+request written chooses (`hx-get` a region, `hx-post` a form or a button) and the fragment is a placeholder; `sse-connect`
+is an `<HxLive>` given the stream's path, `sse-swap` a region's `Push` or a feed's `Html`; and htmx written on one of
+Levee.Web's components is removed, since it writes its own.
+
 An event a response raises is typed the same way: an `HxEvent<TDetail>` declared once, made from its name
 (`new("note-saved")`), its detail a record of what TypeScript reads as it's sent (text, a number, a `Guid` or a date as
 text, `true` or `false`, a list, a record of the same), which the build writes into `ui/.levee/events.d.ts` for an

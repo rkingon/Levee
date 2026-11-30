@@ -66,6 +66,25 @@ public sealed class FragmentRulesTests
         Assert.Equal(2, error.Location.GetLineSpan().StartLinePosition.Line);
     }
 
+    /// <summary>Where no fragment answers the URL, the request written still says which component sends it.</summary>
+    [Theory]
+    [InlineData("<div hx-get=\"/notes\"></div>", "Fix: let <HxRegion> write it, which fetches <YourFragment>, the fragment marked [Fragment(\"/<your-route>\")], a GET")]
+    [InlineData("<div hx-get=\"/notes\" hx-trigger=\"load\"></div>", "Fix: let <HxRegion> write it")]
+    [InlineData("<form hx-post=\"/@Tenant/notes\"></form>", "Fix: let <HxForm> write it, in place of the <form>, posting to <YourFragment>, the fragment marked [Fragment(\"/<your-route>\", Method = FragmentMethod.Post)]")]
+    [InlineData("<button hx-delete='/notes/1'></button>", "Fix: let <HxButton> write it, in place of the <button>")]
+    [InlineData("<a hx-post=\"/notes\"></a>", "Fix: let Levee.Web's components write it, posting to <YourFragment>")]
+    [InlineData("<div hx-target=\"#notes\"></div>", "Fix: let Levee.Web's component for what the element does write it")]
+    [InlineData("<div hx-ext=\"sse\" sse-connect=\"/live\"></div>", "Fix: let <HxLive> open it, the page's one stream, around what follows it: <HxLive Stream=\"/live\">")]
+    [InlineData("<ol sse-swap=\"item\"></ol>", "public static readonly SseEvent <YourEvent> = new(\"item\")")]
+    [InlineData("<HxRegion Get=\"@List.For()\" hx-swap=\"outerHTML\" />", "Fix: remove hx-swap=\"outerHTML\"; what <HxRegion> takes besides its URL")]
+    public async Task Htmx_written_in_markup_is_told_the_component_that_sends_its_request(string markup, string fix)
+    {
+        var output = await Web(Files(("Components/Pages/Home.razor", "@page \"/\"\n<p>Notes</p>\n" + markup)));
+
+        Assert.NotEmpty(Messages(output));
+        Assert.All(Messages(output), m => Assert.Contains(fix, m, StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Every_attribute_of_an_element_is_read_through_razors_expressions()
     {

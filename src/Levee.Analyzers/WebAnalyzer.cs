@@ -55,7 +55,8 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.WebInteractive, Descriptors.WebStreamRendering, Descriptors.WebViews, Descriptors.WebScopedCss, Descriptors.WebTagWithoutElement, Descriptors.WebElementUnused,
-            Descriptors.HtmxByHand);
+            Descriptors.HtmxByHand, Descriptors.HtmxGetByHand, Descriptors.HtmxFormByHand, Descriptors.HtmxButtonByHand, Descriptors.HtmxPostByHand,
+            Descriptors.HtmxStreamByHand, Descriptors.HtmxSwapByHand, Descriptors.HtmxOnComponent);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -121,8 +122,8 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
         if (context.Operation.ConstantValue is { HasValue: true, Value: string text } && Htmx.IsOwned(text)
             && string.Equals(text, text.ToLowerInvariant(), StringComparison.Ordinal) && !Known.IsLeveeGenerated(context.Operation.Syntax.SyntaxTree))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.HtmxByHand, context.Operation.Syntax.GetLocation(),
-                [$"A string in {Path.GetFileName(context.Operation.Syntax.SyntaxTree.FilePath)}", $"\"{text}\"", .. NoFragment]));
+            var (rule, args) = Wired(context.Compilation, $"A string in {Path.GetFileName(context.Operation.Syntax.SyntaxTree.FilePath)}", $"\"{text}\"", text, null, null, null);
+            context.ReportDiagnostic(Diagnostic.Create(rule, context.Operation.Syntax.GetLocation(), args));
         }
     }
 
@@ -169,14 +170,16 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebInteractive, At(path, text, script), $"{name}'s {script.Value}", "Blazor's script, which opens a circuit"));
         }
-        foreach (var (element, attribute) in Htmx.ByHand(source, web.Prefixes))
+        foreach (var (element, attribute, request) in Htmx.ByHand(source, web.Prefixes))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.HtmxByHand, At(path, text, attribute.Start, attribute.End - attribute.Start),
-                [$"{name}'s <{element}>", source.Substring(attribute.Start, attribute.End - attribute.Start), .. Reached(context.Compilation, attribute.Value)]));
+            var (rule, args) = Wired(context.Compilation, $"{name}'s <{element}>", source.Substring(attribute.Start, attribute.End - attribute.Start),
+                attribute.Name, attribute.Value, element, request);
+            context.ReportDiagnostic(Diagnostic.Create(rule, At(path, text, attribute.Start, attribute.End - attribute.Start), args));
         }
         foreach (Match quoted in Htmx.Quoted.Matches(source))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.HtmxByHand, At(path, text, quoted), [$"A string in {name}", quoted.Value, .. NoFragment]));
+            var (rule, args) = Wired(context.Compilation, $"A string in {name}", quoted.Value, quoted.Value.Trim('"', '\'', ' '), null, null, null);
+            context.ReportDiagnostic(Diagnostic.Create(rule, At(path, text, quoted), args));
         }
         foreach (Match found in Tag.Matches(source))
         {
@@ -192,19 +195,62 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
     /// <summary>LEVEE035's fragment, its route and its URL's values, where what was written by hand names none.</summary>
     private static readonly object[] NoFragment = ["<YourFragment>", "/<your-route>", "<YourRouteValues>"];
 
+    /// <summary>Levee.Web's components, which write their own htmx.</summary>
+    private static readonly ImmutableHashSet<string> Components = ImmutableHashSet.Create("HxRegion", "HxForm", "HxButton", "HxLive", "HxFeed");
+
+    /// <summary>
+    /// LEVEE035's message for an htmx attribute written by hand (<paramref name="name"/>, its <paramref name="value"/>), on
+    /// <paramref name="element"/> beside the <paramref name="request"/> it sends, where the markup shows them. Its Fix shows
+    /// the component that sends what the fragment answers: a GET fragment's region, a POST one's form or button by the
+    /// element; where no fragment is found, the one the request written asks for.
+    /// </summary>
+    private static (DiagnosticDescriptor Rule, object[] Args) Wired(Compilation compilation, string where, string written, string name, string? value,
+        string? element, Htmx.Attribute? request)
+    {
+        var component = element?.Substring(element.LastIndexOf('.') + 1);
+        if (component is not null && Components.Contains(component))
+        {
+            return (Descriptors.HtmxOnComponent, [where, written, component]);
+        }
+        var said = value?.Trim() ?? "";
+        switch (Htmx.Unprefixed(name))
+        {
+            case "sse-connect":
+                return (Descriptors.HtmxStreamByHand,
+                    [where, written, said.StartsWith("/", StringComparison.Ordinal) || said.StartsWith("@", StringComparison.Ordinal) ? said : "@<YourStreamUrl>"]);
+            case "sse-swap":
+                return (Descriptors.HtmxSwapByHand, [where, written, said.Length > 0 && said.IndexOf('@') < 0 ? said : "<your-event>"]);
+        }
+        var sends = request is not null ? Htmx.Unprefixed(request.Name) : Htmx.IsRequest(name) ? Htmx.Unprefixed(name) : null;
+        if (sends is null)
+        {
+            return (Descriptors.HtmxByHand, [where, written]);
+        }
+        var (fragment, post) = Reached(compilation, request?.Value);
+        var rule = !(post ?? sends != "hx-get") ? Descriptors.HtmxGetByHand
+            : element?.ToLowerInvariant() switch
+            {
+                "form" => Descriptors.HtmxFormByHand,
+                "button" => Descriptors.HtmxButtonByHand,
+                _ => Descriptors.HtmxPostByHand,
+            };
+        return (rule, [where, written, .. fragment]);
+    }
+
     /// <summary>
     /// The fragment a URL written by hand reaches, for LEVEE035's fix to name: its type, its route, and the values the URL
-    /// fills its For with, a segment written <c>@Team</c> or <c>@(note.Id)</c> as that expression and a literal one as text.
+    /// fills its For with, a segment written <c>@Team</c> or <c>@(note.Id)</c> as that expression and a literal one as text;
+    /// and whether it's posted to, null where no fragment is found.
     /// </summary>
-    private static object[] Reached(Compilation compilation, string? url)
+    private static (object[] Fragment, bool? Post) Reached(Compilation compilation, string? url)
     {
         var path = url?.Trim().Split('?', '#')[0] ?? "";
         if (!path.StartsWith("/", StringComparison.Ordinal) || compilation.GetTypeByMetadataName("Levee.Web.FragmentAttribute") is not { } marker)
         {
-            return NoFragment;
+            return (NoFragment, null);
         }
         var written = path.Substring(1).Split('/');
-        foreach (var (type, route) in Fragments(compilation.GlobalNamespace, marker))
+        foreach (var (type, route, post) in Fragments(compilation.GlobalNamespace, marker))
         {
             var segments = route.Substring(1).Split('/');
             if (segments.Length != written.Length)
@@ -231,9 +277,9 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
             var parameters = type.GetMembers("For").OfType<IMethodSymbol>().FirstOrDefault(m => m.IsStatic)?.Parameters.Select(p => (p.Name, (ITypeSymbol?)p.Type))
                 ?? values.Keys.Select(k => (k, (ITypeSymbol?)null));
             var arguments = parameters.Select(p => values.TryGetValue(p.Item1, out var value) ? Argument(value, p.Item2) : "<YourRouteValues>");
-            return [type.Name, route, string.Join(", ", arguments)];
+            return ([type.Name, route, string.Join(", ", arguments)], post);
         }
-        return NoFragment;
+        return (NoFragment, null);
     }
 
     /// <summary>A URL's segment as C#: <c>@Team</c> is Team, <c>@(note.Id)</c> is note.Id, and literal text a string where the For takes one.</summary>
@@ -243,8 +289,8 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
         : type is null || type.SpecialType == SpecialType.System_String ? Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(segment, quote: true)
         : $"<Your{type.Name}>";
 
-    /// <summary>Every [Fragment] component the web can reach, its own and its shared Web projects', with its route.</summary>
-    private static IEnumerable<(INamedTypeSymbol Type, string Route)> Fragments(INamespaceSymbol root, INamedTypeSymbol marker)
+    /// <summary>Every [Fragment] component the web can reach, its own and its shared Web projects', with its route and whether it's posted to.</summary>
+    private static IEnumerable<(INamedTypeSymbol Type, string Route, bool Post)> Fragments(INamespaceSymbol root, INamedTypeSymbol marker)
     {
         var pending = new Stack<INamespaceOrTypeSymbol>([root]);
         while (pending.Count > 0)
@@ -259,10 +305,11 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
             }
             foreach (var type in at.GetTypeMembers())
             {
-                if (type.GetAttributes().FirstOrDefault(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, marker))?.ConstructorArguments.FirstOrDefault().Value is string route
-                    && route.StartsWith("/", StringComparison.Ordinal))
+                if (type.GetAttributes().FirstOrDefault(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, marker)) is { } fragment
+                    && fragment.ConstructorArguments.FirstOrDefault().Value is string route && route.StartsWith("/", StringComparison.Ordinal))
                 {
-                    yield return (type, route);
+                    // FragmentMethod.Post is 1.
+                    yield return (type, route, fragment.NamedArguments.Any(a => a.Key == "Method" && a.Value.Value is 1));
                 }
             }
         }

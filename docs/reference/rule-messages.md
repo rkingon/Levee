@@ -362,7 +362,35 @@ ui/src/elements/….ts …. Fix: the file's name is its tag (a lowercase prefix,
 ## LEVEE035: htmx is wired by Levee.Web's components, to typed fragments
 
 ```text wrap
-… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's components write it, to the URL the build writes for …, the fragment marked [Fragment("…")], ….For(…): <HxRegion Get="@….For(…)"> fetches into itself (its content the first paint; Push="@<YourEvent>" morphs in what its page's stream pushes, Live="@<YourEvent>" fetches again on its signal), <HxForm Post="@….For(…)"> posts and is answered in its own place, <HxButton Post="@….For(…)"> sends one thing and morphs its region, <HxLive Stream="@<YourStreamUrl>"> opens the page's one stream (sse-connect) and <HxFeed Html="@<YourEvent>"> adds what it streams (sse-swap); yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's component for what the element does write it, to the URL the build writes for the fragment it asks for: <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"> fetches a fragment into itself (its content the first paint; Push="@<YourEvent>" morphs in what its page's stream pushes, Live="@<YourEvent>" fetches again on its signal); <HxForm Post="@<YourFragment>.For(<YourRouteValues>)"> posts its fields and is answered in its own place, and <HxButton Post="@<YourFragment>.For(<YourRouteValues>)"> sends one thing and morphs its region, each to a fragment marked Method = FragmentMethod.Post; <HxLive Stream="@<YourStreamUrl>"> opens the page's one stream (sse-connect) and <HxFeed Html="@<YourEvent>"> adds what it streams (sse-swap); yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+```
+
+```text wrap
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxRegion> write it, which fetches …, the fragment marked [Fragment("…")], a GET, at the URL the build writes for it: <HxRegion Get="@….For(…)"> fetches into itself, its content the first paint (Push="@<YourEvent>" morphs in what its page's stream pushes, Live="@<YourEvent>" fetches again on its signal); … is fetched, never posted to: what a form or a button sends goes to a fragment marked Method = FragmentMethod.Post; yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+```
+
+```text wrap
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxForm> write it, in place of the <form>, posting to …, the fragment marked [Fragment("…", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxForm Post="@….For(…)"> posts its fields and is answered in its own place, a refusal (422) as the form again, each error by its field; yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+```
+
+```text wrap
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxButton> write it, in place of the <button>, posting to …, the fragment marked [Fragment("…", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxButton Post="@….For(…)"> sends one thing and morphs the <HxRegion> it's in with the answer (Confirm="<your-question>" asks first); yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+```
+
+```text wrap
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's components write it, posting to …, the fragment marked [Fragment("…", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxForm Post="@….For(…)"> where it sends a form's fields, answered in its own place, or <HxButton Post="@….For(…)"> where it sends one thing and morphs the <HxRegion> it's in; yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+```
+
+```text wrap
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxLive> open it, the page's one stream, around what follows it: <HxLive Stream="…">, the path of the web's stream endpoint, with <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)" Push="@<YourEvent>"> and <HxFeed Html="@<YourEvent>"> inside it; yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+```
+
+```text wrap
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's components follow the stream's event, inside the page's <HxLive>: <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)" Push="@<YourEvent>"> morphs in the fragment it pushes, or <HxFeed Html="@<YourEvent>"> adds each one's HTML to its end, <YourEvent> declared once: public static readonly SseEvent <YourEvent> = new("…"); yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+```
+
+```text wrap
+… writes … by hand, on <…>, which writes its own request, target, trigger and swap from the fragment's URL it's given, as they work together (and refuses … as it renders). Fix: remove …; what <…> takes besides its URL is its parameters (a region's Push or Live, a form's On, a button's Confirm) and the element's own attributes (class, id)
 ```
 
 ```text wrap
