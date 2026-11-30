@@ -183,6 +183,24 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   and keeps each input (`Inputs`); one written before is refused with its `Fix:`. A member the row can't fill, a row
   value no URL carries, a versioned operation whose row has no version and a taken name are refused with their `Fix:`,
   writing nothing ([Webs](docs/web.md#actions-on-a-live-lists-rows), [the decision](docs/decisions/a-row-action-is-generated.md)).
+- **`dotnet levee generate form <Name> --operation <Op> [--on <Page>] [--set MEMBER=VALUE]... [--web NAME]`:** a form
+  sending one operation, which a trial assembled from seven pieces by hand. A post fragment, `<Name>`
+  (`Fragment<TResult>`), sending the operation as the page's caller, its input the page's route (the operation's scope
+  is never a field), `--set` and a field per member the reader types, each read as text and then as its member's type,
+  one that doesn't read refused beside it before anything is sent: text, a number, a date, a time or an instant (read as
+  UTC) by its input's type, a `bool` a checkbox, an enum a select, a value object that parses text (an `email` or `uri`
+  `Format` its input's type), and a `Guid Id` the form's own, hidden, fresh each time and kept across a 422. Its form,
+  `<Name>Form`, an `HxForm` whose fields are named by the keys the platform names the members by, so the platform's
+  validation failure answers it again, 422, each error beside its field (`aria-invalid`, `aria-describedby`, so
+  `<levee-focus>` moves to the first), what was typed kept, a refusal naming no field it shows above it. Done, it raises
+  `<Name>Events.Sent`, an `HxEvent<<Name>Sent>` carrying what was sent, and a toast, and answers the form fresh. `--on`
+  places it after an existing page's heading, or on a new page whose route carries the operation's scope. A test runs
+  against the stubbed platform: a valid submit sends the operation, each field by its key, and raises the event; a
+  refused one answers 422 beside its field with what was typed kept; each key the platform may refuse a member by marks
+  its field. An operation held to a version (a row's action's), a member it can't fill, the scope where no route carries
+  it, and a taken name are refused with their `Fix:`, writing nothing; a value object held to a pattern is a method the
+  test calls, which the command names ([Webs](docs/web.md#failures-and-422),
+  [the decision](docs/decisions/a-form-is-generated.md)).
 - `dotnet levee new --web Site --web Admin` writes each web through the same generator after the backend; the wizard
   asks (`--web`). The scaffold's `AGENTS.md` names the webs and `dev`, and its "Next:" names `dev` (or `generate web`).
 - `dotnet levee dev [NAME...] [--no-build]`: every Host and web of the app (or those named) under `dotnet watch` at once,
@@ -542,6 +560,17 @@ the writer the installation has, which keeps no `ui`, and a drain reads every re
   posts to a POST fragment. `MessageTests` pastes LEVEE035's Fix, builds it and renders the component with the URL it
   pasted, asserting the request's method is the fragment's; `checks.test.js` pastes each Vite rule's code into an
   element and type-checks it with `tsc` against the runtime's types.
+- **`generate action` binds the version its caller saw to the row's `Version`, however the operation declares it.** An
+  operation declaring `uint ExpectedVersion` as a positional member (implementing `IVersionedOperation` as it's
+  declared) compiled, but `generate action` looked for a member named `Version`: it suggested
+  `--set ExpectedVersion=<YourValue>`, and once given one said the row had no `Version`, which it had. The member is now
+  the one `ExpectedVersion` reads, however it's implemented (`uint IVersionedOperation.ExpectedVersion => Seen;`, a
+  getter returning it, an implicit property), or the positional `ExpectedVersion` itself, and on an operation that isn't
+  versioned a member named `ExpectedVersion`; each is filled from the row's `Version`. A `--set` of it is refused as no
+  reader's, a refusal suggests `--set` only for a member `--set` writes, a row whose `Version` is of another type says
+  so, and a versioned operation whose version is no parameter is refused with its `Fix:`.
+- **`FormRefusal.For("text")` matches the platform's `$.text`,** the path an input it couldn't read is named by, as
+  well as the handler's `text` or `Text`, so a form's field is marked whichever the platform said.
 
 ## 0.0.1-alpha.5.1 (2026-11-30)
 
