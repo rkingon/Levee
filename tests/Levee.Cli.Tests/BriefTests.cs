@@ -239,7 +239,7 @@ public sealed class BriefTests
 
         Assert.StartsWith("[ProviderAction(\"name\", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId).", shape.Text, StringComparison.Ordinal);
         Assert.Contains("names each distinct send the app means", shape.Text, StringComparison.Ordinal);
-        Assert.Contains("give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends, so every rerun of one send repeats it", shape.Text, StringComparison.Ordinal);
+        Assert.Contains("give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends by the operation that decides to send, so every rerun of one send repeats it", shape.Text, StringComparison.Ordinal);
         // A fresh id is made again wherever the deciding operation runs again, so it's held to a key: a caller's, or a process's step's.
         Assert.Contains("context.NewId() only in an operation that runs once, held by an idempotency key (its caller's, or the one a process's step sends it under)", shape.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("step run again", shape.Text, StringComparison.Ordinal);

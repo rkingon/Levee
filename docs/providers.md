@@ -187,6 +187,21 @@ public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, string sen
 ```
 <!-- end-snippet -->
 
+The send id is made once, by the operation that decides to send, and carried from there: in the job's input, through
+the port, into the key. The handler that calls the port passes what it was asked (`operation.SendId`) and builds no key
+of its own. One built there, of the entity's id alone, is a send nobody decided: whether a note's followers hear of it
+once or on every edit is the decision of the operation that queued the mail, which the handler can't see, and the build
+doesn't follow a value from a handler through a port into an adapter's key, so nothing refuses it:
+
+<!-- snippet: key-made-where-sent -->
+```csharp
+// Wrong: the send id made where it's sent, of the note alone. Whether followers hear once per note or once per edit is
+// the decision of the operation that queued this, which this handler can't see: an edit's mail would be the first's.
+public Task<Result<Unit>> HandleAsync(NotifyFollowers operation, OperationContext context, CancellationToken ct) =>
+    mail.SendAsync(operation.NoteId, operation.Tenant, $"note-posted:{operation.NoteId}", ct);
+```
+<!-- end-snippet -->
+
 `context.NewId()` is a send id only in an operation that runs once, held by its caller's idempotency key: a client's
 retry under a live key gets the committed answer back, and a run rolled back took its job with it. Anywhere it runs
 again, it makes another. The entity's id alone is the key only for an action meant once per entity, ever. A version the

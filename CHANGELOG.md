@@ -56,6 +56,12 @@ the same point and read back with `IBilledSends`.
   those examples before writing, with nothing pointing it there.
 
 ### Documentation
+- A vendor's send id is made by the operation that decides to send and carried through, never built in the handler that
+  calls the port: the vendor calls guide shows the wrong shape, compiled, and the brief's keyed-send entry says so. The
+  docs' own `NotifyFollowers` built its key of the note's id in its handler, and now takes it from its job's input. In the
+  alpha.5 trial, an agent keyed a message by its entity alone, built in the handler that sent it through its own port.
+  No rule: LEVEE023 can't see a handler's code from the adapter's compilation
+  ([open](docs/decisions/key-made-where-its-sent.md)).
 - A route reached by a link carrying its own token (a note's share link) has a brief entry, and LEVEE021's page
   says the shape holds in a Host's own route too: the token is made a principal scoped to what it opens, where the app
   authenticates, never a `SystemPrincipal` sending the token in the input for the handler to check. In the alpha.5 trial
