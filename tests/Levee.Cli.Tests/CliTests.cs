@@ -1069,7 +1069,7 @@ public sealed class CliTests : IDisposable
         var isolate = (await Run(_dir, "db", "isolate", "notes", "tenant_id", "--type", "uuid")).Output;
         var grants = (await Run(_dir, "db", "grants", "app", "--jobs-role", "jobs")).Output;
 
-        Assert.Contains("create table public.levee_audit", schema, StringComparison.Ordinal);
+        Assert.Contains("create table if not exists public.levee_audit", schema, StringComparison.Ordinal);
         // Oxbow's tables only with --jobs (the schema names Oxbow's job table for processes' keys only where it's there).
         Assert.DoesNotMatch(@"(?i)create\s+table\s+(if\s+not\s+exists\s+)?(public\.)?oxbow_", schema);
         Assert.Matches(@"(?i)create\s+table\s+(if\s+not\s+exists\s+)?(public\.)?oxbow_job\b", withJobs);
@@ -1077,7 +1077,7 @@ public sealed class CliTests : IDisposable
         Assert.Contains("create trigger levee_oxbow_enqueue before insert on public.oxbow_job", withJobs, StringComparison.Ordinal);
         Assert.Contains("create trigger levee_oxbow_enqueue", (await Run(_dir, "db", "jobs-guard")).Output, StringComparison.Ordinal);
         Assert.Contains("\"tenant_id\" = nullif(public.levee_scope(), '')::uuid", isolate, StringComparison.Ordinal);
-        Assert.Contains("create table elsewhere.levee_audit", (await Run(_dir, "db", "schema", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
+        Assert.Contains("create table if not exists elsewhere.levee_audit", (await Run(_dir, "db", "schema", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
         Assert.Contains("grant usage on schema elsewhere to app", (await Run(_dir, "db", "grants", "app", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
         Assert.Contains("then 'grant select on %s to app'", grants, StringComparison.Ordinal);
         Assert.DoesNotContain("commit;", grants, StringComparison.Ordinal);
