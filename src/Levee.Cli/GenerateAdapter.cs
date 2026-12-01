@@ -671,7 +671,7 @@ internal static partial class GenerateAdapter
                         {
                             // The answer as {{name}}'s documentation shows it, for the arguments below, and what it means in the app's own type:
                             // red until both are written and the adapter maps the one to the other.
-                            {{wire}}.Answers({{status}}.OK, "{}");
+                            {{wire}}.AnswersJson({{status}}.OK, "{}");
                             {{m.Result}} expected = Unwritten<{{m.Result}}>({{Literal($"the {m.Result.Replace("global::", "", StringComparison.Ordinal)} {name}'s answer above means")}});
 
                             var answered = await AskAsync(port => port.{{m.Name}}({{arguments}}){{(m.ValueTask ? ".AsTask()" : "")}});

@@ -14,8 +14,10 @@ Levee.Testing.VendorSend.Path.get -> string!
 Levee.Testing.VendorSend.Query(string! name) -> string?
 Levee.Testing.VendorSend.Read<T>() -> T!
 Levee.Testing.VendorWire
-Levee.Testing.VendorWire.Answers(System.Net.HttpStatusCode status, string! body = "", System.TimeSpan? retryAfter = null, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? headers = null) -> Levee.Testing.VendorWire!
-Levee.Testing.VendorWire.Answers(System.Net.HttpStatusCode status, object! record) -> Levee.Testing.VendorWire!
+Levee.Testing.VendorWire.Answers(System.Net.HttpStatusCode status, System.TimeSpan? retryAfter = null, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? headers = null) -> Levee.Testing.VendorWire!
+Levee.Testing.VendorWire.Answers<TRecord>(System.Net.HttpStatusCode status, TRecord! record) -> Levee.Testing.VendorWire!
+Levee.Testing.VendorWire.AnswersJson(System.Net.HttpStatusCode status, string! json, System.TimeSpan? retryAfter = null, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? headers = null) -> Levee.Testing.VendorWire!
+Levee.Testing.VendorWire.EveryTime() -> Levee.Testing.VendorWire!
 Levee.Testing.VendorWire.Sent.get -> System.Collections.Generic.IReadOnlyList<Levee.Testing.VendorSend!>!
 Levee.Testing.VendorWire.TimesOut() -> Levee.Testing.VendorWire!
 Levee.Testing.VendorWire.Unreachable() -> Levee.Testing.VendorWire!

@@ -18,7 +18,15 @@ internal static class TestingChecks
 
     internal static readonly RunTimeCheck WireUnanswered = new(Area,
         "{0}'s wire was sent {1} with no answer left for it: a test answers each send it means, and a retry is a send. "
-        + "Fix: queue its answer before the call (wire.Answers(...), Unreachable(), TimesOut()), one per attempt; or, if the test didn't mean it, find what sent it.");
+        + "Fix: queue its answer before the call (wire.Answers(...), Unreachable(), TimesOut()), one per attempt, or the last answer for every attempt after it "
+        + "(.EveryTime()); or, if the test didn't mean it, find what sent it.");
+
+    internal static readonly RunTimeCheck WireEveryTimeOfNothing = new(Area,
+        "{0}'s wire was told to give its last answer every time, and has none queued. Fix: queue the answer first, wire.Answers(...).EveryTime().");
+
+    internal static readonly RunTimeCheck WireAfterEveryTime = new(Area,
+        "{0}'s wire gives its last answer every time (EveryTime()), so an answer queued after it would come before that answer's repeats, not after. "
+        + "Fix: queue every other answer first, and EveryTime() on the last.");
 
     internal static readonly RunTimeCheck WireUnregistered = new(Area,
         "No typed provider client names '{0}', whose wire is faked; {1}. "

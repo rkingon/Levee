@@ -261,10 +261,22 @@ Jobs is set, but Oxbow's tables aren't held to who enqueues after Migrate. Fix: 
 Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchema on, or install them in the app's migrations (OxbowSchema.GetMigrations, then what dotnet levee db jobs-guard prints).
 ```
 
+### Wire after every time
+
+```text wrap
+…'s wire gives its last answer every time (EveryTime()), so an answer queued after it would come before that answer's repeats, not after. Fix: queue every other answer first, and EveryTime() on the last.
+```
+
 ### Wire credential read
 
 ```text wrap
 … isn't what …'s request set: it's what authenticated it (a handler of the provider's, or its credential), which is never read, so no assertion prints it. Fix: compare it, Assert.True(sent.Carries(…)).
+```
+
+### Wire every time of nothing
+
+```text wrap
+…'s wire was told to give its last answer every time, and has none queued. Fix: queue the answer first, wire.Answers(...).EveryTime().
 ```
 
 ### Wire twice
@@ -276,7 +288,7 @@ Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchem
 ### Wire unanswered
 
 ```text wrap
-…'s wire was sent … with no answer left for it: a test answers each send it means, and a retry is a send. Fix: queue its answer before the call (wire.Answers(...), Unreachable(), TimesOut()), one per attempt; or, if the test didn't mean it, find what sent it.
+…'s wire was sent … with no answer left for it: a test answers each send it means, and a retry is a send. Fix: queue its answer before the call (wire.Answers(...), Unreachable(), TimesOut()), one per attempt, or the last answer for every attempt after it (.EveryTime()); or, if the test didn't mean it, find what sent it.
 ```
 
 ### Wire unregistered

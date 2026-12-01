@@ -104,7 +104,7 @@ public sealed class VendorWireTests
     {
         var (services, wire) = Compose();
         await using var _ = services;
-        wire.Answers(HttpStatusCode.OK, """{"part_number":"p-1","unit_price":4.5}""");
+        wire.AnswersJson(HttpStatusCode.OK, """{"part_number":"p-1","unit_price":4.5}""");
 
         using (AdapterOperation.Enter())
         {
@@ -198,7 +198,7 @@ public sealed class VendorWireTests
     }
 
     [Fact]
-    public async Task A_vendor_failing_every_attempt_is_unavailable_after_the_last()
+    public async Task Each_attempt_takes_the_next_answer_and_the_call_is_unavailable_after_the_last()
     {
         var (services, wire) = Compose(o => o.Retries = 2);
         await using var _ = services;
@@ -208,6 +208,31 @@ public sealed class VendorWireTests
 
         Assert.Equal((LeveeErrors.ProviderUnavailable, true), (failed.Error!.Code, failed.Error.Transient));
         Assert.Equal(3, wire.Sent.Count);
+    }
+
+    [Fact]
+    public async Task A_vendor_down_for_every_attempt_is_answered_so_without_the_test_counting_them()
+    {
+        var (services, wire) = Compose(o => o.Retries = 5);
+        await using var _ = services;
+        wire.Unreachable().Answers(HttpStatusCode.ServiceUnavailable).EveryTime();
+
+        var failed = await services.GetRequiredService<PartsApi>().FindAsync("p-1", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, failed.Error!.Code);
+        Assert.Equal([1, 2, 3, 4, 5, 6], wire.Sent.Select(s => s.Attempt));
+    }
+
+    [Fact]
+    public void Every_time_is_said_of_an_answer_queued_and_nothing_is_queued_after_it()
+    {
+        var wire = new ServiceCollection().AddLeveeVendorWire("parts");
+
+        var nothing = Assert.Throws<InvalidOperationException>(() => wire.EveryTime());
+        var after = Assert.Throws<InvalidOperationException>(() => wire.Answers(HttpStatusCode.BadGateway).EveryTime().Unreachable());
+
+        Assert.Contains("has none queued", nothing.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: queue every other answer first, and EveryTime() on the last.", after.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -279,11 +304,13 @@ public sealed class VendorWireTests
     }
 
     [Fact]
-    public void An_answer_that_isnt_a_vendors_record_is_refused_as_its_queued()
+    public void An_answer_that_isnt_a_vendors_record_JSON_text_included_is_refused_as_its_queued()
     {
         var wire = new ServiceCollection().AddLeveeVendorWire("parts");
 
         Assert.Throws<InvalidOperationException>(() => wire.Answers(HttpStatusCode.OK, new List<PartRecord>()));
+        Assert.Throws<InvalidOperationException>(() => wire.Answers(HttpStatusCode.OK, """{"part_number":"p-1"}"""));
         Assert.Throws<ArgumentOutOfRangeException>(() => wire.Answers(HttpStatusCode.TooManyRequests, retryAfter: TimeSpan.FromMilliseconds(1500)));
+        Assert.Empty(wire.Sent);
     }
 }

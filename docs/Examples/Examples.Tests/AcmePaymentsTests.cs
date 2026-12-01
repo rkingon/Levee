@@ -38,7 +38,7 @@ public sealed class AcmePaymentsTests : IAsyncDisposable
     [Fact]
     public async Task A_charge_is_sent_once_under_its_send_id()
     {
-        _acme.Answers(HttpStatusCode.OK, """{"id":"ch_1"}""");
+        _acme.AnswersJson(HttpStatusCode.OK, """{"id":"ch_1"}""");
         var payments = _services.GetRequiredService<IPayments>();
 
         // Sent as production sends it: from an External operation's handler, the key held to the send id.
@@ -57,7 +57,7 @@ public sealed class AcmePaymentsTests : IAsyncDisposable
     [Fact]
     public async Task A_charge_Acme_failed_is_sent_again_under_its_one_key()
     {
-        _acme.Answers(HttpStatusCode.ServiceUnavailable).Answers(HttpStatusCode.OK, """{"id":"ch_1"}""");
+        _acme.Answers(HttpStatusCode.ServiceUnavailable).AnswersJson(HttpStatusCode.OK, """{"id":"ch_1"}""");
 
         using (AdapterOperation.Enter())
         {

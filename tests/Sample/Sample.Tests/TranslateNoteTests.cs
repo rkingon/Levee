@@ -84,7 +84,7 @@ public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<
         var dispatcher = Dispatcher();
         var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
         var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "Hello"), ada, Ct)).Value;
-        _lingo.Answers(HttpStatusCode.OK, """{"translated_text":"Bonjour","detected_source_lang":"en"}""");
+        _lingo.AnswersJson(HttpStatusCode.OK, """{"translated_text":"Bonjour","detected_source_lang":"en"}""");
 
         var translated = await dispatcher.SendAsync(new TranslateNote(note.Id, ada.Tenant, "FR"), ada, Ct);
 

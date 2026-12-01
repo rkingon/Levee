@@ -52,7 +52,7 @@ public sealed class TranslationTests : IAsyncDisposable
     [Fact]
     public async Task A_note_is_translated_by_Lingo_with_its_key()
     {
-        _lingo.Answers(HttpStatusCode.OK, """{"translated_text":"Bonjour","detected_source_lang":"en"}""");
+        _lingo.AnswersJson(HttpStatusCode.OK, """{"translated_text":"Bonjour","detected_source_lang":"en"}""");
 
         var translated = await TranslateAsync(_services, "Hello", "FR");
 
@@ -65,7 +65,7 @@ public sealed class TranslationTests : IAsyncDisposable
     [Fact]
     public async Task A_language_Lingo_doesnt_translate_into_is_the_callers_to_hear()
     {
-        _lingo.Answers(HttpStatusCode.UnprocessableEntity, """{"code":"unsupported_target","message":"No Klingon."}""");
+        _lingo.AnswersJson(HttpStatusCode.UnprocessableEntity, """{"code":"unsupported_target","message":"No Klingon."}""");
 
         var translated = await TranslateAsync(_services, "Hello", "tl");
 
@@ -78,7 +78,7 @@ public sealed class TranslationTests : IAsyncDisposable
     [InlineData("""{"translated_text":"Bonjour"}""")]
     public async Task An_answer_that_breaks_Lingos_contract_is_unexpected(string answer)
     {
-        _lingo.Answers(HttpStatusCode.OK, answer);
+        _lingo.AnswersJson(HttpStatusCode.OK, answer);
 
         var translated = await TranslateAsync(_services, "Hello", "fr");
 
@@ -88,12 +88,23 @@ public sealed class TranslationTests : IAsyncDisposable
     [Fact]
     public async Task Lingo_failing_is_tried_again_since_a_translation_is_safe_to_repeat()
     {
-        _lingo.Answers(HttpStatusCode.BadGateway).Answers(HttpStatusCode.OK, """{"translated_text":"Hallo","detected_source_lang":"en"}""");
+        _lingo.Answers(HttpStatusCode.BadGateway).AnswersJson(HttpStatusCode.OK, """{"translated_text":"Hallo","detected_source_lang":"en"}""");
 
         var translated = await TranslateAsync(_services, "Hello", "de");
 
         Assert.Equal("Hallo", translated.Value.Value);
         Assert.Equal([1, 2], _lingo.Sent.Select(s => s.Attempt));
+    }
+
+    [Fact]
+    public async Task Lingo_down_for_every_attempt_is_the_callers_to_try_again()
+    {
+        _lingo.Answers(HttpStatusCode.ServiceUnavailable).EveryTime();
+
+        var translated = await TranslateAsync(_services, "Hello", "de");
+
+        Assert.Equal((LeveeErrors.ProviderUnavailable, true), (translated.Error!.Code, translated.Error.Transient));
+        Assert.All(_lingo.Sent, s => Assert.Equal("translate", s.Action));
     }
 
     [Fact]
@@ -112,7 +123,7 @@ public sealed class TranslationTests : IAsyncDisposable
     {
         var (services, lingo) = Compose(roots: 2);
         await using var _ = services;
-        lingo.Answers(HttpStatusCode.OK, """{"translated_text":"Bonjour","detected_source_lang":"en"}""");
+        lingo.AnswersJson(HttpStatusCode.OK, """{"translated_text":"Bonjour","detected_source_lang":"en"}""");
 
         var translated = await TranslateAsync(services, "Hello", "fr");
 

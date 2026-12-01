@@ -98,9 +98,10 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
 - `services.AddLeveeVendorWire("provider")` fakes one provider's wire, by its typed client's `[Provider]` name, and
   returns the `VendorWire`: that provider's primary handler alone, under Levee's pipeline (its timeouts, retries,
   handlers, billed record and key) as in production. Each send takes the next answer queued, in order: `Answers(status,
-  json)` with a `retryAfter` and other headers, `Answers(status, record)` written as the provider's wire writes it,
-  `Unreachable()`, `TimesOut()`. A send with no answer left is thrown, naming the send, never answered with the last
-  again. `Sent` keeps each attempt (`VendorSend`: its action, attempt, method, path, query, headers, body, `Read<T>()`,
+  record)` written as the provider's wire writes it, `AnswersJson(status, json)` and `Answers(status)` with a
+  `retryAfter` and other headers, `Unreachable()`, `TimesOut()`. A send with no answer left is thrown, naming the send;
+  an answer repeats only when it says so, `.EveryTime()` on the last one queued, so a vendor down for the whole call is
+  tested without counting its retries. `Sent` keeps each attempt (`VendorSend`: its action, attempt, method, path, query, headers, body, `Read<T>()`,
   key, connection and operation); a header or query value that authenticated it is compared with `Carries(...)`, never
   read, so nothing the wire prints holds a credential. A provider no typed client names, or a wire faked twice, is
   refused, each a run-time check of its own.

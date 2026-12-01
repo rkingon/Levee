@@ -485,21 +485,23 @@ public AcmePaymentsTests()
 ```
 <!-- end-snippet -->
 
-Each send takes the next answer queued, in order: `Answers(status, body)`, the vendor's JSON as its documentation shows
-it or one of its records as the provider's wire writes it, with a `retryAfter` or other headers; `Unreachable()`, the
+Each send takes the next answer queued, in order: `Answers(status, record)`, one of the vendor's records as the
+provider's wire writes it; `AnswersJson(status, json)`, the vendor's JSON as its documentation shows it, for records the
+test can't name; `Answers(status)`, no body; the last two with a `retryAfter` or other headers; `Unreachable()`, the
 connection failing; `TimesOut()`, never answered, until the attempt's timeout (set `Calls:AttemptTimeout` short). A
-retry is a send, so a vendor failing every attempt is queued once per attempt, and a send with no answer left is thrown,
-naming it: an answer that repeated would stand in for a send nobody meant, a retry the test didn't count or a billed
-action sent twice. So [the failures](#failures) and [the retries](#timeouts-and-retries) above are an app's to test:
-a 429's wait answered and never waited out, a 5xx sent again, a billed send that may have reached the vendor never sent
-again within its call.
+retry is a send, and a send with no answer left is thrown, naming it: an answer that repeated unasked would stand in for
+a send nobody meant, a retry the test didn't count or a billed action sent twice. One that's meant to repeat says so,
+`.EveryTime()` on the last answer queued: a vendor down for the whole call is
+`Answers(HttpStatusCode.ServiceUnavailable).EveryTime()`, however many attempts `Retries` makes. So [the
+failures](#failures) and [the retries](#timeouts-and-retries) above are an app's to test: a 429's wait answered and
+never waited out, a 5xx sent again, a billed send that may have reached the vendor never sent again within its call.
 
 <!-- snippet: vendor-wire-retry -->
 ```csharp
 [Fact]
 public async Task A_charge_Acme_failed_is_sent_again_under_its_one_key()
 {
-    _acme.Answers(HttpStatusCode.ServiceUnavailable).Answers(HttpStatusCode.OK, """{"id":"ch_1"}""");
+    _acme.Answers(HttpStatusCode.ServiceUnavailable).AnswersJson(HttpStatusCode.OK, """{"id":"ch_1"}""");
 
     using (AdapterOperation.Enter())
     {

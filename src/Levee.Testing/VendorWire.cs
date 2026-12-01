@@ -13,14 +13,17 @@ namespace Levee.Testing;
 /// One provider's wire, faked: its primary handler, beneath everything production runs above it (the typed client, Levee's
 /// timeouts and retries, the provider's own handlers, the record's reading, the adapter's mapping). Each send it's handed
 /// takes the next answer the test queued, in order, and is kept to assert. A send with no answer left is thrown, never
-/// answered: an answer that repeated would stand in for a send nobody meant (a retry the test didn't count, a billed
-/// action sent twice), and the test would pass on an answer queued for another.
+/// answered: an answer that repeated unasked would stand in for a send nobody meant (a retry the test didn't count, a
+/// billed action sent twice), and the test would pass on an answer queued for another. One that's to repeat says so,
+/// <see cref="EveryTime"/>.
 /// </summary>
 public sealed class VendorWire
 {
     private readonly Lock _lock = new();
     private readonly Queue<Func<ProviderCall, CancellationToken, Task<HttpResponseMessage>>> _answers = new();
     private readonly List<VendorSend> _sent = [];
+    private Func<ProviderCall, CancellationToken, Task<HttpResponseMessage>>? _last;
+    private Func<ProviderCall, CancellationToken, Task<HttpResponseMessage>>? _every;
 
     internal VendorWire(string provider) => Provider = provider;
 
@@ -40,25 +43,33 @@ public sealed class VendorWire
     }
 
     /// <summary>
-    /// The next send is answered <paramref name="status"/> with <paramref name="body"/> as it's written (JSON, or nothing),
-    /// <paramref name="retryAfter"/> as its <c>Retry-After</c> in seconds, and any other headers the vendor answers with.
+    /// The next send is answered <paramref name="status"/> with no body (a 5xx, a 429, a 204), <paramref name="retryAfter"/>
+    /// as its <c>Retry-After</c> in seconds, and any other headers the vendor answers with.
     /// </summary>
-    public VendorWire Answers(HttpStatusCode status, string body = "", TimeSpan? retryAfter = null, IReadOnlyDictionary<string, string>? headers = null)
+    public VendorWire Answers(HttpStatusCode status, TimeSpan? retryAfter = null, IReadOnlyDictionary<string, string>? headers = null) =>
+        AnswersJson(status, "", retryAfter, headers);
+
+    /// <summary>The next send is answered <paramref name="status"/> with one of the vendor's records, written as the provider's wire writes it.</summary>
+    public VendorWire Answers<TRecord>(HttpStatusCode status, TRecord record)
+        where TRecord : class
     {
-        ArgumentNullException.ThrowIfNull(body);
+        ArgumentNullException.ThrowIfNull(record);
+        VendorRecords.Hold(typeof(TRecord));
+        return Queue((call, _) => Task.FromResult(Answer(status, JsonSerializer.Serialize(record, call.Provider.Wire), null, null)));
+    }
+
+    /// <summary>
+    /// The next send is answered <paramref name="status"/> with <paramref name="json"/> as it's written: the vendor's answer as
+    /// its documentation shows it, for an adapter whose records the test can't name, or one its records wouldn't read.
+    /// </summary>
+    public VendorWire AnswersJson(HttpStatusCode status, string json, TimeSpan? retryAfter = null, IReadOnlyDictionary<string, string>? headers = null)
+    {
+        ArgumentNullException.ThrowIfNull(json);
         if (retryAfter is { } wait && (wait < TimeSpan.Zero || wait.Ticks % TimeSpan.TicksPerSecond != 0))
         {
             throw new ArgumentOutOfRangeException(nameof(retryAfter), wait, "A Retry-After is whole seconds, none or more.");
         }
-        return Queue((_, _) => Task.FromResult(Answer(status, body, retryAfter, headers)));
-    }
-
-    /// <summary>The next send is answered <paramref name="status"/> with one of the vendor's records, written as the provider's wire writes it.</summary>
-    public VendorWire Answers(HttpStatusCode status, object record)
-    {
-        ArgumentNullException.ThrowIfNull(record);
-        VendorRecords.Hold(record.GetType());
-        return Queue((call, _) => Task.FromResult(Answer(status, JsonSerializer.Serialize(record, record.GetType(), call.Provider.Wire), null, null)));
+        return Queue((_, _) => Task.FromResult(Answer(status, json, retryAfter, headers)));
     }
 
     /// <summary>The next send never reaches the vendor's answer: the connection fails, as a transport's does.</summary>
@@ -75,11 +86,30 @@ public sealed class VendorWire
         throw new System.Diagnostics.UnreachableException();
     });
 
+    /// <summary>
+    /// The answer queued last answers every send after it too, however many attempts the provider's retries make: a vendor
+    /// down for the whole call (<c>Answers(HttpStatusCode.ServiceUnavailable).EveryTime()</c>) without the test counting them.
+    /// It's the last answer the wire gives, so nothing is queued after it.
+    /// </summary>
+    public VendorWire EveryTime()
+    {
+        lock (_lock)
+        {
+            _every = _last ?? throw new InvalidOperationException(TestingChecks.WireEveryTimeOfNothing.Format(Provider));
+        }
+        return this;
+    }
+
     private VendorWire Queue(Func<ProviderCall, CancellationToken, Task<HttpResponseMessage>> answer)
     {
         lock (_lock)
         {
+            if (_every is not null)
+            {
+                throw new InvalidOperationException(TestingChecks.WireAfterEveryTime.Format(Provider));
+            }
             _answers.Enqueue(answer);
+            _last = answer;
         }
         return this;
     }
@@ -110,7 +140,7 @@ public sealed class VendorWire
         lock (_lock)
         {
             _sent.Add(sent);
-            _answers.TryDequeue(out answer);
+            answer = _answers.TryDequeue(out var next) ? next : _every;
         }
         if (answer is null)
         {
