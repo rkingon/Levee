@@ -35,6 +35,13 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   provider's that rewrites it (its own authentication, on any attempt) is refused there, since the vendor would
   authenticate another connection than the record names. A credential named by itself is refused where it's made; a
   header set by hand where it goes, or a second credential on one request, before anything is sent.
+- **A vendor is sent no trace context.** .NET's own handler wrote the current trace into every provider request
+  (`traceparent`, `tracestate` and each baggage item, a caller's among them, as ASP.NET Core read them from its request),
+  with no OpenTelemetry SDK in the process, and OpenTelemetry's HttpClient instrumentation wrote them again through the
+  same handler. A provider's primary `SocketsHttpHandler` now has none (`ActivityHeadersPropagator = null`), set after the
+  app's own configuration of it, wrapped in a handler of the app's or not. The call is told by Levee's span, in the
+  caller's trace; .NET's own span of each attempt isn't made for it (its metrics are). A primary `HttpClientHandler`,
+  whose propagation is the process's alone, is refused as the client is made: configure a `SocketsHttpHandler`.
 
 ### Levee.Oxbow
 - A failed job's text never reaches Oxbow's span: what Levee hands Oxbow of an operation that failed is its code and

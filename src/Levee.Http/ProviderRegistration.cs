@@ -110,6 +110,12 @@ internal static class ProviderChecks
         "{0} {1}'s per-call credential, in {2}, was changed by a handler of the provider's before it was sent: the vendor would authenticate another connection than its record names. "
         + "Fix: authenticate an action that sends a credential per call by its ProviderCredential alone; a handler of the provider's leaves {2} as the request carries it, and adds it only where it's missing.");
 
+    public static readonly RunTimeCheck PrimaryPropagates = new("Vendor calls",
+        "{0}'s primary handler is an HttpClientHandler, which writes the current trace and its baggage (a caller's among them) into every request to the vendor, "
+        + "by .NET's propagator for the whole process, and can't be told not to for one client. "
+        + "Fix: configure it as a SocketsHttpHandler, ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler {{ <YourSettings> }}): "
+        + "a client certificate goes in its SslOptions, a proxy in its Proxy.");
+
     public static readonly RunTimeCheck KeyHeaderSetByHand = new("Vendor calls",
         "{0} {1} sends its key in {2}, and was sent with that header set by WithHeader: a key has one value, the one it's held to. "
         + "Fix: send the key WithIdempotencyKey(...) alone.");

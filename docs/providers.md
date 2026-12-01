@@ -457,6 +457,14 @@ To see what a vendor was sent, read its own request log, by the call's id or the
 `levee.error.code` as the dispatcher's are, with an event per attempt (`levee.provider.attempt`). A vendor's failure is
 no bug, so the span's status stays unset ([Telemetry](telemetry.md)).
 
+The vendor is sent none of the trace. .NET's own handler writes the current one into every request an `HttpClient`
+sends (`traceparent`, `tracestate` and each baggage item, a caller's among them), with or without an exporter, and
+OpenTelemetry's HttpClient instrumentation writes it through the same handler; a provider's primary `SocketsHttpHandler`
+has none, set after the app configures it, so neither does. .NET's own span of each attempt isn't made for it (the call's
+span is Levee's, as its logs are), and its `http.client.*` metrics are. A primary `HttpClientHandler`, whose propagation
+is the process's, is refused as the client is made: a client certificate goes in a `SocketsHttpHandler`'s `SslOptions`,
+a proxy in its `Proxy`. There's no opt-in for the trace: a call is found at the vendor by its id or its key.
+
 ## Testing an adapter
 
 The vendor's wire is the one thing faked: compose as the app does (`AddLeveeOperations(configuration)`), and give every
@@ -510,8 +518,8 @@ handler, which a test of the adapter alone runs in none of, so one is declared b
   options out of bounds stop the app as it composes.
 - **The send:** an action that acts, sent from anything but an External operation's handler; a keyed one without its key,
   or another with one, a per-call credential a handler rewrote ([run-time checks](reference/run-time-checks.md#vendor-calls));
-  a form whose member isn't one value; a request off its provider's origin; a handler that moves it or changes its key; a billed one whose record can't commit. Each is thrown, or
-  answered, before anything leaves.
+  a form whose member isn't one value; a request off its provider's origin; a handler that moves it or changes its key; a billed one whose record can't commit;
+  a primary `HttpClientHandler`. Each is thrown, or answered, before anything leaves.
 - **The database:** a billed send's record is added to, and its outcome set once, only through Levee's writers; the
   runtime role reads it, held to its scope ([Postgres](postgres.md#the-runtime-role)).
 

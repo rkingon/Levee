@@ -13,7 +13,7 @@ namespace Levee.Http;
 /// resilience handler of anyone else's (one added to the builder, or to every client by <c>ConfigureHttpClientDefaults</c>)
 /// is taken out: it would wait out a vendor's <c>Retry-After</c> inside the call, which is the caller's to keep, and spend
 /// the call's total timeout on retries of its own. A primary handler of .NET's own, however it's configured, follows no
-/// redirect.
+/// redirect and sends the vendor no trace context.
 /// </summary>
 internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> providers, TimeProvider time) : IHttpMessageHandlerBuilderFilter
 {
@@ -35,17 +35,23 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
         }
         builder.AdditionalHandlers.Insert(0, new ProviderRetries(Resilience(provider.Options)));
         builder.AdditionalHandlers.Add(new ProviderWire());
-        // A redirect followed would take the request's body and every header but Authorization (a vendor's API key among
-        // them) wherever the vendor's answer pointed, past the origin each request is held to. A vendor's API redirects no
-        // call it documents, so a redirect is an answer its action doesn't read: unexpected.
-        switch (builder.PrimaryHandler)
+        for (var handler = builder.PrimaryHandler; handler is not null; handler = (handler as DelegatingHandler)?.InnerHandler)
         {
-            case SocketsHttpHandler sockets:
-                sockets.AllowAutoRedirect = false;
-                break;
-            case HttpClientHandler client:
-                client.AllowAutoRedirect = false;
-                break;
+            switch (handler)
+            {
+                case SocketsHttpHandler sockets:
+                    // A redirect followed would take the request's body and every header but Authorization (a vendor's API key
+                    // among them) wherever the vendor's answer pointed, past the origin each request is held to. A vendor's API
+                    // redirects no call it documents, so a redirect is an answer its action doesn't read: unexpected.
+                    sockets.AllowAutoRedirect = false;
+                    // .NET's DiagnosticsHandler writes the current trace into every request (traceparent, tracestate and each
+                    // baggage item, a caller's among them), exporter or none, and OpenTelemetry's HttpClient instrumentation
+                    // writes it from that handler's events even under a no-output propagator. With no handler, nothing does.
+                    sockets.ActivityHeadersPropagator = null;
+                    break;
+                case HttpClientHandler:
+                    throw new InvalidOperationException(ProviderChecks.PrimaryPropagates.Format(provider.Name));
+            }
         }
     };
 
