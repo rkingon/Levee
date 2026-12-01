@@ -134,7 +134,9 @@ public sealed class ProviderRequest
     /// </summary>
     /// <param name="sendId">A billed send's id, sent in its action's <c>SendIdHeader</c> where it names one.</param>
     /// <param name="token">The client-credentials token Levee had for it, where its provider authenticates by one: sent as its one Authorization.</param>
-    internal ProviderSnapshot Snapshot(Uri baseAddress, JsonSerializerOptions wire, ProviderAction action, string provider, Guid? sendId = null, string? token = null)
+    /// <param name="written">Its body as written once already (<see cref="Written"/>), so a send made again after a 401 sends the same bytes.</param>
+    internal ProviderSnapshot Snapshot(Uri baseAddress, JsonSerializerOptions wire, ProviderAction action, string provider, Guid? sendId = null, string? token = null,
+        ProviderBody? written = null)
     {
         if (token is not null && Authenticated)
         {
@@ -153,14 +155,6 @@ public sealed class ProviderRequest
             throw new InvalidOperationException(
                 $"An action's path leads away from its provider's origin, {baseAddress.GetLeftPart(UriPartial.Authority)}: escape what's put into a path (Uri.EscapeDataString).");
         }
-        if (_bodyType is not null)
-        {
-            VendorRecords.Hold(_bodyType);
-            if (_form)
-            {
-                VendorRecords.HoldForm(_bodyType);
-            }
-        }
         KeyValuePair<string, string>? sent = null;
         if (action.SendIdHeader is { } named)
         {
@@ -173,11 +167,25 @@ public sealed class ProviderRequest
                 sent = new(named, id.ToString());
             }
         }
-        var body = _body is null ? null
-            : _form ? Form(_body, _bodyType!, wire)
-            : new ProviderBody(JsonSerializer.SerializeToUtf8Bytes(_body, _bodyType!, wire), "application/json");
+        var body = written ?? Written(wire);
         KeyValuePair<string, string>? bearer = token is null ? null : new("Authorization", $"Bearer {token}");
         return new(_method, target, baseAddress, _headers, Keyed(action, provider), body, sent, _credential, bearer);
+    }
+
+    /// <summary>Its body, one of the vendor's records, as the provider's wire writes it: held to the rule for a body, then written once.</summary>
+    internal ProviderBody? Written(JsonSerializerOptions wire)
+    {
+        if (_bodyType is not null)
+        {
+            VendorRecords.Hold(_bodyType);
+            if (_form)
+            {
+                VendorRecords.HoldForm(_bodyType);
+            }
+        }
+        return _body is null ? null
+            : _form ? Form(_body, _bodyType!, wire)
+            : new ProviderBody(JsonSerializer.SerializeToUtf8Bytes(_body, _bodyType!, wire), "application/json");
     }
 
     /// <summary>

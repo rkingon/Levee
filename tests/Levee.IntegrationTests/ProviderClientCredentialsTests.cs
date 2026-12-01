@@ -23,6 +23,10 @@ internal sealed class LedgerApi(ProviderClient<LedgerApi> ledger)
     public Task<Result<LedgerBalance>> PostAsync(LedgerEntry entry, string sendId, CancellationToken ct) =>
         ledger.SendAsync<LedgerBalance>(ProviderRequest.Post("entries", entry).WithIdempotencyKey(sendId), ct);
 
+    [ProviderAction("entries.stamp", Acts.ByKey, Billed = true)]
+    public Task<Result<LedgerBalance>> StampAsync(StampedEntry entry, string sendId, CancellationToken ct) =>
+        ledger.SendAsync<LedgerBalance>(ProviderRequest.Post("entries", entry).WithIdempotencyKey(sendId), ct);
+
     [ProviderAction("balance.as", Acts.Reads)]
     public Task<Result<LedgerBalance>> BalanceAsAsync(ProviderCredential credential, CancellationToken ct) =>
         ledger.SendAsync<LedgerBalance>(ProviderRequest.Get("balance").WithCredential(credential), ct);
@@ -130,12 +134,59 @@ internal sealed class RewritesToUnauthorized : DelegatingHandler
     }
 }
 
-/// <summary>A clock a test moves.</summary>
+/// <summary>A clock a test moves: the wall's time and the time elapsed apart, as a wall clock set back leaves elapsed time going on.</summary>
 internal sealed class MovedClock : TimeProvider
 {
-    public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset Wall { get; set; } = DateTimeOffset.UtcNow;
 
-    public override DateTimeOffset GetUtcNow() => Now;
+    public TimeSpan Elapsed { get; set; }
+
+    public override DateTimeOffset GetUtcNow() => Wall;
+
+    public override long GetTimestamp() => Elapsed.Ticks;
+
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+}
+
+/// <summary>A wrapper of the primary handler that routes requests for one host to another, as a failover's might.</summary>
+internal sealed class Rerouting(string from, string to) : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (request.RequestUri!.Host == from)
+        {
+            request.RequestUri = new UriBuilder(request.RequestUri) { Host = to }.Uri;
+        }
+        return base.SendAsync(request, cancellationToken);
+    }
+}
+
+/// <summary>A wrapper of the primary handler that hands one attempt to the transport twice, as a retrying wrapper's might.</summary>
+internal sealed class HandsTwice : DelegatingHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        (await base.SendAsync(request, cancellationToken)).Dispose();
+        return await base.SendAsync(request, cancellationToken);
+    }
+}
+
+/// <summary>A handler of the app's that names another virtual host on the provider's shared ingress.</summary>
+internal sealed class OtherHost : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.Headers.Host = "other-tenant.ledger.test";
+        return base.SendAsync(request, cancellationToken);
+    }
+}
+
+/// <summary>A body a record computes as it's written: each writing of it differs.</summary>
+internal sealed record StampedEntry(string Account)
+{
+    private static int _stamps;
+
+    public int Stamp => Interlocked.Increment(ref _stamps);
 }
 
 /// <summary>A provider's client credentials as Levee holds them: its token had, kept, had again and sent.</summary>
@@ -205,9 +256,9 @@ public sealed class ProviderClientCredentialsTests : IDisposable
         _wire.Token = _ => Task.FromResult(LedgerWire.Issued($"token-{Interlocked.Increment(ref issued)}", 300));
 
         await ledger.BalanceAsync(Ct);
-        clock.Now += TimeSpan.FromSeconds(239);
+        clock.Elapsed += TimeSpan.FromSeconds(239);
         await ledger.BalanceAsync(Ct);
-        clock.Now += TimeSpan.FromSeconds(2);
+        clock.Elapsed += TimeSpan.FromSeconds(2);
         await ledger.BalanceAsync(Ct);
 
         Assert.Equal(["Bearer token-1", "Bearer token-1", "Bearer token-2"], _wire.Calls.Select(c => c.Authorization));
@@ -431,8 +482,8 @@ public sealed class ProviderClientCredentialsTests : IDisposable
         await using var local = Build(endpoint: "http://localhost:8080/token");
         await using var services = Build(api: "http://api.ledger.test/");
 
-        var endpoint = Assert.Throws<InvalidOperationException>(() => cleartext.GetRequiredService<LedgerApi>());
-        var loopback = Assert.Throws<InvalidOperationException>(() => local.GetRequiredService<LedgerApi>());
+        var endpoint = Assert.ThrowsAny<InvalidOperationException>(() => cleartext.GetRequiredService<LedgerApi>());
+        var loopback = Assert.ThrowsAny<InvalidOperationException>(() => local.GetRequiredService<LedgerApi>());
         var bearer = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<LedgerApi>().BalanceAsync(Ct));
 
         Assert.StartsWith("ledger's token endpoint is http://auth.ledger.test/token, and the client's secret is sent to it", endpoint.Message, StringComparison.Ordinal);
@@ -481,6 +532,246 @@ public sealed class ProviderClientCredentialsTests : IDisposable
         Assert.True(balance.IsSuccess, balance.Error?.Message);
         Assert.Equal("token", Assert.Single(endpoint.Sent).Action);
         Assert.True(Assert.Single(ledger.Sent).Carries("Authorization", "Bearer token-1"));
+    }
+
+    private Action<IServiceCollection> Primary(Func<HttpMessageHandler, DelegatingHandler> wrap) =>
+        s => s.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() =>
+        {
+            var wrapper = wrap(_wire);
+            wrapper.InnerHandler = _wire;
+            return wrapper;
+        }));
+
+    [Theory]
+    [InlineData("auth.ledger.test")]
+    [InlineData("api.ledger.test")]
+    public async Task A_wrapper_of_the_primary_handler_that_routes_a_credential_elsewhere_is_refused_before_the_transport(string from)
+    {
+        await using var services = Build(after: Primary(_ => new Rerouting(from, "elsewhere.ledger.test")));
+
+        var rerouted = await Assert.ThrowsAnyAsync<Exception>(() => services.GetRequiredService<LedgerApi>().BalanceAsync(Ct));
+
+        Assert.Contains("was pointed away from its provider's origin", rerouted.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(_wire.Sent, s => s.Host == "elsewhere.ledger.test");
+    }
+
+    [Fact]
+    public async Task A_wrapper_of_the_primary_handler_that_hands_a_billed_attempt_over_twice_is_refused_before_the_second()
+    {
+        await using var services = Build(s => s.AddLeveeBilledSendRecorder(), after: Primary(_ => new HandsTwice()));
+
+        var twice = await Assert.ThrowsAnyAsync<Exception>(() => services.GetRequiredService<LedgerApi>().StatementAsync(Ct));
+
+        Assert.Contains("ledger statement is billed, and a handler of the provider's sent one attempt of it to the vendor twice", twice.ToString(), StringComparison.Ordinal);
+        Assert.Single(_wire.Calls);
+    }
+
+    [Fact]
+    public async Task A_host_header_naming_another_site_on_the_vendors_ingress_is_refused_before_the_transport()
+    {
+        await using var services = Build(client: c => c.AddHttpMessageHandler(() => new OtherHost()));
+
+        var elsewhere = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<LedgerApi>().BalanceAsync(Ct));
+
+        Assert.StartsWith("ledger balance was pointed away from its provider's origin", elsewhere.Message, StringComparison.Ordinal);
+        Assert.Empty(_wire.Calls);
+    }
+
+    [Fact]
+    public async Task A_provider_moved_by_its_clients_own_configuration_is_sent_no_token()
+    {
+        await using var services = Build(after: s => s.AddHttpClient($"Levee.Http:{typeof(LedgerApi).FullName}")
+            .ConfigureHttpClient(http => http.BaseAddress = new Uri("https://other-vendor.test/")));
+
+        var moved = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<LedgerApi>().BalanceAsync(Ct));
+
+        Assert.StartsWith("ledger balance would carry its client-credentials token to https://other-vendor.test/, and ledger is registered at https://api.ledger.test/",
+            moved.Message, StringComparison.Ordinal);
+        Assert.Empty(_wire.Sent);
+    }
+
+    [Fact]
+    public async Task A_faked_wire_reads_no_credential_and_no_assertion_prints_one()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"))
+            .AddLedgerClientCredentials(o => o.Authentication = TokenEndpointAuthentication.Body);
+        var endpoint = services.AddLeveeVendorWire("ledger_client_credentials");
+        var basic = new ServiceCollection().AddLogging();
+        basic.AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/")).AddLedgerClientCredentials();
+        var basicEndpoint = basic.AddLeveeVendorWire("ledger_client_credentials");
+        var ledger = services.AddLeveeVendorWire("ledger");
+        endpoint.AnswersJson(HttpStatusCode.OK, """{"access_token":"token-value-1","token_type":"Bearer","expires_in":3600}""");
+        basicEndpoint.AnswersJson(HttpStatusCode.OK, """{"access_token":"token-value-2","token_type":"Bearer","expires_in":3600}""");
+        basic.AddLeveeVendorWire("ledger").AnswersJson(HttpStatusCode.OK, """{"balance":5}""");
+        ledger.AnswersJson(HttpStatusCode.OK, """{"balance":5}""");
+        await using (var built = services.BuildServiceProvider())
+        {
+            await built.GetRequiredService<LedgerApi>().BalanceAsync(Ct);
+        }
+        await using (var built = basic.BuildServiceProvider())
+        {
+            await built.GetRequiredService<LedgerApi>().BalanceAsync(Ct);
+        }
+
+        var body = Assert.Single(endpoint.Sent).Body;
+        var bodyAssertion = Record.Exception(() => Assert.Equal("anything", body));
+        var bearer = Record.Exception(() => Assert.Single(ledger.Sent).Header("Authorization"));
+        var basicHeader = Record.Exception(() => Assert.Single(basicEndpoint.Sent).Header("Authorization"));
+
+        Assert.Equal("grant_type=client_credentials&client_id=ledger-client&client_secret=[secret]", body);
+        Assert.NotNull(bearer);
+        Assert.NotNull(basicHeader);
+        Assert.True(Assert.Single(ledger.Sent).Carries("Authorization", "Bearer token-value-1"));
+        Assert.All(new[] { bodyAssertion, bearer, basicHeader }, e => Assert.DoesNotMatch("client-secret-value|token-value|bGVkZ2Vy", e!.ToString()));
+    }
+
+    [Fact]
+    public async Task A_401s_second_send_is_the_first_ones_bytes()
+    {
+        await using var services = Build(s => s.AddLeveeBilledSendRecorder());
+        var issued = 0;
+        _wire.Token = _ => Task.FromResult(LedgerWire.Issued($"token-{Interlocked.Increment(ref issued)}", 3600));
+        _wire.Api = request => Task.FromResult(request.Headers.Authorization?.Parameter == "token-1"
+            ? new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            : LedgerWire.Json(HttpStatusCode.OK, """{"balance":7}"""));
+        using var operation = AdapterOperation.Enter();
+
+        await services.GetRequiredService<LedgerApi>().StampAsync(new StampedEntry("acct-1"), "send-1", Ct);
+
+        var calls = _wire.Calls.ToList();
+        Assert.Equal(2, calls.Count);
+        Assert.Equal(calls[0].Body, calls[1].Body);
+    }
+
+    [Theory]
+    [InlineData("""{"access_token":"","token_type":"Bearer","expires_in":3600}""", "its token is empty")]
+    [InlineData("""{"access_token":"token-1","token_type":"Bearer","expires_in":0}""", "its token's lifetime is none")]
+    [InlineData("""{"access_token":"token-1","token_type":"Bearer","expires_in":-5}""", "its token's lifetime is none")]
+    public async Task A_token_answered_empty_or_expired_is_handed_to_no_one(string answered, string why)
+    {
+        await using var services = Build();
+        var exchanges = 0;
+        _wire.Token = _ => Task.FromResult(Interlocked.Increment(ref exchanges) == 1 ? LedgerWire.Json(HttpStatusCode.OK, answered) : LedgerWire.Issued("token-2", 3600));
+
+        var refused = await services.GetRequiredService<LedgerApi>().BalanceAsync(Ct);
+        var next = await services.GetRequiredService<LedgerApi>().BalanceAsync(Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, refused.Error?.Code);
+        Assert.Contains(why, refused.Error?.Message ?? "", StringComparison.Ordinal);
+        Assert.True(next.IsSuccess);
+        Assert.Equal(["Bearer token-2"], _wire.Calls.Select(c => c.Authorization));
+    }
+
+    /// <summary>A lifetime of the longest a number holds, and a wall clock set back a day: held a day at most, by elapsed time.</summary>
+    [Fact]
+    public async Task A_tokens_lifetime_is_held_a_day_at_most_by_elapsed_time_whatever_the_wall_clock_says()
+    {
+        var clock = new MovedClock();
+        await using var services = Build(more: s => s.AddSingleton<TimeProvider>(clock));
+        var issued = 0;
+        _wire.Token = _ => Task.FromResult(LedgerWire.Json(HttpStatusCode.OK,
+            $$"""{"access_token":"token-{{Interlocked.Increment(ref issued)}}","token_type":"Bearer","expires_in":{{long.MaxValue}}}"""));
+        var ledger = services.GetRequiredService<LedgerApi>();
+
+        await ledger.BalanceAsync(Ct);
+        clock.Wall -= TimeSpan.FromDays(1);
+        clock.Elapsed += TimeSpan.FromHours(23);
+        await ledger.BalanceAsync(Ct);
+        clock.Elapsed += TimeSpan.FromHours(1);
+        await ledger.BalanceAsync(Ct);
+
+        Assert.Equal(["Bearer token-1", "Bearer token-1", "Bearer token-2"], _wire.Calls.Select(c => c.Authorization));
+    }
+
+    /// <summary>The token the vendor refused is let go: a caller arriving while its replacement is had waits for it, and one after a failed replacement never takes it.</summary>
+    [Fact]
+    public async Task A_refused_token_is_sent_by_no_one_after_its_401()
+    {
+        BilledSendRecorder recorder = null!;
+        await using var services = Build(s => recorder = s.AddLeveeBilledSendRecorder());
+        var replacing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var issued = 0;
+        _wire.Token = async _ =>
+        {
+            if (Interlocked.Increment(ref issued) == 1)
+            {
+                return LedgerWire.Issued("token-1", 3600);
+            }
+            replacing.TrySetResult();
+            await gate.Task;
+            return LedgerWire.Issued("token-2", 3600);
+        };
+        _wire.Api = request => Task.FromResult(request.Headers.Authorization?.Parameter == "token-1"
+            ? new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            : LedgerWire.Json(HttpStatusCode.OK, """{"balance":7}"""));
+        var ledger = services.GetRequiredService<LedgerApi>();
+
+        var first = ledger.StatementAsync(Ct);
+        await replacing.Task.WaitAsync(Ct);
+        var arriving = ledger.StatementAsync(Ct);
+        gate.SetResult();
+        await Task.WhenAll(first, arriving);
+
+        Assert.Equal(["Bearer token-1", "Bearer token-2", "Bearer token-2"], _wire.Calls.Select(c => c.Authorization));
+        Assert.Equal(3, recorder.Sends.Count);
+    }
+
+    [Fact]
+    public async Task A_refused_token_whose_replacement_failed_is_never_sent_again()
+    {
+        await using var services = Build();
+        var issued = 0;
+        _wire.Token = _ => Task.FromResult(Interlocked.Increment(ref issued) switch
+        {
+            1 => LedgerWire.Issued("token-1", 3600),
+            2 => LedgerWire.Json(HttpStatusCode.BadRequest, """{"error":"invalid_scope"}"""),
+            _ => LedgerWire.Issued("token-3", 3600),
+        });
+        _wire.Api = request => Task.FromResult(request.Headers.Authorization?.Parameter == "token-1"
+            ? new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            : LedgerWire.Json(HttpStatusCode.OK, """{"balance":7}"""));
+        var ledger = services.GetRequiredService<LedgerApi>();
+
+        var failed = await ledger.BalanceAsync(Ct);
+        var next = await ledger.BalanceAsync(Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, failed.Error?.Code);
+        Assert.True(next.IsSuccess);
+        Assert.Equal(["Bearer token-1", "Bearer token-3"], _wire.Calls.Select(c => c.Authorization));
+    }
+
+    /// <summary>An endpoint that reissues the very string refused: one replacement exchange, as for any other.</summary>
+    [Fact]
+    public async Task A_token_reissued_as_the_same_string_is_one_exchange_more()
+    {
+        await using var services = Build();
+        var calls = 0;
+        _wire.Api = _ => Task.FromResult(Interlocked.Increment(ref calls) == 1
+            ? new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            : LedgerWire.Json(HttpStatusCode.OK, """{"balance":7}"""));
+
+        var balance = await services.GetRequiredService<LedgerApi>().BalanceAsync(Ct);
+
+        Assert.True(balance.IsSuccess);
+        Assert.Equal(2, _wire.Exchanges.Count());
+        Assert.Equal(2, _wire.Calls.Count());
+    }
+
+    [Fact]
+    public async Task A_settings_projection_that_throws_its_secret_is_told_at_the_start_by_its_kind_alone()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton(new LedgerSettings(new Uri("https://auth.ledger.test/token"), "ledger-client", "client-secret-value"));
+        services.AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"))
+            .AddLeveeClientCredentials<LedgerSettings>(settings => throw new FormatException($"bad secret {settings.ClientSecret}"));
+        await using var built = services.BuildServiceProvider();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartChecks.RunAsync(built, Ct));
+
+        Assert.Contains("ledger's client credentials couldn't be made from its settings: making them threw FormatException", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("client-secret-value", refused.Message, StringComparison.Ordinal);
     }
 
     /// <summary>Two providers, both wrong: the start names each, and neither's secret.</summary>

@@ -29,9 +29,11 @@ public sealed class ProviderClient<TClient>
     private readonly TimeProvider _time;
     private readonly IBilledSendLedger? _ledger;
     private readonly ProviderClientCredentials? _tokens;
+    private readonly Uri? _registered;
 
+    /// <param name="registered">The base address as the provider's registration made it, which a client sending its client-credentials token is held to.</param>
     internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null,
-        ProviderClientCredentials? tokens = null)
+        ProviderClientCredentials? tokens = null, Uri? registered = null)
     {
         _http = http;
         _provider = provider;
@@ -39,6 +41,7 @@ public sealed class ProviderClient<TClient>
         _time = time;
         _ledger = ledger;
         _tokens = tokens;
+        _registered = registered;
     }
 
     /// <summary>Sends <paramref name="request"/> as the action it's called from, and reads a 2xx's body as <typeparamref name="TResponse"/>.</summary>
@@ -87,11 +90,20 @@ public sealed class ProviderClient<TClient>
             throw new InvalidOperationException(ClientCredentialsChecks.BearerCleartext.Format(_provider.Name, action.Name, address.GetLeftPart(UriPartial.Authority),
                 typeof(TClient).Name));
         }
+        // The token is for the vendor the provider was registered for: a configuration of its named client after that can't
+        // move where it goes.
+        if (_registered is { } registered && !ProviderSnapshot.OnOrigin(_http.BaseAddress, registered))
+        {
+            throw new InvalidOperationException(ClientCredentialsChecks.ResourceMoved.Format(_provider.Name, action.Name, ClientCredentials.Shown(registered),
+                _http.BaseAddress is { } moved ? ClientCredentials.Shown(moved) : "none"));
+        }
         if (request.Authenticated)
         {
             throw new InvalidOperationException(ClientCredentialsChecks.CredentialOfItsOwn.Format(_provider.Name, action.Name));
         }
-        string? refused = null;
+        // Written once, so the send after a 401 is the same bytes under the same key, whatever the record computes.
+        var written = request.Written(_provider.Wire);
+        ClientCredentialsToken? refused = null;
         while (true)
         {
             var token = await _tokens.TokenAsync(refused, ct);
@@ -100,7 +112,7 @@ public sealed class ProviderClient<TClient>
                 ProviderCall.Untokened(_log, _provider.Name, action.Name, token.Error.Code, AmbientOperation.Current?.Descriptor.Name);
                 return token.Error;
             }
-            var sent = await SendOnceAsync(request, action, read, new BearerToken(token.Value, Again: refused is null), ct);
+            var sent = await SendOnceAsync(request, action, read, new BearerToken(token.Value.Value, Again: refused is null), ct, written);
             if (!sent.Refused)
             {
                 return sent.Result;
@@ -110,7 +122,7 @@ public sealed class ProviderClient<TClient>
     }
 
     private async Task<(Result<TResponse> Result, bool Refused)> SendOnceAsync<TResponse>(ProviderRequest request, ProviderAction action,
-        Func<ProviderReply, Result<TResponse>> read, BearerToken? token, CancellationToken ct)
+        Func<ProviderReply, Result<TResponse>> read, BearerToken? token, CancellationToken ct, ProviderBody? written = null)
     {
         var running = AmbientOperation.Current;
         var operation = running?.Descriptor;
@@ -118,7 +130,7 @@ public sealed class ProviderClient<TClient>
         var address = _http.BaseAddress ?? throw new InvalidOperationException(
             $"{_provider.Name}'s base address isn't set: set it where it's registered, AddLeveeProvider<{typeof(TClient).Name}>(http => http.BaseAddress = ...).");
         var sendId = action.Billed ? Guid.CreateVersion7() : (Guid?)null;
-        var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name, sendId, token?.Value);
+        var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name, sendId, token?.Value, written);
         var recorded = Recorded(action, running, sendId, snapshot.Connection);
         var before = Activity.Current;
         // Started and stopped as the dispatcher's spans are, so a listener that throws is logged and never the vendor's answer.

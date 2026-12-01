@@ -72,13 +72,18 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   endpoint (`TokenEndpointAuthentication.Basic` or `.Body`) and `ExpirySkew`. Levee exchanges the token (RFC 6749 §4.4)
   through a typed client of its own, `<provider>_client_credentials`, on RFC 6749's wire whatever the provider's
   `Naming`; keeps it in the process per registration, had again a skew before it expires, by one exchange however many
-  sends wait, a caller that stops waiting failing it for none of the others; and sends it as the request's one
-  `Authorization`, over https alone, the token endpoint's client held to its registered origin. A 401 the wire saw has
-  it again and sends once more: two sends, each recorded where the action is billed, the first tagged
-  `levee.provider.token_refused`. A request carrying a credential of its own, or a base address that isn't https, is
+  sends wait, a caller that stops waiting failing it for none of the others, counted in elapsed time and a day at most,
+  a token answered empty or already expired handed to no one; and sends it as the request's one `Authorization`, over
+  https alone, the provider's client and its token endpoint's each held to the origin registered. A 401 the wire saw lets
+  the token go, so no other send takes it, and has another for one more send of the same bytes: two sends, each recorded
+  where the action is billed, the first tagged `levee.provider.token_refused`. A request carrying a credential of its own, or a base address that isn't https, is
   refused before anything is sent; a handler that changes the token, at the wire. No token or client secret is in a log,
   a span or an exception, and `ClientCredentials` prints neither its secret nor its address's credentials. No refresh
   tokens and no authorization-code or consent flow: those grants are [open](docs/decisions/oauth-authorization-code-and-refresh-token-grants.md).
+- What leaves is held directly before the transport, past every handler of the provider's and any wrapper of its
+  primary handler: its origin, by its address and by an explicit `Host` (a shared ingress routes by it), its key, its
+  send id, its credential and a billed attempt's one hand-off. A wrapper that rerouted a request, or sent one attempt
+  twice, did so after Levee's checks.
 - A provider's name is one registration's: a second typed client of one name, or one named as a provider's token
   endpoint (`<provider>_client_credentials`), stops the app as it composes, so no log, ledger or token takes one's for
   the other's.
@@ -176,7 +181,8 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   key, connection and operation), its path and query as they arrived; a header or query value a handler added, changed or
   appended to (its authentication, a per-call credential) is compared with `Carries(...)`, never read, so nothing the
   wire prints holds a credential. The wire is set after every configuration of its provider's client, so an app's
-  `ConfigurePrimaryHttpMessageHandler` never displaces it. A provider no typed client names, or a wire faked
+  `ConfigurePrimaryHttpMessageHandler` never displaces it. An `Authorization` is only compared, whoever set it, and a
+  token exchange's `Body` has its client secret written `[secret]`. A provider no typed client names, or a wire faked
   twice, is refused before anything is sent, each a run-time check of its own.
 
 ### Decisions

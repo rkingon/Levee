@@ -105,6 +105,16 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         bearer is not { } token
         || (request.Headers.TryGetValues(token.Key, out var sent) && sent.ToArray() is [var only] && string.Equals(only, token.Value, StringComparison.Ordinal));
 
+    /// <summary>
+    /// Whether <paramref name="request"/> names no <c>Host</c> but its origin's: .NET sends an explicit one as is, its TLS
+    /// server name too, and a shared ingress routes by it to whichever site it names.
+    /// </summary>
+    public bool HostHeld(HttpRequestMessage request) =>
+        request.Headers.Host is not { } host
+        || string.Equals(host, origin.Authority, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(host, $"{origin.IdnHost}:{origin.Port}", StringComparison.OrdinalIgnoreCase)
+        || (origin.IsDefaultPort && string.Equals(host, origin.IdnHost, StringComparison.OrdinalIgnoreCase));
+
     public string Origin => origin.GetLeftPart(UriPartial.Authority);
 
     internal static bool OnOrigin(Uri? address, Uri origin) =>

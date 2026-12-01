@@ -1001,7 +1001,7 @@ there to write it with.
 
 - `Action { get; } -> string!`: The action sent, as its `[ProviderAction("name")]` names it.
 - `Attempt { get; } -> int`: The call's attempt it was, from 1: a retry is the same call's next.
-- `Body { get; } -> string!`: The body as it was sent, or empty for none.
+- `Body { get; } -> string!`: The body as it was sent, or empty for none; a client-credentials exchange's with its client secret left out.
 - `Carries(Levee.Http.ProviderCredential! credential) -> bool`: Whether it was sent with `credential`, where the vendor reads it.
 - `Carries(string! header, string! value) -> bool`: Whether it was sent with `header` of exactly `value`: an authentication's header compared, never printed.
 - `Connection { get; } -> string?`: The connection of the credential chosen for the call (`WithCredential`), or null for the provider's own.

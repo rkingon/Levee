@@ -291,7 +291,7 @@ internal sealed partial class ProviderCall
     [LoggerMessage(Message = "{Provider} {Action} failed with {Code} (call {Call}, operation {Operation})")]
     private static partial void LogEnded(ILogger logger, LogLevel level, string provider, string action, string code, string call, string operation);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action} was answered 401 to its client-credentials token: had again and sent once more (call {Call}, operation {Operation})")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action} was answered 401 to its client-credentials token, which is let go: a token is had again for one more send (call {Call}, operation {Operation})")]
     private static partial void LogTokenRefused(ILogger logger, string provider, string action, string call, string operation);
 
     [LoggerMessage(Message = "{Provider} {Action} wasn't sent: its client-credentials token wasn't had ({Code}) (operation {Operation})")]

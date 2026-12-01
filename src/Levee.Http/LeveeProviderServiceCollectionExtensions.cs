@@ -30,6 +30,12 @@ public static class LeveeProviderServiceCollectionExtensions
             throw new InvalidOperationException($"{typeof(TClient).Name} is registered as a typed provider client twice: register it once, in its adapter's registration.");
         }
         NamedOnce(services, provider.Name, typeof(TClient).Name);
+        provider.Address = _ =>
+        {
+            using var made = new HttpClient();
+            configure(made);
+            return made.BaseAddress;
+        };
         services.AddSingleton(provider);
         if (ProviderActions<TClient>.Billed() is { Count: > 0 } billed)
         {
@@ -43,8 +49,9 @@ public static class LeveeProviderServiceCollectionExtensions
             // The pipeline's total timeout is the call's one deadline; the client's own (100 seconds unless set) would cut a
             // longer one short, on a clock the pipeline doesn't keep.
             http.Timeout = Timeout.InfiniteTimeSpan;
+            var tokens = s.GetKeyedService<ProviderClientCredentials>(provider.ClientName);
             return new ProviderClient<TClient>(http, provider, s.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http"), s.GetRequiredService<TimeProvider>(),
-                s.GetService<IBilledSendLedger>(), s.GetKeyedService<ProviderClientCredentials>(provider.ClientName));
+                s.GetService<IBilledSendLedger>(), tokens, tokens is null ? null : provider.Address?.Invoke(s));
         });
         services.TryAddTransient<TClient>();
         return services.AddHttpClient(provider.ClientName, configure).RemoveAllLoggers();
@@ -63,8 +70,11 @@ public static class LeveeProviderServiceCollectionExtensions
         where TSettings : class
     {
         ArgumentNullException.ThrowIfNull(address);
-        return services.AddLeveeProvider<TClient>(_ => { }, options)
+        var builder = services.AddLeveeProvider<TClient>(_ => { }, options)
             .ConfigureHttpClient((provider, http) => http.BaseAddress = address(provider.GetRequiredService<TSettings>()));
+        services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().Single(p => p.Client == typeof(TClient)).Address =
+            s => address(s.GetRequiredService<TSettings>());
+        return builder;
     }
 
     /// <summary>
@@ -100,7 +110,7 @@ public static class LeveeProviderServiceCollectionExtensions
         NamedOnce(builder.Services, endpoint.Name, $"{provider.Name}'s token endpoint");
         ClientCredentials Client(IServiceProvider services) => client(services.GetRequiredService<TSettings>());
         builder.Services.AddSingleton(endpoint);
-        builder.Services.AddSingleton(new ClientCredentialsRegistration(provider.ClientName));
+        builder.Services.AddSingleton(new ClientCredentialsRegistration(provider.ClientName, provider.Name));
         builder.Services.AddKeyedSingleton(provider.ClientName, (s, _) => new ProviderClientCredentials(provider, options, endpoint, Client(s), s));
         StartChecks.Add(builder.Services, ClientCredentialsAtStart.Instance);
         builder.Services.AddHttpClient(endpoint.ClientName)

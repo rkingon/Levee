@@ -528,6 +528,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ….… names a send id header, …, and isn't billed: a send id is what a billed send is recorded under. Fix: declare it [ProviderAction(..., Billed = true, SendIdHeader = "…")] if the vendor bills each send, or take SendIdHeader off.
 ```
 
+### Unmade
+
+```text wrap
+…'s client credentials couldn't be made from its settings: …. Fix: set the token endpoint, client id and secret in the settings AddLeveeClientCredentials reads them from, new ClientCredentials(<yourSettings>.TokenUrl, <yourSettings>.ClientId, <yourSettings>.ClientSecret).
+```
+
 ## Webs
 
 ### Asset missing

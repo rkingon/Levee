@@ -24,15 +24,15 @@ internal sealed class ProviderClientCredentials
     private readonly ILogger _log;
     private readonly TimeProvider _time;
     private readonly Lock _lock = new();
-    private Token? _held;
-    private Task<Result<Token>>? _exchange;
+    private ClientCredentialsToken? _held;
+    private Task<Result<ClientCredentialsToken>>? _exchange;
 
     public ProviderClientCredentials(ProviderRegistration provider, ClientCredentialsOptions options, ProviderRegistration endpoint, ClientCredentials client,
         IServiceProvider services)
     {
         if (client.TokenEndpoint is not { IsAbsoluteUri: true } address || address.Scheme != Uri.UriSchemeHttps)
         {
-            throw new InvalidOperationException(ClientCredentialsChecks.EndpointCleartext.Format(provider.Name, ClientCredentials.Shown(client.TokenEndpoint)));
+            throw new ClientCredentialsRefused(ClientCredentialsChecks.EndpointCleartext.Format(provider.Name, ClientCredentials.Shown(client.TokenEndpoint)));
         }
         Provider = provider.Name;
         _client = client;
@@ -51,35 +51,32 @@ internal sealed class ProviderClientCredentials
     public static Uri OriginOf(Uri endpoint) => new(endpoint.GetLeftPart(UriPartial.Authority) + "/");
 
     /// <summary>
-    /// The token to send: the one held while it's fresh, or one had again. Not <paramref name="refused"/>, the token the vendor
-    /// answered 401 to, unless that's all the token endpoint answers.
+    /// The token to send: the one held while it's fresh, or one had again. Never <paramref name="refused"/>, the issuance the
+    /// vendor answered 401 to: it's let go as it's refused, so no caller takes it while its replacement is had, or after
+    /// that fails.
     /// </summary>
-    public async Task<Result<string>> TokenAsync(string? refused, CancellationToken ct)
+    public async Task<Result<ClientCredentialsToken>> TokenAsync(ClientCredentialsToken? refused, CancellationToken ct)
     {
-        for (var exchanges = 0; ; exchanges++)
+        Task<Result<ClientCredentialsToken>> exchange;
+        lock (_lock)
         {
-            Task<Result<Token>> exchange;
-            lock (_lock)
+            if (refused is not null && ReferenceEquals(_held, refused))
             {
-                if (_held is { } held && held.Value != refused && held.RefreshAt > _time.GetUtcNow())
-                {
-                    return held.Value;
-                }
-                exchange = _exchange ??= Exchange();
+                _held = null;
             }
-            var had = await exchange.WaitAsync(ct);
-            // Joined an exchange started before the 401: it may have answered the token refused. Once more, then that answer.
-            if (!had.IsSuccess || had.Value.Value != refused || exchanges > 0)
+            if (_held is { } held && held.Fresh(_time))
             {
-                return had.Map(t => t.Value);
+                return held;
             }
+            exchange = _exchange ??= Exchange();
         }
+        return await exchange.WaitAsync(ct);
     }
 
     /// <summary>The exchange, on no caller's time: held as the token, and let go, once it ends whatever its callers did.</summary>
-    private Task<Result<Token>> Exchange()
+    private Task<Result<ClientCredentialsToken>> Exchange()
     {
-        var ended = new TaskCompletionSource<Result<Token>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ended = new TaskCompletionSource<Result<ClientCredentialsToken>>(TaskCreationOptions.RunContinuationsAsynchronously);
         _ = AmbientOperation.Detached(async () =>
         {
             try
@@ -107,7 +104,7 @@ internal sealed class ProviderClientCredentials
         return ended.Task;
     }
 
-    private async Task<Result<Token>> ExchangeAsync()
+    private async Task<Result<ClientCredentialsToken>> ExchangeAsync()
     {
         var http = _http.CreateClient(_endpoint.ClientName);
         http.Timeout = Timeout.InfiniteTimeSpan;
@@ -136,26 +133,29 @@ internal sealed class ProviderClientCredentials
     private static string FormEncoded(string text) => Uri.EscapeDataString(text).Replace("%20", "+", StringComparison.Ordinal);
 
     /// <summary>
-    /// The token as issued, to be had again a skew before it expires, or halfway through a lifetime shorter than two skews;
-    /// one the vendor gives no lifetime is sent until it's refused.
+    /// The token as issued, to be had again a skew before it expires, or halfway through a lifetime shorter than two skews, on
+    /// this process's own clock of elapsed time, which a wall clock set back can't stretch; a lifetime longer than a day is
+    /// taken as a day. One the vendor gives no lifetime is sent until it's refused.
     /// </summary>
-    private Token Issued(ClientCredentialsAnswer answer)
+    private ClientCredentialsToken Issued(ClientCredentialsAnswer answer)
     {
-        var refreshAt = answer.ExpiresIn is { } seconds
-            ? _time.GetUtcNow() + TimeSpan.FromSeconds(Math.Max(seconds - _options.ExpirySkew.TotalSeconds, seconds / 2.0))
-            : DateTimeOffset.MaxValue;
-        return new Token(answer.AccessToken, refreshAt);
+        TimeSpan? refreshAfter = answer.ExpiresIn is { } seconds
+            ? TimeSpan.FromSeconds(Math.Max(Math.Min(seconds, MaxLifetime) - _options.ExpirySkew.TotalSeconds, Math.Min(seconds, MaxLifetime) / 2.0))
+            : null;
+        return new ClientCredentialsToken(answer.AccessToken, _time.GetTimestamp(), refreshAfter);
     }
 
-    /// <summary>A token as this process holds it. Never printed: a record's own <c>ToString</c> would write it whole.</summary>
-    private sealed class Token(string value, DateTimeOffset refreshAt)
-    {
-        public string Value { get; } = value;
+    private const double MaxLifetime = 24 * 60 * 60;
+}
 
-        public DateTimeOffset RefreshAt { get; } = refreshAt;
+/// <summary>A client-credentials token as this process holds it, one issuance of it. Never printed: a record's own <c>ToString</c> would write it whole.</summary>
+internal sealed class ClientCredentialsToken(string value, long issued, TimeSpan? refreshAfter)
+{
+    public string Value { get; } = value;
 
-        public override string ToString() => $"a token to have again at {RefreshAt:O}";
-    }
+    public bool Fresh(TimeProvider time) => refreshAfter is not { } after || time.GetElapsedTime(issued) < after;
+
+    public override string ToString() => "a client-credentials token";
 }
 
 /// <summary>
@@ -172,9 +172,14 @@ internal sealed class ClientCredentialsEndpoint(ProviderClient<ClientCredentials
 
     private static Result<ClientCredentialsAnswer> Read(ProviderReply reply) => reply.Status switch
     {
-        HttpStatusCode.OK => reply.Read<ClientCredentialsAnswer>().Bind(answer => string.Equals(answer.TokenType, "Bearer", StringComparison.OrdinalIgnoreCase)
-            ? Result<ClientCredentialsAnswer>.Success(answer)
-            : reply.Unexpected("its token isn't a bearer token")),
+        HttpStatusCode.OK => reply.Read<ClientCredentialsAnswer>().Bind(answer => answer switch
+        {
+            _ when !string.Equals(answer.TokenType, "Bearer", StringComparison.OrdinalIgnoreCase) => reply.Unexpected("its token isn't a bearer token"),
+            _ when string.IsNullOrWhiteSpace(answer.AccessToken) => reply.Unexpected("its token is empty"),
+            // A token issued already expired is none to send, and handed to no caller waiting on it.
+            { ExpiresIn: <= 0 } => reply.Unexpected("its token's lifetime is none"),
+            _ => Result<ClientCredentialsAnswer>.Success(answer),
+        }),
         // A client refused is refused next time too: never transient, so no retry sends it again.
         HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized => reply.Read<TokenEndpointRefusal>().Bind<ClientCredentialsAnswer>(refusal => refusal.Error switch
         {
@@ -219,9 +224,17 @@ internal static class ClientCredentialsChecks
         "{0}'s token endpoint is {1}, and the client's secret is sent to it: it's an absolute https address, to the machine itself too, since the address is configuration every environment is deployed with. "
         + "Fix: set the setting the ClientCredentials' token endpoint is read from to the vendor's https address, https://<your-vendor>/<your-token-path>.");
 
+    public static readonly StartupCheck Unmade = new("Vendor calls",
+        "{0}'s client credentials couldn't be made from its settings: {1}. "
+        + "Fix: set the token endpoint, client id and secret in the settings AddLeveeClientCredentials reads them from, new ClientCredentials(<yourSettings>.TokenUrl, <yourSettings>.ClientId, <yourSettings>.ClientSecret).");
+
     public static readonly RunTimeCheck EndpointMoved = new("Vendor calls",
         "{0}'s token endpoint is registered at {1}, and its client would send to {2}: a configuration of its named client after AddLeveeClientCredentials moved it, and the client's secret would go there. "
         + "Fix: set the token endpoint once, in the settings the ClientCredentials are made from, and configure no base address of its client.");
+
+    public static readonly RunTimeCheck ResourceMoved = new("Vendor calls",
+        "{0} {1} would carry its client-credentials token to {3}, and {0} is registered at {2}: a configuration of its named client after AddLeveeProvider moved it, and the token would go there. "
+        + "Fix: set the provider's base address once, where AddLeveeProvider is, and configure no base address of its client after.");
 
     public static readonly RunTimeCheck BearerCleartext = new("Vendor calls",
         "{0} {1} would carry its client-credentials token to {2}, which isn't https: a bearer token on the network in the clear is anyone's who reads it. "
@@ -244,7 +257,11 @@ internal sealed class ClientCredentialsAtStart : IStartCheck
 {
     public static readonly ClientCredentialsAtStart Instance = new();
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "Every provider's problem is named at once; the settings' own refusal reads the same.")]
+    /// <remarks>
+    /// Only Levee's own refusals are told in their words: what the app's settings projection throws may quote the secret, so
+    /// it's told by its kind alone (the settings' own start check names a missing key).
+    /// </remarks>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "Every provider's problem is named at once, none in words it may not repeat.")]
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
     {
         var problems = new List<string>();
@@ -254,14 +271,27 @@ internal sealed class ClientCredentialsAtStart : IStartCheck
             {
                 _ = services.GetRequiredKeyedService<ProviderClientCredentials>(registered.ClientName);
             }
+            catch (ClientCredentialsRefused refused)
+            {
+                problems.Add(refused.Message);
+            }
+            catch (ArgumentException e) when (e.ParamName is { } missing)
+            {
+                problems.Add(ClientCredentialsChecks.Unmade.Format(registered.Provider, $"its {missing} is empty"));
+            }
             catch (Exception e)
             {
-                problems.Add(e.Message);
+                problems.Add(ClientCredentialsChecks.Unmade.Format(registered.Provider, $"making them threw {e.GetType().Name}"));
             }
         }
         return Task.FromResult<IReadOnlyList<string>>(problems);
     }
 }
 
+/// <summary>A refusal of Levee's own, told in its own words at the start: it names nothing the settings hold but the endpoint's shown part.</summary>
+internal sealed class ClientCredentialsRefused(string message) : InvalidOperationException(message)
+{
+}
+
 /// <summary>That a provider authenticates by client credentials, by its registration's client: what refuses a second registration of it.</summary>
-internal sealed record ClientCredentialsRegistration(string ClientName);
+internal sealed record ClientCredentialsRegistration(string ClientName, string Provider);

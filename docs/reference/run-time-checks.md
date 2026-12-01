@@ -421,6 +421,12 @@ A billed send's record would be written somewhere else than the operation's own 
 IBilledSends is read outside any operation (its handler or an admission's check), where no scope holds what it reads. Fix: read it in an operation's handler, or an IAdmission of it: a tenant's reads its own sends, a platform operation's every scope's.
 ```
 
+### Resource moved
+
+```text wrap
+… … would carry its client-credentials token to …, and … is registered at …: a configuration of its named client after AddLeveeProvider moved it, and the token would go there. Fix: set the provider's base address once, where AddLeveeProvider is, and configure no base address of its client after.
+```
+
 ### Send id header set by hand
 
 ```text wrap

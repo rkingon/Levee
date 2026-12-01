@@ -8,6 +8,12 @@ namespace Levee.Http;
 /// <summary>A typed client as registered: its provider's name, the named HttpClient it sends through, its options and its wire.</summary>
 internal sealed record ProviderRegistration(Type Client, string Name, string ClientName, ProviderOptions Options, JsonSerializerOptions Wire)
 {
+    /// <summary>
+    /// The base address as its registration makes it, apart from any configuration of the named client after: what a client
+    /// that carries Levee's own credential (a client-credentials token) is held to.
+    /// </summary>
+    public Func<IServiceProvider, Uri?>? Address { get; set; }
+
     public static ProviderRegistration Of<TClient>(ProviderOptions options)
         where TClient : class
     {

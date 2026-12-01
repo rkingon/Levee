@@ -186,18 +186,25 @@ public sealed class VendorSend
         _sentTo = request.RequestUri!;
         _wireHeaders = Headers(request);
         using var prepared = _request.Message();
+        // Authorization is a credential whoever set it (a per-call credential, a client-credentials token, a token endpoint's
+        // Basic client): compared, never read.
         _ownHeaders = Headers(prepared)
+            .Where(h => !string.Equals(h.Key, "Authorization", StringComparison.OrdinalIgnoreCase))
             .Where(h => _request.Credential is not { Place: CredentialPlace.Header } credential || !string.Equals(h.Key, credential.Name, StringComparison.OrdinalIgnoreCase))
             .ToDictionary(h => h.Key, h => h.Value, StringComparer.OrdinalIgnoreCase);
         Action = call.Action.Name;
         Operation = call.Operation;
         Attempt = call.Attempts;
         Method = request.Method;
-        Body = body;
+        Body = call.Provider.Client == typeof(ClientCredentialsEndpoint) ? WithoutSecret(body) : body;
         var under = _request.Base.AbsolutePath;
         var path = _sentTo.AbsolutePath;
         Path = path.StartsWith(under, StringComparison.Ordinal) ? path[under.Length..] : path;
     }
+
+    /// <summary>A token exchange's form with its client secret's value written <c>[secret]</c>, so no assertion's message holds it.</summary>
+    private static string WithoutSecret(string form) => string.Join('&', form.Split('&').Select(field =>
+        field.StartsWith("client_secret=", StringComparison.Ordinal) ? "client_secret=[secret]" : field));
 
     /// <summary>The action sent, as its <c>[ProviderAction("name")]</c> names it.</summary>
     public string Action { get; }
@@ -213,7 +220,7 @@ public sealed class VendorSend
     /// <summary>The path under the provider's base address, as it arrived (escaped): <c>prices/941</c>.</summary>
     public string Path { get; }
 
-    /// <summary>The body as it was sent, or empty for none.</summary>
+    /// <summary>The body as it was sent, or empty for none; a client-credentials exchange's with its client secret left out.</summary>
     public string Body { get; }
 
     /// <summary>The idempotency key it carried, in its action's key header, or null for an action that isn't keyed.</summary>

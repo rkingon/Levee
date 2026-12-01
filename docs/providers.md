@@ -467,21 +467,26 @@ Levee exchanges the token at the token endpoint through a typed client of its ow
 with the provider's timeouts, retries and logs, on RFC 6749's wire whatever the provider's own `Naming`: the client
 authenticated by HTTP Basic, or as the form's fields (`Authentication = TokenEndpointAuthentication.Body`) where the
 vendor says, and the form never logged. The token is kept in the process, one per provider's registration, and had
-again a skew before it expires (`ExpirySkew`, a minute, or half a shorter lifetime); one the vendor gives no lifetime is
-sent until it's refused. However many sends wait on a token, one exchange is made, on no caller's time: a caller that
+again a skew before it expires (`ExpirySkew`, a minute, or half a shorter lifetime), counted in elapsed time, which a wall
+clock set back can't stretch, and a day at most; one the vendor gives no lifetime is sent until it's refused, and one
+answered empty or already expired is handed to no one. However many sends wait on a token, one exchange is made, on no caller's time: a caller that
 stops waiting fails it for none of the others. A client the endpoint refuses is `provider.unexpected_response`, and the
 next send asks again; an endpoint that can't be reached, `provider.unavailable`.
 
 The token goes as the request's one `Authorization`, on every attempt, and only over https, to the machine itself too,
 since the address is configuration every environment is deployed with. A request that carries a credential of its own
 (`WithCredential`, an `Authorization` by `WithHeader`), or a base address that isn't https, is thrown before anything is
-sent, and a handler that changes the token is thrown at the wire. The token endpoint's client is held to the origin
-registered: a configuration of it that moves it is refused before the secret is sent.
+sent, and a handler that changes the token is thrown at the wire. The provider's client and its token endpoint's are
+each held to the origin registered: a configuration of either after that moves it is refused before the token or the
+secret is sent. What leaves is held directly before the transport, past every handler of the provider's and any wrapper
+of its primary handler: its origin by its address and by any `Host` it names (a shared ingress routes by it), its token,
+and a billed attempt's one hand-off.
 
-A token the vendor answers 401 to, as the wire saw it, is had again and the request sent once more (a 401 a handler of
-the app's made is the action's to read): a 401 says the vendor did nothing with it, so the second send is safe whatever
-the action does, its key and its body the same, and they're two sends, each recorded where the action is billed, the
-first answered 401 ([the decision](decisions/oauth-refresh-is-two-sends.md)). A second 401 is the action's to read.
+A token the vendor answers 401 to, as the wire saw it, is let go, so no other send takes it, and had again for the
+request's one more send (a 401 a handler of the app's made is the action's to read): a 401 says the vendor did nothing
+with it, so the second send is safe whatever the action does, its key and its body the very bytes of the first, and
+they're two sends, each recorded where the action is billed, the first answered 401
+([the decision](decisions/oauth-refresh-is-two-sends.md)). A second 401 is the action's to read.
 
 ### A grant Levee doesn't make
 
@@ -644,7 +649,8 @@ test of an adapter.
 
 A provider with client credentials has a token endpoint of its own, `<provider>_client_credentials`, faked the same
 way, `services.AddLeveeVendorWire("acme_ledger_client_credentials")`, and its settings record set in the test's
-configuration.
+configuration. An `Authorization` is only compared, whoever set it, and a token exchange's `Body` has its client secret
+written `[secret]`, so no assertion's message holds either.
 
 ## Scaffolding an adapter
 
