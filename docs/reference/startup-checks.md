@@ -516,6 +516,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 … billed, and the runtime role may write … past its writers (insert, update, delete or truncate), so a send's record could be forged, changed or removed. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.
 ```
 
+### Resource unregistered
+
+```text wrap
+… authenticates by client credentials, and its registration makes no https base address: its token goes only to the vendor it was registered for, which a configuration after it can't name. Fix: set the provider's address where it's registered, AddLeveeProvider<<YourApi>, <YourSettings>>(settings => settings.Url), its setting https.
+```
+
 ### Send id header is the keys
 
 ```text wrap

@@ -319,12 +319,6 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … changes the vendor's state (Acts.…), and …: what an operation does outside the platform is declared in the catalog. Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]; or, if it changes nothing at the vendor (a lookup, a quote), declare it [ProviderAction(..., Acts.Reads)].
 ```
 
-### Bearer cleartext
-
-```text wrap
-… … would carry its client-credentials token to …, which isn't https: a bearer token on the network in the clear is anyone's who reads it. Fix: set the provider's base address to the vendor's https address, in the settings AddLeveeProvider<…, <YourSettings>> reads it from.
-```
-
 ### Billed handed twice
 
 ```text wrap

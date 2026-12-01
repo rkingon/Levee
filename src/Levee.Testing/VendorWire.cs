@@ -204,7 +204,8 @@ public sealed class VendorSend
 
     /// <summary>A token exchange's form with its client secret's value written <c>[secret]</c>, so no assertion's message holds it.</summary>
     private static string WithoutSecret(string form) => string.Join('&', form.Split('&').Select(field =>
-        field.StartsWith("client_secret=", StringComparison.Ordinal) ? "client_secret=[secret]" : field));
+        field.IndexOf('=', StringComparison.Ordinal) is var at and >= 0
+        && Uri.UnescapeDataString(field[..at].Replace('+', ' ')) == "client_secret" ? $"{field[..at]}=[secret]" : field));
 
     /// <summary>The action sent, as its <c>[ProviderAction("name")]</c> names it.</summary>
     public string Action { get; }

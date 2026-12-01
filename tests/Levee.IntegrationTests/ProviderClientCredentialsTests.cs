@@ -181,6 +181,31 @@ internal sealed class OtherHost : DelegatingHandler
     }
 }
 
+/// <summary>A handler of the app's that adds raw Host values the parsed header leaves out, the writer still sending them.</summary>
+internal sealed class RawHosts : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.Headers.TryAddWithoutValidation("Host", "api.ledger.test");
+        request.Headers.TryAddWithoutValidation("Host", "other-tenant.ledger.test");
+        return base.SendAsync(request, cancellationToken);
+    }
+}
+
+/// <summary>A handler of the app's that rewrites a form's field names with escapes a form decodes back to the same names.</summary>
+internal sealed class EscapedFieldNames : DelegatingHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (request.Content is { } content && (await content.ReadAsStringAsync(cancellationToken)).Contains("client_secret=", StringComparison.Ordinal))
+        {
+            var form = (await content.ReadAsStringAsync(cancellationToken)).Replace("client_secret=", "client%5Fsecret=", StringComparison.Ordinal);
+            request.Content = new StringContent(form, Encoding.UTF8, "application/x-www-form-urlencoded");
+        }
+        return await base.SendAsync(request, cancellationToken);
+    }
+}
+
 /// <summary>A body a record computes as it's written: each writing of it differs.</summary>
 internal sealed record StampedEntry(string Account)
 {
@@ -484,11 +509,11 @@ public sealed class ProviderClientCredentialsTests : IDisposable
 
         var endpoint = Assert.ThrowsAny<InvalidOperationException>(() => cleartext.GetRequiredService<LedgerApi>());
         var loopback = Assert.ThrowsAny<InvalidOperationException>(() => local.GetRequiredService<LedgerApi>());
-        var bearer = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<LedgerApi>().BalanceAsync(Ct));
+        var bearer = Assert.ThrowsAny<InvalidOperationException>(() => services.GetRequiredService<LedgerApi>());
 
         Assert.StartsWith("ledger's token endpoint is http://auth.ledger.test/token, and the client's secret is sent to it", endpoint.Message, StringComparison.Ordinal);
         Assert.StartsWith("ledger's token endpoint is http://localhost:8080/token", loopback.Message, StringComparison.Ordinal);
-        Assert.StartsWith("ledger balance would carry its client-credentials token to http://api.ledger.test, which isn't https", bearer.Message, StringComparison.Ordinal);
+        Assert.StartsWith("ledger authenticates by client credentials, and its registration makes no https base address", bearer.Message, StringComparison.Ordinal);
         Assert.Empty(_wire.Sent);
     }
 
@@ -771,6 +796,89 @@ public sealed class ProviderClientCredentialsTests : IDisposable
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartChecks.RunAsync(built, Ct));
 
         Assert.Contains("ledger's client credentials couldn't be made from its settings: making them threw FormatException", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("client-secret-value", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>Its address set only by a configuration after the registration: no token is had for it, and nothing is sent.</summary>
+    [Fact]
+    public async Task A_provider_whose_registration_makes_no_address_is_sent_no_token_wherever_a_later_configuration_points_it()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddLeveeProvider<LedgerApi>(_ => { }).AddLedgerClientCredentials();
+        services.AddHttpClient($"Levee.Http:{typeof(LedgerApi).FullName}").ConfigureHttpClient(http => http.BaseAddress = new Uri("https://other-vendor.test/"));
+        services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => _wire));
+        await using var built = services.BuildServiceProvider();
+
+        var start = await Assert.ThrowsAsync<InvalidOperationException>(() => StartChecks.RunAsync(built, Ct));
+        var send = Assert.ThrowsAny<InvalidOperationException>(() => built.GetRequiredService<LedgerApi>());
+
+        Assert.Contains("ledger authenticates by client credentials, and its registration makes no https base address", start.Message, StringComparison.Ordinal);
+        Assert.StartsWith("ledger authenticates by client credentials, and its registration makes no https base address", send.Message, StringComparison.Ordinal);
+        Assert.Empty(_wire.Sent);
+    }
+
+    [Fact]
+    public async Task A_host_header_of_two_raw_values_is_refused_before_the_transport()
+    {
+        await using var services = Build(client: c => c.AddHttpMessageHandler(() => new RawHosts()));
+
+        var hosts = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<LedgerApi>().BalanceAsync(Ct));
+
+        Assert.StartsWith("ledger balance was pointed away from its provider's origin", hosts.Message, StringComparison.Ordinal);
+        Assert.Empty(_wire.Calls);
+    }
+
+    [Fact]
+    public async Task A_faked_token_exchanges_secret_is_left_out_however_its_field_name_is_escaped()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"))
+            .AddLedgerClientCredentials(o => o.Authentication = TokenEndpointAuthentication.Body);
+        services.ConfigureHttpClientDefaults(http => http.AddHttpMessageHandler(() => new EscapedFieldNames()));
+        var endpoint = services.AddLeveeVendorWire("ledger_client_credentials");
+        services.AddLeveeVendorWire("ledger").AnswersJson(HttpStatusCode.OK, """{"balance":5}""");
+        endpoint.AnswersJson(HttpStatusCode.OK, """{"access_token":"token-1","token_type":"Bearer","expires_in":3600}""");
+        await using var built = services.BuildServiceProvider();
+
+        await built.GetRequiredService<LedgerApi>().BalanceAsync(Ct);
+
+        var body = Assert.Single(endpoint.Sent).Body;
+        Assert.Equal("grant_type=client_credentials&client_id=ledger-client&client%5Fsecret=[secret]", body);
+        Assert.DoesNotContain("client-secret-value", body, StringComparison.Ordinal);
+    }
+
+    /// <summary>A replacement the vendor answers 401 to is the action's to read, and let go: the next call has another.</summary>
+    [Fact]
+    public async Task A_replacement_the_vendor_refuses_too_is_kept_for_no_later_call()
+    {
+        await using var services = Build();
+        var issued = 0;
+        _wire.Token = _ => Task.FromResult(LedgerWire.Issued($"token-{Interlocked.Increment(ref issued)}", 3600));
+        _wire.Api = request => Task.FromResult(request.Headers.Authorization?.Parameter == "token-3"
+            ? LedgerWire.Json(HttpStatusCode.OK, """{"balance":7}""")
+            : new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        var ledger = services.GetRequiredService<LedgerApi>();
+
+        var refused = await ledger.BalanceAsync(Ct);
+        var next = await ledger.BalanceAsync(Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, refused.Error?.Code);
+        Assert.True(next.IsSuccess);
+        Assert.Equal(["Bearer token-1", "Bearer token-2", "Bearer token-3"], _wire.Calls.Select(c => c.Authorization));
+    }
+
+    [Fact]
+    public async Task A_settings_projections_argument_is_told_at_the_start_only_by_a_name_levee_gave_it()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton(new LedgerSettings(new Uri("https://auth.ledger.test/token"), "ledger-client", "client-secret-value"));
+        services.AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"))
+            .AddLeveeClientCredentials<LedgerSettings>(settings => throw new ArgumentException("bad", settings.ClientSecret));
+        await using var built = services.BuildServiceProvider();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartChecks.RunAsync(built, Ct));
+
+        Assert.Contains("making them threw ArgumentException", refused.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("client-secret-value", refused.Message, StringComparison.Ordinal);
     }
 

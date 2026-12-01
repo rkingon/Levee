@@ -109,11 +109,13 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     /// Whether <paramref name="request"/> names no <c>Host</c> but its origin's: .NET sends an explicit one as is, its TLS
     /// server name too, and a shared ingress routes by it to whichever site it names.
     /// </summary>
+    /// <remarks>Read as the writer sends it, raw: the parsed <c>Host</c> leaves out a second value, or one it can't parse, which still goes.</remarks>
     public bool HostHeld(HttpRequestMessage request) =>
-        request.Headers.Host is not { } host
-        || string.Equals(host, origin.Authority, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(host, $"{origin.IdnHost}:{origin.Port}", StringComparison.OrdinalIgnoreCase)
-        || (origin.IsDefaultPort && string.Equals(host, origin.IdnHost, StringComparison.OrdinalIgnoreCase));
+        !request.Headers.NonValidated.TryGetValues("Host", out var raw)
+        || (raw.Count == 1 && raw.First() is var host
+            && (string.Equals(host, origin.Authority, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(host, $"{origin.IdnHost}:{origin.Port}", StringComparison.OrdinalIgnoreCase)
+                || (origin.IsDefaultPort && string.Equals(host, origin.IdnHost, StringComparison.OrdinalIgnoreCase))));
 
     public string Origin => origin.GetLeftPart(UriPartial.Authority);
 

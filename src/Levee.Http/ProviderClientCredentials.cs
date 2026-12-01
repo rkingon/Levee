@@ -34,6 +34,10 @@ internal sealed class ProviderClientCredentials
         {
             throw new ClientCredentialsRefused(ClientCredentialsChecks.EndpointCleartext.Format(provider.Name, ClientCredentials.Shown(client.TokenEndpoint)));
         }
+        // The token is the vendor's its provider was registered for: an address only a later configuration sets isn't that.
+        Resource = provider.Address?.Invoke(services) is { IsAbsoluteUri: true } registered && registered.Scheme == Uri.UriSchemeHttps
+            ? registered
+            : throw new ClientCredentialsRefused(ClientCredentialsChecks.ResourceUnregistered.Format(provider.Name));
         Provider = provider.Name;
         _client = client;
         _options = options;
@@ -46,6 +50,9 @@ internal sealed class ProviderClientCredentials
 
     /// <summary>The provider whose calls it authenticates, by its name.</summary>
     public string Provider { get; }
+
+    /// <summary>The provider's base address as its registration made it, https: where its token may go.</summary>
+    public Uri Resource { get; }
 
     /// <summary>The origin a token endpoint's client is addressed at, and held to: its scheme, host and port.</summary>
     public static Uri OriginOf(Uri endpoint) => new(endpoint.GetLeftPart(UriPartial.Authority) + "/");
@@ -71,6 +78,18 @@ internal sealed class ProviderClientCredentials
             exchange = _exchange ??= Exchange();
         }
         return await exchange.WaitAsync(ct);
+    }
+
+    /// <summary>Lets <paramref name="refused"/> go, the vendor having answered 401 to it, so no send takes it from here.</summary>
+    public void Refuse(ClientCredentialsToken refused)
+    {
+        lock (_lock)
+        {
+            if (ReferenceEquals(_held, refused))
+            {
+                _held = null;
+            }
+        }
     }
 
     /// <summary>The exchange, on no caller's time: held as the token, and let go, once it ends whatever its callers did.</summary>
@@ -232,13 +251,13 @@ internal static class ClientCredentialsChecks
         "{0}'s token endpoint is registered at {1}, and its client would send to {2}: a configuration of its named client after AddLeveeClientCredentials moved it, and the client's secret would go there. "
         + "Fix: set the token endpoint once, in the settings the ClientCredentials are made from, and configure no base address of its client.");
 
+    public static readonly StartupCheck ResourceUnregistered = new("Vendor calls",
+        "{0} authenticates by client credentials, and its registration makes no https base address: its token goes only to the vendor it was registered for, which a configuration after it can't name. "
+        + "Fix: set the provider's address where it's registered, AddLeveeProvider<<YourApi>, <YourSettings>>(settings => settings.Url), its setting https.");
+
     public static readonly RunTimeCheck ResourceMoved = new("Vendor calls",
         "{0} {1} would carry its client-credentials token to {3}, and {0} is registered at {2}: a configuration of its named client after AddLeveeProvider moved it, and the token would go there. "
         + "Fix: set the provider's base address once, where AddLeveeProvider is, and configure no base address of its client after.");
-
-    public static readonly RunTimeCheck BearerCleartext = new("Vendor calls",
-        "{0} {1} would carry its client-credentials token to {2}, which isn't https: a bearer token on the network in the clear is anyone's who reads it. "
-        + "Fix: set the provider's base address to the vendor's https address, in the settings AddLeveeProvider<{3}, <YourSettings>> reads it from.");
 
     public static readonly RunTimeCheck CredentialOfItsOwn = new("Vendor calls",
         "{0} {1} carries a credential of its own (WithCredential, or an Authorization header by WithHeader), and {0} authenticates by client credentials: its token is Levee's to send. "
@@ -275,9 +294,9 @@ internal sealed class ClientCredentialsAtStart : IStartCheck
             {
                 problems.Add(refused.Message);
             }
-            catch (ArgumentException e) when (e.ParamName is { } missing)
+            catch (ArgumentException e) when (e.ParamName is "tokenEndpoint" or "clientId" or "clientSecret")
             {
-                problems.Add(ClientCredentialsChecks.Unmade.Format(registered.Provider, $"its {missing} is empty"));
+                problems.Add(ClientCredentialsChecks.Unmade.Format(registered.Provider, $"its {e.ParamName} is empty"));
             }
             catch (Exception e)
             {

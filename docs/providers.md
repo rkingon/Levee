@@ -474,13 +474,14 @@ stops waiting fails it for none of the others. A client the endpoint refuses is 
 next send asks again; an endpoint that can't be reached, `provider.unavailable`.
 
 The token goes as the request's one `Authorization`, on every attempt, and only over https, to the machine itself too,
-since the address is configuration every environment is deployed with. A request that carries a credential of its own
-(`WithCredential`, an `Authorization` by `WithHeader`), or a base address that isn't https, is thrown before anything is
-sent, and a handler that changes the token is thrown at the wire. The provider's client and its token endpoint's are
-each held to the origin registered: a configuration of either after that moves it is refused before the token or the
-secret is sent. What leaves is held directly before the transport, past every handler of the provider's and any wrapper
-of its primary handler: its origin by its address and by any `Host` it names (a shared ingress routes by it), its token,
-and a billed attempt's one hand-off.
+since the address is configuration every environment is deployed with: the provider's registration makes an https base
+address (`AddLeveeProvider<TClient, TSettings>(settings => settings.Url)`), or the Host doesn't start. The provider's
+client and its token endpoint's are each held to the origin registered: a configuration of either after that moves it
+is refused before the token or the secret is sent. A request that carries a credential of its own (`WithCredential`, an
+`Authorization` by `WithHeader`) is thrown before anything is sent, and a handler that changes the token is thrown at
+the wire. What leaves is held directly before the transport, past every handler of the provider's and any wrapper of its
+primary handler: its origin by its address and by any `Host` it names, read raw as the writer sends it, one value or
+none (a shared ingress routes by it), its token, and a billed attempt's one hand-off.
 
 A token the vendor answers 401 to, as the wire saw it, is let go, so no other send takes it, and had again for the
 request's one more send (a 401 a handler of the app's made is the action's to read): a 401 says the vendor did nothing
@@ -694,14 +695,14 @@ handler, which a test of the adapter alone runs in none of, so one is declared b
   action that isn't keyed ([startup checks](reference/startup-checks.md#vendor-calls)), a client registered twice, two
   of one provider name (a token endpoint's, `<provider>_client_credentials`, among them), its client credentials
   registered twice, or options out of bounds stop the app as it composes.
-- **The start:** a provider's client credentials whose settings don't make one, or whose token endpoint isn't https
-  ([startup checks](reference/startup-checks.md#vendor-calls)).
+- **The start:** a provider's client credentials whose settings don't make one, whose token endpoint isn't https, or
+  whose provider's registration makes no https base address ([startup checks](reference/startup-checks.md#vendor-calls)).
 - **The send:** an action that acts, sent from anything but an External operation's handler; a keyed one without its key,
   or another with one, a per-call credential a handler rewrote ([run-time checks](reference/run-time-checks.md#vendor-calls));
   a form whose member isn't one value; a request off its provider's origin; a handler that moves it or changes its key; a billed one whose record can't commit;
-  a primary `HttpClientHandler`; with client credentials, a credential of the action's own, a token to a base address
-  that isn't https, a token endpoint's client moved off its registered origin, a handler that changes the token. Each is
-  thrown, or answered, before anything leaves.
+  a primary `HttpClientHandler`; a `Host` naming another site; with client credentials, a credential of the action's own,
+  the provider's client or its token endpoint's moved off its registered origin, a handler that changes the token. Each
+  is thrown, or answered, before anything leaves.
 - **The database:** a billed send's record is added to, and its outcome set once, only through Levee's writers; the
   runtime role reads it, held to its scope ([Postgres](postgres.md#the-runtime-role)).
 

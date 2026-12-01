@@ -29,11 +29,9 @@ public sealed class ProviderClient<TClient>
     private readonly TimeProvider _time;
     private readonly IBilledSendLedger? _ledger;
     private readonly ProviderClientCredentials? _tokens;
-    private readonly Uri? _registered;
 
-    /// <param name="registered">The base address as the provider's registration made it, which a client sending its client-credentials token is held to.</param>
     internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null,
-        ProviderClientCredentials? tokens = null, Uri? registered = null)
+        ProviderClientCredentials? tokens = null)
     {
         _http = http;
         _provider = provider;
@@ -41,7 +39,6 @@ public sealed class ProviderClient<TClient>
         _time = time;
         _ledger = ledger;
         _tokens = tokens;
-        _registered = registered;
     }
 
     /// <summary>Sends <paramref name="request"/> as the action it's called from, and reads a 2xx's body as <typeparamref name="TResponse"/>.</summary>
@@ -85,16 +82,11 @@ public sealed class ProviderClient<TClient>
             return (await SendOnceAsync(request, action, read, token: null, ct)).Result;
         }
         HoldToOperation(action, AmbientOperation.Current?.Descriptor);
-        if (_http.BaseAddress is { IsAbsoluteUri: true } address && address.Scheme != Uri.UriSchemeHttps)
-        {
-            throw new InvalidOperationException(ClientCredentialsChecks.BearerCleartext.Format(_provider.Name, action.Name, address.GetLeftPart(UriPartial.Authority),
-                typeof(TClient).Name));
-        }
         // The token is for the vendor the provider was registered for: a configuration of its named client after that can't
         // move where it goes.
-        if (_registered is { } registered && !ProviderSnapshot.OnOrigin(_http.BaseAddress, registered))
+        if (!ProviderSnapshot.OnOrigin(_http.BaseAddress, _tokens.Resource))
         {
-            throw new InvalidOperationException(ClientCredentialsChecks.ResourceMoved.Format(_provider.Name, action.Name, ClientCredentials.Shown(registered),
+            throw new InvalidOperationException(ClientCredentialsChecks.ResourceMoved.Format(_provider.Name, action.Name, ClientCredentials.Shown(_tokens.Resource),
                 _http.BaseAddress is { } moved ? ClientCredentials.Shown(moved) : "none"));
         }
         if (request.Authenticated)
@@ -112,7 +104,7 @@ public sealed class ProviderClient<TClient>
                 ProviderCall.Untokened(_log, _provider.Name, action.Name, token.Error.Code, AmbientOperation.Current?.Descriptor.Name);
                 return token.Error;
             }
-            var sent = await SendOnceAsync(request, action, read, new BearerToken(token.Value.Value, Again: refused is null), ct, written);
+            var sent = await SendOnceAsync(request, action, read, new BearerToken(token.Value, Again: refused is null), ct, written);
             if (!sent.Refused)
             {
                 return sent.Result;
@@ -130,7 +122,7 @@ public sealed class ProviderClient<TClient>
         var address = _http.BaseAddress ?? throw new InvalidOperationException(
             $"{_provider.Name}'s base address isn't set: set it where it's registered, AddLeveeProvider<{typeof(TClient).Name}>(http => http.BaseAddress = ...).");
         var sendId = action.Billed ? Guid.CreateVersion7() : (Guid?)null;
-        var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name, sendId, token?.Value, written);
+        var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name, sendId, token?.Issued.Value, written);
         var recorded = Recorded(action, running, sendId, snapshot.Connection);
         var before = Activity.Current;
         // Started and stopped as the dispatcher's spans are, so a listener that throws is logged and never the vendor's answer.
@@ -244,9 +236,15 @@ public sealed class ProviderClient<TClient>
                 return (refused, false);
             }
             // The vendor's own 401, as the wire saw it: one a handler of the app's made is no refusal of the token.
-            if (token is { Again: true } && call.WireStatus == 401 && response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            if (token is not null && call.WireStatus == 401)
             {
-                return (Error.Unavailable(LeveeErrors.ProviderUnavailable, "Its token was refused."), true);
+                // Let go as the wire answers, before its record is kept: no send takes a token the vendor refused, a
+                // replacement's included.
+                _tokens!.Refuse(token.Issued);
+                if (token.Again && response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                {
+                    return (Error.Unavailable(LeveeErrors.ProviderUnavailable, "Its token was refused."), true);
+                }
             }
             return (read(new ProviderReply(call, response, await response.Content.ReadAsByteArrayAsync(ct))), false);
         }
@@ -269,7 +267,7 @@ public sealed class ProviderClient<TClient>
     }
 
     /// <summary>The token a send carries, and whether a 401 to it is had again (the first send) or read as the action reads it (the second).</summary>
-    private sealed record BearerToken(string Value, bool Again)
+    private sealed record BearerToken(ClientCredentialsToken Issued, bool Again)
     {
         public override string ToString() => "a bearer token";
     }
