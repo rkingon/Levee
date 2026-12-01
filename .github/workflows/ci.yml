@@ -10,9 +10,9 @@ on:
 permissions:
   contents: read
 
-# A pull request's newer push supersedes its run; main's pushes each run to the end.
+# A pull request's newer push supersedes its run; any other run is its own group, so none is cancelled or replaced.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -39,10 +39,10 @@ jobs:
             exit 0
           fi
           changed=$(git diff --name-only HEAD^1 HEAD)
-          shared='^(\.github/workflows/ci\.yml|global\.json|Directory\.[^/]+|src/Directory\.[^/]+|src/Shared/)'
+          shared='^(\.github/workflows/ci\.yml|global\.json|((src|tests)/)?Directory\.[^/]+|src/Shared/)'
           touches() { grep -qE "$shared|^($1)" <<< "$changed" && echo true || echo false; }
-          echo "cli=$(touches 'src/Levee\.Cli/|tests/Levee\.Cli\.Tests/|tests/Sample/|docs/quickstart\.md')" >> "$GITHUB_OUTPUT"
-          echo "web=$(touches 'src/Levee\.(Web|Client|Analyzers)/|tests/Levee\.Web\.(Tests|Sample)/|docs/Examples/')" >> "$GITHUB_OUTPUT"
+          echo "cli=$(touches 'src/Levee\.Cli/|tests/Levee\.(Cli\.Tests|IntegrationTests|Web\.Sample)/|tests/Sample/|docs/|site/src/lib/')" >> "$GITHUB_OUTPUT"
+          echo "web=$(touches 'src/Levee\.(Web|Client|Analyzers)/|tests/Levee\.Web\.(Tests|Sample)|docs/Examples/')" >> "$GITHUB_OUTPUT"
 
   # Each Postgres version runs what reaches the database; the CLI's and the web's suites don't vary by it, so run once.
   build:
