@@ -28,14 +28,17 @@ public sealed class ProviderClient<TClient>
     private readonly ILogger _log;
     private readonly TimeProvider _time;
     private readonly IBilledSendLedger? _ledger;
+    private readonly ProviderClientCredentials? _tokens;
 
-    internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null)
+    internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null,
+        ProviderClientCredentials? tokens = null)
     {
         _http = http;
         _provider = provider;
         _log = log;
         _time = time;
         _ledger = ledger;
+        _tokens = tokens;
     }
 
     /// <summary>Sends <paramref name="request"/> as the action it's called from, and reads a 2xx's body as <typeparamref name="TResponse"/>.</summary>
@@ -66,8 +69,48 @@ public sealed class ProviderClient<TClient>
         return SendAsync(request, ProviderActions<TClient>.Find(action), read, ct);
     }
 
+    /// <summary>
+    /// A send, authenticated by its client-credentials token where the provider is: had before anything is recorded or sent, and when the
+    /// vendor answers 401 to it, had again and sent once more. A 401 says the vendor did nothing with the request, so the
+    /// second is safe whatever the action does; each is a send of its own, recorded where the action is billed.
+    /// </summary>
     private async Task<Result<TResponse>> SendAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
         CancellationToken ct)
+    {
+        if (_tokens is null)
+        {
+            return (await SendOnceAsync(request, action, read, token: null, ct)).Result;
+        }
+        HoldToOperation(action, AmbientOperation.Current?.Descriptor);
+        if (_http.BaseAddress is { IsAbsoluteUri: true } address && address.Scheme != Uri.UriSchemeHttps)
+        {
+            throw new InvalidOperationException(ClientCredentialsChecks.BearerCleartext.Format(_provider.Name, action.Name, address.GetLeftPart(UriPartial.Authority),
+                typeof(TClient).Name));
+        }
+        if (request.Authenticated)
+        {
+            throw new InvalidOperationException(ClientCredentialsChecks.CredentialOfItsOwn.Format(_provider.Name, action.Name));
+        }
+        string? refused = null;
+        while (true)
+        {
+            var token = await _tokens.TokenAsync(refused, ct);
+            if (!token.IsSuccess)
+            {
+                ProviderCall.Untokened(_log, _provider.Name, action.Name, token.Error.Code, AmbientOperation.Current?.Descriptor.Name);
+                return token.Error;
+            }
+            var sent = await SendOnceAsync(request, action, read, new BearerToken(token.Value, Again: refused is null), ct);
+            if (!sent.Refused)
+            {
+                return sent.Result;
+            }
+            refused = token.Value;
+        }
+    }
+
+    private async Task<(Result<TResponse> Result, bool Refused)> SendOnceAsync<TResponse>(ProviderRequest request, ProviderAction action,
+        Func<ProviderReply, Result<TResponse>> read, BearerToken? token, CancellationToken ct)
     {
         var running = AmbientOperation.Current;
         var operation = running?.Descriptor;
@@ -75,7 +118,7 @@ public sealed class ProviderClient<TClient>
         var address = _http.BaseAddress ?? throw new InvalidOperationException(
             $"{_provider.Name}'s base address isn't set: set it where it's registered, AddLeveeProvider<{typeof(TClient).Name}>(http => http.BaseAddress = ...).");
         var sendId = action.Billed ? Guid.CreateVersion7() : (Guid?)null;
-        var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name, sendId);
+        var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name, sendId, token?.Value);
         var recorded = Recorded(action, running, sendId, snapshot.Connection);
         var before = Activity.Current;
         // Started and stopped as the dispatcher's spans are, so a listener that throws is logged and never the vendor's answer.
@@ -87,15 +130,22 @@ public sealed class ProviderClient<TClient>
             {
                 // Nothing left: a send is made only once its record has committed.
                 call.Ended(Result<TResponse>.Failure(unrecorded));
-                return unrecorded;
+                return (unrecorded, false);
             }
             var ended = recorded is null ? null : new BilledSendEnd(BilledOutcome.Failed, null, LeveeErrors.Internal, true, 0);
             try
             {
-                var result = await ExchangeAsync(call, read, ct);
-                ended = Ended(call, result.IsSuccess ? null : result.Error.Code);
-                call.Ended(result);
-                return result;
+                var (result, refused) = await ExchangeAsync(call, read, token, ct);
+                ended = Ended(call, refused || result.IsSuccess ? null : result.Error.Code);
+                if (refused)
+                {
+                    call.TokenRefused();
+                }
+                else
+                {
+                    call.Ended(result);
+                }
+                return (result, refused);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -159,7 +209,9 @@ public sealed class ProviderClient<TClient>
         _ => new BilledSendEnd(BilledOutcome.Failed, null, failure ?? LeveeErrors.Internal, MayHaveReached: false, call.Attempts),
     };
 
-    private async Task<Result<TResponse>> ExchangeAsync<TResponse>(ProviderCall call, Func<ProviderReply, Result<TResponse>> read, CancellationToken ct)
+    /// <summary>Refused: the vendor answered 401 to a token that may be had again, so the action's read isn't handed it.</summary>
+    private async Task<(Result<TResponse> Result, bool Refused)> ExchangeAsync<TResponse>(ProviderCall call, Func<ProviderReply, Result<TResponse>> read,
+        BearerToken? token, CancellationToken ct)
     {
         using var message = call.Request.Message();
         message.Options.Set(ProviderCall.Key, call);
@@ -170,14 +222,21 @@ public sealed class ProviderClient<TClient>
         }
         catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested) && call.Failure(e) is { } failure)
         {
-            return failure;
+            return (failure, false);
         }
         // Past the send's own failures: whatever the action's read throws is its bug, never the vendor's.
         using (response)
         {
-            return call.Refused(response) is { } refused
-                ? refused
-                : read(new ProviderReply(call, response, await response.Content.ReadAsByteArrayAsync(ct)));
+            if (call.Refused(response) is { } refused)
+            {
+                return (refused, false);
+            }
+            // The vendor's own 401, as the wire saw it: one a handler of the app's made is no refusal of the token.
+            if (token is { Again: true } && call.WireStatus == 401 && response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            {
+                return (Error.Unavailable(LeveeErrors.ProviderUnavailable, "Its token was refused."), true);
+            }
+            return (read(new ProviderReply(call, response, await response.Content.ReadAsByteArrayAsync(ct))), false);
         }
     }
 
@@ -195,6 +254,12 @@ public sealed class ProviderClient<TClient>
         }
         throw new InvalidOperationException(ProviderChecks.ActsOutsideExternal.Format(_provider.Name, action.Name, action.Acts,
             operation is null ? "is sent outside any operation's handler" : $"{operation.Name} doesn't declare Effects.External"));
+    }
+
+    /// <summary>The token a send carries, and whether a 401 to it is had again (the first send) or read as the action reads it (the second).</summary>
+    private sealed record BearerToken(string Value, bool Again)
+    {
+        public override string ToString() => "a bearer token";
     }
 
     private static Result<TResponse> Succeeded<TResponse>(ProviderReply reply)

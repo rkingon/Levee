@@ -319,6 +319,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … changes the vendor's state (Acts.…), and …: what an operation does outside the platform is declared in the catalog. Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]; or, if it changes nothing at the vendor (a lookup, a quote), declare it [ProviderAction(..., Acts.Reads)].
 ```
 
+### Bearer cleartext
+
+```text wrap
+… … would carry its client-credentials token to …, which isn't https: a bearer token on the network in the clear is anyone's who reads it. Fix: set the provider's base address to the vendor's https address, in the settings AddLeveeProvider<…, <YourSettings>> reads it from.
+```
+
 ### Billed handed twice
 
 ```text wrap
@@ -349,6 +355,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 A credential's connection is named by the credential itself, which a billed send's record and the call's span would keep. Fix: name the connection by the id the app keeps the credential under: ProviderCredential.Bearer(<yourConnectionId>, <yourToken>).
 ```
 
+### Credential of its own
+
+```text wrap
+… … carries a credential of its own (WithCredential, or an Authorization header by WithHeader), and … authenticates by client credentials: its token is Levee's to send. Fix: send the request without it.
+```
+
 ### Credential set by hand
 
 ```text wrap
@@ -365,6 +377,12 @@ A request was given …'s credential after …'s: a request is authenticated by 
 
 ```text wrap
 A billed send's record would be written somewhere else than the operation's own transaction is (…): the record goes where the operation's data is, so nothing is sent. Fix: name the app's host, database, role and search path in its connection string, not a physical connection initializer or a list of hosts, so a connection made from it reaches what the operation's does.
+```
+
+### Endpoint moved
+
+```text wrap
+…'s token endpoint is registered at …, and its client would send to …: a configuration of its named client after AddLeveeClientCredentials moved it, and the client's secret would go there. Fix: set the token endpoint once, in the settings the ClientCredentials are made from, and configure no base address of its client.
 ```
 
 ### Key header set by hand
@@ -407,6 +425,12 @@ IBilledSends is read outside any operation (its handler or an admission's check)
 
 ```text wrap
 … … sends its send id in …, and was sent with that header set by WithHeader: the id is the one its record is kept under. Fix: take the WithHeader off; Levee sends the id.
+```
+
+### Token changed
+
+```text wrap
+… …'s client-credentials token was changed or added to by a handler of the provider's before it was sent: the token is Levee's. Fix: take the authentication handler off the provider's registration; AddLeveeClientCredentials sends its token.
 ```
 
 ### Unacknowledged

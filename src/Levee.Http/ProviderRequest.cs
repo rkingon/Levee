@@ -107,6 +107,9 @@ public sealed class ProviderRequest
             : throw new InvalidOperationException(ProviderChecks.CredentialTwice.Format(credential.Connection, _credential.Connection));
     }
 
+    /// <summary>Whether it carries a credential of the action's own: one <see cref="WithCredential"/> made, or an Authorization header set by hand.</summary>
+    internal bool Authenticated => _credential is not null || _headers.Any(h => string.Equals(h.Key, "Authorization", StringComparison.OrdinalIgnoreCase));
+
     private static ProviderRequest With<TBody>(HttpMethod method, string path, TBody body)
         where TBody : notnull
     {
@@ -130,8 +133,13 @@ public sealed class ProviderRequest
     /// repeats by one; and its credential, apart, so the last handler before the wire holds it as it was taken.
     /// </summary>
     /// <param name="sendId">A billed send's id, sent in its action's <c>SendIdHeader</c> where it names one.</param>
-    internal ProviderSnapshot Snapshot(Uri baseAddress, JsonSerializerOptions wire, ProviderAction action, string provider, Guid? sendId = null)
+    /// <param name="token">The client-credentials token Levee had for it, where its provider authenticates by one: sent as its one Authorization.</param>
+    internal ProviderSnapshot Snapshot(Uri baseAddress, JsonSerializerOptions wire, ProviderAction action, string provider, Guid? sendId = null, string? token = null)
     {
+        if (token is not null && Authenticated)
+        {
+            throw new InvalidOperationException(ClientCredentialsChecks.CredentialOfItsOwn.Format(provider, action.Name));
+        }
         KeyValuePair<string, string>[] queried = _credential is { Place: CredentialPlace.Query } inQuery ? [.. _query, new(inQuery.Name, inQuery.Value)] : _query;
         if (_credential is { } held && (_headers.Any(h => string.Equals(h.Key, held.Name, StringComparison.OrdinalIgnoreCase))
             || (held.Place == CredentialPlace.Query && _query.Any(q => q.Key == held.Name))))
@@ -168,7 +176,8 @@ public sealed class ProviderRequest
         var body = _body is null ? null
             : _form ? Form(_body, _bodyType!, wire)
             : new ProviderBody(JsonSerializer.SerializeToUtf8Bytes(_body, _bodyType!, wire), "application/json");
-        return new(_method, target, baseAddress, _headers, Keyed(action, provider), body, sent, _credential);
+        KeyValuePair<string, string>? bearer = token is null ? null : new("Authorization", $"Bearer {token}");
+        return new(_method, target, baseAddress, _headers, Keyed(action, provider), body, sent, _credential, bearer);
     }
 
     /// <summary>

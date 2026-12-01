@@ -184,6 +184,10 @@ internal sealed class ProviderWire : DelegatingHandler
         {
             throw new InvalidOperationException(ProviderChecks.CredentialChanged.Format(call.Provider.Name, call.Action.Name, call.Request.CredentialName));
         }
+        if (!call.Request.TokenHeld(request))
+        {
+            throw new InvalidOperationException(ClientCredentialsChecks.TokenChanged.Format(call.Provider.Name, call.Action.Name));
+        }
         // One record, one send: a handler of the app's that sends the attempt again sends a charge nothing records.
         if (call.HandOff() > 1 && call.Action.Billed)
         {
