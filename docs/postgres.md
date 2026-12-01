@@ -265,11 +265,12 @@ The app connects as a role that is no superuser, owns nothing and doesn't bypass
 `LeveeSchema.Grants(role)` prints. `LeveeSchema.Roles(app, jobs)` (`dotnet levee db roles`) makes each such role where
 it isn't, a login with no password, and holds one that is to what the grants accept (no superuser, `bypassrls`,
 `createrole`, `createdb` or `replication`), refusing the owner itself; it also revokes what every role gets by default,
-as the tested setup does: `create` on schema `public` and `temporary` on the database. Run it before the grants, each
-deploy: dev and `Levee.Testing` run the same definition, so a database the app's tests passed against and production's
-are made one way. Each role's password, or the hosting's own way in (an IAM token, a managed identity), is the Tool's
-to set from its secrets: Levee never holds one. Revoking PUBLIC's `connect` on the database, or a role's `search_path`,
-is the app's own hardening beyond Levee's, after it.
+as the tested setup does: `create` and `usage` on schema `public` and `temporary` on the database, so a login Levee's
+grants don't name can't use `public` through PUBLIC. Run it before the grants, each deploy: dev and `Levee.Testing` run the
+same definition, so a database the app's tests passed against and production's are made one way. Each role's
+password, or the hosting's own way in (an IAM token, a managed identity), is the Tool's to set from its secrets: Levee
+never holds one. Revoking PUBLIC's `connect` on the database, or a role's `search_path`, is the app's own hardening
+beyond Levee's, after it.
 
 The grants are an allow-list:
 
@@ -279,8 +280,8 @@ The grants are an allow-list:
   policy is made. The reset revokes what was granted the role itself before, on any kind of object, in any schema:
   tables, columns, sequences, functions, schemas, the database, large objects, types, and the defaults that would grant
   it more. `connect` on the database stays, granted the role or PUBLIC, as do PUBLIC's other defaults that reach nothing
-  of the app's: `temporary` on the database, `usage` on `public`, `execute` on an ordinary function, `usage` on a type
-  or language. It fails, naming them, on what no revoke takes back: what the role owns, a grant another role made, a
+  of the app's: `temporary` on the database and `usage` on `public` (both of which `Roles` revokes), `execute` on an
+  ordinary function, `usage` on a type or language. It fails, naming them, on what no revoke takes back: what the role owns, a grant another role made, a
   role it belongs to (a group, or a predefined one such as `pg_read_all_data`), `superuser`, `bypassrls`, `createrole`,
   `createdb` or `replication`, and what PUBLIC holds beyond the list (a table, sequence or large object, `create` in a
   schema or the database, a `security definer` function in a schema the role can use).

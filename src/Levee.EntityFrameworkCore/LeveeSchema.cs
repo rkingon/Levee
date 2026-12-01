@@ -591,8 +591,8 @@ public static class LeveeSchema
     /// The app's login roles (the runtime role, the jobs role, a drain's), made where they aren't, as logins with no
     /// password, and held where they are to what Levee's grants and the Host's start accept: no superuser, no bypassing
     /// row-level security, no making roles or databases, no replication. PUBLIC's defaults that reach the app's schema are
-    /// revoked (<c>create</c> on <c>public</c>, <c>temporary</c> on the database). Run by the owner before the grants, each
-    /// deploy: safe to run again. Each role's password, or the hosting's own way in (an IAM token), is the Tool's to set
+    /// revoked (<c>create</c> and <c>usage</c> on <c>public</c>, <c>temporary</c> on the database), so a login Levee's grants
+    /// don't name can't use <c>public</c> through PUBLIC. Run by the owner before the grants, each deploy: safe to run again. Each role's password, or the hosting's own way in (an IAM token), is the Tool's to set
     /// from its secrets: Levee never holds one.
     /// </summary>
     public static string Roles(params string[] roles)
@@ -630,7 +630,7 @@ public static class LeveeSchema
             end $levee$;
 
             """)) + """
-            revoke create on schema public from public;
+            revoke create, usage on schema public from public;
             do $levee$ begin execute format('revoke temporary on database %I from public', current_database()); end $levee$;
             """;
     }
@@ -663,8 +663,9 @@ public static class LeveeSchema
     /// </summary>
     public static string Grants(string role, string schema = "public") => Grants(role, schema, then: null);
 
-    /// <param name="then">The grants of a package beside Levee (Oxbow's queue), run last in the same statement, after the
-    /// allow-list is checked: both hold or neither does, standalone or inside a caller's transaction.</param>
+    /// <param name="then">The grants of a package beside Levee (Oxbow's queue), run in the same statement after the tables'
+    /// allow-list is checked and before what PUBLIC reaches is: both hold or neither does, standalone or inside a caller's
+    /// transaction.</param>
     internal static string Grants(string role, string schema, string? then)
     {
         Identifier(role, nameof(role));
@@ -773,8 +774,9 @@ public static class LeveeSchema
                 raise exception '{role} reaches more than this installation''s tables allow: %', reached
                   using hint = 'Fix: it reaches them through PUBLIC: as the owner of each, revoke the grant from PUBLIC, and grant what needs it to its role alone. Then run Levee''s grants again.';
               end if;
-            {Beyond(role, "Levee's grants")}
             {(then is null ? "" : $"  execute $levee_then${then}$levee_then$;")}
+              -- After the package's grants, which can give the role a schema it couldn't use before (Oxbow's, public).
+            {Beyond(role, "Levee's grants")}
             end $levee$;
             """;
     }

@@ -101,8 +101,10 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   platform operation every row. Its policy is Levee's, so the grants and the Host's isolation check hold it as any other.
 - `LeveeSchema.Roles(app, jobs)`: the app's login roles, made where they aren't (a login with no password) and held
   where they are to what the grants accept (no superuser, `bypassrls`, `createrole`, `createdb` or `replication`),
-  refusing the owner itself; PUBLIC's `create` on `public` and `temporary` on the database revoked. `dotnet levee dev`
-  and `Levee.Testing` make their roles by it. Passwords stay the Tool's.
+  refusing the owner itself; PUBLIC's `create` and `usage` on `public` and `temporary` on the database revoked, so a
+  login Levee's grants don't name can't use `public` through PUBLIC. `dotnet levee dev` and `Levee.Testing` make their roles by
+  it. Passwords stay the Tool's. Levee's grants check what PUBLIC reaches after Oxbow's, so with Levee in a schema of its
+  own, a `security definer` function in `public` that Oxbow's grants make reachable is refused too.
 - `levee_billed_send` keeps each send's `connection`, written by a seven-argument `levee_billed_send_begin`; alpha.6's
   six-argument one forwards no connection, and is granted beside it.
 - A Host's start checks the app's settings records with its ports' settings, as one refusal
