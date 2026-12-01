@@ -4,11 +4,47 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A full run of any branch, for a release branch's pull request that wants the suites its paths skipped.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# A pull request's newer push supersedes its run; any other run is its own group, so none is cancelled or replaced.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Main, and what merges into it, runs everything. A pull request into anything else (a release branch, a stacked
+  # branch) runs the CLI's and the web's suites only when it touches what they test: they're most of a run, and the
+  # release's own pull request into main runs them all.
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      cli: ${{ steps.scope.outputs.cli }}
+      web: ${{ steps.scope.outputs.web }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit and its first parent, the base it merges into.
+          fetch-depth: 2
+      - id: scope
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || [ "$BASE" = main ]; then
+            echo cli=true >> "$GITHUB_OUTPUT"
+            echo web=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          shared='^(\.github/workflows/ci\.yml|global\.json|((src|tests)/)?Directory\.[^/]+|src/Shared/)'
+          touches() { grep -qE "$shared|^($1)" <<< "$changed" && echo true || echo false; }
+          echo "cli=$(touches 'src/Levee\.Cli/|tests/Levee\.(Cli\.Tests|IntegrationTests|Web\.Sample)/|tests/Sample/|docs/|site/src/lib/')" >> "$GITHUB_OUTPUT"
+          echo "web=$(touches 'src/Levee\.(Web|Client|Analyzers)/|tests/Levee\.Web\.(Tests|Sample)|docs/Examples/')" >> "$GITHUB_OUTPUT"
+
+  # Each Postgres version runs what reaches the database; the CLI's and the web's suites don't vary by it, so run once.
   build:
     runs-on: ubuntu-latest
     strategy:
@@ -23,15 +59,7 @@ jobs:
       - run: dotnet build Levee.slnx -c Release
       - run: dotnet test tests/Levee.Tests -c Release --no-build
       - run: dotnet test tests/Levee.Analyzers.Tests -c Release --no-build
-      - run: dotnet test tests/Levee.Cli.Tests -c Release --no-build
       - run: dotnet test tests/Levee.Docs.Tests -c Release --no-build
-      # The web's browser tests run on one leg, which installs Playwright's engines and requires them; the other skips them, saying so.
-      - name: Install Playwright's browsers
-        if: matrix.postgres == 'postgres:17-alpine'
-        run: pwsh tests/Levee.Web.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium firefox webkit
-      - run: dotnet test tests/Levee.Web.Tests -c Release --no-build
-        env:
-          LEVEE_BROWSERS: ${{ matrix.postgres == 'postgres:17-alpine' && 'required' || '' }}
       - run: dotnet test tests/Sample/Sample.Tests -c Release --no-build
       - run: dotnet test tests/Levee.IntegrationTests -c Release --no-build
         env:
@@ -45,3 +73,30 @@ jobs:
         with:
           name: packages
           path: artifacts/*
+
+  cli:
+    needs: scope
+    if: needs.scope.outputs.cli == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet build Levee.slnx -c Release
+      - run: dotnet test tests/Levee.Cli.Tests -c Release --no-build
+
+  web:
+    needs: scope
+    if: needs.scope.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet build Levee.slnx -c Release
+      - run: pwsh tests/Levee.Web.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium firefox webkit
+      - run: dotnet test tests/Levee.Web.Tests -c Release --no-build
+        env:
+          LEVEE_BROWSERS: required
