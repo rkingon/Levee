@@ -10,7 +10,7 @@ namespace Levee.Cli;
 /// <summary>
 /// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c>, after one build of the solution and one
 /// install of the webs' packages, so no two hosts install the same workspace together; each watch starts once the one
-/// before it listens, so no two build the projects they share together. Each listens on the port <see cref="DevPorts"/> gives it, and each web is given the Host's URL
+/// before it has built, so no two build the projects they share together. Each listens on the port <see cref="DevPorts"/> gives it, and each web is given the Host's URL
 /// as its <see cref="PlatformSetting"/>; once all of them listen, it says where. Each web's host runs its own Vite on a port
 /// it picks. Every line is prefixed with its project; Ctrl+C stops them all, each with everything it started.
 /// </summary>
@@ -272,9 +272,10 @@ internal static partial class Dev
 
     /// <summary>
     /// Runs each process until it ends or <paramref name="ct"/> stops them all, each line it writes prefixed with its name,
-    /// and calls <paramref name="listening"/> once every one has listened. Each starts once the one before it has listened,
-    /// failed or ended: a watch builds everything its project references before it starts the app, and two started together
-    /// build what they share at once, one failing on a file the other holds. A failure before a process is up is reported at
+    /// and calls <paramref name="listening"/> once every one has listened. Each starts once the one before it has built (its
+    /// watch started the app or said its build failed, the app listened, or it ended): a watch builds everything its project
+    /// references before it starts the app, and two started together build what they share at once, one failing on a file
+    /// the other holds. A failure before a process is up is reported at
     /// once with its last lines: the app under a watch exiting before it listened, or its build failing, leaves the rest
     /// running, since the watch starts it again on the save that fixes it; a watch itself ending before it listened stops
     /// them all, since nothing would start it again. One that ends after it listened is said, and the rest go on. Stopped,
@@ -342,6 +343,10 @@ internal static partial class Dev
                     }
                     up[i].TrySetResult();
                 }
+                else if (Launched(line))
+                {
+                    up[i].TrySetResult();
+                }
             }
             try
             {
@@ -378,6 +383,12 @@ internal static partial class Dev
         }));
         return ct.IsCancellationRequested ? 0 : ended ?? codes.FirstOrDefault(c => c != 0);
     }
+
+    /// <summary>
+    /// Whether a line is <c>dotnet watch</c> saying it built and started the app, and waits for a change: what it does to the
+    /// projects is done. An app that doesn't log that it listens (its <c>Microsoft.Hosting.Lifetime</c> quieted) still says it.
+    /// </summary>
+    internal static bool Launched(string line) => line.StartsWith("dotnet watch", StringComparison.Ordinal) && line.EndsWith("Waiting for changes", StringComparison.Ordinal);
 
     /// <summary>What a watch said of the app it runs: its build failed, or the app exited, with its code when the watch knew it.</summary>
     internal sealed record Failure(bool Build, int? Code);

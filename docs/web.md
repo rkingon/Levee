@@ -320,7 +320,7 @@ Postgres: levee-acme-billing-dev on 127.0.0.1:5433, made, migrated (Levee's sche
 `/_vite/`, its HMR websocket included: a change to a `.razor` file reloads the page through `dotnet watch`, a change to
 a script or a stylesheet through Vite. Vite's output is the host's log, and it stops with the host. `dotnet levee dev`
 runs every Host and web of the app, installing first, once at the root, what any web is missing, so no two hosts
-install the workspace together, and starting each watch once the one before it listens, so no two build the projects
+install the workspace together, and starting each watch once the one before it has built, so no two build the projects
 they share together ([the CLI](reference/cli.md)).
 
 No port is fixed. Each process `dev` runs listens on its own: `--port Site=5101`'s, else the one its

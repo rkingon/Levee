@@ -3,7 +3,8 @@
 ## 0.0.1-alpha.6.1 (unreleased)
 
 ### Levee.Cli
-- **`dotnet levee dev` starts each watch once the one before it listens** (or its build or app has failed, or it ended).
+- **`dotnet levee dev` starts each watch once the one before it has built:** its watch started the app (`Waiting for
+  changes`) or said the build failed, the app listened, or the watch ended.
   Every `dotnet watch` builds everything its project references before it starts the app, so three started together
   built the projects they share at once, and one failed on a file another held (`The process cannot access the file
   ... Acme.Web/bin/Debug/net10.0/...`), then waited for a save; dev never said its processes listen. Its own build of
