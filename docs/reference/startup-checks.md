@@ -463,6 +463,27 @@ The drain … has no connection string, so it can't read the audit. Fix: set o.C
 … is registered in …, outside Development: it signs in whoever a request says it is, with no password. Fix: register it only where builder.Environment.IsDevelopment(), as the scaffold does, and the app's own sign-in everywhere else: a web's cookie with OpenID Connect saving its tokens (SaveTokens, so ForwardCredentials forwards the access token either one holds), and a Host's JwtBearer validating them.
 ```
 
+## Settings
+
+### No configuration
+
+```text wrap
+… read their settings from the configuration, but AddLeveeOperations was passed none. Fix: pass it, services.AddLeveeOperations(builder.Configuration), as every root that composes the app does.
+```
+
+### Registered by hand
+
+```text wrap
+… is a settings record, bound from … by its project's generated registration, but it's registered by hand too, so what's taken would be that one, never checked. Fix: remove the registration; set its keys in the configuration, and in a test, set them in the configuration it composes with.
+```
+
+### Unset
+
+```text wrap
+The app's settings aren't what their records declare:…
+Each is read by its key, or by the environment variable after it (… for …). Fix: set each, in appsettings.json if it isn't a secret; a [Secret] one in the environment or the secret store the configuration reads (Key Vault, Secrets Manager), in Development with dotnet user-secrets set … <YourValue>, never in a committed appsettings file. One the app can do without is nullable in its record, or has a default.
+```
+
 ## Vendor calls
 
 ### Key header unkeyed

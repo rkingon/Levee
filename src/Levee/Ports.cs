@@ -119,6 +119,14 @@ public static class PortSelection
         (configuration?[setting]?.Trim() is { Length: > 0 } set ? set : fallback) is not { } chosen || string.Equals(chosen, adapter, StringComparison.Ordinal);
 
     /// <summary>
+    /// Whether <paramref name="setting"/> (or <paramref name="fallback"/>, when it isn't set) names <paramref name="adapter"/>: unlike
+    /// <see cref="Wants(IConfiguration?, string, string, string?)"/>, an unset setting chooses none, so an adapter's settings aren't
+    /// asked for until the port's own setting, refused first, says which.
+    /// </summary>
+    public static bool Chooses(IConfiguration? configuration, string setting, string adapter, string? fallback) =>
+        (configuration?[setting]?.Trim() is { Length: > 0 } set ? set : fallback) is { } chosen && string.Equals(chosen, adapter, StringComparison.Ordinal);
+
+    /// <summary>
     /// Binds <typeparamref name="TPort"/> to the adapter <paramref name="setting"/> names among <paramref name="adapters"/>
     /// (<paramref name="fallback"/> when it isn't set), for as long as that adapter lives. The setting is checked as the port is
     /// first resolved, and recorded for the Host's start to check with the rest.
@@ -170,7 +178,7 @@ internal sealed record PortChoice(bool Configured, string Setting, string Port, 
     /// </summary>
     public static IReadOnlyList<string> Problems(IEnumerable<PortChoice> choices, System.Reflection.Assembly? entry)
     {
-        if (entry?.GetCustomAttributes(typeof(LeveeRoleAttribute), false) is [LeveeRoleAttribute { Role: "Tool" }])
+        if (LeveeRoleAttribute.IsTool(entry))
         {
             return [];
         }

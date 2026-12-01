@@ -64,6 +64,18 @@ internal sealed class AcmeHomePrices(AcmeApi acme) : IHomePrices
 ```
 <!-- end-snippet -->
 
+Its address and key are a settings record of the Adapter project, checked with every other setting as the Host starts,
+and asked for only where the port's setting chose the adapter ([Settings](shape.md#settings)):
+
+<!-- snippet: provider-settings -->
+```csharp
+// Acme's address and key, its schema: checked with every setting as the Host starts, and asked for only where
+// Providers:HomePrices chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
+[Settings("Acme", Adapter = typeof(AcmeHomePrices))]
+internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
+```
+<!-- end-snippet -->
+
 Its setup registers the client, its address, its options and its authentication; the project's generated registration
 calls it wherever the app composes, so no Host or Composition is edited:
 
@@ -71,11 +83,28 @@ calls it wherever the app composes, so no Host or Composition is edited:
 ```csharp
 // Called by the project's generated registration wherever the app composes (LEVEE118).
 [AdapterSetup]
-internal static void AddAcme(IServiceCollection services, IConfiguration configuration) =>
-    services.AddLeveeProvider<AcmeApi>(http => http.BaseAddress = new Uri(configuration["Acme:Url"] ?? "https://api.acme.example/"),
-            options => configuration.GetSection("Acme:Calls").Bind(options))
-        .AddHttpMessageHandler(() => new AcmeKey(configuration["Acme:Key"]
-            ?? throw new InvalidOperationException("Acme:Key is Acme's API key: set it wherever Providers:HomePrices is acme.")));
+internal static void AddAcme(IServiceCollection services, IConfiguration configuration)
+{
+    services.AddTransient<AcmeKey>();
+    services.AddLeveeProvider<AcmeApi, AcmeSettings>(settings => settings.Url, options => configuration.GetSection("Acme:Calls").Bind(options))
+        .AddHttpMessageHandler<AcmeKey>();
+}
+```
+<!-- end-snippet -->
+
+Its authentication takes the record, as every attempt sends it:
+
+<!-- snippet: provider-key -->
+```csharp
+// Every attempt's authentication, from the settings record: never read from the configuration where it's sent.
+internal sealed class AcmeKey(AcmeSettings settings) : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.Headers.Authorization = new("Bearer", settings.Key);
+        return base.SendAsync(request, cancellationToken);
+    }
+}
 ```
 <!-- end-snippet -->
 

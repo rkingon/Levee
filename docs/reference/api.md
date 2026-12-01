@@ -383,6 +383,12 @@ there to write it with.
 - `static AddLevee(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Levee.OperationCatalog! catalog, System.Action<Levee.LeveeOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`: The pipeline over `catalog`. Called by the generated `AddLeveeOperations`, which also registers every handler; the app adds its `IAccessPolicy` and a unit of work (`AddLeveePostgres`).
 - `static AddLeveePart(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`: More operations in the catalog: a test's own, on top of the app's composition. The catalog is the sum of every part; a name in two parts fails when it's first resolved.
 
+**`Levee.LeveeSettingsAttribute`**: Generated: one per settings record in the assembly, with the keys of its secrets, which no committed file may set (LEVEE037).
+
+- `LeveeSettingsAttribute(string! section, params string![]! secrets) -> void`
+- `Secrets { get; } -> System.Collections.Generic.IReadOnlyList<string!>!`
+- `Section { get; } -> string!`
+
 **`Levee.LeveeTelemetry`**: What an app's exporter subscribes to: Levee's spans and metrics, through .NET's own `ActivitySource` and `Meter`, so no OpenTelemetry package is Levee's to depend on. With OpenTelemetry's SDK: `tracing.AddSource(LeveeTelemetry.ActivitySourceName)` and `metrics.AddMeter(LeveeTelemetry.MeterName)`.
 
 - `const ActivitySourceName = "Levee" -> string!`: The name of `Dispatcher.Source`: a span for every operation sent, subscription opened and stream rechecked.
@@ -484,6 +490,7 @@ there to write it with.
 **`Levee.PortSelection`**: Called by the generated composition for every port bound by a setting. The setting is read as the port is first resolved, so a process that never uses a port (a Tool reusing the app's composition) needn't set it; a Host checks every one as it starts.
 
 - `static Bind<TPort>(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! port, System.Collections.Generic.IReadOnlyDictionary<string!, Levee.AdapterLifetime>! adapters, string? fallback) -> void`
+- `static Chooses(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter, string? fallback) -> bool`: Whether `setting` (or `fallback`, when it isn't set) names `adapter`: unlike `PortSelection.Wants`, an unset setting chooses none, so an adapter's settings aren't asked for until the port's own setting, refused first, says which.
 - `static Wants(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter) -> bool`: Whether `adapter` is the one `setting` chooses, or may be: with no configuration or no setting, every adapter is registered, and the port's first resolution (or the Host's start) reports the missing setting.
 - `static Wants(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter, string? fallback) -> bool`: As `PortSelection.Wants`, with `fallback` chosen when the setting isn't set.
 
@@ -623,6 +630,24 @@ there to write it with.
 **`Levee.SecretAttribute`**: Shown once. On an input: write-only in every schema, replaced in the audit and in outcomes, and in a job's stored input only sealed. On a result: answered by the write that makes it (an issued key) and never again, so a keyed retry of that write isn't replayed and a read never answers one (LEVEE116). Personal data that's shown every time is `PersonalAttribute`. Property-only, so on a positional record it must be `[property: Secret]`: a bare `[Secret]` there would land on the constructor parameter and protect nothing.
 
 - `SecretAttribute() -> void`
+
+**`Levee.Setting`**: Generated: one parameter of a settings record, as its registration binds it.
+
+- `Setting(string! name, System.Type! type, bool required, bool secret, object? fallback = null) -> void`
+
+**`Levee.SettingsAttribute`**: A record of settings, its parameters its schema: each read from `Section:Parameter`, required unless nullable or defaulted, converted to its type, and a `SecretAttribute` one never printed. The project's generated registration binds it and registers it as itself, so whatever needs it takes the record by constructor; every record is checked as a Host starts, every problem named at once.
+
+- `Adapter { get; set; } -> System.Type?`: The adapter of this project that needs it, where a port's setting chooses among several: the record is bound and checked only where that adapter is the one chosen, so a deployment that doesn't use the vendor needn't set its key.
+- `Section { get; } -> string!`
+- `SettingsAttribute(string! section) -> void`
+
+**`Levee.SettingsBinding`**: Called by the generated registration of every assembly that declares a `SettingsAttribute` record.
+
+- `static Add(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration? configuration, params Levee.SettingsRecord![]! records) -> void`: Registers each record as itself, bound from `configuration` as it's first resolved. A Tool's own are checked here, since it has no start of a Host's to wait for.
+
+**`Levee.SettingsRecord`**: Generated: a settings record, its members, and how it's made from their values. Not `chosen`, it's the settings of an adapter its port's setting didn't choose: nothing here needs it, so it's neither bound nor checked.
+
+- `SettingsRecord(System.Type! type, string! section, System.Collections.Generic.IReadOnlyList<Levee.Setting!>! members, System.Func<object?[]!, object!>! make, bool chosen = true) -> void`
 
 **`Levee.SubjectKind`**: Who a principal's subject is, for what's recorded of it: a person, no one, the platform, or the platform's operators.
 
@@ -806,6 +831,7 @@ there to write it with.
 
 **`Levee.Http.LeveeProviderServiceCollectionExtensions`**
 
+- `static AddLeveeProvider<TClient, TSettings>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<TSettings!, System.Uri!>! address, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeProvider<TClient>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<System.Net.Http.HttpClient!>! configure, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 
 **`Levee.Http.ProviderActionAttribute`**: On a method of a typed provider client: one of the vendor's actions, and what it does at the vendor. Every action is sent again, by Levee's retries, a job's, a process's next run, or a run after a crash, since each of them runs at least once, so what an action does is something a repeat does nothing twice to: there's no kind to hold to one send. The method that sends is the action it sends as: no call restates it.

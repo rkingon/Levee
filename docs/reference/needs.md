@@ -61,6 +61,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [Product analytics: what every caller did, without instrumenting each screen](#product-analytics-what-every-caller-did-without-instrumenting-each-screen) → `AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` with an `IEventDrain`
 - [Script a page runs in the browser (a picker, a relative time, a menu)](#script-a-page-runs-in-the-browser-a-picker-a-relative-time-a-menu) → `ui/src/elements/x-name.ts`: `export default class XName extends LeveeElement`
 - [Seeing what the platform serves (every operation, its input, result and errors)](#seeing-what-the-platform-serves-every-operation-its-input-result-and-errors) → `dotnet levee catalog`
+- [Settings: a vendor's address and key, a limit, a feature's switch](#settings-a-vendors-address-and-key-a-limit-a-features-switch) → `[Settings("Section")]` on a sealed record, taken by constructor
 - [Signing in while developing, before the app's identity provider is wired](#signing-in-while-developing-before-the-apps-identity-provider-is-wired) → `AddLeveeDevelopment()` on the Host, `AddLeveeDevelopmentSignIn(fields)` on a web, Development only
 - [Something from outside the application (data, a vendor, a store)](#something-from-outside-the-application-data-a-vendor-a-store) → `[Port]` on an interface in Application, `[Adapter("name")]` on each implementation
 - [State with rules of its own (an order, an account)](#state-with-rules-of-its-own-an-order-an-account) → an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port
@@ -241,6 +242,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### Seeing what the platform serves (every operation, its input, result and errors)
 
 - `dotnet levee catalog`: Builds the Host and lists every operation it serves; `--json` prints it as it's published. ([Clients, catalog & MCP: What's in it](../clients.md#whats-in-it))
+
+### Settings: a vendor's address and key, a limit, a feature's switch
+
+- `[Settings]`: A record of them marked [Settings("Section")], its parameters the settings (nullable or defaulted where the app can do without one, [property: Secret] on a key, partial when it holds one), in Application if a handler takes it, in the Adapter project if an adapter does; taken by constructor, never IConfiguration or IOptions. ([The shape of an app: Settings](../shape.md#settings))
 
 ### Signing in while developing, before the app's identity provider is wired
 

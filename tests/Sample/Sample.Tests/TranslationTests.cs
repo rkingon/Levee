@@ -24,14 +24,14 @@ public sealed class TranslationTests : IAsyncDisposable
 
     public ValueTask DisposeAsync() => _services.DisposeAsync();
 
-    private static (ServiceProvider Services, VendorWire Lingo) Compose(string translator = "lingo", int roots = 1)
+    private static (ServiceProvider Services, VendorWire Lingo) Compose(string translator = "lingo", int roots = 1, bool keyed = true)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Sample:BannedWords"] = "none",
             ["Sample:Translations"] = translator,
-            ["Lingo:Url"] = "https://lingo.test/",
-            ["Lingo:Key"] = "key-1",
+            ["Lingo:Url"] = keyed ? "https://lingo.test/" : null,
+            ["Lingo:Key"] = keyed ? "key-1" : null,
             ["Lingo:Calls:RetryDelay"] = "00:00:00",
         }).Build();
         var services = new ServiceCollection().AddLogging();
@@ -131,9 +131,23 @@ public sealed class TranslationTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Lingo_chosen_without_its_settings_is_refused_naming_each_before_anything_is_sent()
+    {
+        var (services, lingo) = Compose(keyed: false);
+        await using var _ = services;
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => TranslateAsync(services, "Hello", "fr"));
+
+        Assert.Contains("Lingo:Url (Lingo__Url), LingoSettings.Url: unset", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Lingo:Key (Lingo__Key), LingoSettings.Key: unset", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(lingo.Sent);
+    }
+
+    [Fact]
     public async Task A_deployment_without_a_translator_answers_so_and_sends_nothing()
     {
-        var (services, lingo) = Compose(translator: "none");
+        // Lingo's settings are Lingo's: unchosen, they needn't be set.
+        var (services, lingo) = Compose(translator: "none", keyed: false);
         await using var _ = services;
 
         var translated = await TranslateAsync(services, "Hello", "fr");

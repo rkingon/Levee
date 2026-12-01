@@ -6,3 +6,4 @@ static Levee.Http.ProviderCredential.Bearer(string! connection, string! token) -
 static Levee.Http.ProviderCredential.Header(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!
 static Levee.Http.ProviderCredential.Query(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!
 Levee.Http.ProviderRequest.WithCredential(Levee.Http.ProviderCredential! credential) -> Levee.Http.ProviderRequest!
+static Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeProvider<TClient, TSettings>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<TSettings!, System.Uri!>! address, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!

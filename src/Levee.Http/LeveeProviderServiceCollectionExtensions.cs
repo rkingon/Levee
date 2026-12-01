@@ -48,4 +48,21 @@ public static class LeveeProviderServiceCollectionExtensions
         services.TryAddTransient<TClient>();
         return services.AddHttpClient(provider.ClientName, configure).RemoveAllLoggers();
     }
+
+    /// <summary>
+    /// As <see cref="AddLeveeProvider{TClient}(IServiceCollection, Action{HttpClient}, Action{ProviderOptions}?)"/>, its base
+    /// address read from the app's <typeparamref name="TSettings"/> record (<see cref="SettingsAttribute"/>) as the client is
+    /// first made: <c>AddLeveeProvider&lt;AcmeApi, AcmeSettings&gt;(settings =&gt; settings.Url)</c>. The record is checked as the
+    /// Host starts, with every other, so a missing address stops the start rather than the first call.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "Told apart by their type arguments, which every call names: no call binds to both.")]
+    public static IHttpClientBuilder AddLeveeProvider<TClient, TSettings>(this IServiceCollection services, Func<TSettings, Uri> address,
+        Action<ProviderOptions>? options = null)
+        where TClient : class
+        where TSettings : class
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        return services.AddLeveeProvider<TClient>(_ => { }, options)
+            .ConfigureHttpClient((provider, http) => http.BaseAddress = address(provider.GetRequiredService<TSettings>()));
+    }
 }

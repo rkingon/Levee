@@ -2,7 +2,8 @@
 
 ## 0.0.1-alpha.6.1 (unreleased)
 
-What a consumer's migration onto alpha.6 had to write by hand, each a decision in [the decisions](docs/decisions/), and dev's fixes.
+What a consumer's migration onto alpha.6 had to write by hand, each a decision in [the decisions](docs/decisions/), the
+app's settings declared as a schema and checked whole at start, and dev's fixes.
 
 **Upgrading:** an installation from alpha.6 or earlier runs `LeveeSchema.Upgrade` as the owner
 (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It adds `levee_billed_send.connection` (`text`)
@@ -21,6 +22,19 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   its scope's parts from these, never by parsing the key.
 - `BilledSend.Connection`: the connection a billed send was made with, as its `ProviderCredential` named it; null for
   the provider's own credentials.
+- **Settings declared as a schema, and a start refused naming everything missing:** `[Settings("Acme")]` on a sealed
+  record makes its parameters the app's settings, each read from `Acme:Parameter` (`Acme__Parameter` in the
+  environment), required unless it's nullable or has a default, converted to its type (text, a number, a `bool`, a
+  `TimeSpan`, a `Guid`, an absolute `Uri`, an enum). The project's generated registration binds it and registers it as
+  itself, so a handler or an adapter takes the record by constructor. A Host's start checks every record with every
+  port's setting, before anything listens, and refuses with one message naming each key that's unset or doesn't convert,
+  in both its forms, then `Fix:`; a Host built but never started checks them before its first operation; a Tool checks
+  its own as it composes and the rest as it resolves them; a hosted service that takes a record before the start's check
+  is refused with the same whole message. `[property: Secret]` on a parameter (or on the interface member it implements):
+  the record's printing is generated with the secret left out (`Key = [secret]`), and no message shows its value.
+  `Adapter = typeof(...)` names the adapter a record is for, which is then bound and checked only where its port's
+  setting names that adapter (`PortSelection.Chooses`): unset, it names none. Text is bound as written, an enum only by
+  one of its names. A record registered by hand as well as bound is refused: before its binding as the app composes, after it as the app starts.
 
 ### Levee.Http
 - `ProviderRequest.PostForm(path, record)`: a form-encoded body (`application/x-www-form-urlencoded`), an OAuth token
@@ -45,6 +59,10 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   made for it (its metrics are). A primary `HttpClientHandler`, whose propagation is the process's alone, is refused
   before anything is sent: configure a `SocketsHttpHandler`. A transport of the app's own making (a test's fake) is
   handed the request without the headers.
+- `AddLeveeProvider<TClient, TSettings>(settings => settings.Url, options)`: a typed provider client whose base address
+  is read from the app's settings record as the client is first made, so a missing address stops the Host's start, not
+  the first call. Its authentication takes the record too (a `DelegatingHandler` registered with `AddTransient` and
+  `.AddHttpMessageHandler<T>()`).
 
 ### Levee.Oxbow
 - A failed job's text never reaches Oxbow's span: what Levee hands Oxbow of an operation that failed is its code and
@@ -62,6 +80,8 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   and `Levee.Testing` make their roles by it. Passwords stay the Tool's.
 - `levee_billed_send` keeps each send's `connection`, written by a seven-argument `levee_billed_send_begin`; alpha.6's
   six-argument one forwards no connection, and is granted beside it.
+- A Host's start checks the app's settings records with its ports' settings, as one refusal
+  (`OptionsValidationException`), before any hosted service starts.
 
 ### Levee.Analyzers
 - LEVEE023 holds `ProviderRequest.PostForm`'s record as a vendor's body, and each member the wire writes to one value:
@@ -75,6 +95,23 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   refused, or input the vendor can't serve, as `Unavailable` no longer builds: its callers retried the same refusal, and
   a billed action was billed for each.
 - The generator writes each contract member's own `[Description]` into the build's contract, as its `description`.
+- LEVEE120: a `[Settings]` record is a sealed record class of its own (top-level, internal or public, not generic,
+  deriving nothing), each parameter one setting and each key once whatever its case or its environment spelling (no `__`), `partial` with no printing of its
+  own when it holds a `[Secret]`, no default on a secret but a nullable one's `null`, one per section across what the root composes, and declared
+  where a composition binds it (Application, Adapter, Infrastructure, Composition, or a Host or Tool that composes an
+  application itself); its `Adapter` an adapter of its own project. A port chosen by a key that's a record's secret is
+  refused. Binding one by hand (`SettingsBinding.Add`, `new SettingsRecord`, `[assembly: LeveeSettings]`) is LEVEE020,
+  with a fix of its own.
+- LEVEE039: a setting read by name (`IConfiguration`'s indexer, a section's `Value`, `GetValue`, `GetSection(...).Bind`
+  or `Get<T>`, `GetConnectionString`, `Environment.GetEnvironmentVariable`) outside where the app composes (an
+  `[AdapterSetup]`, and in a Composition, Host or Tool its `Program` and the methods that take a builder or the service
+  collection, never a request's callback; a provider's `TryGet` and method groups included)
+  fails the build, its fix the `[Settings]` record the key would be a parameter of. A Web, a Client, a Projection and
+  tests aren't held to it.
+- LEVEE037: a `[Secret]` setting with a value in one of the project's `appsettings*.json`, Development's and a test's too, fails
+  the build at that value, its message naming the environment variable and `dotnet user-secrets` instead. An empty
+  value or `null` sets nothing. `Levee`'s build gives the analyzers each `appsettings*.json` in a roled project's
+  directory.
 
 ### Levee.Cli
 - **`dotnet levee dev` starts each watch once the one before it has built:** its watch started the app (`Waiting for
@@ -102,6 +139,11 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   project gets `Levee.Testing` whether or not the vendor bills. It wrote a handler of its own into every test, wired with
   `ConfigureHttpClientDefaults`, which faked every client the app composes. A package version it adds to
   `Directory.Packages.props` goes in order among the Levee packages listed after `Levee`.
+- `dotnet levee generate adapter` writes the vendor's address and key as a settings record
+  (`[Settings("Acme", Adapter = typeof(AcmeHomePrices))] internal sealed partial record AcmeSettings(Uri Url,
+  [property: Secret] string Key)`), the client's address from it (`AddLeveeProvider<AcmeApi, AcmeSettings>`) and its
+  key handler taking it, where it read `configuration["Acme:Key"] ?? throw` in the handler's lambda, one key at a time
+  at the first call.
 
 ### Levee.Testing
 - `BilledSendRecorder` keeps each send's `Connection`.
@@ -125,7 +167,8 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   [a credential chosen per call, its connection on the billed send](docs/decisions/per-call-credentials.md),
   [a vendor's refusal never transient](docs/decisions/vendor-refusal-is-not-transient.md),
   [no exception text on the spans Levee enlists](docs/decisions/telemetry-beyond-levees-spans.md),
-  [a vendor's wire faked in `Levee.Testing`](docs/decisions/vendor-wire-faked-in-levee-testing.md).
+  [a vendor's wire faked in `Levee.Testing`](docs/decisions/vendor-wire-faked-in-levee-testing.md),
+  [settings declared as a schema, and a start refused naming everything missing](docs/decisions/settings-declared-and-checked-at-start.md).
 - Held: [a client-credentials token endpoint](docs/decisions/client-credentials-token-endpoint.md), in the Host, through
   one internal operation that answers every refusal alike and in the same time;
   [an OAuth refresh is two sends](docs/decisions/oauth-refresh-is-two-sends.md);

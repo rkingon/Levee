@@ -26,9 +26,9 @@ public static class LeveeServiceCollectionExtensions
         });
         services.AddSingleton(options);
         services.TryAddSingleton(TimeProvider.System);
-        // Every port's setting before the first operation, however the process began: a host's start checks them too where the
-        // unit of work registers that check, and a Tool checks each only as it resolves.
-        services.AddSingleton(provider => PortChoice.Problems(provider.GetServices<PortChoice>(), System.Reflection.Assembly.GetEntryAssembly()) is { Count: > 0 } problems
+        // Every port's setting and settings record before the first operation, however the process began: a host's start checks
+        // them too where the unit of work registers that check, and a Tool checks each only as it resolves.
+        services.AddSingleton(provider => Configured.Problems(provider, System.Reflection.Assembly.GetEntryAssembly()) is { Count: > 0 } problems
             ? throw new InvalidOperationException(string.Join(" ", problems))
             : Observing(ActivatorUtilities.CreateInstance<Dispatcher>(provider), provider.GetService<ObservedEvents>() is { Drains.Count: > 0 } events ? events : null,
                 provider.GetService<IServiceProviderIsService>()?.IsService(typeof(IOperationOutcome)) == true));
