@@ -551,8 +551,8 @@ and its lease the row's lock on a transaction of its own, ended by the server on
 The runtime role has no privilege on the table: it reads, leases and writes a grant only through Levee's writers, under
 the transaction's scope. A Host that refreshes connections' grants doesn't start against an installation from before
 0.0.1-alpha.6.1, or a role not granted the writers, until its owner upgrades it, nor against a role that reaches the table
-itself ([startup checks](reference/startup-checks.md#vendor-calls)). A grant is kept as Levee writes it: encrypting it at
-rest [is open](decisions/provider-grant-encrypted-at-rest.md).
+itself ([startup checks](reference/startup-checks.md#vendor-calls)). The store never sees a grant as Levee wrote it: it's
+[encrypted first](#a-grant-encrypted-at-rest).
 
 A store of the app's (a shared cache) implements `IProviderGrantStore`, registered as a singleton, and passes
 `ProviderGrantStoreConformance.CheckAsync(store, another, ct)` (Levee.Testing) in its tests, `another` a second instance
@@ -561,6 +561,69 @@ however many refresh one grant at once make one exchange, and a lease that ran o
 grant. Over Valkey or Redis, a lease is `SET NX PX` with a fencing value, and its write a compare-and-set in Lua.
 `Durable` says whether what it keeps outlives a restart and is every node's: a Host that refreshes connections' grants
 doesn't start on one that isn't.
+
+### A grant encrypted at rest
+
+A grant is encrypted by the app's Data Protection before any store sees it, so a store, its backups and its replicas
+hold only ciphertext, and it's bound to its key (the provider, the scope and the connection), so a grant copied to
+another row reads as none. Every node reads the one key ring the grants were written with: `AddLeveePostgres`'s store
+keeps it beside them, in `levee_key_ring`, unless the app keeps it elsewhere (`PersistKeysTo...`), and the runtime role
+only reads it and adds to it, through Levee's writers. A ring beside the grants is only as safe as what protects its
+keys, so they're protected by a key the database doesn't hold, the app's: Azure Key Vault
+(`ProtectKeysWithAzureKeyVault`), a certificate (`ProtectKeysWithCertificate`), or an `IXmlEncryptor` over its cloud's
+key service (AWS KMS). The app is named too, since Data Protection otherwise tells it apart by its directory, which
+needn't be the same on every node. What names the key-encryption key is a setting like any other, a record's
+([LEVEE039](rules.md#levee039-a-setting-is-read-from-its-record-never-by-name)), read as Data Protection first needs it:
+
+<!-- snippet: provider-oauth-key-ring -->
+```csharp
+// The Key Vault key the key ring's keys are protected with, as settings: set everywhere but Development, which may keep
+// its ring unprotected.
+[Settings("KeyRing")]
+internal sealed record KeyRingSettings(Uri? KeyId = null);
+
+public static class KeyRingComposition
+{
+    // Connections' OAuth grants are encrypted with the app's key ring, which AddLeveePostgres's store keeps beside them: the
+    // app named, so every node reads the same grants, and its keys protected by a key the database doesn't hold.
+    public static IServiceCollection AddKeyRing(this IServiceCollection services, IHostEnvironment environment)
+    {
+        var keys = services.AddDataProtection().SetApplicationName("Acme.Billing");
+        if (!environment.IsDevelopment())
+        {
+            keys.ProtectKeysWithAzureKeyVault(
+                s => s.GetRequiredService<KeyRingSettings>().KeyId?.AbsoluteUri ?? throw new InvalidOperationException("KeyRing:KeyId isn't set: outside Development it names the Key Vault key the ring's keys are protected with."),
+                _ => new DefaultAzureCredential());
+        }
+        return services;
+    }
+}
+```
+<!-- end-snippet -->
+
+Outside Development, a Host that refreshes connections' grants doesn't start with no repository keeping the ring (each
+node would keep its own; that every node reads the one the app names is the app's to hold, as Levee's own ring is), with
+its keys unprotected, with no application name or a blank one, or on a ring holding a key whose secret is kept in the
+clear (made in Development, or wrapped by `NullXmlEncryptor`): Data Protection never protects a key once it's kept, so
+the message names the keys to take out, and where, and that taking one out also ends whatever else the app protected
+with it (a web's cookies, where it shares the ring). In any
+environment, it doesn't start on a ring holding a key it can't unprotect (another key-encryption key than the other
+nodes'), before it makes a key of its own that no other node would read, or where grants would be protected by a
+provider of their own rather than the ring (`UseEphemeralDataProtectionProvider()`)
+([startup checks](reference/startup-checks.md#vendor-calls)). Development may keep the ring unprotected. Where the ring
+is the grant store's, the start makes its first key, holding the ring alone across nodes while it does, and on the
+held connection, so nodes starting at once on an empty ring share one key: Data Protection would have each make its
+own, and reloads a ring for a key it doesn't know only in a node's first two minutes, so each would read none of the
+others' grants until the ring's daily reload. With `AutoGenerateKeys` off, it makes none, and doesn't start on a ring
+with no key in use. A refresh, or a consent's code, is protected once before it's sent, so a ring that can't protect
+fails before the vendor spends the token, not after it rotated it.
+
+Data Protection makes a new key every 90 days and keeps the earlier ones, so a grant written under one still reads; each
+refresh writes the grant again under the current key, and nothing rewrites a grant that isn't refreshed. A grant this
+node can't read (the ring lost, the wrong key-encryption key, its key revoked) is never taken for none in silence: its
+sends answer `provider.not_connected`, an Error names the provider and the connection, never the grant
+([run-time checks](reference/run-time-checks.md#vendor-calls)), and the grant is kept as it was, since the ring may be
+what's wrong, and reads again once it's right. One whose key is gone is connected again, once its owner consents.
 
 ### A grant Levee doesn't make
 
@@ -721,8 +784,8 @@ test of an adapter.
 
 A provider with OAuth has a token endpoint of its own, `<provider>_oauth`, faked the same way,
 `services.AddLeveeVendorWire("acme_ledger_oauth")`. A connection's grant, kept by
-`services.AddLeveeProviderGrantsInMemory()` (`Levee.Testing`), is handed in through `ProviderGrants<TClient>` inside
-`AdapterOperation.Enter()`, as the app's consent hands it in.
+`services.AddLeveeProviderGrantsInMemory()` (`Levee.Testing`) with the key ring it's encrypted with, is handed in
+through `ProviderGrants<TClient>` inside `AdapterOperation.Enter()`, as the app's consent hands it in.
 
 ## Scaffolding an adapter
 
@@ -767,8 +830,9 @@ handler, which a test of the adapter alone runs in none of, so one is declared b
   of one provider name (a token endpoint's, `<provider>_oauth`, among them), its OAuth registered twice or to a token
   endpoint that isn't https, or options out of bounds stop the app as it composes.
 - **The start:** a provider that refreshes connections' OAuth grants, with no grant store, one that isn't durable, or
-  Postgres's on an installation without its table and writers or a role that reaches the table
-  ([startup checks](reference/startup-checks.md#vendor-calls)).
+  Postgres's on an installation without its tables and writers or a role that reaches a table; outside Development, a
+  key ring each node keeps, keys unprotected or no application name; anywhere, a ring holding a key this node can't
+  unprotect ([startup checks](reference/startup-checks.md#vendor-calls)).
 - **The send:** an action that acts, sent from anything but an External operation's handler; a keyed one without its key,
   or another with one, a per-call credential a handler rewrote ([run-time checks](reference/run-time-checks.md#vendor-calls));
   a form whose member isn't one value; a request off its provider's origin; a handler that moves it or changes its key; a billed one whose record can't commit;
@@ -778,7 +842,8 @@ handler, which a test of the adapter alone runs in none of, so one is declared b
 - **The database:** a billed send's record is added to, and its outcome set once, only through Levee's writers; the
   runtime role reads it, held to its scope ([Postgres](postgres.md#the-runtime-role)). A vendor's OAuth grant is read,
   leased and written only through Levee's writers, under the transaction's scope, on a connection that reaches what the
-  operations' did, and the role holds no privilege on its table, by its ACL.
+  operations' did, encrypted before it's written; its key ring is only read and added to, through writers of its own; and
+  the role holds no privilege on either table, by its ACL.
 
 `src/Shared/VendorBodies.cs` is LEVEE023's own predicate for a body, compiled into both the analyzer and the client, so
 its refusal is the rule's message rather than a startup check.
@@ -788,8 +853,10 @@ its refusal is the rule's message rather than a startup check.
 The vendor's contract is the typed client's: its records, its actions and their kinds, `Naming`, `KeyHeader`,
 `Billed` and `SendIdHeader`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`), the base address, the authentication
 handler or OAuth (its client from a settings record, and `ProviderOAuthOptions`: the grant, its scope, how the client authenticates, the skew), and which adapter serves the port (its setting). Where
-connections' grants are kept is `IProviderGrantStore`, Postgres's unless the app registers its own. How the calls are
-sent again, failed and logged, and how a token is had, kept and refreshed, is Levee's.
+connections' grants are kept is `IProviderGrantStore`, Postgres's unless the app registers its own; where the key ring
+they're encrypted with is kept and what protects its keys are the app's Data Protection's (`PersistKeysTo...`,
+`ProtectKeysWith...`), the store's ring unless it says otherwise. How the calls are sent again, failed and logged, and
+how a token is had, kept, encrypted and refreshed, is Levee's.
 
 ## Not here
 
@@ -804,8 +871,10 @@ sent again, failed and logged, and how a token is had, kept and refreshed, is Le
   can't hold to the wire alone.
 - [An adapter chosen per call by mode and connection](decisions/adapter-chosen-per-call.md): a router of the app's over
   `IAdapters<TPort>`.
-- Open: [a vendor's OAuth grant encrypted where it's kept](decisions/provider-grant-encrypted-at-rest.md),
-  [a tenant's own OAuth client](decisions/tenants-own-oauth-client.md),
+- [A key ring kept where it's encrypted already](decisions/provider-grant-encrypted-at-rest.md) (a parameter store's
+  secure string): its keys are protected all the same, `ProtectKeysWith...`, since Levee can't see what a repository
+  does with them.
+- Open: [a tenant's own OAuth client](decisions/tenants-own-oauth-client.md),
   [a vendor's SDK that takes an `HttpClient`](decisions/vendor-sdk-that-takes-an-httpclient.md),
   [a vendor with no key for an action that acts, or one taking it in the body](decisions/vendor-without-a-header-idempotency-key.md),
   [an interrupted run of an External operation](decisions/interrupted-run-of-an-external-operation.md),

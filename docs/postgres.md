@@ -302,8 +302,10 @@ The grants are an allow-list:
   grants its read by name; a Host with a billed action doesn't start while the role can't read it, or may write it.
 - **Vendors' OAuth grants:** nothing of `levee_provider_grant` itself, only `levee_provider_grant_read`, `_lease` and
   `_write`, each held to the transaction's own scope, a write to the version its lease read
-  ([Vendor calls](providers.md#where-a-grant-is-kept)). A Host that refreshes connections' grants doesn't start while the
-  role can't call them, or reaches the table itself.
+  ([Vendor calls](providers.md#where-a-grant-is-kept)); nothing of `levee_key_ring`, the key ring the grants are
+  encrypted with, only `levee_key_ring_elements` and `levee_key_ring_add`, which never change or take out a key
+  ([Vendor calls](providers.md#a-grant-encrypted-at-rest)). A Host that refreshes connections' grants doesn't start while
+  the role can't call them, or reaches either table itself.
 
 Levee's grants run first, then the app's own (a table with a policy of the app's; a view), since `Grants` revokes what
 came before. With jobs, the runtime role may only enqueue on Oxbow's queue: insert one of Levee's jobs, naming the caller

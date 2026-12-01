@@ -3,18 +3,21 @@
     <IsPackable>true</IsPackable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
-    <Description>$(LeveeTagline) Outbound provider calls for a Levee platform's adapters: a typed client per vendor through IHttpClientFactory, each action safe to repeat by nature or by the vendor's idempotency key, so retries are Levee's, the vendor's failures as Levee's, an event per attempt, and a vendor's OAuth tokens had, kept per connection and refreshed by one node.</Description>
+    <Description>$(LeveeTagline) Outbound provider calls for a Levee platform's adapters: a typed client per vendor through IHttpClientFactory, each action safe to repeat by nature or by the vendor's idempotency key, so retries are Levee's, the vendor's failures as Levee's, an event per attempt, and a vendor's OAuth tokens had, kept per connection encrypted at rest, and refreshed by one node.</Description>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Levee.Analyzers.Tests" />
     <!-- The vendor's wire, faked, answers as the provider's wire writes and reads its records. -->
     <InternalsVisibleTo Include="Levee.Testing" />
+    <!-- A grant's tests read what the store was handed, as Levee wrote it. -->
+    <InternalsVisibleTo Include="Levee.IntegrationTests" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Shared/VendorBodies.cs" Link="VendorBodies.cs" />
     <ProjectReference Include="../Levee/Levee.csproj" />
     <PackageReference Include="Microsoft.Extensions.Http" />
     <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
+    <PackageReference Include="Microsoft.AspNetCore.DataProtection" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />

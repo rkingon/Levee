@@ -31,6 +31,7 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOIN
 
 builder.Services.AddRestoreLog(); // a record that outlives its operation's rollback
 builder.Services.AddOperatorAdmission(); // an operator's credential, held to the operators the platform keeps
+builder.Services.AddKeyRing(builder.Environment); // the key ring OAuth grants are encrypted with, its keys protected outside Development
 
 // begin-snippet: host-sign-in
 // The access token a web's sign-in saved and forwards, validated against the identity provider; its claims keep their names.

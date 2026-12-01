@@ -60,6 +60,9 @@ public static class LeveeSchema
     /// <summary>Each connection's OAuth grant for a vendor, kept for Levee.Http (<see cref="IProviderGrantStore"/>).</summary>
     internal const string ProviderGrantTable = "levee_provider_grant";
 
+    /// <summary>The Data Protection key ring those grants are encrypted with, where the app keeps it nowhere else.</summary>
+    internal const string KeyRingTable = "levee_key_ring";
+
     /// <summary>Levee's objects in <c>public</c>: <see cref="Create"/>.</summary>
     public static string Sql { get; } = Create();
 
@@ -102,14 +105,14 @@ public static class LeveeSchema
     /// idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the
     /// transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor
     /// send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), and each connection's OAuth
-    /// grant for a vendor (0.0.1-alpha.6.1). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
+    /// grant for a vendor and the key ring it's encrypted with (0.0.1-alpha.6.1). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
     /// installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
     public static string Upgrade(string schema = "public")
     {
         Identifier(schema, nameof(schema));
-        return Idempotency(schema) + "\n" + Audit(schema) + "\n" + BilledSends(schema) + "\n" + ProviderGrants(schema);
+        return Idempotency(schema) + "\n" + Audit(schema) + "\n" + BilledSends(schema) + "\n" + ProviderGrants(schema) + "\n" + KeyRing(schema);
     }
 
     /// <summary>
@@ -166,6 +169,38 @@ public static class LeveeSchema
               if to_regprocedure('{schema}.levee_runtime()') is not null then
                 execute format('grant execute on function {schema}.levee_provider_grant_read(text, text), {schema}.levee_provider_grant_lease(text, text), '
                   || '{schema}.levee_provider_grant_write(text, text, bigint, bytea) to %I', {schema}.levee_runtime());
+              end if;
+            end $levee$;
+            """;
+
+    /// <summary>
+    /// The Data Protection key ring vendors' grants are encrypted with (0.0.1-alpha.6.1), kept beside them so every node reads
+    /// the one ring and a new node never makes its own. Each key is protected by the app's key-encryption key before it's
+    /// added, outside Development, so a backup holds both and reads neither. The runtime role holds no privilege on the
+    /// table: it reads the ring through <c>levee_key_ring_elements</c> and adds to it through <c>levee_key_ring_add</c>, and
+    /// nothing changes or takes out a key, since a grant written under it would be lost with it.
+    /// </summary>
+    private static string KeyRing(string schema) => $"""
+            create table if not exists {schema}.{KeyRingTable} (
+              id bigint generated always as identity primary key,
+              name text not null,
+              element text not null,
+              added_at timestamptz not null default now()
+            );
+            alter table {schema}.{KeyRingTable} enable row level security;
+            create or replace function {schema}.levee_key_ring_elements()
+              returns setof text language sql stable security definer set search_path = {schema}, pg_temp
+              as $$ select r.element from {schema}.{KeyRingTable} r order by r.id $$;
+            create or replace function {schema}.levee_key_ring_add(p_name text, p_element text)
+              returns void language sql security definer set search_path = {schema}, pg_temp
+              as $$ insert into {schema}.{KeyRingTable} (name, element) values (p_name, p_element) $$;
+            revoke all on {schema}.{KeyRingTable} from public;
+            revoke all on function {schema}.levee_key_ring_elements() from public;
+            revoke all on function {schema}.levee_key_ring_add(text, text) from public;
+            do $levee$
+            begin
+              if to_regprocedure('{schema}.levee_runtime()') is not null then
+                execute format('grant execute on function {schema}.levee_key_ring_elements(), {schema}.levee_key_ring_add(text, text) to %I', {schema}.levee_runtime());
               end if;
             end $levee$;
             """;
@@ -784,6 +819,9 @@ public static class LeveeSchema
               if to_regprocedure('{schema}.levee_provider_grant_write(text, text, bigint, bytea)') is not null then
                 execute 'grant execute on function {schema}.levee_provider_grant_read(text, text), {schema}.levee_provider_grant_lease(text, text), '
                   || '{schema}.levee_provider_grant_write(text, text, bigint, bytea) to {role}';
+              end if;
+              if to_regprocedure('{schema}.levee_key_ring_add(text, text)') is not null then
+                execute 'grant execute on function {schema}.levee_key_ring_elements(), {schema}.levee_key_ring_add(text, text) to {role}';
               end if;
               execute $ddl$create or replace function {schema}.levee_runtime() returns text language sql immutable as $body$ select '{role}' $body$$ddl$;
               execute $ddl$create or replace function {schema}.levee_runtime_sequences(t regclass) returns void language plpgsql as $body$

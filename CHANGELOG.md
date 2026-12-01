@@ -10,8 +10,8 @@ app's settings declared as a schema and checked whole at start, a vendor's OAuth
 by its definition alone, so every send from before keeps it null, and a seven-argument `levee_billed_send_begin` that
 keeps it; alpha.6's six-argument writer stays, granted, forwarding no connection, so an instance of alpha.6 still running
 through a rolling deploy records its sends and passes its start check. It adds `levee_provider_grant` with its writers
-(`levee_provider_grant_read`, `_lease`, `_write`), which the grants give the runtime role, and nothing of the table
-itself. Until it's run, a Host of this release that registers a `[ProviderAction(..., Billed = true)]` action, or
+(`levee_provider_grant_read`, `_lease`, `_write`) and `levee_key_ring` with its own (`levee_key_ring_elements`,
+`levee_key_ring_add`), which the grants give the runtime role, and nothing of either table itself. Until it's run, a Host of this release that registers a `[ProviderAction(..., Billed = true)]` action, or
 `AddLeveeOAuth` with `OAuthGrant.RefreshToken`, doesn't start, its message naming the upgrade and the grants.
 `catalog.json` now carries each member's own `[Description]`: a catalog published before lists each as a change
 `levee diff` doesn't break on, recorded with `dotnet levee catalog --write`. An action's read that answered a vendor's
@@ -97,6 +97,26 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   exception.
 - A provider's name is one registration's: a second typed client of one name, or one named as a provider's OAuth token
   endpoint (`<provider>_oauth`), stops the app as it composes, so no log, ledger or token takes one's for the other's.
+- **A connection's grant is encrypted before any store sees it,** by the app's Data Protection, under a purpose of its
+  own key (provider, scope, connection), so a store, its backups and its replicas hold ciphertext, and a grant copied to
+  another row reads as none. The ring is the grant store's where the app keeps it nowhere else (Postgres's and the
+  in-memory one keep it beside the grants). Outside Development, a Host that refreshes connections' grants doesn't start
+  on a ring each node keeps, with keys no key-encryption key protects (`ProtectKeysWithAzureKeyVault`,
+  `ProtectKeysWithCertificate`, an `IXmlEncryptor`), or with no application name (`SetApplicationName`); in any
+  environment, not on a ring holding a key it can't unprotect, before it adds one no other node reads. Where the ring is
+  the grant store's, the start makes its first key holding the ring alone across nodes (in Postgres, a transaction's
+  advisory lock), so nodes starting at once on an empty ring share one key, where Data Protection would have each make
+  its own and read none of the others' grants for a day. A grant written
+  under an earlier key still reads, and is written again under the current one at its next refresh. One this node can't
+  read answers `provider.not_connected`, logged at Error with the provider and connection, and is kept as it was. No
+  grant was ever kept in the clear by a release, so nothing migrates. Outside Development, a Host doesn't start either
+  on a ring holding keys whose secret is in the clear (made in Development, or wrapped by `NullXmlEncryptor`), naming
+  the keys the owner takes out and where, or with a blank application name; anywhere, not where grants would be protected by a provider other than the ring
+  (`UseEphemeralDataProtectionProvider()`), nor, with `AutoGenerateKeys` off, on a ring with no key in use. The ring is
+  read and written at start on the connection that holds it, so a pool of one connection starts. A refresh or a
+  consent's code is protected once before it's sent, so a ring that can't protect fails before the vendor spends the
+  token. The runtime role's privilege check counts the predefined roles that reach every table (`pg_read_all_data`,
+  `pg_write_all_data`, 17's `pg_maintain`).
 - `ProviderGrants<TClient>`: what the app hands Levee once a connection's owner consented, from the operation the Host's
   consent callback dispatches: `ConnectAsync(connection, code, redirectUri, codeVerifier, ct)` exchanges the
   authorization code, `ConnectWithRefreshTokenAsync` keeps a refresh token the app holds already, `DisconnectAsync`
@@ -125,7 +145,10 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   ends once it's idle for the lease's hold) and written at the version its lease read, each only through Levee's writers
   under the transaction's scope, on a connection held to the server, database, role and search path the operations'
   reached. The runtime role holds no privilege on the table, read from its ACL so a privilege a later Postgres adds is
-  one too, and a Host whose role does doesn't start. A grant is kept as Levee writes it: encryption at rest is [open](docs/decisions/provider-grant-encrypted-at-rest.md).
+  one too, and a Host whose role does doesn't start. A grant reaches it encrypted.
+- The Data Protection key ring those grants are encrypted with, in `levee_key_ring`, kept by the same store: read and
+  added to only through `levee_key_ring_elements` and `levee_key_ring_add`, nothing changed or taken out. The runtime role
+  holds no privilege on the table, read from its ACL, and a Host whose role does doesn't start.
 
 ### Levee.Analyzers
 - LEVEE023 holds `ProviderRequest.PostForm`'s record as a vendor's body, and each member the wire writes to one value:
@@ -204,7 +227,8 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   `ConfigurePrimaryHttpMessageHandler` never displaces it. A provider no typed client names, or a wire faked
   twice, is refused before anything is sent, each a run-time check of its own.
 - `services.AddLeveeProviderGrantsInMemory()`: vendors' OAuth grants kept in memory for a test of an adapter alone,
-  leased and fenced as a durable store is, and not durable.
+  leased and fenced as a durable store is, and not durable, with the key ring they're encrypted with beside them, so two
+  compositions handed one store read each other's grants.
 - `ProviderGrantStoreConformance.CheckAsync(store, another, ct)`: what every grant store holds, run against two
   instances over one storage as Levee.Http uses them: two keys never see each other's grant, a lease re-reads, eight
   refreshes of one stale grant at once across both make one exchange, and a lease that ran out writes nothing over the
@@ -220,7 +244,9 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   [a vendor's refusal never transient](docs/decisions/vendor-refusal-is-not-transient.md),
   [no exception text on the spans Levee enlists](docs/decisions/telemetry-beyond-levees-spans.md),
   [a vendor's wire faked in `Levee.Testing`](docs/decisions/vendor-wire-faked-in-levee-testing.md),
-  [settings declared as a schema, and a start refused naming everything missing](docs/decisions/settings-declared-and-checked-at-start.md).
+  [settings declared as a schema, and a start refused naming everything missing](docs/decisions/settings-declared-and-checked-at-start.md),
+  [a vendor's OAuth grant encrypted at rest](docs/decisions/provider-grant-encrypted-at-rest.md), with its key ring
+  beside it and its keys the app's to protect.
 - Held: [a client-credentials token endpoint](docs/decisions/client-credentials-token-endpoint.md), in the Host, through
   one internal operation that answers every refusal alike and in the same time;
   [an OAuth refresh is two sends](docs/decisions/oauth-refresh-is-two-sends.md), both Levee's now;
@@ -230,8 +256,7 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   `[Description]` naming its term.
 - Open, with a consumer now: [a list's items shown taking null](docs/decisions/nullability-inside-result-collections.md),
   what the wire accepts today.
-- Open: [a vendor's OAuth grant encrypted at rest](docs/decisions/provider-grant-encrypted-at-rest.md), waiting on where
-  the key ring lives; [a tenant's own OAuth client](docs/decisions/tenants-own-oauth-client.md).
+- Open: [a tenant's own OAuth client](docs/decisions/tenants-own-oauth-client.md).
 - Declined: [refusing unverified TLS to the database at start](docs/decisions/database-tls-is-the-connection-strings.md),
   the connection string's.
 

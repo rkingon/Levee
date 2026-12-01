@@ -397,6 +397,12 @@ A vendor's OAuth grant would be kept somewhere else (…) than the app's operati
 …'s OAuth token endpoint is registered at …, and its client would send to …: a configuration of its named client after AddLeveeOAuth moved it, and the client's secret and every grant would go there. Fix: set the token endpoint once, in the settings the OAuthClient is made from, and configure no base address of its client.
 ```
 
+### Grant unreadable
+
+```text wrap
+…'s grant for connection … can't be read with this node's Data Protection key ring (…), so its sends answer provider.not_connected; the grant is kept as it was, since the ring may be what's wrong. Fix: give this node the ring and key-encryption key every node has, the ones the grant was written with (the repository AddDataProtection() keeps its keys in, the key-encryption key that protects them, its application name); a grant whose key is lost is connected again, once its owner consents.
+```
+
 ### Grant without o auth
 
 ```text wrap

@@ -76,7 +76,9 @@ public static class LeveeProviderServiceCollectionExtensions
     /// wait on it, and, when the vendor answers a send 401, has it again and sends once more: two sends, each recorded where
     /// the action is billed. For <see cref="OAuthGrant.RefreshToken"/>, each request names its connection
     /// (<c>ProviderCredential.OAuth</c>), whose grant is handed in through <see cref="ProviderGrants{TClient}"/> and kept in the
-    /// <see cref="IProviderGrantStore"/>, where one node refreshes it at a time. Call it on what <c>AddLeveeProvider</c>
+    /// <see cref="IProviderGrantStore"/>, where one node refreshes it at a time, encrypted by the app's Data Protection before
+    /// the store sees it: its key ring is the grant store's where the app keeps it nowhere else, and, outside Development, the
+    /// Host doesn't start until the ring's keys are protected and the app named. Call it on what <c>AddLeveeProvider</c>
     /// returns, in place of an authentication handler. The client is read, and its endpoint held to https, as the Host starts.
     /// </summary>
     public static IHttpClientBuilder AddLeveeOAuth<TSettings>(this IHttpClientBuilder builder, Func<TSettings, OAuthClient> client,
@@ -109,6 +111,7 @@ public static class LeveeProviderServiceCollectionExtensions
         {
             builder.Services.AddSingleton(new ProviderGrantUse(provider.Name));
             StartChecks.Add(builder.Services, GrantStoreAtStart.Instance);
+            ProviderGrantProtection.AddTo(builder.Services);
         }
         StartChecks.Add(builder.Services, OAuthAtStart.Instance);
         builder.Services.AddHttpClient(endpoint.ClientName)

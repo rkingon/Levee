@@ -53,4 +53,4 @@ have the vendor revoke it; no skew, or no second send after a 401, fails calls a
 log, a span or an exception is a credential leaked. Each is a key, a transaction or a lease Levee already holds
 elsewhere, so it's held once here. [Where the cache was kept](oauth-refresh-is-two-sends.md) depended on what the app
 runs only until Levee kept it in what every app runs, its database, behind a hook for one that runs something else.
-Encrypting a grant at rest [is open](provider-grant-encrypted-at-rest.md).
+A grant is [encrypted before any store sees it](provider-grant-encrypted-at-rest.md).

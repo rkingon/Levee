@@ -113,6 +113,13 @@ internal static class OAuthChecks
         "{0} {1} carries a credential of its own (WithCredential of a key or token, or an Authorization header by WithHeader), and {0} authenticates by OAuth: its token is Levee's to send. "
         + "Fix: send the request without it; name the connection it's for, WithCredential(ProviderCredential.OAuth(<yourConnectionId>)), where the grant is a connection's.");
 
+    public static readonly RunTimeCheck GrantUnreadable = new("Vendor calls",
+        "{0}'s grant for connection {1} can't be read with this node's Data Protection key ring ({2}), so its sends answer provider.not_connected; "
+        + "the grant is kept as it was, since the ring may be what's wrong. "
+        + "Fix: give this node the ring and key-encryption key every node has, the ones the grant was written with "
+        + "(the repository AddDataProtection() keeps its keys in, the key-encryption key that protects them, its application name); "
+        + "a grant whose key is lost is connected again, once its owner consents.");
+
     public static readonly StartupCheck StoreUndurable = new("Vendor calls",
         "{0} by each connection's OAuth grant, and the grant store, {1}, isn't durable: a refresh token the vendor rotated and the store then lost is a grant the vendor won't refresh again. "
         + "Fix: keep grants where every node reads them and a restart keeps them: AddLeveePostgres<TContext>()'s store, or a store of the app's whose Durable is true and that passes ProviderGrantStoreConformance.CheckAsync.");
@@ -148,24 +155,25 @@ internal sealed class OAuthAtStart : IStartCheck
     }
 }
 
-/// <summary>The grant store as a Host starts: one is registered wherever a provider refreshes connections' grants, and it's durable.</summary>
+/// <summary>
+/// The grant store as a Host starts, wherever a provider refreshes connections' grants: one is registered, it's durable, and
+/// the key ring its grants are encrypted with is every node's and protected.
+/// </summary>
 internal sealed class GrantStoreAtStart : IStartCheck
 {
     public static readonly GrantStoreAtStart Instance = new();
 
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
     {
-        var uses = services.GetServices<ProviderGrantUse>().Select(u => u.Provider).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-        if (uses.Count == 0)
+        if (KeyRingChecks.Named(services) is not { Length: > 0 } named)
         {
             return Task.FromResult<IReadOnlyList<string>>([]);
         }
-        var named = uses.Count == 1 ? $"{uses[0]} authenticates" : $"{string.Join(", ", uses)} authenticate";
         return Task.FromResult<IReadOnlyList<string>>(services.GetService<IProviderGrantStore>() switch
         {
             null => [OAuthChecks.StoreMissing.Format(named)],
             { Durable: false } store => [OAuthChecks.StoreUndurable.Format(named, store.GetType().Name)],
-            _ => [],
+            _ => [.. KeyRingChecks.Configured(services, named)],
         });
     }
 }

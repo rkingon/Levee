@@ -12,6 +12,12 @@ internal interface IStartCheck
 {
     /// <summary>What's wrong, each with its fix; none when it holds. Runs in a DI scope of its own.</summary>
     Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct);
+
+    /// <summary>
+    /// Whether it reads through what the other checks hold (a table they find missing, a role they find ungranted), so it runs
+    /// only once they all hold: its own failure there would be theirs, said less clearly.
+    /// </summary>
+    bool AfterTheRest => false;
 }
 
 /// <summary>
@@ -38,8 +44,13 @@ internal static class StartChecks
         var scopes = services.GetRequiredService<IServiceScopeFactory>();
         var log = services.GetService<ILoggerFactory>()?.CreateLogger("Levee") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
         var problems = new List<string>();
-        foreach (var check in services.GetServices<IStartCheck>())
+        var checks = services.GetServices<IStartCheck>().ToList();
+        foreach (var check in checks.Where(c => !c.AfterTheRest).Concat(checks.Where(c => c.AfterTheRest)))
         {
+            if (check.AfterTheRest && problems.Count > 0)
+            {
+                break;
+            }
             await using var scope = OwnedScope.Of(scopes, log, "Levee's start checks");
             problems.AddRange(await check.ProblemsAsync(scope.ServiceProvider, ct));
         }

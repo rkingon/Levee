@@ -11,12 +11,68 @@ namespace Levee.EntityFrameworkCore;
 /// operation's (made as the app's context makes its own, in a pool of its own), so an operation's rollback never takes a
 /// refreshed grant with it. Through Npgsql itself, never EF's interceptable commands, and only through Levee's writers, under
 /// the key's scope. A lease is the row's lock, held by a transaction that's ended by the server once it's been idle for the
-/// lease's hold, so a node that stops mid-refresh lets the next one have it, and writes nothing after.
+/// lease's hold, so a node that stops mid-refresh lets the next one have it, and writes nothing after. The key ring the
+/// grants are encrypted with is kept beside them, through writers of its own.
 /// </summary>
-internal sealed class PostgresProviderGrantStore<TContext>(IServiceScopeFactory scopes, IsolationChecked isolated) : IProviderGrantStore
+internal sealed class PostgresProviderGrantStore<TContext>(IServiceScopeFactory scopes, IsolationChecked isolated) : IProviderGrantStore, IProviderGrantRing
     where TContext : DbContext
 {
     public bool Durable => true;
+
+    // The ring's hold, while this process has it: its reads and adds go through the held connection, so a pool of one
+    // connection isn't asked for a second while the first waits on it.
+    private readonly Lock _heldLock = new();
+    private RingHeld? _held;
+
+    public IReadOnlyList<string> Elements() => OnRing((connection, tx, schema) =>
+    {
+        using var read = new NpgsqlCommand($"select {schema}.levee_key_ring_elements()", connection, tx);
+        using var elements = read.ExecuteReader();
+        var ring = new List<string>();
+        while (elements.Read())
+        {
+            ring.Add(elements.GetString(0));
+        }
+        return ring;
+    });
+
+    public void Add(string name, string element) => OnRing((connection, tx, schema) =>
+    {
+        using var add = new NpgsqlCommand($"select {schema}.levee_key_ring_add($1, $2)", connection, tx)
+        {
+            Parameters = { new() { Value = name }, new() { Value = element } },
+        };
+        return add.ExecuteNonQuery();
+    });
+
+    public string Where()
+    {
+        var scope = scopes.CreateAsyncScope();
+        try
+        {
+            return $"{Settings(scope.ServiceProvider).Schema}.{LeveeSchema.KeyRingTable}";
+        }
+        finally
+        {
+            scope.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+    }
+
+    private T OnRing<T>(Func<NpgsqlConnection, NpgsqlTransaction?, string, T> work)
+    {
+        lock (_heldLock)
+        {
+            if (_held is { } held)
+            {
+                return work(held.Connection, held.Transaction, held.Schema);
+            }
+        }
+        var (connection, schema) = Connect();
+        using (connection)
+        {
+            return work(connection, null, schema);
+        }
+    }
 
     public async Task<byte[]?> ReadAsync(ProviderGrantKey key, CancellationToken ct)
     {
@@ -72,6 +128,64 @@ internal sealed class PostgresProviderGrantStore<TContext>(IServiceScopeFactory 
     }
 
     /// <summary>
+    /// A transaction's advisory lock on the ring's table, held until it's disposed: transaction-scoped, so a pooled
+    /// connection never keeps it, and a node that stops lets it go with its session. What's added to the ring meanwhile is
+    /// added in that transaction, committed as the hold ends.
+    /// </summary>
+    public async Task<IAsyncDisposable> HoldAsync(CancellationToken ct)
+    {
+        var (connection, schema) = await ConnectAsync(ct);
+        NpgsqlTransaction? tx = null;
+        try
+        {
+            tx = await connection.BeginTransactionAsync(ct);
+            await using var hold = new NpgsqlCommand($"select pg_advisory_xact_lock('{schema}.{LeveeSchema.KeyRingTable}'::regclass::oid::bigint)", connection, tx);
+            await hold.ExecuteNonQueryAsync(ct);
+            var held = new RingHeld(this, connection, tx, schema);
+            lock (_heldLock)
+            {
+                _held = held;
+            }
+            return held;
+        }
+        catch
+        {
+            if (tx is not null)
+            {
+                await tx.DisposeAsync();
+            }
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+
+    private sealed class RingHeld(PostgresProviderGrantStore<TContext> store, NpgsqlConnection connection, NpgsqlTransaction tx, string schema) : IAsyncDisposable
+    {
+        public NpgsqlConnection Connection => connection;
+
+        public NpgsqlTransaction Transaction => tx;
+
+        public string Schema => schema;
+
+        public async ValueTask DisposeAsync()
+        {
+            lock (store._heldLock)
+            {
+                store._held = null;
+            }
+            try
+            {
+                await tx.CommitAsync();
+            }
+            finally
+            {
+                await tx.DisposeAsync();
+                await connection.DisposeAsync();
+            }
+        }
+    }
+
+    /// <summary>
     /// A connection apart from any operation's, made as the app's context makes its own, and held to reach what the context's
     /// passed the isolation check on: its server, database, role and search path. A connection string's list of hosts, or a
     /// physical connection initializer, could otherwise keep grants where no check of Levee's has looked.
@@ -79,16 +193,12 @@ internal sealed class PostgresProviderGrantStore<TContext>(IServiceScopeFactory 
     private async Task<(NpgsqlConnection Connection, string Schema)> ConnectAsync(CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<TContext>();
-        var own = (NpgsqlConnection)db.Database.GetDbConnection();
-        var schema = db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
-        var settings = new NpgsqlConnectionStringBuilder(own.ConnectionString) { Enlist = false };
-        settings.ApplicationName = $"{settings.ApplicationName}{(string.IsNullOrEmpty(settings.ApplicationName) ? "" : " ")}levee:grants";
-        var connection = await own.CloneWithAsync(settings.ConnectionString, ct);
+        var (own, settings, schema, model) = Settings(scope.ServiceProvider);
+        var connection = await own.CloneWithAsync(settings, ct);
         try
         {
             await connection.OpenAsync(ct);
-            await HeldAsync(connection, db.Model, ct);
+            await HeldAsync(connection, model, ct);
         }
         catch
         {
@@ -121,6 +231,41 @@ internal sealed class PostgresProviderGrantStore<TContext>(IServiceScopeFactory 
                 $"{here.Database} as {here.Role} on {here.Address}:{here.Port}, search path {here.SearchPath}",
                 $"{theirs.Database} as {theirs.Role} on {theirs.Address}:{theirs.Port}, search path {theirs.SearchPath}"));
         }
+    }
+
+    /// <summary>The same connection, made synchronously, as Data Protection asks for its ring.</summary>
+    private (NpgsqlConnection Connection, string Schema) Connect()
+    {
+        var scope = scopes.CreateAsyncScope();
+        try
+        {
+            var (own, settings, schema, model) = Settings(scope.ServiceProvider);
+            var connection = own.CloneWith(settings);
+            try
+            {
+                connection.Open();
+                HeldAsync(connection, model, CancellationToken.None).GetAwaiter().GetResult();
+            }
+            catch
+            {
+                connection.Dispose();
+                throw;
+            }
+            return (connection, schema);
+        }
+        finally
+        {
+            scope.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+    }
+
+    private static (NpgsqlConnection Own, string Settings, string Schema, Microsoft.EntityFrameworkCore.Metadata.IModel Model) Settings(IServiceProvider services)
+    {
+        var db = services.GetRequiredService<TContext>();
+        var own = (NpgsqlConnection)db.Database.GetDbConnection();
+        var settings = new NpgsqlConnectionStringBuilder(own.ConnectionString) { Enlist = false };
+        settings.ApplicationName = $"{settings.ApplicationName}{(string.IsNullOrEmpty(settings.ApplicationName) ? "" : " ")}levee:grants";
+        return (own, settings.ConnectionString, db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public", db.Model);
     }
 
     /// <summary>
@@ -204,10 +349,13 @@ internal static class ProviderGrantChecks
         + "Fix: name the app's host, database, role and search path in its connection string, not a physical connection initializer or a list of hosts, so a connection made from it reaches what the operation's does.");
 
     public static readonly StartupCheck Readable = new("Vendor calls",
-        "{0} by each connection's OAuth grant, and the runtime role holds a privilege on {1} itself, so a query of the app's could read or change a token there. "
+        "{0} by each connection's OAuth grant, and the runtime role holds a privilege on {1} itself, so a query of the app's could read or change what's kept there (a grant, or the key it's encrypted with). "
         + "Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to the grants' writers alone.");
 
-    /// <summary>What the runtime role, in its own transaction, finds of the grants' table and writers: null when they're there and its own.</summary>
+    /// <summary>
+    /// What the runtime role, in its own transaction, finds of the grants' and the key ring's tables and writers: null when
+    /// they're there and its own.
+    /// </summary>
     public static async Task<string?> MissingAsync(DbContext db, IEnumerable<ProviderGrantUse> uses, CancellationToken ct)
     {
         var providers = uses.Select(u => u.Provider).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
@@ -217,34 +365,39 @@ internal static class ProviderGrantChecks
         }
         var schema = db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
         var table = $"{schema}.{LeveeSchema.ProviderGrantTable}";
-        var (read, lease, write) = ($"{schema}.levee_provider_grant_read(text, text)", $"{schema}.levee_provider_grant_lease(text, text)",
-            $"{schema}.levee_provider_grant_write(text, text, bigint, bytea)");
+        var ring = $"{schema}.{LeveeSchema.KeyRingTable}";
+        string[] writers = [$"{schema}.levee_provider_grant_read(text, text)", $"{schema}.levee_provider_grant_lease(text, text)",
+            $"{schema}.levee_provider_grant_write(text, text, bigint, bytea)", $"{schema}.levee_key_ring_elements()", $"{schema}.levee_key_ring_add(text, text)"];
+        // Read from the ACLs, so a privilege a later Postgres adds (17's maintain) is one too: ownership, or any entry for the
+        // role, a role it belongs to or PUBLIC, on the table or a column of it; or a predefined role that reaches every table
+        // with no entry in any ACL (14's pg_read_all_data and pg_write_all_data, 17's pg_maintain).
+        static string Held(string relation) => $"""
+            exists (select 1 from pg_catalog.pg_roles r where r.rolname in ('pg_read_all_data', 'pg_write_all_data', 'pg_maintain')
+                    and pg_has_role(current_user, r.oid, 'member'))
+              or exists (select 1 from pg_catalog.pg_class c where c.oid = to_regclass('{relation}') and pg_has_role(current_user, c.relowner, 'member'))
+              or exists (select 1 from pg_catalog.pg_class c cross join lateral aclexplode(c.relacl) x
+                         where c.oid = to_regclass('{relation}') and c.relacl is not null and (x.grantee = 0 or pg_has_role(current_user, x.grantee, 'member')))
+              or exists (select 1 from pg_catalog.pg_attribute a cross join lateral aclexplode(a.attacl) x
+                         where a.attrelid = to_regclass('{relation}') and a.attacl is not null and (x.grantee = 0 or pg_has_role(current_user, x.grantee, 'member')))
+            """;
         var found = await db.Database.SqlQuery<string>(FormattableStringFactory.Create($$"""
             select case
-              when to_regclass('{{table}}') is null or to_regprocedure('{{read}}') is null or to_regprocedure('{{lease}}') is null or to_regprocedure('{{write}}') is null
+              when to_regclass('{{table}}') is null or to_regclass('{{ring}}') is null or {{string.Join(" or ", writers.Select(w => $"to_regprocedure('{w}') is null"))}}
                 then 'missing'
-              when not (has_function_privilege(to_regprocedure('{{read}}'), 'execute') and has_function_privilege(to_regprocedure('{{lease}}'), 'execute')
-                and has_function_privilege(to_regprocedure('{{write}}'), 'execute'))
+              when not ({{string.Join(" and ", writers.Select(w => $"has_function_privilege(to_regprocedure('{w}'), 'execute')"))}})
                 then 'ungranted'
-              -- Read from the ACLs, so a privilege a later Postgres adds (17's maintain) is one too: ownership, or any entry for
-              -- the role, a role it belongs to or PUBLIC, on the table or a column of it.
-              when exists (select 1 from pg_catalog.pg_class c where c.oid = to_regclass('{{table}}') and pg_has_role(current_user, c.relowner, 'member'))
-                or exists (select 1 from pg_catalog.pg_class c cross join lateral aclexplode(c.relacl) x
-                           where c.oid = to_regclass('{{table}}') and c.relacl is not null and (x.grantee = 0 or pg_has_role(current_user, x.grantee, 'member')))
-                or exists (select 1 from pg_catalog.pg_attribute a cross join lateral aclexplode(a.attacl) x
-                           where a.attrelid = to_regclass('{{table}}') and a.attacl is not null and (x.grantee = 0 or pg_has_role(current_user, x.grantee, 'member')))
-                -- A predefined role reaches every table with no entry in any ACL: reading all data, writing it, or maintaining it (17).
-                or exists (select 1 from pg_catalog.pg_roles r where r.rolname in ('pg_read_all_data', 'pg_write_all_data', 'pg_maintain')
-                           and pg_has_role(current_user, r.oid, 'member'))
-                then 'readable'
+              when {{Held(table)}} then 'readable'
+              when {{Held(ring)}} then 'ring readable'
               else 'ok' end as "Value"
             """)).SingleAsync(ct);
         var named = providers.Count == 1 ? $"{providers[0]} authenticates" : $"{string.Join(", ", providers)} authenticate";
         return found switch
         {
-            "missing" => ProviderGrantChecks.NotInstalled.Format(named, table, $"{schema}'s Levee schema has no {LeveeSchema.ProviderGrantTable} or its writers (an installation from before 0.0.1-alpha.6.1)"),
-            "ungranted" => ProviderGrantChecks.NotInstalled.Format(named, table, "the runtime role isn't granted its writers"),
+            "missing" => ProviderGrantChecks.NotInstalled.Format(named, table,
+                $"{schema}'s Levee schema has no {LeveeSchema.ProviderGrantTable}, its key ring or their writers (an installation from before 0.0.1-alpha.6.1)"),
+            "ungranted" => ProviderGrantChecks.NotInstalled.Format(named, table, "the runtime role isn't granted their writers"),
             "readable" => ProviderGrantChecks.Readable.Format(named, table),
+            "ring readable" => ProviderGrantChecks.Readable.Format(named, ring),
             _ => null,
         };
     }

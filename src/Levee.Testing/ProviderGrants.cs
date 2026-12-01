@@ -6,12 +6,15 @@ namespace Levee.Testing;
 
 /// <summary>
 /// Vendors' OAuth grants kept in memory, for a test of an adapter alone: leased, re-read and fenced as a durable store is,
-/// and not durable, so a Host that refreshes connections' grants doesn't start on it.
+/// and not durable, so a Host that refreshes connections' grants doesn't start on it. The key ring they're encrypted with is
+/// kept beside them, so two compositions handed one store read each other's grants, as two nodes do.
 /// </summary>
-public sealed class ProviderGrantsInMemory : IProviderGrantStore
+public sealed class ProviderGrantsInMemory : IProviderGrantStore, IProviderGrantRing
 {
     private readonly Lock _lock = new();
     private readonly Dictionary<ProviderGrantKey, Kept> _grants = [];
+    private readonly List<string> _ring = [];
+    private bool _ringHeld;
     private long _fences;
 
     internal ProviderGrantsInMemory()
@@ -45,6 +48,52 @@ public sealed class ProviderGrantsInMemory : IProviderGrantStore
                 }
             }
             await Task.Delay(TimeSpan.FromMilliseconds(5), ct);
+        }
+    }
+
+    IReadOnlyList<string> IProviderGrantRing.Elements()
+    {
+        lock (_lock)
+        {
+            return [.. _ring];
+        }
+    }
+
+    void IProviderGrantRing.Add(string name, string element)
+    {
+        lock (_lock)
+        {
+            _ring.Add(element);
+        }
+    }
+
+    string IProviderGrantRing.Where() => "the in-memory store";
+
+    async Task<IAsyncDisposable> IProviderGrantRing.HoldAsync(CancellationToken ct)
+    {
+        while (true)
+        {
+            lock (_lock)
+            {
+                if (!_ringHeld)
+                {
+                    _ringHeld = true;
+                    return new RingHeld(this);
+                }
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(5), ct);
+        }
+    }
+
+    private sealed class RingHeld(ProviderGrantsInMemory store) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync()
+        {
+            lock (store._lock)
+            {
+                store._ringHeld = false;
+            }
+            return ValueTask.CompletedTask;
         }
     }
 

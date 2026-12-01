@@ -106,7 +106,7 @@ internal sealed partial class ProviderOAuth
         {
             return StoreUnreached(key);
         }
-        return Grant.Read(observed) switch
+        return Read(key, observed, says: true) switch
         {
             null => NotConnected(key),
             { Spent: true } => Spent(key),
@@ -200,22 +200,25 @@ internal sealed partial class ProviderOAuth
         var store = Store(key);
         Exception? thrown = null;
         var refreshed = await ProviderGrantLeases.FreshAsync<Token>(store, key, Hold,
-            kept => Grant.Read(kept) is { Spent: false, Access: { } token } && Fresh(token, refused) ? token : null,
+            kept => Read(key, kept, says: false) is { Spent: false, Access: { } token } && Fresh(token, refused) ? token : null,
             async kept =>
             {
-                switch (Grant.Read(kept))
+                // A grant this ring can't read isn't forgotten: the ring may be what's wrong, and the grant fine once it's right.
+                switch (Read(key, kept, says: true))
                 {
                     case null:
                         return (NotConnected(key), null, false);
                     case { Spent: true }:
                         return (Spent(key), null, false);
                     case { } grant:
+                        // Protected once before the exchange, so a ring that can't protect fails here, not after the vendor rotated the token.
+                        _ = Written(key, grant);
                         var (answered, reached, failed) = await EndpointAsync(Form("refresh_token") with { RefreshToken = grant.RefreshToken }, key.Connection, spends: true);
                         thrown = failed;
                         if (reached && (failed is not null || answered.Error?.Code == LeveeErrors.ProviderUnavailable))
                         {
                             LogSpent(_log, Provider, key.Connection ?? "");
-                            return (Spent(key), new Grant(grant.RefreshToken, null, spent: true).Written(), true);
+                            return (Spent(key), Written(key, new Grant(grant.RefreshToken, null, spent: true)), true);
                         }
                         if (!answered.IsSuccess)
                         {
@@ -223,7 +226,7 @@ internal sealed partial class ProviderOAuth
                             return (answered.Error, null, answered.Error.Code == LeveeErrors.ProviderNotConnected);
                         }
                         var (token, rotated) = Issued(answered.Value);
-                        return (token, new Grant(rotated ?? grant.RefreshToken, token).Written(), true);
+                        return (token, Written(key, new Grant(rotated ?? grant.RefreshToken, token)), true);
                 }
             }, CancellationToken.None);
         if (thrown is not null)
@@ -237,6 +240,8 @@ internal sealed partial class ProviderOAuth
     public async Task<Result<Unit>> ConnectAsync(ProviderGrantKey key, string code, Uri redirectUri, string? codeVerifier)
     {
         var store = Store(key);
+        // As a refresh is: a code is spent once, so a ring that can't protect fails before it's sent.
+        _ = Written(key, new Grant(code, null));
         var (answered, reached, failed) = await EndpointAsync(
             Form("authorization_code") with { Code = code, RedirectUri = redirectUri.AbsoluteUri, CodeVerifier = codeVerifier }, key.Connection, spends: true);
         if (failed is not null)
@@ -285,13 +290,44 @@ internal sealed partial class ProviderOAuth
     private async Task<Result<Unit>> LeasedAsync(IProviderGrantStore store, ProviderGrantKey key, Grant? grant)
     {
         await using var lease = await store.LeaseAsync(key, Hold, CancellationToken.None);
-        return await lease.WriteAsync(grant?.Written(), CancellationToken.None)
+        return await lease.WriteAsync(grant is null ? null : Written(key, grant), CancellationToken.None)
             ? Unit.Value
             : Error.Unavailable(LeveeErrors.StoreUnavailable, $"{key}'s grant wasn't kept: its lease ran out before it was written. Try again.");
     }
 
     private IProviderGrantStore Store(ProviderGrantKey key) =>
         _services.GetService<IProviderGrantStore>() ?? throw new InvalidOperationException(OAuthChecks.NoStore.Format(Provider, key.Connection));
+
+    private ProviderGrantProtection Protection => _services.GetRequiredService<ProviderGrantProtection>();
+
+    private byte[] Written(ProviderGrantKey key, Grant grant) => Protection.Protect(key, grant.Written());
+
+    /// <summary>
+    /// The grant kept under <paramref name="key"/>, or null when there's none or this node's ring can't read it, which
+    /// <paramref name="says"/> logs: where the grant is answered, not at each read on the way.
+    /// </summary>
+    private Grant? Read(ProviderGrantKey key, byte[]? kept, bool says)
+    {
+        if (kept is null)
+        {
+            return null;
+        }
+        try
+        {
+            return Grant.Read(Protection.Unprotect(key, kept));
+        }
+        catch (System.Security.Cryptography.CryptographicException e)
+        {
+            if (says)
+            {
+                LogUnreadable(_log, OAuthChecks.GrantUnreadable.Format(Provider, key.Connection, e.Message), e);
+            }
+            return null;
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Refusal}")]
+    private static partial void LogUnreadable(ILogger logger, string refusal, Exception exception);
 
     private Error Spent(ProviderGrantKey key) =>
         Error.Conflict(LeveeErrors.ProviderNotConnected,
@@ -375,7 +411,10 @@ internal sealed partial class ProviderOAuth
         public override string ToString() => $"a token to refresh at {RefreshAt:O}";
     }
 
-    /// <summary>A connection's grant as the store keeps it: its refresh token, and the access token last had by it.</summary>
+    /// <summary>
+    /// A connection's grant as it's written before it's protected: its refresh token, the access token last had by it, and
+    /// whether it's spent, all inside what's encrypted. One written before <c>Spent</c> was reads as not spent.
+    /// </summary>
     private sealed class Grant(string refreshToken, Token? access, bool spent = false)
     {
         private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };

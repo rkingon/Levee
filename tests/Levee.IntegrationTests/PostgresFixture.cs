@@ -70,6 +70,20 @@ public sealed class PostgresFixture : IAsyncLifetime
         return new NpgsqlConnectionStringBuilder(App) { Database = name }.ConnectionString;
     }
 
+    /// <summary>A database of its own set up as the fixture's is, jobs and all: the app's and the jobs role's connection strings to it.</summary>
+    public async Task<(string App, string Jobs)> DatabaseWithJobsAsync(string name)
+    {
+        await ExecuteAsync($"create database {name}");
+        await using (var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(Owner) { Database = name }.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var command = new NpgsqlCommand(
+                $"{LeveeSchema.Sql}\n{SampleDbContext.Sql}\n{OxbowSql.Sql}\n{LeveeSchema.ProcessJobTable()}\n{Grants}", connection);
+            await command.ExecuteNonQueryAsync();
+        }
+        return (new NpgsqlConnectionStringBuilder(App) { Database = name }.ConnectionString, new NpgsqlConnectionStringBuilder(Jobs) { Database = name }.ConnectionString);
+    }
+
     public async Task ExecuteAsync(string sql)
     {
         await using var connection = new NpgsqlConnection(Owner);

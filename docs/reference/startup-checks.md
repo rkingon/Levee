@@ -486,6 +486,18 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ## Vendor calls
 
+### App name blank
+
+```text wrap
+… by each connection's OAuth grant, encrypted with the app's Data Protection key ring, and the app's Data Protection name is blank, so its protectors are told apart from no other app's that shares the ring. Fix: name the app, the same on every node and never changed once grants are kept: builder.Services.AddDataProtection().SetApplicationName("<YourApp>").
+```
+
+### App unnamed
+
+```text wrap
+… by each connection's OAuth grant, encrypted with the app's Data Protection key ring, and no application name is set, so Data Protection tells this app apart by its directory, …: a node deployed to another directory reads no grant. Fix: name the app, the same on every node and never changed once grants are kept: builder.Services.AddDataProtection().SetApplicationName("<YourApp>").
+```
+
 ### Endpoint cleartext
 
 ```text wrap
@@ -496,6 +508,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ```text wrap
 ….… acts … and names a key header, …: a key is what an Acts.ByKey action is held by. Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.
+```
+
+### Keys unprotected
+
+```text wrap
+… by each connection's OAuth grant, encrypted with the app's Data Protection key ring, and … of the ring's keys (…) are kept with their secret in the clear, as Development keeps them (or NullXmlEncryptor wraps them): whoever reads where the ring is kept reads every grant written under them, whatever protects the keys made since. Fix: Data Protection never protects a key once it's kept, so take them out: …. That also ends whatever else the app protected with them (a web's sign-in cookies and antiforgery tokens, where it shares the ring); the grants written under them read as none and are connected again once their owners consent, and the next start makes a protected key.
 ```
 
 ### Named twice
@@ -522,10 +540,40 @@ Each is read by its key, or by the environment variable after it (… for …). 
 … billed, and the runtime role may write … past its writers (insert, update, delete or truncate), so a send's record could be forged, changed or removed. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.
 ```
 
+### Protector elsewhere
+
+```text wrap
+… by each connection's OAuth grant, and grants would be protected by an IDataProtectionProvider, …, that doesn't use the key ring the app keeps: every grant it protects is lost with it, at the latest as the process ends. Fix: leave grants to the ring builder.Services.AddDataProtection() keeps: remove UseEphemeralDataProtectionProvider(), or the IDataProtectionProvider registered in place of Data Protection's own.
+```
+
 ### Readable
 
 ```text wrap
-… by each connection's OAuth grant, and the runtime role holds a privilege on … itself, so a query of the app's could read or change a token there. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to the grants' writers alone.
+… by each connection's OAuth grant, and the runtime role holds a privilege on … itself, so a query of the app's could read or change what's kept there (a grant, or the key it's encrypted with). Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to the grants' writers alone.
+```
+
+### Ring per node
+
+```text wrap
+… by each connection's OAuth grant, encrypted with the app's Data Protection key ring, and no repository keeps the ring, so each node keeps its own: one deployed onto a new node reads no grant. Fix: keep grants in AddLeveePostgres<TContext>()'s store, which keeps the ring beside them in Levee's schema, or keep the ring where every node reads it, on builder.Services.AddDataProtection(): .PersistKeysToAzureBlobStorage(<yourBlobUri>, <yourCredential>), .PersistKeysToStackExchangeRedis(<yourRedis>), .PersistKeysToDbContext<YourKeysContext>().
+```
+
+### Ring unprotected
+
+```text wrap
+… by each connection's OAuth grant, encrypted with the app's Data Protection key ring, and the ring's keys are kept unprotected: whoever reads where the ring is kept reads every grant (with Levee's grant store, that's the database: every backup and replica holds both). Fix: protect the ring's keys with a key-encryption key every node has and the database doesn't, on builder.Services.AddDataProtection(): .ProtectKeysWithAzureKeyVault(<yourKeyUri>, <yourCredential>), .ProtectKeysWithCertificate(<yourCertificate>), or an IXmlEncryptor of the app's over its cloud's key service (AWS KMS), services.Configure<KeyManagementOptions>(o => o.XmlEncryptor = <yourEncryptor>). Development alone may keep it unprotected.
+```
+
+### Ring unreadable
+
+```text wrap
+… by each connection's OAuth grant, encrypted with the app's Data Protection key ring, and this node can't unprotect … of the ring's keys (…): a grant written under one isn't read here, and a key this node made no other node would read. Fix: give this node the key-encryption key the ring's keys are protected with, the one every other node has (the same Key Vault key; the same certificate, and .UnprotectKeysWithAnyCertificate(<yourEarlierCertificate>) for one rotated out); a key a misconfigured node made is revoked, IKeyManager.RevokeKey(<yourKeyId>, <yourReason>).
+```
+
+### Ring without key
+
+```text wrap
+… by each connection's OAuth grant, encrypted with the app's Data Protection key ring, and the ring has no key in use while KeyManagementOptions.AutoGenerateKeys is off, so no grant can be protected. Fix: start once where it's on, so the start makes the ring's key, or make one with IKeyManager.CreateNewKey(<yourActivation>, <yourExpiration>) from where the ring is written.
 ```
 
 ### Send id header is the keys

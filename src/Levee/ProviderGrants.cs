@@ -66,6 +66,30 @@ public interface IProviderGrantStore
     Task<IProviderGrantLease> LeaseAsync(ProviderGrantKey key, TimeSpan hold, CancellationToken ct);
 }
 
+/// <summary>
+/// A grant store that keeps, beside the grants, the key ring they're encrypted with: Levee.Http's ring when the app keeps it
+/// nowhere else, so whatever reads the grants reads their keys too, and a new node never starts with a ring of its own. Data
+/// Protection's repository in plain types, since Levee's core references no Data Protection; synchronous, as it's asked.
+/// Levee's stores only: one of the app's keeps no ring, and the app says where its ring is kept.
+/// </summary>
+internal interface IProviderGrantRing
+{
+    /// <summary>Every element the ring holds (its keys, and their revocations), each as the XML it was added as.</summary>
+    IReadOnlyList<string> Elements();
+
+    /// <summary>Adds an element, under Data Protection's name for it. Nothing is ever changed or taken out.</summary>
+    void Add(string name, string element);
+
+    /// <summary>Where its owner finds the ring, to take a key out by hand: a table, by its schema.</summary>
+    string Where();
+
+    /// <summary>
+    /// The ring held by this caller alone across every node until it's disposed, waiting while another holds it: what makes a
+    /// ring's first key one node's, read and made under it, rather than one per node starting at once.
+    /// </summary>
+    Task<IAsyncDisposable> HoldAsync(CancellationToken ct);
+}
+
 /// <summary>One caller's lease on a grant: what was kept as it was had, and its one write. Disposed, it's let go.</summary>
 public interface IProviderGrantLease : IAsyncDisposable
 {

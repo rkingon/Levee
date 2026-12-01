@@ -4,6 +4,8 @@ using System.Text;
 using System.Text.Json.Serialization;
 using Levee.Http;
 using Levee.Testing;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -88,9 +90,18 @@ internal sealed class RewritesToUnauthorized : DelegatingHandler
 
 /// <summary>A store that loses one write, as one whose commit went unanswered: what a refresh's second lease recovers.</summary>
 internal sealed class LosesWrite(IProviderGrantStore store, int lost, LosesWrite.Loss loss = LosesWrite.Loss.Refused, Func<Task>? meanwhile = null)
-    : IProviderGrantStore
+    : IProviderGrantStore, IProviderGrantRing
 {
     private int _writes;
+
+    // The key ring is the store's, as a node's wrapper of it keeps it: every node reads the grants it writes.
+    IReadOnlyList<string> IProviderGrantRing.Elements() => ((IProviderGrantRing)store).Elements();
+
+    void IProviderGrantRing.Add(string name, string element) => ((IProviderGrantRing)store).Add(name, element);
+
+    string IProviderGrantRing.Where() => ((IProviderGrantRing)store).Where();
+
+    Task<IAsyncDisposable> IProviderGrantRing.HoldAsync(CancellationToken ct) => ((IProviderGrantRing)store).HoldAsync(ct);
 
     /// <summary>How the write is lost: refused before it's written, written with its answer lost, or thrown as a store's transient failure.</summary>
     public enum Loss
@@ -146,9 +157,18 @@ internal sealed class LosesWrite(IProviderGrantStore store, int lost, LosesWrite
 }
 
 /// <summary>A store whose next read, once armed, holds what it read until it's let go: a node's read in flight while another changes the grant.</summary>
-internal sealed class HeldRead(IProviderGrantStore store) : IProviderGrantStore
+internal sealed class HeldRead(IProviderGrantStore store) : IProviderGrantStore, IProviderGrantRing
 {
     private TaskCompletionSource? _armed;
+
+    // The key ring is the store's, as a node's wrapper of it keeps it: every node reads the grants it writes.
+    IReadOnlyList<string> IProviderGrantRing.Elements() => ((IProviderGrantRing)store).Elements();
+
+    void IProviderGrantRing.Add(string name, string element) => ((IProviderGrantRing)store).Add(name, element);
+
+    string IProviderGrantRing.Where() => ((IProviderGrantRing)store).Where();
+
+    Task<IAsyncDisposable> IProviderGrantRing.HoldAsync(CancellationToken ct) => ((IProviderGrantRing)store).HoldAsync(ct);
 
     public TaskCompletionSource Read { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -222,12 +242,51 @@ internal sealed class OwnAuthorization : DelegatingHandler
     }
 }
 
+/// <summary>Data Protection as these tests reach past it: the window in which it reloads its ring for a key it doesn't know.</summary>
+internal static class DataProtection
+{
+    /// <summary>Closes the window a node's ring is reloaded in for a key it doesn't know, as two minutes after it was made.</summary>
+    public static void ReloadsForNoUnknownKey(IServiceProvider services)
+    {
+        var provider = services.GetRequiredService<Microsoft.AspNetCore.DataProtection.KeyManagement.Internal.IKeyRingProvider>();
+        provider.GetType().GetProperty("AutoRefreshWindowEnd", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(provider, DateTime.UtcNow.AddSeconds(-1));
+    }
+}
+
+/// <summary>Data Protection that stops protecting when a test says, as a ring that can't be reached would.</summary>
+internal sealed class SwitchedProtection(IDataProtectionProvider inner) : IDataProtectionProvider
+{
+    public bool Fails { get; set; }
+
+    public IDataProtector CreateProtector(string purpose) => new Protector(inner.CreateProtector(purpose), this);
+
+    private sealed class Protector(IDataProtector inner, SwitchedProtection switched) : IDataProtector
+    {
+        public IDataProtector CreateProtector(string purpose) => new Protector(inner.CreateProtector(purpose), switched);
+
+        public byte[] Protect(byte[] plaintext) => switched.Fails ? throw new System.Security.Cryptography.CryptographicException("The ring wasn't reached.") : inner.Protect(plaintext);
+
+        public byte[] Unprotect(byte[] protectedData) => inner.Unprotect(protectedData);
+    }
+}
+
 /// <summary>A clock a test moves.</summary>
 internal sealed class MovedClock : TimeProvider
 {
     public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
 
     public override DateTimeOffset GetUtcNow() => Now;
+}
+
+/// <summary>A key ring in memory, as Data Protection's repository.</summary>
+internal sealed class RingInMemory : Microsoft.AspNetCore.DataProtection.Repositories.IXmlRepository
+{
+    private readonly System.Collections.Concurrent.ConcurrentQueue<System.Xml.Linq.XElement> _elements = new();
+
+    public IReadOnlyCollection<System.Xml.Linq.XElement> GetAllElements() => [.. _elements.Select(e => new System.Xml.Linq.XElement(e))];
+
+    public void StoreElement(System.Xml.Linq.XElement element, string friendlyName) => _elements.Enqueue(new System.Xml.Linq.XElement(element));
 }
 
 /// <summary>A provider's OAuth as Levee holds it: its tokens had, kept, refreshed and sent, outside any database.</summary>
@@ -272,6 +331,15 @@ public sealed class ProviderOAuthTests : IDisposable
         var services = new ServiceCollection();
         return services.AddLeveeProviderGrantsInMemory();
     }
+
+    private static readonly ProviderGrantKey Connection1 = new("ledger", "conn-1", "");
+
+    /// <summary>What the store was handed for <paramref name="key"/>, as <paramref name="services"/> reads it: the grant as Levee wrote it, before it was protected.</summary>
+    private static async Task<string> KeptAsync(IServiceProvider services, ProviderGrantsInMemory store, ProviderGrantKey key) =>
+        Encoding.UTF8.GetString(services.GetRequiredService<ProviderGrantProtection>().Unprotect(key, (await store.ReadAsync(key, Ct))!));
+
+    /// <summary>The Data Protection key a payload was protected under: the 16 bytes after its 4-byte magic header.</summary>
+    private static Guid KeyOf(byte[] payload) => new(payload.AsSpan(4, 16));
 
     [Fact]
     public async Task A_clients_own_token_is_exchanged_once_with_basic_authentication_and_sent_as_a_bearer_token_until_it_expires()
@@ -437,7 +505,7 @@ public sealed class ProviderOAuthTests : IDisposable
         var exchange = Assert.Single(_wire.Exchanges);
         Assert.Equal("grant_type=refresh_token&refresh_token=refresh-0", exchange.Body);
         Assert.Equal(["Bearer token-1", "Bearer token-1"], _wire.Calls.Select(c => c.Authorization));
-        Assert.Contains("refresh-1", Encoding.UTF8.GetString((await store.ReadAsync(new ProviderGrantKey("ledger", "conn-1", ""), Ct))!), StringComparison.Ordinal);
+        Assert.Contains("refresh-1", await KeptAsync(second, store, Connection1), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -516,13 +584,12 @@ public sealed class ProviderOAuthTests : IDisposable
         await caller.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sending);
         gate.SetResult();
-        var key = new ProviderGrantKey("ledger", "conn-1", "");
-        for (var waited = 0; waited < 100 && !Encoding.UTF8.GetString((await store.ReadAsync(key, Ct))!).Contains("refresh-rotated", StringComparison.Ordinal); waited++)
+        for (var waited = 0; waited < 100 && !(await KeptAsync(services, store, Connection1)).Contains("refresh-rotated", StringComparison.Ordinal); waited++)
         {
             await Task.Delay(20, Ct);
         }
 
-        Assert.Contains("refresh-rotated", Encoding.UTF8.GetString((await store.ReadAsync(key, Ct))!), StringComparison.Ordinal);
+        Assert.Contains("refresh-rotated", await KeptAsync(services, store, Connection1), StringComparison.Ordinal);
         Assert.Empty(_wire.Calls);
     }
 
@@ -774,7 +841,7 @@ public sealed class ProviderOAuthTests : IDisposable
 
         Assert.True(balance.IsSuccess);
         Assert.Single(_wire.Exchanges);
-        Assert.Contains("refresh-1", Encoding.UTF8.GetString((await memory.ReadAsync(new ProviderGrantKey("ledger", "conn-1", ""), Ct))!), StringComparison.Ordinal);
+        Assert.Contains("refresh-1", await KeptAsync(services, memory, Connection1), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -792,7 +859,7 @@ public sealed class ProviderOAuthTests : IDisposable
 
         Assert.True(balance.IsSuccess, balance.Error?.Message);
         Assert.Single(_wire.Exchanges);
-        Assert.Contains("refresh-1", Encoding.UTF8.GetString((await memory.ReadAsync(new ProviderGrantKey("ledger", "conn-1", ""), Ct))!), StringComparison.Ordinal);
+        Assert.Contains("refresh-1", await KeptAsync(services, memory, Connection1), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -915,4 +982,167 @@ public sealed class ProviderOAuthTests : IDisposable
 
     [Fact]
     public async Task The_in_memory_store_holds_what_every_store_holds() => await ProviderGrantStoreConformance.CheckAsync(Store(), Ct);
+
+    [Fact]
+    public async Task A_grant_is_encrypted_before_the_store_sees_it_and_reads_only_as_its_own_connections()
+    {
+        var store = Store();
+        await using var services = Build(OAuthGrant.RefreshToken, store);
+        _wire.Token = _ => Task.FromResult(LedgerWire.Issued("token-value-1", 3600, "refresh-value-1"));
+        using var operation = AdapterOperation.Enter(Effects.Read);
+        await services.GetRequiredService<ProviderGrants<LedgerApi>>().ConnectWithRefreshTokenAsync("conn-1", "refresh-value-0", Ct);
+        var connected = (await store.ReadAsync(Connection1, Ct))!;
+        await services.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct);
+        var refreshed = (await store.ReadAsync(Connection1, Ct))!;
+        var another = new ProviderGrantKey("ledger", "conn-2", "");
+        await using (var lease = await store.LeaseAsync(another, TimeSpan.FromSeconds(30), Ct))
+        {
+            await lease.WriteAsync(refreshed, Ct);
+        }
+
+        var moved = await services.GetRequiredService<LedgerApi>().BalanceAsync("conn-2", Ct);
+
+        Assert.All(new[] { connected, refreshed }, kept => Assert.DoesNotMatch("refresh-value|token-value|refresh_token|access|spent", Encoding.UTF8.GetString(kept)));
+        Assert.Contains("refresh-value-1", await KeptAsync(services, store, Connection1), StringComparison.Ordinal);
+        Assert.Equal(LeveeErrors.ProviderNotConnected, moved.Error?.Code);
+        Assert.Single(_wire.Exchanges);
+        Assert.Equal(refreshed, await store.ReadAsync(another, Ct));
+        var said = Assert.Single(_logs.Entries, e => e.Level == LogLevel.Error);
+        Assert.StartsWith("ledger's grant for connection conn-2 can't be read with this node's Data Protection key ring", said.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(Convert.ToBase64String(refreshed), said.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_node_whose_key_ring_isnt_the_grants_answers_not_connected_says_so_and_leaves_the_grant_kept()
+    {
+        var store = Store();
+        _wire.Token = _ => Task.FromResult(LedgerWire.Issued("token-1", 3600, "refresh-1"));
+        using var operation = AdapterOperation.Enter(Effects.Read);
+        await using var first = Build(OAuthGrant.RefreshToken, store);
+        await first.GetRequiredService<ProviderGrants<LedgerApi>>().ConnectWithRefreshTokenAsync("conn-1", "refresh-0", Ct);
+        await first.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct);
+        var kept = await store.ReadAsync(Connection1, Ct);
+        await using var stranger = Build(OAuthGrant.RefreshToken, store, s => s.AddDataProtection().UseEphemeralDataProtectionProvider());
+
+        var unread = await stranger.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct);
+        var read = await first.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderNotConnected, unread.Error?.Code);
+        Assert.Equal(5m, read.Value!.Balance);
+        Assert.Single(_wire.Exchanges);
+        Assert.Equal(kept, await store.ReadAsync(Connection1, Ct));
+        var said = Assert.Single(_logs.Entries, e => e.Level == LogLevel.Error);
+        Assert.StartsWith("ledger's grant for connection conn-1 can't be read with this node's Data Protection key ring", said.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: give this node the ring and key-encryption key every node has", said.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_grant_written_before_it_could_be_spent_reads_as_not_spent()
+    {
+        var store = Store();
+        await using var services = Build(OAuthGrant.RefreshToken, store);
+        _wire.Token = _ => Task.FromResult(LedgerWire.Issued("token-1", 3600, "refresh-1"));
+        using var operation = AdapterOperation.Enter(Effects.Read);
+        var earlier = services.GetRequiredService<ProviderGrantProtection>().Protect(Connection1, Encoding.UTF8.GetBytes("""{"refreshToken":"refresh-0"}"""));
+        await using (var lease = await store.LeaseAsync(Connection1, TimeSpan.FromSeconds(30), Ct))
+        {
+            await lease.WriteAsync(earlier, Ct);
+        }
+
+        var balance = await services.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct);
+
+        Assert.True(balance.IsSuccess, balance.Error?.Message);
+        Assert.Equal("grant_type=refresh_token&refresh_token=refresh-0", Assert.Single(_wire.Exchanges).Body);
+        Assert.Contains("\"spent\":false", await KeptAsync(services, store, Connection1), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_ring_that_cant_protect_fails_before_a_refresh_or_a_code_is_spent()
+    {
+        var store = Store();
+        var protection = new SwitchedProtection(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
+        await using var services = Build(OAuthGrant.RefreshToken, store, s => s.AddSingleton<IDataProtectionProvider>(protection));
+        using var operation = AdapterOperation.Enter(Effects.Read);
+        await services.GetRequiredService<ProviderGrants<LedgerApi>>().ConnectWithRefreshTokenAsync("conn-1", "refresh-0", Ct);
+        var kept = await store.ReadAsync(Connection1, Ct);
+        protection.Fails = true;
+
+        var refreshed = await Record.ExceptionAsync(() => services.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct));
+        var coded = await Record.ExceptionAsync(() => services.GetRequiredService<ProviderGrants<LedgerApi>>()
+            .ConnectAsync("conn-2", "code-1", new Uri("https://app.test/connect/ledger"), null, Ct));
+
+        Assert.IsType<System.Security.Cryptography.CryptographicException>(refreshed);
+        Assert.IsType<System.Security.Cryptography.CryptographicException>(coded);
+        Assert.Empty(_wire.Exchanges);
+        Assert.Equal(kept, await store.ReadAsync(Connection1, Ct));
+    }
+
+    /// <summary>
+    /// What Levee's start holds against: two nodes that each made a key read each other's payloads only while Data Protection
+    /// reloads its ring for a key it doesn't know, its first two minutes, and after them not until its daily reload.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Data_Protection_reloads_its_ring_for_a_key_it_doesnt_know_only_in_its_first_minutes(bool after)
+    {
+        var shared = new RingInMemory();
+        using var reader = Node(shared);
+        var protector = reader.GetRequiredService<IDataProtectionProvider>().CreateProtector("p");
+        protector.Protect([1]);
+        if (after)
+        {
+            DataProtection.ReloadsForNoUnknownKey(reader);
+        }
+        var own = new RingInMemory();
+        using var writer = Node(own);
+        var written = writer.GetRequiredService<IDataProtectionProvider>().CreateProtector("p").Protect([2]);
+        foreach (var element in own.GetAllElements())
+        {
+            shared.StoreElement(element, "copied");
+        }
+
+        var read = Record.Exception(() => protector.Unprotect(written));
+
+        Assert.Equal(after, read is System.Security.Cryptography.CryptographicException);
+
+        static ServiceProvider Node(RingInMemory ring)
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddDataProtection().SetApplicationName("levee-tests");
+            services.Configure<KeyManagementOptions>(o => o.XmlRepository = ring);
+            return services.BuildServiceProvider();
+        }
+    }
+
+    [Fact]
+    public async Task A_grant_written_under_an_earlier_key_still_reads_and_is_protected_under_the_current_one_at_its_next_refresh()
+    {
+        var store = Store();
+        var clock = new MovedClock();
+        var issued = 0;
+        _wire.Token = _ => Task.FromResult(LedgerWire.Issued($"token-{Interlocked.Increment(ref issued)}", 3600));
+        using var operation = AdapterOperation.Enter(Effects.Read);
+        Guid earlier;
+        Guid current;
+        await using (var before = Build(OAuthGrant.RefreshToken, store, s => s.AddSingleton<TimeProvider>(clock)))
+        {
+            await before.GetRequiredService<ProviderGrants<LedgerApi>>().ConnectWithRefreshTokenAsync("conn-1", "refresh-0", Ct);
+            await before.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct);
+            earlier = KeyOf((await store.ReadAsync(Connection1, Ct))!);
+            current = before.GetRequiredService<IKeyManager>().CreateNewKey(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(90)).KeyId;
+        }
+        await using var after = Build(OAuthGrant.RefreshToken, store, s => s.AddSingleton<TimeProvider>(clock));
+
+        await after.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct);
+        var read = KeyOf((await store.ReadAsync(Connection1, Ct))!);
+        clock.Now += TimeSpan.FromHours(1);
+        await after.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct);
+
+        Assert.NotEqual(earlier, current);
+        Assert.Equal(earlier, read);
+        Assert.Equal(current, KeyOf((await store.ReadAsync(Connection1, Ct))!));
+        Assert.Equal(["Bearer token-1", "Bearer token-1", "Bearer token-2"], _wire.Calls.Select(c => c.Authorization));
+    }
 }

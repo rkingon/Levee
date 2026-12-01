@@ -5,7 +5,7 @@ namespace Levee.IntegrationTests;
 
 internal sealed class Logs : ILoggerProvider
 {
-    public ConcurrentQueue<(string Message, Exception? Exception)> Entries { get; } = new();
+    public ConcurrentQueue<(string Message, Exception? Exception, LogLevel Level)> Entries { get; } = new();
 
     public ILogger CreateLogger(string categoryName) => new Logger(this);
 
@@ -21,6 +21,6 @@ internal sealed class Logs : ILoggerProvider
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            logs.Entries.Enqueue((formatter(state, exception), exception));
+            logs.Entries.Enqueue((formatter(state, exception), exception, logLevel));
     }
 }
