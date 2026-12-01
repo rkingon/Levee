@@ -65,6 +65,8 @@ The allowlist is of names: a value the app writes under one of them (an enrichme
 exception's message) is kept as written. What the listener doesn't take back: an exception event (the instrumentation's
 `RecordException`, off unless asked for), since .NET can't remove an event; baggage, which no exporter ships unless told
 to; and the caller's `tracestate`, the trace's propagation context, which OTLP exports with every span of the trace.
+Neither, nor the trace's id, reaches a vendor ([Vendor calls](providers.md#logs-and-events)), and a job keeps W3C's
+`traceparent` alone (the trace's id, the enqueuing span's and its flags).
 
 The cut is a listener of the process, made as `AddLeveeOperations` registers Levee. Listeners are told a span stopped in
 the order they were registered, and an exporter reads the span as it's told, so Levee's is registered before the
@@ -107,9 +109,10 @@ the session, is `unknown`. The caller is answered `store.unavailable`, transient
 key learns which it was ([postgres.md](postgres.md)).
 
 A vendor's call through `Levee.Http` is a client span of the same source, `<provider> <action>`, under its operation's,
-with a `levee.provider.attempt` event per attempt ([providers.md](providers.md)). Its operation is the one whose handler
-is running: a call's own admissions and policy run as no operation, so an operation sent from inside another's handler
-never counts as that handler's. A stream's close has no span of its own (it's an observed product event,
+with a `levee.provider.attempt` event per attempt, and the vendor is sent no trace context
+([providers.md](providers.md#logs-and-events)). Its operation is the one whose handler is running: a call's own
+admissions and policy run as no operation, so an operation sent from inside another's handler never counts as that
+handler's. A stream's close has no span of its own (it's an observed product event,
 `subscription.close`); a stream's failure mid-way is logged under its request's trace.
 
 What's told to an app's listeners never changes a call: one that throws as it's told a span started or stopped, or a
@@ -128,10 +131,11 @@ current, so an exemplar can point at its trace (as sampling and exemplar collect
 ## Jobs and processes
 
 A job carries the trace that enqueued it: W3C's `traceparent`, kept in Levee's job envelope beside the operation's input,
-never in it. The job's span links to the enqueuing span rather than continuing its trace, as OpenTelemetry's messaging
-conventions do by default: a job runs at least once, maybe long after, each attempt under the worker's own context, and
-as the request's children its retries would stretch a trace that ended when the request did. The link is how a backend
-shows "enqueued by". The trace is no part of a unique job's key, so the same work enqueued from two requests is one job.
+never in it, and nothing else of the trace's (no `tracestate`, no baggage). The job's span links to the enqueuing span
+rather than continuing its trace, as OpenTelemetry's messaging conventions do by default: a job runs at least once,
+maybe long after, each attempt under the worker's own context, and as the request's children its retries would stretch
+a trace that ended when the request did. The link is how a backend shows "enqueued by". The trace is no part of a unique
+job's key, so the same work enqueued from two requests is one job.
 
 Oxbow's own spans, which Levee enlists, tell a failure as Levee's do: as each stops, its status keeps its code and loses
 the exception's text Oxbow wrote there (an operation's refusal, a constraint quoting the value it refused), as a
@@ -213,8 +217,11 @@ record, and every other call's is observed, from the same observation its span a
   replacement span, ASP.NET Core's native tags and a host with no `/ops`, and fails if any exported span holds a value the
   request carried or an attribute outside the allowlist. `TelemetryTests` in `Levee.Tests` holds each attribute, the
   status of a refusal and of a bug, and a metric tagged only with declared codes; in `Levee.IntegrationTests`, the
-  transaction's outcome as Postgres answers COMMIT, a job's and a process's links, the demo above, and that no failed
-  job's text reaches a span of Levee's or Oxbow's.
+  transaction's outcome as Postgres answers COMMIT, a job's and a process's links, a job that keeps none of its
+  enqueuer's baggage or `tracestate`, the demo above, and that no failed job's text reaches a span of Levee's or Oxbow's.
+  `VendorTraceTests` sends a vendor over a socket a call under a caller's trace and baggage, from `/ops` with header
+  propagation on an attempt and its retry, with each primary handler, a factory filter that replaces it, and
+  OpenTelemetry's HttpClient instrumentation, and fails on any trace header it received.
 
 ## Your choice
 
@@ -231,5 +238,6 @@ under their own retention.
   `ShouldListenTo` to a comparison of the source's name.
 - [Client addresses on the request's span](decisions/request-span-attribute-allowlist.md): no opt-in; read them where the
   proxy and the access log keep them.
-- [Exception text, trace headers and baggage beyond Levee's spans](decisions/telemetry-beyond-levees-spans.md): the
-  exporter's configuration, the app's; Levee's spans and those it enlists carry no exception text.
+- [Exception text, trace headers and baggage beyond Levee's spans](decisions/telemetry-beyond-levees-spans.md): what the
+  exporter ships and what the app's own calls pass on are the app's; Levee's spans and those it enlists carry no
+  exception text, and a vendor is sent no trace.
