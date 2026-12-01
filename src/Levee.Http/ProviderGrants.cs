@@ -85,8 +85,16 @@ internal static class OAuthChecks
         + "Fix: if each connection's owner consents, register it AddLeveeOAuth(oauth => oauth.Grant = OAuthGrant.RefreshToken); otherwise connect nothing.");
 
     public static readonly StartupCheck EndpointCleartext = new("Vendor calls",
-        "{0}'s OAuth token endpoint is {1}, and the client's secret and every grant are sent to it: it's an absolute https address, or http only to the machine itself. "
+        "{0}'s OAuth token endpoint is {1}, and the client's secret and every grant are sent to it: it's an absolute https address. "
         + "Fix: set TokenEndpoint to the vendor's https address, AddLeveeOAuth(oauth => oauth.TokenEndpoint = new Uri(\"https://<your-vendor>/<your-token-path>\")).");
+
+    public static readonly RunTimeCheck SpentHandedTwice = new("Vendor calls",
+        "{0} {1} spends what it sends (a refresh token, an authorization code), and a handler of the provider's sent one attempt of it to the vendor twice: the second is a reuse, which the vendor may answer by revoking the grant. "
+        + "Fix: send each attempt once from the provider's handlers (base.SendAsync once), or add no handler to every client: ConfigureHttpClientDefaults reaches the token endpoint's too.");
+
+    public static readonly RunTimeCheck EndpointMoved = new("Vendor calls",
+        "{0}'s OAuth token endpoint is registered at {1}, and its client would send to {2}: a configuration of its named client after AddLeveeOAuth moved it, and the client's secret and every grant would go there. "
+        + "Fix: set the token endpoint once, AddLeveeOAuth(oauth => oauth.TokenEndpoint = new Uri(\"https://<your-vendor>/<your-token-path>\")), and configure no base address of its client.");
 
     public static readonly RunTimeCheck BearerCleartext = new("Vendor calls",
         "{0} {1} would carry its OAuth token to {2}, which isn't https: a bearer token on the network in the clear is anyone's who reads it. "

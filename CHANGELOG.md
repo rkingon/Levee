@@ -78,15 +78,16 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   each token through a typed client of its own (`<provider>_oauth`, RFC 6749's wire whatever the provider's `Naming`),
   keyed by the provider's registration, the request's `ProviderCredential.OAuth(connection)` and the operation's scope;
   has it again a skew before it expires, by one exchange however many sends wait; and sends it as the request's one
-  `Authorization`, over https alone. The client's own token is kept in the process; a connection's is read from its store
-  on every send, so a disconnect or a reconnect on any node holds on every node's next send. A 401 the wire saw has it
+  `Authorization`, over https alone, the token endpoint held to the origin registered. The client's own token is kept in
+  the process; a connection's is read from its store by every send after it starts, and a send joins only an exchange
+  started from the grant it read, so a disconnect or a reconnect on any node holds on every node's next send. A 401 the wire saw has it
   again and sends once more, two sends, each recorded where the action is billed, the first tagged
   `levee.provider.token_refused`. A refresh leases the connection's grant in the `IProviderGrantStore`, reads it again,
   exchanges only if it's still stale, and writes through the lease on its own transaction (once more under a new lease
   if that fails), running to its end whatever its caller does: one node refreshes at a time, and a rotated refresh token
   is never lost to a rollback or a caller that stopped waiting. A refresh or a code exchange is never sent again once it
-  may have reached the vendor: one whose answer never came keeps the grant as it was, answers `provider.unavailable` and
-  warns. A grant the vendor refuses (`invalid_grant`) is forgotten and answers `provider.not_connected`. A request on an
+  may have reached the vendor, by Levee's retries or a handler's second hand-off: a refresh whose answer never came marks
+  the grant spent, and it answers `provider.not_connected` on every node until its owner consents again. A grant the vendor refuses (`invalid_grant`) is forgotten and answers `provider.not_connected`. A request on an
   OAuth provider carrying a credential of its own, naming a connection on a client's own grant or none on a connection's,
   sent with a connection's grant outside an operation or in a platform operation, or to a base address that isn't https,
   is refused before anything is sent; a handler that changes the token, at the wire. A Host that refreshes connections'
@@ -198,7 +199,7 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   key, connection and operation), its path and query as they arrived; a header or query value a handler added, changed or
   appended to (its authentication, a per-call credential) is compared with `Carries(...)`, never read, so nothing the
   wire prints holds a credential. The wire is set after every configuration of its provider's client, so an app's
-  `ConfigurePrimaryHttpMessageHandler` never displaces it. A provider no typed client names, or two do, or a wire faked
+  `ConfigurePrimaryHttpMessageHandler` never displaces it. A provider no typed client names, or a wire faked
   twice, is refused before anything is sent, each a run-time check of its own.
 - `services.AddLeveeProviderGrantsInMemory()`: vendors' OAuth grants kept in memory for a test of an adapter alone,
   leased and fenced as a durable store is, and not durable.

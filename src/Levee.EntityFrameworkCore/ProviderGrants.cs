@@ -233,6 +233,9 @@ internal static class ProviderGrantChecks
                            where c.oid = to_regclass('{{table}}') and c.relacl is not null and (x.grantee = 0 or pg_has_role(current_user, x.grantee, 'member')))
                 or exists (select 1 from pg_catalog.pg_attribute a cross join lateral aclexplode(a.attacl) x
                            where a.attrelid = to_regclass('{{table}}') and a.attacl is not null and (x.grantee = 0 or pg_has_role(current_user, x.grantee, 'member')))
+                -- A predefined role reaches every table with no entry in any ACL: reading all data, writing it, or maintaining it (17).
+                or exists (select 1 from pg_catalog.pg_roles r where r.rolname in ('pg_read_all_data', 'pg_write_all_data', 'pg_maintain')
+                           and pg_has_role(current_user, r.oid, 'member'))
                 then 'readable'
               else 'ok' end as "Value"
             """)).SingleAsync(ct);

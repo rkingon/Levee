@@ -369,20 +369,14 @@ public sealed class VendorWireTests
         Assert.Equal(0, transport.Sent);
     }
 
+    /// <summary>A provider's name is one registration's, so the wire a test fakes by name is never two clients'.</summary>
     [Fact]
-    public async Task Two_typed_clients_of_one_provider_name_are_refused_before_either_sends()
+    public void Two_typed_clients_of_one_provider_name_are_refused_as_the_second_registers()
     {
-        var again = new RatesTransport();
-        var (services, wire) = Compose(more: s => s.AddLeveeProvider<PartsAgainApi>(http => http.BaseAddress = new Uri("https://parts.test/v2/"))
-            .ConfigurePrimaryHttpMessageHandler(() => again));
-        await using var _ = services;
+        var refused = Assert.Throws<InvalidOperationException>(() =>
+            Compose(more: s => s.AddLeveeProvider<PartsAgainApi>(http => http.BaseAddress = new Uri("https://parts.test/v2/"))));
 
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<PartsAgainApi>().AgainAsync(Ct));
-
-        Assert.Contains($"'parts', whose wire is faked, is the provider of {typeof(PartsApi).FullName} and {typeof(PartsAgainApi).FullName}", refused.Message,
-            StringComparison.Ordinal);
-        Assert.Equal(0, again.Sent);
-        Assert.Empty(wire.Sent);
+        Assert.StartsWith("PartsAgainApi is registered as provider parts, and PartsApi is provider parts already", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

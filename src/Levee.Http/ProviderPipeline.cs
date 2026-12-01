@@ -192,9 +192,11 @@ internal sealed class ProviderWire : DelegatingHandler
                 + "the token is Levee's, had for the request's connection. A provider that authenticates by OAuth has no authentication handler of the app's.");
         }
         // One record, one send: a handler of the app's that sends the attempt again sends a charge nothing records.
-        if (call.HandOff() > 1 && call.Action.Billed)
+        if (call.HandOff() > 1 && (call.Action.Billed || call.Action.SpentOnce))
         {
-            throw new InvalidOperationException(ProviderChecks.BilledHandedTwice.Format(call.Provider.Name, call.Action.Name));
+            throw new InvalidOperationException(call.Action.Billed
+                ? ProviderChecks.BilledHandedTwice.Format(call.Provider.Name, call.Action.Name)
+                : OAuthChecks.SpentHandedTwice.Format(call.Provider.Name, call.Action.Name));
         }
         HttpResponseMessage? response = null;
         call.Leaving();

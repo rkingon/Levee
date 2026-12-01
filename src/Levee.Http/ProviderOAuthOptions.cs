@@ -60,10 +60,10 @@ public sealed class ProviderOAuthOptions
             : (ClientId, ClientSecret);
 
     /// <summary>
-    /// Whether a credential sent to <paramref name="address"/> is encrypted on its way (RFC 6749 §10.3, §10.4): https, or http
-    /// to the machine itself, where it never crosses a network.
+    /// Whether a credential sent to <paramref name="address"/> is encrypted on its way (RFC 6749 §10.3, §10.4): https, even to
+    /// the machine itself, since what decides an address is configuration that ships to every environment.
     /// </summary>
-    internal static bool Encrypted(Uri address) => address.Scheme == Uri.UriSchemeHttps || (address.Scheme == Uri.UriSchemeHttp && address.IsLoopback);
+    internal static bool Encrypted(Uri address) => address.Scheme == Uri.UriSchemeHttps;
 }
 
 /// <summary>The grant a provider's OAuth tokens are had by.</summary>

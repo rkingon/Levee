@@ -22,7 +22,7 @@ public sealed class ProviderGrantKey : IEquatable<ProviderGrantKey>
     /// <summary>The app's id for the connection (a tenant's own grant), or null for the provider's own.</summary>
     public string? Connection { get; }
 
-    /// <summary>The scope key of the operations the grant is used in: <c>""</c> for an unscoped or a platform operation's, and for the provider's own.</summary>
+    /// <summary>The scope key of the operations the grant is used in: <c>""</c> for an unscoped operation's, and for the provider's own. A platform operation has none.</summary>
     public string Scope { get; }
 
     public bool Equals(ProviderGrantKey? other) =>
@@ -121,13 +121,18 @@ internal static class ProviderGrantLeases
             spent = lease.Grant;
             bool write;
             (answer, keep, write) = await refresh(spent);
-            if (!write || await lease.WriteAsync(keep, CancellationToken.None))
+            if (!write || await WrittenAsync(lease, keep))
             {
                 return answer;
             }
         }
         await using (var again = await store.LeaseAsync(key, hold, CancellationToken.None))
         {
+            // Kept already: the first write committed and its answer was lost.
+            if (Same(again.Grant, keep))
+            {
+                return answer;
+            }
             if (Same(again.Grant, spent) && await again.WriteAsync(keep, CancellationToken.None))
             {
                 return answer;
@@ -135,6 +140,20 @@ internal static class ProviderGrantLeases
         }
         return Error.Unavailable(LeveeErrors.StoreUnavailable,
             $"{key}'s grant was refreshed and couldn't be kept: the store refused its write twice, or another refreshed it meanwhile.");
+    }
+
+    /// <summary>A write, its failure (a store's transient exception as much as a refusal) left to the second lease to recover.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "Whatever the first write threw, the second lease reads what it left and decides.")]
+    private static async Task<bool> WrittenAsync(IProviderGrantLease lease, byte[]? keep)
+    {
+        try
+        {
+            return await lease.WriteAsync(keep, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     private static bool Same(byte[]? kept, byte[]? spent) =>

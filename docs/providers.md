@@ -464,9 +464,11 @@ of the operation sending it, so a tenant's token is never sent on another's call
 an operation's handler, and never a platform operation's, whose scope is every tenant's (an unscoped operation has
 connections of its own). A token is had again a skew before it expires (`ExpirySkew`, a minute, or half a shorter
 lifetime), by one exchange however many sends wait on it. The client's own is kept in the process; a connection's is read
-from where its grant is kept on every send, so a disconnect or a reconnect on any node holds on every node's next send,
-whatever the token's lifetime. It goes as the request's one `Authorization`, on every attempt, and only over https (or
-http to the machine itself): a request that carries a credential of its own (`WithCredential`, an `Authorization` by
+from where its grant is kept by every send, after it starts, and a send joins only an exchange started from the grant it
+read, so a disconnect or a reconnect on any node holds on every node's next send, whatever the token's lifetime. The cost
+is a read of the store per send, and a store that can't be reached stops a connection's sends (`store.unavailable`) even
+while its token is fresh. It goes as the request's one `Authorization`, on every attempt, and only over https, to the
+machine itself too, since the address is configuration that ships to every environment: a request that carries a credential of its own (`WithCredential`, an `Authorization` by
 `WithHeader`), names a connection on a client's own grant or none on a connection's, or would carry its token in the
 clear, is thrown before anything is sent, and a handler that changes the token is thrown at the wire.
 
@@ -475,13 +477,16 @@ app's made is the action's to read): a 401 says the vendor did nothing with it,
 so the second send is safe whatever the action does, and they're two sends, each recorded where the action is billed,
 the first answered 401 ([the decision](decisions/oauth-refresh-is-two-sends.md)). A second 401 is the action's to read.
 
-The token endpoint, https alone, is sent through Levee's own typed client of it, `<provider>_oauth`, with the provider's
+The token endpoint, https alone and held to the origin registered (a configuration of its client after `AddLeveeOAuth`
+that moves it is refused before anything is sent), is sent through Levee's own typed client of it, `<provider>_oauth`,
+with the provider's
 timeouts and logs, on RFC 6749's wire whatever the provider's own `Naming`: its form never logged, its client
 authenticated by HTTP Basic, or as the form's fields (`ClientAuthentication = OAuthClientAuthentication.Body`) where the
 vendor says. The client's own exchange (`token`) is retried as any read is. One that spends what it sends, a refresh
 token or an authorization code (`token.spend`), is sent again only after an attempt that failed before the wire, as a
-billed send is: sent again once the vendor may have received it, it's a reuse, which a vendor that rotates refresh tokens
-may answer by revoking the grant (RFC 9700 §4.14.2). A grant the vendor refuses
+billed send is, and a handler of the app's that hands one attempt of it to the wire twice is refused there: sent again
+once the vendor may have received it, it's a reuse, which a vendor that rotates refresh tokens may answer by revoking the
+grant (RFC 9700 §4.14.2). A grant the vendor refuses
 (`invalid_grant`: consent withdrawn, a refresh token revoked) is forgotten, and its sends answer
 `provider.not_connected`, as one never connected does; a client it refuses is `provider.unexpected_response`; one the
 endpoint can't be reached for, `provider.unavailable`.
@@ -510,8 +515,8 @@ internal sealed class AcmeLedgers(AcmeLedgerApi acme, ProviderGrants<AcmeLedgerA
 `ConnectAsync` exchanges the code (RFC 6749 §4.1.3) and keeps the grant under the operation's scope;
 `ConnectWithRefreshTokenAsync` keeps a refresh token the app holds already (moved from a table of its own), refreshed at
 its first send; `DisconnectAsync` forgets it. Each commits on its own, whatever the operation comes to, since the vendor
-spent the code either way. A code whose exchange never answered, or whose grant couldn't be kept, is spent: the owner
-consents again. A connection's grant is its scope's, so it's used from that scope's operations: a job per tenant, not a
+spent the code either way. A code whose exchange may have reached the vendor and never answered answers
+`provider.not_connected`, as does one whose grant couldn't be kept: the code is spent, and the owner consents again. A connection's grant is its scope's, so it's used from that scope's operations: a job per tenant, not a
 platform operation over every tenant's. What the operation carries of the consent (the code, its verifier, a refresh
 token handed in) is a credential: mark it `[property: Secret]`, so no audit, outcome or schema holds it.
 
@@ -522,16 +527,19 @@ every node sends one token and one refreshes it: Postgres's, registered by `AddL
 leases the grant, reads it again (the node before may have refreshed it while this one waited), exchanges only if it's
 still stale, and writes what came back through the lease: one node refreshes at a time, so no two nodes spend one
 refresh token. The write commits on its own, so an operation's rollback never takes a rotated refresh token with it, and
-runs to its end whatever its caller does, so a caller that stopped waiting never loses one either. A write that fails is
-tried once more under a lease of its own, kept only if the grant is still the one the refresh spent. A lease is held for
+runs to its end whatever its caller does, so a caller that stopped waiting never loses one either. A write that fails (refused,
+thrown, or committed with its answer lost) is tried once more under a lease of its own: kept already, it's done;
+otherwise it's written only if the grant is still the one the refresh spent. A lease is held for
 the token endpoint's whole call and a margin, then let go; one that ran out writes nothing.
 
-What Levee can't hold is an exchange whose answer never came. Whether the vendor received it, and rotated the refresh
-token, is unknown, so it isn't sent again within the call: the grant is kept as it was, the send answers
-`provider.unavailable`, and a warning says so. The next send refreshes with the token kept, which a vendor that didn't
-rotate, or that takes a reuse within its grace window, answers; one that rotated answers `invalid_grant`, the grant is
-forgotten, and the connection's owner consents again. The same holds for a refresh the vendor answered whose grant then
-couldn't be kept at all: the rotated token is lost with the write.
+What Levee can't know is how a refresh ended whose answer never came, after it may have reached the vendor: whether the
+vendor received it, and rotated the refresh token, is unknown. So the refresh token is never sent again: the grant is
+kept marked spent, the send answers `provider.not_connected`, a warning says so, and every node's sends answer the same
+until the connection's owner consents again. Sending it once more might work where the vendor didn't rotate, or takes a
+reuse within a grace window; where it did rotate, the reuse may revoke the grant. A write that fails is recovered as
+above; one whose recovery fails too loses the rotated token with it, and so does a recovery another node beat to the
+lease, spending the token the write meant to replace (the vendor refuses it, and the grant is forgotten): the vendor's
+answer and the store's write are two systems, and no store closes the window between them.
 
 In Postgres a grant is a row of `levee_provider_grant` in Levee's schema, keyed by its scope, provider and connection,
 and its lease the row's lock on a transaction of its own, ended by the server once it's been idle for the lease's hold.
@@ -643,7 +651,7 @@ sent. It's that provider's primary handler alone, set after every configuration 
 `ConfigurePrimaryHttpMessageHandler` of the app's never displaces it), so everything above it (the typed client, Levee's
 timeouts and retries, the provider's own handlers, the record's reading, the adapter's mapping) is what runs in
 production, and every other client (another vendor's, a token endpoint's) keeps its own. A provider no typed client
-names, or two do, is refused before anything is sent. Set `RetryDelay` to zero in the test's configuration and the
+names is refused before anything is sent, and two of one name don't register. Set `RetryDelay` to zero in the test's configuration and the
 retries don't wait.
 
 <!-- snippet: vendor-wire -->

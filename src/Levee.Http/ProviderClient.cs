@@ -30,6 +30,9 @@ public sealed class ProviderClient<TClient>
     private readonly IBilledSendLedger? _ledger;
     private readonly ProviderOAuth? _oauth;
 
+    /// <summary>Whether anything this client sent may have reached the vendor: an exchange that spends what it sends is judged by it.</summary>
+    internal bool Reached { get; private set; }
+
     internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null, ProviderOAuth? oauth = null)
     {
         _http = http;
@@ -161,6 +164,7 @@ public sealed class ProviderClient<TClient>
             }
             finally
             {
+                Reached |= call.MayHaveReached || call.WireStatus is not null;
                 if (recorded is { } sent)
                 {
                     await _ledger!.SentAsync(sent.Id, ended!, running);

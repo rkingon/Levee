@@ -391,6 +391,12 @@ A billed send's record would be written somewhere else than the operation's own 
 A vendor's OAuth grant would be kept somewhere else (…) than the app's operations run, and passed Levee's checks (…): grants are kept where the app's data is. Fix: name the app's host, database, role and search path in its connection string, not a physical connection initializer or a list of hosts, so a connection made from it reaches what the operation's does.
 ```
 
+### Endpoint moved
+
+```text wrap
+…'s OAuth token endpoint is registered at …, and its client would send to …: a configuration of its named client after AddLeveeOAuth moved it, and the client's secret and every grant would go there. Fix: set the token endpoint once, AddLeveeOAuth(oauth => oauth.TokenEndpoint = new Uri("https://<your-vendor>/<your-token-path>")), and configure no base address of its client.
+```
+
 ### Grant without o auth
 
 ```text wrap
@@ -467,6 +473,12 @@ IBilledSends is read outside any operation (its handler or an admission's check)
 
 ```text wrap
 … … sends its send id in …, and was sent with that header set by WithHeader: the id is the one its record is kept under. Fix: take the WithHeader off; Levee sends the id.
+```
+
+### Spent handed twice
+
+```text wrap
+… … spends what it sends (a refresh token, an authorization code), and a handler of the provider's sent one attempt of it to the vendor twice: the second is a reuse, which the vendor may answer by revoking the grant. Fix: send each attempt once from the provider's handlers (base.SendAsync once), or add no handler to every client: ConfigureHttpClientDefaults reaches the token endpoint's too.
 ```
 
 ### Unacknowledged

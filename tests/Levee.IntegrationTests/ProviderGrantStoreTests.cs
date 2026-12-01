@@ -21,6 +21,9 @@ namespace Levee.IntegrationTests;
 public sealed record ConnectLedger(string Tenant, string Connection, [property: Secret] string RefreshToken) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
+
+    // A record prints every member: [Secret] holds Levee's audit and outcomes, and this holds the record's own printing.
+    public override string ToString() => $"ConnectLedger {{ Tenant = {Tenant}, Connection = {Connection} }}";
 }
 
 [Operation("probe.ledger_balance", "member")]
@@ -247,6 +250,26 @@ public sealed class ProviderGrantStoreTests(PostgresFixture postgres) : IClassFi
         }
     }
 
+    /// <summary>A predefined role reaches every table with no entry in its ACL.</summary>
+    [Fact]
+    public async Task A_host_doesnt_start_where_the_runtime_role_belongs_to_a_role_that_reads_every_table()
+    {
+        await postgres.ExecuteAsync("grant pg_read_all_data to app");
+        Exception? refused;
+        try
+        {
+            using var reading = Build();
+            refused = await Record.ExceptionAsync(() => reading.StartAsync(Ct));
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("revoke pg_read_all_data from app");
+        }
+
+        Assert.Contains("ledger authenticates by each connection's OAuth grant, and the runtime role holds a privilege on public.levee_provider_grant itself",
+            refused?.Message ?? "", StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_consents_refresh_token_is_in_no_audit_or_log()
     {
@@ -263,6 +286,7 @@ public sealed class ProviderGrantStoreTests(PostgresFixture postgres) : IClassFi
         Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_audit where scope = $1 and input::text like '%refresh-secret-value%'", tenant));
         Assert.Single(_wire.Exchanges);
         Assert.DoesNotContain(_logs.Entries, e => $"{e.Message} {e.Exception}".Contains("refresh-secret-value", StringComparison.Ordinal));
+        Assert.DoesNotContain("refresh-secret-value", new ConnectLedger(tenant, "conn-1", "refresh-secret-value").ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

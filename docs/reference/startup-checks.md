@@ -489,7 +489,7 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ### Endpoint cleartext
 
 ```text wrap
-…'s OAuth token endpoint is …, and the client's secret and every grant are sent to it: it's an absolute https address, or http only to the machine itself. Fix: set TokenEndpoint to the vendor's https address, AddLeveeOAuth(oauth => oauth.TokenEndpoint = new Uri("https://<your-vendor>/<your-token-path>")).
+…'s OAuth token endpoint is …, and the client's secret and every grant are sent to it: it's an absolute https address. Fix: set TokenEndpoint to the vendor's https address, AddLeveeOAuth(oauth => oauth.TokenEndpoint = new Uri("https://<your-vendor>/<your-token-path>")).
 ```
 
 ### Key header unkeyed
