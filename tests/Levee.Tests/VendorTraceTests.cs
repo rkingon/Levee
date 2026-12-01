@@ -31,7 +31,7 @@ internal sealed class PricedHandler(IServiceProvider services) : IOperationHandl
 /// <summary>A vendor over a real socket, keeping the trace headers each request carried: .NET writes them beneath every handler a fake primary would replace.</summary>
 internal sealed class HeardVendor : IAsyncDisposable
 {
-    public static readonly string[] TraceHeaders = ["traceparent", "tracestate", "baggage", "Request-Id", "Correlation-Context"];
+    private static readonly string[] TraceHeaders = ["traceparent", "tracestate", "baggage", "Request-Id", "Correlation-Context"];
 
     private readonly WebApplication _site;
 
@@ -110,7 +110,7 @@ public sealed class VendorTraceTests
         {
             services.ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler());
         }
-        var client = services.AddLeveeProvider<Vendor>(http => http.BaseAddress = vendor.Address, o => o.RetryDelay = TimeSpan.Zero);
+        var client = services.AddLeveeProvider<Vendor>(http => http.BaseAddress = vendor.Address);
         _ = primary switch
         {
             Primary.AppsSockets => client.ConfigurePrimaryHttpMessageHandler(() =>
@@ -127,8 +127,8 @@ public sealed class VendorTraceTests
             Assert.True((await provider.GetRequiredService<Vendor>().LookupAsync("p", Ct)).IsSuccess);
         }
 
-        var (ownHeard, providerHeard) = (vendor.Heard.First(), vendor.Heard.Last());
         Assert.Equal(2, vendor.Heard.Count);
+        var (ownHeard, providerHeard) = (vendor.Heard.First(), vendor.Heard.Last());
         Assert.Contains(CallerTrace.ToHexString(), ownHeard["traceparent"], StringComparison.Ordinal);
         Assert.Contains(BaggageValue, ownHeard["baggage"], StringComparison.Ordinal);
         Assert.Empty(providerHeard);
@@ -174,7 +174,7 @@ public sealed class VendorTraceTests
             .AddSingleton<IAccessPolicy, TestAccess>()
             .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
             .AddLeveeOperations(builder.Configuration)
-            .AddLeveeProvider<Vendor>(http => http.BaseAddress = vendor.Address, o => o.RetryDelay = TimeSpan.Zero);
+            .AddLeveeProvider<Vendor>(http => http.BaseAddress = vendor.Address);
         await using var app = builder.Build();
         app.MapLeveeOperations(_ => new Member("ada", "acme", Admin: true));
         await app.StartAsync(Ct);

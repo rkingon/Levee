@@ -12,8 +12,9 @@ namespace Levee.Http;
 /// inside, so they run for every attempt, and the wire's handler innermost, which holds where a request goes. A
 /// resilience handler of anyone else's (one added to the builder, or to every client by <c>ConfigureHttpClientDefaults</c>)
 /// is taken out: it would wait out a vendor's <c>Retry-After</c> inside the call, which is the caller's to keep, and spend
-/// the call's total timeout on retries of its own. A primary handler of .NET's own, however it's configured, follows no
-/// redirect and sends the vendor no trace context.
+/// the call's total timeout on retries of its own. A primary <c>SocketsHttpHandler</c>, however it's configured, follows no
+/// redirect and sends the vendor no trace context; a primary <c>HttpClientHandler</c>, which can't be held to either, is
+/// refused.
 /// </summary>
 internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> providers, TimeProvider time) : IHttpMessageHandlerBuilderFilter
 {
