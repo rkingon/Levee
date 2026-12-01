@@ -21,11 +21,10 @@ packages only of ASP.NET Core's, `Levee.Client`'s and OpenTelemetry's, and pure 
 and does no I/O of its own (LEVEE012): what a page shows, the platform answered, through `Levee.Client`.
 
 Outside the app's own projects, Kernel, Contracts, Domain and Application reference nothing but the BCL,
-`Microsoft.Extensions.*.Abstractions` and `Levee` (LEVEE008). Configuration isn't theirs: the Composition project binds settings into plain records, and Application
-takes the record. What Application's handlers share (a store holding several repositories, a calculation over ports) is
+`Microsoft.Extensions.*.Abstractions` and `Levee` (LEVEE008). Configuration isn't theirs: a settings record, which the
+generated registration binds ([below](#settings)), is what Application takes. What Application's handlers share (a store holding several repositories, a calculation over ports) is
 an internal class of its own that they take in their constructors: the generated registration finds and registers it,
-scoped, so nothing registers Application's classes by hand. A record or a public class they take is settings, left to
-Composition to bind and register. A package that is pure (no I/O, no framework) can be allowed by name or prefix:
+scoped, so nothing registers Application's classes by hand. A package that is pure (no I/O, no framework) can be allowed by name or prefix:
 
 ```xml
 <LeveeAllowedReferences>NodaTime;Vogen*</LeveeAllowedReferences>
@@ -86,6 +85,48 @@ drives: it names nothing of Application's or Domain's, and reaches them only thr
 An adapter calls a vendor over HTTP through a typed provider client (`Levee.Http`): the vendor's records and
 actions, each declared by what it does at the vendor (it reads, acts idempotently, or acts by the vendor's idempotency key), mapped into the app's own types by the adapter, so none of the vendor's
 leaves it ([Vendor calls](providers.md)).
+
+## Settings
+
+What the app is configured with is a record marked `[Settings("Section")]`, its parameters its schema: each read from
+`Section:Parameter` (`Section__Parameter` in the environment), required unless it's nullable or has a default, and
+converted to its type. It's declared where it's taken: in Application for a handler, in the Adapter project for an
+adapter, in Composition for what the app composes there.
+
+<!-- snippet: settings-record -->
+```csharp
+// The settings a handler needs, as a record: each parameter a key under its section (Trials:Days, Trials__Days in the
+// environment), required unless it's nullable or has a default, converted to its type, and checked with every other
+// setting as the Host starts.
+[Settings("Trials")]
+internal sealed record TrialSettings(int Days, string? Banner = null);
+```
+<!-- end-snippet -->
+
+The project's generated registration binds it and registers it as itself, so whatever needs it takes the record:
+
+<!-- snippet: settings-taken -->
+```csharp
+// Taken by constructor, as a port is: never IConfiguration, never IOptions.
+internal sealed class GetTrialOfferHandler(TrialSettings trials) : IOperationHandler<GetTrialOffer, TrialOfferView>
+{
+    public Task<Result<TrialOfferView>> HandleAsync(GetTrialOffer operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<TrialOfferView>>(new TrialOfferView(trials.Days, trials.Banner));
+}
+```
+<!-- end-snippet -->
+
+A Host's start checks every record, with every port's setting, before anything listens, and refuses with one message
+naming each key that's unset or doesn't convert, in both its forms, then `Fix:`
+([startup checks](reference/startup-checks.md#settings)); a Host built but never started checks them before its first
+operation, and a Tool its own records as it composes and the rest as it resolves them. A key, a token or a password is
+`[property: Secret]`, with no default: the record is then `partial`, so the build writes how it prints with the secret left out, and a
+committed `appsettings*.json` that sets it fails the build (LEVEE037); it comes from the environment, the secret store
+the configuration reads, or in Development `dotnet user-secrets`. A vendor's record names the adapter it's for, and is
+asked for only where its port's setting chose that adapter ([Vendor calls](providers.md#you-write)). LEVEE120 holds the
+shape: a sealed record, each parameter one value (text, a number, a `bool`, a `TimeSpan`, a `Guid`, an absolute `Uri`,
+an enum), one record per section. A setting read by name, outside an `[AdapterSetup]` or what a Composition, Host or Tool
+composes with (its `Program`, a method taking a builder or the service collection), fails the build (LEVEE039).
 
 ## An operation, end to end
 

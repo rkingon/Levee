@@ -31,7 +31,7 @@ internal static class StartChecks
     {
         // A Tool's is the owner's work, on the database it's about to migrate: as its port settings are, what it reaches is
         // checked only where it runs an operation.
-        if (System.Reflection.Assembly.GetEntryAssembly()?.GetCustomAttributes(typeof(LeveeRoleAttribute), false) is [LeveeRoleAttribute { Role: "Tool" }])
+        if (LeveeRoleAttribute.IsTool(System.Reflection.Assembly.GetEntryAssembly()))
         {
             return;
         }

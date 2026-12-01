@@ -31,7 +31,7 @@ public sealed class CodeRules : DiagnosticAnalyzer
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.WallClock, Descriptors.WebWallClock, Descriptors.Transaction, Descriptors.ScopeSetting, Descriptors.ServiceLocation, Descriptors.SideConnection, Descriptors.OperationConnection, Descriptors.HandlerClock, Descriptors.HelperClock,
             Descriptors.SeparateContextReach, Descriptors.ByName, Descriptors.Reflected, Descriptors.SignalByHand, Descriptors.ProcessSends, Descriptors.PrincipalMade, Descriptors.PrincipalHeld, Descriptors.ProjectionCaller,
-            Descriptors.OwnerRun, Descriptors.CatalogByHand, Descriptors.StoredShape, Descriptors.JobQueueReach, Descriptors.OxbowChannel);
+            Descriptors.OwnerRun, Descriptors.CatalogByHand, Descriptors.SettingsByHand, Descriptors.StoredShape, Descriptors.JobQueueReach, Descriptors.OxbowChannel);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -380,6 +380,10 @@ public sealed class CodeRules : DiagnosticAnalyzer
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.CatalogByHand, context.Operation.Syntax.GetLocation(), $"new {type.Name}"));
         }
+        else if (type is not null && type.ContainingNamespace?.ToDisplayString() == "Levee" && type.Name is "SettingsRecord" or "Setting")
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.SettingsByHand, context.Operation.Syntax.GetLocation(), $"new {type.Name}"));
+        }
     }
 
     /// <summary>
@@ -617,7 +621,7 @@ public sealed class CodeRules : DiagnosticAnalyzer
     /// <summary>What the generator writes on an assembly, which the composition and <c>dotnet levee catalog</c> read as its word.</summary>
     private static readonly ImmutableHashSet<string> GeneratedAttributes = ImmutableHashSet.Create(Known.RoleAttribute, Known.RegistrationAttribute,
         Known.HandlesAttribute, Known.AdaptsAttribute, "Levee.LeveeRefusesAttribute", "Levee.LeveeContractAttribute", "Levee.LeveeServesAttribute",
-        "Levee.LeveeHeldSecretAttribute", "Levee.LeveeEventAttribute");
+        "Levee.LeveeHeldSecretAttribute", "Levee.LeveeEventAttribute", "Levee.LeveeSettingsAttribute");
 
     /// <summary>
     /// One of the generator's assembly attributes written by hand: what an assembly handles, adapts, refuses or serves, or
@@ -630,7 +634,8 @@ public sealed class CodeRules : DiagnosticAnalyzer
             && context.SemanticModel.GetSymbolInfo(attribute, context.CancellationToken).Symbol is IMethodSymbol { ContainingType: { } type }
             && GeneratedAttributes.Contains(type.ToDisplayString()))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.CatalogByHand, attribute.GetLocation(), $"[{type.Name.Replace("Attribute", "")}]"));
+            context.ReportDiagnostic(Diagnostic.Create(type.Name == "LeveeSettingsAttribute" ? Descriptors.SettingsByHand : Descriptors.CatalogByHand,
+                attribute.GetLocation(), $"[{type.Name.Replace("Attribute", "")}]"));
         }
     }
 
@@ -967,9 +972,14 @@ public sealed class CodeRules : DiagnosticAnalyzer
         if ((IsLevee(method.ContainingType, "OperationDescriptor") && method.Name is "Create" or "CreateSubscription")
             || (IsLevee(method.ContainingType, "LeveeServiceCollectionExtensions") && method.Name == "AddLeveePart")
             || generatedRegistration
-            || (IsLevee(method.ContainingType, "PortSelection") && method.Name is "Select" or "Wants" or "Bind"))
+            || (IsLevee(method.ContainingType, "PortSelection") && method.Name is "Select" or "Wants" or "Chooses" or "Bind"))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.CatalogByHand, context.Operation.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}"));
+            return;
+        }
+        if (IsLevee(method.ContainingType, "SettingsBinding"))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.SettingsByHand, context.Operation.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}"));
             return;
         }
         // The ways around the run-time guard and the scope, for a Tool's owner work.

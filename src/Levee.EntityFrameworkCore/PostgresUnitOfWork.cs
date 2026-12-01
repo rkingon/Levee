@@ -43,7 +43,8 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddSingleton<IValidateOptions<VersionedOperations>>(provider =>
             new VersionedOperationsValidation(typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>(), Validated.Log(provider)));
         services.AddOptions<VersionedOperations>().ValidateOnStart();
-        // Beside the unit of work's own checks, since Levee's core holds no hosting: every port's setting, at a Host's start.
+        // Beside the unit of work's own checks, since Levee's core holds no hosting: every port's setting and settings record, at a
+        // Host's start, before anything listens.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<PortSettings>, PortSettingsValidation>());
         services.AddOptions<PortSettings>().ValidateOnStart();
         // The database as the app's role finds it, checked as the Host starts.
@@ -193,10 +194,10 @@ internal sealed class IsolationAtStart<TContext> : IStartCheck
 
 internal sealed class PortSettings;
 
-internal sealed class PortSettingsValidation(IEnumerable<PortChoice> choices) : IValidateOptions<PortSettings>
+internal sealed class PortSettingsValidation(IServiceProvider services) : IValidateOptions<PortSettings>
 {
     public ValidateOptionsResult Validate(string? name, PortSettings options) =>
-        PortChoice.Problems(choices, Assembly.GetEntryAssembly()) is { Count: > 0 } problems ? ValidateOptionsResult.Fail(problems) : ValidateOptionsResult.Success;
+        Configured.Problems(services, Assembly.GetEntryAssembly()) is { Count: > 0 } problems ? ValidateOptionsResult.Fail(problems) : ValidateOptionsResult.Success;
 }
 
 internal sealed class VersionedOperations;

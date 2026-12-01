@@ -495,7 +495,8 @@ internal static partial class GenerateAdapter
         /// <summary>Every type the files name of Levee's, .NET's and the test's, each written in full where the port's namespaces shadow it.</summary>
         public static readonly string[] Named =
         [
-            "Levee.Result", "Levee.Error", "Levee.LeveeErrors", "Levee.AdapterAttribute", "Levee.AdapterSetupAttribute", "Levee.IAdapters",
+            "Levee.Result", "Levee.Error", "Levee.LeveeErrors", "Levee.AdapterAttribute", "Levee.AdapterSetupAttribute", "Levee.IAdapters", "Levee.SettingsAttribute",
+            "Levee.SecretAttribute",
             "Levee.Http.ProviderAttribute", "Levee.Http.ProviderActionAttribute", "Levee.Http.Acts", "Levee.Http.ProviderClient", "Levee.Http.ProviderRequest",
             "System.Threading.Tasks.Task", "System.Threading.Tasks.ValueTask", "System.Threading.CancellationToken", "System.Uri", "System.InvalidOperationException",
             "System.IAsyncDisposable", "System.Func", "System.Net.Http.DelegatingHandler", "System.Net.Http.HttpRequestMessage", "System.Net.Http.HttpResponseMessage",
@@ -562,34 +563,37 @@ internal static partial class GenerateAdapter
                     """;
             })));
             text.Append("}\n\n");
-            var where = port.SelectedBy is { } setting ? $"wherever {setting} is {AdapterName}" : $"wherever {port.Name} is used";
-            var (services, configuration, missing) = (Q("Microsoft.Extensions.DependencyInjection.IServiceCollection"), Q("Microsoft.Extensions.Configuration.IConfiguration"),
-                Q("System.InvalidOperationException"));
+            var (services, configuration) = (Q("Microsoft.Extensions.DependencyInjection.IServiceCollection"), Q("Microsoft.Extensions.Configuration.IConfiguration"));
             var (request, response) = (Q("System.Net.Http.HttpRequestMessage"), Q("System.Net.Http.HttpResponseMessage"));
+            // Asked for only where the port's setting chooses this adapter, so a deployment that doesn't use the vendor sets neither.
+            var (chosen, where) = port.SelectedBy is { } setting && !port.Many
+                ? ($", Adapter = typeof({AdapterClass})", $", needed only wherever {setting} is {AdapterName}")
+                : ("", "");
             text.Append(CultureInfo.InvariantCulture, $$"""
+                /// <summary>{{name}}'s address and API key, checked with every other setting as the Host starts{{where}}.</summary>
+                [{{Q("Levee.SettingsAttribute")}}({{Literal(name)}}{{chosen}})]
+                internal sealed partial record {{name}}Settings({{Q("System.Uri")}} Url, [property: {{Q("Levee.SecretAttribute")}}] string Key);
+
                 internal static class {{name}}Setup
                 {
                     /// <summary>
-                    /// {{name}}'s typed client, registered wherever the app composes: its address and its key, read when its first call asks
-                    /// for them (so a deployment that doesn't use {{name}}, or a root that passes no configuration, sets neither), and its
-                    /// calls' timeouts and retries from <c>{{name}}:Calls</c>.
+                    /// {{name}}'s typed client, registered wherever the app composes: its address and key from {{name}}Settings, and its calls'
+                    /// timeouts and retries from <c>{{name}}:Calls</c>.
                     /// </summary>
                     [{{Q("Levee.AdapterSetupAttribute")}}]
                     internal static void Add{{name}}({{services}} services, {{configuration}}? configuration)
                     {
-                        services.AddLeveeProvider<{{Api}}>(http => http.BaseAddress = new {{Q("System.Uri")}}(configuration?["{{name}}:Url"]
-                                ?? throw new {{missing}}({{Literal($"{name}:Url is {name}'s base address, ending in /: set it {where}.")}})),
-                                options => configuration?.GetSection("{{name}}:Calls").Bind(options))
-                            .AddHttpMessageHandler(() => new {{name}}Key(configuration?["{{name}}:Key"]
-                                ?? throw new {{missing}}({{Literal($"{name}:Key is {name}'s API key: set it {where}.")}})));
+                        services.AddTransient<{{name}}Key>();
+                        services.AddLeveeProvider<{{Api}}, {{name}}Settings>(settings => settings.Url, options => configuration?.GetSection("{{name}}:Calls").Bind(options))
+                            .AddHttpMessageHandler<{{name}}Key>();
                     }
                 }
 
-                internal sealed class {{name}}Key(string key) : {{Q("System.Net.Http.DelegatingHandler")}}
+                internal sealed class {{name}}Key({{name}}Settings settings) : {{Q("System.Net.Http.DelegatingHandler")}}
                 {
                     protected override {{task}}<{{response}}> SendAsync({{request}} request, {{ct}} cancellationToken)
                     {
-                        request.Headers.Authorization = new("Bearer", key);
+                        request.Headers.Authorization = new("Bearer", settings.Key);
                         return base.SendAsync(request, cancellationToken);
                     }
                 }
@@ -698,7 +702,9 @@ internal static partial class GenerateAdapter
                     + $"an answer {m.Result} can't hold is {name} breaking its contract (Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, ...)).";
             }
             yield return $"{name}Key: how {name} authenticates, if not with a bearer key.";
-            yield return $"{name}:Url and {name}:Key, {(port.SelectedBy is { } s ? $"wherever {s} is {AdapterName}" : "in each deployment")}; {name}:Calls tunes its timeouts and retries.";
+            yield return $"{name}:Url and {name}:Key, {(port.SelectedBy is { } s && !port.Many ? $"wherever {s} is {AdapterName}" : "in each deployment")}: the key in the environment "
+                + $"({name}__Key) or the secret store the configuration reads, in Development with dotnet user-secrets, never a committed appsettings file (LEVEE037); "
+                + $"{name}:Calls tunes its timeouts and retries.";
             if (!billed)
             {
                 yield return $"Whether {name} bills each call: if it does, Billed = true on its actions (--billed writes it).";

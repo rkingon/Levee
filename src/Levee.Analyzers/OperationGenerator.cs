@@ -11,7 +11,7 @@ namespace Levee.Analyzers;
 /// and every handler. Missing, duplicate and malformed operations fail the build here.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
-public sealed class OperationGenerator : IIncrementalGenerator
+public sealed partial class OperationGenerator : IIncrementalGenerator
 {
     private static readonly SymbolDisplayFormat Global = SymbolDisplayFormat.FullyQualifiedFormat;
 
@@ -66,8 +66,14 @@ public sealed class OperationGenerator : IIncrementalGenerator
             _ => [],
         };
         var setups = Setups(own, role, context);
+        // The composition root is the Composition project when there is one, which every Host shares; else the Host (or a test) itself.
+        var referencedRoles = compilation.SourceModule.ReferencedAssemblySymbols.Select(Roles.Of).ToList();
+        var composed = referencedRoles.Contains(Role.Composition);
+        // A process that sees no application (it only calls one, through an SDK) has nothing to compose.
+        var application = referencedRoles.Contains(Role.Application) || handlers.Count > 0 || operations.Count > 0;
+        var settings = SettingsOf(own, role, composed, application, adapters, context);
         var registration = "LeveeRegistration_" + Identifier(compilation.AssemblyName ?? "App");
-        var registers = handlers.Count > 0 || adapters.Count > 0 || processes.Count > 0 || helpers.Count > 0 || setups.Count > 0;
+        var registers = handlers.Count > 0 || adapters.Count > 0 || processes.Count > 0 || helpers.Count > 0 || setups.Count > 0 || settings.Count > 0;
         var refusals = Refusals(own, context);
         var events = ProductEvents(own, role, compilation, context);
 
@@ -85,6 +91,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
             var replayable = SecretIn(op.Result, Walked(), "") is null;
             source.AppendLine($"[assembly: global::Levee.LeveeContract(typeof({op.Type.ToDisplayString(Global)}), {Literal(ContractShape.Of(op.Type, op.Result, replayable))})]");
         }
+        PublishSettings(source, settings);
         foreach (var declared in events)
         {
             source.AppendLine($"[assembly: global::Levee.LeveeEvent(typeof({declared.ToDisplayString(Global)}), {Literal(ContractShape.OfEvent(declared))})]");
@@ -154,12 +161,6 @@ public sealed class OperationGenerator : IIncrementalGenerator
             const string Resolve = "global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService";
             // One instance per adapter, however many ports it serves: its ports resolve to it, not to copies of it.
             // An adapter its port's setting didn't choose isn't registered: its dependencies needn't resolve where it isn't used.
-            static string? Chosen(AdapterModel a) =>
-                a.Name is not null && !Known.IsMany(a.Port) && Known.SelectedBy(a.Port) is { Length: > 0 } setting
-                    ? Known.DefaultAdapter(a.Port) is { } fallback
-                        ? $"global::Levee.PortSelection.Wants(configuration, {Literal(setting)}, {Literal(a.Name)}, {Literal(fallback)})"
-                        : $"global::Levee.PortSelection.Wants(configuration, {Literal(setting)}, {Literal(a.Name)})"
-                    : null;
             foreach (var adapter in adapters.GroupBy(a => a.Adapter, SymbolEqualityComparer.Default))
             {
                 var first = adapter.First();
@@ -191,6 +192,10 @@ public sealed class OperationGenerator : IIncrementalGenerator
                     source.AppendLine("            }");
                 }
             }
+            if (settings.Count > 0)
+            {
+                BindSettings(source, settings, adapters);
+            }
             if (setups.Count > 0)
             {
                 // Once per collection, however many roots compose it: a provider's typed client registered twice is refused.
@@ -211,16 +216,14 @@ public sealed class OperationGenerator : IIncrementalGenerator
             source.AppendLine("    }").AppendLine("}");
         }
         context.AddSource("Levee.Assembly.g.cs", source.ToString());
+        PrintSettings(context, settings);
 
-        // The composition root is the Composition project when there is one, which every Host shares; else the Host (or a test) itself.
-        // A process that sees no application (it only calls one, through an SDK) has nothing to compose.
-        var referencedRoles = compilation.SourceModule.ReferencedAssemblySymbols.Select(Roles.Of).ToList();
-        var composed = referencedRoles.Contains(Role.Composition);
-        var application = referencedRoles.Contains(Role.Application) || handlers.Count > 0 || operations.Count > 0;
         if (role == Role.Composition || (role is Role.Host or Role.Tool or Role.Test && !composed && application))
         {
             Compose(context, compilation, role, operations, handlers, adapters, registers ? registration : null, refusals);
             DuplicateProcesses(context, compilation, processes, ownOnly: false);
+            DuplicateSections(context, compilation, settings);
+            PortsOnSecrets(context, compilation, settings);
         }
         else if (role is Role.Host or Role.Tool && !composed)
         {
@@ -469,6 +472,14 @@ public sealed class OperationGenerator : IIncrementalGenerator
         source.AppendLine("            return services;").AppendLine("        }").AppendLine("    }").AppendLine("}");
         context.AddSource("Levee.Composition.g.cs", source.ToString());
     }
+
+    /// <summary>Whether the port's setting chose the adapter, as the registration asks it; null for an adapter no setting chooses.</summary>
+    private static string? Chosen(AdapterModel a) =>
+        a.Name is not null && !Known.IsMany(a.Port) && Known.SelectedBy(a.Port) is { Length: > 0 } setting
+            ? Known.DefaultAdapter(a.Port) is { } fallback
+                ? $"global::Levee.PortSelection.Wants(configuration, {Literal(setting)}, {Literal(a.Name)}, {Literal(fallback)})"
+                : $"global::Levee.PortSelection.Wants(configuration, {Literal(setting)}, {Literal(a.Name)})"
+            : null;
 
     private const string AdapterSetupAttribute = "Levee.AdapterSetupAttribute";
 
@@ -1291,11 +1302,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
                     continue;
                 }
                 var at = path.Length == 0 ? member.Name : $"{path}.{member.Name}";
-                // Marked on the member, or on the interface member it implements.
-                var marked = member.GetAttributes().Any(IsSecret) || (member is IPropertySymbol property && named.AllInterfaces
-                    .SelectMany(i => i.GetMembers().OfType<IPropertySymbol>())
-                    .Any(i => i.GetAttributes().Any(IsSecret) && SymbolEqualityComparer.Default.Equals(named.FindImplementationForInterfaceMember(i), property)));
-                if (marked)
+                if (MarkedSecret(named, member))
                 {
                     return at;
                 }
@@ -1307,6 +1314,12 @@ public sealed class OperationGenerator : IIncrementalGenerator
         }
         return null;
     }
+
+    /// <summary>A member of <paramref name="type"/> marked [Secret] on itself, or on the interface member it implements.</summary>
+    private static bool MarkedSecret(INamedTypeSymbol type, ISymbol member) =>
+        member.GetAttributes().Any(IsSecret) || (member is IPropertySymbol property && type.AllInterfaces
+            .SelectMany(i => i.GetMembers().OfType<IPropertySymbol>())
+            .Any(i => i.GetAttributes().Any(IsSecret) && SymbolEqualityComparer.Default.Equals(type.FindImplementationForInterfaceMember(i), property)));
 
     private static HashSet<ITypeSymbol> Walked() => new(SymbolEqualityComparer.Default);
 

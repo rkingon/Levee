@@ -3,6 +3,7 @@ using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -18,7 +19,8 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private IHost Build(bool work = false, string? bannedWords = "list", bool seal = false, ILoggerProvider? logs = null)
+    private IHost Build(bool work = false, string? bannedWords = "list", bool seal = false, ILoggerProvider? logs = null, string? translations = null,
+        Action<IServiceCollection>? more = null)
     {
         var builder = Host.CreateApplicationBuilder();
         if (logs is not null)
@@ -26,6 +28,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
             builder.Logging.AddProvider(logs);
         }
         builder.Configuration["Sample:BannedWords"] = bannedWords;
+        builder.Configuration["Sample:Translations"] = translations;
         var services = builder.Services;
         services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
         services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
@@ -44,6 +47,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
             .AddArgsEncryption();
         services.AddSingleton<IAccessPolicy, TenantAccess>();
         services.AddScoped<IJobPrincipals, RestoreMembers>();
+        more?.Invoke(services);
         return builder.Build();
     }
 
@@ -359,6 +363,44 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
         var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
 
         Assert.Contains("Sample:BannedWords chooses the adapter for Sample.Application.IBannedWords: one of list, none", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Every_setting_the_host_lacks_is_named_in_the_one_refusal_of_its_start()
+    {
+        using var host = Build(bannedWords: null, translations: "lingo");
+        host.Services.GetRequiredService<IConfiguration>()["Sample:Notes:Listed"] = "many";
+
+        var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("Sample:BannedWords chooses the adapter for Sample.Application.IBannedWords", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Lingo:Url (Lingo__Url), LingoSettings.Url: unset", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Lingo:Key (Lingo__Key), LingoSettings.Key: unset", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Sample:Notes:Listed (Sample__Notes__Listed), NoteSettings.Listed: 'many' isn't a whole number", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_hosted_service_taking_a_record_doesnt_narrow_the_refusal_to_that_record()
+    {
+        // .NET makes every hosted service before the start's own check runs, so the record is resolved first.
+        using var host = Build(bannedWords: null, translations: "lingo", more: services => services.AddHostedService<BatchWorker>());
+        host.Services.GetRequiredService<IConfiguration>()["Probe:Batch:Size"] = "lots";
+
+        // Not an OptionsValidationException: Levee's core holds no Options, and the record's own resolution throws it.
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("Probe:Batch:Size (Probe__Batch__Size), BatchSettings.Size: 'lots' isn't a whole number", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Lingo:Key (Lingo__Key), LingoSettings.Key: unset", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Sample:BannedWords chooses the adapter for Sample.Application.IBannedWords", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_adapters_settings_arent_asked_of_a_host_that_doesnt_choose_it()
+    {
+        using var host = Build(translations: "none");
+
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
     }
 
     /// <summary>A process that never starts its host, but isn't a Tool, is held to every setting before its first operation.</summary>
@@ -1935,4 +1977,13 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
 
         Assert.Equal(PostgresErrorCodes.UndefinedFunction, refused.SqlState);
     }
+}
+
+/// <summary>Settings a hosted service takes, defaulted so every other host here composes without setting them.</summary>
+[Settings("Probe:Batch")]
+internal sealed record BatchSettings(int Size = 10);
+
+internal sealed class BatchWorker(BatchSettings settings) : BackgroundService
+{
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.Delay(settings.Size, stoppingToken);
 }

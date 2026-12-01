@@ -165,11 +165,13 @@ public sealed class GenerateAdapterTests : IDisposable
             "+[Adapter(\"acme_prices\")]\n+internal sealed class AcmePricesHomePrices(AcmePricesApi acmePrices) : IHomePrices",
             "+    public async Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct) =>",
             "+            Error.Unavailable(LeveeErrors.NotImplemented, \"AcmePrices's answer isn't mapped into HomePrice yet.\"));",
+            // Its address and key are a settings record, checked as the Host starts, and asked for only where the port chose it.
+            "+[Settings(\"AcmePrices\", Adapter = typeof(AcmePricesHomePrices))]\n+internal sealed partial record AcmePricesSettings(Uri Url, [property: Secret] string Key);",
             // Registered by the project's own generated registration, wherever the app composes: nothing calls it by hand.
             "+internal static class AcmePricesSetup\n",
-            // A root that passes no configuration composes; the adapter is told what's unset as it's resolved.
             "+    [AdapterSetup]\n+    internal static void AddAcmePrices(IServiceCollection services, IConfiguration? configuration)",
-            "+        services.AddLeveeProvider<AcmePricesApi>(http => http.BaseAddress = new Uri(configuration?[\"AcmePrices:Url\"]",
+            "+        services.AddLeveeProvider<AcmePricesApi, AcmePricesSettings>(settings => settings.Url, options => configuration?.GetSection(\"AcmePrices:Calls\").Bind(options))",
+            "+internal sealed class AcmePricesKey(AcmePricesSettings settings) : DelegatingHandler",
             // The Test project imports nothing for every file, so the test imports xUnit itself.
             "+using Xunit;\n",
             "+++ b/tests/App.Tests/AcmePricesTests.cs",

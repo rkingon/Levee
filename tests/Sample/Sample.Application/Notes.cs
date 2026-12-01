@@ -75,10 +75,14 @@ internal sealed class EditNoteHandler(INotes notes, IBannedWords banned, IFlush 
     }
 }
 
-internal sealed class ListNotesHandler(INotes notes) : IOperationHandler<ListNotes, IReadOnlyList<NoteView>>
+/// <summary>How many notes a list shows at most, set per deployment: the handler takes the record, never the configuration.</summary>
+[Settings("Sample:Notes")]
+internal sealed record NoteSettings(int Listed = 500);
+
+internal sealed class ListNotesHandler(INotes notes, NoteSettings settings) : IOperationHandler<ListNotes, IReadOnlyList<NoteView>>
 {
     public async Task<Result<IReadOnlyList<NoteView>>> HandleAsync(ListNotes operation, OperationContext context, CancellationToken ct) =>
-        (await notes.ListAsync(ct)).Select(CreateNoteHandler.View).ToList();
+        (await notes.ListAsync(ct)).Take(settings.Listed).Select(CreateNoteHandler.View).ToList();
 }
 
 internal sealed class NoteHistoryHandler(IAggregateHistory history) : IOperationHandler<NoteHistory, IReadOnlyList<NoteChangeView>>

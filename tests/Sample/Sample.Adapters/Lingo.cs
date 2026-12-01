@@ -54,28 +54,30 @@ internal sealed class NoTranslations : ITranslations
         Task.FromResult<Result<NoteText>>(Error.NotFound("translation.off", "Notes aren't translated here."));
 }
 
+/// <summary>
+/// Lingo's address and key, needed only where Lingo translates (<c>Sample:Translations</c> is <c>lingo</c>), so a deployment
+/// without a translator sets neither. Checked with every other setting as the Host starts.
+/// </summary>
+[Settings("Lingo", Adapter = typeof(LingoTranslations))]
+internal sealed partial record LingoSettings(Uri Url, [property: Secret] string Key);
+
 internal static class LingoSetup
 {
-    /// <summary>
-    /// Lingo's typed client, registered wherever the app composes: its address and its key, as every attempt's bearer, read
-    /// when the first translation asks for them (so a deployment that doesn't use Lingo sets neither), and its calls'
-    /// timeouts and retries from <c>Lingo:Calls</c>.
-    /// </summary>
+    /// <summary>Lingo's typed client, registered wherever the app composes, its calls' timeouts and retries from <c>Lingo:Calls</c>.</summary>
     [AdapterSetup]
     internal static void AddLingo(IServiceCollection services, IConfiguration configuration)
     {
-        services.AddLeveeProvider<LingoApi>(http => http.BaseAddress = new Uri(configuration["Lingo:Url"] ?? "https://api.lingo.example/"),
-                options => configuration.GetSection("Lingo:Calls").Bind(options))
-            .AddHttpMessageHandler(() => new LingoKey(configuration["Lingo:Key"]
-                ?? throw new InvalidOperationException("Lingo:Key is Lingo's API key: set it wherever Sample:Translations is lingo.")));
+        services.AddTransient<LingoKey>();
+        services.AddLeveeProvider<LingoApi, LingoSettings>(settings => settings.Url, options => configuration.GetSection("Lingo:Calls").Bind(options))
+            .AddHttpMessageHandler<LingoKey>();
     }
 }
 
-internal sealed class LingoKey(string key) : DelegatingHandler
+internal sealed class LingoKey(LingoSettings settings) : DelegatingHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        request.Headers.Authorization = new("Bearer", key);
+        request.Headers.Authorization = new("Bearer", settings.Key);
         return base.SendAsync(request, cancellationToken);
     }
 }

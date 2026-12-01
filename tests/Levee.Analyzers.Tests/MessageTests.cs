@@ -18,7 +18,7 @@ public sealed class MessageTests
         .Single(a => a.Key == "LeveeDocs").Value!;
 
     // Whose fix depends on what was found, supplied at the call site.
-    private static readonly string[] FixFromCallSite = ["LEVEE008", "LEVEE011", "LEVEE104", "LEVEE108", "LEVEE115", "LEVEE119"];
+    private static readonly string[] FixFromCallSite = ["LEVEE008", "LEVEE011", "LEVEE104", "LEVEE108", "LEVEE115", "LEVEE119", "LEVEE120"];
 
     public static TheoryData<string> Ids() => [.. Rules.Select(r => r.Id).Distinct()];
 
@@ -193,6 +193,41 @@ public sealed class MessageTests
 
         Assert.StartsWith("Fix: declare it in Contracts, [ProductEvent] public sealed record {2}({3})", fix, StringComparison.Ordinal);
         Assert.Contains("{4}.Track(new {2}({5}))", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_committed_secret_is_told_where_a_secret_is_set_instead()
+    {
+        var fix = Fix("LEVEE037");
+
+        Assert.StartsWith("Fix: leave it empty here", fix, StringComparison.Ordinal);
+        Assert.Contains("set it in the environment ({2})", fix, StringComparison.Ordinal);
+        Assert.Contains("in Development with dotnet user-secrets set {1} <YourValue>", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_setting_read_by_names_fix_pastes_into_a_record_that_binds()
+    {
+        const string Reader = "using Microsoft.Extensions.Configuration;\nnamespace App.Application;\npublic sealed class Trials(IConfiguration configuration)\n{\n    public string? Days => configuration[\"Trials:Days\"];\n}";
+        var refused = await Compile("Application", Reader, GeneratorTests.Configuration);
+
+        var record = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE039")), @"settings record, (?<code>\[Settings\(""Trials""\)\] internal sealed record <YourSettings>\(<YourType> Days\))",
+            ("<YourSettings>", "TrialSettings"), ("<YourType>", "int"));
+        var output = await Compile("Application", "namespace App.Application;\n" + record + ";\ninternal sealed class Trials(TrialSettings trials) { public int Days => trials.Days; }");
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task A_settings_records_fixes_paste_into_records_that_bind()
+    {
+        const string Record = "using Microsoft.Extensions.DependencyInjection;\nnamespace App.Adapters;\n[Settings(\"Acme\")] {0}(Uri Url, [property: Secret] string Key);";
+        var refused = await Compile("Adapter", Record.Replace("{0}", "internal sealed record AcmeSettings", StringComparison.Ordinal));
+
+        var partial = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE120")), @"Fix: declare it partial, (?<code>internal sealed partial record AcmeSettings)");
+        var output = await Compile("Adapter", Record.Replace("{0}", partial, StringComparison.Ordinal));
+
+        Assert.Empty(output.Errors);
     }
 
     [Fact]
