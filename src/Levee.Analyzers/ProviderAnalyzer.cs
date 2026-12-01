@@ -36,7 +36,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     private const int ByKey = 2;
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.RawHttp, Descriptors.WebIo, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.KeyMissing,
+        ImmutableArray.Create(Descriptors.RawHttp, Descriptors.WebIo, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.VendorForm,
+            Descriptors.VendorReadTransient, Descriptors.KeyMissing,
             Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyFresh, Descriptors.KeyRewritten, Descriptors.KeyShared, Descriptors.KeyCulture);
 
     public override void Initialize(AnalysisContext context)
@@ -62,6 +63,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             {
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnSend(c, client)), OperationKind.Invocation, OperationKind.MethodReference);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnBody(c, client)), OperationKind.Invocation);
+                start.RegisterOperationAction(c => Known.Unless(c, () => OnReadTransient(c)), OperationKind.Invocation);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnKey(c, client)), OperationKind.Invocation);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnKeyedSend(c, client)), OperationKind.Invocation);
                 start.RegisterSymbolAction(OnActions, SymbolKind.NamedType);
@@ -131,9 +133,9 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// A vendor's body, sent (<c>ProviderRequest.Post</c>, <c>Put</c>, <c>Patch</c>) or read (<c>ProviderReply.Read</c>, or
-    /// the 2xx's body <c>SendAsync&lt;T&gt;</c> reads): a record class of the vendor's, or <c>Unit</c> for nothing read, the
-    /// rule the client holds again before a send.
+    /// A vendor's body, sent (<c>ProviderRequest.Post</c>, <c>Put</c>, <c>Patch</c>, <c>PostForm</c>) or read
+    /// (<c>ProviderReply.Read</c>, or the 2xx's body <c>SendAsync&lt;T&gt;</c> reads): a record class of the vendor's, or
+    /// <c>Unit</c> for nothing read, and a form's every member one value; the rules the client holds again before a send.
     /// </summary>
     private static void OnBody(OperationAnalysisContext context, INamedTypeSymbol client)
     {
@@ -141,7 +143,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         var owner = method.ContainingType.OriginalDefinition;
         var body = owner.ToDisplayString() switch
         {
-            ProviderRequest when method.Name is "Post" or "Put" or "Patch" && method.TypeArguments.Length == 1 => method.TypeArguments[0],
+            ProviderRequest when method.Name is "Post" or "Put" or "Patch" or "PostForm" && method.TypeArguments.Length == 1 => method.TypeArguments[0],
             ProviderReply when method.Name == "Read" => method.TypeArguments[0],
             // The overload with a read of the action's own reads its bodies with Read: what it answers needn't be one.
             _ when SymbolEqualityComparer.Default.Equals(owner, client) && method.Name == "SendAsync" && method.Parameters.Length == 3 => method.TypeArguments[0],
@@ -154,7 +156,91 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorBody, context.Operation.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}",
                 body.ToDisplayString()));
         }
+        else if (method.Name == "PostForm" && body is INamedTypeSymbol form && NotForm(form) is { } member)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorForm, context.Operation.Syntax.GetLocation(), form.Name, member.Name,
+                (member is IPropertySymbol property ? property.Type : ((IFieldSymbol)member).Type).ToDisplayString()));
+        }
     }
+
+    /// <summary>
+    /// <c>Error.Unavailable(code, message)</c>, or <c>Error.Of(ErrorKind.Unavailable, ...)</c>, made in a read: whatever takes a
+    /// <c>ProviderReply</c> (the lambda an action hands <c>SendAsync</c>, one kept in a local, a method or local function
+    /// handed as a method group, a helper it calls with the reply). Levee answers what's transient before the read runs, so
+    /// what it's handed is the vendor's answer, the same next time. A wait the vendor names (the overload with one) is held.
+    /// </summary>
+    private static void OnReadTransient(OperationAnalysisContext context)
+    {
+        var invocation = (IInvocationOperation)context.Operation;
+        var method = invocation.TargetMethod;
+        if (method.ContainingType.ToDisplayString() != "Levee.Error"
+            || !(method.Name == "Unavailable" && method.Parameters.Length == 2
+                || method.Name == "Of" && Unwrapped(invocation.Arguments.FirstOrDefault()?.Value) is IFieldReferenceOperation
+                    { Field: { Name: "Unavailable", ContainingType: var kind } } && kind.ToDisplayString() == "Levee.ErrorKind"))
+        {
+            return;
+        }
+        var reads = false;
+        for (var at = invocation.Parent; at is not null && !reads; at = at.Parent)
+        {
+            reads = at switch
+            {
+                IAnonymousFunctionOperation lambda => TakesReply(lambda.Symbol),
+                ILocalFunctionOperation local => TakesReply(local.Symbol),
+                _ => false,
+            };
+        }
+        if (reads || context.ContainingSymbol is IMethodSymbol containing && TakesReply(containing))
+        {
+            var action = Caller(context.ContainingSymbol);
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorReadTransient, invocation.Syntax.GetLocation(),
+                $"{action?.ContainingType?.Name}.{action?.Name}"));
+        }
+    }
+
+    private static bool TakesReply(IMethodSymbol method) => method.Parameters.Any(p => p.Type.ToDisplayString() == ProviderReply);
+
+    /// <summary>
+    /// The first member the wire writes of <paramref name="form"/> that a form can't hold as one value
+    /// (<see cref="VendorBodies.FormValue"/>), or null. The wire writes a public property with a public getter, and any
+    /// property or field marked <c>[JsonInclude]</c>, unless <c>[JsonIgnore]</c> says always (one ignored only when null or
+    /// default is written otherwise); a base type's private members are its own.
+    /// </summary>
+    private static ISymbol? NotForm(INamedTypeSymbol form)
+    {
+        for (var at = form; at is not null; at = at.BaseType)
+        {
+            foreach (var member in at.GetMembers())
+            {
+                var (type, written) = member switch
+                {
+                    IPropertySymbol { IsStatic: false, IsIndexer: false } p => (p.Type, p.DeclaredAccessibility == Accessibility.Public
+                        && p.GetMethod is { DeclaredAccessibility: Accessibility.Public } || Marked(p, "System.Text.Json.Serialization.JsonIncludeAttribute")),
+                    IFieldSymbol { IsStatic: false, IsImplicitlyDeclared: false } f => (f.Type, Marked(f, "System.Text.Json.Serialization.JsonIncludeAttribute")),
+                    _ => (null, false),
+                };
+                if (type is null || !written || IgnoredAlways(member) || (!SymbolEqualityComparer.Default.Equals(at, form) && member.DeclaredAccessibility == Accessibility.Private))
+                {
+                    continue;
+                }
+                var value = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : type;
+                var converted = member.GetAttributes().Concat(value.GetAttributes()).Any(a => Derives(a.AttributeClass, "System.Text.Json.Serialization.JsonConverterAttribute"));
+                var name = value.ContainingNamespace is { IsGlobalNamespace: false } ns ? $"{ns.ToDisplayString()}.{value.MetadataName}" : value.MetadataName;
+                if (!VendorBodies.FormValue(name, value.TypeKind == TypeKind.Enum, converted))
+                {
+                    return member;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static bool Marked(ISymbol member, string attribute) => member.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == attribute);
+
+    /// <summary><c>[JsonIgnore]</c> as written: always, unless its <c>Condition</c> names another (<c>JsonIgnoreCondition.Always</c> is 1).</summary>
+    private static bool IgnoredAlways(ISymbol member) =>
+        member.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "System.Text.Json.Serialization.JsonIgnoreAttribute") is { } ignore
+        && (ignore.NamedArguments.FirstOrDefault(n => n.Key == "Condition").Value.Value is not int condition || condition == 1);
 
     private static bool Derives(INamedTypeSymbol? type, string name)
     {

@@ -178,6 +178,10 @@ internal sealed class ProviderWire : DelegatingHandler
                 $"{call.Provider.Name} {call.Action.Name}'s send id, in {call.Request.SendId!.Value.Key}, was changed by a handler of the provider's before it was sent: "
                 + "its record and the vendor's would name two sends. A provider's handlers authenticate its requests and never touch its send id.");
         }
+        if (!call.Request.CredentialHeld(request))
+        {
+            throw new InvalidOperationException(ProviderChecks.CredentialChanged.Format(call.Provider.Name, call.Action.Name, call.Request.CredentialName));
+        }
         // One record, one send: a handler of the app's that sends the attempt again sends a charge nothing records.
         if (call.HandOff() > 1 && call.Action.Billed)
         {

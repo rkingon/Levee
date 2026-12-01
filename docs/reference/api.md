@@ -64,6 +64,7 @@ there to write it with.
 - `Action { get; init; } -> string!`: The action's name, as `[ProviderAction]` declares it.
 - `At { get; init; } -> System.DateTimeOffset`: When its record committed, just before it was sent.
 - `BilledSend(System.Guid Id, System.DateTimeOffset At, string! Provider, string! Action, string! Operation, string! Subject, Levee.BilledOutcome Outcome, int? Status, string? Failure, bool MayHaveReached, System.TimeSpan? Elapsed) -> void`
+- `Connection { get; init; } -> string?`: The connection it was authenticated with, as its credential named it (`ProviderCredential`): the app's id for a credential (a tenant's own, the platform's), never the credential; null when it was sent with the provider's own credentials.
 - `Elapsed { get; init; } -> System.TimeSpan?`: From its record to its outcome, when its outcome was recorded.
 - `Failure { get; init; } -> string?`: Levee's code for how it failed (`provider.unavailable`, `operation.cancelled`, `internal`), when it did.
 - `Id { get; init; } -> System.Guid`: The send's id, which its logs carry as the call's id.
@@ -655,11 +656,14 @@ there to write it with.
 - `ValueObjectAttribute(System.Type! wire) -> void`
 - `Wire { get; } -> System.Type!`
 
-**`Levee.WorkScope`**: What a unit of work may see and do. A null `WorkScope.Key` is platform scope, or no scope at all when `WorkScope.Unscoped`.
+**`Levee.WorkScope`**: What a unit of work may see and do. A null `WorkScope.Key` is platform scope, or no scope at all when `WorkScope.Unscoped`. A key may have two parts, `partition:subscope` (a tenant and its mode): a table isolated by partition (`EnableScopePartitionIsolation`) is shared by every subscope of one partition, and read here as `WorkScope.Partition` and `WorkScope.Subscope`, never parsed by hand.
 
 - `Key { get; init; } -> string?`: The scope row-level security holds the operation to; null when it's every scope's or none's.
+- `Partition { get; } -> string?`: The key's partition: what's before its first `:`, or the whole key when it has none; null with no key.
+- `static Partitioned(string! partition, string! subscope) -> string!`: The key of `subscope` within `partition`, as an `IScopedPrincipal` or `IScopedOperation` names it: the one way a key is made of parts, so `WorkScope.Partition` reads back the partition.
 - `Platform { get; } -> bool`: Across every scope: an operator's, never what anyone may call.
 - `ReadOnly { get; init; } -> bool`: Whether its transaction is read-only, as its contract declares.
+- `Subscope { get; } -> string?`: What follows the key's first `:`; null when the key has none.
 - `Unscoped { get; init; } -> bool`: In no one's scope: no tenant's rows, only what every scope shares (`OperationAttribute.Unscoped`).
 - `WorkScope(string? Key, bool ReadOnly) -> void`
 
@@ -698,6 +702,7 @@ there to write it with.
 
 - `static AddLeveeSchema(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the app's first migration: `LeveeSchema.Create`, whether or not the database has Levee's schema already (`dotnet levee dev` makes it before the app has a migration).
 - `static EnableScopeIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration that creates `table`: see `LeveeSchema.Isolation`.
+- `static EnableScopePartitionIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: `LeveeSchema.PartitionIsolation`: `table` shared by every subscope of the partition its `column` names (a tenant's connections, read in its live and test modes alike).
 - `static HoldChildToRoot(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! key, string! root, string! rootKey, string! column) -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration that creates a child table, after its isolation: see `LeveeSchema.ChildOf`.
 - `static MakeAppendOnly(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`
 - `static ShareAcrossScopes(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration that creates `table`: see `LeveeSchema.Shared`.
@@ -726,7 +731,9 @@ there to write it with.
 - `static DrainGrants(string! role, string! schema = "public") -> string!`: What a drain's role may reach, run by the owner after `LeveeSchema.Grants`: the audit and the aggregates it names, every scope's (a policy of their own, for this role alone), its place in it (`levee_event_cursor`) and what it rejected for good (`levee_event_rejected`), and nothing else. Like `LeveeSchema.Grants`, it resets the role to that list (whatever it held from before, in any schema, is revoked), and refuses one that would still reach more, so it's run again on a role reused from an earlier setup. A role of its own, never the app's runtime role, which reads one scope at a time, nor the jobs role, which reaches none of the app's tables: a drain reads every scope's audit. It writes nothing of the app's and reads none of its tables.
 - `static Grants(string! role, string! schema = "public") -> string!`: What the app's runtime role may reach, run by the owner: exactly the tables row-level security holds, a policy of this installation's on each (`LeveeSchema.Isolation`, `LeveeSchema.Shared`), and nothing else. A table without one is unreachable, not refused later: whatever names it (an unmapped table, raw SQL, another schema) is denied by Postgres. It resets the role to that list (a grant of the role's from before, in any schema, is revoked) and names the role, so a table isolated afterwards, by a later migration, is granted as its policy is made. The audit it reads, and adds to only through `levee_audit_write`, at the transaction's time. Run before any grant of the app's own (Oxbow's, a table with a policy of its own), which it would revoke.
 - `static Isolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!`: Row-level security on `table`: an operation sees and writes only rows whose `column` is its scope; a platform operation, every row. Forced, so even the table's owner is held to it. `schema` is where Levee's functions are. A policy over more than one column is written by hand over `levee_scope()`.
+- `static PartitionIsolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!`: Row-level security on `table` by the scope's partition: an operation sees and writes only rows whose `column` is the partition of its scope's key (what's before its first `:`, the whole key when it has none), so every subscope of one partition (a tenant's live and test modes) shares the rows; a platform operation, every row. Forced, as `LeveeSchema.Isolation` is, and checked as the app starts as any policy is.
 - `static ProcessJobTable(string! jobs = "public.oxbow_job", string! schema = "public") -> string!`: Names Oxbow's job table `jobs` as one whose processes' keys Levee's sweep releases, once each job's row is gone: run by the owner after Oxbow's tables (`dotnet levee db schema --jobs` does; `LeveeSchema.Upgrade` names Oxbow's own where it's already there). The sweep reads no other table, and refuses one not named here, so a process's keys stay until it is.
+- `static Roles(params string![]! roles) -> string!`: The app's login roles (the runtime role, the jobs role, a drain's), made where they aren't, as logins with no password, and held where they are to what Levee's grants and the Host's start accept: no superuser, no bypassing row-level security, no making roles or databases, no replication. PUBLIC's defaults that reach the app's schema are revoked (`create` on `public`, `temporary` on the database). Run by the owner before the grants, each deploy: safe to run again. Each role's password, or the hosting's own way in (an IAM token), is the Tool's to set from its secrets: Levee never holds one.
 - `static Shared(string! table, string! schema = "public") -> string!`: Row-level security on a table every scope reads (plans, countries, feature flags), which only a platform operation writes. Every table the app's context maps has a policy, this one or `LeveeSchema.Isolation`: one with none is refused before the first operation, so a forgotten policy fails closed instead of opening the table to every tenant.
 - `static Sql { get; } -> string!`: Levee's objects in `public`: `LeveeSchema.Create`.
 - `static SweepExpiredKeys(string! schema = "public") -> string!`: Removes the keys whose lifetime has passed, every scope's: run by the owner, on a schedule of the app's own. A key past its lifetime is claimed afresh whether or not this has run; this only keeps the table small. A process's step's key has none: Levee's jobs sweep it once its process's job is gone.
@@ -821,6 +828,12 @@ there to write it with.
 - `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 - `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 
+**`Levee.Http.ProviderCredential`**: A credential chosen per call (a tenant's own key, the platform's), with the connection the app keeps it under: sent where the vendor reads it, on every attempt, and nowhere else. It prints as its connection alone, so no log, exception or record that writes it holds the credential; a billed send's record names the connection.
+
+- `static Bearer(string! connection, string! token) -> Levee.Http.ProviderCredential!`: A bearer token, sent as `Authorization: Bearer`.
+- `static Header(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in a header of the vendor's (`X-Api-Key`, say).
+- `static Query(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in the query, where the vendor takes it there alone.
+
 **`Levee.Http.ProviderOptions`**: A provider's timeouts and retries: how a deployment tunes its calls. What the vendor's contract says is its typed client's.
 
 - `AttemptTimeout { get; set; } -> System.TimeSpan`: One attempt's time, to its answer's last byte.
@@ -836,14 +849,16 @@ there to write it with.
 - `Status { get; } -> System.Net.HttpStatusCode`
 - `Unexpected(string? why = null) -> Levee.Error!`: The answer isn't one the action reads (a status it doesn't expect, a record its values break): `LeveeErrors.ProviderUnexpectedResponse`, which repeating can't help.
 
-**`Levee.Http.ProviderRequest`**: What an action sends: a method, a path under its provider's base address, a query, headers, a body that's one of the vendor's records, written by the provider's wire, and, for a keyed action, the vendor's idempotency key.
+**`Levee.Http.ProviderRequest`**: What an action sends: a method, a path under its provider's base address, a query, headers, a body that's one of the vendor's records, written by the provider's wire as JSON or as a form, for a keyed action the vendor's idempotency key, and the connection it's authenticated with, where the app has more than one.
 
 - `static Delete(string! path) -> Levee.Http.ProviderRequest!`
 - `static Get(string! path) -> Levee.Http.ProviderRequest!`
 - `static Patch<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Post(string! path) -> Levee.Http.ProviderRequest!`
 - `static Post<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
+- `static PostForm<TForm>(string! path, TForm form) -> Levee.Http.ProviderRequest!`
 - `static Put<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
+- `WithCredential(Levee.Http.ProviderCredential! credential) -> Levee.Http.ProviderRequest!`: The same request authenticated by `credential`, chosen for this call (a tenant's own, the platform's): sent where the vendor reads it, held there to the last handler before the wire, never logged, and its connection named on a billed send's record, so the vendor's invoice for each credential is reconciled against the sends made with it. A request with none is authenticated the provider's own way, configured where it's registered.
 - `WithHeader(string! name, string! value) -> Levee.Http.ProviderRequest!`: The same request with a header of the vendor's (a version, a request's id), never logged.
 - `WithIdempotencyKey(string! key) -> Levee.Http.ProviderRequest!`: The same request carrying `key`, the vendor's idempotency key, in the header its `Acts.ByKey` action names: what makes every send of it one act at the vendor. Taken from what the operation was asked (an order's id, the operation's own key), never made where it's sent: a key made afresh is a new act each run. The request it's called on is unchanged: send what it returns.
 - `WithQuery(string! name, string! value) -> Levee.Http.ProviderRequest!`: The same request with `name`=`value` on its query, escaped.

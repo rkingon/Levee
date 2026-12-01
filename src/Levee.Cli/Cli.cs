@@ -85,7 +85,8 @@ internal static class Cli
             Done((a, _, output) => Explain.Run(a, output))),
         new(["dotnet levee db schema [--jobs] [--schema S]"], "The owner's DDL: Levee's functions and audit (and Oxbow's tables, held to who enqueues).", DbRun),
         new(["dotnet levee db jobs-guard [--schema S]"], "What holds Oxbow's queue to who enqueues, for an install from before 0.0.1-alpha.5.", DbRun),
-        new(["dotnet levee db isolate <table> <column> [--type TYPE] [--schema S]"], "A table's row-level security policy.", DbRun),
+        new(["dotnet levee db roles <role> [--jobs-role JOBS]"], "The app's login roles, made or held to what Levee's grants accept, and PUBLIC's defaults revoked: before the grants, every deploy.", DbRun),
+        new(["dotnet levee db isolate <table> <column> [--type TYPE] [--partition] [--schema S]"], "A table's row-level security policy: one scope's rows, or with --partition every scope of one partition's (the key's part before its first ':').", DbRun),
         new(["dotnet levee db share <table> [--schema S]"], "A table every scope reads and only platform operations write.", DbRun),
         new(["dotnet levee db child <table> <key> <root> <root-key> <column> [--schema S]"], "A child table held to its root's scope.", DbRun),
         new(["dotnet levee db grants <role> [--jobs-role JOBS] [--schema S]"], "What the app's runtime role needs (and, with jobs, enqueuing alone; the jobs role, Oxbow's worker).", DbRun),
@@ -180,7 +181,7 @@ internal sealed class CliException(string message) : Exception(message);
 /// <summary>Positional arguments, <c>--name value</c> options and the known <c>--flags</c>.</summary>
 internal sealed class Args
 {
-    private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "json", "no-build", "write", "billed",
+    private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "partition", "json", "no-build", "write", "billed",
         "no-jobs", "composition", "tool", "ask", "defaults", "public", "subscription", "no-database", "reset-database"];
     private readonly List<string> _positionals = [];
     private readonly Dictionary<string, List<string>> _options = new(StringComparer.Ordinal);

@@ -259,6 +259,112 @@ public sealed class ProviderTests
     }
 
     [Theory]
+    [InlineData("public sealed record Form(System.Collections.Generic.IReadOnlyList<string> Scopes);", "Form is sent as a vendor's form, and its member Scopes is System.Collections.Generic.IReadOnlyList<string>, which isn't one value")]
+    [InlineData("public sealed record Inner(string Id); public sealed record Form(Inner Client);", "Form is sent as a vendor's form, and its member Client is Inner, which isn't one value")]
+    [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))] public object? Extra { get; init; } }", "Form is sent as a vendor's form, and its member Extra is object?, which isn't one value")]
+    public async Task A_vendors_form_is_a_record_whose_every_member_is_one_value(string types, string named)
+    {
+        var output = await Compile("Adapter", $$"""
+            {{types}}
+
+            [Provider("other")]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("token", Acts.Reads)]
+                public Task<Result<Unit>> TokenAsync(Form form, CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.PostForm("token", form), ct);
+            }
+            """);
+
+        Assert.Contains(Raw(output), m => m.StartsWith(named, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("HttpStatusCode.Forbidden => Error.Unavailable(\"acme.refused\", \"Acme refused our key.\"),")]
+    [InlineData("HttpStatusCode.UnprocessableEntity => Error.Of(ErrorKind.Unavailable, \"acme.unserved\", \"Acme can't serve that.\"),")]
+    public async Task A_read_that_answers_a_vendors_refusal_as_transient_is_refused(string arm)
+    {
+        var output = await Compile("Adapter", $$"""
+            [Provider("other")]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("quote", Acts.Reads, Billed = true)]
+                public Task<Result<Quote>> QuoteAsync(CancellationToken ct) =>
+                    other.SendAsync(ProviderRequest.Get("q"), reply => reply.Status switch
+                    {
+                        HttpStatusCode.OK => reply.Read<Quote>(),
+                        {{arm}}
+                        _ => reply.Unexpected(),
+                    }, ct);
+            }
+            """);
+
+        Assert.Contains(Raw(output), m => m.StartsWith("Other.QuoteAsync's read answers Error.Unavailable", StringComparison.Ordinal));
+    }
+
+    /// <summary>A read is whatever takes the reply, however it's handed over: a lambda kept in a local, a method group, a helper.</summary>
+    [Theory]
+    [InlineData("""
+        public Task<Result<Quote>> QuoteAsync(CancellationToken ct)
+        {
+            Func<ProviderReply, Result<Quote>> read = reply => reply.Status == HttpStatusCode.Forbidden ? Error.Unavailable("acme.refused", "Refused.") : reply.Read<Quote>();
+            return other.SendAsync(ProviderRequest.Get("q"), read, ct);
+        }
+        """, "Other.QuoteAsync")]
+    [InlineData("""
+        public Task<Result<Quote>> QuoteAsync(CancellationToken ct) => other.SendAsync(ProviderRequest.Get("q"), Read, ct);
+
+        private static Result<Quote> Read(ProviderReply reply) => reply.Status == HttpStatusCode.Forbidden ? Error.Unavailable("acme.refused", "Refused.") : reply.Read<Quote>();
+        """, "Other.Read")]
+    [InlineData("""
+        public Task<Result<Quote>> QuoteAsync(CancellationToken ct)
+        {
+            Result<Quote> Read(ProviderReply reply) => reply.Status == HttpStatusCode.Forbidden ? Error.Unavailable("acme.refused", "Refused.") : reply.Read<Quote>();
+            return other.SendAsync(ProviderRequest.Get("q"), Read, ct);
+        }
+        """, "Other.QuoteAsync")]
+    public async Task A_read_handed_over_as_a_local_or_a_method_group_is_held_the_same(string action, string named)
+    {
+        var output = await Compile("Adapter", $$"""
+            [Provider("other")]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("quote", Acts.Reads, Billed = true)]
+                {{action}}
+            }
+            """);
+
+        Assert.Contains(Raw(output), m => m.StartsWith($"{named}'s read answers Error.Unavailable", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_read_that_answers_the_wait_the_vendor_names_or_a_refusal_for_good_and_an_adapter_unavailable_outside_it_are_held()
+    {
+        var output = await Compile("Adapter", """
+            [Provider("other")]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("quote", Acts.Reads, Billed = true)]
+                public Task<Result<Quote>> QuoteAsync(CancellationToken ct) =>
+                    other.SendAsync(ProviderRequest.Get("q"), reply => reply.Status switch
+                    {
+                        HttpStatusCode.OK => reply.Read<Quote>(),
+                        HttpStatusCode.Accepted => Error.Unavailable("acme.pending", "Acme is still pricing it.", TimeSpan.FromSeconds(5)),
+                        HttpStatusCode.UnprocessableEntity => Error.Validation("acme.unserved", "Acme can't price that."),
+                        HttpStatusCode.Forbidden => reply.Unexpected("Acme refused our key"),
+                        _ => reply.Unexpected(),
+                    }, ct);
+            }
+
+            public static class Routes
+            {
+                public static Error None() => Error.Unavailable("acme.unconfigured", "No connection serves this yet.");
+            }
+            """);
+
+        Assert.DoesNotContain(Raw(output), m => m.Contains("'s read answers Error.Unavailable", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("""
         [ProviderAction("raw", Acts.Reads)]
         public Task<Result<System.Text.Json.JsonElement>> RawAsync(CancellationToken ct) => other.SendAsync<System.Text.Json.JsonElement>(ProviderRequest.Get("q"), ct);

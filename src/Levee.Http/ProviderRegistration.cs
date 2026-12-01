@@ -94,6 +94,22 @@ internal static class ProviderChecks
         "{0} {1} is billed, and was sent from {2}'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. "
         + "Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.");
 
+    public static readonly RunTimeCheck CredentialTwice = new("Vendor calls",
+        "A request was given {0}'s credential after {1}'s: a request is authenticated by one connection, the one its billed send's record names. "
+        + "Fix: send it WithCredential(<yourCredential>) once, the connection chosen for this call.");
+
+    public static readonly RunTimeCheck CredentialSetByHand = new("Vendor calls",
+        "{0} {1} sets {2} by hand and sends its per-call credential there too: the vendor would read one, and the record name the other's connection. "
+        + "Fix: take the {2} set by hand off; WithCredential(<yourCredential>) sends it.");
+
+    public static readonly RunTimeCheck CredentialIsConnection = new("Vendor calls",
+        "A credential's connection is named by the credential itself, which a billed send's record and the call's span would keep. "
+        + "Fix: name the connection by the id the app keeps the credential under: ProviderCredential.Bearer(<yourConnectionId>, <yourToken>).");
+
+    public static readonly RunTimeCheck CredentialChanged = new("Vendor calls",
+        "{0} {1}'s per-call credential, in {2}, was changed by a handler of the provider's before it was sent: the vendor would authenticate another connection than its record names. "
+        + "Fix: authenticate an action that sends a credential per call by its ProviderCredential alone; a handler of the provider's leaves {2} as the request carries it, and adds it only where it's missing.");
+
     public static readonly RunTimeCheck KeyHeaderSetByHand = new("Vendor calls",
         "{0} {1} sends its key in {2}, and was sent with that header set by WithHeader: a key has one value, the one it's held to. "
         + "Fix: send the key WithIdempotencyKey(...) alone.");

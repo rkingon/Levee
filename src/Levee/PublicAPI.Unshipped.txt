@@ -1,1 +1,6 @@
 #nullable enable
+Levee.BilledSend.Connection.get -> string?
+Levee.BilledSend.Connection.init -> void
+Levee.WorkScope.Partition.get -> string?
+Levee.WorkScope.Subscope.get -> string?
+static Levee.WorkScope.Partitioned(string! partition, string! subscope) -> string!

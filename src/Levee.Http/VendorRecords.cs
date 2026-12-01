@@ -21,6 +21,36 @@ internal static class VendorRecords
         }
     }
 
+    private static readonly ConcurrentDictionary<Type, string?> Forms = new();
+
+    /// <summary>A body sent as a form: every member the wire writes one value (<see cref="VendorBodies.FormValue"/>), as LEVEE023 holds it.</summary>
+    public static void HoldForm(Type type)
+    {
+        if (Forms.GetOrAdd(type, NotForm) is { } member)
+        {
+            throw new InvalidOperationException($"{type.Name} is sent as a vendor's form, and its member {member} isn't one value: {VendorBodies.FormRefusal}.");
+        }
+    }
+
+    /// <summary>
+    /// The first member the wire writes that a form can't hold as one value, or null: a public property with a public getter,
+    /// and any property or field marked <c>[JsonInclude]</c>, unless <c>[JsonIgnore]</c> says always, as LEVEE023 reads them.
+    /// </summary>
+    private static string? NotForm(Type type)
+    {
+        const BindingFlags instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var members = type.GetProperties(instance)
+            .Where(p => p.GetIndexParameters().Length == 0 && (p.GetMethod is { IsPublic: true } || p.IsDefined(typeof(JsonIncludeAttribute), inherit: true)))
+            .Select(p => (Member: (MemberInfo)p, Type: p.PropertyType))
+            .Concat(type.GetFields(instance).Where(f => f.IsDefined(typeof(JsonIncludeAttribute), inherit: true)).Select(f => (Member: (MemberInfo)f, Type: f.FieldType)));
+        return members
+            .Where(m => m.Member.GetCustomAttribute<JsonIgnoreAttribute>(inherit: true) is not { Condition: JsonIgnoreCondition.Always })
+            .FirstOrDefault(m => (Nullable.GetUnderlyingType(m.Type) ?? m.Type) is var value
+                && !VendorBodies.FormValue(value.FullName ?? value.Name, value.IsEnum,
+                    m.Member.IsDefined(typeof(JsonConverterAttribute), inherit: true) || value.IsDefined(typeof(JsonConverterAttribute), inherit: false)))
+            .Member?.Name;
+    }
+
     private static bool Admits(Type type) => VendorBodies.Admits(type.FullName ?? type.Name, IsRecordClass(type),
         VendorBodies.Root(type.IsDefined(typeof(JsonConverterAttribute), inherit: false), typeof(IEnumerable).IsAssignableFrom(type)));
 

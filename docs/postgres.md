@@ -93,12 +93,14 @@ public async Task<long> CountAsync(CancellationToken ct)
 
 ## Setup, as the owner
 
-The owner (the role that owns the schema; never the app's) runs Levee's schema, each table's policy, then the runtime
-role's grants (and, with jobs, the jobs role's). The tool prints each, for a migration or a script:
+The owner (the role that owns the schema; never the app's) makes the app's roles, runs Levee's schema, each table's
+policy, then the runtime role's grants (and, with jobs, the jobs role's). The tool prints each, for a migration or a script:
 
 ```sh
+dotnet levee db roles app_role --jobs-role jobs_role   # the app's logins, made or held to what the grants accept: LeveeSchema.Roles
 dotnet levee db schema [--jobs] [--schema S]        # Levee's functions and audit; Oxbow's tables with --jobs, held to who enqueues, its job table named for processes' keys
 dotnet levee db isolate notes Tenant --type text    # one scope's rows: EnableScopeIsolation
+dotnet levee db isolate connections Tenant --partition   # every scope of one partition's rows: EnableScopePartitionIsolation
 dotnet levee db share plans                         # every scope reads, only platform operations write: ShareAcrossScopes
 dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope: HoldChildToRoot
 dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime role needs; with jobs, enqueuing, and the jobs role's
@@ -113,6 +115,13 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   For `Isolation`, `Shared` and their migration helpers, `schema` names where Levee's functions are, not the table: pass
   the table qualified (`EnableScopeIsolation("billing.invoices", "tenant_id", schema: "billing")`). `db isolate` and
   `db share` qualify it for you.
+- **A scope's partition.** A key may have two parts, `partition:subscope` (a tenant and its mode, `acme:live`), made by
+  `WorkScope.Partitioned(partition, subscope)` and read back as `context.Scope.Partition` and `Subscope`, never
+  parsed by hand. A table isolated by partition (`EnableScopePartitionIsolation`, `PartitionIsolation`) is shared by
+  every subscope of the partition its column names: an operation in `acme:live` and one in `acme:test` read and write
+  the same rows, and `globex:live` reaches none. Its policy is Levee's, so the grants and the Host's start hold it as
+  they hold any other; a table isolated by the exact scope beside it keeps each subscope apart. The partition is what's
+  before the key's first `:`, the whole key when it has none.
 - **Child rows.** A table of an aggregate's parts is isolated as its root is and held to it by a key over the root's id
   and scope (`HoldChildToRoot`), so a root that loads loads every child it has; a root whose scope is its own key holds
   its children by their key to it, isolated on that column, with no copy of the scope. [Aggregates](aggregates.md) has the
@@ -127,7 +136,7 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
 - **Upgrading.** An installation from an earlier release runs `migrationBuilder.UpgradeLeveeSchema()`
   (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. The upgrade names Oxbow's job table (`public.oxbow_job`) for processes' keys where it's
   there; one configured otherwise (another schema or prefix) is named by `LeveeSchema.ProcessJobTable(jobs)`. Until an
-  installation from before 0.0.1-alpha.5.1 is upgraded, a Host that registers a billed vendor action doesn't start, its
+  installation from before 0.0.1-alpha.6.1 is upgraded, a Host that registers a billed vendor action doesn't start, its
   message naming this fix.
 - **Generated code.** A scaffolded app's `.editorconfig` marks `Migrations/` generated, so a migration builds as
   `dotnet ef migrations add` writes it; Levee's rules still hold it.
@@ -135,7 +144,7 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
 A Tool runs the same definitions the tool prints, from the packages, never a copy of what `db` once printed embedded as
 SQL, which a Levee upgrade wouldn't refresh: Levee's schema by `LeveeSchema.Create` and `Upgrade` (in a migration,
 `AddLeveeSchema` and `UpgradeLeveeSchema`), Oxbow's side by `LeveeJobsSchema.Create` and `Upgrade` (`Levee.Oxbow`, after
-Levee's), and on every deploy the grants, Levee's first, since they reset the app's role, then the queue's, in one
+Levee's), the app's roles by `LeveeSchema.Roles`, and on every deploy the grants, Levee's first, since they reset the app's role, then the queue's, in one
 transaction. After its migrations, Oxbow's side, made the first time and brought up to the release after:
 
 <!-- snippet: tool-jobs-schema -->
@@ -145,6 +154,19 @@ transaction. After its migrations, Oxbow's side, made the first time and brought
 await using (var jobsSchema = new NpgsqlCommand(LeveeJobsSchema.Create(), connection))
 {
     await jobsSchema.ExecuteNonQueryAsync(ct);
+}
+```
+<!-- end-snippet -->
+
+Then the app's roles, before their grants:
+
+<!-- snippet: tool-roles -->
+```csharp
+// The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
+// row-level security, no making roles or databases. Their passwords are the Tool's to set from its secrets.
+await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs), connection))
+{
+    await roles.ExecuteNonQueryAsync(ct);
 }
 ```
 <!-- end-snippet -->
@@ -175,8 +197,8 @@ database up one way:
 - **The container:** Postgres 17 in Docker, named for the app (`levee-acme-billing-dev`), its data in a volume of that
   name, published on `127.0.0.1` alone, on a port from 5433 up remembered in `.levee/dev-ports.json` beside the webs'.
   It's kept running between runs; `dotnet levee dev --reset-database` removes it and its volume first, so it starts empty.
-- **As its owner, every run:** the roles `app` and, with jobs, `jobs` (no superuser, no bypassing row-level security,
-  owning nothing), PUBLIC's defaults revoked; Levee's schema made, or brought up to date (`Upgrade`) once it's there;
+- **As its owner, every run:** the roles `app` and, with jobs, `jobs`, as `LeveeSchema.Roles` makes them (no superuser,
+  no bypassing row-level security, owning nothing), PUBLIC's defaults revoked; Levee's schema made, or brought up to date (`Upgrade`) once it's there;
   Oxbow's tables installed, or migrated to the release's version; then the app's migrations, by its Tool
   (`ConnectionStrings__Owner` set) or, without one, by `dotnet ef database update` with the owner's connection, only those
   not yet applied; then the job table named and `db grants app --jobs-role jobs`. A step that's done is done again
@@ -240,8 +262,14 @@ again (`dotnet levee db grants`) for the tables it added. `Levee.Testing` applie
 ## The runtime role
 
 The app connects as a role that is no superuser, owns nothing and doesn't bypass row-level security, granted only what
-`LeveeSchema.Grants(role)` prints. The owner also revokes what every role gets by default, as the tested setup does:
-`revoke create on schema public from public` and `revoke temporary on database <db> from public`.
+`LeveeSchema.Grants(role)` prints. `LeveeSchema.Roles(app, jobs)` (`dotnet levee db roles`) makes each such role where
+it isn't, a login with no password, and holds one that is to what the grants accept (no superuser, `bypassrls`,
+`createrole`, `createdb` or `replication`), refusing the owner itself; it also revokes what every role gets by default,
+as the tested setup does: `create` on schema `public` and `temporary` on the database. Run it before the grants, each
+deploy: dev and `Levee.Testing` run the same definition, so a database the app's tests passed against and production's
+are made one way. Each role's password, or the hosting's own way in (an IAM token, a managed identity), is the Tool's
+to set from its secrets: Levee never holds one. Revoking PUBLIC's `connect` on the database, or a role's `search_path`,
+is the app's own hardening beyond Levee's, after it.
 
 The grants are an allow-list:
 
@@ -494,9 +522,10 @@ identity comes through an operation or a port.
 
 ## Your choice
 
-The schema is the app's: its tables, its migrations, which tables are one scope's (`EnableScopeIsolation`) and which
-every scope reads (`ShareAcrossScopes`), the scope column's name and type. A policy over more than one column is written
-by hand over `levee_scope()` and `levee_platform()`. Everything else (one transaction per operation, the role, the guard,
+The schema is the app's: its tables, its migrations, which tables are one scope's (`EnableScopeIsolation`), which every
+subscope of one partition shares (`EnableScopePartitionIsolation`) and which every scope reads (`ShareAcrossScopes`), the
+scope column's name and type. A policy over more than one column is written by hand over `levee_scope()` and
+`levee_platform()`. Everything else (one transaction per operation, the role, the guard,
 the audit) is Levee's, on purpose: each is what holds isolation, and none has a second right shape.
 
 ## Not here
@@ -507,5 +536,7 @@ the audit) is Levee's, on purpose: each is what holds isolation, and none has a 
   open; the unit of work holds it for a versioned operation.
 - [Set-based writes held to an expected version](decisions/set-based-writes-held-to-a-version.md): open; the change is
   the aggregate's own method.
+- [TLS to the database refused unverified at start](decisions/database-tls-is-the-connection-strings.md): the connection
+  string's (`SSL Mode=VerifyFull;Root Certificate=...`), where the hosting's way in is known.
 - [A transaction opened lazily](decisions/transaction-opened-lazily.md): open; [benchmarks](benchmarks.md) measure what
   one costs today.

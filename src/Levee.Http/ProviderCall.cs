@@ -42,6 +42,7 @@ internal sealed partial class ProviderCall
         activity?.SetTag("levee.provider", provider.Name);
         activity?.SetTag("levee.provider.action", action.Name);
         activity?.SetTag("levee.provider.call", Id);
+        activity?.SetTag("levee.provider.connection", request.Connection);
         if (operation is not null)
         {
             activity?.SetTag(Telemetry.Tag.Operation, operation);

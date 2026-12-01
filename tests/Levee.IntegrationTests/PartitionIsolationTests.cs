@@ -1,0 +1,122 @@
+using Levee.EntityFrameworkCore;
+using Levee.Oxbow;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Npgsql;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>A tenant's connection, shared by every mode of the tenant: its table isolated by the scope's partition.</summary>
+internal sealed class TenantLink
+{
+    public Guid Id { get; init; }
+
+    public required string Tenant { get; init; }
+}
+
+internal sealed class TenantLinksDb(DbContextOptions<TenantLinksDb> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<TenantLink>(e =>
+        {
+            e.ToTable("tenant_links");
+            e.Property(l => l.Id).HasColumnName("id");
+            e.Property(l => l.Tenant).HasColumnName("tenant");
+        });
+    }
+}
+
+/// <summary>A table isolated by the scope's partition, as the app's own role reaches it.</summary>
+public sealed class PartitionIsolationTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>Once per database: a table every mode of a tenant shares.</summary>
+    private async Task TablesAsync()
+    {
+        if (await postgres.CountAsync("select count(*) from pg_class where relname = 'tenant_links'") == 0)
+        {
+            await postgres.ExecuteAsync($"""
+                create table tenant_links (id uuid primary key, tenant text not null);
+                {LeveeSchema.PartitionIsolation("tenant_links", "tenant")}
+                """);
+        }
+    }
+
+    private async Task<object?> AsAppAsync(string scope, string sql, bool platform = false)
+    {
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        await using var transaction = await app.BeginTransactionAsync(Ct);
+        await using (var set = new NpgsqlCommand("select set_config('levee.scope', $1, true), set_config('levee.platform', $2, true)", app, transaction))
+        {
+            set.Parameters.Add(new NpgsqlParameter { Value = scope });
+            set.Parameters.Add(new NpgsqlParameter { Value = platform ? "on" : "" });
+            await set.ExecuteNonQueryAsync(Ct);
+        }
+        await using var run = new NpgsqlCommand(sql, app, transaction);
+        var answer = await run.ExecuteScalarAsync(Ct);
+        await transaction.CommitAsync(Ct);
+        return answer;
+    }
+
+    private static string NewTenant() => $"t{Guid.CreateVersion7():N}";
+
+    [Fact]
+    public async Task Every_subscope_of_a_partition_reads_and_writes_its_rows_and_no_other_scope_reaches_them()
+    {
+        await TablesAsync();
+        var (tenant, other) = (NewTenant(), NewTenant());
+        var (live, test) = (WorkScope.Partitioned(tenant, "live"), WorkScope.Partitioned(tenant, "test"));
+
+        await AsAppAsync(live, $"insert into tenant_links values (gen_random_uuid(), '{tenant}')");
+        await AsAppAsync(test, $"insert into tenant_links values (gen_random_uuid(), '{tenant}')");
+
+        string Count() => $"select count(*) from tenant_links where tenant = '{tenant}'";
+        Assert.Equal(2L, await AsAppAsync(live, Count()));
+        Assert.Equal(2L, await AsAppAsync(test, Count()));
+        Assert.Equal(2L, await AsAppAsync(tenant, Count()));
+        Assert.Equal(0L, await AsAppAsync(WorkScope.Partitioned(other, "live"), Count()));
+        Assert.Equal(0L, await AsAppAsync("", Count()));
+        Assert.Equal(2L, await AsAppAsync("", Count(), platform: true));
+        var stray = await Assert.ThrowsAsync<PostgresException>(() =>
+            AsAppAsync(WorkScope.Partitioned(other, "live"), $"insert into tenant_links values (gen_random_uuid(), '{tenant}')"));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, stray.SqlState);
+        var moved = await Assert.ThrowsAsync<PostgresException>(() => AsAppAsync(live, $"update tenant_links set tenant = '{other}' where tenant = '{tenant}'"));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, moved.SqlState);
+    }
+
+    [Fact]
+    public async Task A_partitioned_table_is_granted_as_its_policy_is_made_and_the_hosts_start_holds_it()
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        await AsAppAsync(WorkScope.Partitioned(tenant, "live"), $"insert into tenant_links values (gen_random_uuid(), '{tenant}')");
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddDbContext<TenantLinksDb>(o => o.UseNpgsql(postgres.App));
+        // No catalog: its versioned operations name roots this context doesn't map, which start would refuse first.
+        builder.Services.AddLeveePostgres<TenantLinksDb>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        using var host = builder.Build();
+
+        await host.StartAsync(Ct);
+        await using var scope = host.Services.CreateAsyncScope();
+        await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+            .BeginAsync(new WorkScope(WorkScope.Partitioned(tenant, "test"), ReadOnly: true), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
+        var seen = await scope.ServiceProvider.GetRequiredService<TenantLinksDb>().Set<TenantLink>().CountAsync(Ct);
+        await host.StopAsync(Ct);
+
+        Assert.Equal(1, seen);
+        foreach (var privilege in new[] { "select", "insert", "update", "delete" })
+        {
+            Assert.Equal("True", await postgres.TextAsync("select has_table_privilege('app', 'tenant_links', $1)", privilege));
+        }
+        Assert.Equal("False", await postgres.TextAsync("select has_table_privilege('app', 'tenant_links', 'truncate')"));
+    }
+}

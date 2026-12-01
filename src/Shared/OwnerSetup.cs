@@ -24,17 +24,9 @@ internal static partial class OwnerSetup
     /// <summary>The development password of every role a test or dev makes: its database is reached only from the machine it runs on.</summary>
     public const string Password = "levee";
 
-    /// <summary>Each role made where it isn't, and held where it is to what the app's roles may be; PUBLIC's defaults revoked.</summary>
-    public static string Roles(params string[] roles) => string.Concat(roles.Select(role => $"""
-        do $levee$ begin
-          if not exists (select from pg_catalog.pg_roles where rolname = '{Identifier(role)}') then create role {role}; end if;
-        end $levee$;
-        alter role {role} login password '{Password}' nosuperuser nobypassrls nocreaterole nocreatedb;
-
-        """)) + """
-        revoke create on schema public from public;
-        do $levee$ begin execute format('revoke temporary on database %I from public', current_database()); end $levee$;
-        """;
+    /// <summary>Each role as production's owner makes it (<c>LeveeSchema.Roles</c>), with the development password.</summary>
+    public static string Roles(params string[] roles) =>
+        EntityFrameworkCore.LeveeSchema.Roles(roles) + string.Concat(roles.Select(role => $"alter role {Identifier(role)} password '{Password}';\n"));
 
     /// <summary>
     /// Levee's schema, as the app's first migration makes it (<c>AddLeveeSchema</c>, <c>dotnet levee db schema</c>): made where

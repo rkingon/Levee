@@ -256,6 +256,14 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ```
 
 ```text wrap
+… is sent as a vendor's form, and its member … is …, which isn't one value: a form-encoded body (application/x-www-form-urlencoded) is a record of the vendor's whose every member the provider's wire writes as one value, a field of the form, and a list, an object or a value a converter writes has no field to be. Fix: declare each member as text, a number, a boolean, an enum, a Guid or a date, named as the vendor names the field (internal sealed record <YourVendorForm>(string <YourField>)); a vendor that takes a nested body takes it as JSON, ProviderRequest.Post("<your-path>", <yourBody>)
+```
+
+```text wrap
+…'s read answers Error.Unavailable, which says the same call may succeed later, and every answer the read is handed came after Levee answered what's transient itself (a rate limit, a 408, a 5xx): a client's retry or a job's sends the same refusal again, and a billed action is billed for each. Fix: answer what the refusal is: input the vendor can't serve, Error.Validation("<your-area>.<your-reason>", "<your-message>"); a credential or an answer of the vendor's the platform didn't expect, reply.Unexpected("<your-reason>"); a wait the vendor names, Error.Unavailable("<your-area>.<your-reason>", "<your-message>", <yourRetryAfter>)
+```
+
+```text wrap
 … is held to its key, and the request it sends isn't written in the send with one: a request kept in a local, handed in or made elsewhere could carry none, and every send of it (Levee's retry, a job's, a process's next run, a run after a crash) would be a new act at the vendor. Fix: build the request in the send, its key on it, made of the action's own parameters: ….SendAsync(ProviderRequest.Post("<your-path>", <yourBody>).WithIdempotencyKey(<yourSendId>), ct); if it changes nothing at the vendor, declare it [ProviderAction("…", Acts.Reads)]
 ```
 

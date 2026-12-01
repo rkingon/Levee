@@ -414,6 +414,11 @@ internal static class CatalogDiff
                 {
                     Default(member.Default, current.Default, at);
                 }
+                // What it says of the member, never what the wire carries: nobody's reading of it changes.
+                if (member.Description != current.Description)
+                {
+                    Judge($"{at}'s description {(current.Description is null ? "is gone" : member.Description is null ? "is new" : "changed")}", _ => null, "");
+                }
                 Compare(member.Type, current.Type, at);
             }
             foreach (var added in y.Members.Where(m => !before.Contains(m.Name)))

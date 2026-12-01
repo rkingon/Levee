@@ -133,6 +133,10 @@ conventions do by default: a job runs at least once, maybe long after, each atte
 as the request's children its retries would stretch a trace that ended when the request did. The link is how a backend
 shows "enqueued by". The trace is no part of a unique job's key, so the same work enqueued from two requests is one job.
 
+Oxbow's own spans, which Levee enlists, tell a failure as Levee's do: as each stops, its status keeps its code and loses
+the exception's text Oxbow wrote there (an operation's refusal, a constraint quoting the value it refused), as a
+request's span does.
+
 A process's run is a span of its own, named by its input's type (`levee.process` its full name) and linked to the
 operation that started it; every step it sends is a child of the run.
 
@@ -209,7 +213,8 @@ record, and every other call's is observed, from the same observation its span a
   replacement span, ASP.NET Core's native tags and a host with no `/ops`, and fails if any exported span holds a value the
   request carried or an attribute outside the allowlist. `TelemetryTests` in `Levee.Tests` holds each attribute, the
   status of a refusal and of a bug, and a metric tagged only with declared codes; in `Levee.IntegrationTests`, the
-  transaction's outcome as Postgres answers COMMIT, a job's and a process's links, and the demo above.
+  transaction's outcome as Postgres answers COMMIT, a job's and a process's links, the demo above, and that no failed
+  job's text reaches a span of Levee's or Oxbow's.
 
 ## Your choice
 
@@ -226,3 +231,5 @@ under their own retention.
   `ShouldListenTo` to a comparison of the source's name.
 - [Client addresses on the request's span](decisions/request-span-attribute-allowlist.md): no opt-in; read them where the
   proxy and the access log keep them.
+- [Exception text, trace headers and baggage beyond Levee's spans](decisions/telemetry-beyond-levees-spans.md): the
+  exporter's configuration, the app's; Levee's spans and those it enlists carry no exception text.

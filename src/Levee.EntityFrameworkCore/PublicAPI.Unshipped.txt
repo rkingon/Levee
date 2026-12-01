@@ -1,1 +1,4 @@
 #nullable enable
+static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableScopePartitionIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
+static Levee.EntityFrameworkCore.LeveeSchema.PartitionIsolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!
+static Levee.EntityFrameworkCore.LeveeSchema.Roles(params string![]! roles) -> string!

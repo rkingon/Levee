@@ -26,6 +26,7 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         Action<OxbowOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(services);
+        OxbowSpans.Listen();
         // Enqueuing alone needs no jobs role: Oxbow reads its schema's version on the app's, and runs nothing.
         services.AddKeyedSingleton(LeveeOxbow.JobsDataSource, (sp, _) => Connected(jobs, sp));
         services.AddSingleton(new LeveeOxbowRoles(Works: jobs is not null));
@@ -451,7 +452,7 @@ internal static class Run
         var principal = services.GetServices<IJobPrincipals>().FirstOrDefault() is { } restore ? await restore.RestoreAsync(job, ct) : job;
         // It runs as whoever asked for it, where they were: a lookup that now finds them elsewhere (a session switched tenant)
         // doesn't move the queued work there.
-        return principal.Subject == subject ? principal : throw new JobCancelException($"Restored as {principal.Subject}, not {subject}, who {asked} it.");
+        return principal.Subject == subject ? principal : throw new JobCancelException($"Restored as another subject than the one who {asked} it.");
     }
 
     public static async Task ProcessAsync(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, ILogger log,
@@ -583,10 +584,12 @@ internal static class Run
     /// <summary>
     /// What Oxbow is told of a job whose operation failed: a refusal is final; a transient failure is retried, after the cause's
     /// own wait when it names one, since its writes in the platform rolled back and what it did outside is harmless to repeat.
+    /// Told by its code and trace alone: Oxbow writes the exception's message into its span's status, before any listener of
+    /// Levee's can take it off, and a failure's message is whatever the handler wrote (a value it refused, a person's name).
     /// </summary>
     internal static Exception Ending(Error error)
     {
-        var refusal = $"{error.Code}: {error.Message}";
+        var refusal = error.Trace is { } trace ? $"{error.Code} (trace {trace})" : error.Code;
         return error switch
         {
             { Transient: false } => new JobCancelException(refusal),

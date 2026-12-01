@@ -88,6 +88,29 @@ public sealed class ContractShapeTests
     }
 
     [Fact]
+    public async Task A_members_own_description_is_in_its_contract_and_one_without_has_none()
+    {
+        var output = await Probe.CompileAsync("Contracts", """
+            using System.ComponentModel;
+            using Levee;
+            namespace App;
+            public static class Terms
+            {
+                public const string LastName = "Surname as on record.";
+            }
+            [Operation("people.find", "member", Platform = true)]
+            public sealed record FindPerson([property: Description(Terms.LastName)] string LastName, [property: Description("")] string Nickname, string Unlisted) : IOperation<int>;
+            """, "App", GeneratorTests.Levee);
+
+        Assert.Empty(output.Errors);
+        Assert.Contains(Compact("""
+            [{ "name": "lastName", "type": "string", "description": "Surname as on record." },
+             { "name": "nickname", "type": "string" },
+             { "name": "unlisted", "type": "string" }]
+            """), Contract(output, "App.FindPerson"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_byte_array_is_named_as_the_base64_string_the_wire_writes_and_any_other_array_as_a_list()
     {
         var output = await Probe.CompileAsync("Contracts", """

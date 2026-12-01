@@ -31,6 +31,15 @@ public static class OwnerWork
         }
         // end-snippet
 
+        // begin-snippet: tool-roles
+        // The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
+        // row-level security, no making roles or databases. Their passwords are the Tool's to set from its secrets.
+        await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs), connection))
+        {
+            await roles.ExecuteNonQueryAsync(ct);
+        }
+        // end-snippet
+
         // begin-snippet: tool-grants
         // Levee's grants reset the app's role to its allow-list, so Oxbow's follow them, in the same transaction: both hold, or
         // neither. Each is the Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool
