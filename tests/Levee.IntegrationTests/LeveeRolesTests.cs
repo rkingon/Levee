@@ -23,6 +23,7 @@ public sealed class LeveeRolesTests(PostgresFixture postgres) : IClassFixture<Po
                 "select concat_ws('|', rolcanlogin, rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication) from pg_roles where rolname = $1", role));
         }
         Assert.Equal("False", await postgres.TextAsync("select has_schema_privilege('public', 'public', 'create')"));
+        Assert.Equal("False", await postgres.TextAsync("select has_schema_privilege('public', 'public', 'usage')"));
         Assert.Equal("False", await postgres.TextAsync("select has_database_privilege('public', current_database(), 'temporary')"));
         var owner = await postgres.TextAsync("select current_user");
         var refused = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.Roles(owner)));

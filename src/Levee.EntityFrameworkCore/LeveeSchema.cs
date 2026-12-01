@@ -591,8 +591,8 @@ public static class LeveeSchema
     /// The app's login roles (the runtime role, the jobs role, a drain's), made where they aren't, as logins with no
     /// password, and held where they are to what Levee's grants and the Host's start accept: no superuser, no bypassing
     /// row-level security, no making roles or databases, no replication. PUBLIC's defaults that reach the app's schema are
-    /// revoked (<c>create</c> on <c>public</c>, <c>temporary</c> on the database). Run by the owner before the grants, each
-    /// deploy: safe to run again. Each role's password, or the hosting's own way in (an IAM token), is the Tool's to set
+    /// revoked (<c>create</c> and <c>usage</c> on <c>public</c>, <c>temporary</c> on the database), so a login Levee's grants
+    /// don't name can't use <c>public</c> at all. Run by the owner before the grants, each deploy: safe to run again. Each role's password, or the hosting's own way in (an IAM token), is the Tool's to set
     /// from its secrets: Levee never holds one.
     /// </summary>
     public static string Roles(params string[] roles)
@@ -630,7 +630,7 @@ public static class LeveeSchema
             end $levee$;
 
             """)) + """
-            revoke create on schema public from public;
+            revoke create, usage on schema public from public;
             do $levee$ begin execute format('revoke temporary on database %I from public', current_database()); end $levee$;
             """;
     }
