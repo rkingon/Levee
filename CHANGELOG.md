@@ -32,6 +32,16 @@ break on, recorded with `dotnet levee catalog --write`.
   platform's), by the app's id for it. A billed send's record keeps it, and the call's span tags it
   `levee.provider.connection`. One named by a value the request also sends (a header, a scheme's token, its query, its
   key, a form's field) is refused before anything is recorded or sent.
+- `ProviderCredential` and `ProviderRequest.WithCredential(credential)`: a credential chosen per call (a tenant's own
+  key), made at the adapter's edge as `Bearer(connection, token)`, `Header(connection, name, value)` or
+  `Query(connection, name, value)`. Sent where the vendor reads it, on every attempt, and nowhere else; it prints as its
+  connection alone, and a billed send's record names the connection. A header set by hand where it goes, or a second
+  connection on the request, is refused before anything is sent.
+
+### Levee.Oxbow
+- Oxbow's spans keep their status's code alone as each stops: the exception message Oxbow wrote there for an errored job
+  or a failed enqueue (an operation's refusal, a constraint quoting a value) no longer reaches an exporter, by a listener
+  made as `AddLeveeOxbow` registers Oxbow, before any exporter.
 
 ### Levee.EntityFrameworkCore
 - `EnableScopePartitionIsolation(table, column)` (`LeveeSchema.PartitionIsolation`): a table every subscope of one
@@ -46,6 +56,11 @@ break on, recorded with `dotnet levee catalog --write`.
 ### Levee.Analyzers
 - LEVEE023 holds `ProviderRequest.PostForm`'s record as a vendor's body, and each of its members to one value: text, a
   number, a boolean, an enum, a `Guid` or a date (`VendorBodies.FormValue`, shared with the client's check).
+- LEVEE023 refuses `Error.Unavailable(code, message)` (or `Error.Of(ErrorKind.Unavailable, ...)`) made in an action's
+  read: what the read is handed came after Levee answered what's transient, so a vendor's refusal is `Validation` or
+  `reply.Unexpected(...)`, and only a wait the vendor names is `Unavailable`, with it. An adapter that answered a key
+  refused, or input the vendor can't serve, as `Unavailable` no longer builds: its callers retried the same refusal, and
+  a billed action was billed for each.
 - The generator writes each contract member's `description` into the build's contract: its own `[Description]`, or its
   wire name's term in its assembly's vocabulary.
 
@@ -80,9 +95,17 @@ break on, recorded with `dotnet levee catalog --write`.
   [isolation by the scope's partition](docs/decisions/scope-isolated-by-partition.md),
   [a scope read in parts](docs/decisions/scope-read-in-parts.md),
   [a vocabulary's descriptions in the catalog and schemas](docs/decisions/vocabulary-describes-contract-members.md),
-  [the app's roles made by Levee](docs/decisions/app-roles-made-by-levee.md).
+  [the app's roles made by Levee](docs/decisions/app-roles-made-by-levee.md),
+  [a credential chosen per call](docs/decisions/per-call-credentials.md),
+  [a vendor's refusal never transient](docs/decisions/vendor-refusal-is-not-transient.md),
+  [no exception text on the spans Levee enlists](docs/decisions/telemetry-beyond-levees-spans.md).
 - Held: [a client-credentials token endpoint](docs/decisions/client-credentials-token-endpoint.md), in the Host, through
-  one internal operation that answers every refusal alike and in the same time.
+  one internal operation that answers every refusal alike and in the same time;
+  [an OAuth refresh is two sends](docs/decisions/oauth-refresh-is-two-sends.md);
+  [an adapter chosen per call](docs/decisions/adapter-chosen-per-call.md), a router of the app's over `IAdapters<TPort>`.
+- Open: [a list's items shown taking null](docs/decisions/catalog-list-items-take-null.md), what the wire accepts today.
+- Declined: [refusing unverified TLS to the database at start](docs/decisions/database-tls-is-the-connection-strings.md),
+  the connection string's.
 
 ## 0.0.1-alpha.6 (2026-11-30)
 

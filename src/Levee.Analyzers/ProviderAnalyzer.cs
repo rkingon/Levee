@@ -37,7 +37,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.RawHttp, Descriptors.WebIo, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.VendorForm,
-            Descriptors.KeyMissing,
+            Descriptors.VendorReadTransient, Descriptors.KeyMissing,
             Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyFresh, Descriptors.KeyRewritten, Descriptors.KeyShared, Descriptors.KeyCulture);
 
     public override void Initialize(AnalysisContext context)
@@ -63,6 +63,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             {
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnSend(c, client)), OperationKind.Invocation, OperationKind.MethodReference);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnBody(c, client)), OperationKind.Invocation);
+                start.RegisterOperationAction(c => Known.Unless(c, () => OnReadTransient(c, client)), OperationKind.Invocation);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnKey(c, client)), OperationKind.Invocation);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnKeyedSend(c, client)), OperationKind.Invocation);
                 start.RegisterSymbolAction(OnActions, SymbolKind.NamedType);
@@ -159,6 +160,35 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorForm, context.Operation.Syntax.GetLocation(), form.Name, member.Name,
                 member.Type.ToDisplayString()));
+        }
+    }
+
+    /// <summary>
+    /// <c>Error.Unavailable(code, message)</c>, or <c>Error.Of(ErrorKind.Unavailable, ...)</c>, made in the read an action
+    /// hands <c>SendAsync</c>: Levee answers what's transient before the read runs, so what the read is handed is the
+    /// vendor's answer, the same next time. A wait the vendor names (the overload with one) is the vendor's word, and held.
+    /// </summary>
+    private static void OnReadTransient(OperationAnalysisContext context, INamedTypeSymbol client)
+    {
+        var invocation = (IInvocationOperation)context.Operation;
+        var method = invocation.TargetMethod;
+        if (method.ContainingType.ToDisplayString() != "Levee.Error"
+            || !(method.Name == "Unavailable" && method.Parameters.Length == 2
+                || method.Name == "Of" && invocation.Arguments.FirstOrDefault()?.Value.ConstantValue is { HasValue: true, Value: 5 }))
+        {
+            return;
+        }
+        for (var at = invocation.Parent; at is not null; at = at.Parent)
+        {
+            if (at is IAnonymousFunctionOperation && Unwrapped(at.Parent) is var held
+                && (held is IDelegateCreationOperation { Parent: IArgumentOperation { Parameter.Name: "read", Parent: IInvocationOperation send } }
+                    && send.TargetMethod.Name == "SendAsync" && SymbolEqualityComparer.Default.Equals(send.TargetMethod.ContainingType.OriginalDefinition, client)))
+            {
+                var action = Caller(context.ContainingSymbol);
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorReadTransient, invocation.Syntax.GetLocation(),
+                    $"{action?.ContainingType?.Name}.{action?.Name}"));
+                return;
+            }
         }
     }
 

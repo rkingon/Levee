@@ -1,3 +1,10 @@
 #nullable enable
 Levee.Http.ProviderRequest.WithConnection(string! connection) -> Levee.Http.ProviderRequest!
 static Levee.Http.ProviderRequest.PostForm<TForm>(string! path, TForm form) -> Levee.Http.ProviderRequest!
+Levee.Http.ProviderCredential
+Levee.Http.ProviderCredential.Connection.get -> string!
+override Levee.Http.ProviderCredential.ToString() -> string!
+static Levee.Http.ProviderCredential.Bearer(string! connection, string! token) -> Levee.Http.ProviderCredential!
+static Levee.Http.ProviderCredential.Header(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!
+static Levee.Http.ProviderCredential.Query(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!
+Levee.Http.ProviderRequest.WithCredential(Levee.Http.ProviderCredential! credential) -> Levee.Http.ProviderRequest!

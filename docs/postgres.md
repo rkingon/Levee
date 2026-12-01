@@ -536,5 +536,7 @@ the audit) is Levee's, on purpose: each is what holds isolation, and none has a 
   open; the unit of work holds it for a versioned operation.
 - [Set-based writes held to an expected version](decisions/set-based-writes-held-to-a-version.md): open; the change is
   the aggregate's own method.
+- [TLS to the database refused unverified at start](decisions/database-tls-is-the-connection-strings.md): the connection
+  string's (`SSL Mode=VerifyFull;Root Certificate=...`), where the hosting's way in is known.
 - [A transaction opened lazily](decisions/transaction-opened-lazily.md): open; [benchmarks](benchmarks.md) measure what
   one costs today.

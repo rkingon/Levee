@@ -932,6 +932,22 @@ public Task<Result<AcmeToken>> TokenAsync(AcmeTokenRequest request, Cancellation
     auth.SendAsync<AcmeToken>(ProviderRequest.PostForm("oauth/token", request), ct);
 ```
 
+What an action's read (`SendAsync(request, read, ct)`) is handed came after Levee answered what's transient itself (a
+rate limit, a 408, a 5xx), so it's the vendor's answer, and the same answer next time. A read that answers
+`Error.Unavailable(code, message)` (or `Error.Of(ErrorKind.Unavailable, ...)`) calls it transient, so a client's retry
+and a job's send it again, and a billed action is billed for each. Only a wait the vendor names is transient, the
+overload with one.
+
+```csharp
+// Wrong: Acme refused the key; a retry is refused again, and billed again
+HttpStatusCode.Forbidden => Error.Unavailable("acme.refused", "Acme refused our key."),
+
+// Right: never transient, by what it is
+HttpStatusCode.Forbidden => reply.Unexpected("Acme refused our key"),
+HttpStatusCode.UnprocessableEntity => Error.Validation("acme.unserved", "Acme can't price that area."),
+HttpStatusCode.Accepted => Error.Unavailable("acme.pending", "Acme is still pricing it.", TimeSpan.FromSeconds(5)),
+```
+
 A vendor's SDK that builds its own transport isn't seen, so it isn't refused, and has none of this; one that asks to be
 handed an `HttpClient` is refused, since the client would be one of its own. The rule doesn't hold a vendor's types inside
 its adapter: Application can't reference an adapter (LEVEE002), so they can't leave it. Nor does it refuse a record that

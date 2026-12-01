@@ -281,21 +281,23 @@ it ([startup checks](reference/startup-checks.md#vendor-calls), [Postgres](postg
 #### Which connection it was made with
 
 An app whose tenants bring their own vendor credential (billed to the tenant) beside the platform's own sends each call
-with the one it chose, and the vendor bills each credential apart. The request names the connection by the app's id for
-it, `WithConnection`, and its record keeps that id, never the credential:
+with the one it chose, and the vendor bills each credential apart. A credential chosen per call fits no handler fixed
+where the client is registered, so the action takes it as a `ProviderCredential`, made at the adapter's edge from the
+connection the app chose (`ProviderCredential.Bearer(connectionId, token)`, `.Header(...)`, `.Query(...)`) and handed to
+`WithCredential`. It goes to the wire alone, on every attempt, prints as its connection alone, and the record keeps the
+connection's id, never the credential:
 
 <!-- snippet: provider-connection -->
 ```csharp
-// Authenticated per call, by the connection the app chose: its record names the connection, never its token.
+// Authenticated per call, by the connection the app chose: the credential goes to the wire alone, and the billed
+// send's record names its connection.
 [ProviderAction("prices.lookup", Acts.Reads, Billed = true)]
-public Task<Result<AcmePrice>> LookupAsync(string zip3, AcmeConnection connection, CancellationToken ct) =>
-    acme.SendAsync<AcmePrice>(ProviderRequest.Get($"lookups/{Uri.EscapeDataString(zip3)}")
-        .WithHeader("Authorization", $"Bearer {connection.Token}")
-        .WithConnection(connection.Id), ct);
+public Task<Result<AcmePrice>> LookupAsync(string zip3, ProviderCredential connection, CancellationToken ct) =>
+    acme.SendAsync<AcmePrice>(ProviderRequest.Get($"lookups/{Uri.EscapeDataString(zip3)}").WithCredential(connection), ct);
 ```
 <!-- end-snippet -->
 
-`BilledSend.Connection` reads it back, so the invoice for each credential is reconciled against the sends made with it;
+A request authenticated the provider's own way names a connection with `WithConnection(id)` instead. `BilledSend.Connection` reads it back, so the invoice for each credential is reconciled against the sends made with it;
 a send with none was made with the provider's own credentials, those its registration configures. The span says it too,
 `levee.provider.connection`. A connection named by a value the request also sends (a header, a scheme's token, its query,
 its key, a form's field) is refused before anything is recorded or sent: that's the credential, which the record would
@@ -342,6 +344,12 @@ A value the app's type refuses (a median price of zero) is the vendor breaking i
 would tell the caller their input was wrong. A refusal's text for people isn't the app's to repeat: map its code.
 
 ## Failures
+
+What an action's read is handed came after Levee answered what's transient itself, so it's the vendor's answer, and the
+same next time: a refusal of the caller's input is `Error.Validation`, a credential or an answer of the vendor's the
+platform didn't expect is `reply.Unexpected(...)` (never transient), and only a wait the vendor names is
+`Error.Unavailable(code, message, retryAfter)`. A read that answers `Unavailable` without one fails the build
+(LEVEE023): its caller's retries would send the same refusal again, and a billed action bill each.
 
 | What happened | Code | Kind | Transient |
 |---|---|---|---|
@@ -401,7 +409,8 @@ internal sealed class AcmeAuthApi(ProviderClient<AcmeAuthApi> auth)
         auth.SendAsync(ProviderRequest.PostForm("oauth/token", new AcmeTokenRequest("client_credentials", client.Id, client.Secret)), reply => reply.Status switch
         {
             HttpStatusCode.OK => reply.Read<AcmeToken>(),
-            HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized => Error.Unavailable("acme.client_refused", "Acme refused the connection's client id or secret."),
+            // A client refused is refused next time too: never transient, so no retry sends it again.
+            HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized => reply.Unexpected("Acme refused the connection's client id or secret"),
             _ => reply.Unexpected(),
         }, ct);
 }
@@ -423,6 +432,10 @@ internal static void AddAcmeAuth(IServiceCollection services, IConfiguration con
 }
 ```
 <!-- end-snippet -->
+
+A token the vendor refuses (a 401) is answered, and the adapter exchanges it again and sends once more: two sends,
+each recorded as one, the first answered 401. A vendor that bills no unauthenticated request is reconciled by
+`BilledSend.Status`, as any send it doesn't bill is.
 
 Every member of a form is one value: text, a number, a boolean, an enum, a `Guid` or a date. A list, a record, or a
 member a converter writes has no field to be, and LEVEE023 refuses it, as the client does before a send
@@ -522,6 +535,12 @@ handler, and which adapter serves the port (its setting). How the calls are sent
   a billed send's is Levee's ([above](#a-send-the-vendor-bills-for)).
 - [A secret handed to a vendor before the operation commits](decisions/secret-handover-as-a-job.md): a job, which commits
   with the operation.
+- [An OAuth token refreshed and sent again as one billed send](decisions/oauth-refresh-is-two-sends.md): two sends, each
+  recorded; the token's cache and its refresh are the adapter's.
+- [A vendor's key in its URL's path](decisions/per-call-credentials.md): built from the action's own text, which Levee
+  can't hold to the wire alone.
+- [An adapter chosen per call by mode and connection](decisions/adapter-chosen-per-call.md): a router of the app's over
+  `IAdapters<TPort>`.
 - Open: [a vendor's SDK that takes an `HttpClient`](decisions/vendor-sdk-that-takes-an-httpclient.md),
   [a vendor with no key for an action that acts, or one taking it in the body](decisions/vendor-without-a-header-idempotency-key.md),
   [an interrupted run of an External operation](decisions/interrupted-run-of-an-external-operation.md),

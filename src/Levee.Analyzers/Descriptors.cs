@@ -245,6 +245,10 @@ internal static class Descriptors
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} is sent as a vendor's form, and its member {1} is {2}, which isn't one value: " + VendorBodies.FormRefusal);
 
+    public static readonly DiagnosticDescriptor VendorReadTransient = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0}'s read answers Error.Unavailable, which says the same call may succeed later, and every answer the read is handed came after Levee answered what's transient itself (a rate limit, a 408, a 5xx): a client's retry or a job's sends the same refusal again, and a billed action is billed for each. Fix: answer what the refusal is: input the vendor can't serve, Error.Validation(\"<your-area>.<your-reason>\", \"<your-message>\"); a credential or an answer of the vendor's the platform didn't expect, reply.Unexpected(\"<your-reason>\"); a wait the vendor names, Error.Unavailable(\"<your-area>.<your-reason>\", \"<your-message>\", <yourRetryAfter>)");
+
     public static readonly DiagnosticDescriptor KeyMissing = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} is held to its key, and the request it sends isn't written in the send with one: a request kept in a local, handed in or made elsewhere could carry none, and every send of it (Levee's retry, a job's, a process's next run, a run after a crash) would be a new act at the vendor. Fix: build the request in the send, its key on it, made of the action's own parameters: {1}.SendAsync(ProviderRequest.Post(\"<your-path>\", <yourBody>).WithIdempotencyKey(<yourSendId>), ct); if it changes nothing at the vendor, declare it [ProviderAction(\"{2}\", Acts.Reads)]");

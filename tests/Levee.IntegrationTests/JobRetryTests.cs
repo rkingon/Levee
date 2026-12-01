@@ -90,6 +90,34 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal(2, Tries.Of[id]);
     }
 
+    /// <summary>
+    /// A job's failure is told by its kind and code, never its text: what a handler's error or an exception says (a value a
+    /// constraint quoted, a person's name) reaches no span Levee enlists, Oxbow's included, whatever exports them.
+    /// </summary>
+    [Fact]
+    public async Task A_failed_jobs_text_reaches_no_span_of_Levees_or_Oxbows()
+    {
+        var spans = new ConcurrentQueue<System.Diagnostics.Activity>();
+        using var listener = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = s => s.Name.StartsWith("Oxbow", StringComparison.Ordinal) || s.Name == LeveeTelemetry.ActivitySourceName,
+            Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) => System.Diagnostics.ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = spans.Enqueue,
+        };
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
+
+        await RunAsync(VendorWork.WriteThenWaitOnce, Guid.CreateVersion7());
+        await RunAsync(VendorWork.RefusedForGood, Guid.CreateVersion7());
+
+        Assert.Contains(spans, s => s.Source.Name.StartsWith("Oxbow", StringComparison.Ordinal) && s.Status == System.Diagnostics.ActivityStatusCode.Error);
+        var told = spans.SelectMany(s => new[] { s.StatusDescription ?? "" }.Concat(s.TagObjects.Select(t => $"{t.Value}"))
+            .Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}"))));
+        foreach (var text in new[] { "Try again shortly.", "It never will." })
+        {
+            Assert.All(told, t => Assert.DoesNotContain(text, t, StringComparison.Ordinal));
+        }
+    }
+
     [Fact]
     public async Task A_job_refused_for_good_is_cancelled_whatever_the_cleanup_of_what_ran_it_does()
     {

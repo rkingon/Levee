@@ -18,7 +18,8 @@ internal sealed class AcmeAuthApi(ProviderClient<AcmeAuthApi> auth)
         auth.SendAsync(ProviderRequest.PostForm("oauth/token", new AcmeTokenRequest("client_credentials", client.Id, client.Secret)), reply => reply.Status switch
         {
             HttpStatusCode.OK => reply.Read<AcmeToken>(),
-            HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized => Error.Unavailable("acme.client_refused", "Acme refused the connection's client id or secret."),
+            // A client refused is refused next time too: never transient, so no retry sends it again.
+            HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized => reply.Unexpected("Acme refused the connection's client id or secret"),
             _ => reply.Unexpected(),
         }, ct);
 }
@@ -31,19 +32,15 @@ internal sealed record AcmeToken(string AccessToken, int ExpiresIn);
 /// <summary>A connection's OAuth client, as the app keeps it: its id and secret rotate together.</summary>
 internal sealed record AcmeClient(string Id, string Secret);
 
-/// <summary>A connection the app chose for this call (a tenant's own, the platform's): its id, and the token it authenticates with.</summary>
-internal sealed record AcmeConnection(string Id, string Token);
-
 [Provider("acme_lookups", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class AcmeLookupsApi(ProviderClient<AcmeLookupsApi> acme)
 {
     // begin-snippet: provider-connection
-    // Authenticated per call, by the connection the app chose: its record names the connection, never its token.
+    // Authenticated per call, by the connection the app chose: the credential goes to the wire alone, and the billed
+    // send's record names its connection.
     [ProviderAction("prices.lookup", Acts.Reads, Billed = true)]
-    public Task<Result<AcmePrice>> LookupAsync(string zip3, AcmeConnection connection, CancellationToken ct) =>
-        acme.SendAsync<AcmePrice>(ProviderRequest.Get($"lookups/{Uri.EscapeDataString(zip3)}")
-            .WithHeader("Authorization", $"Bearer {connection.Token}")
-            .WithConnection(connection.Id), ct);
+    public Task<Result<AcmePrice>> LookupAsync(string zip3, ProviderCredential connection, CancellationToken ct) =>
+        acme.SendAsync<AcmePrice>(ProviderRequest.Get($"lookups/{Uri.EscapeDataString(zip3)}").WithCredential(connection), ct);
     // end-snippet
 }
 

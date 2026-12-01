@@ -26,6 +26,7 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         Action<OxbowOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(services);
+        OxbowSpans.Listen();
         // Enqueuing alone needs no jobs role: Oxbow reads its schema's version on the app's, and runs nothing.
         services.AddKeyedSingleton(LeveeOxbow.JobsDataSource, (sp, _) => Connected(jobs, sp));
         services.AddSingleton(new LeveeOxbowRoles(Works: jobs is not null));

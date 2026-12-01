@@ -18,9 +18,10 @@ public sealed class ProviderRequest
     private readonly KeyValuePair<string, string>[] _headers;
     private readonly string? _key;
     private readonly string? _connection;
+    private readonly ProviderCredential? _credential;
 
     private ProviderRequest(HttpMethod method, string path, object? body, Type? bodyType, bool form, KeyValuePair<string, string>[] query,
-        KeyValuePair<string, string>[] headers, string? key, string? connection)
+        KeyValuePair<string, string>[] headers, string? key, string? connection, ProviderCredential? credential = null)
     {
         _method = method;
         _path = path;
@@ -31,6 +32,7 @@ public sealed class ProviderRequest
         _headers = headers;
         _key = key;
         _connection = connection;
+        _credential = credential;
     }
 
     public static ProviderRequest Get(string path) => new(HttpMethod.Get, Relative(path), null, null, false, [], [], null, null);
@@ -65,7 +67,7 @@ public sealed class ProviderRequest
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(value);
-        return new(_method, _path, _body, _bodyType, _form, [.. _query, new(name, value)], _headers, _key, _connection);
+        return new(_method, _path, _body, _bodyType, _form, [.. _query, new(name, value)], _headers, _key, _connection, _credential);
     }
 
     /// <summary>The same request with a header of the vendor's (a version, a request's id), never logged.</summary>
@@ -73,7 +75,7 @@ public sealed class ProviderRequest
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(value);
-        return new(_method, _path, _body, _bodyType, _form, _query, [.. _headers, new(name, value)], _key, _connection);
+        return new(_method, _path, _body, _bodyType, _form, _query, [.. _headers, new(name, value)], _key, _connection, _credential);
     }
 
     /// <summary>
@@ -85,7 +87,7 @@ public sealed class ProviderRequest
     public ProviderRequest WithIdempotencyKey(string key)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        return new(_method, _path, _body, _bodyType, _form, _query, _headers, key, _connection);
+        return new(_method, _path, _body, _bodyType, _form, _query, _headers, key, _connection, _credential);
     }
 
     /// <summary>
@@ -97,7 +99,24 @@ public sealed class ProviderRequest
     public ProviderRequest WithConnection(string connection)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connection);
-        return new(_method, _path, _body, _bodyType, _form, _query, _headers, _key, connection);
+        return _credential is null
+            ? new(_method, _path, _body, _bodyType, _form, _query, _headers, _key, connection)
+            : throw new InvalidOperationException("The request's credential names its connection already: send it WithCredential alone.");
+    }
+
+    /// <summary>
+    /// The same request authenticated by <paramref name="credential"/>, chosen for this call (a tenant's own, the platform's):
+    /// sent where the vendor reads it, never logged, and its connection named on a billed send's record as
+    /// <see cref="WithConnection"/> names one.
+    /// </summary>
+    public ProviderRequest WithCredential(ProviderCredential credential)
+    {
+        ArgumentNullException.ThrowIfNull(credential);
+        if (_connection is not null || _credential is not null)
+        {
+            throw new InvalidOperationException("A request is sent with one connection: name it WithCredential alone.");
+        }
+        return new(_method, _path, _body, _bodyType, _form, _query, _headers, _key, credential.Connection, credential);
     }
 
     private static ProviderRequest With<TBody>(HttpMethod method, string path, TBody body)
@@ -125,7 +144,14 @@ public sealed class ProviderRequest
     /// <param name="sendId">A billed send's id, sent in its action's <c>SendIdHeader</c> where it names one.</param>
     internal ProviderSnapshot Snapshot(Uri baseAddress, JsonSerializerOptions wire, ProviderAction action, string provider, Guid? sendId = null)
     {
-        var query = string.Join('&', _query.Select(q => $"{Uri.EscapeDataString(q.Key)}={Uri.EscapeDataString(q.Value)}"));
+        KeyValuePair<string, string>[] queried = _credential is { Place: CredentialPlace.Query } inQuery ? [.. _query, new(inQuery.Name, inQuery.Value)] : _query;
+        KeyValuePair<string, string>[] headers = _credential is { Place: CredentialPlace.Header } inHeader ? [.. _headers, new(inHeader.Name, inHeader.Value)] : _headers;
+        if (_credential is { } held && (_headers.Any(h => string.Equals(h.Key, held.Name, StringComparison.OrdinalIgnoreCase))
+            || (held.Place == CredentialPlace.Query && _query.Any(q => q.Key == held.Name))))
+        {
+            throw new InvalidOperationException($"{provider} {action.Name} sets {held.Name} by hand and sends its credential there too: send the credential alone.");
+        }
+        var query = string.Join('&', queried.Select(q => $"{Uri.EscapeDataString(q.Key)}={Uri.EscapeDataString(q.Value)}"));
         var target = new Uri(baseAddress, query.Length == 0 ? _path : $"{_path}{(_path.Contains('?', StringComparison.Ordinal) ? '&' : '?')}{query}");
         if (!ProviderSnapshot.OnOrigin(target, baseAddress))
         {
@@ -157,7 +183,7 @@ public sealed class ProviderRequest
         {
             throw new InvalidOperationException(ProviderChecks.ConnectionSent.Format(provider, action.Name));
         }
-        return new(_method, target, baseAddress, _headers, Keyed(action, provider), body, sent, _connection);
+        return new(_method, target, baseAddress, headers, Keyed(action, provider), body, sent, _connection);
     }
 
     /// <summary>
@@ -198,7 +224,7 @@ public sealed class ProviderRequest
     {
         bool Is(string value) => string.Equals(value, connection, StringComparison.Ordinal)
             || (value.LastIndexOf(' ') is var space and >= 0 && string.Equals(value[(space + 1)..], connection, StringComparison.Ordinal));
-        return _headers.Any(h => Is(h.Value)) || _query.Any(q => Is(q.Value)) || _key == connection
+        return _headers.Any(h => Is(h.Value)) || _query.Any(q => Is(q.Value)) || _key == connection || (_credential is { } credential && Is(credential.Value))
             || body?.Fields?.Any(f => Is(f.Value)) == true;
     }
 

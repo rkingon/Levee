@@ -280,6 +280,57 @@ public sealed class ProviderTests
         Assert.Contains(Raw(output), m => m.StartsWith(named, StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("HttpStatusCode.Forbidden => Error.Unavailable(\"acme.refused\", \"Acme refused our key.\"),")]
+    [InlineData("HttpStatusCode.UnprocessableEntity => Error.Of(ErrorKind.Unavailable, \"acme.unserved\", \"Acme can't serve that.\"),")]
+    public async Task A_read_that_answers_a_vendors_refusal_as_transient_is_refused(string arm)
+    {
+        var output = await Compile("Adapter", $$"""
+            [Provider("other")]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("quote", Acts.Reads, Billed = true)]
+                public Task<Result<Quote>> QuoteAsync(CancellationToken ct) =>
+                    other.SendAsync(ProviderRequest.Get("q"), reply => reply.Status switch
+                    {
+                        HttpStatusCode.OK => reply.Read<Quote>(),
+                        {{arm}}
+                        _ => reply.Unexpected(),
+                    }, ct);
+            }
+            """);
+
+        Assert.Contains(Raw(output), m => m.StartsWith("Other.QuoteAsync's read answers Error.Unavailable", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_read_that_answers_the_wait_the_vendor_names_or_a_refusal_for_good_and_an_adapter_unavailable_outside_it_are_held()
+    {
+        var output = await Compile("Adapter", """
+            [Provider("other")]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("quote", Acts.Reads, Billed = true)]
+                public Task<Result<Quote>> QuoteAsync(CancellationToken ct) =>
+                    other.SendAsync(ProviderRequest.Get("q"), reply => reply.Status switch
+                    {
+                        HttpStatusCode.OK => reply.Read<Quote>(),
+                        HttpStatusCode.Accepted => Error.Unavailable("acme.pending", "Acme is still pricing it.", TimeSpan.FromSeconds(5)),
+                        HttpStatusCode.UnprocessableEntity => Error.Validation("acme.unserved", "Acme can't price that."),
+                        HttpStatusCode.Forbidden => reply.Unexpected("Acme refused our key"),
+                        _ => reply.Unexpected(),
+                    }, ct);
+            }
+
+            public static class Routes
+            {
+                public static Error None() => Error.Unavailable("acme.unconfigured", "No connection serves this yet.");
+            }
+            """);
+
+        Assert.DoesNotContain(Raw(output), m => m.Contains("'s read answers Error.Unavailable", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task A_vendors_form_of_text_numbers_flags_enums_ids_and_dates_is_held()
     {

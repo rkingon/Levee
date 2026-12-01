@@ -125,6 +125,14 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
     public Task<Result<Quote>> ConnectedPriceAsync(string connection, string apiKey, CancellationToken ct) =>
         vendor.SendAsync<Quote>(ProviderRequest.Get("prices/p").WithHeader("Authorization", $"Bearer {apiKey}").WithConnection(connection), ct);
 
+    [ProviderAction("price.as", Acts.Reads, Billed = true)]
+    public Task<Result<Quote>> PriceAsAsync(ProviderCredential credential, CancellationToken ct) =>
+        vendor.SendAsync<Quote>(ProviderRequest.Get("prices/p").WithCredential(credential), ct);
+
+    [ProviderAction("price.as_and_keyed", Acts.Reads)]
+    public Task<Result<Quote>> PriceAsAndByHandAsync(ProviderCredential credential, CancellationToken ct) =>
+        vendor.SendAsync<Quote>(ProviderRequest.Get("prices/p").WithHeader("Authorization", "Bearer mine").WithCredential(credential), ct);
+
     [ProviderAction("token.connected", Acts.Reads, Billed = true)]
     public Task<Result<Token>> ConnectedExchangeAsync(TokenForm form, string connection, CancellationToken ct) =>
         vendor.SendAsync<Token>(ProviderRequest.PostForm("oauth/token", form).WithConnection(connection), ct);
@@ -1029,6 +1037,48 @@ public sealed class ProviderTests : IDisposable
         Assert.Equal(["conn-acme", null], ledger.Started.Select(s => s.Send.Connection));
         Assert.Equal("conn-acme", Assert.Single(spans, s => s.DisplayName == "vendor price.connected").GetTagItem("levee.provider.connection"));
         Assert.Null(Assert.Single(spans, s => s.DisplayName == "vendor price").GetTagItem("levee.provider.connection"));
+    }
+
+    [Fact]
+    public async Task A_credential_chosen_per_call_is_sent_on_every_attempt_names_its_connection_and_is_never_told()
+    {
+        var spans = new ConcurrentQueue<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = s => s.Name == "Levee",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = spans.Enqueue,
+        };
+        ActivitySource.AddActivityListener(listener);
+        var ledger = new Ledger(_transport);
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""").Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+        var vendor = Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger));
+        var tenants = ProviderCredential.Bearer("conn-acme", "token-mark");
+
+        await Charging(() => vendor.PriceAsAsync(tenants, Ct));
+        await Charging(() => vendor.PriceAsAsync(ProviderCredential.Query("conn-platform", "api_key", "query-mark"), Ct));
+
+        Assert.Equal(["Bearer token-mark", null], _transport.Sent.Select(s => s.Auth));
+        Assert.Equal("https://vendor.test/v1/prices/p?api_key=query-mark", _transport.Sent.Last().Uri.AbsoluteUri);
+        Assert.Equal(["conn-acme", "conn-platform"], ledger.Started.Select(s => s.Send.Connection));
+        Assert.Equal("conn-acme's credential", tenants.ToString());
+        var told = _logs.Written.Concat(spans.SelectMany(s => s.TagObjects.Select(t => $"{t.Value}").Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}")))));
+        Assert.All(told, t => Assert.DoesNotContain("-mark", t, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_credential_beside_one_set_by_hand_or_another_connection_is_refused_before_anything_is_sent()
+    {
+        var vendor = Vendor();
+        var credential = ProviderCredential.Bearer("conn-acme", "token");
+
+        var byHand = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.PriceAsAndByHandAsync(credential, Ct));
+        var named = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => vendor.PriceAsAsync(ProviderCredential.Bearer("same", "same"), Ct)));
+
+        Assert.Empty(_transport.Sent);
+        Assert.Contains("sets Authorization by hand and sends its credential there too", byHand.Message, StringComparison.Ordinal);
+        Assert.Contains("names its connection by a value it also sends", named.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => ProviderRequest.Get("a").WithCredential(credential).WithConnection("other"));
     }
 
     [Fact]
