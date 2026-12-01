@@ -16,9 +16,6 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     /// <summary>The provider's base address, which an action's path is under.</summary>
     public Uri Base => origin;
 
-    /// <summary>The headers its action set (<c>WithHeader</c>): never its credential's, its key's or its send id's.</summary>
-    public IReadOnlyList<KeyValuePair<string, string>> Headers => headers;
-
     /// <summary>The credential chosen for the call, or null for the provider's own, which its handlers add.</summary>
     public ProviderCredential? Credential => credential;
 

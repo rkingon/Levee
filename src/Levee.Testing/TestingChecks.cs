@@ -32,6 +32,10 @@ internal static class TestingChecks
         "No typed provider client names '{0}', whose wire is faked; {1}. "
         + "Fix: fake the wire of the provider its [Provider(\"name\")] names, composed as the app composes it.");
 
+    internal static readonly RunTimeCheck WireAmbiguous = new(Area,
+        "'{0}', whose wire is faked, is the provider of {1}: a fake of one would leave the other sending to the vendor itself. "
+        + "Fix: give each typed client a provider name of its own, [Provider(\"name\")], the name its calls are logged under.");
+
     internal static readonly RunTimeCheck WireTwice = new(Area,
         "{0}'s wire is faked twice. Fix: fake it once, and queue every answer on the VendorWire AddLeveeVendorWire returned.");
 

@@ -113,7 +113,8 @@ internal static class AcmePaySetup
 {
     [AdapterSetup]
     internal static void AddAcmePay(IServiceCollection services, IConfiguration configuration) =>
-        services.AddLeveeProvider<AcmePayApi>(http => http.BaseAddress = new Uri(configuration["AcmePay:Url"] ?? "https://pay.acme.example/"))
+        services.AddLeveeProvider<AcmePayApi>(http => http.BaseAddress = new Uri(configuration["AcmePay:Url"] ?? "https://pay.acme.example/"),
+                options => configuration.GetSection("AcmePay:Calls").Bind(options))
             .AddHttpMessageHandler(() => new AcmeKey(configuration["AcmePay:Key"]
                 ?? throw new InvalidOperationException("AcmePay:Key is Acme's payments key: set it wherever Providers:Payments is acme.")));
 }

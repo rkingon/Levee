@@ -5,7 +5,6 @@ using System.Text.Json;
 using Levee.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
-using Microsoft.Extensions.Options;
 
 namespace Levee.Testing;
 
@@ -47,7 +46,7 @@ public sealed class VendorWire
     /// as its <c>Retry-After</c> in seconds, and any other headers the vendor answers with.
     /// </summary>
     public VendorWire Answers(HttpStatusCode status, TimeSpan? retryAfter = null, IReadOnlyDictionary<string, string>? headers = null) =>
-        AnswersJson(status, "", retryAfter, headers);
+        Queue(status, null, retryAfter, headers);
 
     /// <summary>The next send is answered <paramref name="status"/> with one of the vendor's records, written as the provider's wire writes it.</summary>
     public VendorWire Answers<TRecord>(HttpStatusCode status, TRecord record)
@@ -65,11 +64,7 @@ public sealed class VendorWire
     public VendorWire AnswersJson(HttpStatusCode status, string json, TimeSpan? retryAfter = null, IReadOnlyDictionary<string, string>? headers = null)
     {
         ArgumentNullException.ThrowIfNull(json);
-        if (retryAfter is { } wait && (wait < TimeSpan.Zero || wait.Ticks % TimeSpan.TicksPerSecond != 0))
-        {
-            throw new ArgumentOutOfRangeException(nameof(retryAfter), wait, "A Retry-After is whole seconds, none or more.");
-        }
-        return Queue((_, _) => Task.FromResult(Answer(status, json, retryAfter, headers)));
+        return Queue(status, json, retryAfter, headers);
     }
 
     /// <summary>The next send never reaches the vendor's answer: the connection fails, as a transport's does.</summary>
@@ -100,6 +95,15 @@ public sealed class VendorWire
         return this;
     }
 
+    private VendorWire Queue(HttpStatusCode status, string? json, TimeSpan? retryAfter, IReadOnlyDictionary<string, string>? headers)
+    {
+        if (retryAfter is { } wait && (wait < TimeSpan.Zero || wait.Ticks % TimeSpan.TicksPerSecond != 0))
+        {
+            throw new ArgumentOutOfRangeException(nameof(retryAfter), wait, "A Retry-After is whole seconds, none or more.");
+        }
+        return Queue((_, _) => Task.FromResult(Answer(status, json, retryAfter, headers)));
+    }
+
     private VendorWire Queue(Func<ProviderCall, CancellationToken, Task<HttpResponseMessage>> answer)
     {
         lock (_lock)
@@ -114,9 +118,14 @@ public sealed class VendorWire
         return this;
     }
 
-    private static HttpResponseMessage Answer(HttpStatusCode status, string body, TimeSpan? retryAfter, IReadOnlyDictionary<string, string>? headers)
+    /// <param name="json">The body, or null for none: a bodyless answer carries no content type the test didn't queue.</param>
+    private static HttpResponseMessage Answer(HttpStatusCode status, string? json, TimeSpan? retryAfter, IReadOnlyDictionary<string, string>? headers)
     {
-        var response = new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        var response = new HttpResponseMessage(status);
+        if (json is not null)
+        {
+            response.Content = new StringContent(json, Encoding.UTF8, "application/json");
+        }
         if (retryAfter is { } wait)
         {
             response.Headers.RetryAfter = new RetryConditionHeaderValue(wait);
@@ -141,6 +150,11 @@ public sealed class VendorWire
         {
             _sent.Add(sent);
             answer = _answers.TryDequeue(out var next) ? next : _every;
+            if (_answers.Count == 0 && _every is null)
+            {
+                // Every answer queued has been given: EveryTime() now would revive one for sends nobody queued.
+                _last = null;
+            }
         }
         if (answer is null)
         {
@@ -153,15 +167,16 @@ public sealed class VendorWire
 }
 
 /// <summary>
-/// One send the wire was handed, as it reached it. What its action sent is read (its path, its query, its headers, its
-/// body); what authenticated it (the provider's handlers' headers, a credential chosen for the call) is only compared, so
-/// no assertion's message, and nothing this prints, holds a credential.
+/// One send the wire was handed, as it reached it. What arrived as its action sent it is read (its path, its query, its
+/// headers, its body); a value a handler of the provider's added, changed or appended to (its authentication, a credential
+/// chosen for the call) is only compared, so no assertion's message, and nothing this prints, holds a credential.
 /// </summary>
 public sealed class VendorSend
 {
     private readonly ProviderSnapshot _request;
     private readonly JsonSerializerOptions _wire;
     private readonly KeyValuePair<string, string>[] _wireHeaders;
+    private readonly Dictionary<string, string> _ownHeaders;
     private readonly Uri _sentTo;
 
     internal VendorSend(ProviderCall call, HttpRequestMessage request, string body)
@@ -169,15 +184,18 @@ public sealed class VendorSend
         _request = call.Request;
         _wire = call.Provider.Wire;
         _sentTo = request.RequestUri!;
-        _wireHeaders = [.. request.Headers.Concat(request.Content?.Headers ?? Enumerable.Empty<KeyValuePair<string, IEnumerable<string>>>())
-            .Select(h => new KeyValuePair<string, string>(h.Key, string.Join(", ", h.Value)))];
+        _wireHeaders = Headers(request);
+        using var prepared = _request.Message();
+        _ownHeaders = Headers(prepared)
+            .Where(h => _request.Credential is not { Place: CredentialPlace.Header } credential || !string.Equals(h.Key, credential.Name, StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(h => h.Key, h => h.Value, StringComparer.OrdinalIgnoreCase);
         Action = call.Action.Name;
         Operation = call.Operation;
         Attempt = call.Attempts;
         Method = request.Method;
         Body = body;
         var under = _request.Base.AbsolutePath;
-        var path = _request.Target.AbsolutePath;
+        var path = _sentTo.AbsolutePath;
         Path = path.StartsWith(under, StringComparison.Ordinal) ? path[under.Length..] : path;
     }
 
@@ -192,7 +210,7 @@ public sealed class VendorSend
 
     public HttpMethod Method { get; }
 
-    /// <summary>The path under the provider's base address, as it was sent (escaped): <c>prices/941</c>.</summary>
+    /// <summary>The path under the provider's base address, as it arrived (escaped): <c>prices/941</c>.</summary>
     public string Path { get; }
 
     /// <summary>The body as it was sent, or empty for none.</summary>
@@ -205,30 +223,35 @@ public sealed class VendorSend
     public string? Connection => _request.Connection;
 
     /// <summary>
-    /// A header its action set (<c>WithHeader</c>, its key's, its send id's), or Levee's own (<c>Accept</c>,
-    /// <c>Content-Type</c>); null when it was sent without it. One its action didn't set is its authentication's, compared
-    /// with <see cref="Carries(string, string)"/> and never read.
+    /// A header as it arrived, when it's what its action set (<c>WithHeader</c>, its key, its send id, Levee's own
+    /// <c>Accept</c> and <c>Content-Type</c>); null when it arrived without it. One a handler of the provider's added, changed
+    /// or appended to is its authentication's, compared with <see cref="Carries(string, string)"/> and never read.
     /// </summary>
     public string? Header(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         var sent = Sent(name);
-        if (sent is not null && !Own(name))
+        if (sent is not null && !(_ownHeaders.TryGetValue(name, out var own) && own == sent))
         {
             throw new InvalidOperationException(TestingChecks.WireCredentialRead.Format(name, Action, $"\"{name}\", expected"));
         }
         return sent;
     }
 
-    /// <summary>A value its action put in the query (<c>WithQuery</c>), unescaped; null when it put none of the name. A credential's is compared, never read.</summary>
+    /// <summary>
+    /// A query value as it arrived, unescaped, when it's what its action put there (<c>WithQuery</c>); null when it arrived
+    /// without it. One a handler added or changed, or a credential's, is compared, never read.
+    /// </summary>
     public string? Query(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        if (_request.Credential is { Place: CredentialPlace.Query } credential && credential.Name == name)
+        var sent = Queried(_sentTo, name);
+        var credential = _request.Credential is { Place: CredentialPlace.Query } inQuery && inQuery.Name == name;
+        if (sent is not null && (credential || Queried(_request.Target, name) != sent))
         {
-            throw new InvalidOperationException(TestingChecks.WireCredentialRead.Format(name, Action, "credential"));
+            throw new InvalidOperationException(TestingChecks.WireCredentialRead.Format(name, Action, credential ? "credential" : $"\"{name}\", expected"));
         }
-        return Queried(_request.Target, name);
+        return sent;
     }
 
     /// <summary>Whether it was sent with <paramref name="header"/> of exactly <paramref name="value"/>: an authentication's header compared, never printed.</summary>
@@ -260,11 +283,9 @@ public sealed class VendorSend
     /// <summary>What it was, never what it carried: its action, method and path, and which attempt.</summary>
     public override string ToString() => $"{Action} ({Method} {Path}, attempt {Attempt})";
 
-    private bool Own(string name) =>
-        name.Equals("Accept", StringComparison.OrdinalIgnoreCase) || name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)
-        || _request.Headers.Any(h => string.Equals(h.Key, name, StringComparison.OrdinalIgnoreCase))
-        || (_request.Key is { } key && string.Equals(key.Key, name, StringComparison.OrdinalIgnoreCase))
-        || (_request.SendId is { } id && string.Equals(id.Key, name, StringComparison.OrdinalIgnoreCase));
+    private static KeyValuePair<string, string>[] Headers(HttpRequestMessage request) =>
+        [.. request.Headers.Concat(request.Content?.Headers ?? Enumerable.Empty<KeyValuePair<string, IEnumerable<string>>>())
+            .Select(h => new KeyValuePair<string, string>(h.Key, string.Join(", ", h.Value)))];
 
     private string? Sent(string name) =>
         _wireHeaders.Where(h => string.Equals(h.Key, name, StringComparison.OrdinalIgnoreCase)).Select(h => h.Value).FirstOrDefault();
@@ -294,17 +315,18 @@ public static class VendorWireServiceCollectionExtensions
         }
         var wire = new VendorWire(provider);
         services.AddSingleton(wire);
-        services.AddSingleton<IConfigureOptions<HttpClientFactoryOptions>>(s => new WireAsPrimary(wire, s.GetServices<ProviderRegistration>()));
+        services.AddSingleton<IHttpMessageHandlerBuilderFilter>(s => new WireAsPrimary(wire, s.GetServices<ProviderRegistration>()));
         return wire;
     }
 }
 
 /// <summary>
-/// The wire set as the primary handler of its provider's client alone, as the factory builds it, so Levee's pipeline goes
-/// around it as it goes around .NET's own. A provider no typed client names is refused as the first client is made, before
-/// anything is sent to the vendor itself.
+/// The wire set as the primary handler of its provider's client alone, after every configuration of it has had its say (a
+/// <c>ConfigurePrimaryHttpMessageHandler</c> registered before or after it), so no transport of the app's sends what the
+/// test faked, and Levee's pipeline goes around it as it goes around .NET's own. A provider no typed client names, or two
+/// name, is refused as the client factory is made, before anything is sent.
 /// </summary>
-internal sealed class WireAsPrimary : IConfigureNamedOptions<HttpClientFactoryOptions>
+internal sealed class WireAsPrimary : IHttpMessageHandlerBuilderFilter
 {
     private readonly VendorWire _wire;
     private readonly string _client;
@@ -313,20 +335,24 @@ internal sealed class WireAsPrimary : IConfigureNamedOptions<HttpClientFactoryOp
     {
         var registered = providers.ToList();
         _wire = wire;
-        _client = registered.FirstOrDefault(p => p.Name == wire.Provider)?.ClientName
-            ?? throw new InvalidOperationException(TestingChecks.WireUnregistered.Format(wire.Provider,
-                registered.Count == 0 ? "none is registered" : $"those registered are {string.Join(", ", registered.Select(p => $"'{p.Name}'"))}"));
-    }
-
-    public void Configure(string? name, HttpClientFactoryOptions options)
-    {
-        if (name == _client)
+        _client = registered.Where(p => p.Name == wire.Provider).ToList() switch
         {
-            options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = new Handler(_wire));
-        }
+            [var one] => one.ClientName,
+            [] => throw new InvalidOperationException(TestingChecks.WireUnregistered.Format(wire.Provider,
+                registered.Count == 0 ? "none is registered" : $"those registered are {string.Join(", ", registered.Select(p => $"'{p.Name}'"))}")),
+            var several => throw new InvalidOperationException(TestingChecks.WireAmbiguous.Format(wire.Provider,
+                string.Join(" and ", several.Select(p => p.Client.FullName)))),
+        };
     }
 
-    public void Configure(HttpClientFactoryOptions options) => Configure(Options.DefaultName, options);
+    public Action<HttpMessageHandlerBuilder> Configure(Action<HttpMessageHandlerBuilder> next) => builder =>
+    {
+        next(builder);
+        if (builder.Name == _client)
+        {
+            builder.PrimaryHandler = new Handler(_wire);
+        }
+    };
 
     private sealed class Handler(VendorWire wire) : HttpMessageHandler
     {

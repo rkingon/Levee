@@ -267,6 +267,12 @@ Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchem
 …'s wire gives its last answer every time (EveryTime()), so an answer queued after it would come before that answer's repeats, not after. Fix: queue every other answer first, and EveryTime() on the last.
 ```
 
+### Wire ambiguous
+
+```text wrap
+'…', whose wire is faked, is the provider of …: a fake of one would leave the other sending to the vendor itself. Fix: give each typed client a provider name of its own, [Provider("name")], the name its calls are logged under.
+```
+
 ### Wire credential read
 
 ```text wrap

@@ -23,6 +23,7 @@ public sealed class AcmePaymentsTests : IAsyncDisposable
             ["Providers:Payments"] = "acme",
             ["AcmePay:Url"] = "https://pay.acme.test/",
             ["AcmePay:Key"] = "key-1",
+            ["AcmePay:Calls:RetryDelay"] = "00:00:00",
         }).Build();
         var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration);
         _acme = services.AddLeveeVendorWire("acme_pay");

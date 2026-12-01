@@ -462,10 +462,12 @@ no bug, so the span's status stays unset ([Telemetry](telemetry.md)).
 The vendor's wire is the one thing faked, and only its provider's: compose as the app does
 (`AddLeveeOperations(configuration)`), and fake the wire of the provider its typed client names,
 `services.AddLeveeVendorWire("acme_pay")` (`Levee.Testing`), which returns it to queue answers on and assert what it was
-sent. It's that provider's primary handler alone, so everything above it (the typed client, Levee's timeouts and
-retries, the provider's own handlers, the record's reading, the adapter's mapping) is what runs in production, and every
-other client (another vendor's, a token endpoint's) keeps its own. Set `RetryDelay` to zero in the test's configuration
-and the retries don't wait.
+sent. It's that provider's primary handler alone, set after every configuration of its client (a
+`ConfigurePrimaryHttpMessageHandler` of the app's never displaces it), so everything above it (the typed client, Levee's
+timeouts and retries, the provider's own handlers, the record's reading, the adapter's mapping) is what runs in
+production, and every other client (another vendor's, a token endpoint's) keeps its own. A provider no typed client
+names, or two do, is refused before anything is sent. Set `RetryDelay` to zero in the test's configuration and the
+retries don't wait.
 
 <!-- snippet: vendor-wire -->
 ```csharp
@@ -477,6 +479,7 @@ public AcmePaymentsTests()
         ["Providers:Payments"] = "acme",
         ["AcmePay:Url"] = "https://pay.acme.test/",
         ["AcmePay:Key"] = "key-1",
+        ["AcmePay:Calls:RetryDelay"] = "00:00:00",
     }).Build();
     var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration);
     _acme = services.AddLeveeVendorWire("acme_pay");
@@ -515,15 +518,16 @@ public async Task A_charge_Acme_failed_is_sent_again_under_its_one_key()
 ```
 <!-- end-snippet -->
 
-`Sent` is every attempt as it reached the wire: its `Action`, `Attempt`, `Method`, `Path` under the base address,
-`Query(name)`, `Header(name)`, `Body` and `Read<T>()` (the body read back as the vendor's record), its `Key`, its
-`Connection`, and the `Operation` it was sent under (`AdapterOperation.Name` inside `AdapterOperation.Enter()`). What
-its action sent is read; what authenticated it (the provider's handlers' headers, [a credential chosen per
-call](#which-connection-it-was-made-with)) is only compared, `Carries("Authorization", "Bearer key-1")` or
-`Carries(credential)`, so no assertion's message, and nothing the wire prints, holds a credential. A billed action's
-send, outside any operation there, is recorded by `services.AddLeveeBilledSendRecorder()`, which returns the recorder: assert its `Sends`, the
-record the app's database keeps in production (`generate adapter --billed` writes it so).
-`tests/Sample/Sample.Tests/TranslationTests.cs` is a test of an adapter.
+`Sent` is every attempt as it reached the wire: its `Action`, `Attempt`, `Method`, `Path` under the base address as it
+arrived, `Query(name)`, `Header(name)`, `Body` and `Read<T>()` (the body read back as the vendor's record), its `Key`,
+its `Connection`, and the `Operation` it was sent under (`AdapterOperation.Name` inside `AdapterOperation.Enter()`).
+What arrived as its action sent it is read; a value a handler of the provider's added, changed or appended to (its
+authentication, [a credential chosen per call](#which-connection-it-was-made-with)) is only compared,
+`Carries("Authorization", "Bearer key-1")` or `Carries(credential)`, so no assertion's message, and nothing the wire
+prints, holds a credential. A billed action's send, outside any operation there, is recorded by
+`services.AddLeveeBilledSendRecorder()`, which returns the recorder: assert its `Sends`, the record the app's database
+keeps in production (`generate adapter --billed` writes it so). `tests/Sample/Sample.Tests/TranslationTests.cs` is a
+test of an adapter.
 
 ## Scaffolding an adapter
 

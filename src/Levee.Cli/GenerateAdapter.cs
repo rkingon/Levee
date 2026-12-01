@@ -600,7 +600,6 @@ internal static partial class GenerateAdapter
 
         public string Test()
         {
-            var wire = "_" + Field;
             var usings = TestUsings
                 .Concat(port.Many || billed ? ["Levee"] : [])
                 .Concat(xunitImported ? [] : ["Xunit"])
@@ -633,7 +632,7 @@ internal static partial class GenerateAdapter
                     private readonly {{provider}} _services;
 
                     // Each send takes the next answer queued here, in order, and is kept to assert; a send with none left is thrown.
-                    private readonly {{Q("Levee.Testing.VendorWire")}} {{wire}};
+                    private readonly {{Q("Levee.Testing.VendorWire")}} _wire;
                 {{(billed ? $"\n    // What Levee recorded of each billed send: in memory, since the adapter is tested outside any operation.\n    private readonly {Q("Levee.Testing.BilledSendRecorder")} _billed;\n" : "")}}
                     public {{name}}Tests()
                     {
@@ -644,7 +643,7 @@ internal static partial class GenerateAdapter
                             ["{{name}}:Calls:RetryDelay"] = "00:00:00",
                         }).Build();
                         var services = new {{Q("Microsoft.Extensions.DependencyInjection.ServiceCollection")}}().AddLogging().AddLeveeOperations(configuration);
-                        {{wire}} = services.AddLeveeVendorWire({{Literal(AdapterName)}});{{(billed ? "\n        _billed = services.AddLeveeBilledSendRecorder();" : "")}}
+                        _wire = services.AddLeveeVendorWire({{Literal(AdapterName)}});{{(billed ? "\n        _billed = services.AddLeveeBilledSendRecorder();" : "")}}
                         _services = services.BuildServiceProvider();
                     }
 
@@ -671,14 +670,14 @@ internal static partial class GenerateAdapter
                         {
                             // The answer as {{name}}'s documentation shows it, for the arguments below, and what it means in the app's own type:
                             // red until both are written and the adapter maps the one to the other.
-                            {{wire}}.AnswersJson({{status}}.OK, "{}");
+                            _wire.AnswersJson({{status}}.OK, "{}");
                             {{m.Result}} expected = Unwritten<{{m.Result}}>({{Literal($"the {m.Result.Replace("global::", "", StringComparison.Ordinal)} {name}'s answer above means")}});
 
                             var answered = await AskAsync(port => port.{{m.Name}}({{arguments}}){{(m.ValueTask ? ".AsTask()" : "")}});
 
                             Assert.True(answered.IsSuccess, answered.Error?.Message);
                             Assert.Equal(expected, answered.Value);
-                            var sent = Assert.Single({{wire}}.Sent);
+                            var sent = Assert.Single(_wire.Sent);
                             Assert.Equal(({{Q("System.Net.Http.HttpMethod")}}.Get, {{Literal(Action(m))}}), (sent.Method, sent.Path));
                             Assert.True(sent.Carries("Authorization", "Bearer key-1"));{{(billed ? "\n            Assert.Equal(BilledOutcome.Answered, Assert.Single(_billed.Sends).Outcome);" : "")}}
                         }
@@ -1245,10 +1244,10 @@ internal static partial class GenerateAdapter
     [GeneratedRegex("""<ProjectReference\s+Include="([^"]+)"[^>]*>""")]
     private static partial Regex ProjectReference();
 
-    [GeneratedRegex("""<(?:PackageReference|ProjectReference)\s+Include="(?:[^"]*[/\\])?Levee\.Http(?:\.csproj)?"[^>]*>""")]
+    [GeneratedRegex("""<(?:PackageReference|ProjectReference)\b[^>]*?\sInclude="(?:[^"]*[/\\])?Levee\.Http(?:\.csproj)?"[^>]*>""")]
     private static partial Regex HttpReference();
 
-    [GeneratedRegex("""<(?:PackageReference|ProjectReference)\s+Include="(?:[^"]*[/\\])?Levee\.Testing(?:\.csproj)?"[^>]*>""")]
+    [GeneratedRegex("""<(?:PackageReference|ProjectReference)\b[^>]*?\sInclude="(?:[^"]*[/\\])?Levee\.Testing(?:\.csproj)?"[^>]*>""")]
     private static partial Regex TestingReference();
 
     [GeneratedRegex("""^(?<indent>[ \t]*)<PackageVersion\s+Include="Levee"\s+Version="(?<version>[^"]+)"\s*/>[ \t]*\n""", RegexOptions.Multiline)]

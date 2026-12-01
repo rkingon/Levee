@@ -232,7 +232,7 @@ public sealed class ScaffoldAdapterTests : IDisposable
 
         // Red, each step, until what only the vendor and the product know is written: the value the answer means,
         Assert.Contains("Write the HomePrice AcmePrices's answer above means.", await RedAsync(), StringComparison.Ordinal);
-        Edit("tests/App.Tests/AcmePricesTests.cs", """_acmePrices.AnswersJson(HttpStatusCode.OK, "{}");""", "_acmePrices.AnswersJson(HttpStatusCode.OK, \"\"\"{\"median\":412000}\"\"\");");
+        Edit("tests/App.Tests/AcmePricesTests.cs", """_wire.AnswersJson(HttpStatusCode.OK, "{}");""", "_wire.AnswersJson(HttpStatusCode.OK, \"\"\"{\"median\":412000}\"\"\");");
         Edit("tests/App.Tests/AcmePricesTests.cs", """HomePrice expected = Unwritten<HomePrice>("the HomePrice AcmePrices's answer above means");""", "HomePrice expected = new(412000m);");
         // the mapping,
         Assert.Contains("AcmePrices's answer isn't mapped into HomePrice yet.", await RedAsync(), StringComparison.Ordinal);

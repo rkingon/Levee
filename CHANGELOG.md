@@ -102,9 +102,11 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   `retryAfter` and other headers, `Unreachable()`, `TimesOut()`. A send with no answer left is thrown, naming the send;
   an answer repeats only when it says so, `.EveryTime()` on the last one queued, so a vendor down for the whole call is
   tested without counting its retries. `Sent` keeps each attempt (`VendorSend`: its action, attempt, method, path, query, headers, body, `Read<T>()`,
-  key, connection and operation); a header or query value that authenticated it is compared with `Carries(...)`, never
-  read, so nothing the wire prints holds a credential. A provider no typed client names, or a wire faked twice, is
-  refused, each a run-time check of its own.
+  key, connection and operation), its path and query as they arrived; a header or query value a handler added, changed or
+  appended to (its authentication, a per-call credential) is compared with `Carries(...)`, never read, so nothing the
+  wire prints holds a credential. The wire is set after every configuration of its provider's client, so an app's
+  `ConfigurePrimaryHttpMessageHandler` never displaces it. A provider no typed client names, or two do, or a wire faked
+  twice, is refused before anything is sent, each a run-time check of its own.
 
 ### Decisions
 - Built: [a form-encoded vendor body](docs/decisions/form-encoded-vendor-body.md),

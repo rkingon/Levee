@@ -952,7 +952,7 @@ there to write it with.
 - `Schema { get; init; } -> string!`: The schema Levee's objects are in, as production has them (`LeveeSchema.Create(schema)`): its grants follow.
 - `Sql { get; init; } -> string?`: SQL the owner runs after `LeveePostgresOptions.Migrate`: each table's isolation policy, seed rows.
 
-**`Levee.Testing.VendorSend`**: One send the wire was handed, as it reached it. What its action sent is read (its path, its query, its headers, its body); what authenticated it (the provider's handlers' headers, a credential chosen for the call) is only compared, so no assertion's message, and nothing this prints, holds a credential.
+**`Levee.Testing.VendorSend`**: One send the wire was handed, as it reached it. What arrived as its action sent it is read (its path, its query, its headers, its body); a value a handler of the provider's added, changed or appended to (its authentication, a credential chosen for the call) is only compared, so no assertion's message, and nothing this prints, holds a credential.
 
 - `Action { get; } -> string!`: The action sent, as its `[ProviderAction("name")]` names it.
 - `Attempt { get; } -> int`: The call's attempt it was, from 1: a retry is the same call's next.
@@ -960,12 +960,12 @@ there to write it with.
 - `Carries(Levee.Http.ProviderCredential! credential) -> bool`: Whether it was sent with `credential`, where the vendor reads it.
 - `Carries(string! header, string! value) -> bool`: Whether it was sent with `header` of exactly `value`: an authentication's header compared, never printed.
 - `Connection { get; } -> string?`: The connection of the credential chosen for the call (`WithCredential`), or null for the provider's own.
-- `Header(string! name) -> string?`: A header its action set (`WithHeader`, its key's, its send id's), or Levee's own (`Accept`, `Content-Type`); null when it was sent without it. One its action didn't set is its authentication's, compared with `VendorSend.Carries` and never read.
+- `Header(string! name) -> string?`: A header as it arrived, when it's what its action set (`WithHeader`, its key, its send id, Levee's own `Accept` and `Content-Type`); null when it arrived without it. One a handler of the provider's added, changed or appended to is its authentication's, compared with `VendorSend.Carries` and never read.
 - `Key { get; } -> string?`: The idempotency key it carried, in its action's key header, or null for an action that isn't keyed.
 - `Method { get; } -> System.Net.Http.HttpMethod!`
 - `Operation { get; } -> string!`: The operation whose handler sent it (`AdapterOperation.Name` inside `AdapterOperation.Enter`), or `(none)`.
-- `Path { get; } -> string!`: The path under the provider's base address, as it was sent (escaped): `prices/941`.
-- `Query(string! name) -> string?`: A value its action put in the query (`WithQuery`), unescaped; null when it put none of the name. A credential's is compared, never read.
+- `Path { get; } -> string!`: The path under the provider's base address, as it arrived (escaped): `prices/941`.
+- `Query(string! name) -> string?`: A query value as it arrived, unescaped, when it's what its action put there (`WithQuery`); null when it arrived without it. One a handler added or changed, or a credential's, is compared, never read.
 - `Read<T>() -> T!`
 
 **`Levee.Testing.VendorWire`**: One provider's wire, faked: its primary handler, beneath everything production runs above it (the typed client, Levee's timeouts and retries, the provider's own handlers, the record's reading, the adapter's mapping). Each send it's handed takes the next answer the test queued, in order, and is kept to assert. A send with no answer left is thrown, never answered: an answer that repeated unasked would stand in for a send nobody meant (a retry the test didn't count, a billed action sent twice), and the test would pass on an answer queued for another. One that's to repeat says so, `VendorWire.EveryTime`.
