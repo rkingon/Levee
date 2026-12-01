@@ -43,8 +43,8 @@ internal static partial class NewApp
             $"{name}.Host",
         ];
         var registration = shape.Composition
-            ? $"builder.Services.{register}(builder.Configuration);"
-            : Registration(name, shape).Body("builder.Services", "builder.Configuration", "");
+            ? $"builder.Services.{register}(builder.Configuration, builder.Environment);"
+            : Registration(name, shape).Body("builder.Services", "builder.Configuration", "builder.Environment", "");
         files[$"src/{name}.Host/Program.cs"] = $$"""
             {{Usings(name, usings)}}
             var builder = WebApplication.CreateBuilder(args);
@@ -115,11 +115,12 @@ internal static partial class NewApp
                 /// <summary>The registration every process of the app shares; each Host maps its own surfaces and makes its own principals.</summary>
                 public static class {{register[3..]}}Composition
                 {
-                    public static IServiceCollection {{register}}(this IServiceCollection services, IConfiguration configuration)
+                    public static IServiceCollection {{register}}(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
                     {
                         ArgumentNullException.ThrowIfNull(services);
                         ArgumentNullException.ThrowIfNull(configuration);
-                {{composition.Body("services", "configuration", "        ")}}
+                        ArgumentNullException.ThrowIfNull(environment);
+                {{composition.Body("services", "configuration", "environment", "        ")}}
                         return services;
                     }
                 }
@@ -149,14 +150,18 @@ internal static partial class NewApp
 
         if (shape.Tool)
         {
-            files[$"src/{name}.Tool/{name}.Tool.csproj"] = Project("Tool", references: [$"../{name}.Adapters/{name}.Adapters.csproj"], exe: true);
+            files[$"src/{name}.Tool/{name}.Tool.csproj"] = Project("Tool", references: [$"../{name}.Adapters/{name}.Adapters.csproj"],
+                packages: ["Microsoft.Extensions.Hosting"], exe: true);
             files[$"src/{name}.Tool/Program.cs"] = $$"""
+                using Levee.EntityFrameworkCore;
                 using Microsoft.EntityFrameworkCore;
+                using Microsoft.Extensions.Hosting;
                 using {{name}}.Adapters;
 
-                // Run as the database's owner, never the app's role: it creates and alters what the app's role may only use.
-                var owner = Environment.GetEnvironmentVariable("ConnectionStrings__Owner")
-                    ?? throw new InvalidOperationException("ConnectionStrings__Owner is required: the database's owner, which migrates.");
+                // Run as the database's owner (Postgres:Logins:owner), never the app's role: it creates and alters what the app's role
+                // may only use. Its host gives it the settings and the environment: verified TLS everywhere but Development.
+                var builder = Host.CreateApplicationBuilder(args);
+                await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
 
                 await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
                 await db.Database.MigrateAsync();
@@ -167,34 +172,32 @@ internal static partial class NewApp
     }
 
     /// <summary>The app's registration, as the Host or the Composition project writes it.</summary>
-    private static (string[] Usings, Func<string, string, string, string> Body) Registration(string name, NewAppShape shape) => (
+    private static (string[] Usings, Func<string, string, string, string, string> Body) Registration(string name, NewAppShape shape) => (
         [
             "Levee",
             "Levee.EntityFrameworkCore",
             "Levee.Generated",
             .. shape.Jobs ? ["Levee.Oxbow"] : Array.Empty<string>(),
             "Microsoft.EntityFrameworkCore",
-            .. shape.Composition ? ["Microsoft.Extensions.Configuration", "Microsoft.Extensions.DependencyInjection"] : Array.Empty<string>(),
+            .. shape.Composition ? ["Microsoft.Extensions.Configuration", "Microsoft.Extensions.DependencyInjection", "Microsoft.Extensions.Hosting"] : Array.Empty<string>(),
             "Npgsql",
             .. shape.Jobs ? ["Oxbow"] : Array.Empty<string>(),
             $"{name}.Adapters",
         ],
-        (services, configuration, indent) => string.Join("\n", ((string[])
+        (services, configuration, environment, indent) => string.Join("\n", ((string[])
         [
-            "// The app's role, which owns nothing and doesn't bypass row-level security" + (shape.Jobs ? "; the jobs role, which works Oxbow's queue and reaches" : "."),
-            .. shape.Jobs ? ["// none of the app's tables."] : Array.Empty<string>(),
-            "// Unset, the Host refuses to start, naming what sets them: dotnet levee dev, in Development.",
-            $"var postgres = {configuration}.GetConnectionString(\"Postgres\") ?? \"\";",
-            .. shape.Jobs ? [$"var jobs = {configuration}.GetConnectionString(\"Jobs\") ?? \"\";"] : Array.Empty<string>(),
-            "",
-            $"{services}.AddSingleton(_ => NpgsqlDataSource.Create(postgres));",
+            "// The app's role (Postgres:Logins:app), which owns nothing and doesn't bypass row-level security" + (shape.Jobs ? "; the jobs role" : "."),
+            .. shape.Jobs ? ["// (Postgres:Logins:jobs), which works Oxbow's queue and reaches none of the app's tables."] : Array.Empty<string>(),
+            "// Both on Postgres:Host, over verified TLS outside Development (Postgres:RootCertificate, the CA's path, where the server's",
+            "// certificate doesn't chain to the OS's trust store). Unset, the Host refuses to start, naming what sets them: dotnet levee dev.",
+            $"{services}.AddSingleton(_ => LeveeDataSource.Create({configuration}, {environment}, \"app\"));",
             $"{services}.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));",
             $"{services}.AddLeveeOperations({configuration});",
             $"{services}.AddLeveePostgres<AppDbContext>();",
             .. shape.Jobs
                 ? ["// Enqueues as the app's role, in the operation's transaction; works the default queue as the jobs role. A process that",
                    "// works no queue only enqueues, and runs none of its jobs.",
-                   $"{services}.AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs), o => o.Queues[\"default\"] = new QueueOptions {{ MaxWorkers = 10 }}).AddLeveeJobs();"]
+                   $"{services}.AddLeveeOxbow(_ => LeveeDataSource.Create({configuration}, {environment}, \"jobs\"), o => o.Queues[\"default\"] = new QueueOptions {{ MaxWorkers = 10 }}).AddLeveeJobs();"]
                 : Array.Empty<string>(),
             $"{services}.AddSingleton<IAccessPolicy, AccessPolicy>();",
         ]).Select(line => line.Length == 0 ? "" : indent + line)));

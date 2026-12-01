@@ -66,6 +66,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [Signing in while developing, before the app's identity provider is wired](#signing-in-while-developing-before-the-apps-identity-provider-is-wired) → `AddLeveeDevelopment()` on the Host, `AddLeveeDevelopmentSignIn(fields)` on a web, Development only
 - [Something from outside the application (data, a vendor, a store)](#something-from-outside-the-application-data-a-vendor-a-store) → `[Port]` on an interface in Application, `[Adapter("name")]` on each implementation
 - [State with rules of its own (an order, an account)](#state-with-rules-of-its-own-an-order-an-account) → an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port
+- [The app's database (the app's role, the jobs role, a Tool's owner), over verified TLS](#the-apps-database-the-apps-role-the-jobs-role-a-tools-owner-over-verified-tls) → `LeveeDataSource.Create(configuration, environment, "app")` where the app composes
 - [The app's own facts about an operation (which agent may call it, a feature it belongs to)](#the-apps-own-facts-about-an-operation-which-agent-may-call-it-a-feature-it-belongs-to) → an attribute of the app's own, marked `[OperationMetadata]`
 - [Who changed a record, and when](#who-changed-a-record-and-when) → `IAggregateHistory.OfAsync(id, ct)` in a handler
 - [Who may do what](#who-may-do-what) → the app's one `IAccessPolicy`, in Composition
@@ -238,7 +239,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### Product analytics: what every caller did, without instrumenting each screen
 
-- `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.ConnectionString = &lt;the drain role's>; o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is already an event, nothing tracked by hand for what an operation does; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. The company's staff are left out by their principal's SubjectKind.Operator in the drain's filter, never a flag of the app's own; a warehouse's drain is never filtered to declared events alone. Rename or leave one out with [ProductEvent] on the operation. ([Product events](../events.md))
+- `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is already an event, nothing tracked by hand for what an operation does; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. The company's staff are left out by their principal's SubjectKind.Operator in the drain's filter, never a flag of the app's own; a warehouse's drain is never filtered to declared events alone. Rename or leave one out with [ProductEvent] on the operation. ([Product events](../events.md))
 
 ### Script a page runs in the browser (a picker, a relative time, a menu)
 
@@ -264,6 +265,10 @@ this version's tag of https://github.com/rkingon/Levee.
 
 - `IAggregateRoot`: An aggregate: its root an IAggregateRoot in Domain, changed only through its own methods, loaded whole and saved through an IRepository&lt;TAggregate> port its adapter implements; a part that needs a table (a unique index, a key of its own) is a child row of its own table, held in one collection of the root (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()), its scope the root's; a value with no constraint of its own is a complex type on the root's row. ([Aggregates: You write](../aggregates.md#you-write))
 
+### The app's database (the app's role, the jobs role, a Tool's owner), over verified TLS
+
+- `LeveeDataSource`: LeveeDataSource.Create(configuration, environment, "app") where the app composes, one per login ("jobs" for AddLeveeOxbow, "owner" in a Tool), from Postgres:Host, Postgres:Database, Postgres:RootCertificate and Postgres:Logins:&lt;login>:Username/Password: SSL Mode=VerifyFull outside Development, never NpgsqlDataSource.Create from a connection string. ([Postgres & RLS: TLS to Postgres](../postgres.md#tls-to-postgres))
+
 ### The app's own facts about an operation (which agent may call it, a feature it belongs to)
 
 - `[OperationMetadata]`: An attribute of the app's own, marked [OperationMetadata] and put on the operation: captured into the catalog (descriptor.Get&lt;T>()), where the access policy and every projection read it. ([Operations & the pipeline: An operation](../operations.md#an-operation))
@@ -279,7 +284,7 @@ this version's tag of https://github.com/rkingon/Levee.
 ### Work after a commit (an email, a vendor call, an integration event)
 
 - `IJobs`: A job: IJobs.EnqueueAsync an operation from the handler, in its transaction, so it's queued only if the operation commits, and run at least once. Never a table or a loop of the app's own. ([Jobs & processes: Committed together](../jobs.md#committed-together))
-- `LeveeOxbowServiceCollectionExtensions`: AddLeveeOxbow(jobs, o => o.Queues["default"] = ...).AddLeveeJobs() where the app composes, jobs the jobs role's data source (ConnectionStrings:Jobs), never the app's: a process runs jobs only from the queues it works, and one that works none only enqueues, so every queue the app's jobs name is worked by some process. ([Jobs & processes: Which process works which queue](../jobs.md#which-process-works-which-queue))
+- `LeveeOxbowServiceCollectionExtensions`: AddLeveeOxbow(jobs, o => o.Queues["default"] = ...).AddLeveeJobs() where the app composes, jobs the jobs role's data source (LeveeDataSource.Create(configuration, environment, "jobs")), never the app's: a process runs jobs only from the queues it works, and one that works none only enqueues, so every queue the app's jobs name is worked by some process. ([Jobs & processes: Which process works which queue](../jobs.md#which-process-works-which-queue))
 
 ### Work that runs for minutes, or resumes where it stopped (an agent's turn, a backfill)
 

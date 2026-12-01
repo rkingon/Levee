@@ -292,7 +292,7 @@ The jobs role … reaches the app's tables (…), where Oxbow's worker needs onl
 ### No connection
 
 ```text wrap
-Oxbow's data source, …, has no database to connect to: its connection string is unset or names no server (…), so the Host doesn't start. Fix: in Development, run dotnet levee dev, which starts a Postgres for the app in Docker, migrates it as the owner and sets ConnectionStrings:Postgres and ConnectionStrings:Jobs for each Host it runs; elsewhere, set …, a login granted by what dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role> prints.
+Oxbow's data source, …, has no database to connect to: its connection string is unset or names no server (…), so the Host doesn't start. Fix: in Development, run dotnet levee dev, which starts a Postgres for the app in Docker, migrates it as the owner and sets the Postgres settings (Postgres:Host, Postgres:Logins:app, Postgres:Logins:jobs) for each Host it runs; elsewhere, set …, a login granted by what dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role> prints.
 ```
 
 ### No jobs role
@@ -304,13 +304,13 @@ Oxbow's data source connects as …, which isn't the jobs role: …. Fix: connec
 ### Worker is app
 
 ```text wrap
-Oxbow works the queue as …, the app's role, which only enqueues: its worker can't claim or finish a job. Fix: give AddLeveeOxbow a data source of the jobs role's own (AddLeveeOxbow(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Jobs")!), ...)), a login of its own granted by dotnet levee db grants <app_role> --jobs-role <jobs_role>.
+Oxbow works the queue as …, the app's role, which only enqueues: its worker can't claim or finish a job. Fix: give AddLeveeOxbow a data source of the jobs role's own (AddLeveeOxbow(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "jobs"), ...)), a login of its own (Postgres:Logins:jobs) granted by dotnet levee db grants <app_role> --jobs-role <jobs_role>.
 ```
 
 ### Works without jobs role
 
 ```text wrap
-This process works Oxbow's queue or periodic jobs (…) but was given no jobs role's data source: the app's role only enqueues. Fix: AddLeveeOxbow(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Jobs")!), o => ...) where the process works queues; AddLeveeOxbow(jobs: null) only where it works none.
+This process works Oxbow's queue or periodic jobs (…) but was given no jobs role's data source: the app's role only enqueues. Fix: AddLeveeOxbow(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "jobs"), o => ...) where the process works queues; AddLeveeOxbow(jobs: null) only where it works none.
 ```
 
 ## Postgres
@@ -348,7 +348,7 @@ This process works Oxbow's queue or periodic jobs (…) but was given no jobs ro
 ### No connection
 
 ```text wrap
-… has no database to connect to: its connection string is unset or names no server (…), so the Host doesn't start. Fix: in Development, run dotnet levee dev, which starts a Postgres for the app in Docker, migrates it as the owner and sets ConnectionStrings:Postgres (and ConnectionStrings:Jobs) for each Host it runs; elsewhere, set ConnectionStrings:Postgres to the app's role, which the owner makes with what dotnet levee db schema prints, the app's migrations and what dotnet levee db grants prints.
+… has no database to connect to: its connection string is unset or names no server (…), so the Host doesn't start. Fix: in Development, run dotnet levee dev, which starts a Postgres for the app in Docker, migrates it as the owner and sets the Postgres settings (Postgres:Host, Postgres:Logins:app, and Postgres:Logins:jobs with jobs) for each Host it runs; elsewhere, set Postgres:Host, Postgres:Database and Postgres:Logins:app to the app's role, read by LeveeDataSource.Create(configuration, environment, "app"), which the owner makes with what dotnet levee db schema prints, the app's migrations and what dotnet levee db grants prints.
 ```
 
 ### No guard
@@ -423,6 +423,40 @@ Row-level security doesn't hold what the app's role can read and write, so every
 …'s database couldn't be checked as the Host started (…), so what its role reaches is unknown, and the Host doesn't start. Fix: start the Host once its database is reachable and migrated, as the owner migrates it first (dotnet levee db schema, then the app's migrations and grants); a test migrates before it starts the Host (LeveePostgres.StartAsync).
 ```
 
+## Postgres TLS
+
+### No reason
+
+```text wrap
+The … login's data source is VerifiedElsewhere, but says nothing of what verifies it. Fix: name it, o.VerifiedElsewhere = "<YourReason>" (the proxy beside the process that verifies the server); where nothing does, set Postgres:RootCertificate instead and leave VerifiedElsewhere unset.
+```
+
+### Owner unverified
+
+```text wrap
+LeveeOwner.AcrossScopesAsync was handed a transaction whose connection isn't verified TLS (…), and LeveeDataSource.Create didn't make it, so nothing held it to the environment the Tool runs in. Fix: open the owner's connection from LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner").
+```
+
+### Unset
+
+```text wrap
+The database's settings for the login … aren't what LeveeDataSource.Create needs:…
+Each is read by its key, or by the environment variable after it (… for …). Fix: set each; Postgres:Logins:…:Password in the environment or the secret store the configuration reads (Secrets Manager, Key Vault), never in a committed appsettings file. In Development, dotnet levee dev sets them all for the Hosts and the Tool it runs.
+```
+
+### Untrusted
+
+```text wrap
+… couldn't verify the database server's certificate against …, so the Host doesn't start: … Fix: set Postgres:RootCertificate (Postgres__RootCertificate) to the path of the CA that signed the server's certificate (RDS: the global bundle, global-bundle.pem), or add that CA to the image's trust store.
+```
+
+### Unverified
+
+```text wrap
+Outside Development every connection to the database is verified TLS, and these aren't, so whoever answers at the database's address is taken for it:…
+Each is refused before anything connects. Fix: build each with LeveeDataSource.Create(configuration, environment, "<YourLogin>"), whose SSL Mode is VerifyFull, and set Postgres:RootCertificate (Postgres__RootCertificate) to the CA's path where the server's certificate doesn't chain to the OS's trust store (RDS: the global bundle, global-bundle.pem). Where something else verifies the server (a proxy beside the process), the data source says so, with why: LeveeDataSource.Create(configuration, environment, "<YourLogin>", o => o.VerifiedElsewhere = "<YourReason>").
+```
+
 ## Product events
 
 ### Filter ignored
@@ -452,7 +486,13 @@ A drain named … is registered already: each drain's cursor is its name's. Fix:
 ### No connection
 
 ```text wrap
-The drain … has no connection string, so it can't read the audit. Fix: set o.ConnectionString to the drain role's, a role of its own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).
+The drain … has no connection to the database, so it can't read the audit. Fix: set o.DataSource = sp => LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, "drain"), the drain role's (Postgres:Logins:drain), a role of its own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).
+```
+
+### Two connections
+
+```text wrap
+The drain … is given both o.ConnectionString and o.DataSource, so which it reads the audit on is unclear. Fix: keep o.DataSource (LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, "drain")) and remove o.ConnectionString.
 ```
 
 ## Security

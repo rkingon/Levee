@@ -44,7 +44,7 @@ public sealed class NewAppTests : IDisposable
         }
         Assert.Contains($"The same, without the questions:\n  dotnet tool exec Levee.Cli@{Version} new Acme.Billing --surface both --no-jobs --composition --web Site --no-build\n",
             output.ReplaceLineEndings("\n"), StringComparison.Ordinal);
-        Assert.Contains("builder.Services.AddAcmeBilling(builder.Configuration);", Read("Acme.Billing", "src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddAcmeBilling(builder.Configuration, builder.Environment);", Read("Acme.Billing", "src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("app.MapMcp(\"/mcp\");", Read("Acme.Billing", "src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(_dir, "Acme.Billing", "src", "Acme.Billing.Site", "Acme.Billing.Site.csproj")));
         Assert.DoesNotContain("Oxbow", Read("Acme.Billing", "src", "Acme.Billing.Composition", "AcmeBillingComposition.cs"), StringComparison.Ordinal);
@@ -124,7 +124,7 @@ public sealed class NewAppTests : IDisposable
         Assert.Contains("Jobs = true,", Read("Plain", "tests", "Plain.Tests", "PipelineFixture.cs"), StringComparison.Ordinal);
 
         var full = Read("Full", "src", "Full.Host", "Program.cs");
-        Assert.Contains("builder.Services.AddFull(builder.Configuration);", full, StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddFull(builder.Configuration, builder.Environment);", full, StringComparison.Ordinal);
         Assert.Contains("WithLeveeOperations(Authentication.Agent);", full, StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeOperations(Authentication.Principal);", full, StringComparison.Ordinal);
         Assert.DoesNotContain("Oxbow", full, StringComparison.Ordinal);

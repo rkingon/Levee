@@ -399,8 +399,11 @@ public sealed class CliTests : IDisposable
         Assert.Contains("request.Scope.Key", Read("Acme.Billing", "src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         // A process that works no queue only enqueues: the scaffold's own Host runs the jobs it inserts.
         var program = Read("Acme.Billing", "src", "Acme.Billing.Host", "Program.cs");
-        Assert.Contains("""AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs), o => o.Queues["default"] = new QueueOptions""", program, StringComparison.Ordinal);
-        Assert.Contains("GetConnectionString(\"Jobs\")", program, StringComparison.Ordinal);
+        Assert.Contains("""AddLeveeOxbow(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "jobs"), o => o.Queues["default"] = new QueueOptions""", program, StringComparison.Ordinal);
+        // Every data source from the settings, over verified TLS outside Development (LEVEE040): none from a connection string.
+        Assert.Contains("""builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));""", program, StringComparison.Ordinal);
+        Assert.DoesNotContain("NpgsqlDataSource.Create", program, StringComparison.Ordinal);
+        Assert.Contains("\"Postgres\": {", Read("Acme.Billing", "src", "Acme.Billing.Host", "appsettings.json"), StringComparison.Ordinal);
         // Telemetry with nothing to write: Levee's, Oxbow's and the request's, exported once an endpoint is named.
         foreach (var wired in new[] { "AddSource(LeveeTelemetry.ActivitySourceName, \"Oxbow\").AddAspNetCoreInstrumentation()",
             "AddMeter(LeveeTelemetry.MeterName, \"Oxbow\").AddAspNetCoreInstrumentation()", "builder.Configuration[\"OTEL_EXPORTER_OTLP_ENDPOINT\"]", "telemetry.UseOtlpExporter();" })
@@ -421,6 +424,7 @@ public sealed class CliTests : IDisposable
         var fixture = Read("Acme.Billing", "tests", "Acme.Billing.Tests", "PipelineFixture.cs");
         Assert.Contains("await LeveePostgres.StartAsync(", fixture, StringComparison.Ordinal);
         Assert.DoesNotContain("PostgreSqlBuilder", fixture, StringComparison.Ordinal);
+        Assert.Contains("foreach (var (key, value) in _postgres.Settings)", fixture, StringComparison.Ordinal);
         // Published from the start (ScaffoldCatalogTests proves it's what the build serves).
         Assert.Equal("health.ping", Assert.Single(CatalogFile.Parse(Read("Acme.Billing", "src", "Acme.Billing.Host", "catalog.json"), "catalog.json").Operations).Name);
     }

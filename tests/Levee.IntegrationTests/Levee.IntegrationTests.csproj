@@ -18,5 +18,6 @@
   <ItemGroup>
     <!-- dev's owner steps, as Levee.Testing and dotnet levee dev compile them. -->
     <Compile Include="../../src/Shared/OwnerSetup.cs" Link="OwnerSetup.cs" />
+    <Compile Include="../../src/Shared/PostgresTls.cs" Link="PostgresTls.cs" />
   </ItemGroup>
 </Project>

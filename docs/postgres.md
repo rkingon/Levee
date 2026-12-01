@@ -63,14 +63,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 ```
 <!-- end-snippet -->
 
-Registered in the Host by its options, over one data source connecting as the runtime role, with
-`AddLeveePostgres<AppDbContext>()` making it the unit of work ([the Host](operations.md#you-write)). With jobs, Oxbow
-works its queue on a second data source, the jobs role's (`ConnectionStrings:Jobs`), given to `AddLeveeOxbow`
-([Jobs](jobs.md#the-jobs-role)):
+Registered in the Host by its options, over one data source connecting as the runtime role, made from the app's
+Postgres settings by `LeveeDataSource.Create` ([TLS to Postgres](#tls-to-postgres)), with `AddLeveePostgres<AppDbContext>()`
+making it the unit of work ([the Host](operations.md#you-write)). With jobs, Oxbow works its queue on a second data
+source, the jobs role's (`LeveeDataSource.Create(..., "jobs")`), given to `AddLeveeOxbow` ([Jobs](jobs.md#the-jobs-role)):
 
 <!-- snippet: postgres-registration -->
 ```csharp
-builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Postgres")!)); // the runtime role, never the owner
+// The runtime role, never the owner: Postgres:Logins:app, on the server Postgres:Host names, over verified TLS outside Development.
+builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
 builder.Services.AddDbContext<AppDbContext>((services, options) => options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>()));
 ```
 <!-- end-snippet -->
@@ -190,8 +191,7 @@ runs the same for an app's own tests ([Testing](testing.md)).
 
 ## In development
 
-`dotnet levee dev` runs the setup above for a Host it starts in Development with no `ConnectionStrings:Postgres` of its
-own, by the steps `Levee.Testing` runs for a test, so development, the pipeline test and production's owner set a
+`dotnet levee dev` runs the setup above for a Host it starts in Development with no `Postgres:Host` of its own, by the steps `Levee.Testing` runs for a test, so development, the pipeline test and production's owner set a
 database up one way:
 
 - **The container:** Postgres 17 in Docker, named for the app (`levee-acme-billing-dev`), its data in a volume of that
@@ -200,7 +200,7 @@ database up one way:
 - **As its owner, every run:** the roles `app` and, with jobs, `jobs`, as `LeveeSchema.Roles` makes them (no superuser,
   no bypassing row-level security, owning nothing), PUBLIC's defaults revoked; Levee's schema made, or brought up to date (`Upgrade`) once it's there;
   Oxbow's tables installed, or migrated to the release's version; then the app's migrations, by its Tool
-  (`ConnectionStrings__Owner` set) or, without one, by `dotnet ef database update` with the owner's connection, only those
+  (`Postgres__Logins__owner__Username` and `__Password` set, with the server's) or, without one, by `dotnet ef database update` with the owner's connection, only those
   not yet applied; then the job table named and `db grants app --jobs-role jobs`. A step that's done is done again
   harmlessly, so a rerun brings the database up to the code. What the app's migrations or its Tool make (`AddLeveeSchema()`, `LeveeSchema.Create`,
   `LeveeJobsSchema.Create`, Oxbow's migrations) dev leaves to them.
@@ -209,18 +209,81 @@ database up one way:
   `LeveeJobsSchema.Create()`), as it must for production: the next `dev` applies it over what's there, which it keeps
   ([made again](#setup-as-the-owner)), with no `--reset-database`. Oxbow's own migrations from version 0
   (`OxbowSchema.GetMigrations(0)`) aren't safe to run again; `LeveeJobsSchema.Create()` is what a migration runs.
-- **Each Host** is given `ConnectionStrings__Postgres` as `app` and, with jobs, `ConnectionStrings__Jobs` as `jobs`, never
-  the owner. A Host with a connection string of its own (its appsettings, user secrets, launch profile or the
-  environment) keeps it, and `--no-database` provisions nothing. Docker missing or not running fails the run with the fix.
+- **Each Host** is given the server (`Postgres__Host`, `Postgres__Port`, `Postgres__Database`, and `Postgres__SslMode`
+  `Disable`, since the container speaks no TLS) and the logins `app` and, with jobs, `jobs`
+  (`Postgres__Logins__app__Username` and `__Password`), never the owner. A Host with a `Postgres:Host` of its own (its
+  appsettings, user secrets, launch profile or the environment) keeps its database, and `--no-database` provisions
+  nothing. A login its appsettings.json names that dev doesn't make (a separate context's, a drain's) is named for the
+  developer to set. Docker missing or not running fails the run with the fix.
 - **Isolation is the app's.** Which rows are a tenant's isn't something Levee can know, so dev never isolates or shares a
   table: the migration that creates it does (`EnableScopeIsolation`, `ShareAcrossScopes`). A table no policy holds is
   listed once dev has migrated, each with `dotnet levee db isolate <table> <scope column>` and `dotnet levee db share
   <table>`, and until it has one the app's role can't reach it.
 
 The password of each role is `levee`, and the database answers only on the machine: it's a development database, never
-one to deploy. Anywhere else the owner runs the setup above with roles and secrets of its own, and a Host started with
-no connection string refuses to start, naming `ConnectionStrings:Postgres` (or `ConnectionStrings:Jobs`) and pointing at
-dev in Development and the `db` commands elsewhere ([startup checks](reference/startup-checks.md#postgres)).
+one to deploy. Anywhere else the owner runs the setup above with roles and secrets of its own, and a Host started without
+its settings refuses to start, naming each one missing (`Postgres:Host`, `Postgres:Logins:app:Username`) and pointing at
+dev in Development and the `db` commands elsewhere ([startup checks](reference/startup-checks.md#postgres-tls)).
+
+## TLS to Postgres
+
+Outside Development every connection to the database is verified TLS, `SSL Mode=VerifyFull`: the server's certificate
+is checked against a CA, and against the host name the process asked for. Each process makes a data source for each
+login it connects as, with `LeveeDataSource.Create`, from settings a deployment sets in its environment or secret store:
+
+```sh
+Postgres__Host=billing.cluster-abc123.us-east-1.rds.amazonaws.com
+Postgres__Database=billing
+Postgres__RootCertificate=/etc/ssl/rds/global-bundle.pem   # the CA's path, where the OS's trust store doesn't hold it
+Postgres__Logins__app__Username=billing_app                 # each login's own, from the secret store
+Postgres__Logins__app__Password=...
+Postgres__Logins__jobs__Username=billing_jobs
+Postgres__Logins__jobs__Password=...
+```
+
+The Host's are in [You write](#you-write); a Tool's is the owner's, from its own host:
+
+<!-- snippet: tool-owner -->
+```csharp
+// The Tool's host gives it the configuration and the environment: the owner's login (Postgres:Logins:owner), verified TLS
+// outside Development, as every process's data source is.
+var builder = Host.CreateApplicationBuilder(args);
+await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
+```
+<!-- end-snippet -->
+
+- **What each mode is, in Npgsql 10.** `Prefer`, what a connection string that says nothing gets, encrypts if the server
+  offers TLS, falls back to plaintext if it doesn't, and never checks the certificate. `Require` insists on encryption
+  and checks nothing either. `VerifyCA` checks the certificate's chain but not its name, so wherever one CA signs many
+  servers (RDS's bundle signs every instance in the region) any of them passes for this one. `VerifyFull` checks both,
+  and is the only mode Levee accepts outside Development.
+- **RDS** signs its instances' certificates with its own CA, which no OS trusts: the global bundle
+  (`https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`) goes in the image, and `Postgres:RootCertificate`
+  is its path. A server whose certificate chains to a public CA (Azure Database for PostgreSQL's, Neon's) names no root:
+  VerifyFull checks it against the OS's trust store.
+- **Development** connects with Prefer, unless `Postgres:SslMode` names another mode; `dotnet levee dev` sets `Disable`,
+  since its container speaks no TLS. Only Development: the environment is the host's (`builder.Environment`), never
+  read from the process, so a test's host and its data sources agree.
+- **What's refused, and where.** A Host's start, outside Development, holds every data source Levee is handed (the app's
+  context, a separate context, Oxbow's, each drain's) to VerifyFull with a root certificate that can be read, and
+  refuses with one message naming each that isn't, before any of its checks connects. A context whose connection the
+  start didn't reach (one chosen per call) is held the same way before its first operation connects. A server
+  certificate the root doesn't sign is refused by the start's first connection on the app's context and Oxbow's, naming
+  what it was checked against; on a separate context or a drain, by its own first connection. A Tool has no start, so its data
+  source is refused as it's made. `LeveeOwner.AcrossScopesAsync` refuses an owner's transaction that isn't verified and
+  that `LeveeDataSource` didn't make. A data source from a connection string doesn't build (LEVEE040).
+- **What a connection string can't carry** (a root certificate callback, a client certificate, a periodic password
+  provider, a type mapping, `EnableDynamicJson`) goes in `o => o.Builder = b => ...`, after the settings. A mode it
+  weakens is refused as the settings' would be; a callback that does its own verification (an SSL options callback's
+  validation or target host) is the app's to get right, since Levee judges the mode, not the code. The connection Levee writes beside an operation's (a billed send's
+  record) is a pool of its own built the same way.
+- **Verified elsewhere.** Where something else verifies the server (a proxy beside the process that holds TLS itself,
+  Cloud SQL's Auth Proxy), the data source says so, `o => o.VerifiedElsewhere = "<why>"`: the Host starts, and says it
+  connects unverified, with the reason, every time it starts. The reason is that data source's alone, never another's
+  made with the same settings. A Unix socket's host (`/var/run/postgresql`) has no
+  network to verify, and passes.
+- **Tests** connect as production does: `LeveePostgres` serves verified TLS from a CA of its own, and
+  `LeveePostgres.Settings` are the settings above for each of its logins ([Testing](testing.md)).
 
 ## Migrations
 
@@ -255,8 +318,8 @@ dotnet ef migrations add Notes --project src/Acme.Billing.Adapters --startup-pro
 ```
 
 It's applied as the owner, never the runtime role, which can't create what it only uses: the app's Tool project
-(`dotnet levee new --tool`, `ConnectionStrings__Owner=... dotnet run --project src/Acme.Billing.Tool`, which runs
-`MigrateAsync`), or `dotnet ef database update --connection "<the owner's>"` by hand, then the runtime role's grants
+(`dotnet levee new --tool`, `Postgres__Logins__owner__Username=... dotnet run --project src/Acme.Billing.Tool`, with the
+server's settings and the owner's password, which runs `MigrateAsync`), or `dotnet ef database update --connection "<the owner's>"` by hand, then the runtime role's grants
 again (`dotnet levee db grants`) for the tables it added. `Levee.Testing` applies them the same way for a test.
 
 ## The runtime role
@@ -491,12 +554,14 @@ public sealed class IdentityDb(DbContextOptions<IdentityDb> options) : DbContext
 ```
 <!-- end-snippet -->
 
-It's registered one way, connecting as a role of its own:
+It's registered one way, connecting as a role of its own, its data source registered once:
 
 <!-- snippet: separate-context-registration -->
 ```csharp
-public static IServiceCollection AddIdentityStore(this IServiceCollection services, IConfiguration configuration) =>
-    services.AddLeveeSeparateContext<IdentityDb>(o => o.UseNpgsql(configuration.GetConnectionString("Identity"))); // a role of its own
+public static IServiceCollection AddIdentityStore(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment) =>
+    services
+        .AddKeyedSingleton(nameof(IdentityDb), (_, _) => LeveeDataSource.Create(configuration, environment, "identity")) // a role of its own
+        .AddLeveeSeparateContext<IdentityDb>((provider, o) => o.UseNpgsql(provider.GetRequiredKeyedService<NpgsqlDataSource>(nameof(IdentityDb))));
 ```
 <!-- end-snippet -->
 
@@ -511,9 +576,11 @@ identity comes through an operation or a port.
 
 - **The build:** only the dispatcher saves and commits, and SQL of the app's own is the context's (LEVEE004); nothing
   locates the context (LEVEE005); no connection, data source, context factory or `new` context of the app's own outside a
-  Tool, and no separate context held (LEVEE018). [The rules](rules.md) have each one's why and shape.
-- **The Host's start:** the contexts registered and how each is configured, and the role and every table and view it
-  reaches ([startup checks](reference/startup-checks.md#postgres)); an aggregate's mapping too
+  Tool, and no separate context held (LEVEE018); no data source from a connection string, only `LeveeDataSource.Create`
+  (LEVEE040). [The rules](rules.md) have each one's why and shape.
+- **The Host's start:** outside Development, every data source over verified TLS
+  ([TLS to Postgres](#tls-to-postgres)); the contexts registered and how each is configured, and the role and every
+  table and view it reaches ([startup checks](reference/startup-checks.md#postgres)); an aggregate's mapping too
   ([Aggregates](reference/startup-checks.md#aggregates)).
 - **At run time:** a command outside an operation, a name Levee can't write into SQL
   ([run-time checks](reference/run-time-checks.md#postgres)); what start didn't reach, by the first operation on it.
@@ -526,8 +593,10 @@ identity comes through an operation or a port.
 The schema is the app's: its tables, its migrations, which tables are one scope's (`EnableScopeIsolation`), which every
 subscope of one partition shares (`EnableScopePartitionIsolation`) and which every scope reads (`ShareAcrossScopes`), the
 scope column's name and type. A policy over more than one column is written by hand over `levee_scope()` and
-`levee_platform()`. Everything else (one transaction per operation, the role, the guard,
-the audit) is Levee's, on purpose: each is what holds isolation, and none has a second right shape.
+`levee_platform()`. Where the server's CA is (`Postgres:RootCertificate`), and what verifies the server where TLS doesn't
+(`VerifiedElsewhere`, with why), are the deployment's. Everything else (one transaction per operation, the role, the guard,
+the audit, verified TLS outside Development) is Levee's, on purpose: each is what holds isolation, and none has a second
+right shape.
 
 ## Not here
 
@@ -537,7 +606,5 @@ the audit) is Levee's, on purpose: each is what holds isolation, and none has a 
   open; the unit of work holds it for a versioned operation.
 - [Set-based writes held to an expected version](decisions/set-based-writes-held-to-a-version.md): open; the change is
   the aggregate's own method.
-- [TLS to the database refused unverified at start](decisions/database-tls-is-the-connection-strings.md): the connection
-  string's (`SSL Mode=VerifyFull;Root Certificate=...`), where the hosting's way in is known.
 - [A transaction opened lazily](decisions/transaction-opened-lazily.md): open; [benchmarks](benchmarks.md) measure what
   one costs today.

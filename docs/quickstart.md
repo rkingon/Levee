@@ -49,7 +49,7 @@ as its owner would, then runs the Host and each web under `dotnet watch`, the Ho
 web it lists, sign in at `/_levee/sign-in` with any subject and tenant (Development's stand-in for the app's identity
 provider, asking for the claims the scaffold's Host reads, the app's to change), and its pages send operations as that
 member. Nothing needs configuring first: a Host with no
-`ConnectionStrings:Postgres` gets the development database, one that has its own keeps it, and outside Development a Host
+`Postgres:Host` gets the development database, one that has its own keeps it, and outside Development a Host
 with none refuses to start, saying which setting to set ([Postgres](postgres.md#in-development)).
 
 The scaffold has no migration yet, so that first `dev` makes Levee's schema and Oxbow's tables itself. The app's first
@@ -86,9 +86,9 @@ dotnet levee db grants app_role --jobs-role jobs_role   # the runtime role's gra
 ```
 
 `app_role` and `jobs_role` are two logins the owner creates first, neither a superuser nor bypassing row-level
-security, owning nothing: the Host connects as the first (`ConnectionStrings:Postgres`), and Oxbow works the queue as
-the second (`ConnectionStrings:Jobs`), a credential only a process that works queues holds
-([the jobs role](jobs.md#the-jobs-role)). In development `dotnet levee dev` runs all of this for you, as `app` and
+security, owning nothing: the Host connects as the first (`Postgres:Logins:app`), and Oxbow works the queue as
+the second (`Postgres:Logins:jobs`), a credential only a process that works queues holds
+([the jobs role](jobs.md#the-jobs-role)), both over verified TLS ([TLS to Postgres](postgres.md#tls-to-postgres)). In development `dotnet levee dev` runs all of this for you, as `app` and
 `jobs`; these are for the database the app deploys to.
 
 When you need them:

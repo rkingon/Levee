@@ -24,3 +24,5 @@ Levee.Testing.VendorWire.Unreachable() -> Levee.Testing.VendorWire!
 Levee.Testing.VendorWireServiceCollectionExtensions
 override Levee.Testing.VendorSend.ToString() -> string!
 static Levee.Testing.VendorWireServiceCollectionExtensions.AddLeveeVendorWire(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! provider) -> Levee.Testing.VendorWire!
+Levee.Testing.LeveePostgres.RootCertificate.get -> string!
+Levee.Testing.LeveePostgres.Settings.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string?>!

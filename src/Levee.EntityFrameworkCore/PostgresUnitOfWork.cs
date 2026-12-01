@@ -47,11 +47,18 @@ public static class LeveePostgresServiceCollectionExtensions
         // Host's start, before anything listens.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<PortSettings>, PortSettingsValidation>());
         services.AddOptions<PortSettings>().ValidateOnStart();
-        // The database as the app's role finds it, checked as the Host starts.
+        // Verified TLS first, before anything connects; then the database as the app's role finds it.
+        HeldConnection.Add(services, new HeldConnection(typeof(TContext), $"{typeof(TContext).Name}, the app's role", Held<TContext>));
+        services.TryAddSingleton(provider => new TlsChecked(provider.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>(),
+            provider.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()));
+        StartChecks.Add(services, new TlsAtStart());
         StartChecks.Add(services, new IsolationAtStart<TContext>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, StartChecksHost>());
         return services;
     }
+
+    internal static HeldDatabase Held<TContext>(IServiceProvider services) where TContext : DbContext =>
+        DatabaseTls.Of(services.GetRequiredService<TContext>());
 }
 
 /// <summary>
@@ -82,13 +89,26 @@ public static class LeveeSeparateContextServiceCollectionExtensions
     public static IServiceCollection AddLeveeSeparateContext<TContext>(this IServiceCollection services, Action<DbContextOptionsBuilder> configure)
         where TContext : DbContext
     {
+        ArgumentNullException.ThrowIfNull(configure);
+        return services.AddLeveeSeparateContext<TContext>((_, options) => configure(options));
+    }
+
+    /// <summary>
+    /// As <see cref="AddLeveeSeparateContext{TContext}(IServiceCollection, Action{DbContextOptionsBuilder})"/>, configured with the
+    /// container's services: its role's data source, registered once (<c>LeveeDataSource.Create</c>) rather than made per context.
+    /// </summary>
+    public static IServiceCollection AddLeveeSeparateContext<TContext>(this IServiceCollection services, Action<IServiceProvider, DbContextOptionsBuilder> configure)
+        where TContext : DbContext
+    {
         ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
         if (!typeof(TContext).IsDefined(typeof(SeparateContextAttribute), inherit: false))
         {
             throw new InvalidOperationException($"{typeof(TContext).Name} isn't marked [SeparateContext(library)]: only a separate bounded context's store is registered this way.");
         }
         services.AddDbContext<TContext>(configure);
         services.AddSingleton(new SeparateContextRegistration(typeof(TContext)));
+        HeldConnection.Add(services, new HeldConnection(typeof(TContext), typeof(TContext).Name, LeveePostgresServiceCollectionExtensions.Held<TContext>));
         return services;
     }
 }
@@ -124,6 +144,11 @@ public static class LeveeOwner
         }
         var connection = transaction.Connection
             ?? throw new InvalidOperationException("The transaction has ended: hold an open one across scopes, before its first write.");
+        // The owner's is the most privileged connection there is; the Tool's environment was judged where its data source was made.
+        if (!DatabaseTls.Relaxed.ContainsKey(DatabaseTls.Key(connection.ConnectionString)) && DatabaseTls.Weakness(connection.ConnectionString) is { } weak)
+        {
+            throw new InvalidOperationException(DataSourceChecks.OwnerUnverified.Format(weak));
+        }
         await using var platform = connection.CreateCommand();
         platform.Transaction = transaction;
         // The owner's alone, by name: a runtime role's transaction across scopes would be a platform operation no access policy
@@ -544,7 +569,7 @@ internal sealed class IsolationChecked
 }
 
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
-    IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed) : IUnitOfWorkFactory
+    IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -873,7 +898,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         // EF wraps a connection that failed in its own exception.
         catch (Exception e) when (!ct.IsCancellationRequested && Npgsql(e) is { } unreachable)
         {
-            return [PostgresChecks.Unreachable.Format(typeof(TContext).Name, unreachable.Message)];
+            return [DatabaseTlsChecks.Handshake(e) is { } untrusted
+                ? DatabaseTlsChecks.Untrusted.Format(typeof(TContext).Name,
+                    DatabaseTlsChecks.Against(new NpgsqlConnectionStringBuilder(db.Database.GetDbConnection().ConnectionString).RootCertificate), untrusted.Message)
+                : PostgresChecks.Unreachable.Format(typeof(TContext).Name, unreachable.Message)];
         }
         static NpgsqlException? Npgsql(Exception? e) => e switch { null => null, NpgsqlException n => n, _ => Npgsql(e.InnerException) };
     }
@@ -883,6 +911,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         ArgumentNullException.ThrowIfNull(principal);
         ArgumentNullException.ThrowIfNull(witness);
         Verify();
+        // A connection the Host's start didn't reach (one chosen per call) is held before it connects.
+        tls.Verify(db);
         if (db.Database.CurrentTransaction is not null)
         {
             throw new InvalidOperationException($"{typeof(TContext).Name} already has a transaction: an operation's unit of work opens its own.");
@@ -957,16 +987,27 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     public void Keep(IdempotencyKey key, string? result) => _kept = (key, result);
 
-    public async Task<Beside> BesideAsync(CancellationToken ct)
+    public async Task<Beside> BesideAsync(CancellationToken ct) => new(await BesideConnectionAsync(db, ct), Schema, target);
+
+    /// <summary>
+    /// A connection of its own pool: the same server, database, role and search path as the context's, never enlisted in
+    /// an ambient transaction. From the twin of a data source <see cref="LeveeDataSource"/> made, built the same way; otherwise a
+    /// clone, which carries the credentials and the client certificate and SSL options callbacks, but not a root certificate callback.
+    /// </summary>
+    internal static async Task<NpgsqlConnection> BesideConnectionAsync(DbContext db, CancellationToken ct)
     {
+        if (DatabaseTls.Of(db).Source is { } source && DatabaseTls.Made.TryGetValue(source, out var made))
+        {
+            return made.Beside.Value.CreateConnection();
+        }
         var own = (NpgsqlConnection)db.Database.GetDbConnection();
-        // Its own pool, keyed by its own connection string: the same server, database, role and search path as this one's, the
-        // credentials carried over by the clone, never enlisted in an ambient transaction.
         var settings = new NpgsqlConnectionStringBuilder(own.ConnectionString) { Enlist = false };
-        settings.ApplicationName = $"{settings.ApplicationName}{(string.IsNullOrEmpty(settings.ApplicationName) ? "" : " ")}levee:beside";
+        settings.ApplicationName = Beside(settings.ApplicationName);
         // Asynchronously, as the app's password provider may be async alone.
-        return new Beside(await own.CloneWithAsync(settings.ConnectionString, ct), Schema, target);
+        return await own.CloneWithAsync(settings.ConnectionString, ct);
     }
+
+    internal static string Beside(string? applicationName) => $"{applicationName}{(string.IsNullOrEmpty(applicationName) ? "" : " ")}levee:beside";
 
     public async Task SweepProcessKeysAsync(string jobs, CancellationToken ct) =>
         await db.Database.ExecuteSqlAsync(System.Runtime.CompilerServices.FormattableStringFactory.Create(

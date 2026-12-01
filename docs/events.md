@@ -19,20 +19,20 @@ are left out by what their principal declares (`SubjectKind.Operator`), never a 
 ```csharp
 internal static class Drains
 {
-    public static IOxbowBuilder AddDrains(this IOxbowBuilder oxbow, IConfiguration configuration) =>
+    public static IOxbowBuilder AddDrains(this IOxbowBuilder oxbow, IConfiguration configuration, IHostEnvironment environment) =>
         // A deployment with no drain role drains nothing.
-        configuration.GetConnectionString("Drain") is not { } drainRole ? oxbow : oxbow
+        !configuration.GetSection("Postgres:Logins:drain").Exists() ? oxbow : oxbow
             // Every operation and declared event, the audit's first record first: a warehouse's backfill, of what customers did,
             // the company's own operators left out as their principal declares them.
             .AddLeveeEvents("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain("events"), o =>
             {
-                o.ConnectionString = drainRole;
+                o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
                 o.Filter.WithoutSubjects(SubjectKind.Operator);
             })
             // Only committed notes, from now: a receiver that acts on what it's sent is never sent history.
             .AddLeveeEvents("workflows", EventsFrom.Now, sp => new ObjectStoreDrain(sp.GetRequiredService<IObjectStore>()), o =>
             {
-                o.ConnectionString = drainRole;
+                o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
                 o.Filter.Committed().On<CreateNote>().On<NotesImported>();
             });
 }
@@ -297,7 +297,7 @@ contract declares it.
 - **The build:** an event is a declared record, tracked as one, and never named by a string ([LEVEE119](rules.md#levee119-a-product-event-is-declared-never-improvised)): no
   `Track("x", new { ... })`, no anonymous type, no `e.Operation == "..."`. `dotnet levee diff` holds a declared event's
   name and shape, and an operation's event name, as it holds an operation's result.
-- **Startup and run time:** a drain with no connection string, one scheduled under a second, two drains of one name, and a
+- **Startup and run time:** a drain with no connection to the database (or two), one scheduled under a second, two drains of one name, and a
   filter naming what's never an event are refused as the app starts ([startup checks](reference/startup-checks.md#product-events));
   tracking what isn't a declared event, and a record a filtered drain can't place, are refused or recorded as it runs
   ([run-time checks](reference/run-time-checks.md#product-events)).

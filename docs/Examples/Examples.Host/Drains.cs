@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Examples.Contracts;
 using Levee;
+using Levee.EntityFrameworkCore;
 using Levee.Oxbow;
 using Oxbow;
 
@@ -10,20 +11,20 @@ namespace Examples.Host;
 // begin-snippet: event-drains
 internal static class Drains
 {
-    public static IOxbowBuilder AddDrains(this IOxbowBuilder oxbow, IConfiguration configuration) =>
+    public static IOxbowBuilder AddDrains(this IOxbowBuilder oxbow, IConfiguration configuration, IHostEnvironment environment) =>
         // A deployment with no drain role drains nothing.
-        configuration.GetConnectionString("Drain") is not { } drainRole ? oxbow : oxbow
+        !configuration.GetSection("Postgres:Logins:drain").Exists() ? oxbow : oxbow
             // Every operation and declared event, the audit's first record first: a warehouse's backfill, of what customers did,
             // the company's own operators left out as their principal declares them.
             .AddLeveeEvents("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain("events"), o =>
             {
-                o.ConnectionString = drainRole;
+                o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
                 o.Filter.WithoutSubjects(SubjectKind.Operator);
             })
             // Only committed notes, from now: a receiver that acts on what it's sent is never sent history.
             .AddLeveeEvents("workflows", EventsFrom.Now, sp => new ObjectStoreDrain(sp.GetRequiredService<IObjectStore>()), o =>
             {
-                o.ConnectionString = drainRole;
+                o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
                 o.Filter.Committed().On<CreateNote>().On<NotesImported>();
             });
 }

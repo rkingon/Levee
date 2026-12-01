@@ -593,7 +593,7 @@ too. Only the library's registration names it, as a type argument; EF's design-t
 var identity = provider.GetRequiredService<IdentityDb>();
 
 // Right: named for the library to use
-services.AddDbContext<IdentityDb>(o => o.UseNpgsql(identityConnectionString));
+services.AddLeveeSeparateContext<IdentityDb>((provider, o) => o.UseNpgsql(provider.GetRequiredKeyedService<NpgsqlDataSource>(nameof(IdentityDb))));
 services.AddOpenIddict().AddCore(o => o.UseEntityFrameworkCore().UseDbContext<IdentityDb>());
 ```
 
@@ -1335,7 +1335,7 @@ So a read by name is refused everywhere but where the app composes, where the co
 - **An `[AdapterSetup]`**: a provider's options (`configuration.GetSection("Acme:Calls").Bind(options)`).
 - **In a Composition, Host or Tool, its entry point and what composes with it**: `Program` (top-level statements or a
   static `Main`), and a method, static or not, that takes what the app composes with, the service collection or a
-  builder (`AddDrains(this IOxbowBuilder oxbow, IConfiguration configuration)`, a `Startup.ConfigureServices`). Being
+  builder (`AddDrains(this IOxbowBuilder oxbow, IConfiguration configuration, IHostEnvironment environment)`, a `Startup.ConfigureServices`). Being
   static isn't composing: a static method that takes neither reads at run time, and is refused.
 - **Levee's generated registration**, which binds every record.
 
@@ -1385,6 +1385,56 @@ internal sealed class GetTrialOfferHandler(TrialSettings trials) : IOperationHan
 
 The message names the record the key would be a parameter of, from the key as it's read (`Trials:Days` is
 `[Settings("Trials")]`'s `Days`), where every part of it is constant.
+
+## LEVEE040: The database is reached through LeveeDataSource
+
+A connection string handed to Npgsql by hand (`NpgsqlDataSource.Create(...)`, `new NpgsqlDataSourceBuilder(...)`,
+`AddNpgsqlDataSource(...)`, `UseNpgsql(connectionString)`, and in a Tool `new NpgsqlConnection(...)`) connects however the
+string says, and the string a deployment sets rarely says anything of TLS. Npgsql's default, `SSL Mode=Prefer`, encrypts
+when the server offers it and never checks who answered, so whatever answers at the database's address (a DNS answer, a
+route that isn't the one meant) is taken for the database, and is handed the role's password. Every app ends up writing
+its own check of the mode at startup, or ships without one.
+
+`LeveeDataSource.Create(configuration, environment, "<login>")` is the one way a data source is made: from the Postgres
+settings, `SSL Mode=VerifyFull` outside Development, and refused if anything weakens it, by a Host's start, naming every
+data source at once, or by a Tool as it's made ([TLS to Postgres](postgres.md#tls-to-postgres)).
+
+Held in an Adapter, Infrastructure, Composition, Host or Tool project, where the app composes or connects; a connection a
+Host or Composition opens of its own is [LEVEE018](#levee018-data-is-reached-only-through-the-operations-unit-of-work)'s.
+EF's design-time factory (`IDesignTimeDbContextFactory`), which `dotnet ef` calls to write a migration and which connects
+to nothing, is left out. A test builds what its own database connects with.
+
+Wrong: a data source from a connection string.
+
+<!-- snippet: levee040-wrong -->
+```csharp
+public static IServiceCollection AddDatabase(this IServiceCollection services, IConfiguration configuration) =>
+    services.AddSingleton(_ => NpgsqlDataSource.Create(configuration.GetConnectionString("Postgres")!));
+```
+<!-- end-snippet -->
+
+Right: one from the settings, for each login the process connects as.
+
+<!-- snippet: postgres-registration -->
+```csharp
+// The runtime role, never the owner: Postgres:Logins:app, on the server Postgres:Host names, over verified TLS outside Development.
+builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
+builder.Services.AddDbContext<AppDbContext>((services, options) => options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>()));
+```
+<!-- end-snippet -->
+
+<!-- snippet: tool-owner -->
+```csharp
+// The Tool's host gives it the configuration and the environment: the owner's login (Postgres:Logins:owner), verified TLS
+// outside Development, as every process's data source is.
+var builder = Host.CreateApplicationBuilder(args);
+await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
+```
+<!-- end-snippet -->
+
+What a connection string can't carry (a root certificate callback, a periodic password provider, a type mapping) goes
+in `o => o.Builder = b => ...`, after the settings; what verifies the server where TLS doesn't (a proxy beside the
+process) is `o.VerifiedElsewhere = "<why>"`, said every time the Host starts.
 
 ## LEVEE101: Every operation has a handler
 

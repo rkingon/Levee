@@ -8,7 +8,7 @@ using Oxbow;
 namespace Levee.Oxbow;
 
 [Brief("Work after a commit (an email, a vendor call, an integration event)",
-    Shape = "AddLeveeOxbow(jobs, o => o.Queues[\"default\"] = ...).AddLeveeJobs() where the app composes, jobs the jobs role's data source (ConnectionStrings:Jobs), never the app's: a process runs jobs only from the queues it works, and one that works none only enqueues, so every queue the app's jobs name is worked by some process.",
+    Shape = "AddLeveeOxbow(jobs, o => o.Queues[\"default\"] = ...).AddLeveeJobs() where the app composes, jobs the jobs role's data source (LeveeDataSource.Create(configuration, environment, \"jobs\")), never the app's: a process runs jobs only from the queues it works, and one that works none only enqueues, so every queue the app's jobs name is worked by some process.",
     Index = "`AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()` where the app composes",
     Doc = "docs/jobs.md#Which process works which queue")]
 public static partial class LeveeOxbowServiceCollectionExtensions
@@ -19,7 +19,7 @@ public static partial class LeveeOxbowServiceCollectionExtensions
     /// operation is refused. The app's role only enqueues, and sees only what its own transaction enqueued; Oxbow works the
     /// queue as the jobs role, on <paramref name="jobs"/>. <see cref="AddLeveeJobs"/> adds operations as jobs.
     /// </summary>
-    /// <param name="jobs">The jobs role's data source (<c>ConnectionStrings:Jobs</c>), never the app's: a login of its own,
+    /// <param name="jobs">The jobs role's data source (<c>LeveeDataSource.Create(configuration, environment, "jobs")</c>), never the app's: a login of its own,
     /// granted by <c>dotnet levee db grants &lt;app_role&gt; --jobs-role &lt;jobs_role&gt;</c>. Null in a process that works
     /// no queue and no periodic job, which then holds no credential that reaches the queue.</param>
     public static IOxbowBuilder AddLeveeOxbow(this IServiceCollection services, Func<IServiceProvider, NpgsqlDataSource>? jobs,
@@ -30,6 +30,9 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         // Enqueuing alone needs no jobs role: Oxbow reads its schema's version on the app's, and runs nothing.
         services.AddKeyedSingleton(LeveeOxbow.JobsDataSource, (sp, _) => Connected(jobs, sp));
         services.AddSingleton(new LeveeOxbowRoles(Works: jobs is not null));
+        // Whichever it resolves to: without one of its own, the unkeyed data source, which needn't be the app's context's.
+        HeldConnection.Add(services, new HeldConnection(LeveeOxbow.JobsDataSource, jobs is null ? "Oxbow's data source, the app's role's" : "Oxbow's data source, the jobs role's",
+            sp => sp.GetRequiredKeyedService<NpgsqlDataSource>(LeveeOxbow.JobsDataSource) is var source ? new HeldDatabase(source, source.ConnectionString) : null));
         services.AddSingleton(sp => OxbowTables(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value));
         // Before any hosted service starts, Oxbow's included, which would otherwise work the queue as whatever role it was handed.
         StartChecks.Add(services, new JobsRoleAtStart());
@@ -61,8 +64,8 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         catch (ArgumentException refused)
         {
             throw new InvalidOperationException(jobs is null
-                ? JobsRoleChecks.NoConnection.Format("the app's role's, which a process that works no queue enqueues on", refused.Message, "ConnectionStrings:Postgres")
-                : JobsRoleChecks.NoConnection.Format("the jobs role's", refused.Message, "ConnectionStrings:Jobs"), refused);
+                ? JobsRoleChecks.NoConnection.Format("the app's role's, which a process that works no queue enqueues on", refused.Message, "Postgres:Logins:app")
+                : JobsRoleChecks.NoConnection.Format("the jobs role's", refused.Message, "Postgres:Logins:jobs"), refused);
         }
     }
 

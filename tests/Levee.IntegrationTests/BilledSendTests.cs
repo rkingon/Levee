@@ -825,11 +825,12 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
     public async Task A_host_doesnt_start_on_stale_or_excess_grants_of_the_billed_sends_record()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var container = new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
+        using var tls = PostgresTls.Make();
+        await using var container = tls.Serve(new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine")).Build();
         await container.StartAsync(ct);
         async Task AsOwner(string sql)
         {
-            await using var connection = new NpgsqlConnection(container.GetConnectionString());
+            await using var connection = new NpgsqlConnection(tls.Verified(container.GetConnectionString()));
             await connection.OpenAsync(ct);
             await using var command = new NpgsqlCommand(sql, connection);
             await command.ExecuteNonQueryAsync(ct);
@@ -840,8 +841,8 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         await AsOwner(SampleDbContext.Sql);
         await AsOwner(LeveeSchema.Upgrade());
         var stale = await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), ct);
-        var app = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Username = "app", Password = "app" }.ConnectionString;
-        var jobs = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Username = "jobs", Password = "jobs" }.ConnectionString;
+        var app = new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "app", Password = "app" }.ConnectionString;
+        var jobs = new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "jobs", Password = "jobs" }.ConnectionString;
         using var wire = new MeterWire();
         async Task<Exception?> StartAsync()
         {
@@ -884,11 +885,12 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
     public async Task A_host_with_a_billed_action_doesnt_start_until_the_installation_is_upgraded_then_records(string release)
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var container = new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
+        using var tls = PostgresTls.Make();
+        await using var container = tls.Serve(new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine")).Build();
         await container.StartAsync(ct);
         async Task AsOwner(string sql)
         {
-            await using var connection = new NpgsqlConnection(container.GetConnectionString());
+            await using var connection = new NpgsqlConnection(tls.Verified(container.GetConnectionString()));
             await connection.OpenAsync(ct);
             await using var command = new NpgsqlCommand(sql, connection);
             await command.ExecuteNonQueryAsync(ct);
@@ -898,8 +900,8 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), ct));
         await AsOwner(SampleDbContext.Sql);
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), ct));
-        var app = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Username = "app", Password = "app" }.ConnectionString;
-        var jobs = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Username = "jobs", Password = "jobs" }.ConnectionString;
+        var app = new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "app", Password = "app" }.ConnectionString;
+        var jobs = new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "jobs", Password = "jobs" }.ConnectionString;
         using var wire = new MeterWire();
         wire.Answers("p-1", 1m);
         using var logs = new Logs();
@@ -936,7 +938,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         Assert.True(after.IsSuccess, string.Join("\n", logs.Entries.Select(e => e.Exception?.ToString()).OfType<string>()));
         Assert.Equal(1m, after.Value);
         Assert.Single(wire.Sent);
-        await using var owner = new NpgsqlConnection(container.GetConnectionString());
+        await using var owner = new NpgsqlConnection(tls.Verified(container.GetConnectionString()));
         await owner.OpenAsync(ct);
         await using var recorded = new NpgsqlCommand("select count(*) from levee_billed_send where outcome = 'answered' and connection = 'conn-1'", owner);
         Assert.Equal(1L, await recorded.ExecuteScalarAsync(ct));
