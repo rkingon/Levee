@@ -1,6 +1,9 @@
 namespace Levee.Testing;
 
-/// <summary>What <see cref="LeveePostgres.StartAsync"/> refuses in its options, before the app's role connects.</summary>
+/// <summary>
+/// What <see cref="LeveePostgres.StartAsync"/> refuses in its options, before the app's role connects; and what a faked
+/// vendor's wire refuses a test, a credential never in its message.
+/// </summary>
 internal static class TestingChecks
 {
     private const string Area = "Testing";
@@ -12,4 +15,19 @@ internal static class TestingChecks
     internal static readonly RunTimeCheck JobsWithoutGuard = new(Area,
         "Jobs is set, but Oxbow's tables aren't held to who enqueues after Migrate. Fix: in the migration that installs them, after "
         + "OxbowSchema.GetMigrations, what dotnet levee db jobs-guard prints.");
+
+    internal static readonly RunTimeCheck WireUnanswered = new(Area,
+        "{0}'s wire was sent {1} with no answer left for it: a test answers each send it means, and a retry is a send. "
+        + "Fix: queue its answer before the call (wire.Answers(...), Unreachable(), TimesOut()), one per attempt; or, if the test didn't mean it, find what sent it.");
+
+    internal static readonly RunTimeCheck WireUnregistered = new(Area,
+        "No typed provider client names '{0}', whose wire is faked; {1}. "
+        + "Fix: fake the wire of the provider its [Provider(\"name\")] names, composed as the app composes it.");
+
+    internal static readonly RunTimeCheck WireTwice = new(Area,
+        "{0}'s wire is faked twice. Fix: fake it once, and queue every answer on the VendorWire AddLeveeVendorWire returned.");
+
+    internal static readonly RunTimeCheck WireCredentialRead = new(Area,
+        "{0} isn't what {1}'s request set: it's what authenticated it (a handler of the provider's, or its credential), which is never read, so no assertion prints it. "
+        + "Fix: compare it, Assert.True(sent.Carries({2})).");
 }

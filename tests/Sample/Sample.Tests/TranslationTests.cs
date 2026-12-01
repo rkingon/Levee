@@ -1,51 +1,30 @@
-using System.Collections.Concurrent;
 using System.Net;
-using System.Text;
 using Levee;
 using Levee.Generated;
+using Levee.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Sample.Adapters;
 using Sample.Application;
 using Sample.Domain;
 
 namespace Sample.Tests;
 
-/// <summary>Lingo over the wire, faked: it answers in turn, the last answer repeating, and keeps what it was sent.</summary>
-internal sealed class FakeLingo : HttpMessageHandler
-{
-    private readonly ConcurrentQueue<(HttpStatusCode Status, string Body)> _answers = new();
-    private (HttpStatusCode Status, string Body) _last;
-
-    public ConcurrentQueue<(string Uri, string? Bearer, string Body)> Sent { get; } = new();
-
-    public FakeLingo Answers(HttpStatusCode status, string body)
-    {
-        _answers.Enqueue((status, body));
-        return this;
-    }
-
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-    {
-        Sent.Enqueue((request.RequestUri!.ToString(), request.Headers.Authorization?.ToString(), await request.Content!.ReadAsStringAsync(cancellationToken)));
-        var (status, body) = _answers.TryDequeue(out var next) ? _last = next : _last;
-        return new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-    }
-}
-
 /// <summary>
 /// The translations port through its Lingo adapter, as the app composes it, over a fake of Lingo's wire: everything above the
 /// wire (the typed client, its retries, its reading of Lingo's answers, the adapter's mapping) is what runs in production.
 /// </summary>
-public sealed class TranslationTests : IDisposable
+public sealed class TranslationTests : IAsyncDisposable
 {
-    private readonly FakeLingo _lingo = new();
+    private readonly ServiceProvider _services;
+    private readonly VendorWire _lingo;
+
+    public TranslationTests() => (_services, _lingo) = Compose();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    public void Dispose() => _lingo.Dispose();
+    public ValueTask DisposeAsync() => _services.DisposeAsync();
 
-    private async Task<Result<NoteText>> TranslateAsync(string text, string language, string translator = "lingo", int roots = 1)
+    private static (ServiceProvider Services, VendorWire Lingo) Compose(string translator = "lingo", int roots = 1)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -60,9 +39,13 @@ public sealed class TranslationTests : IDisposable
         {
             services.AddLeveeOperations(configuration);
         }
-        services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => _lingo));
-        await using var provider = services.BuildServiceProvider();
-        await using var scope = provider.CreateAsyncScope();
+        var lingo = services.AddLeveeVendorWire("lingo");
+        return (services.BuildServiceProvider(), lingo);
+    }
+
+    private static async Task<Result<NoteText>> TranslateAsync(ServiceProvider services, string text, string language)
+    {
+        await using var scope = services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<ITranslations>().TranslateAsync(NoteText.From(text).Value, Language.From(language).Value, Ct);
     }
 
@@ -71,10 +54,12 @@ public sealed class TranslationTests : IDisposable
     {
         _lingo.Answers(HttpStatusCode.OK, """{"translated_text":"Bonjour","detected_source_lang":"en"}""");
 
-        var translated = await TranslateAsync("Hello", "FR");
+        var translated = await TranslateAsync(_services, "Hello", "FR");
 
         Assert.Equal("Bonjour", translated.Value.Value);
-        Assert.Equal(("https://lingo.test/v1/translations", "Bearer key-1", """{"text":"Hello","target_lang":"fr"}"""), Assert.Single(_lingo.Sent));
+        var sent = Assert.Single(_lingo.Sent);
+        Assert.Equal((HttpMethod.Post, "v1/translations", """{"text":"Hello","target_lang":"fr"}"""), (sent.Method, sent.Path, sent.Body));
+        Assert.True(sent.Carries("Authorization", "Bearer key-1"));
     }
 
     [Fact]
@@ -82,7 +67,7 @@ public sealed class TranslationTests : IDisposable
     {
         _lingo.Answers(HttpStatusCode.UnprocessableEntity, """{"code":"unsupported_target","message":"No Klingon."}""");
 
-        var translated = await TranslateAsync("Hello", "tl");
+        var translated = await TranslateAsync(_services, "Hello", "tl");
 
         Assert.Equal((ErrorKind.Validation, "translation.unsupported"), (translated.Error!.Kind, translated.Error.Code));
     }
@@ -95,7 +80,7 @@ public sealed class TranslationTests : IDisposable
     {
         _lingo.Answers(HttpStatusCode.OK, answer);
 
-        var translated = await TranslateAsync("Hello", "fr");
+        var translated = await TranslateAsync(_services, "Hello", "fr");
 
         Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, translated.Error!.Code);
     }
@@ -103,20 +88,33 @@ public sealed class TranslationTests : IDisposable
     [Fact]
     public async Task Lingo_failing_is_tried_again_since_a_translation_is_safe_to_repeat()
     {
-        _lingo.Answers(HttpStatusCode.BadGateway, "").Answers(HttpStatusCode.OK, """{"translated_text":"Hallo","detected_source_lang":"en"}""");
+        _lingo.Answers(HttpStatusCode.BadGateway).Answers(HttpStatusCode.OK, """{"translated_text":"Hallo","detected_source_lang":"en"}""");
 
-        var translated = await TranslateAsync("Hello", "de");
+        var translated = await TranslateAsync(_services, "Hello", "de");
 
         Assert.Equal("Hallo", translated.Value.Value);
-        Assert.Equal(2, _lingo.Sent.Count);
+        Assert.Equal([1, 2], _lingo.Sent.Select(s => s.Attempt));
+    }
+
+    [Fact]
+    public async Task Lingos_rate_limit_is_the_callers_to_wait_out_and_never_waited_out_here()
+    {
+        _lingo.Answers(HttpStatusCode.TooManyRequests, retryAfter: TimeSpan.FromSeconds(20));
+
+        var translated = await TranslateAsync(_services, "Hello", "fr");
+
+        Assert.Equal((LeveeErrors.ProviderRateLimited, TimeSpan.FromSeconds(20)), (translated.Error!.Code, translated.Error.RetryAfter));
+        Assert.Single(_lingo.Sent);
     }
 
     [Fact]
     public async Task Lingo_is_set_up_once_however_many_roots_compose_one_collection()
     {
-        _lingo.Answers(HttpStatusCode.OK, """{"translated_text":"Bonjour","detected_source_lang":"en"}""");
+        var (services, lingo) = Compose(roots: 2);
+        await using var _ = services;
+        lingo.Answers(HttpStatusCode.OK, """{"translated_text":"Bonjour","detected_source_lang":"en"}""");
 
-        var translated = await TranslateAsync("Hello", "fr", roots: 2);
+        var translated = await TranslateAsync(services, "Hello", "fr");
 
         Assert.Equal("Bonjour", translated.Value.Value);
     }
@@ -124,9 +122,12 @@ public sealed class TranslationTests : IDisposable
     [Fact]
     public async Task A_deployment_without_a_translator_answers_so_and_sends_nothing()
     {
-        var translated = await TranslateAsync("Hello", "fr", translator: "none");
+        var (services, lingo) = Compose(translator: "none");
+        await using var _ = services;
+
+        var translated = await TranslateAsync(services, "Hello", "fr");
 
         Assert.Equal("translation.off", translated.Error!.Code);
-        Assert.Empty(_lingo.Sent);
+        Assert.Empty(lingo.Sent);
     }
 }

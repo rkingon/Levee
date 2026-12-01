@@ -87,9 +87,23 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   prints `LeveeSchema.PartitionIsolation`.
 - `catalog.json` carries each member's `description`; `levee diff` lists a description new, changed or gone as never
   breaking.
+- `dotnet levee generate adapter`'s test fakes the vendor's wire with `Levee.Testing`'s `VendorWire`, for its provider
+  alone, composes in its constructor, and asserts its send's method, path and bearer key through the wire; the Test
+  project gets `Levee.Testing` whether or not the vendor bills. It wrote a handler of its own into every test, wired with
+  `ConfigureHttpClientDefaults`, which faked every client the app composes. A package version it adds to
+  `Directory.Packages.props` goes in order among the Levee packages listed after `Levee`.
 
 ### Levee.Testing
 - `BilledSendRecorder` keeps each send's `Connection`.
+- `services.AddLeveeVendorWire("provider")` fakes one provider's wire, by its typed client's `[Provider]` name, and
+  returns the `VendorWire`: that provider's primary handler alone, under Levee's pipeline (its timeouts, retries,
+  handlers, billed record and key) as in production. Each send takes the next answer queued, in order: `Answers(status,
+  json)` with a `retryAfter` and other headers, `Answers(status, record)` written as the provider's wire writes it,
+  `Unreachable()`, `TimesOut()`. A send with no answer left is thrown, naming the send, never answered with the last
+  again. `Sent` keeps each attempt (`VendorSend`: its action, attempt, method, path, query, headers, body, `Read<T>()`,
+  key, connection and operation); a header or query value that authenticated it is compared with `Carries(...)`, never
+  read, so nothing the wire prints holds a credential. A provider no typed client names, or a wire faked twice, is
+  refused, each a run-time check of its own.
 
 ### Decisions
 - Built: [a form-encoded vendor body](docs/decisions/form-encoded-vendor-body.md),
@@ -97,7 +111,8 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   [the app's roles made by Levee](docs/decisions/app-roles-made-by-levee.md),
   [a credential chosen per call, its connection on the billed send](docs/decisions/per-call-credentials.md),
   [a vendor's refusal never transient](docs/decisions/vendor-refusal-is-not-transient.md),
-  [no exception text on the spans Levee enlists](docs/decisions/telemetry-beyond-levees-spans.md).
+  [no exception text on the spans Levee enlists](docs/decisions/telemetry-beyond-levees-spans.md),
+  [a vendor's wire faked in `Levee.Testing`](docs/decisions/vendor-wire-faked-in-levee-testing.md).
 - Held: [a client-credentials token endpoint](docs/decisions/client-credentials-token-endpoint.md), in the Host, through
   one internal operation that answers every refusal alike and in the same time;
   [an OAuth refresh is two sends](docs/decisions/oauth-refresh-is-two-sends.md);

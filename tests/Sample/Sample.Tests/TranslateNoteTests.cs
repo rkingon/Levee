@@ -44,7 +44,7 @@ public sealed class SampleDatabase : IAsyncLifetime
 /// </summary>
 public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<SampleDatabase>, IAsyncDisposable
 {
-    private readonly FakeLingo _lingo = new();
+    private VendorWire _lingo = null!;
     private ServiceProvider? _provider;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -55,7 +55,6 @@ public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<
         {
             await _provider.DisposeAsync();
         }
-        _lingo.Dispose();
     }
 
     private Dispatcher Dispatcher()
@@ -74,7 +73,7 @@ public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<
         services.AddLeveeOperations(configuration);
         services.AddLeveePostgres<SampleDbContext>();
         services.AddSingleton<IAccessPolicy, TenantAccess>();
-        services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => _lingo));
+        _lingo = services.AddLeveeVendorWire("lingo");
         _provider = services.BuildServiceProvider();
         return _provider.GetRequiredService<Dispatcher>();
     }
@@ -91,7 +90,7 @@ public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<
 
         Assert.Equal(new TranslationView(note.Id, "fr", "Bonjour"), translated.Value);
         var sent = Assert.Single(_lingo.Sent);
-        Assert.Equal(("https://lingo.test/v1/translations", """{"text":"Hello","target_lang":"fr"}"""), (sent.Uri, sent.Body));
+        Assert.Equal(("v1/translations", """{"text":"Hello","target_lang":"fr"}"""), (sent.Path, sent.Body));
     }
 
     [Fact]

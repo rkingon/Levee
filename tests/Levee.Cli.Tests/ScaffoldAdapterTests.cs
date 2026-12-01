@@ -186,10 +186,14 @@ public sealed class ScaffoldAdapterTests : IDisposable
 
             """);
         Write("src/App.Host/appsettings.json", "{\n  \"Providers\": {\n    \"Rates\": \"fixed\"\n  }\n}\n");
-        Write("tests/App.Tests/App.Tests.csproj", """
+        // Levee.Testing as the scaffold's package reference would bring it, so it adds none of its own.
+        Write("tests/App.Tests/App.Tests.csproj", $"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup><LeveeRole>Test</LeveeRole></PropertyGroup>
-              <ItemGroup><ProjectReference Include="../../src/App.Application/App.Application.csproj" /></ItemGroup>
+              <ItemGroup>
+                <ProjectReference Include="../../src/App.Application/App.Application.csproj" />
+                <ProjectReference Include="{repo}/src/Levee.Testing/Levee.Testing.csproj" />
+              </ItemGroup>
             </Project>
             """);
     }

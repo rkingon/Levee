@@ -3,8 +3,8 @@ namespace Levee.Testing;
 /// <summary>
 /// An operation's handler, as a test of an adapter alone runs one: what an adapter's keyed or state-changing vendor actions
 /// are sent from in production (an <see cref="Effects.External"/> operation's handler), so its test sends them over a
-/// faked wire as production does, its key held as there. Levee.Testing is a test's alone (LEVEE002), so nothing that ships
-/// runs code this way.
+/// <see cref="VendorWire"/> as production does, its key held as there and on each <see cref="VendorSend"/>. Levee.Testing
+/// is a test's alone (LEVEE002), so nothing that ships runs code this way.
 /// </summary>
 public static class AdapterOperation
 {
