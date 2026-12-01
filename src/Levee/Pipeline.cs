@@ -194,16 +194,43 @@ internal sealed class CurrentOperation
 internal sealed record OwnedRelations(IReadOnlyList<string> Names,
     Func<System.Data.Common.DbConnection, System.Data.Common.DbTransaction?, CancellationToken, Task<IReadOnlyList<string>>>? Verify = null);
 
-/// <summary>What a unit of work may see and do. A null <see cref="Key"/> is platform scope, or no scope at all when <see cref="Unscoped"/>.</summary>
+/// <summary>
+/// What a unit of work may see and do. A null <see cref="Key"/> is platform scope, or no scope at all when <see cref="Unscoped"/>.
+/// A key may have two parts, <c>partition:subscope</c> (a tenant and its mode): a table isolated by partition
+/// (<c>EnableScopePartitionIsolation</c>) is shared by every subscope of one partition, and read here as
+/// <see cref="Partition"/> and <see cref="Subscope"/>, never parsed by hand.
+/// </summary>
 /// <param name="Key">The scope row-level security holds the operation to; null when it's every scope's or none's.</param>
 /// <param name="ReadOnly">Whether its transaction is read-only, as its contract declares.</param>
 public sealed record WorkScope(string? Key, bool ReadOnly)
 {
+    /// <summary>What divides a key's partition from its subscope: the first one in the key, as the database's policy splits it.</summary>
+    public const char PartitionSeparator = ':';
+
     /// <summary>In no one's scope: no tenant's rows, only what every scope shares (<see cref="OperationAttribute.Unscoped"/>).</summary>
     public bool Unscoped { get; init; }
 
     /// <summary>Across every scope: an operator's, never what anyone may call.</summary>
     public bool Platform => Key is null && !Unscoped;
+
+    /// <summary>The key's partition: what's before its first <see cref="PartitionSeparator"/>, or the whole key when it has none; null with no key.</summary>
+    public string? Partition => Key is null ? null : Key.IndexOf(PartitionSeparator, StringComparison.Ordinal) is var at and >= 0 ? Key[..at] : Key;
+
+    /// <summary>What follows the key's first <see cref="PartitionSeparator"/>; null when the key has none.</summary>
+    public string? Subscope => Key?.IndexOf(PartitionSeparator, StringComparison.Ordinal) is { } at and >= 0 ? Key[(at + 1)..] : null;
+
+    /// <summary>
+    /// The key of <paramref name="subscope"/> within <paramref name="partition"/>, as an <c>IScopedPrincipal</c> or
+    /// <c>IScopedOperation</c> names it: the one way a key is made of parts, so <see cref="Partition"/> reads back the partition.
+    /// </summary>
+    public static string Partitioned(string partition, string subscope)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(partition);
+        ArgumentException.ThrowIfNullOrWhiteSpace(subscope);
+        return partition.Contains(PartitionSeparator, StringComparison.Ordinal)
+            ? throw new ArgumentException($"A scope's partition is what's before the key's first '{PartitionSeparator}', so it can't hold one: '{partition}'.", nameof(partition))
+            : $"{partition}{PartitionSeparator}{subscope}";
+    }
 }
 
 public sealed record AccessRequest(Principal Principal, OperationDescriptor Operation, IOperation Input, WorkScope Scope);

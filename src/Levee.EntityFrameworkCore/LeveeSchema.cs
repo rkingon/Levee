@@ -510,17 +510,27 @@ public static class LeveeSchema
     public static string Isolation(string table, string column, string columnType = "text", string schema = "public") =>
         Isolated(table, column, columnType, schema, "select, insert, update, delete");
 
-    private static string Isolated(string table, string column, string columnType, string schema, string privileges)
+    /// <summary>
+    /// Row-level security on <paramref name="table"/> by the scope's partition: an operation sees and writes only rows whose
+    /// <paramref name="column"/> is the partition of its scope's key (what's before its first <c>:</c>, the whole key when it
+    /// has none), so every subscope of one partition (a tenant's live and test modes) shares the rows; a platform operation,
+    /// every row. Forced, as <see cref="Isolation"/> is, and checked as the app starts as any policy is.
+    /// </summary>
+    public static string PartitionIsolation(string table, string column, string columnType = "text", string schema = "public") =>
+        Isolated(table, column, columnType, schema, "select, insert, update, delete", partition: true);
+
+    private static string Isolated(string table, string column, string columnType, string schema, string privileges, bool partition = false)
     {
         Identifier(schema, nameof(schema));
         table = Relation(table, nameof(table));
         column = Quoted(column, nameof(column));
+        var scope = partition ? $"split_part({schema}.levee_scope(), '{WorkScope.PartitionSeparator}', 1)" : $"{schema}.levee_scope()";
         return $"""
             alter table {table} enable row level security;
             alter table {table} force row level security;
             create policy levee_scope on {table}
-              using ({schema}.levee_platform() or {column} = nullif({schema}.levee_scope(), '')::{columnType})
-              with check ({schema}.levee_platform() or {column} = nullif({schema}.levee_scope(), '')::{columnType});
+              using ({schema}.levee_platform() or {column} = nullif({scope}, '')::{columnType})
+              with check ({schema}.levee_platform() or {column} = nullif({scope}, '')::{columnType});
             {Admit(table, schema, privileges)}
             """;
     }
@@ -567,6 +577,41 @@ public static class LeveeSchema
             create policy levee_shared_write on {table} for all
               using ({schema}.levee_platform()) with check ({schema}.levee_platform());
             {Admit(table, schema, "select, insert, update, delete")}
+            """;
+    }
+
+    /// <summary>
+    /// The app's login roles (the runtime role, the jobs role, a drain's), made where they aren't, as logins with no
+    /// password, and held where they are to what Levee's grants and the Host's start accept: no superuser, no bypassing
+    /// row-level security, no making roles or databases, no replication. PUBLIC's defaults that reach the app's schema are
+    /// revoked (<c>create</c> on <c>public</c>, <c>temporary</c> on the database). Run by the owner before the grants, each
+    /// deploy: safe to run again. Each role's password, or the hosting's own way in (an IAM token), is the Tool's to set
+    /// from its secrets: Levee never holds one.
+    /// </summary>
+    public static string Roles(params string[] roles)
+    {
+        ArgumentNullException.ThrowIfNull(roles);
+        if (roles.Length == 0)
+        {
+            throw new ArgumentException("Name the roles to make: the app's runtime role, and the jobs role with jobs.", nameof(roles));
+        }
+        foreach (var role in roles)
+        {
+            Identifier(role, nameof(roles));
+        }
+        return string.Concat(roles.Distinct(StringComparer.Ordinal).Select(role => $"""
+            do $levee$ begin
+              if '{role}' = current_user then
+                raise exception 'The owner runs Levee''s roles, and {role} is the owner: the app''s roles own nothing.'
+                  using hint = 'Fix: name the app''s runtime role and the jobs role, logins of their own, never the owner.';
+              end if;
+              if not exists (select from pg_catalog.pg_roles where rolname = '{role}') then create role {role} login; end if;
+            end $levee$;
+            alter role {role} login nosuperuser nobypassrls nocreaterole nocreatedb noreplication;
+
+            """)) + """
+            revoke create on schema public from public;
+            do $levee$ begin execute format('revoke temporary on database %I from public', current_database()); end $levee$;
             """;
     }
 
@@ -1006,6 +1051,18 @@ public static class LeveeMigrationBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);
         migrationBuilder.Sql(LeveeSchema.Isolation(table, column, columnType, schema));
+        return migrationBuilder;
+    }
+
+    /// <summary>
+    /// <see cref="LeveeSchema.PartitionIsolation"/>: <paramref name="table"/> shared by every subscope of the partition its
+    /// <paramref name="column"/> names (a tenant's connections, read in its live and test modes alike).
+    /// </summary>
+    public static MigrationBuilder EnableScopePartitionIsolation(this MigrationBuilder migrationBuilder, string table, string column, string columnType = "text",
+        string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        migrationBuilder.Sql(LeveeSchema.PartitionIsolation(table, column, columnType, schema));
         return migrationBuilder;
     }
 

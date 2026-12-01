@@ -1109,6 +1109,16 @@ public sealed class CliTests : IDisposable
         Assert.Contains("on \"billing\".\"invoices\"", billing, StringComparison.Ordinal);
         Assert.Contains("levee.levee_scope()", billing, StringComparison.Ordinal);
         Assert.Contains("on \"billing\".\"plans\" for select", (await Run(_dir, "db", "share", "billing.plans")).Output, StringComparison.Ordinal);
+        // Every subscope of the key's partition, the part before its first ':'.
+        var partition = (await Run(_dir, "db", "isolate", "tenant_connections", "tenant_id", "--partition")).Output;
+        Assert.Contains("\"tenant_id\" = nullif(split_part(public.levee_scope(), ':', 1), '')::text", partition, StringComparison.Ordinal);
+        Assert.DoesNotContain("split_part", isolate, StringComparison.Ordinal);
+        // The app's roles, made or held to what the grants accept, never with a password of Levee's.
+        var roles = (await Run(_dir, "db", "roles", "app", "--jobs-role", "jobs")).Output;
+        Assert.Contains("alter role app login nosuperuser nobypassrls nocreaterole nocreatedb noreplication;", roles, StringComparison.Ordinal);
+        Assert.Contains("alter role jobs login nosuperuser nobypassrls nocreaterole nocreatedb noreplication;", roles, StringComparison.Ordinal);
+        Assert.Contains("revoke create on schema public from public;", roles, StringComparison.Ordinal);
+        Assert.DoesNotContain("password", roles, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -1130,6 +1140,7 @@ public sealed class CliTests : IDisposable
     [InlineData("db", "isolate", "Tickets\n", "TeamId")]
     [InlineData("db", "isolate", "Tickets", "TeamId", "--schema", "Levee")]
     [InlineData("db", "grants", "App")]
+    [InlineData("db", "roles", "app; drop role x")]
     [InlineData("db", "nope")]
     [InlineData("nope")]
     public async Task Bad_input_is_refused(params string[] args)
