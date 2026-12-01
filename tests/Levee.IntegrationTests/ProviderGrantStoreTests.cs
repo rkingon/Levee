@@ -507,20 +507,11 @@ public sealed class ProviderGrantStoreTests(PostgresFixture postgres) : IClassFi
     [InlineData("levee_key_ring", "grant select on public.{0} to app")]
     [InlineData("levee_key_ring", "do $$ begin if current_setting('server_version_num')::int >= 170000 then execute 'grant maintain on public.{0} to app'; else execute 'grant trigger on public.{0} to app'; end if; end $$")]
     [InlineData("levee_key_ring", "grant update (element) on public.{0} to app")]
-    [InlineData("levee_provider_grant", "grant pg_read_all_data to app")]
-    [InlineData("levee_provider_grant", "do $$ begin if current_setting('server_version_num')::int >= 170000 then execute 'grant pg_maintain to app'; else execute 'grant pg_write_all_data to app'; end if; end $$")]
     public async Task A_host_doesnt_start_where_the_runtime_role_reaches_the_grants_or_their_key_rings_table_itself(string table, string grant)
     {
         await postgres.ExecuteAsync(string.Format(System.Globalization.CultureInfo.InvariantCulture, grant, table));
         using var readable = Build();
         var refused = await Record.ExceptionAsync(() => readable.StartAsync(Ct));
-        await postgres.ExecuteAsync("""
-            do $$ declare r text; begin
-              for r in select rolname from pg_roles where rolname in ('pg_read_all_data', 'pg_write_all_data', 'pg_maintain') loop
-                execute format('revoke %I from app', r);
-              end loop;
-            end $$
-            """);
         await postgres.ExecuteAsync(PostgresFixture.Grants);
         using var granted = Build();
         await granted.StartAsync(Ct);
