@@ -64,6 +64,7 @@ there to write it with.
 - `Action { get; init; } -> string!`: The action's name, as `[ProviderAction]` declares it.
 - `At { get; init; } -> System.DateTimeOffset`: When its record committed, just before it was sent.
 - `BilledSend(System.Guid Id, System.DateTimeOffset At, string! Provider, string! Action, string! Operation, string! Subject, Levee.BilledOutcome Outcome, int? Status, string? Failure, bool MayHaveReached, System.TimeSpan? Elapsed) -> void`
+- `Connection { get; init; } -> string?`: The connection it was authenticated with, as the request named it (`WithConnection`): the app's id for a credential (a tenant's own, the platform's), never the credential; null when it was sent with the provider's own credentials.
 - `Elapsed { get; init; } -> System.TimeSpan?`: From its record to its outcome, when its outcome was recorded.
 - `Failure { get; init; } -> string?`: Levee's code for how it failed (`provider.unavailable`, `operation.cancelled`, `internal`), when it did.
 - `Id { get; init; } -> System.Guid`: The send's id, which its logs carry as the call's id.
@@ -836,14 +837,16 @@ there to write it with.
 - `Status { get; } -> System.Net.HttpStatusCode`
 - `Unexpected(string? why = null) -> Levee.Error!`: The answer isn't one the action reads (a status it doesn't expect, a record its values break): `LeveeErrors.ProviderUnexpectedResponse`, which repeating can't help.
 
-**`Levee.Http.ProviderRequest`**: What an action sends: a method, a path under its provider's base address, a query, headers, a body that's one of the vendor's records, written by the provider's wire, and, for a keyed action, the vendor's idempotency key.
+**`Levee.Http.ProviderRequest`**: What an action sends: a method, a path under its provider's base address, a query, headers, a body that's one of the vendor's records, written by the provider's wire as JSON or as a form, for a keyed action the vendor's idempotency key, and the connection it's authenticated with, where the app has more than one.
 
 - `static Delete(string! path) -> Levee.Http.ProviderRequest!`
 - `static Get(string! path) -> Levee.Http.ProviderRequest!`
 - `static Patch<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Post(string! path) -> Levee.Http.ProviderRequest!`
 - `static Post<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
+- `static PostForm<TForm>(string! path, TForm form) -> Levee.Http.ProviderRequest!`
 - `static Put<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
+- `WithConnection(string! connection) -> Levee.Http.ProviderRequest!`: The same request naming the connection it's authenticated with (a tenant's own credential, the platform's), by the app's id for it, never the credential: a billed send's record keeps it, so the vendor's invoice for each credential is reconciled against the sends made with it. A request with none was made with the provider's own credentials, those configured where it's registered.
 - `WithHeader(string! name, string! value) -> Levee.Http.ProviderRequest!`: The same request with a header of the vendor's (a version, a request's id), never logged.
 - `WithIdempotencyKey(string! key) -> Levee.Http.ProviderRequest!`: The same request carrying `key`, the vendor's idempotency key, in the header its `Acts.ByKey` action names: what makes every send of it one act at the vendor. Taken from what the operation was asked (an order's id, the operation's own key), never made where it's sent: a key made afresh is a new act each run. The request it's called on is unchanged: send what it returns.
 - `WithQuery(string! name, string! value) -> Levee.Http.ProviderRequest!`: The same request with `name`=`value` on its query, escaped.

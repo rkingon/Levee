@@ -1,1 +1,3 @@
 #nullable enable
+Levee.BilledSend.Connection.get -> string?
+Levee.BilledSend.Connection.init -> void

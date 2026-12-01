@@ -21,6 +21,24 @@ internal static class VendorRecords
         }
     }
 
+    private static readonly ConcurrentDictionary<Type, string?> Forms = new();
+
+    /// <summary>A body sent as a form: every member the wire writes one value (<see cref="VendorBodies.FormValue"/>), as LEVEE023 holds it.</summary>
+    public static void HoldForm(Type type)
+    {
+        if (Forms.GetOrAdd(type, NotForm) is { } member)
+        {
+            throw new InvalidOperationException($"{type.Name} is sent as a vendor's form, and its member {member} isn't one value: {VendorBodies.FormRefusal}.");
+        }
+    }
+
+    /// <summary>The first member the wire writes that a form can't hold as one value, or null.</summary>
+    private static string? NotForm(Type type) => type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
+        .Where(p => p.GetMethod is { IsPublic: true } && p.GetIndexParameters().Length == 0 && !p.IsDefined(typeof(JsonIgnoreAttribute), inherit: true))
+        .FirstOrDefault(p => (Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType) is var value
+            && !VendorBodies.FormValue(value.FullName ?? value.Name, value.IsEnum,
+                p.IsDefined(typeof(JsonConverterAttribute), inherit: true) || value.IsDefined(typeof(JsonConverterAttribute), inherit: false)))?.Name;
+
     private static bool Admits(Type type) => VendorBodies.Admits(type.FullName ?? type.Name, IsRecordClass(type),
         VendorBodies.Root(type.IsDefined(typeof(JsonConverterAttribute), inherit: false), typeof(IEnumerable).IsAssignableFrom(type)));
 

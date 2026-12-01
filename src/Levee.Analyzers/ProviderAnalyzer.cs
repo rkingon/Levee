@@ -36,7 +36,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     private const int ByKey = 2;
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.RawHttp, Descriptors.WebIo, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.KeyMissing,
+        ImmutableArray.Create(Descriptors.RawHttp, Descriptors.WebIo, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.VendorForm,
+            Descriptors.KeyMissing,
             Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyFresh, Descriptors.KeyRewritten, Descriptors.KeyShared, Descriptors.KeyCulture);
 
     public override void Initialize(AnalysisContext context)
@@ -131,9 +132,9 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// A vendor's body, sent (<c>ProviderRequest.Post</c>, <c>Put</c>, <c>Patch</c>) or read (<c>ProviderReply.Read</c>, or
-    /// the 2xx's body <c>SendAsync&lt;T&gt;</c> reads): a record class of the vendor's, or <c>Unit</c> for nothing read, the
-    /// rule the client holds again before a send.
+    /// A vendor's body, sent (<c>ProviderRequest.Post</c>, <c>Put</c>, <c>Patch</c>, <c>PostForm</c>) or read
+    /// (<c>ProviderReply.Read</c>, or the 2xx's body <c>SendAsync&lt;T&gt;</c> reads): a record class of the vendor's, or
+    /// <c>Unit</c> for nothing read, and a form's every member one value; the rules the client holds again before a send.
     /// </summary>
     private static void OnBody(OperationAnalysisContext context, INamedTypeSymbol client)
     {
@@ -141,7 +142,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         var owner = method.ContainingType.OriginalDefinition;
         var body = owner.ToDisplayString() switch
         {
-            ProviderRequest when method.Name is "Post" or "Put" or "Patch" && method.TypeArguments.Length == 1 => method.TypeArguments[0],
+            ProviderRequest when method.Name is "Post" or "Put" or "Patch" or "PostForm" && method.TypeArguments.Length == 1 => method.TypeArguments[0],
             ProviderReply when method.Name == "Read" => method.TypeArguments[0],
             // The overload with a read of the action's own reads its bodies with Read: what it answers needn't be one.
             _ when SymbolEqualityComparer.Default.Equals(owner, client) && method.Name == "SendAsync" && method.Parameters.Length == 3 => method.TypeArguments[0],
@@ -154,6 +155,35 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorBody, context.Operation.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}",
                 body.ToDisplayString()));
         }
+        else if (method.Name == "PostForm" && body is INamedTypeSymbol form && NotForm(form) is { } member)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorForm, context.Operation.Syntax.GetLocation(), form.Name, member.Name,
+                member.Type.ToDisplayString()));
+        }
+    }
+
+    /// <summary>The first member the wire writes of <paramref name="form"/> that a form can't hold as one value (<see cref="VendorBodies.FormValue"/>), or null.</summary>
+    private static IPropertySymbol? NotForm(INamedTypeSymbol form)
+    {
+        for (var at = form; at is not null; at = at.BaseType)
+        {
+            foreach (var property in at.GetMembers().OfType<IPropertySymbol>())
+            {
+                if (property.IsStatic || property.IsIndexer || property.DeclaredAccessibility != Accessibility.Public || property.GetMethod is not { DeclaredAccessibility: Accessibility.Public }
+                    || property.GetAttributes().Any(a => Derives(a.AttributeClass, "System.Text.Json.Serialization.JsonIgnoreAttribute")))
+                {
+                    continue;
+                }
+                var value = property.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : property.Type;
+                var converted = property.GetAttributes().Concat(value.GetAttributes()).Any(a => Derives(a.AttributeClass, "System.Text.Json.Serialization.JsonConverterAttribute"));
+                var name = value.ContainingNamespace is { IsGlobalNamespace: false } ns ? $"{ns.ToDisplayString()}.{value.MetadataName}" : value.MetadataName;
+                if (!VendorBodies.FormValue(name, value.TypeKind == TypeKind.Enum, converted))
+                {
+                    return property;
+                }
+            }
+        }
+        return null;
     }
 
     private static bool Derives(INamedTypeSymbol? type, string name)

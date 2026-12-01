@@ -87,8 +87,10 @@ internal sealed class SuppressesBilledSends : Microsoft.EntityFrameworkCore.Diag
 internal sealed class MeterApi(ProviderClient<MeterApi> meter)
 {
     [ProviderAction("reading", Acts.Reads, Billed = true, SendIdHeader = "X-Request-Id")]
-    public Task<Result<MeterReading>> ReadAsync(string point, CancellationToken ct) =>
-        meter.SendAsync<MeterReading>(ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}"), ct);
+    public Task<Result<MeterReading>> ReadAsync(string point, CancellationToken ct, string? connection = null) =>
+        meter.SendAsync<MeterReading>(connection is null
+            ? ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}")
+            : ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}").WithConnection(connection), ct);
 
     [ProviderAction("echo", Acts.Reads)]
     public Task<Result<MeterReading>> EchoAsync(string point, CancellationToken ct) =>
@@ -123,7 +125,7 @@ internal sealed class MeterWire : HttpMessageHandler
 }
 
 [Operation("probe.meter_read", "member")]
-public sealed record ReadMeter(string Tenant, string Point) : IOperation<decimal>, IScopedOperation
+public sealed record ReadMeter(string Tenant, string Point, string? Connection = null) : IOperation<decimal>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
@@ -160,12 +162,12 @@ public sealed record ListUnscopedBilledSends : IOperation<IReadOnlyList<BilledSe
 public sealed record ListEveryBilledSend : IOperation<IReadOnlyList<BilledSendView>>;
 
 public sealed record BilledSendView(Guid Id, string Provider, string Action, string Operation, string Subject, string Outcome, int? Status, string? Failure,
-    bool MayHaveReached);
+    bool MayHaveReached, string? Connection = null);
 
 internal sealed class ReadMeterHandler(MeterApi meter) : IOperationHandler<ReadMeter, decimal>
 {
     public async Task<Result<decimal>> HandleAsync(ReadMeter operation, OperationContext context, CancellationToken ct) =>
-        (await meter.ReadAsync(operation.Point, ct)).Map(r => r.Value);
+        (await meter.ReadAsync(operation.Point, ct, operation.Connection)).Map(r => r.Value);
 }
 
 internal sealed class ReadMeterThenRefuseHandler(MeterApi meter, INotes notes) : IOperationHandler<ReadMeterThenRefuse, Unit>
@@ -214,7 +216,8 @@ internal sealed class ListBilledSendsHandler(IBilledSends sends) : IOperationHan
         Result<IReadOnlyList<BilledSendView>>.Success(Views(await sends.ListAsync(DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue, ct)));
 
     public static IReadOnlyList<BilledSendView> Views(IReadOnlyList<BilledSend> sends) =>
-        [.. sends.Select(s => new BilledSendView(s.Id, s.Provider, s.Action, s.Operation, s.Subject, s.Outcome.ToString(), s.Status, s.Failure, s.MayHaveReached))];
+        [.. sends.Select(s => new BilledSendView(s.Id, s.Provider, s.Action, s.Operation, s.Subject, s.Outcome.ToString(), s.Status, s.Failure, s.MayHaveReached,
+            s.Connection))];
 }
 
 /// <summary>Every billed send recorded by Levee.Http, as the app's own role, whatever its operation and its call came to.</summary>
@@ -283,6 +286,23 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal($"meter|reading|probe.meter_read|{ada.Subject}|answered|200|-|true|1", await RowAsync(tenant));
         var (_, sendId) = Assert.Single(_wire.Sent);
         Assert.Equal(sendId, await postgres.TextAsync("select id::text from levee_billed_send where scope = $1", tenant));
+    }
+
+    /// <summary>A tenant's own credential and the platform's bill apart: each send names the connection it was made with, never the credential.</summary>
+    [Fact]
+    public async Task A_billed_send_is_recorded_with_the_connection_its_request_names_and_read_back_with_it()
+    {
+        using var host = Build();
+        var (tenant, ada) = NewTenant();
+        _wire.Answers("p-1", 2.5m).Answers("p-2", 3m);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        await dispatcher.SendAsync(new ReadMeter(tenant, "p-1", Connection: "conn-tenant-own"), ada, Ct);
+        await dispatcher.SendAsync(new ReadMeter(tenant, "p-2"), ada, Ct);
+        var sends = await dispatcher.SendAsync(new ListBilledSends(tenant), ada, Ct);
+
+        Assert.Equal(["conn-tenant-own", null], sends.Value!.Select(s => s.Connection));
+        Assert.Equal("conn-tenant-own|", await postgres.TextAsync("select string_agg(coalesce(connection, ''), '|' order by at, id) from levee_billed_send where scope = $1", tenant));
     }
 
     /// <summary>A lookup is a read in the catalog, whatever its vendor bills: the record is Levee's write, in a transaction of its own.</summary>
@@ -407,11 +427,11 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
             await tx.CommitAsync(Ct);
             return answer;
         }
-        await AsAppAsync("someone-else", "off", $"select levee_billed_send_begin('{theirs}', 'someone-else', 'ada', 'probe.meter_read', 'meter', 'reading')");
-        await AsAppAsync("", "on", $"select levee_billed_send_begin('{platform}', null, 'ops', 'probe.meter_read_across', 'meter', 'reading')");
+        await AsAppAsync("someone-else", "off", $"select levee_billed_send_begin('{theirs}', 'someone-else', 'ada', 'probe.meter_read', 'meter', 'reading', null)");
+        await AsAppAsync("", "on", $"select levee_billed_send_begin('{platform}', null, 'ops', 'probe.meter_read_across', 'meter', 'reading', null)");
 
         var stray = await Assert.ThrowsAsync<PostgresException>(() =>
-            AsAppAsync(tenant, "off", $"select levee_billed_send_begin(gen_random_uuid(), 'someone-else', 'ada', 'probe.meter_read', 'meter', 'reading')"));
+            AsAppAsync(tenant, "off", $"select levee_billed_send_begin(gen_random_uuid(), 'someone-else', 'ada', 'probe.meter_read', 'meter', 'reading', null)"));
         var closedTheirs = await AsAppAsync(tenant, "off", $"select levee_billed_send_end('{theirs}', 'answered', 200, null, true, 1)");
         var closedPlatforms = await AsAppAsync("", "off", $"select levee_billed_send_end('{platform}', 'answered', 200, null, true, 1)");
 
@@ -699,7 +719,7 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
         }
         Assert.Equal("True", await postgres.TextAsync("select has_table_privilege('app', 'public.levee_billed_send', 'select')"));
         // Owned by an ordinary role, as production's are, so row-level security holds the writers too.
-        const string objects = "table public.levee_billed_send, function public.levee_billed_send_begin(uuid,text,text,text,text,text), "
+        const string objects = "table public.levee_billed_send, function public.levee_billed_send_begin(uuid,text,text,text,text,text,text), "
             + "function public.levee_billed_send_end(uuid,text,integer,text,boolean,integer)";
         await postgres.ExecuteAsync("create role billed_definer nosuperuser nobypassrls; grant usage on schema public to billed_definer;");
         await postgres.ExecuteAsync(string.Join(" ", objects.Split(", ").Select(o => $"alter {o} owner to billed_definer;")));
@@ -712,7 +732,7 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
             await using (var write = new NpgsqlCommand($"""
                 begin;
                 select set_config('levee.scope', '{tenant}', true);
-                select levee_billed_send_begin('{id}', '{tenant}', 'ada', 'probe.meter_read', 'meter', 'reading');
+                select levee_billed_send_begin('{id}', '{tenant}', 'ada', 'probe.meter_read', 'meter', 'reading', null);
                 select levee_billed_send_end('{id}', 'failed', null, 'provider.unavailable', false, 1);
                 select levee_billed_send_end('{id}', 'answered', 200, null, true, 1);
                 commit;
@@ -725,7 +745,7 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
             await using (var opened = new NpgsqlCommand($"""
                 begin;
                 select set_config('levee.scope', '{tenant}', true);
-                select levee_billed_send_begin('{open}', '{tenant}', 'ada', 'probe.meter_read', 'meter', 'reading');
+                select levee_billed_send_begin('{open}', '{tenant}', 'ada', 'probe.meter_read', 'meter', 'reading', null);
                 commit;
                 begin;
                 select set_config('levee.scope', 'someone-else', true);
@@ -738,7 +758,7 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
             await using var stray = new NpgsqlCommand($"""
                 begin;
                 select set_config('levee.scope', '{tenant}', true);
-                select levee_billed_send_begin(gen_random_uuid(), 'someone-else', 'ada', 'probe.meter_read', 'meter', 'reading');
+                select levee_billed_send_begin(gen_random_uuid(), 'someone-else', 'ada', 'probe.meter_read', 'meter', 'reading', null);
                 """, app);
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => stray.ExecuteNonQueryAsync(Ct))).SqlState);
 

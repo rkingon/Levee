@@ -31,7 +31,14 @@ public interface IBilledSends
 /// <param name="MayHaveReached">Whether the vendor may have received it, and so may bill it: true unless nothing of it was handed to the wire.</param>
 /// <param name="Elapsed">From its record to its outcome, when its outcome was recorded.</param>
 public sealed record BilledSend(Guid Id, DateTimeOffset At, string Provider, string Action, string Operation, string Subject, BilledOutcome Outcome,
-    int? Status, string? Failure, bool MayHaveReached, TimeSpan? Elapsed);
+    int? Status, string? Failure, bool MayHaveReached, TimeSpan? Elapsed)
+{
+    /// <summary>
+    /// The connection it was authenticated with, as the request named it (<c>WithConnection</c>): the app's id for a credential
+    /// (a tenant's own, the platform's), never the credential; null when it was sent with the provider's own credentials.
+    /// </summary>
+    public string? Connection { get; init; }
+}
 
 /// <summary>How a billed send ended, as far as the app knows.</summary>
 public enum BilledOutcome
@@ -79,7 +86,8 @@ internal interface IBilledSendLedger
 /// </summary>
 internal sealed record BilledActions(string Provider, IReadOnlyList<string> Actions);
 
-internal sealed record BilledSendStart(Guid Id, string Provider, string Action);
+/// <summary>A billed send's record before it leaves: its connection the one its request named, or null for the provider's own credentials.</summary>
+internal sealed record BilledSendStart(Guid Id, string Provider, string Action, string? Connection = null);
 
 /// <summary>How a billed send ended: <see cref="BilledSend"/>'s outcome, status, failure and reach, and how many attempts it took.</summary>
 internal sealed record BilledSendEnd(BilledOutcome Outcome, int? Status, string? Failure, bool MayHaveReached, int Attempts);

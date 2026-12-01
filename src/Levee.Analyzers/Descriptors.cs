@@ -241,6 +241,10 @@ internal static class Descriptors
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} takes {1} as a vendor's body, and {1} isn't a record class of the vendor's written as an object: " + VendorBodies.Refusal);
 
+    public static readonly DiagnosticDescriptor VendorForm = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} is sent as a vendor's form, and its member {1} is {2}, which isn't one value: " + VendorBodies.FormRefusal);
+
     public static readonly DiagnosticDescriptor KeyMissing = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} is held to its key, and the request it sends isn't written in the send with one: a request kept in a local, handed in or made elsewhere could carry none, and every send of it (Levee's retry, a job's, a process's next run, a run after a crash) would be a new act at the vendor. Fix: build the request in the send, its key on it, made of the action's own parameters: {1}.SendAsync(ProviderRequest.Post(\"<your-path>\", <yourBody>).WithIdempotencyKey(<yourSendId>), ct); if it changes nothing at the vendor, declare it [ProviderAction(\"{2}\", Acts.Reads)]");

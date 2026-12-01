@@ -114,7 +114,33 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
 
     [ProviderAction("parts", Acts.Reads)]
     public Task<Result<Parts>> PartsAsync(CancellationToken ct) => vendor.SendAsync<Parts>(ProviderRequest.Get("parts"), ct);
+
+    [ProviderAction("token.exchange", Acts.Reads)]
+    public Task<Result<Token>> ExchangeAsync(TokenForm form, CancellationToken ct) => vendor.SendAsync<Token>(ProviderRequest.PostForm("oauth/token", form), ct);
+
+    [ProviderAction("form.nested", Acts.Reads)]
+    public Task<Result<Unit>> NestedFormAsync(CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.PostForm("forms", new NestedForm(["read"])), ct);
+
+    [ProviderAction("price.connected", Acts.Reads, Billed = true)]
+    public Task<Result<Quote>> ConnectedPriceAsync(string connection, string apiKey, CancellationToken ct) =>
+        vendor.SendAsync<Quote>(ProviderRequest.Get("prices/p").WithHeader("Authorization", $"Bearer {apiKey}").WithConnection(connection), ct);
+
+    [ProviderAction("token.connected", Acts.Reads, Billed = true)]
+    public Task<Result<Token>> ConnectedExchangeAsync(TokenForm form, string connection, CancellationToken ct) =>
+        vendor.SendAsync<Token>(ProviderRequest.PostForm("oauth/token", form).WithConnection(connection), ct);
 }
+
+/// <summary>An OAuth client-credentials token request, as RFC 6749 §4.4 sends it: a form.</summary>
+internal sealed record TokenForm(string GrantType, string ClientId, string ClientSecret, string? Scope = null, Plan? Plan = null);
+
+internal enum Plan
+{
+    Basic,
+    Premium,
+}
+
+/// <summary>A form with a list in it, which no field of a form can hold.</summary>
+internal sealed record NestedForm(IReadOnlyList<string> Scopes);
 
 /// <summary>A handler that changes a keyed action's key before it leaves, as one meaning to "refresh" it might.</summary>
 internal sealed class Rekey : DelegatingHandler
@@ -926,6 +952,98 @@ public sealed class ProviderTests : IDisposable
         Assert.Equal(new BilledSendEnd(BilledOutcome.Answered, 200, null, MayHaveReached: true, Attempts: 1), end);
         Assert.Equal([send.Id.ToString()], _transport.RequestIds);
         Assert.Contains(_logs.Entries, e => e.Message.Contains($"(call {send.Id}", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_form_is_sent_form_encoded_in_the_vendors_naming_a_null_member_left_out()
+    {
+        string? type = null;
+        _transport.Then((request, _) =>
+        {
+            type = request.Content!.Headers.ContentType!.MediaType;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"value":"tok_1"}""", Encoding.UTF8, "application/json") });
+        });
+
+        var token = await Vendor().ExchangeAsync(new TokenForm("client_credentials", "client one", "s&cret=1+2", Plan: Plan.Premium), Ct);
+
+        Assert.Equal("tok_1", token.Value!.Value);
+        var sent = Assert.Single(_transport.Sent);
+        Assert.Equal((HttpMethod.Post, "https://vendor.test/v1/oauth/token", "application/x-www-form-urlencoded"), (sent.Method, sent.Uri.ToString(), type));
+        Assert.Equal("grant_type=client_credentials&client_id=client+one&client_secret=s%26cret%3D1%2B2&plan=premium", sent.Body);
+    }
+
+    [Fact]
+    public async Task A_form_with_a_member_that_isnt_one_value_is_refused_before_anything_is_sent()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Vendor().NestedFormAsync(Ct));
+
+        Assert.Empty(_transport.Sent);
+        Assert.Contains("NestedForm is sent as a vendor's form, and its member Scopes isn't one value", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A form's secret is held as an Authorization header is: nothing a body holds reaches a log or a span, at any level.</summary>
+    [Fact]
+    public async Task A_forms_secret_reaches_no_log_or_span()
+    {
+        var spans = new ConcurrentQueue<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = s => s.Name == "Levee",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = spans.Enqueue,
+        };
+        ActivitySource.AddActivityListener(listener);
+        _transport.Then(HttpStatusCode.ServiceUnavailable).Then(HttpStatusCode.BadRequest, """{"error":"invalid_client"}""");
+
+        await Vendor().ExchangeAsync(new TokenForm("client_credentials", "client-mark", "secret-mark"), Ct);
+
+        Assert.Equal(2, _transport.Sent.Count);
+        Assert.NotEmpty(_logs.Entries);
+        var call = Assert.Single(spans, s => s.DisplayName == "vendor token.exchange");
+        var told = _logs.Written.Concat(call.TagObjects.Select(t => $"{t.Key}={t.Value}"))
+            .Concat(call.Events.SelectMany(e => e.Tags.Select(t => $"{t.Key}={t.Value}")));
+        foreach (var mark in new[] { "secret-mark", "client-mark", "client_credentials" })
+        {
+            Assert.All(told, w => Assert.DoesNotContain(mark, w, StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task A_billed_send_records_the_connection_its_request_names_and_its_span_says_it()
+    {
+        var spans = new ConcurrentQueue<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = s => s.Name == "Levee",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = spans.Enqueue,
+        };
+        ActivitySource.AddActivityListener(listener);
+        var ledger = new Ledger(_transport);
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+        var vendor = Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger));
+
+        await Charging(() => vendor.ConnectedPriceAsync("conn-acme", "key-1", Ct));
+        await Charging(() => vendor.PriceAsync("p", Ct));
+
+        Assert.Equal(["conn-acme", null], ledger.Started.Select(s => s.Send.Connection));
+        Assert.Equal("conn-acme", Assert.Single(spans, s => s.DisplayName == "vendor price.connected").GetTagItem("levee.provider.connection"));
+        Assert.Null(Assert.Single(spans, s => s.DisplayName == "vendor price").GetTagItem("levee.provider.connection"));
+    }
+
+    [Fact]
+    public async Task A_connection_named_by_a_credential_it_sends_is_refused_before_anything_is_recorded_or_sent()
+    {
+        var ledger = new Ledger(_transport);
+        var vendor = Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger));
+
+        var header = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => vendor.ConnectedPriceAsync("key-1", "key-1", Ct)));
+        var form = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Charging(() => vendor.ConnectedExchangeAsync(new TokenForm("client_credentials", "id", "s3cret"), "s3cret", Ct)));
+
+        Assert.Empty(_transport.Sent);
+        Assert.Empty(ledger.Started);
+        Assert.All([header, form], e => Assert.Contains("names its connection by a value it also sends", e.Message, StringComparison.Ordinal));
     }
 
     [Fact]

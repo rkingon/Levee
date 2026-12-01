@@ -130,6 +130,8 @@ public static class LeveeSchema
               attempts integer,
               ended_at timestamptz
             );
+            -- The connection a send was authenticated with, as the app names it (0.0.1-alpha.6.1).
+            alter table {schema}.{BilledSendTable} add column if not exists connection text;
             create index if not exists {BilledSendTable}_scope_at on {schema}.{BilledSendTable} (scope, at);
             create index if not exists {BilledSendTable}_at on {schema}.{BilledSendTable} (at, id);
             alter table {schema}.{BilledSendTable} enable row level security;
@@ -154,7 +156,9 @@ public static class LeveeSchema
             -- Each writer holds itself to the transaction's scope, whoever owns it: an owner above row-level security (a
             -- superuser, one that bypasses it) would otherwise write and close any scope's send.
             drop function if exists {schema}.levee_billed_send_begin(uuid, text, text, text, text, text);
-            create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text)
+            drop function if exists {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text);
+            create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text,
+              p_connection text)
               returns uuid language plpgsql security definer set search_path = {schema}, pg_temp
               as $$
               declare v_scope text := {schema}.levee_billed_send_scope();
@@ -164,8 +168,8 @@ public static class LeveeSchema
                   raise exception 'A billed send is recorded in its own transaction''s scope, not %', coalesce(p_scope, 'every scope''s') using errcode = '42501';
                 end if;
                 -- The id of the row the insert made, none when something skipped it (a trigger of anyone's): the send isn't made then.
-                insert into {schema}.{BilledSendTable} (id, at, scope, subject, operation, provider, action)
-                  values (p_id, now(), v_scope, p_subject, p_operation, p_provider, p_action)
+                insert into {schema}.{BilledSendTable} (id, at, scope, subject, operation, provider, action, connection)
+                  values (p_id, now(), v_scope, p_subject, p_operation, p_provider, p_action, p_connection)
                   returning id into v_id;
                 return v_id;
               end $$;
@@ -182,12 +186,12 @@ public static class LeveeSchema
                   where id = p_id and outcome is null and scope is not distinct from {schema}.levee_billed_send_scope();
                 return found;
               end $$;
-            revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text) from public;
+            revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text) from public;
             revoke all on function {schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) from public;
             do $levee$
             begin
               if to_regprocedure('{schema}.levee_runtime()') is not null then
-                execute format('grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '
+                execute format('grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to %I', {schema}.levee_runtime());
               end if;
             end $levee$;
@@ -639,8 +643,8 @@ public static class LeveeSchema
               if to_regclass('{schema}.{BilledSendTable}') is not null then
                 execute 'grant select on {schema}.{BilledSendTable} to {role}';
               end if;
-              if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text)') is not null then
-                execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '
+              if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text)') is not null then
+                execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';
               end if;
               execute $ddl$create or replace function {schema}.levee_runtime() returns text language sql immutable as $body$ select '{role}' $body$$ddl$;

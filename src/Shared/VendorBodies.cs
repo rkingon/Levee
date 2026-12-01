@@ -32,6 +32,27 @@ internal static class VendorBodies
     /// </summary>
     public static VendorBodyRoot Root(bool converted, bool enumerable) =>
         converted ? VendorBodyRoot.Converted : enumerable ? VendorBodyRoot.Collection : VendorBodyRoot.Object;
+
+    /// <summary>Why a form's member isn't one, and the conventional shape: what LEVEE023 and the check before a send both say after naming it.</summary>
+    public const string FormRefusal =
+        "a form-encoded body (application/x-www-form-urlencoded) is a record of the vendor's whose every member the provider's wire writes as one value, a field of the form, "
+        + "and a list, an object or a value a converter writes has no field to be. Fix: declare each member as text, a number, a boolean, an enum, a Guid or a date, "
+        + "named as the vendor names the field (internal sealed record <YourVendorForm>(string <YourField>)); a vendor that takes a nested body takes it as JSON, "
+        + "ProviderRequest.Post(\"<your-path>\", <yourBody>)";
+
+    /// <summary>
+    /// What a form's member may be: a type the wire writes as one JSON value, by its full name with <c>Nullable</c> taken
+    /// off (a null member is left out of the form), or an enum, which the wire writes by name; neither when a converter
+    /// (<paramref name="converted"/>, the member's or its type's) writes it, which may write anything.
+    /// </summary>
+    public static bool FormValue(string name, bool isEnum, bool converted) => !converted && (isEnum || FormValues.Contains(name));
+
+    private static readonly HashSet<string> FormValues = new(StringComparer.Ordinal)
+    {
+        "System.String", "System.Char", "System.Boolean", "System.Byte", "System.SByte", "System.Int16", "System.UInt16", "System.Int32", "System.UInt32",
+        "System.Int64", "System.UInt64", "System.Single", "System.Double", "System.Decimal", "System.Guid", "System.DateTime", "System.DateTimeOffset",
+        "System.DateOnly", "System.TimeOnly", "System.Uri",
+    };
 }
 
 /// <summary>What a body is written as at its root.</summary>

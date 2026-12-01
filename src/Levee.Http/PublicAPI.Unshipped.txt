@@ -1,1 +1,3 @@
 #nullable enable
+Levee.Http.ProviderRequest.WithConnection(string! connection) -> Levee.Http.ProviderRequest!
+static Levee.Http.ProviderRequest.PostForm<TForm>(string! path, TForm form) -> Levee.Http.ProviderRequest!

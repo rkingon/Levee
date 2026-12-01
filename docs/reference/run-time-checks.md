@@ -295,6 +295,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … is billed, and was sent from …'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.
 ```
 
+### Connection sent
+
+```text wrap
+… … names its connection by a value it also sends (a header, its query, its key or a form's field): a connection is named by the app's id for it, which a billed send's record keeps, never by the credential. Fix: name it by the id the app keeps the credential under, WithConnection(<yourConnectionId>).
+```
+
 ### Elsewhere
 
 ```text wrap

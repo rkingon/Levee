@@ -8,8 +8,11 @@ namespace Levee.Http;
 /// attempt to; and the origin it's held to.
 /// </summary>
 internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin, KeyValuePair<string, string>[] headers, KeyValuePair<string, string>? key,
-    byte[]? body, KeyValuePair<string, string>? sendId = null)
+    ProviderBody? body, KeyValuePair<string, string>? sendId = null, string? connection = null)
 {
+    /// <summary>The connection the request is authenticated with, as the app names it, or null for the provider's own.</summary>
+    public string? Connection => connection;
+
     /// <summary>A keyed action's header and the key it carries in it, or null for an action that sends none.</summary>
     public KeyValuePair<string, string>? Key => key;
 
@@ -43,8 +46,8 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         {
             return null;
         }
-        var content = new ByteArrayContent(body);
-        content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+        var content = new ByteArrayContent(body.Bytes);
+        content.Headers.ContentType = new MediaTypeHeaderValue(body.MediaType) { CharSet = "utf-8" };
         return content;
     }
 
