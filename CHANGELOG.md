@@ -2,7 +2,7 @@
 
 ## 0.0.1-alpha.6.1 (unreleased)
 
-What a consumer's migration onto alpha.6 had to write by hand, each a decision in [the decisions](docs/decisions/).
+What a consumer's migration onto alpha.6 had to write by hand, each a decision in [the decisions](docs/decisions/), and dev's fixes.
 
 **Upgrading:** an installation from alpha.6 or earlier runs `LeveeSchema.Upgrade` as the owner
 (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It adds `levee_billed_send.connection` (`text`)
