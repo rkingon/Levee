@@ -892,7 +892,7 @@ public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, strin
     stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey(sendId), ct);
 ```
 
-A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`) or read (`ProviderReply.Read<T>`, or the 2xx body
+A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`, `PostForm`) or read (`ProviderReply.Read<T>`, or the 2xx body
 `SendAsync<T>(request, ct)` reads), is a record class of the vendor's, in every role: a record's members are its
 constructor's, required as declared, so the provider's strict wire holds the vendor to them, and the record is the
 vendor's schema, written as an object of them. A `string`, a `JsonElement`, a collection, a record that's enumerable
@@ -912,6 +912,24 @@ internal sealed record AcmeStatus(string State, string? Note);
 
 [ProviderAction("status", Acts.Reads)]
 public Task<Result<AcmeStatus>> StatusAsync(CancellationToken ct) => acme.SendAsync<AcmeStatus>(ProviderRequest.Get("status"), ct);
+```
+
+A form (`ProviderRequest.PostForm`, `application/x-www-form-urlencoded`, an OAuth token endpoint's) is a body too, and
+more: each of its record's members is a field of the form, so each is one value the wire writes (text, a number, a
+boolean, an enum, a `Guid` or a date; a null one left out). A list, a record, or a member that it or its type writes by a
+converter of its own has no field to be. The same predicate (`VendorBodies.FormValue`) holds the build and the client
+before a send.
+
+```csharp
+// Wrong: a list, which no field of a form holds
+internal sealed record AcmeTokenRequest(string GrantType, string ClientId, IReadOnlyList<string> Scopes);
+
+// Right: each member one field; scopes are one space-separated value, as RFC 6749 writes them
+internal sealed record AcmeTokenRequest(string GrantType, string ClientId, string ClientSecret, string? Scope = null);
+
+[ProviderAction("token", Acts.Reads)]
+public Task<Result<AcmeToken>> TokenAsync(AcmeTokenRequest request, CancellationToken ct) =>
+    auth.SendAsync<AcmeToken>(ProviderRequest.PostForm("oauth/token", request), ct);
 ```
 
 A vendor's SDK that builds its own transport isn't seen, so it isn't refused, and has none of this; one that asks to be

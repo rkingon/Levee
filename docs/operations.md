@@ -96,7 +96,9 @@ stay the app's.
   transaction, and `LeveeSchema.Isolation(table, column)` is the RLS policy that holds a table to it (`Shared(table)` for one every scope
   reads); a table the app's context maps without a policy, or a view it maps that reads one, fails the Host's start. Platform scope
   (`levee.platform`) sees every row, so the access policy decides who may run a platform operation
-  (`AccessRequest.Operation.Platform`).
+  (`AccessRequest.Operation.Platform`). A key of two parts, a tenant and its mode, is made by
+  `WorkScope.Partitioned(partition, subscope)` and read back as `context.Scope.Partition` and `Subscope`, never parsed by
+  hand; a table every subscope of a partition shares is `EnableScopePartitionIsolation` ([Postgres](postgres.md#setup-as-the-owner)).
 - Every committed write is audited in the operation's own transaction (`levee_audit`, append-only), its `[Secret]` and
   `[Personal]` values redacted ([Security](security.md#redaction)); each record names the aggregates its write saved, so
   `IAggregateHistory` answers who changed one ([Postgres & RLS](postgres.md)).

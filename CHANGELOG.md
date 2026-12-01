@@ -2,6 +2,53 @@
 
 ## 0.0.1-alpha.6.1 (unreleased)
 
+What a consumer's migration onto alpha.6 had to write by hand, each a decision in [the decisions](docs/decisions/).
+
+**Upgrading:** an installation from alpha.6 or earlier runs `LeveeSchema.Upgrade` as the owner
+(`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It adds `levee_billed_send.connection` (`text`)
+by its definition alone, so every send from before keeps it null, and replaces `levee_billed_send_begin` with the writer
+that keeps it. Until it's run, a Host that registers a `[ProviderAction(..., Billed = true)]` action doesn't start, its
+message naming the upgrade and the grants. `catalog.json` now carries each member's `description` (its own
+`[Description]`, or its vocabulary's term): a catalog published before lists each as a change `levee diff` doesn't
+break on, recorded with `dotnet levee catalog --write`.
+
+### Levee
+- `WorkScope.Partition` and `WorkScope.Subscope` read a scope key of two parts, `partition:subscope` (a tenant and its
+  mode), split at the first `WorkScope.PartitionSeparator` (`:`) as the database's partition policy splits it;
+  `WorkScope.Partitioned(partition, subscope)` makes one, refusing a partition that holds the separator. An app reads
+  its scope's parts from these, never by parsing the key.
+- `[assembly: Vocabulary(typeof(Terms))]` names a Contracts assembly's data dictionary: a static class whose
+  `const string` fields are wire names, each with its `[Description]`. A member with no `[Description]` of its own is
+  described by its wire name's term in every schema a projection shows (MCP's tools, `/ops`).
+- `BilledSend.Connection`: the connection a billed send was made with, as its request named it; null for the provider's
+  own credentials.
+
+### Levee.Http
+- `ProviderRequest.PostForm(path, record)`: a form-encoded body (`application/x-www-form-urlencoded`), an OAuth token
+  endpoint's. Each member of the vendor's record is a field, named as the provider's wire names it and written as one
+  value, a null one left out; a member that isn't one value is refused before anything is sent, as LEVEE023 refuses it
+  at the build. Never logged, traced or recorded, as no body is.
+- `ProviderRequest.WithConnection(id)`: the connection a request is authenticated with (a tenant's own credential, the
+  platform's), by the app's id for it. A billed send's record keeps it, and the call's span tags it
+  `levee.provider.connection`. One named by a value the request also sends (a header, a scheme's token, its query, its
+  key, a form's field) is refused before anything is recorded or sent.
+
+### Levee.EntityFrameworkCore
+- `EnableScopePartitionIsolation(table, column)` (`LeveeSchema.PartitionIsolation`): a table every subscope of one
+  partition shares, its column held to the partition of the operation's scope key; another partition reaches none, a
+  platform operation every row. Its policy is Levee's, so the grants and the Host's isolation check hold it as any other.
+- `LeveeSchema.Roles(app, jobs)`: the app's login roles, made where they aren't (a login with no password) and held
+  where they are to what the grants accept (no superuser, `bypassrls`, `createrole`, `createdb` or `replication`),
+  refusing the owner itself; PUBLIC's `create` on `public` and `temporary` on the database revoked. `dotnet levee dev`
+  and `Levee.Testing` make their roles by it. Passwords stay the Tool's.
+- `levee_billed_send` keeps each send's `connection`, written by the new `levee_billed_send_begin`.
+
+### Levee.Analyzers
+- LEVEE023 holds `ProviderRequest.PostForm`'s record as a vendor's body, and each of its members to one value: text, a
+  number, a boolean, an enum, a `Guid` or a date (`VendorBodies.FormValue`, shared with the client's check).
+- The generator writes each contract member's `description` into the build's contract: its own `[Description]`, or its
+  wire name's term in its assembly's vocabulary.
+
 ### Levee.Cli
 - **`dotnet levee dev` starts each watch once the one before it has built:** its watch started the app (`Waiting for
   changes`) or said the build failed, the app listened, or the watch ended. dev sets
@@ -19,6 +66,23 @@
 - The Cli tests: a dev that never says its processes listen fails with what it said, the step it was in and every
   process with the pipes it holds; a killed process is waited for until it's gone or a zombie, since a grandchild's new
   parent reaps it when it gets to it.
+- `dotnet levee db roles <role> [--jobs-role JOBS]` prints `LeveeSchema.Roles`; `dotnet levee db isolate ... --partition`
+  prints `LeveeSchema.PartitionIsolation`.
+- `catalog.json` carries each member's `description`; `levee diff` lists a description new, changed or gone as never
+  breaking.
+
+### Levee.Testing
+- `BilledSendRecorder` keeps each send's `Connection`.
+
+### Decisions
+- Built: [a form-encoded vendor body](docs/decisions/form-encoded-vendor-body.md),
+  [a billed send naming its connection](docs/decisions/billed-send-names-its-connection.md),
+  [isolation by the scope's partition](docs/decisions/scope-isolated-by-partition.md),
+  [a scope read in parts](docs/decisions/scope-read-in-parts.md),
+  [a vocabulary's descriptions in the catalog and schemas](docs/decisions/vocabulary-describes-contract-members.md),
+  [the app's roles made by Levee](docs/decisions/app-roles-made-by-levee.md).
+- Held: [a client-credentials token endpoint](docs/decisions/client-credentials-token-endpoint.md), in the Host, through
+  one internal operation that answers every refusal alike and in the same time.
 
 ## 0.0.1-alpha.6 (2026-11-30)
 
