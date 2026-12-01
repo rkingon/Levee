@@ -44,7 +44,7 @@ public sealed class ProviderGrantKey : IEquatable<ProviderGrantKey>
 /// replaces it, and holds what <c>ProviderGrantStoreConformance</c> (Levee.Testing) checks.
 /// </summary>
 [Brief("A store for vendors' OAuth grants other than Postgres (a shared cache)",
-    Shape = "A class implementing IProviderGrantStore, registered as a singleton IProviderGrantStore, that passes Levee.Testing's ProviderGrantStoreConformance.CheckAsync(store) in the app's tests: LeaseAsync answers an IProviderGrantLease exclusive across instances, re-read as it's had, and writes go only through it, fenced, so one that ran out writes nothing. Durable only when what it keeps outlives a restart; a refresh grant needs one that is.",
+    Shape = "A class implementing IProviderGrantStore, registered as a singleton IProviderGrantStore, that passes Levee.Testing's ProviderGrantStoreConformance.CheckAsync(store, another, ct) in the app's tests, another a second instance over the same storage: LeaseAsync answers an IProviderGrantLease exclusive across instances, re-read as it's had, and writes go only through it, fenced, so one that ran out writes nothing. Durable only when what it keeps outlives a restart; a refresh grant needs one that is.",
     Index = "`IProviderGrantStore`, held by `ProviderGrantStoreConformance.CheckAsync`",
     Doc = "docs/providers.md#Where a grant is kept")]
 public interface IProviderGrantStore
@@ -96,7 +96,9 @@ internal static class ProviderGrantLeases
     /// The grant under <paramref name="key"/> fresh enough to use: as kept, when <paramref name="fresh"/> says it is, or
     /// refreshed by <paramref name="refresh"/> under the lease and kept. A refresh answers the grant to keep (null to forget
     /// it) and what to answer the caller; it runs to its end whatever its caller does, since a rotated refresh token that
-    /// isn't kept is a grant lost. A write the lease ran out before is the store's failure, answered transient.
+    /// isn't kept is a grant lost. A write that fails (its lease ran out, its commit went unanswered) is tried once more under
+    /// a lease of its own, written only if the grant is still the one the refresh spent; past that, it's the store's failure,
+    /// answered transient, and the grant the vendor rotated is lost.
     /// </summary>
     public static async Task<Result<T>> FreshAsync<T>(IProviderGrantStore store, ProviderGrantKey key, TimeSpan hold, Func<byte[]?, T?> fresh,
         Func<byte[]?, Task<(Result<T> Answer, byte[]? Keep, bool Write)>> refresh, CancellationToken ct)
@@ -106,17 +108,35 @@ internal static class ProviderGrantLeases
         {
             return kept;
         }
-        await using var lease = await store.LeaseAsync(key, hold, ct);
-        if (fresh(lease.Grant) is { } refreshed)
+        byte[]? spent;
+        Result<T> answer;
+        byte[]? keep;
+        // Let go before a second lease is had: one that failed to write may still hold it.
+        await using (var lease = await store.LeaseAsync(key, hold, ct))
         {
-            return refreshed;
+            if (fresh(lease.Grant) is { } refreshed)
+            {
+                return refreshed;
+            }
+            spent = lease.Grant;
+            bool write;
+            (answer, keep, write) = await refresh(spent);
+            if (!write || await lease.WriteAsync(keep, CancellationToken.None))
+            {
+                return answer;
+            }
         }
-        var (answer, keep, write) = await refresh(lease.Grant);
-        if (write && !await lease.WriteAsync(keep, CancellationToken.None))
+        await using (var again = await store.LeaseAsync(key, hold, CancellationToken.None))
         {
-            return Error.Unavailable(LeveeErrors.StoreUnavailable,
-                $"{key}'s grant was refreshed after its lease ran out, so it wasn't kept: the store's lease is shorter than the exchange took.");
+            if (Same(again.Grant, spent) && await again.WriteAsync(keep, CancellationToken.None))
+            {
+                return answer;
+            }
         }
-        return answer;
+        return Error.Unavailable(LeveeErrors.StoreUnavailable,
+            $"{key}'s grant was refreshed and couldn't be kept: the store refused its write twice, or another refreshed it meanwhile.");
     }
+
+    private static bool Same(byte[]? kept, byte[]? spent) =>
+        kept is null ? spent is null : spent is not null && kept.AsSpan().SequenceEqual(spent);
 }

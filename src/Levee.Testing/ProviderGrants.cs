@@ -25,7 +25,7 @@ public sealed class ProviderGrantsInMemory : IProviderGrantStore
         ArgumentNullException.ThrowIfNull(key);
         lock (_lock)
         {
-            return Task.FromResult(_grants.TryGetValue(key, out var kept) ? kept.Grant : null);
+            return Task.FromResult(_grants.TryGetValue(key, out var kept) ? Copy(kept.Grant) : null);
         }
     }
 
@@ -41,7 +41,7 @@ public sealed class ProviderGrantsInMemory : IProviderGrantStore
                 {
                     var fence = ++_fences;
                     _grants[key] = kept with { Fence = fence, HeldUntil = DateTimeOffset.UtcNow + hold };
-                    return new Lease(this, key, fence, kept.Grant);
+                    return new Lease(this, key, fence, Copy(kept.Grant));
                 }
             }
             await Task.Delay(TimeSpan.FromMilliseconds(5), ct);
@@ -56,7 +56,7 @@ public sealed class ProviderGrantsInMemory : IProviderGrantStore
             {
                 return false;
             }
-            _grants[key] = new Kept(grant, kept.Version + 1, 0, DateTimeOffset.MinValue);
+            _grants[key] = new Kept(Copy(grant), kept.Version + 1, 0, DateTimeOffset.MinValue);
             return true;
         }
     }
@@ -71,6 +71,9 @@ public sealed class ProviderGrantsInMemory : IProviderGrantStore
             }
         }
     }
+
+    /// <summary>What's kept is its own bytes, never a caller's: a grant changes only through a lease.</summary>
+    private static byte[]? Copy(byte[]? grant) => grant?.ToArray();
 
     private sealed record Kept(byte[]? Grant, long Version, long Fence, DateTimeOffset HeldUntil);
 
@@ -121,29 +124,37 @@ public static class ProviderGrantsInMemoryServiceCollectionExtensions
 public static class ProviderGrantStoreConformance
 {
     /// <summary>
-    /// Checks <paramref name="store"/>: two keys never see each other's grant; a lease re-reads what the one before it wrote;
-    /// a write forgets as well as keeps; however many refresh a stale grant at once, one exchange is made and every one of them
-    /// answers its grant; and a lease that ran out writes nothing over the newer grant of the lease had after it. Each run
-    /// uses keys of its own, so it's run against a store that's in use.
+    /// Checks <paramref name="store"/> as one node uses it; <see cref="CheckAsync(IProviderGrantStore, IProviderGrantStore, CancellationToken)"/>
+    /// checks it as two do, which is what a store shared between nodes is for.
     /// </summary>
-    public static async Task CheckAsync(IProviderGrantStore store, CancellationToken ct = default)
+    public static Task CheckAsync(IProviderGrantStore store, CancellationToken ct) => CheckAsync(store, store, ct);
+
+    /// <summary>
+    /// Checks <paramref name="store"/> and <paramref name="another"/>, a second instance over the same storage, constructed as
+    /// another node constructs its own: two keys never see each other's grant; a lease re-reads what the one before it wrote,
+    /// on either; a write forgets as well as keeps; however many refresh a stale grant at once, on both, one exchange is made
+    /// and every one of them answers its grant; and a lease that ran out writes nothing over the newer grant of the lease had
+    /// after it on the other. Each run uses keys of its own, so it's run against a store that's in use.
+    /// </summary>
+    public static async Task CheckAsync(IProviderGrantStore store, IProviderGrantStore another, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(another);
         var run = Guid.NewGuid().ToString("N");
         var hold = TimeSpan.FromSeconds(30);
 
         var tenant = new ProviderGrantKey("conformance", $"connection-{run}", $"tenant-{run}");
-        var another = new ProviderGrantKey("conformance", $"connection-{run}", $"another-{run}");
+        var other = new ProviderGrantKey("conformance", $"connection-{run}", $"another-{run}");
         var provider = new ProviderGrantKey("conformance-other", $"connection-{run}", $"tenant-{run}");
         var connection = new ProviderGrantKey("conformance", $"other-{run}", $"tenant-{run}");
-        foreach (var key in new[] { tenant, another, provider, connection })
+        foreach (var key in new[] { tenant, other, provider, connection })
         {
             await using var lease = await store.LeaseAsync(key, hold, ct);
             Hold(await lease.WriteAsync(Text(key.ToString()), ct), "a lease had and written at once writes", key);
         }
-        foreach (var key in new[] { tenant, another, provider, connection })
+        foreach (var key in new[] { tenant, other, provider, connection })
         {
-            Hold(Read(await store.ReadAsync(key, ct)) == key.ToString(), "two keys never see each other's grant", key);
+            Hold(Read(await another.ReadAsync(key, ct)) == key.ToString(), "two keys never see each other's grant, and another node reads what one kept", key);
         }
 
         await using (var lease = await store.LeaseAsync(tenant, hold, ct))
@@ -152,20 +163,20 @@ public static class ProviderGrantStoreConformance
             Hold(await lease.WriteAsync(null, ct), "a lease writes", tenant);
         }
         Hold(await store.ReadAsync(tenant, ct) is null, "a write of none forgets the grant", tenant);
-        await using (var lease = await store.LeaseAsync(tenant, hold, ct))
+        await using (var lease = await another.LeaseAsync(tenant, hold, ct))
         {
             Hold(lease.Grant is null, "a lease reads a forgotten grant as none", tenant);
         }
 
-        await OneExchangeAsync(store, connection, hold, ct);
-        await FencedAsync(store, another, ct);
+        await OneExchangeAsync([store, another], connection, hold, ct);
+        await FencedAsync(store, another, other, ct);
     }
 
-    /// <summary>Eight refreshes of one stale grant at once, as eight nodes would: the store's lease lets one exchange.</summary>
-    private static async Task OneExchangeAsync(IProviderGrantStore store, ProviderGrantKey key, TimeSpan hold, CancellationToken ct)
+    /// <summary>Eight refreshes of one stale grant at once, as eight nodes would, across both instances: the store's lease lets one exchange.</summary>
+    private static async Task OneExchangeAsync(IProviderGrantStore[] nodes, ProviderGrantKey key, TimeSpan hold, CancellationToken ct)
     {
         var exchanges = 0;
-        var refreshes = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => ProviderGrantLeases.FreshAsync<string>(store, key, hold,
+        var refreshes = await Task.WhenAll(Enumerable.Range(0, 8).Select(n => Task.Run(() => ProviderGrantLeases.FreshAsync<string>(nodes[n % nodes.Length], key, hold,
             kept => Read(kept) is { } grant && grant.StartsWith("fresh:", StringComparison.Ordinal) ? grant : null,
             async kept =>
             {
@@ -177,18 +188,18 @@ public static class ProviderGrantStoreConformance
             }, ct), ct)));
         Hold(exchanges == 1, $"refreshes of one grant at once make one exchange, not {exchanges}", key);
         Hold(refreshes.All(r => r.IsSuccess && r.Value == "fresh:1"), "every refresh waiting on the lease answers the grant the one before it wrote", key);
-        Hold(Read(await store.ReadAsync(key, ct)) == "fresh:1", "a refresh's grant is kept", key);
+        Hold(Read(await nodes[^1].ReadAsync(key, ct)) == "fresh:1", "a refresh's grant is kept", key);
     }
 
-    /// <summary>A lease held past its hold, by a node that stopped: the next one has it, and the first one's late write is refused.</summary>
-    private static async Task FencedAsync(IProviderGrantStore store, ProviderGrantKey key, CancellationToken ct)
+    /// <summary>A lease held past its hold, by a node that stopped: the other node has it next, and the first one's late write is refused.</summary>
+    private static async Task FencedAsync(IProviderGrantStore store, IProviderGrantStore another, ProviderGrantKey key, CancellationToken ct)
     {
         var stalled = await store.LeaseAsync(key, TimeSpan.FromMilliseconds(500), ct);
         try
         {
             using var waited = CancellationTokenSource.CreateLinkedTokenSource(ct);
             waited.CancelAfter(TimeSpan.FromSeconds(20));
-            await using (var next = await store.LeaseAsync(key, TimeSpan.FromSeconds(30), waited.Token))
+            await using (var next = await another.LeaseAsync(key, TimeSpan.FromSeconds(30), waited.Token))
             {
                 Hold(await next.WriteAsync(Text("newer"), ct), "the lease had once the one before ran out writes", key);
             }

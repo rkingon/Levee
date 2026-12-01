@@ -84,6 +84,18 @@ internal static class OAuthChecks
         "ProviderGrants<{1}> is asked to connect, and {0} authenticates by its client's own OAuth grant (OAuthGrant.ClientCredentials): there's no connection's grant to keep. "
         + "Fix: if each connection's owner consents, register it AddLeveeOAuth(oauth => oauth.Grant = OAuthGrant.RefreshToken); otherwise connect nothing.");
 
+    public static readonly StartupCheck EndpointCleartext = new("Vendor calls",
+        "{0}'s OAuth token endpoint is {1}, and the client's secret and every grant are sent to it: it's an absolute https address, or http only to the machine itself. "
+        + "Fix: set TokenEndpoint to the vendor's https address, AddLeveeOAuth(oauth => oauth.TokenEndpoint = new Uri(\"https://<your-vendor>/<your-token-path>\")).");
+
+    public static readonly RunTimeCheck BearerCleartext = new("Vendor calls",
+        "{0} {1} would carry its OAuth token to {2}, which isn't https: a bearer token on the network in the clear is anyone's who reads it. "
+        + "Fix: set the provider's base address to the vendor's https address, AddLeveeProvider<{3}>(http => http.BaseAddress = new Uri(\"https://<your-vendor>/\")).");
+
+    public static readonly RunTimeCheck PlatformConnection = new("Vendor calls",
+        "{0} {1} is sent with a connection's OAuth grant from {2}, a platform operation: its scope is every tenant's, so no connection's grant is kept under it. "
+        + "Fix: send it from an operation in the connection's own scope (a job per tenant), or, for a connection that's no tenant's, an unscoped operation ([Operation(..., Unscoped = true)]).");
+
     public static readonly RunTimeCheck GrantWithoutOAuth = new("Vendor calls",
         "{0} {1} is sent with a connection's OAuth grant (ProviderCredential.OAuth), and {0} isn't registered with OAuth: nothing has a token for it. "
         + "Fix: register its OAuth where its typed client is, AddLeveeProvider<{0}>(...).AddLeveeOAuth(oauth => oauth.Grant = OAuthGrant.RefreshToken), "

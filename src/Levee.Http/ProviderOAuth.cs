@@ -11,9 +11,10 @@ namespace Levee.Http;
 
 /// <summary>
 /// A provider's OAuth tokens, as every send of it has them: keyed by Levee (the provider, the request's connection and the
-/// operation's scope), kept in this process until a skew before they expire, had by one exchange per key at a time, and,
-/// for a refresh grant, kept in the grant store, where one node refreshes and the rest read what it got. An exchange runs to
-/// its end whatever its caller does, so a refresh token the vendor rotated is never lost to a caller that stopped waiting.
+/// operation's scope) and had by one exchange per key at a time. The client's own token is kept in this process until a
+/// skew before it expires. A connection's is the grant store's, read on every send, so a disconnect or a reconnect on any
+/// node holds on the next send everywhere; one node refreshes it under the grant's lease. An exchange runs to its end
+/// whatever its caller does, so a refresh token the vendor rotated is never lost to a caller that stopped waiting.
 /// </summary>
 internal sealed partial class ProviderOAuth
 {
@@ -25,9 +26,10 @@ internal sealed partial class ProviderOAuth
     private readonly ConcurrentDictionary<ProviderGrantKey, Token> _tokens = new();
     private readonly ConcurrentDictionary<ProviderGrantKey, Task<Result<Token>>> _exchanges = new();
 
-    public ProviderOAuth(string provider, ProviderOAuthOptions options, ProviderRegistration endpoint, IServiceProvider services)
+    public ProviderOAuth(ProviderRegistration provider, ProviderOAuthOptions options, ProviderRegistration endpoint, IServiceProvider services)
     {
-        Provider = provider;
+        Provider = provider.Name;
+        ClientName = provider.ClientName;
         Options = options;
         _endpoint = endpoint;
         _services = services;
@@ -38,6 +40,9 @@ internal sealed partial class ProviderOAuth
 
     /// <summary>The provider whose calls it authenticates, by its name.</summary>
     public string Provider { get; }
+
+    /// <summary>The registration whose calls it authenticates: its typed client's own, never another's of the same name.</summary>
+    public string ClientName { get; }
 
     public ProviderOAuthOptions Options { get; }
 
@@ -57,22 +62,25 @@ internal sealed partial class ProviderOAuth
         (OAuthGrant.ClientCredentials, { }) => throw new InvalidOperationException(OAuthChecks.ConnectionOfClient.Format(Provider, action)),
         (_, null) => throw new InvalidOperationException(OAuthChecks.NoConnection.Format(Provider, action)),
         (_, { }) when running is null => throw new InvalidOperationException(OAuthChecks.OutsideOperation.Format(Provider, action)),
+        // A platform operation's scope is every scope, so no connection's grant is kept under it.
+        (_, { }) when running!.Scope.Platform => throw new InvalidOperationException(OAuthChecks.PlatformConnection.Format(Provider, action, running.Descriptor.Name)),
         (_, { } named) => new(Provider, named, running!.Scope.Key ?? ""),
     };
 
     /// <summary>
-    /// The token to send under <paramref name="key"/>: the one this process holds while it's fresh, or one had again. Not
-    /// <paramref name="refused"/>, the token the vendor answered 401 to, unless that's all there is.
+    /// The token to send under <paramref name="key"/>: the client's own while this process holds it fresh, a connection's as
+    /// its store holds it, or one had again. Not <paramref name="refused"/>, the token the vendor answered 401 to, unless
+    /// that's all there is.
     /// </summary>
     public async Task<Result<string>> TokenAsync(ProviderGrantKey key, string? refused, CancellationToken ct)
     {
-        if (_tokens.TryGetValue(key, out var held) && Fresh(held, refused))
+        if (Options.Grant == OAuthGrant.ClientCredentials && _tokens.TryGetValue(key, out var held))
         {
-            return held.Value;
-        }
-        if (refused is not null)
-        {
-            _tokens.TryRemove(new(key, held!));
+            if (Fresh(held, refused))
+            {
+                return held.Value;
+            }
+            _tokens.TryRemove(new(key, held));
         }
         for (var exchanges = 0; ; exchanges++)
         {
@@ -99,7 +107,7 @@ internal sealed partial class ProviderOAuth
             try
             {
                 had = Options.Grant == OAuthGrant.ClientCredentials ? await ClientsOwnAsync() : await RefreshedAsync(key, refused);
-                if (had.IsSuccess)
+                if (had.IsSuccess && Options.Grant == OAuthGrant.ClientCredentials)
                 {
                     _tokens[key] = had.Value;
                 }
@@ -127,7 +135,7 @@ internal sealed partial class ProviderOAuth
     private bool Fresh(Token token, string? refused) => token.Value != refused && token.RefreshAt > _time.GetUtcNow();
 
     private async Task<Result<Token>> ClientsOwnAsync() =>
-        (await EndpointAsync(Form("client_credentials") with { Scope = Options.Scope }, connection: null)).Map(a => Issued(a).Token);
+        (await EndpointAsync(Form("client_credentials") with { Scope = Options.Scope }, connection: null, spends: false)).Map(a => Issued(a).Token);
 
     /// <summary>A connection's token: the store's while it's fresh, or refreshed under its lease, by one node.</summary>
     private async Task<Result<Token>> RefreshedAsync(ProviderGrantKey key, string? refused)
@@ -140,9 +148,15 @@ internal sealed partial class ProviderOAuth
                 {
                     return (NotConnected(key), null, false);
                 }
-                var answered = await EndpointAsync(Form("refresh_token") with { RefreshToken = grant.RefreshToken }, key.Connection);
+                var answered = await EndpointAsync(Form("refresh_token") with { RefreshToken = grant.RefreshToken }, key.Connection, spends: true);
                 if (!answered.IsSuccess)
                 {
+                    if (answered.Error.Code == LeveeErrors.ProviderUnavailable)
+                    {
+                        // Its answer never came, so whether the vendor rotated the token is unknown: the grant is kept as it was,
+                        // and the next send refreshes with it once more, which a vendor that rotated refuses (RFC 9700 §4.14.2).
+                        Indeterminate(key);
+                    }
                     // A grant the vendor refused is forgotten, so the next send answers at once rather than asking again.
                     return answered.Error.Code == LeveeErrors.ProviderNotConnected ? (answered.Error, null, true) : (answered.Error, null, false);
                 }
@@ -156,7 +170,7 @@ internal sealed partial class ProviderOAuth
     {
         var store = Store(key);
         var answered = await EndpointAsync(Form("authorization_code") with { Code = code, RedirectUri = redirectUri.AbsoluteUri, CodeVerifier = codeVerifier },
-            key.Connection);
+            key.Connection, spends: true);
         if (!answered.IsSuccess)
         {
             return answered.Error;
@@ -167,7 +181,12 @@ internal sealed partial class ProviderOAuth
             return Error.Conflict(LeveeErrors.ProviderUnexpectedResponse,
                 $"{Provider}'s token endpoint answered the authorization code with no refresh token, so the connection can't be kept: ask for the scope the vendor grants one with (offline access, say).");
         }
-        return await KeepAsync(store, key, new Grant(refresh, token));
+        var kept = await KeepAsync(store, key, new Grant(refresh, token));
+        if (!kept.IsSuccess)
+        {
+            LogUnkept(_log, Provider, key.Connection ?? "", kept.Error.Code);
+        }
+        return kept;
     }
 
     /// <summary>A refresh token the app holds already (from its own table, from before), kept as the connection's grant.</summary>
@@ -190,19 +209,9 @@ internal sealed partial class ProviderOAuth
     private async Task<Result<Unit>> LeasedAsync(IProviderGrantStore store, ProviderGrantKey key, Grant? grant)
     {
         await using var lease = await store.LeaseAsync(key, Hold, CancellationToken.None);
-        if (!await lease.WriteAsync(grant?.Written(), CancellationToken.None))
-        {
-            return Error.Unavailable(LeveeErrors.StoreUnavailable, $"{key}'s grant wasn't kept: its lease ran out before it was written. Try again.");
-        }
-        if (grant?.Access is { } token)
-        {
-            _tokens[key] = token;
-        }
-        else
-        {
-            _tokens.TryRemove(key, out _);
-        }
-        return Unit.Value;
+        return await lease.WriteAsync(grant?.Written(), CancellationToken.None)
+            ? Unit.Value
+            : Error.Unavailable(LeveeErrors.StoreUnavailable, $"{key}'s grant wasn't kept: its lease ran out before it was written. Try again.");
     }
 
     private IProviderGrantStore Store(ProviderGrantKey key) =>
@@ -215,12 +224,16 @@ internal sealed partial class ProviderOAuth
         ? new(grant, Options.Client(Provider).Id, Options.Client(Provider).Secret)
         : new(grant, null, null);
 
-    private async Task<Result<OAuthTokenAnswer>> EndpointAsync(OAuthTokenForm form, string? connection)
+    /// <param name="spends">The exchange spends what it sends (a rotating refresh token, an authorization code), so it's never
+    /// sent again once it may have reached the vendor.</param>
+    private async Task<Result<OAuthTokenAnswer>> EndpointAsync(OAuthTokenForm form, string? connection, bool spends)
     {
         var http = _http.CreateClient(_endpoint.ClientName);
         http.Timeout = Timeout.InfiniteTimeSpan;
         var client = new ProviderClient<OAuthTokenEndpoint>(http, _endpoint, _log, _time);
-        var request = ProviderRequest.PostForm(Options.TokenEndpoint!.PathAndQuery.TrimStart('/'), form);
+        // An endpoint at its origin's root is the base address itself.
+        var path = Options.TokenEndpoint!.PathAndQuery.TrimStart('/') is { Length: > 0 } under ? under : ".";
+        var request = ProviderRequest.PostForm(path, form);
         if (Options.ClientAuthentication == OAuthClientAuthentication.Basic)
         {
             var (id, secret) = Options.Client(Provider);
@@ -229,8 +242,19 @@ internal sealed partial class ProviderOAuth
             // A connection's refresh names it on the exchange's span, as its sends do.
             request = connection is null ? request.WithHeader("Authorization", basic) : request.WithCredential(ProviderCredential.Header(connection, "Authorization", basic));
         }
-        return await new OAuthTokenEndpoint(client).TokenAsync(request, CancellationToken.None);
+        var endpoint = new OAuthTokenEndpoint(client);
+        return spends ? await endpoint.SpendAsync(request, CancellationToken.None) : await endpoint.TokenAsync(request, CancellationToken.None);
     }
+
+    private void Indeterminate(ProviderGrantKey key) => LogIndeterminate(_log, Provider, key.Connection ?? "");
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "{Provider} connection {Connection}'s refresh may have reached the vendor and its answer never came: its grant is kept as it was, and if the vendor rotated it, the next refresh is refused and the connection is connected again")]
+    private static partial void LogIndeterminate(ILogger logger, string provider, string connection);
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "{Provider} connection {Connection}'s authorization code was exchanged and its grant wasn't kept ({Code}): the code is spent, so the connection is connected again")]
+    private static partial void LogUnkept(ILogger logger, string provider, string connection, string code);
 
     private static string FormEncoded(string text) => Uri.EscapeDataString(text).Replace("%20", "+", StringComparison.Ordinal);
 
@@ -295,10 +319,17 @@ internal sealed partial class ProviderOAuth
 [Provider("oauth", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class OAuthTokenEndpoint(ProviderClient<OAuthTokenEndpoint> endpoint)
 {
-    // Sent again, it issues another token; a rotated refresh token is the one exchange that's kept, under its lease.
+    // The client's own: sent again, it issues another token and changes nothing else.
     [ProviderAction("token", Acts.Reads)]
-    public Task<Result<OAuthTokenAnswer>> TokenAsync(ProviderRequest request, CancellationToken ct) =>
-        endpoint.SendAsync(request, reply => reply.Status switch
+    public Task<Result<OAuthTokenAnswer>> TokenAsync(ProviderRequest request, CancellationToken ct) => endpoint.SendAsync(request, Read, ct);
+
+    // A refresh token the vendor may rotate, or an authorization code: sent again once it may have reached the vendor, it's
+    // a reuse the vendor may answer by revoking the grant, so Levee's retries stop at the wire, as a billed send's do.
+    [ProviderAction("token.spend", Acts.Reads)]
+    [SpentOnce]
+    public Task<Result<OAuthTokenAnswer>> SpendAsync(ProviderRequest request, CancellationToken ct) => endpoint.SendAsync(request, Read, ct);
+
+    private static Result<OAuthTokenAnswer> Read(ProviderReply reply) => reply.Status switch
         {
             HttpStatusCode.OK => reply.Read<OAuthTokenAnswer>().Bind(answer => string.Equals(answer.TokenType, "Bearer", StringComparison.OrdinalIgnoreCase)
                 ? Result<OAuthTokenAnswer>.Success(answer)
@@ -312,15 +343,15 @@ internal sealed class OAuthTokenEndpoint(ProviderClient<OAuthTokenEndpoint> endp
                 _ => reply.Unexpected("a refusal RFC 6749 doesn't name"),
             }),
             _ => reply.Unexpected(),
-        }, ct);
+        };
 
     /// <summary>
-    /// The endpoint's wire: snake_case, as RFC 6749 names its members, and a lifetime taken as a number written as a string
-    /// too, as some vendors send it.
+    /// The endpoint's wire, RFC 6749's whatever the provider's own is: snake_case members, and a lifetime taken as a number
+    /// written as a string too, as some vendors send it.
     /// </summary>
-    public static JsonSerializerOptions Wire(JsonSerializerOptions provider)
+    public static JsonSerializerOptions Wire()
     {
-        var wire = new JsonSerializerOptions(provider) { NumberHandling = JsonNumberHandling.AllowReadingFromString };
+        var wire = new JsonSerializerOptions(ProviderRegistration.WireOf(JsonKnownNamingPolicy.SnakeCaseLower)) { NumberHandling = JsonNumberHandling.AllowReadingFromString };
         wire.MakeReadOnly();
         return wire;
     }

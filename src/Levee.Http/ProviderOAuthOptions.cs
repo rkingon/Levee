@@ -37,25 +37,33 @@ public sealed class ProviderOAuthOptions
     /// </summary>
     internal ProviderOAuthOptions Checked(string provider)
     {
-        if (TokenEndpoint is not { IsAbsoluteUri: true } endpoint || (endpoint.Scheme != Uri.UriSchemeHttps && endpoint.Scheme != Uri.UriSchemeHttp))
+        if (TokenEndpoint is not { IsAbsoluteUri: true } endpoint || !Encrypted(endpoint))
         {
-            throw new InvalidOperationException($"{provider}'s OAuth token endpoint is an absolute https address: {TokenEndpoint?.OriginalString ?? "none is set"}.");
+            throw new InvalidOperationException(OAuthChecks.EndpointCleartext.Format(provider, TokenEndpoint?.OriginalString ?? "none"));
         }
         if (!Enum.IsDefined(Grant) || !Enum.IsDefined(ClientAuthentication))
         {
-            throw new InvalidOperationException($"{provider}'s OAuth grant is {Grant} and its client authentication {ClientAuthentication}, which OAuthGrant and OAuthClientAuthentication don't both name.");
+            throw new InvalidOperationException($"{provider}'s OAuth grant is {Grant} and its client authentication {ClientAuthentication}, which OAuthGrant and OAuthClientAuthentication don't both name. "
+                + "Fix: set Grant to an OAuthGrant and ClientAuthentication to an OAuthClientAuthentication by name.");
         }
         if (ExpirySkew < TimeSpan.Zero || ExpirySkew > TimeSpan.FromHours(1))
         {
-            throw new InvalidOperationException($"{provider}'s OAuth expiry skew is none to an hour: {ExpirySkew}.");
+            throw new InvalidOperationException($"{provider}'s OAuth expiry skew is {ExpirySkew}, and it's none to an hour. Fix: leave ExpirySkew unset (a minute), or set it within an hour.");
         }
         return this;
     }
 
     internal (string Id, string Secret) Client(string provider) =>
         string.IsNullOrWhiteSpace(ClientId) || string.IsNullOrWhiteSpace(ClientSecret)
-            ? throw new InvalidOperationException($"{provider}'s OAuth client id and secret aren't both set, so no token is exchanged: set them where AddLeveeOAuth is, from the app's registration at the vendor.")
+            ? throw new InvalidOperationException($"{provider}'s OAuth client id and secret aren't both set, so no token is exchanged. "
+                + "Fix: set ClientId and ClientSecret where AddLeveeOAuth is, from the app's registration at the vendor.")
             : (ClientId, ClientSecret);
+
+    /// <summary>
+    /// Whether a credential sent to <paramref name="address"/> is encrypted on its way (RFC 6749 §10.3, §10.4): https, or http
+    /// to the machine itself, where it never crosses a network.
+    /// </summary>
+    internal static bool Encrypted(Uri address) => address.Scheme == Uri.UriSchemeHttps || (address.Scheme == Uri.UriSchemeHttp && address.IsLoopback);
 }
 
 /// <summary>The grant a provider's OAuth tokens are had by.</summary>

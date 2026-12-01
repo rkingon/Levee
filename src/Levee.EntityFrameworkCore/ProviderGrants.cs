@@ -13,7 +13,7 @@ namespace Levee.EntityFrameworkCore;
 /// the key's scope. A lease is the row's lock, held by a transaction that's ended by the server once it's been idle for the
 /// lease's hold, so a node that stops mid-refresh lets the next one have it, and writes nothing after.
 /// </summary>
-internal sealed class PostgresProviderGrantStore<TContext>(IServiceScopeFactory scopes) : IProviderGrantStore
+internal sealed class PostgresProviderGrantStore<TContext>(IServiceScopeFactory scopes, IsolationChecked isolated) : IProviderGrantStore
     where TContext : DbContext
 {
     public bool Durable => true;
@@ -71,7 +71,11 @@ internal sealed class PostgresProviderGrantStore<TContext>(IServiceScopeFactory 
         }
     }
 
-    /// <summary>A connection apart from any operation's, made as the app's context makes its own: its server, database, role and search path.</summary>
+    /// <summary>
+    /// A connection apart from any operation's, made as the app's context makes its own, and held to reach what the context's
+    /// passed the isolation check on: its server, database, role and search path. A connection string's list of hosts, or a
+    /// physical connection initializer, could otherwise keep grants where no check of Levee's has looked.
+    /// </summary>
     private async Task<(NpgsqlConnection Connection, string Schema)> ConnectAsync(CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
@@ -84,6 +88,7 @@ internal sealed class PostgresProviderGrantStore<TContext>(IServiceScopeFactory 
         try
         {
             await connection.OpenAsync(ct);
+            await HeldAsync(connection, db.Model, ct);
         }
         catch
         {
@@ -91,6 +96,31 @@ internal sealed class PostgresProviderGrantStore<TContext>(IServiceScopeFactory 
             throw;
         }
         return (connection, schema);
+    }
+
+    private async Task HeldAsync(NpgsqlConnection connection, Microsoft.EntityFrameworkCore.Metadata.IModel model, CancellationToken ct)
+    {
+        var passed = isolated.Passed.Keys.Where(k => k.Item1 == model).Select(k => k.Item2).ToList();
+        // Outside a Host nothing has been checked yet (a test of the store alone), so there's nothing to hold it to.
+        if (passed.Count == 0)
+        {
+            return;
+        }
+        await using var where = new NpgsqlCommand("""
+            select inet_server_addr()::text, inet_server_port()::text, extract(epoch from pg_postmaster_start_time())::text, current_database()::text,
+              current_user::text, current_setting('search_path')
+            """, connection);
+        await using var read = await where.ExecuteReaderAsync(ct);
+        await read.ReadAsync(ct);
+        string? Text(int column) => read.IsDBNull(column) ? null : read.GetString(column);
+        var here = new IsolationTarget(Text(0), Text(1), Text(2)!, Text(3)!, Text(4)!, Text(5)!);
+        if (!passed.Contains(here))
+        {
+            var theirs = passed[0];
+            throw new InvalidOperationException(ProviderGrantChecks.Elsewhere.Format(
+                $"{here.Database} as {here.Role} on {here.Address}:{here.Port}, search path {here.SearchPath}",
+                $"{theirs.Database} as {theirs.Role} on {theirs.Address}:{theirs.Port}, search path {theirs.SearchPath}"));
+        }
     }
 
     /// <summary>
@@ -169,6 +199,10 @@ internal static class ProviderGrantChecks
         + "Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants "
         + "(LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.");
 
+    public static readonly RunTimeCheck Elsewhere = new("Vendor calls",
+        "A vendor's OAuth grant would be kept somewhere else ({0}) than the app's operations run, and passed Levee's checks ({1}): grants are kept where the app's data is. "
+        + "Fix: name the app's host, database, role and search path in its connection string, not a physical connection initializer or a list of hosts, so a connection made from it reaches what the operation's does.");
+
     public static readonly StartupCheck Readable = new("Vendor calls",
         "{0} by each connection's OAuth grant, and the runtime role holds a privilege on {1} itself, so a query of the app's could read or change a token there. "
         + "Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to the grants' writers alone.");
@@ -192,8 +226,13 @@ internal static class ProviderGrantChecks
               when not (has_function_privilege(to_regprocedure('{{read}}'), 'execute') and has_function_privilege(to_regprocedure('{{lease}}'), 'execute')
                 and has_function_privilege(to_regprocedure('{{write}}'), 'execute'))
                 then 'ungranted'
-              when has_table_privilege(to_regclass('{{table}}'), 'select, insert, update, delete, truncate, references, trigger')
-                or has_any_column_privilege(to_regclass('{{table}}'), 'select, insert, update, references')
+              -- Read from the ACLs, so a privilege a later Postgres adds (17's maintain) is one too: ownership, or any entry for
+              -- the role, a role it belongs to or PUBLIC, on the table or a column of it.
+              when exists (select 1 from pg_catalog.pg_class c where c.oid = to_regclass('{{table}}') and pg_has_role(current_user, c.relowner, 'member'))
+                or exists (select 1 from pg_catalog.pg_class c cross join lateral aclexplode(c.relacl) x
+                           where c.oid = to_regclass('{{table}}') and c.relacl is not null and (x.grantee = 0 or pg_has_role(current_user, x.grantee, 'member')))
+                or exists (select 1 from pg_catalog.pg_attribute a cross join lateral aclexplode(a.attacl) x
+                           where a.attrelid = to_regclass('{{table}}') and a.attacl is not null and (x.grantee = 0 or pg_has_role(current_user, x.grantee, 'member')))
                 then 'readable'
               else 'ok' end as "Value"
             """)).SingleAsync(ct);

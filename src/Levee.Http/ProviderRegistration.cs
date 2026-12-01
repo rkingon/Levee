@@ -28,7 +28,7 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
     /// string, an enum by number, each refused. A member the record doesn't name is skipped: a vendor adds fields without
     /// notice, and what the action needs is still held to the record, so a field renamed is a required one missing.
     /// </summary>
-    private static JsonSerializerOptions WireOf(JsonKnownNamingPolicy naming)
+    internal static JsonSerializerOptions WireOf(JsonKnownNamingPolicy naming)
     {
         var policy = naming switch
         {
@@ -55,7 +55,8 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
 }
 
 /// <summary>One of a typed client's actions, as its method declares it: <paramref name="KeyHeader"/> is the header a keyed one sends its key in.</summary>
-internal sealed record ProviderAction(string Name, Acts Acts, string? KeyHeader, bool Billed, string? SendIdHeader = null)
+/// <param name="SpentOnce">What it sends is spent at the vendor as it's received (<see cref="SpentOnceAttribute"/>), so it's never sent again once it may have reached it.</param>
+internal sealed record ProviderAction(string Name, Acts Acts, string? KeyHeader, bool Billed, string? SendIdHeader = null, bool SpentOnce = false)
 {
     /// <summary>The IETF's header for a request's idempotency key (draft-ietf-httpapi-idempotency-key-header), which most vendors take.</summary>
     public const string StandardKeyHeader = "Idempotency-Key";
@@ -67,6 +68,10 @@ internal static class ProviderChecks
     public static readonly StartupCheck KeyHeaderUnkeyed = new("Vendor calls",
         "{0}.{1} acts {2} and names a key header, {3}: a key is what an Acts.ByKey action is held by. "
         + "Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.");
+
+    public static readonly StartupCheck NamedTwice = new("Vendor calls",
+        "{0} is registered as provider {1}, and {2} is provider {1} already: a provider's name is what its calls are logged, traced, recorded and authenticated by, so it's one registration's. "
+        + "Fix: give each its own name, [Provider(\"<your_provider>\")], as the vendor's API it speaks for.");
 
     public static readonly StartupCheck SendIdHeaderUnbilled = new("Vendor calls",
         "{0}.{1} names a send id header, {2}, and isn't billed: a send id is what a billed send is recorded under. "
@@ -156,7 +161,7 @@ internal static class ProviderActions<TClient>
     {
         const BindingFlags all = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
         var declared = typeof(TClient).GetMethods(all)
-            .Select(m => (Method: m.Name, Action: m.GetCustomAttribute<ProviderActionAttribute>()))
+            .Select(m => (Method: m.Name, Action: m.GetCustomAttribute<ProviderActionAttribute>(), SpentOnce: m.IsDefined(typeof(SpentOnceAttribute), inherit: false)))
             .Where(d => d.Action is not null)
             .ToList();
         if (declared.FirstOrDefault(d => string.IsNullOrWhiteSpace(d.Action!.Name)) is { Method: { } unnamed })
@@ -172,10 +177,10 @@ internal static class ProviderActions<TClient>
         {
             throw new InvalidOperationException($"{typeof(TClient).Name} declares the action '{twice.Key}' on {string.Join(" and ", twice.Select(d => d.Method))}: give each a name of its own.");
         }
-        return declared.ToDictionary(d => d.Method, d => Of(d.Method, d.Action!), StringComparer.Ordinal);
+        return declared.ToDictionary(d => d.Method, d => Of(d.Method, d.Action!, d.SpentOnce), StringComparer.Ordinal);
     }
 
-    private static ProviderAction Of(string method, ProviderActionAttribute declared)
+    private static ProviderAction Of(string method, ProviderActionAttribute declared, bool spentOnce)
     {
         if (!Enum.IsDefined(declared.Acts))
         {
@@ -205,6 +210,14 @@ internal static class ProviderActions<TClient>
         {
             throw new InvalidOperationException(ProviderChecks.SendIdHeaderIsTheKeys.Format(typeof(TClient).Name, method, both));
         }
-        return new(declared.Name, declared.Acts, key, declared.Billed, declared.SendIdHeader);
+        return new(declared.Name, declared.Acts, key, declared.Billed, declared.SendIdHeader, spentOnce);
     }
 }
+
+/// <summary>
+/// On an action of Levee's own whose request is spent at the vendor as it's received (a rotating refresh token, an
+/// authorization code): its retries stop at the wire, as a billed action's do, since a second send of what the vendor spent
+/// is a reuse it may answer by revoking the grant (RFC 9700 §4.14.2).
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, Inherited = false)]
+internal sealed class SpentOnceAttribute : Attribute;

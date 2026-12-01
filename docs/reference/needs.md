@@ -174,7 +174,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### A store for vendors' OAuth grants other than Postgres (a shared cache)
 
-- `IProviderGrantStore`: A class implementing IProviderGrantStore, registered as a singleton IProviderGrantStore, that passes Levee.Testing's ProviderGrantStoreConformance.CheckAsync(store) in the app's tests: LeaseAsync answers an IProviderGrantLease exclusive across instances, re-read as it's had, and writes go only through it, fenced, so one that ran out writes nothing. Durable only when what it keeps outlives a restart; a refresh grant needs one that is. ([Vendor calls: Where a grant is kept](../providers.md#where-a-grant-is-kept))
+- `IProviderGrantStore`: A class implementing IProviderGrantStore, registered as a singleton IProviderGrantStore, that passes Levee.Testing's ProviderGrantStoreConformance.CheckAsync(store, another, ct) in the app's tests, another a second instance over the same storage: LeaseAsync answers an IProviderGrantLease exclusive across instances, re-read as it's had, and writes go only through it, fenced, so one that ran out writes nothing. Durable only when what it keeps outlives a restart; a refresh grant needs one that is. ([Vendor calls: Where a grant is kept](../providers.md#where-a-grant-is-kept))
 
 ### A test of the pipeline as production runs it
 

@@ -29,6 +29,7 @@ public static class LeveeProviderServiceCollectionExtensions
         {
             throw new InvalidOperationException($"{typeof(TClient).Name} is registered as a typed provider client twice: register it once, in its adapter's registration.");
         }
+        NamedOnce(services, provider.Name, typeof(TClient).Name);
         services.AddSingleton(provider);
         if (ProviderActions<TClient>.Billed() is { Count: > 0 } billed)
         {
@@ -43,7 +44,7 @@ public static class LeveeProviderServiceCollectionExtensions
             // longer one short, on a clock the pipeline doesn't keep.
             http.Timeout = Timeout.InfiniteTimeSpan;
             return new ProviderClient<TClient>(http, provider, s.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http"), s.GetRequiredService<TimeProvider>(),
-                s.GetService<IBilledSendLedger>(), s.GetServices<ProviderOAuth>().FirstOrDefault(o => o.Provider == provider.Name));
+                s.GetService<IBilledSendLedger>(), s.GetServices<ProviderOAuth>().FirstOrDefault(o => o.ClientName == provider.ClientName));
         });
         services.TryAddTransient<TClient>();
         return services.AddHttpClient(provider.ClientName, configure).RemoveAllLoggers();
@@ -68,7 +69,7 @@ public static class LeveeProviderServiceCollectionExtensions
 
     /// <summary>
     /// The provider's calls authenticated by OAuth 2.0: Levee exchanges each token at <see cref="ProviderOAuthOptions.TokenEndpoint"/>
-    /// through a typed client of its own (its calls traced as <c>{provider}_oauth token</c>), sends it as a bearer token on every
+    /// through a typed client of its own (its calls traced as <c>{provider}_oauth</c>), sends it as a bearer token on every
     /// attempt, keeps it until a skew before it expires, has it once per grant however many sends wait on it, and, when the
     /// vendor answers a send 401, has it again and sends once more: two sends, each recorded where the action is billed. For
     /// <see cref="OAuthGrant.RefreshToken"/>, each request names its connection (<c>ProviderCredential.OAuth</c>), whose grant is
@@ -82,22 +83,23 @@ public static class LeveeProviderServiceCollectionExtensions
         var provider = builder.Services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().FirstOrDefault(p => p.ClientName == builder.Name)
             ?? throw new InvalidOperationException(
                 $"AddLeveeOAuth is called on what AddLeveeProvider<TClient> returns, and {builder.Name} isn't a typed provider client's: services.AddLeveeProvider<<YourApi>>(...).AddLeveeOAuth(...).");
-        if (builder.Services.Any(d => d.ImplementationInstance is ProviderOAuthRegistration { Provider: var named } && named == provider.Name))
+        if (builder.Services.Any(d => d.ImplementationInstance is ProviderOAuthRegistration { ClientName: var named } && named == provider.ClientName))
         {
-            throw new InvalidOperationException($"{provider.Name}'s OAuth is registered twice: register it once, where its typed client is.");
+            throw new InvalidOperationException($"{provider.Name}'s OAuth is registered twice. Fix: call AddLeveeOAuth once, where its typed client is registered.");
         }
         var options = new ProviderOAuthOptions();
         configure(options);
         options.Checked(provider.Name);
         var endpoint = new ProviderRegistration(typeof(OAuthTokenEndpoint), $"{provider.Name}_oauth", $"{provider.ClientName}:oauth", provider.Options,
-            OAuthTokenEndpoint.Wire(provider.Wire));
+            OAuthTokenEndpoint.Wire());
+        NamedOnce(builder.Services, endpoint.Name, $"{provider.Name}'s OAuth token endpoint");
         var origin = new Uri(options.TokenEndpoint!.GetLeftPart(UriPartial.Authority) + "/");
         builder.Services.AddSingleton(endpoint);
-        builder.Services.AddSingleton(new ProviderOAuthRegistration(provider.Name));
-        builder.Services.AddSingleton(s => new ProviderOAuth(provider.Name, options, endpoint, s));
+        builder.Services.AddSingleton(new ProviderOAuthRegistration(provider.ClientName));
+        builder.Services.AddSingleton(s => new ProviderOAuth(provider, options, endpoint, s));
         builder.Services.AddTransient(typeof(ProviderGrants<>).MakeGenericType(provider.Client), s =>
             Activator.CreateInstance(typeof(ProviderGrants<>).MakeGenericType(provider.Client), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
-                null, [s.GetServices<ProviderOAuth>().First(o => o.Provider == provider.Name)], null)!);
+                null, [s.GetServices<ProviderOAuth>().First(o => o.ClientName == provider.ClientName)], null)!);
         if (options.Grant == OAuthGrant.RefreshToken)
         {
             builder.Services.AddSingleton(new ProviderGrantUse(provider.Name));
@@ -106,7 +108,19 @@ public static class LeveeProviderServiceCollectionExtensions
         builder.Services.AddHttpClient(endpoint.ClientName, http => http.BaseAddress = origin).RemoveAllLoggers();
         return builder;
     }
+
+    /// <summary>
+    /// A provider's name is one registration's: its calls are logged, traced, recorded and authenticated by it, so two of one
+    /// name would have a reader, a ledger or an OAuth token take one's for the other's.
+    /// </summary>
+    private static void NamedOnce(IServiceCollection services, string name, string registering)
+    {
+        if (services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().FirstOrDefault(p => p.Name == name) is { } taken)
+        {
+            throw new InvalidOperationException(ProviderChecks.NamedTwice.Format(registering, name, taken.Client == typeof(OAuthTokenEndpoint) ? "an OAuth token endpoint" : taken.Client.Name));
+        }
+    }
 }
 
-/// <summary>That a provider authenticates by OAuth, by its name: what refuses a second registration of it.</summary>
-internal sealed record ProviderOAuthRegistration(string Provider);
+/// <summary>That a provider authenticates by OAuth, by its registration's client: what refuses a second registration of it.</summary>
+internal sealed record ProviderOAuthRegistration(string ClientName);

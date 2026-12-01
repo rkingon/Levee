@@ -81,6 +81,10 @@ public sealed class ProviderClient<TClient>
             return (await SendOnceAsync(request, action, read, token: null, ct)).Result;
         }
         HoldToOperation(action, AmbientOperation.Current?.Descriptor);
+        if (_http.BaseAddress is { IsAbsoluteUri: true } address && !ProviderOAuthOptions.Encrypted(address))
+        {
+            throw new InvalidOperationException(OAuthChecks.BearerCleartext.Format(_provider.Name, action.Name, address.GetLeftPart(UriPartial.Authority), typeof(TClient).Name));
+        }
         if (request.Authenticated)
         {
             throw new InvalidOperationException(OAuthChecks.CredentialOfOAuth.Format(_provider.Name, action.Name));
@@ -226,7 +230,8 @@ public sealed class ProviderClient<TClient>
             {
                 return (refused, false);
             }
-            if (token is { Again: true } && response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            // The vendor's own 401, as the wire saw it: one a handler of the app's made is no refusal of the token.
+            if (token is { Again: true } && call.WireStatus == 401 && response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
             {
                 return (Error.Unavailable(LeveeErrors.ProviderUnavailable, "Its token was refused."), true);
             }

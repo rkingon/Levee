@@ -10,8 +10,8 @@ using Microsoft.Extensions.Logging;
 
 namespace Levee.IntegrationTests;
 
-/// <summary>A vendor whose calls are authenticated by each connection's OAuth grant.</summary>
-[Provider("ledger", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+/// <summary>A vendor whose calls are authenticated by each connection's OAuth grant: its own wire camelCase, as a provider's is unless it says.</summary>
+[Provider("ledger")]
 internal sealed class LedgerApi(ProviderClient<LedgerApi> ledger)
 {
     [ProviderAction("balance", Acts.Reads)]
@@ -21,6 +21,10 @@ internal sealed class LedgerApi(ProviderClient<LedgerApi> ledger)
     [ProviderAction("statement", Acts.Reads, Billed = true)]
     public Task<Result<LedgerBalance>> StatementAsync(string connection, CancellationToken ct) =>
         ledger.SendAsync<LedgerBalance>(ProviderRequest.Get("statement").WithCredential(ProviderCredential.OAuth(connection)), ct);
+
+    [ProviderAction("entries.post", Acts.ByKey, Billed = true)]
+    public Task<Result<LedgerBalance>> PostAsync(LedgerEntry entry, string sendId, string connection, CancellationToken ct) =>
+        ledger.SendAsync<LedgerBalance>(ProviderRequest.Post("entries", entry).WithIdempotencyKey(sendId).WithCredential(ProviderCredential.OAuth(connection)), ct);
 
     [ProviderAction("balance.own", Acts.Reads)]
     public Task<Result<LedgerBalance>> OwnBalanceAsync(CancellationToken ct) => ledger.SendAsync<LedgerBalance>(ProviderRequest.Get("balance"), ct);
@@ -36,10 +40,66 @@ internal sealed class LedgerApi(ProviderClient<LedgerApi> ledger)
 
 internal sealed record LedgerBalance(decimal Balance);
 
+internal sealed record LedgerEntry(string Account, decimal Amount);
+
+/// <summary>Another vendor's client that names itself as the ledger does.</summary>
+[Provider("ledger")]
+internal sealed class LedgerTwinApi(ProviderClient<LedgerTwinApi> twin)
+{
+    [ProviderAction("balance", Acts.Reads)]
+    public Task<Result<LedgerBalance>> BalanceAsync(CancellationToken ct) => twin.SendAsync<LedgerBalance>(ProviderRequest.Get("balance"), ct);
+}
+
+/// <summary>A vendor whose name is what the ledger's token endpoint is registered under.</summary>
+[Provider("ledger_oauth")]
+internal sealed class LedgerOAuthNamesakeApi(ProviderClient<LedgerOAuthNamesakeApi> namesake)
+{
+    [ProviderAction("balance", Acts.Reads)]
+    public Task<Result<LedgerBalance>> BalanceAsync(CancellationToken ct) => namesake.SendAsync<LedgerBalance>(ProviderRequest.Get("balance"), ct);
+}
+
+/// <summary>A handler of the app's that answers a 200 as a 401, as a cache's or a policy's might.</summary>
+internal sealed class RewritesToUnauthorized : DelegatingHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var response = await base.SendAsync(request, cancellationToken);
+        response.StatusCode = HttpStatusCode.Unauthorized;
+        return response;
+    }
+}
+
+/// <summary>A store that loses one write, as one whose commit went unanswered: what a refresh's second lease recovers.</summary>
+internal sealed class LosesWrite(IProviderGrantStore store, int lost) : IProviderGrantStore
+{
+    private int _writes;
+
+    private int Lost => lost;
+
+    public bool Durable => store.Durable;
+
+    public Task<byte[]?> ReadAsync(ProviderGrantKey key, CancellationToken ct) => store.ReadAsync(key, ct);
+
+    public async Task<IProviderGrantLease> LeaseAsync(ProviderGrantKey key, TimeSpan hold, CancellationToken ct) => new Lease(this, await store.LeaseAsync(key, hold, ct));
+
+    private sealed class Lease(LosesWrite owner, IProviderGrantLease lease) : IProviderGrantLease
+    {
+        public byte[]? Grant => lease.Grant;
+
+        public Task<bool> WriteAsync(byte[]? grant, CancellationToken ct) =>
+            Interlocked.Increment(ref owner._writes) == owner.Lost ? Task.FromResult(false) : lease.WriteAsync(grant, ct);
+
+        public ValueTask DisposeAsync() => lease.DisposeAsync();
+    }
+}
+
 /// <summary>The ledger's API and its token endpoint, faked: what each was sent, and each answer as the test says.</summary>
 internal sealed class LedgerWire : HttpMessageHandler
 {
     public ConcurrentQueue<(string Host, string Path, string? Authorization, string Body)> Sent { get; } = new();
+
+    /// <summary>The idempotency key each request carried, in the order sent.</summary>
+    public ConcurrentQueue<string?> Keys { get; } = new();
 
     public Func<string, Task<HttpResponseMessage>> Token { get; set; } = _ => Task.FromResult(Issued("token-1", 3600));
 
@@ -58,6 +118,7 @@ internal sealed class LedgerWire : HttpMessageHandler
     {
         var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
         Sent.Enqueue((request.RequestUri!.Host, request.RequestUri.AbsolutePath, request.Headers.Authorization?.ToString(), body));
+        Keys.Enqueue(request.Headers.TryGetValues("Idempotency-Key", out var keys) ? keys.Single() : null);
         return request.RequestUri.Host == "auth.ledger.test" ? await Token(body) : await Api(request);
     }
 }
@@ -95,12 +156,14 @@ public sealed class ProviderOAuthTests : IDisposable
     }
 
     private ServiceProvider Build(OAuthGrant grant, IProviderGrantStore? store = null, Action<IServiceCollection>? more = null,
-        Action<ProviderOAuthOptions>? oauth = null)
+        Action<ProviderOAuthOptions>? oauth = null, string api = "https://api.ledger.test/", Action<IHttpClientBuilder>? client = null)
     {
         var services = new ServiceCollection();
         services.AddLogging(l => l.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
         more?.Invoke(services);
-        services.AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"), o => o.RetryDelay = TimeSpan.Zero)
+        var registered = services.AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri(api), o => o.RetryDelay = TimeSpan.Zero);
+        client?.Invoke(registered);
+        registered
             .AddLeveeOAuth(o =>
             {
                 o.TokenEndpoint = new Uri("https://auth.ledger.test/oauth2/token");
@@ -214,6 +277,31 @@ public sealed class ProviderOAuthTests : IDisposable
         Assert.Equal(2, _wire.Exchanges.Count());
         Assert.Equal([(BilledOutcome.Answered, (int?)401), (BilledOutcome.Answered, 200)], recorder.Sends.Select(s => (s.Outcome, s.Status)));
         Assert.All(recorder.Sends, s => Assert.Equal("conn-1", s.Connection));
+    }
+
+    /// <summary>A keyed, billed action: the second send is the same act at the vendor (its key and its bytes), and a send of its own in the record.</summary>
+    [Fact]
+    public async Task A_401_sends_a_keyed_billed_action_again_with_its_one_key_and_body_as_two_records()
+    {
+        BilledSendRecorder recorder = null!;
+        await using var services = Build(OAuthGrant.RefreshToken, Store(), s => recorder = s.AddLeveeBilledSendRecorder());
+        var issued = 0;
+        _wire.Token = _ => Task.FromResult(LedgerWire.Issued($"token-{Interlocked.Increment(ref issued)}", 3600));
+        _wire.Api = request => Task.FromResult(request.Headers.Authorization?.Parameter == "token-1"
+            ? new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            : LedgerWire.Json(HttpStatusCode.OK, """{"balance":7}"""));
+        using var operation = AdapterOperation.Enter();
+        await services.GetRequiredService<ProviderGrants<LedgerApi>>().ConnectWithRefreshTokenAsync("conn-1", "refresh-0", Ct);
+
+        var posted = await services.GetRequiredService<LedgerApi>().PostAsync(new LedgerEntry("acct-1", 12.5m), "send-1", "conn-1", Ct);
+
+        Assert.True(posted.IsSuccess);
+        var calls = _wire.Sent.Select((s, i) => (s, Key: _wire.Keys.ElementAt(i))).Where(c => c.s.Host == "api.ledger.test").ToList();
+        Assert.Equal(2, calls.Count);
+        Assert.All(calls, c => Assert.Equal("send-1", c.Key));
+        Assert.Equal(calls[0].s.Body, calls[1].s.Body);
+        Assert.Equal(2, recorder.Sends.Select(s => s.Id).Distinct().Count());
+        Assert.Equal([(int?)401, 200], recorder.Sends.Select(s => s.Status));
     }
 
     [Fact]
@@ -362,7 +450,7 @@ public sealed class ProviderOAuthTests : IDisposable
 
         await services.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct);
 
-        Assert.Contains(_logs.Entries, e => e.Message.Contains("ledger_oauth token attempt 1 answered 200", StringComparison.Ordinal));
+        Assert.Contains(_logs.Entries, e => e.Message.Contains("ledger_oauth token.spend attempt 1 answered 200", StringComparison.Ordinal));
         Assert.Contains(_logs.Entries, e => e.Message.Contains("ledger balance was answered 401 to its OAuth token", StringComparison.Ordinal));
         Assert.All(_logs.Entries, e => Assert.DoesNotMatch("token-value|refresh-value|client-secret-value", $"{e.Message} {e.Exception}"));
     }
@@ -433,8 +521,8 @@ public sealed class ProviderOAuthTests : IDisposable
         provider.AddLeveeOAuth(o => (o.TokenEndpoint, o.ClientId, o.ClientSecret) = (new Uri("https://auth.ledger.test/token"), "c", "s"));
         var twice = Assert.Throws<InvalidOperationException>(() => provider.AddLeveeOAuth(o => (o.TokenEndpoint, o.ClientId, o.ClientSecret) = (new Uri("https://auth.ledger.test/token"), "c", "s")));
 
-        Assert.StartsWith("ledger's OAuth token endpoint is an absolute https address", unaddressed.Message, StringComparison.Ordinal);
-        Assert.Equal("ledger's OAuth is registered twice: register it once, where its typed client is.", twice.Message);
+        Assert.StartsWith("ledger's OAuth token endpoint is none, and the client's secret and every grant are sent to it", unaddressed.Message, StringComparison.Ordinal);
+        Assert.Equal("ledger's OAuth is registered twice. Fix: call AddLeveeOAuth once, where its typed client is registered.", twice.Message);
     }
 
     [Fact]
@@ -446,6 +534,188 @@ public sealed class ProviderOAuthTests : IDisposable
 
         Assert.StartsWith("ledger's OAuth client id and secret aren't both set, so no token is exchanged", thrown.Message, StringComparison.Ordinal);
         Assert.Empty(_wire.Sent);
+    }
+
+    /// <summary>What follows runs as a platform operation's handler: its scope every tenant's.</summary>
+    private static AmbientOperation.Restore Platform() => AmbientOperation.Enter(new OperationContext(new SystemPrincipal("platform-test"),
+        new OperationDescriptor<ReadMeterAcross, decimal>("probe.platform", "A platform operation.", "system", Effects.Read, Idempotency.None, platform: true, @internal: true,
+            metadata: [], errors: [], callerScoped: false, unscoped: false, resultNullable: false),
+        new WorkScope(null, ReadOnly: true), DateTimeOffset.UtcNow));
+
+    private static Task<HttpResponseMessage> BrokenOff() => Task.FromException<HttpResponseMessage>(new HttpRequestException(HttpRequestError.ResponseEnded));
+
+    [Fact]
+    public void A_provider_name_is_one_registrations_its_token_endpoints_included()
+    {
+        var services = new ServiceCollection();
+        services.AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"));
+        var twin = Assert.Throws<InvalidOperationException>(() => services.AddLeveeProvider<LedgerTwinApi>(http => http.BaseAddress = new Uri("https://twin.test/")));
+        var other = new ServiceCollection();
+        other.AddLeveeProvider<LedgerOAuthNamesakeApi>(http => http.BaseAddress = new Uri("https://namesake.test/"));
+        var endpoint = Assert.Throws<InvalidOperationException>(() => other.AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"))
+            .AddLeveeOAuth(o => o.TokenEndpoint = new Uri("https://auth.ledger.test/token")));
+
+        Assert.StartsWith("LedgerTwinApi is registered as provider ledger, and LedgerApi is provider ledger already", twin.Message, StringComparison.Ordinal);
+        Assert.StartsWith("ledger's OAuth token endpoint is registered as provider ledger_oauth, and LedgerOAuthNamesakeApi is provider ledger_oauth already",
+            endpoint.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>Tokens with no lifetime, so a node that held one would send it until refused: the store is what decides.</summary>
+    [Fact]
+    public async Task A_disconnect_or_a_reconnect_on_one_node_holds_on_every_nodes_next_send()
+    {
+        var store = Store();
+        _wire.Token = body => Task.FromResult(LedgerWire.Issued(body.Contains("refresh-a", StringComparison.Ordinal) ? "token-a" : "token-b", expiresIn: null));
+        await using var one = Build(OAuthGrant.RefreshToken, store);
+        await using var two = Build(OAuthGrant.RefreshToken, store);
+        using var operation = AdapterOperation.Enter(Effects.Read);
+        await one.GetRequiredService<ProviderGrants<LedgerApi>>().ConnectWithRefreshTokenAsync("conn-1", "refresh-a", Ct);
+        await one.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct);
+        await two.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct);
+
+        await one.GetRequiredService<ProviderGrants<LedgerApi>>().DisconnectAsync("conn-1", Ct);
+        var disconnected = await two.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct);
+        await one.GetRequiredService<ProviderGrants<LedgerApi>>().ConnectWithRefreshTokenAsync("conn-1", "refresh-b", Ct);
+        var reconnected = await two.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderNotConnected, disconnected.Error?.Code);
+        Assert.True(reconnected.IsSuccess);
+        Assert.Equal(["Bearer token-a", "Bearer token-a", "Bearer token-b"], _wire.Calls.Select(c => c.Authorization));
+    }
+
+    [Fact]
+    public async Task A_refresh_that_may_have_reached_the_vendor_isnt_sent_again_and_its_grant_is_kept_for_the_next_send()
+    {
+        var store = Store();
+        await using var services = Build(OAuthGrant.RefreshToken, store);
+        var exchanges = 0;
+        _wire.Token = _ => Interlocked.Increment(ref exchanges) == 1 ? BrokenOff() : Task.FromResult(LedgerWire.Issued("token-1", 3600, "refresh-1"));
+        using var operation = AdapterOperation.Enter(Effects.Read);
+        await services.GetRequiredService<ProviderGrants<LedgerApi>>().ConnectWithRefreshTokenAsync("conn-1", "refresh-0", Ct);
+
+        var broken = await services.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct);
+        var kept = Encoding.UTF8.GetString((await store.ReadAsync(new ProviderGrantKey("ledger", "conn-1", ""), Ct))!);
+        var next = await services.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, broken.Error?.Code);
+        Assert.Contains("refresh-0", kept, StringComparison.Ordinal);
+        Assert.Contains(_logs.Entries, e => e.Message.Contains("ledger connection conn-1's refresh may have reached the vendor", StringComparison.Ordinal));
+        Assert.Equal(["grant_type=refresh_token&refresh_token=refresh-0", "grant_type=refresh_token&refresh_token=refresh-0"], _wire.Exchanges.Select(e => e.Body));
+        Assert.True(next.IsSuccess);
+    }
+
+    [Fact]
+    public async Task An_authorization_code_that_may_have_reached_the_vendor_isnt_sent_again()
+    {
+        await using var services = Build(OAuthGrant.RefreshToken, Store());
+        _wire.Token = _ => BrokenOff();
+        using var operation = AdapterOperation.Enter(Effects.Read);
+
+        var connected = await services.GetRequiredService<ProviderGrants<LedgerApi>>()
+            .ConnectAsync("conn-1", "code-1", new Uri("https://app.test/connect/ledger"), null, Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, connected.Error?.Code);
+        Assert.Single(_wire.Exchanges);
+    }
+
+    [Fact]
+    public async Task A_clients_own_exchange_is_sent_again_after_a_break()
+    {
+        await using var services = Build(OAuthGrant.ClientCredentials);
+        var exchanges = 0;
+        _wire.Token = _ => Interlocked.Increment(ref exchanges) == 1 ? BrokenOff() : Task.FromResult(LedgerWire.Issued("token-1", 3600));
+
+        var balance = await services.GetRequiredService<LedgerApi>().OwnBalanceAsync(Ct);
+
+        Assert.True(balance.IsSuccess);
+        Assert.Equal(2, _wire.Exchanges.Count());
+    }
+
+    [Fact]
+    public async Task A_refreshed_grant_whose_write_was_lost_is_kept_by_a_second_lease()
+    {
+        var memory = Store();
+        await using var services = Build(OAuthGrant.RefreshToken, new LosesWrite(memory, lost: 2));
+        _wire.Token = _ => Task.FromResult(LedgerWire.Issued("token-1", 3600, "refresh-1"));
+        using var operation = AdapterOperation.Enter(Effects.Read);
+        await services.GetRequiredService<ProviderGrants<LedgerApi>>().ConnectWithRefreshTokenAsync("conn-1", "refresh-0", Ct);
+
+        var balance = await services.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct);
+
+        Assert.True(balance.IsSuccess);
+        Assert.Single(_wire.Exchanges);
+        Assert.Contains("refresh-1", Encoding.UTF8.GetString((await memory.ReadAsync(new ProviderGrantKey("ledger", "conn-1", ""), Ct))!), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_platform_operation_has_no_connections_grant()
+    {
+        await using var services = Build(OAuthGrant.RefreshToken, Store());
+        using var platform = Platform();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<LedgerApi>().BalanceAsync("conn-1", Ct));
+        var connect = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<ProviderGrants<LedgerApi>>().ConnectWithRefreshTokenAsync("conn-1", "refresh-0", Ct));
+
+        Assert.StartsWith("ledger balance is sent with a connection's OAuth grant from probe.platform, a platform operation", refused.Message, StringComparison.Ordinal);
+        Assert.StartsWith("ledger its grant is sent with a connection's OAuth grant from probe.platform", connect.Message, StringComparison.Ordinal);
+        Assert.Empty(_wire.Sent);
+    }
+
+    [Fact]
+    public async Task No_token_or_client_secret_is_sent_in_the_clear()
+    {
+        var registering = new ServiceCollection().AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"));
+        var endpoint = Assert.Throws<InvalidOperationException>(() => registering.AddLeveeOAuth(o => o.TokenEndpoint = new Uri("http://auth.ledger.test/token")));
+        new ServiceCollection().AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"))
+            .AddLeveeOAuth(o => o.TokenEndpoint = new Uri("http://localhost:8080/token"));
+        await using var services = Build(OAuthGrant.ClientCredentials, api: "http://api.ledger.test/");
+
+        var bearer = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<LedgerApi>().OwnBalanceAsync(Ct));
+
+        Assert.StartsWith("ledger's OAuth token endpoint is http://auth.ledger.test/token, and the client's secret and every grant are sent to it", endpoint.Message,
+            StringComparison.Ordinal);
+        Assert.StartsWith("ledger balance.own would carry its OAuth token to http://api.ledger.test, which isn't https", bearer.Message, StringComparison.Ordinal);
+        Assert.Empty(_wire.Sent);
+    }
+
+    [Fact]
+    public async Task A_401_a_handler_of_the_apps_made_isnt_the_vendors_and_sends_nothing_again()
+    {
+        await using var services = Build(OAuthGrant.ClientCredentials, client: c => c.AddHttpMessageHandler(() => new RewritesToUnauthorized()));
+
+        var balance = await services.GetRequiredService<LedgerApi>().OwnBalanceAsync(Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, balance.Error?.Code);
+        Assert.Single(_wire.Calls);
+        Assert.Single(_wire.Exchanges);
+    }
+
+    [Fact]
+    public async Task A_token_endpoint_at_its_origins_root_is_sent_there()
+    {
+        await using var services = Build(OAuthGrant.ClientCredentials, oauth: o => o.TokenEndpoint = new Uri("https://auth.ledger.test"));
+
+        var balance = await services.GetRequiredService<LedgerApi>().OwnBalanceAsync(Ct);
+
+        Assert.True(balance.IsSuccess);
+        Assert.Equal("/", Assert.Single(_wire.Exchanges).Path);
+    }
+
+    [Fact]
+    public async Task The_in_memory_store_keeps_its_own_bytes_so_a_grant_changes_only_through_a_lease()
+    {
+        var store = Store();
+        var key = new ProviderGrantKey("ledger", "conn-1", "");
+        var written = Encoding.UTF8.GetBytes("kept");
+        await using (var lease = await store.LeaseAsync(key, TimeSpan.FromSeconds(30), Ct))
+        {
+            await lease.WriteAsync(written, Ct);
+        }
+
+        written[0] = (byte)'X';
+        (await store.ReadAsync(key, Ct))![0] = (byte)'Y';
+
+        Assert.Equal("kept", Encoding.UTF8.GetString((await store.ReadAsync(key, Ct))!));
     }
 
     [Fact]

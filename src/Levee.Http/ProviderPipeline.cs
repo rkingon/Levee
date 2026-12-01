@@ -70,10 +70,11 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
 
     /// <summary>
     /// A billed action's attempt that may have reached the vendor may have been charged: sent again, it's a charge the app
-    /// never sees, so its failure is answered and its caller's retry, a run the app records, is the one that sends again.
+    /// never sees, so its failure is answered and its caller's retry, a run the app records, is the one that sends again. An
+    /// exchange that spends what it sends (a rotating refresh token) is held the same way: sent again, it's a reuse.
     /// </summary>
     private static bool Charged(ResilienceContext context) =>
-        context.Properties.GetValue(ProviderRetries.Call, null!) is { Action.Billed: true } call && call.MayHaveReached;
+        context.Properties.GetValue(ProviderRetries.Call, null!) is { Action: { Billed: true } or { SpentOnce: true } } call && call.MayHaveReached;
 }
 
 /// <summary>

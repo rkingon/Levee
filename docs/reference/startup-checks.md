@@ -486,10 +486,22 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ## Vendor calls
 
+### Endpoint cleartext
+
+```text wrap
+…'s OAuth token endpoint is …, and the client's secret and every grant are sent to it: it's an absolute https address, or http only to the machine itself. Fix: set TokenEndpoint to the vendor's https address, AddLeveeOAuth(oauth => oauth.TokenEndpoint = new Uri("https://<your-vendor>/<your-token-path>")).
+```
+
 ### Key header unkeyed
 
 ```text wrap
 ….… acts … and names a key header, …: a key is what an Acts.ByKey action is held by. Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.
+```
+
+### Named twice
+
+```text wrap
+… is registered as provider …, and … is provider … already: a provider's name is what its calls are logged, traced, recorded and authenticated by, so it's one registration's. Fix: give each its own name, [Provider("<your_provider>")], as the vendor's API it speaks for.
 ```
 
 ### Not installed

@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Sample.Adapters;
 using Sample.Application;
@@ -15,8 +16,9 @@ using Sample.Domain;
 
 namespace Levee.IntegrationTests;
 
-[Operation("probe.ledger_connect", "member")]
-public sealed record ConnectLedger(string Tenant, string Connection, string RefreshToken) : IOperation<Unit>, IScopedOperation
+/// <summary>A connection's consent handed in: what it carries is a credential, marked so no audit, outcome or schema holds it.</summary>
+[Operation("probe.ledger_connect", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
+public sealed record ConnectLedger(string Tenant, string Connection, [property: Secret] string RefreshToken) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
@@ -62,14 +64,28 @@ public sealed class ProviderGrantStoreTests(PostgresFixture postgres) : IClassFi
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private readonly LedgerWire _wire = new();
+    private readonly Logs _logs = new();
 
-    public void Dispose() => _wire.Dispose();
+    public void Dispose()
+    {
+        _wire.Dispose();
+        _logs.Dispose();
+    }
 
-    private IHost Build(string? app = null, Action<IServiceCollection>? more = null, Func<IServiceProvider, NpgsqlDataSource>? jobs = null)
+    private IHost Build(string? app = null, Action<IServiceCollection>? more = null, Func<IServiceProvider, NpgsqlDataSource>? jobs = null,
+        OAuthGrant grant = OAuthGrant.RefreshToken, Action<IServiceCollection>? database = null)
     {
         var builder = Host.CreateApplicationBuilder();
+        builder.Logging.AddProvider(_logs);
         builder.Configuration["Sample:BannedWords"] = "list";
-        builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(app ?? postgres.App));
+        if (database is null)
+        {
+            builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(app ?? postgres.App));
+        }
+        else
+        {
+            database(builder.Services);
+        }
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
         builder.Services.AddLeveeOxbow(jobs ?? postgres.JobsSource);
@@ -78,7 +94,7 @@ public sealed class ProviderGrantStoreTests(PostgresFixture postgres) : IClassFi
             .AddLeveeOAuth(o =>
             {
                 o.TokenEndpoint = new Uri("https://auth.ledger.test/oauth2/token");
-                o.Grant = OAuthGrant.RefreshToken;
+                o.Grant = grant;
                 o.ClientId = "ledger-client";
                 o.ClientSecret = "client-secret-value";
             });
@@ -97,8 +113,9 @@ public sealed class ProviderGrantStoreTests(PostgresFixture postgres) : IClassFi
     public async Task The_postgres_store_holds_what_every_store_holds()
     {
         using var host = Build();
+        using var another = Build();
 
-        await ProviderGrantStoreConformance.CheckAsync(host.Services.GetRequiredService<IProviderGrantStore>(), Ct);
+        await ProviderGrantStoreConformance.CheckAsync(host.Services.GetRequiredService<IProviderGrantStore>(), another.Services.GetRequiredService<IProviderGrantStore>(), Ct);
     }
 
     [Fact]
@@ -167,9 +184,30 @@ public sealed class ProviderGrantStoreTests(PostgresFixture postgres) : IClassFi
     }
 
     [Fact]
-    public async Task A_host_doesnt_start_where_the_runtime_role_reaches_the_grants_table_itself()
+    public async Task A_host_that_refreshes_grants_doesnt_start_with_no_store_and_one_on_its_clients_own_grant_needs_none_durable()
     {
-        await postgres.ExecuteAsync("grant select on public.levee_provider_grant to app");
+        using var unkept = Build(more: s => s.RemoveAll<IProviderGrantStore>());
+        using var clients = Build(grant: OAuthGrant.ClientCredentials, more: s => s.AddLeveeProviderGrantsInMemory());
+
+        var refused = await Record.ExceptionAsync(() => unkept.StartAsync(Ct));
+        await clients.StartAsync(Ct);
+        await clients.StopAsync(Ct);
+
+        Assert.Contains("ledger authenticates by each connection's OAuth grant, and no IProviderGrantStore is registered to keep them", refused?.Message ?? "",
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A select, and a privilege the check doesn't name: Postgres 17's maintain (16's trigger where it has none), read from the
+    /// table's ACL as any other.
+    /// </summary>
+    [Theory]
+    [InlineData("grant select on public.levee_provider_grant to app")]
+    [InlineData("do $$ begin if current_setting('server_version_num')::int >= 170000 then execute 'grant maintain on public.levee_provider_grant to app'; else execute 'grant trigger on public.levee_provider_grant to app'; end if; end $$")]
+    [InlineData("grant update (version) on public.levee_provider_grant to app")]
+    public async Task A_host_doesnt_start_where_the_runtime_role_reaches_the_grants_table_itself(string grant)
+    {
+        await postgres.ExecuteAsync(grant);
         using var readable = Build();
         var refused = await Record.ExceptionAsync(() => readable.StartAsync(Ct));
         await postgres.ExecuteAsync(PostgresFixture.Grants);
@@ -179,6 +217,52 @@ public sealed class ProviderGrantStoreTests(PostgresFixture postgres) : IClassFi
 
         Assert.Contains("ledger authenticates by each connection's OAuth grant, and the runtime role holds a privilege on public.levee_provider_grant itself",
             refused?.Message ?? "", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// An initializer of the app's sets the search path on each of its connections, which a connection made from its string
+    /// lacks: the grant's connection would resolve another target than the operations' passed, so nothing is kept there.
+    /// </summary>
+    [Fact]
+    public async Task A_grant_that_would_be_kept_where_no_check_looked_is_refused()
+    {
+        using var host = Build(database: services =>
+        {
+            services.AddSingleton(_ => new NpgsqlDataSourceBuilder(postgres.App)
+                .UsePhysicalConnectionInitializer(c => Initialize(c).GetAwaiter().GetResult(), Initialize).Build());
+            services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        });
+        var (tenant, ada) = NewTenant();
+
+        var connected = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ConnectLedger(tenant, "conn-1", "refresh-0"), ada, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, connected.Error?.Code);
+        Assert.Contains(_logs.Entries, e => e.Exception?.Message.Contains("A vendor's OAuth grant would be kept somewhere else", StringComparison.Ordinal) == true);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_provider_grant where scope = $1", tenant));
+
+        static async Task Initialize(NpgsqlConnection connection)
+        {
+            await using var path = new NpgsqlCommand("set search_path = public", connection);
+            await path.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_consents_refresh_token_is_in_no_audit_or_log()
+    {
+        using var host = Build();
+        var (tenant, ada) = NewTenant();
+        _wire.Token = _ => Task.FromResult(LedgerWire.Issued("token-1", 3600));
+
+        var connected = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ConnectLedger(tenant, "conn-1", "refresh-secret-value"), ada, Ct);
+        await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadLedger(tenant, "conn-1"), ada, Ct);
+
+        Assert.True(connected.IsSuccess);
+        Assert.Contains("conn-1", await postgres.TextAsync("select input::text from levee_audit where scope = $1 and operation = 'probe.ledger_connect'", tenant),
+            StringComparison.Ordinal);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_audit where scope = $1 and input::text like '%refresh-secret-value%'", tenant));
+        Assert.Single(_wire.Exchanges);
+        Assert.DoesNotContain(_logs.Entries, e => $"{e.Message} {e.Exception}".Contains("refresh-secret-value", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -459,21 +459,29 @@ internal sealed record AcmeBalance(decimal Available);
 ```
 <!-- end-snippet -->
 
-Each token is had for one key, Levee's own: the provider, the request's `OAuth` connection and the scope of the operation
-sending it, so a tenant's token is never sent on another's call, and a connection's grant is had only from an
-operation's handler. It's kept in the process until a skew before it expires (`ExpirySkew`, a minute, or half a shorter
-lifetime), and had by one exchange however many sends wait on it. It goes as the request's one `Authorization`, on every
-attempt: a request that carries a credential of its own (`WithCredential`, an `Authorization` by `WithHeader`), names a
-connection on a client's own grant or none on a connection's, is thrown before anything is sent, and a handler that
-changes the token is thrown at the wire.
+Each token is had for one key, Levee's own: the provider's registration, the request's `OAuth` connection and the scope
+of the operation sending it, so a tenant's token is never sent on another's call. A connection's grant is had only from
+an operation's handler, and never a platform operation's, whose scope is every tenant's (an unscoped operation has
+connections of its own). A token is had again a skew before it expires (`ExpirySkew`, a minute, or half a shorter
+lifetime), by one exchange however many sends wait on it. The client's own is kept in the process; a connection's is read
+from where its grant is kept on every send, so a disconnect or a reconnect on any node holds on every node's next send,
+whatever the token's lifetime. It goes as the request's one `Authorization`, on every attempt, and only over https (or
+http to the machine itself): a request that carries a credential of its own (`WithCredential`, an `Authorization` by
+`WithHeader`), names a connection on a client's own grant or none on a connection's, or would carry its token in the
+clear, is thrown before anything is sent, and a handler that changes the token is thrown at the wire.
 
-A token the vendor answers 401 to is had again and the request sent once more: a 401 says the vendor did nothing with it,
+A token the vendor answers 401 to, as the wire saw it, is had again and the request sent once more (a 401 a handler of the
+app's made is the action's to read): a 401 says the vendor did nothing with it,
 so the second send is safe whatever the action does, and they're two sends, each recorded where the action is billed,
 the first answered 401 ([the decision](decisions/oauth-refresh-is-two-sends.md)). A second 401 is the action's to read.
 
-The token endpoint is sent through Levee's own typed client of it, `<provider>_oauth token`, with the provider's
-timeouts, retries, failures and logs: its form never logged, its client authenticated by HTTP Basic, or as the form's
-fields (`ClientAuthentication = OAuthClientAuthentication.Body`) where the vendor says. A grant the vendor refuses
+The token endpoint, https alone, is sent through Levee's own typed client of it, `<provider>_oauth`, with the provider's
+timeouts and logs, on RFC 6749's wire whatever the provider's own `Naming`: its form never logged, its client
+authenticated by HTTP Basic, or as the form's fields (`ClientAuthentication = OAuthClientAuthentication.Body`) where the
+vendor says. The client's own exchange (`token`) is retried as any read is. One that spends what it sends, a refresh
+token or an authorization code (`token.spend`), is sent again only after an attempt that failed before the wire, as a
+billed send is: sent again once the vendor may have received it, it's a reuse, which a vendor that rotates refresh tokens
+may answer by revoking the grant (RFC 9700 §4.14.2). A grant the vendor refuses
 (`invalid_grant`: consent withdrawn, a refresh token revoked) is forgotten, and its sends answer
 `provider.not_connected`, as one never connected does; a client it refuses is `provider.unexpected_response`; one the
 endpoint can't be reached for, `provider.unavailable`.
@@ -502,18 +510,28 @@ internal sealed class AcmeLedgers(AcmeLedgerApi acme, ProviderGrants<AcmeLedgerA
 `ConnectAsync` exchanges the code (RFC 6749 §4.1.3) and keeps the grant under the operation's scope;
 `ConnectWithRefreshTokenAsync` keeps a refresh token the app holds already (moved from a table of its own), refreshed at
 its first send; `DisconnectAsync` forgets it. Each commits on its own, whatever the operation comes to, since the vendor
-spent the code either way. A connection's grant is its scope's, so it's used from that scope's operations: a job per
-tenant, not a platform operation over every tenant's.
+spent the code either way. A code whose exchange never answered, or whose grant couldn't be kept, is spent: the owner
+consents again. A connection's grant is its scope's, so it's used from that scope's operations: a job per tenant, not a
+platform operation over every tenant's. What the operation carries of the consent (the code, its verifier, a refresh
+token handed in) is a credential: mark it `[property: Secret]`, so no audit, outcome or schema holds it.
 
 ### Where a grant is kept
 
 A connection's grant (its refresh token, and the access token last had by it) is kept in an `IProviderGrantStore`, so
 every node sends one token and one refreshes it: Postgres's, registered by `AddLeveePostgres`, by default. A refresh
 leases the grant, reads it again (the node before may have refreshed it while this one waited), exchanges only if it's
-still stale, and writes what came back through the lease: one node refreshes, and a vendor that rotates its refresh
-tokens never sees one used twice. The write commits on its own, so an operation's rollback never takes a rotated refresh
-token with it, and runs to its end whatever its caller does, so a caller that stopped waiting never loses one either. A
-lease is held for the token endpoint's whole call and a margin, then let go; one that ran out writes nothing.
+still stale, and writes what came back through the lease: one node refreshes at a time, so no two nodes spend one
+refresh token. The write commits on its own, so an operation's rollback never takes a rotated refresh token with it, and
+runs to its end whatever its caller does, so a caller that stopped waiting never loses one either. A write that fails is
+tried once more under a lease of its own, kept only if the grant is still the one the refresh spent. A lease is held for
+the token endpoint's whole call and a margin, then let go; one that ran out writes nothing.
+
+What Levee can't hold is an exchange whose answer never came. Whether the vendor received it, and rotated the refresh
+token, is unknown, so it isn't sent again within the call: the grant is kept as it was, the send answers
+`provider.unavailable`, and a warning says so. The next send refreshes with the token kept, which a vendor that didn't
+rotate, or that takes a reuse within its grace window, answers; one that rotated answers `invalid_grant`, the grant is
+forgotten, and the connection's owner consents again. The same holds for a refresh the vendor answered whose grant then
+couldn't be kept at all: the rotated token is lost with the write.
 
 In Postgres a grant is a row of `levee_provider_grant` in Levee's schema, keyed by its scope, provider and connection,
 and its lease the row's lock on a transaction of its own, ended by the server once it's been idle for the lease's hold.
@@ -524,7 +542,8 @@ itself ([startup checks](reference/startup-checks.md#vendor-calls)). A grant is 
 rest [is open](decisions/provider-grant-encrypted-at-rest.md).
 
 A store of the app's (a shared cache) implements `IProviderGrantStore`, registered as a singleton, and passes
-`ProviderGrantStoreConformance.CheckAsync(store)` (Levee.Testing) in its tests: two keys never see each other's grant,
+`ProviderGrantStoreConformance.CheckAsync(store, another, ct)` (Levee.Testing) in its tests, `another` a second instance
+over the same storage as another node builds it: two keys never see each other's grant,
 however many refresh one grant at once make one exchange, and a lease that ran out writes nothing over the next one's
 grant. Over Valkey or Redis, a lease is `SET NX PX` with a fencing value, and its write a compare-and-set in Lua.
 `Durable` says whether what it keeps outlives a restart and is every node's: a Host that refreshes connections' grants
@@ -599,7 +618,7 @@ To see what a vendor was sent, read its own request log, by the call's id or the
 `levee.provider.call`, `levee.operation`, `levee.provider.attempts` and, where the request names one, `levee.provider.connection`, a failure's `levee.error.kind` and
 `levee.error.code` as the dispatcher's are, with an event per attempt (`levee.provider.attempt`). A vendor's failure is
 no bug, so the span's status stays unset ([Telemetry](telemetry.md)). A provider's OAuth exchanges are spans of their own,
-`<provider>_oauth token`; a send whose token was answered 401 ends tagged `levee.provider.token_refused`, logged at
+`<provider>_oauth token` or `token.spend`; a send whose token was answered 401 ends tagged `levee.provider.token_refused`, logged at
 Information, and the send after it is a span of its own; a send whose token couldn't be had is logged by its code, and
 never leaves. No token, refresh token or client secret is in a log, a span, an exception or a record of Levee's.
 
@@ -731,8 +750,9 @@ handler, which a test of the adapter alone runs in none of, so one is declared b
   setup is called only by its project's registration
   ([LEVEE118](rules.md#levee118-an-adapters-setup-is-its-registrations-to-call)).
 - **Registration:** a typed client that names no provider, two actions on one method or one name, a key header on an
-  action that isn't keyed ([startup checks](reference/startup-checks.md#vendor-calls)), a client registered twice, its
-  OAuth registered twice or without an absolute token endpoint, or options out of bounds stop the app as it composes.
+  action that isn't keyed ([startup checks](reference/startup-checks.md#vendor-calls)), a client registered twice, two
+  of one provider name (a token endpoint's, `<provider>_oauth`, among them), its OAuth registered twice or to a token
+  endpoint that isn't https, or options out of bounds stop the app as it composes.
 - **The start:** a provider that refreshes connections' OAuth grants, with no grant store, one that isn't durable, or
   Postgres's on an installation without its table and writers or a role that reaches the table
   ([startup checks](reference/startup-checks.md#vendor-calls)).
@@ -740,12 +760,12 @@ handler, which a test of the adapter alone runs in none of, so one is declared b
   or another with one, a per-call credential a handler rewrote ([run-time checks](reference/run-time-checks.md#vendor-calls));
   a form whose member isn't one value; a request off its provider's origin; a handler that moves it or changes its key; a billed one whose record can't commit;
   a primary `HttpClientHandler`; on an OAuth provider, a credential of the action's own, a connection named on a client's
-  own grant or none on a connection's, a connection's grant outside an operation, a handler that changes its token. Each
-  is thrown, or answered, before anything leaves.
+  own grant or none on a connection's, a connection's grant outside an operation or in a platform operation, a token to a
+  base address that isn't https, a handler that changes its token. Each is thrown, or answered, before anything leaves.
 - **The database:** a billed send's record is added to, and its outcome set once, only through Levee's writers; the
   runtime role reads it, held to its scope ([Postgres](postgres.md#the-runtime-role)). A vendor's OAuth grant is read,
-  leased and written only through Levee's writers, under the transaction's scope, and the role holds no privilege on its
-  table.
+  leased and written only through Levee's writers, under the transaction's scope, on a connection that reaches what the
+  operations' did, and the role holds no privilege on its table, by its ACL.
 
 `src/Shared/VendorBodies.cs` is LEVEE023's own predicate for a body, compiled into both the analyzer and the client, so
 its refusal is the rule's message rather than a startup check.

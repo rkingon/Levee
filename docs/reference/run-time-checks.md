@@ -319,6 +319,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … changes the vendor's state (Acts.…), and …: what an operation does outside the platform is declared in the catalog. Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]; or, if it changes nothing at the vendor (a lookup, a quote), declare it [ProviderAction(..., Acts.Reads)].
 ```
 
+### Bearer cleartext
+
+```text wrap
+… … would carry its OAuth token to …, which isn't https: a bearer token on the network in the clear is anyone's who reads it. Fix: set the provider's base address to the vendor's https address, AddLeveeProvider<…>(http => http.BaseAddress = new Uri("https://<your-vendor>/")).
+```
+
 ### Billed handed twice
 
 ```text wrap
@@ -337,6 +343,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … is billed, and was sent from …'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.
 ```
 
+### Connection of client
+
+```text wrap
+… … names a connection's OAuth grant (ProviderCredential.OAuth), and … authenticates by its client's own OAuth grant (OAuthGrant.ClientCredentials), which is no connection's: every request is sent with the provider's own token. Fix: send it without that credential; a connection whose owner consents is AddLeveeOAuth(oauth => oauth.Grant = OAuthGrant.RefreshToken).
+```
+
 ### Credential changed
 
 ```text wrap
@@ -347,6 +359,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 
 ```text wrap
 A credential's connection is named by the credential itself, which a billed send's record and the call's span would keep. Fix: name the connection by the id the app keeps the credential under: ProviderCredential.Bearer(<yourConnectionId>, <yourToken>).
+```
+
+### Credential of o auth
+
+```text wrap
+… … carries a credential of its own (WithCredential of a key or token, or an Authorization header by WithHeader), and … authenticates by OAuth: its token is Levee's to send. Fix: send the request without it; name the connection it's for, WithCredential(ProviderCredential.OAuth(<yourConnectionId>)), where the grant is a connection's.
 ```
 
 ### Credential set by hand
@@ -367,6 +385,18 @@ A request was given …'s credential after …'s: a request is authenticated by 
 A billed send's record would be written somewhere else than the operation's own transaction is (…): the record goes where the operation's data is, so nothing is sent. Fix: name the app's host, database, role and search path in its connection string, not a physical connection initializer or a list of hosts, so a connection made from it reaches what the operation's does.
 ```
 
+### Elsewhere
+
+```text wrap
+A vendor's OAuth grant would be kept somewhere else (…) than the app's operations run, and passed Levee's checks (…): grants are kept where the app's data is. Fix: name the app's host, database, role and search path in its connection string, not a physical connection initializer or a list of hosts, so a connection made from it reaches what the operation's does.
+```
+
+### Grant without o auth
+
+```text wrap
+… … is sent with a connection's OAuth grant (ProviderCredential.OAuth), and … isn't registered with OAuth: nothing has a token for it. Fix: register its OAuth where its typed client is, AddLeveeProvider<…>(...).AddLeveeOAuth(oauth => oauth.Grant = OAuthGrant.RefreshToken), or send the connection's own credential, WithCredential(ProviderCredential.Bearer(<yourConnectionId>, <yourToken>)).
+```
+
 ### Key header set by hand
 
 ```text wrap
@@ -385,10 +415,40 @@ A billed send's record would be written somewhere else than the operation's own 
 … … acts …, and was sent with an idempotency key, which it has no header for. Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key.
 ```
 
+### No connection
+
+```text wrap
+… … names no connection, and … authenticates by each connection's OAuth grant: a refresh grant is a connection's. Fix: name the connection the request is sent for, .WithCredential(ProviderCredential.OAuth(<yourConnectionId>)) on its request, the id its grant was connected under.
+```
+
+### No store
+
+```text wrap
+… authenticates by each connection's OAuth grant, and nothing keeps grants (connection …): no IProviderGrantStore is registered. Fix: compose the app's database with AddLeveePostgres<TContext>(), which keeps them in Levee's schema; a test of an adapter alone registers Levee.Testing's services.AddLeveeProviderGrantsInMemory().
+```
+
 ### No unit
 
 ```text wrap
 … … is billed, and was sent from …'s handler, which runs in no unit of work Levee records beside (a subscription's). Fix: send it from an operation's handler: a subscription reads, and a lookup it needs is an operation it sends.
+```
+
+### Nothing to connect
+
+```text wrap
+ProviderGrants<…> is asked to connect, and … authenticates by its client's own OAuth grant (OAuthGrant.ClientCredentials): there's no connection's grant to keep. Fix: if each connection's owner consents, register it AddLeveeOAuth(oauth => oauth.Grant = OAuthGrant.RefreshToken); otherwise connect nothing.
+```
+
+### Outside operation
+
+```text wrap
+… … is sent with a connection's OAuth grant outside any operation's handler (an access policy, an admission, a hosted loop): a connection's grant is kept under the scope of the operations that use it, and there's none here. Fix: send it from the handler of the operation that needs it, through its port; scheduled work is an operation a periodic job sends.
+```
+
+### Platform connection
+
+```text wrap
+… … is sent with a connection's OAuth grant from …, a platform operation: its scope is every tenant's, so no connection's grant is kept under it. Fix: send it from an operation in the connection's own scope (a job per tenant), or, for a connection that's no tenant's, an unscoped operation ([Operation(..., Unscoped = true)]).
 ```
 
 ### Primary propagates

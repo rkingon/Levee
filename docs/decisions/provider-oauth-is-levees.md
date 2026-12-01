@@ -10,21 +10,33 @@ supersedes: oauth-refresh-is-two-sends
 Built: `AddLeveeOAuth(...)` on a provider's registration: its token endpoint, its grant (the client's own,
 `OAuthGrant.ClientCredentials`, or each connection's refresh token, `OAuthGrant.RefreshToken`) and the app's client. Levee
 exchanges each token through a typed client of its own (a form, [`PostForm`](form-encoded-vendor-body.md)), keyed by a
-type of its own (the provider, the connection the request names, `ProviderCredential.OAuth(connection)`, and the
-operation's scope), held in the process until a
-skew before it expires, had by one exchange per key however many sends wait on it, and sent as the request's one
-`Authorization`. A 401 has it again and sends once more: [two sends, each recorded](oauth-refresh-is-two-sends.md), the
+type of its own (the provider's registration, the connection the request names, `ProviderCredential.OAuth(connection)`,
+and the operation's scope), had again a skew before it expires, by one exchange per key however many sends wait on it,
+and sent as the request's one `Authorization`, over https alone. The client's own token is kept in the process; a
+connection's is read from its store on every send, so a disconnect or a reconnect on one node holds on every node's next
+send. A provider's name is one registration's (its token endpoint's, `<provider>_oauth`, too), so no token is had for
+one client and sent by another. A 401 has it again and sends once more: [two sends, each recorded](oauth-refresh-is-two-sends.md), the
 first answered 401. A connection's grant is handed in through `ProviderGrants<TClient>` (the authorization code its
 owner's consent was answered with, or a refresh token the app holds already), and kept in an `IProviderGrantStore`:
 Postgres by default, `levee_provider_grant` in Levee's schema, which the runtime role reaches only through Levee's
-writers, under its scope. A refresh leases the grant (a row lock, on a transaction of its own), reads it again, and
-exchanges only if it's still stale, so one node refreshes and the rest send what it got; it writes through the lease,
-fenced, so a lease that ran out writes nothing, and it commits whatever the operation comes to and runs to its end
-whatever its caller does. A grant the vendor refuses (`invalid_grant`) is forgotten, and its sends answer
+writers, under its scope, on a connection held to what the operations' reached. A refresh leases the grant (a row lock,
+on a transaction of its own), reads it again, and exchanges only if it's still stale, so one node refreshes at a time and
+the rest send what it got; it writes through the lease, fenced, so a lease that ran out writes nothing, tries a failed
+write once more under a new lease, and commits whatever the operation comes to and runs to its end whatever its caller
+does. An exchange that spends what it sends (a refresh token, a code) is sent again only after an attempt that failed
+before the wire. A grant the vendor refuses (`invalid_grant`) is forgotten, and its sends answer
 `provider.not_connected`. A Host that refreshes connections' grants doesn't start on a store that isn't durable, or an
 installation that hasn't the table and its writers. `ProviderGrantStoreConformance` (Levee.Testing) holds any store to
 it; Postgres runs it in CI, and a store over a shared cache (`SET NX PX` and a fencing value, a compare-and-set in Lua)
 is one that passes it.
+
+Held: an exchange whose answer never came. Whether the vendor received it and rotated the refresh token can't be known,
+and sending it again is a reuse a vendor may answer by revoking the grant (RFC 9700 §4.14.2), so the grant is kept as
+it was, the send answers `provider.unavailable`, and the next send refreshes with it once more: a vendor that didn't
+rotate, or allows a reuse in its grace window, answers it; one that rotated refuses it, the grant is forgotten, and the
+owner consents again. A refresh answered whose grant then couldn't be written twice is lost the same way. No store can
+close that window: the vendor's answer and the store's write are two systems. A connection's grant in a platform
+operation is refused: its scope is every tenant's.
 
 Held: consent itself (the redirect to the vendor, its `state`, a PKCE verifier) is the Host's, as [every sign-in
 endpoint is](sign-in-endpoints-stay-in-the-host.md): its callback dispatches an operation whose adapter hands the code in.

@@ -72,22 +72,28 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   `.AddHttpMessageHandler<T>()`).
 - `ProviderCredential.OAuth(connection)`: a request sent with a connection's OAuth grant, naming the connection as any
   per-call credential does, with no value of its own: Levee sends the token.
-- **`AddLeveeOAuth(...)` on a provider's registration: OAuth 2.0 is Levee's.** Its token endpoint, its grant
+- **`AddLeveeOAuth(...)` on a provider's registration: OAuth 2.0 is Levee's.** Its token endpoint (https), its grant
   (`OAuthGrant.ClientCredentials`, the provider's own, or `OAuthGrant.RefreshToken`, each connection's), the app's client
   (HTTP Basic, or `OAuthClientAuthentication.Body`), its scope and `ExpirySkew` (`ProviderOAuthOptions`). Levee exchanges
-  each token through a typed client of its own (`<provider>_oauth token`), keyed by the provider, the request's
-  `ProviderCredential.OAuth(connection)` and the operation's scope; keeps it in the process until a skew before it
-  expires; has it by one exchange however many sends wait; and sends it as the request's one `Authorization`. A 401 has
-  it again and sends once more, two sends, each recorded where the action is billed, the first tagged
-  `levee.provider.token_refused`. A refresh
-  leases the connection's grant in the `IProviderGrantStore`, reads it again, exchanges only if it's still stale, and
-  writes through the lease on its own transaction, running to its end whatever its caller does: one node refreshes, a
-  rotated refresh token is never lost to a rollback or a caller that stopped waiting. A grant the vendor refuses
-  (`invalid_grant`) is forgotten and answers `provider.not_connected`. A request on an OAuth provider carrying a
-  credential of its own, naming a connection on a client's own grant or none on a connection's, or sent with a
-  connection's grant outside an operation, is refused before anything is sent; a handler that changes the token, at the
-  wire. A Host that refreshes connections' grants doesn't start without a durable store. No token, refresh token or
-  client secret is in a log, a span or an exception.
+  each token through a typed client of its own (`<provider>_oauth`, RFC 6749's wire whatever the provider's `Naming`),
+  keyed by the provider's registration, the request's `ProviderCredential.OAuth(connection)` and the operation's scope;
+  has it again a skew before it expires, by one exchange however many sends wait; and sends it as the request's one
+  `Authorization`, over https alone. The client's own token is kept in the process; a connection's is read from its store
+  on every send, so a disconnect or a reconnect on any node holds on every node's next send. A 401 the wire saw has it
+  again and sends once more, two sends, each recorded where the action is billed, the first tagged
+  `levee.provider.token_refused`. A refresh leases the connection's grant in the `IProviderGrantStore`, reads it again,
+  exchanges only if it's still stale, and writes through the lease on its own transaction (once more under a new lease
+  if that fails), running to its end whatever its caller does: one node refreshes at a time, and a rotated refresh token
+  is never lost to a rollback or a caller that stopped waiting. A refresh or a code exchange is never sent again once it
+  may have reached the vendor: one whose answer never came keeps the grant as it was, answers `provider.unavailable` and
+  warns. A grant the vendor refuses (`invalid_grant`) is forgotten and answers `provider.not_connected`. A request on an
+  OAuth provider carrying a credential of its own, naming a connection on a client's own grant or none on a connection's,
+  sent with a connection's grant outside an operation or in a platform operation, or to a base address that isn't https,
+  is refused before anything is sent; a handler that changes the token, at the wire. A Host that refreshes connections'
+  grants doesn't start without a durable store. No token, refresh token or client secret is in a log, a span or an
+  exception.
+- A provider's name is one registration's: a second typed client of one name, or one named as a provider's OAuth token
+  endpoint (`<provider>_oauth`), stops the app as it composes, so no log, ledger or token takes one's for the other's.
 - `ProviderGrants<TClient>`: what the app hands Levee once a connection's owner consented, from the operation the Host's
   consent callback dispatches: `ConnectAsync(connection, code, redirectUri, codeVerifier, ct)` exchanges the
   authorization code, `ConnectWithRefreshTokenAsync` keeps a refresh token the app holds already, `DisconnectAsync`
@@ -114,8 +120,9 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
 - Vendors' OAuth grants in `levee_provider_grant`, the default `IProviderGrantStore`, registered by `AddLeveePostgres`:
   a row per scope, provider and connection, read, leased (the row's lock, on a transaction of its own that the server
   ends once it's idle for the lease's hold) and written at the version its lease read, each only through Levee's writers
-  under the transaction's scope. The runtime role holds no privilege on the table, and a Host whose role does doesn't
-  start. A grant is kept as Levee writes it: encryption at rest is [open](docs/decisions/provider-grant-encrypted-at-rest.md).
+  under the transaction's scope, on a connection held to the server, database, role and search path the operations'
+  reached. The runtime role holds no privilege on the table, read from its ACL so a privilege a later Postgres adds is
+  one too, and a Host whose role does doesn't start. A grant is kept as Levee writes it: encryption at rest is [open](docs/decisions/provider-grant-encrypted-at-rest.md).
 
 ### Levee.Analyzers
 - LEVEE023 holds `ProviderRequest.PostForm`'s record as a vendor's body, and each member the wire writes to one value:
@@ -195,10 +202,10 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   twice, is refused before anything is sent, each a run-time check of its own.
 - `services.AddLeveeProviderGrantsInMemory()`: vendors' OAuth grants kept in memory for a test of an adapter alone,
   leased and fenced as a durable store is, and not durable.
-- `ProviderGrantStoreConformance.CheckAsync(store)`: what every grant store holds, run against a store as Levee.Http
-  uses it: two keys never see each other's grant, a lease re-reads, eight refreshes of one stale grant at once make one
-  exchange, and a lease that ran out writes nothing over the next one's grant. Postgres's and the in-memory store run
-  it in CI.
+- `ProviderGrantStoreConformance.CheckAsync(store, another, ct)`: what every grant store holds, run against two
+  instances over one storage as Levee.Http uses them: two keys never see each other's grant, a lease re-reads, eight
+  refreshes of one stale grant at once across both make one exchange, and a lease that ran out writes nothing over the
+  next one's grant. Postgres's (two hosts) and the in-memory store run it in CI.
 
 ### Decisions
 - Built: [a vendor's OAuth is Levee's](docs/decisions/provider-oauth-is-levees.md), superseding the adapter's cache of
