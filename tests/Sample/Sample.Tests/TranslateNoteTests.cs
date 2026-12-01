@@ -130,7 +130,9 @@ public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<
         var first = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "Good morning"), ada, Ct)).Value;
         var again = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "Good morning"), ada, Ct)).Value;
         var theirs = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), hank.Tenant, "Good morning"), hank, Ct)).Value;
-        _lingo.Answers(HttpStatusCode.OK, """{"translated_text":"Bonjour","detected_source_lang":"en"}""");
+        // One translation for each tenant: a third send would find nothing queued.
+        _lingo.AnswersJson(HttpStatusCode.OK, """{"translated_text":"Bonjour","detected_source_lang":"en"}""")
+            .AnswersJson(HttpStatusCode.OK, """{"translated_text":"Bonjour","detected_source_lang":"en"}""");
 
         await dispatcher.SendAsync(new TranslateNote(first.Id, ada.Tenant, "fr"), ada, Ct);
         var cached = await dispatcher.SendAsync(new TranslateNote(again.Id, ada.Tenant, "fr"), ada, Ct);
@@ -146,7 +148,8 @@ public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<
         var dispatcher = Dispatcher();
         var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
         var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "Hello"), ada, Ct)).Value;
-        _lingo.Answers(HttpStatusCode.UnprocessableEntity, """{"code":"unsupported_target","message":"No Klingon."}""");
+        _lingo.AnswersJson(HttpStatusCode.UnprocessableEntity, """{"code":"unsupported_target","message":"No Klingon."}""")
+            .AnswersJson(HttpStatusCode.UnprocessableEntity, """{"code":"unsupported_target","message":"No Klingon."}""");
 
         await dispatcher.SendAsync(new TranslateNote(note.Id, ada.Tenant, "tl"), ada, Ct);
         var again = await dispatcher.SendAsync(new TranslateNote(note.Id, ada.Tenant, "tl"), ada, Ct);
