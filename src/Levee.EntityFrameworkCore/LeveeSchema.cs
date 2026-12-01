@@ -57,6 +57,9 @@ public static class LeveeSchema
     /// <summary>Every send of a billed vendor action, recorded before it left and its outcome after (<see cref="IBilledSends"/>).</summary>
     internal const string BilledSendTable = "levee_billed_send";
 
+    /// <summary>Each connection's OAuth grant for a vendor, kept for Levee.Http (<see cref="IProviderGrantStore"/>).</summary>
+    internal const string ProviderGrantTable = "levee_provider_grant";
+
     /// <summary>Levee's objects in <c>public</c>: <see cref="Create"/>.</summary>
     public static string Sql { get; } = Create();
 
@@ -98,15 +101,74 @@ public static class LeveeSchema
     /// What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2),
     /// idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the
     /// transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor
-    /// send (0.0.1-alpha.5.1), and the page and element a web says a write came from (0.0.1-alpha.6). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
+    /// send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), and each connection's OAuth
+    /// grant for a vendor (0.0.1-alpha.6.1). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
     /// installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
     public static string Upgrade(string schema = "public")
     {
         Identifier(schema, nameof(schema));
-        return Idempotency(schema) + "\n" + Audit(schema) + "\n" + BilledSends(schema);
+        return Idempotency(schema) + "\n" + Audit(schema) + "\n" + BilledSends(schema) + "\n" + ProviderGrants(schema);
     }
+
+    /// <summary>
+    /// Each connection's OAuth grant for a vendor (0.0.1-alpha.6.1), under the scope of the operations that use it. The runtime
+    /// role holds no privilege on the table, so nothing it runs reads a token there: it reads, leases and writes a grant only
+    /// through <c>levee_provider_grant_read</c>, <c>_lease</c> and <c>_write</c>, each held to the transaction's
+    /// <c>levee.scope</c>. A lease is a row lock, so one transaction at a time holds it, and a write is fenced by the version
+    /// the lease read, so a lease whose session ended writes nothing.
+    /// </summary>
+    private static string ProviderGrants(string schema) => $"""
+            create table if not exists {schema}.{ProviderGrantTable} (
+              scope text not null,
+              provider text not null,
+              connection text not null,
+              grant_value bytea,
+              version bigint not null default 0,
+              updated_at timestamptz,
+              primary key (scope, provider, connection)
+            );
+            -- Enabled with no policy: a role granted the table by mistake still reads no row of it.
+            alter table {schema}.{ProviderGrantTable} enable row level security;
+            create or replace function {schema}.levee_provider_grant_read(p_provider text, p_connection text)
+              returns table (grant_value bytea, version bigint) language sql stable security definer set search_path = {schema}, pg_temp
+              as $$
+                select g.grant_value, g.version from {schema}.{ProviderGrantTable} g
+                where g.scope = {schema}.levee_scope() and g.provider = p_provider and g.connection = p_connection
+              $$;
+            -- The row made where there's none, so a first grant is leased as any other; locked until the transaction ends.
+            create or replace function {schema}.levee_provider_grant_lease(p_provider text, p_connection text)
+              returns table (grant_value bytea, version bigint) language plpgsql security definer set search_path = {schema}, pg_temp
+              as $$
+              begin
+                insert into {schema}.{ProviderGrantTable} (scope, provider, connection) values ({schema}.levee_scope(), p_provider, p_connection)
+                  on conflict do nothing;
+                return query select g.grant_value, g.version from {schema}.{ProviderGrantTable} g
+                  where g.scope = {schema}.levee_scope() and g.provider = p_provider and g.connection = p_connection
+                  for update;
+              end $$;
+            -- Written only at the version its lease read: answers whether it was.
+            create or replace function {schema}.levee_provider_grant_write(p_provider text, p_connection text, p_version bigint, p_grant bytea)
+              returns boolean language plpgsql security definer set search_path = {schema}, pg_temp
+              as $$
+              begin
+                update {schema}.{ProviderGrantTable} g set grant_value = p_grant, version = g.version + 1, updated_at = now()
+                  where g.scope = {schema}.levee_scope() and g.provider = p_provider and g.connection = p_connection and g.version = p_version;
+                return found;
+              end $$;
+            revoke all on {schema}.{ProviderGrantTable} from public;
+            revoke all on function {schema}.levee_provider_grant_read(text, text) from public;
+            revoke all on function {schema}.levee_provider_grant_lease(text, text) from public;
+            revoke all on function {schema}.levee_provider_grant_write(text, text, bigint, bytea) from public;
+            do $levee$
+            begin
+              if to_regprocedure('{schema}.levee_runtime()') is not null then
+                execute format('grant execute on function {schema}.levee_provider_grant_read(text, text), {schema}.levee_provider_grant_lease(text, text), '
+                  || '{schema}.levee_provider_grant_write(text, text, bigint, bytea) to %I', {schema}.levee_runtime());
+              end if;
+            end $levee$;
+            """;
 
     /// <summary>
     /// The record of each billed vendor send. The runtime role reads it, held to its scope as the audit is, and adds to it only
@@ -716,6 +778,12 @@ public static class LeveeSchema
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text)') is not null then
                 execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';
+              end if;
+              -- An installation from before alpha.6.1 keeps no vendor's OAuth grant until the owner upgrades it. Its table is
+              -- no one's to read: the role reaches a grant only through its writers.
+              if to_regprocedure('{schema}.levee_provider_grant_write(text, text, bigint, bytea)') is not null then
+                execute 'grant execute on function {schema}.levee_provider_grant_read(text, text), {schema}.levee_provider_grant_lease(text, text), '
+                  || '{schema}.levee_provider_grant_write(text, text, bigint, bytea) to {role}';
               end if;
               execute $ddl$create or replace function {schema}.levee_runtime() returns text language sql immutable as $body$ select '{role}' $body$$ddl$;
               execute $ddl$create or replace function {schema}.levee_runtime_sequences(t regclass) returns void language plpgsql as $body$

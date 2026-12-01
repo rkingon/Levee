@@ -18,6 +18,7 @@ public sealed class BriefTests
         ["Levee.IRepository<TAggregate>"] = "Levee.IAggregateRoot",
         ["Levee.AdapterAttribute"] = "Levee.PortAttribute",
         ["Levee.RefusesAttribute"] = "Levee.IAccessPolicy",
+        ["Levee.IProviderGrantLease"] = "Levee.IProviderGrantStore",
     };
 
     private const string Generated = "The generator's to write on the assembly it builds; written by hand, LEVEE020 refuses it.";

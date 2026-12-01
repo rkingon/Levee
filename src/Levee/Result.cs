@@ -207,6 +207,13 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Conflict)]
     public const string ProviderUnexpectedResponse = "provider.unexpected_response";
 
+    /// <summary>
+    /// A vendor's OAuth grant for the connection isn't there: none was handed in, it was disconnected, or the vendor refused it
+    /// (consent withdrawn, a refresh token revoked) and it was forgotten. Repeating it can't help: the connection is made again.
+    /// </summary>
+    [LeveeCode(ErrorKind.Conflict)]
+    public const string ProviderNotConnected = "provider.not_connected";
+
     /// <summary>An idempotency key that isn't one (empty, longer than 255 characters, or holding a control character), or any key an anonymous caller sends: a key is held by a caller who signs in.</summary>
     [LeveeCode(ErrorKind.Validation)]
     public const string InvalidIdempotencyKey = "idempotency.invalid_key";
@@ -235,6 +242,7 @@ public static class LeveeErrors
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
+        ProviderNotConnected,
     };
 }
 

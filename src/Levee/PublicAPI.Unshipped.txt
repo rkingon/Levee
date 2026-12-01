@@ -20,3 +20,19 @@ Levee.SettingsRecord
 Levee.SettingsRecord.SettingsRecord(System.Type! type, string! section, System.Collections.Generic.IReadOnlyList<Levee.Setting!>! members, System.Func<object?[]!, object!>! make, bool chosen = true) -> void
 static Levee.SettingsBinding.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration? configuration, params Levee.SettingsRecord![]! records) -> void
 static Levee.PortSelection.Chooses(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter, string? fallback) -> bool
+const Levee.LeveeErrors.ProviderNotConnected = "provider.not_connected" -> string!
+Levee.IProviderGrantLease
+Levee.IProviderGrantLease.Grant.get -> byte[]?
+Levee.IProviderGrantLease.WriteAsync(byte[]? grant, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.IProviderGrantStore
+Levee.IProviderGrantStore.Durable.get -> bool
+Levee.IProviderGrantStore.LeaseAsync(Levee.ProviderGrantKey! key, System.TimeSpan hold, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.IProviderGrantLease!>!
+Levee.IProviderGrantStore.ReadAsync(Levee.ProviderGrantKey! key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<byte[]?>!
+Levee.ProviderGrantKey
+Levee.ProviderGrantKey.Connection.get -> string?
+Levee.ProviderGrantKey.Equals(Levee.ProviderGrantKey? other) -> bool
+Levee.ProviderGrantKey.Provider.get -> string!
+Levee.ProviderGrantKey.Scope.get -> string!
+override Levee.ProviderGrantKey.Equals(object? obj) -> bool
+override Levee.ProviderGrantKey.GetHashCode() -> int
+override Levee.ProviderGrantKey.ToString() -> string!

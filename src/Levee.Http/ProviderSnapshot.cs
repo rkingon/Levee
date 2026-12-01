@@ -8,7 +8,7 @@ namespace Levee.Http;
 /// attempt to; and the origin it's held to.
 /// </summary>
 internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin, KeyValuePair<string, string>[] headers, KeyValuePair<string, string>? key,
-    ProviderBody? body, KeyValuePair<string, string>? sendId, ProviderCredential? credential)
+    ProviderBody? body, KeyValuePair<string, string>? sendId, ProviderCredential? credential, KeyValuePair<string, string>? bearer = null)
 {
     /// <summary>The address as its action made it, its credential's query included, before any handler of the provider's.</summary>
     public Uri Target => target;
@@ -49,6 +49,10 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         {
             message.Headers.TryAddWithoutValidation(header.Name, header.Value);
         }
+        if (bearer is { } token)
+        {
+            message.Headers.TryAddWithoutValidation(token.Key, token.Value);
+        }
         return message;
     }
 
@@ -88,6 +92,8 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     public bool CredentialHeld(HttpRequestMessage request) => credential switch
     {
         null => true,
+        // A connection's OAuth grant authenticates by the bearer token Levee had for it, held below.
+        { Place: CredentialPlace.Grant } => true,
         { Place: CredentialPlace.Header } header => request.Headers.TryGetValues(header.Name, out var sent) && sent.ToArray() is [var only]
             && string.Equals(only, header.Value, StringComparison.Ordinal),
         _ => string.Equals(request.RequestUri?.AbsoluteUri, target.AbsoluteUri, StringComparison.Ordinal),
@@ -95,6 +101,11 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
 
     /// <summary>Where the credential goes, to name in a refusal: never its value.</summary>
     public string? CredentialName => credential?.Name;
+
+    /// <summary>Whether <paramref name="request"/> carries the OAuth token Levee had for it, alone, where its provider authenticates by one.</summary>
+    public bool TokenHeld(HttpRequestMessage request) =>
+        bearer is not { } token
+        || (request.Headers.TryGetValues(token.Key, out var sent) && sent.ToArray() is [var only] && string.Equals(only, token.Value, StringComparison.Ordinal));
 
     public string Origin => origin.GetLeftPart(UriPartial.Authority);
 

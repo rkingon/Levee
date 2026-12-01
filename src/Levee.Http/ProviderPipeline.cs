@@ -184,6 +184,12 @@ internal sealed class ProviderWire : DelegatingHandler
         {
             throw new InvalidOperationException(ProviderChecks.CredentialChanged.Format(call.Provider.Name, call.Action.Name, call.Request.CredentialName));
         }
+        if (!call.Request.TokenHeld(request))
+        {
+            throw new InvalidOperationException(
+                $"{call.Provider.Name} {call.Action.Name}'s OAuth token was changed or added to by a handler of the provider's before it was sent: "
+                + "the token is Levee's, had for the request's connection. A provider that authenticates by OAuth has no authentication handler of the app's.");
+        }
         // One record, one send: a handler of the app's that sends the attempt again sends a charge nothing records.
         if (call.HandOff() > 1 && call.Action.Billed)
         {

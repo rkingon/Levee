@@ -3,14 +3,16 @@
 ## 0.0.1-alpha.6.1 (unreleased)
 
 What a consumer's migration onto alpha.6 had to write by hand, each a decision in [the decisions](docs/decisions/), the
-app's settings declared as a schema and checked whole at start, and dev's fixes.
+app's settings declared as a schema and checked whole at start, a vendor's OAuth made Levee's, and dev's fixes.
 
 **Upgrading:** an installation from alpha.6 or earlier runs `LeveeSchema.Upgrade` as the owner
 (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It adds `levee_billed_send.connection` (`text`)
 by its definition alone, so every send from before keeps it null, and a seven-argument `levee_billed_send_begin` that
 keeps it; alpha.6's six-argument writer stays, granted, forwarding no connection, so an instance of alpha.6 still running
-through a rolling deploy records its sends and passes its start check. Until it's run, a Host of this release that
-registers a `[ProviderAction(..., Billed = true)]` action doesn't start, its message naming the upgrade and the grants.
+through a rolling deploy records its sends and passes its start check. It adds `levee_provider_grant` with its writers
+(`levee_provider_grant_read`, `_lease`, `_write`), which the grants give the runtime role, and nothing of the table
+itself. Until it's run, a Host of this release that registers a `[ProviderAction(..., Billed = true)]` action, or
+`AddLeveeOAuth` with `OAuthGrant.RefreshToken`, doesn't start, its message naming the upgrade and the grants.
 `catalog.json` now carries each member's own `[Description]`: a catalog published before lists each as a change
 `levee diff` doesn't break on, recorded with `dotnet levee catalog --write`. An action's read that answered a vendor's
 refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below).
@@ -35,6 +37,11 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   `Adapter = typeof(...)` names the adapter a record is for, which is then bound and checked only where its port's
   setting names that adapter (`PortSelection.Chooses`): unset, it names none. Text is bound as written, an enum only by
   one of its names. A record registered by hand as well as bound is refused: before its binding as the app composes, after it as the app starts.
+- `IProviderGrantStore`, `IProviderGrantLease` and `ProviderGrantKey`: where vendors' OAuth grants are kept between
+  processes, keyed by Levee (the provider, the connection, the scope), read, leased across instances, re-read under the
+  lease, and written only through it, fenced. `Durable` says whether a store's grants outlive a restart on every node.
+- `LeveeErrors.ProviderNotConnected` (`provider.not_connected`, Conflict): a connection with no OAuth grant, never
+  connected, disconnected, or refused by the vendor and forgotten.
 
 ### Levee.Http
 - `ProviderRequest.PostForm(path, record)`: a form-encoded body (`application/x-www-form-urlencoded`), an OAuth token
@@ -63,6 +70,28 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   is read from the app's settings record as the client is first made, so a missing address stops the Host's start, not
   the first call. Its authentication takes the record too (a `DelegatingHandler` registered with `AddTransient` and
   `.AddHttpMessageHandler<T>()`).
+- `ProviderCredential.OAuth(connection)`: a request sent with a connection's OAuth grant, naming the connection as any
+  per-call credential does, with no value of its own: Levee sends the token.
+- **`AddLeveeOAuth(...)` on a provider's registration: OAuth 2.0 is Levee's.** Its token endpoint, its grant
+  (`OAuthGrant.ClientCredentials`, the provider's own, or `OAuthGrant.RefreshToken`, each connection's), the app's client
+  (HTTP Basic, or `OAuthClientAuthentication.Body`), its scope and `ExpirySkew` (`ProviderOAuthOptions`). Levee exchanges
+  each token through a typed client of its own (`<provider>_oauth token`), keyed by the provider, the request's
+  `ProviderCredential.OAuth(connection)` and the operation's scope; keeps it in the process until a skew before it
+  expires; has it by one exchange however many sends wait; and sends it as the request's one `Authorization`. A 401 has
+  it again and sends once more, two sends, each recorded where the action is billed, the first tagged
+  `levee.provider.token_refused`. A refresh
+  leases the connection's grant in the `IProviderGrantStore`, reads it again, exchanges only if it's still stale, and
+  writes through the lease on its own transaction, running to its end whatever its caller does: one node refreshes, a
+  rotated refresh token is never lost to a rollback or a caller that stopped waiting. A grant the vendor refuses
+  (`invalid_grant`) is forgotten and answers `provider.not_connected`. A request on an OAuth provider carrying a
+  credential of its own, naming a connection on a client's own grant or none on a connection's, or sent with a
+  connection's grant outside an operation, is refused before anything is sent; a handler that changes the token, at the
+  wire. A Host that refreshes connections' grants doesn't start without a durable store. No token, refresh token or
+  client secret is in a log, a span or an exception.
+- `ProviderGrants<TClient>`: what the app hands Levee once a connection's owner consented, from the operation the Host's
+  consent callback dispatches: `ConnectAsync(connection, code, redirectUri, codeVerifier, ct)` exchanges the
+  authorization code, `ConnectWithRefreshTokenAsync` keeps a refresh token the app holds already, `DisconnectAsync`
+  forgets the grant. Each commits on its own, under the operation's scope.
 
 ### Levee.Oxbow
 - A failed job's text never reaches Oxbow's span: what Levee hands Oxbow of an operation that failed is its code and
@@ -82,6 +111,11 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   six-argument one forwards no connection, and is granted beside it.
 - A Host's start checks the app's settings records with its ports' settings, as one refusal
   (`OptionsValidationException`), before any hosted service starts.
+- Vendors' OAuth grants in `levee_provider_grant`, the default `IProviderGrantStore`, registered by `AddLeveePostgres`:
+  a row per scope, provider and connection, read, leased (the row's lock, on a transaction of its own that the server
+  ends once it's idle for the lease's hold) and written at the version its lease read, each only through Levee's writers
+  under the transaction's scope. The runtime role holds no privilege on the table, and a Host whose role does doesn't
+  start. A grant is kept as Levee writes it: encryption at rest is [open](docs/decisions/provider-grant-encrypted-at-rest.md).
 
 ### Levee.Analyzers
 - LEVEE023 holds `ProviderRequest.PostForm`'s record as a vendor's body, and each member the wire writes to one value:
@@ -159,9 +193,17 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   wire prints holds a credential. The wire is set after every configuration of its provider's client, so an app's
   `ConfigurePrimaryHttpMessageHandler` never displaces it. A provider no typed client names, or two do, or a wire faked
   twice, is refused before anything is sent, each a run-time check of its own.
+- `services.AddLeveeProviderGrantsInMemory()`: vendors' OAuth grants kept in memory for a test of an adapter alone,
+  leased and fenced as a durable store is, and not durable.
+- `ProviderGrantStoreConformance.CheckAsync(store)`: what every grant store holds, run against a store as Levee.Http
+  uses it: two keys never see each other's grant, a lease re-reads, eight refreshes of one stale grant at once make one
+  exchange, and a lease that ran out writes nothing over the next one's grant. Postgres's and the in-memory store run
+  it in CI.
 
 ### Decisions
-- Built: [a form-encoded vendor body](docs/decisions/form-encoded-vendor-body.md),
+- Built: [a vendor's OAuth is Levee's](docs/decisions/provider-oauth-is-levees.md), superseding the adapter's cache of
+  [an OAuth refresh is two sends](docs/decisions/oauth-refresh-is-two-sends.md),
+  [a form-encoded vendor body](docs/decisions/form-encoded-vendor-body.md),
   [isolation by the scope's partition](docs/decisions/scope-isolated-by-partition.md),
   [the app's roles made by Levee](docs/decisions/app-roles-made-by-levee.md),
   [a credential chosen per call, its connection on the billed send](docs/decisions/per-call-credentials.md),
@@ -171,13 +213,15 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   [settings declared as a schema, and a start refused naming everything missing](docs/decisions/settings-declared-and-checked-at-start.md).
 - Held: [a client-credentials token endpoint](docs/decisions/client-credentials-token-endpoint.md), in the Host, through
   one internal operation that answers every refusal alike and in the same time;
-  [an OAuth refresh is two sends](docs/decisions/oauth-refresh-is-two-sends.md);
+  [an OAuth refresh is two sends](docs/decisions/oauth-refresh-is-two-sends.md), both Levee's now;
   [an adapter chosen per call](docs/decisions/adapter-chosen-per-call.md), a router of the app's over `IAdapters<TPort>`;
   [a scope's parts as the app's own types](docs/decisions/scope-read-in-parts.md);
   [descriptions from a data dictionary](docs/decisions/vocabulary-describes-contract-members.md), each member's
   `[Description]` naming its term.
 - Open, with a consumer now: [a list's items shown taking null](docs/decisions/nullability-inside-result-collections.md),
   what the wire accepts today.
+- Open: [a vendor's OAuth grant encrypted at rest](docs/decisions/provider-grant-encrypted-at-rest.md), waiting on where
+  the key ring lives; [a tenant's own OAuth client](docs/decisions/tenants-own-oauth-client.md).
 - Declined: [refusing unverified TLS to the database at start](docs/decisions/database-tls-is-the-connection-strings.md),
   the connection string's.
 

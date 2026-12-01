@@ -24,3 +24,11 @@ Levee.Testing.VendorWire.Unreachable() -> Levee.Testing.VendorWire!
 Levee.Testing.VendorWireServiceCollectionExtensions
 override Levee.Testing.VendorSend.ToString() -> string!
 static Levee.Testing.VendorWireServiceCollectionExtensions.AddLeveeVendorWire(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! provider) -> Levee.Testing.VendorWire!
+Levee.Testing.ProviderGrantStoreConformance
+Levee.Testing.ProviderGrantsInMemory
+Levee.Testing.ProviderGrantsInMemory.Durable.get -> bool
+Levee.Testing.ProviderGrantsInMemory.LeaseAsync(Levee.ProviderGrantKey! key, System.TimeSpan hold, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.IProviderGrantLease!>!
+Levee.Testing.ProviderGrantsInMemory.ReadAsync(Levee.ProviderGrantKey! key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<byte[]?>!
+Levee.Testing.ProviderGrantsInMemoryServiceCollectionExtensions
+static Levee.Testing.ProviderGrantStoreConformance.CheckAsync(Levee.IProviderGrantStore! store, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static Levee.Testing.ProviderGrantsInMemoryServiceCollectionExtensions.AddLeveeProviderGrantsInMemory(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.ProviderGrantsInMemory!

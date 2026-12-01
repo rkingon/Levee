@@ -79,6 +79,20 @@ A web's settings. Each has the conventional default: a web sets none of them unl
 
 ## Levee.Http
 
+### ProviderOAuthOptions
+
+How a provider's calls are authenticated by OAuth 2.0 (RFC 6749): its token endpoint, the grant its tokens are had by, and the client the app is registered at the vendor as. Levee exchanges, keeps and refreshes each token; the app's code names only the connection a request is sent with.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `TokenEndpoint` | `Uri?` |  | The vendor's token endpoint, absolute: `https://auth.acme.example/oauth/token`. |
+| `Grant` | `OAuthGrant` |  | The grant the provider's tokens are had by: the client's own, or each connection's refresh token. |
+| `ClientId` | `string?` |  | The app's client id at the vendor. |
+| `ClientSecret` | `string?` |  | The app's client secret at the vendor: sent to its token endpoint alone, never logged. |
+| `Scope` | `string?` |  | The scope a client's own token is asked for, space-separated, where the vendor takes one; none when unset. |
+| `ClientAuthentication` | `OAuthClientAuthentication` | `OAuthClientAuthentication.Basic` | How the client authenticates at the token endpoint: HTTP Basic, which RFC 6749 has every server take, unless the vendor says otherwise. |
+| `ExpirySkew` | `TimeSpan` | `TimeSpan.FromMinutes(1)` | How long before a token expires it's had again, so none is sent as it runs out: a minute, or half the token's lifetime when that's shorter. |
+
 ### ProviderOptions
 
 A provider's timeouts and retries: how a deployment tunes its calls. What the vendor's contract says is its typed client's.

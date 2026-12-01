@@ -6,7 +6,7 @@ An adapter calls a vendor over HTTP only through a typed provider client (`Levee
 `IHttpClientFactory`, resilience handlers and System.Text.Json, where every action declares what it does at the vendor
 as one of three kinds, each harmless to send again. Every action is sent again (by Levee's retries, a job's, a process's
 next run, a run after a crash), and nothing can tell whether a send whose answer never came reached the vendor, so
-there's no kind held to one send, and the retries, the failures and the logs are Levee's.
+there's no kind held to one send, and the retries, the failures, the logs and an OAuth vendor's tokens are Levee's.
 
 ## You write
 
@@ -410,39 +410,154 @@ body and every header but `Authorization` (a vendor's API key) wherever the vend
 ## Authentication
 
 Configured once, where the client is registered: the base address in `AddLeveeProvider`'s `configure` (ending in `/`, so
-an action's path goes under it), and authentication as a `DelegatingHandler` on what it returns. The app's handlers run
-inside Levee's retries, each attempt a message of its own, so what one attempt's handler adds doesn't carry into the
-next. A handler that needs a token from another endpoint gets it through that endpoint's own typed client; an
-`HttpClient` of its own is refused (LEVEE023). A handler that points a request away from its provider's origin, or
-changes its key, is thrown at the wire.
+an action's path goes under it), and authentication as a `DelegatingHandler` on what it returns, or OAuth
+([below](#oauth)). The app's handlers run inside Levee's retries, each attempt a message of its own, so what one
+attempt's handler adds doesn't carry into the next. A handler that needs a token from another endpoint gets it through
+that endpoint's own typed client; an `HttpClient` of its own is refused (LEVEE023). A handler that points a request away
+from its provider's origin, or changes its key, is thrown at the wire.
 
-### A token endpoint's form
+### OAuth
 
-An OAuth token endpoint (RFC 6749's client-credentials grant) takes a form, `application/x-www-form-urlencoded`, not
-JSON. `ProviderRequest.PostForm` sends one of the vendor's records as one: each member a field, named as the provider's
-wire names it (`Naming`, `[JsonPropertyName]`), its one value written as the wire writes it, a null member left out. The
-endpoint is an origin of its own, so it's a provider of its own, with the timeouts, retries, failures, logs and billed
-record every vendor call has:
+A vendor that authenticates by OAuth 2.0 is registered with `AddLeveeOAuth` in place of a handler: its token endpoint,
+the grant its tokens are had by, and the app's client at the vendor. Levee exchanges, keeps and refreshes the tokens, and
+no adapter writes a token endpoint's client, a cache or a refresh of its own:
+
+<!-- snippet: provider-oauth-setup -->
+```csharp
+// Each connection's OAuth grant, in place of an authentication handler: Levee exchanges, keeps and refreshes its tokens.
+[AdapterSetup]
+internal static void AddAcmeLedger(IServiceCollection services, IConfiguration configuration) =>
+    services.AddLeveeProvider<AcmeLedgerApi>(http => http.BaseAddress = new Uri(configuration["AcmeLedger:Url"] ?? "https://ledger.acme.example/"))
+        .AddLeveeOAuth(oauth =>
+        {
+            oauth.TokenEndpoint = new Uri(configuration["AcmeLedger:TokenUrl"] ?? "https://auth.acme.example/oauth/token");
+            oauth.Grant = OAuthGrant.RefreshToken;
+            oauth.ClientId = configuration["AcmeLedger:ClientId"];
+            oauth.ClientSecret = configuration["AcmeLedger:ClientSecret"];
+        });
+```
+<!-- end-snippet -->
+
+`OAuthGrant.ClientCredentials` is the client's own token (RFC 6749 §4.4), the provider's, had again whenever it's
+needed; `OAuthGrant.RefreshToken` is each connection's grant (§6), handed in once the connection's owner consented. A
+request on a connection's grant is sent with `ProviderCredential.OAuth(connection)`, which names the connection and
+holds no value of its own: Levee sends the token, and the record and the span name the connection as any per-call
+credential's do:
+
+<!-- snippet: provider-oauth -->
+```csharp
+// Sent with the connection's token, which Levee has, keeps and refreshes: the action names the connection alone.
+[Provider("acme_ledger", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class AcmeLedgerApi(ProviderClient<AcmeLedgerApi> ledger)
+{
+    [ProviderAction("balances.find", Acts.Reads)]
+    public Task<Result<AcmeBalance>> BalanceAsync(string account, string connection, CancellationToken ct) =>
+        ledger.SendAsync<AcmeBalance>(ProviderRequest.Get($"accounts/{Uri.EscapeDataString(account)}/balance").WithCredential(ProviderCredential.OAuth(connection)), ct);
+}
+
+internal sealed record AcmeBalance(decimal Available);
+```
+<!-- end-snippet -->
+
+Each token is had for one key, Levee's own: the provider, the request's `OAuth` connection and the scope of the operation
+sending it, so a tenant's token is never sent on another's call, and a connection's grant is had only from an
+operation's handler. It's kept in the process until a skew before it expires (`ExpirySkew`, a minute, or half a shorter
+lifetime), and had by one exchange however many sends wait on it. It goes as the request's one `Authorization`, on every
+attempt: a request that carries a credential of its own (`WithCredential`, an `Authorization` by `WithHeader`), names a
+connection on a client's own grant or none on a connection's, is thrown before anything is sent, and a handler that
+changes the token is thrown at the wire.
+
+A token the vendor answers 401 to is had again and the request sent once more: a 401 says the vendor did nothing with it,
+so the second send is safe whatever the action does, and they're two sends, each recorded where the action is billed,
+the first answered 401 ([the decision](decisions/oauth-refresh-is-two-sends.md)). A second 401 is the action's to read.
+
+The token endpoint is sent through Levee's own typed client of it, `<provider>_oauth token`, with the provider's
+timeouts, retries, failures and logs: its form never logged, its client authenticated by HTTP Basic, or as the form's
+fields (`ClientAuthentication = OAuthClientAuthentication.Body`) where the vendor says. A grant the vendor refuses
+(`invalid_grant`: consent withdrawn, a refresh token revoked) is forgotten, and its sends answer
+`provider.not_connected`, as one never connected does; a client it refuses is `provider.unexpected_response`; one the
+endpoint can't be reached for, `provider.unavailable`.
+
+### A connection's consent
+
+Consent is the Host's, as [every sign-in endpoint is](decisions/sign-in-endpoints-stay-in-the-host.md): the redirect to
+the vendor, its `state`, a PKCE verifier, and the callback that checks them. The callback dispatches an operation of the
+app's, whose handler calls a port, whose adapter hands the code to `ProviderGrants<TClient>`:
+
+<!-- snippet: provider-oauth-connect -->
+```csharp
+// The Host's consent callback dispatches an operation whose handler calls the port: the code is exchanged here, and the
+// grant kept under the operation's scope whatever the operation comes to.
+internal sealed class AcmeLedgers(AcmeLedgerApi acme, ProviderGrants<AcmeLedgerApi> grants) : ILedgers
+{
+    public Task<Result<Unit>> ConnectAsync(string connection, string code, Uri redirectUri, string codeVerifier, CancellationToken ct) =>
+        grants.ConnectAsync(connection, code, redirectUri, codeVerifier, ct);
+
+    public async Task<Result<decimal>> BalanceAsync(string connection, string account, CancellationToken ct) =>
+        (await acme.BalanceAsync(account, connection, ct)).Map(b => b.Available);
+}
+```
+<!-- end-snippet -->
+
+`ConnectAsync` exchanges the code (RFC 6749 §4.1.3) and keeps the grant under the operation's scope;
+`ConnectWithRefreshTokenAsync` keeps a refresh token the app holds already (moved from a table of its own), refreshed at
+its first send; `DisconnectAsync` forgets it. Each commits on its own, whatever the operation comes to, since the vendor
+spent the code either way. A connection's grant is its scope's, so it's used from that scope's operations: a job per
+tenant, not a platform operation over every tenant's.
+
+### Where a grant is kept
+
+A connection's grant (its refresh token, and the access token last had by it) is kept in an `IProviderGrantStore`, so
+every node sends one token and one refreshes it: Postgres's, registered by `AddLeveePostgres`, by default. A refresh
+leases the grant, reads it again (the node before may have refreshed it while this one waited), exchanges only if it's
+still stale, and writes what came back through the lease: one node refreshes, and a vendor that rotates its refresh
+tokens never sees one used twice. The write commits on its own, so an operation's rollback never takes a rotated refresh
+token with it, and runs to its end whatever its caller does, so a caller that stopped waiting never loses one either. A
+lease is held for the token endpoint's whole call and a margin, then let go; one that ran out writes nothing.
+
+In Postgres a grant is a row of `levee_provider_grant` in Levee's schema, keyed by its scope, provider and connection,
+and its lease the row's lock on a transaction of its own, ended by the server once it's been idle for the lease's hold.
+The runtime role has no privilege on the table: it reads, leases and writes a grant only through Levee's writers, under
+the transaction's scope. A Host that refreshes connections' grants doesn't start against an installation from before
+0.0.1-alpha.6.1, or a role not granted the writers, until its owner upgrades it, nor against a role that reaches the table
+itself ([startup checks](reference/startup-checks.md#vendor-calls)). A grant is kept as Levee writes it: encrypting it at
+rest [is open](decisions/provider-grant-encrypted-at-rest.md).
+
+A store of the app's (a shared cache) implements `IProviderGrantStore`, registered as a singleton, and passes
+`ProviderGrantStoreConformance.CheckAsync(store)` (Levee.Testing) in its tests: two keys never see each other's grant,
+however many refresh one grant at once make one exchange, and a lease that ran out writes nothing over the next one's
+grant. Over Valkey or Redis, a lease is `SET NX PX` with a fencing value, and its write a compare-and-set in Lua.
+`Durable` says whether what it keeps outlives a restart and is every node's: a Host that refreshes connections' grants
+doesn't start on one that isn't.
+
+### A grant Levee doesn't make
+
+An OAuth token endpoint takes a form, `application/x-www-form-urlencoded`, not JSON. `ProviderRequest.PostForm` sends one
+of the vendor's records as one: each member a field, named as the provider's wire names it (`Naming`,
+`[JsonPropertyName]`), its one value written as the wire writes it, a null member left out. A grant `AddLeveeOAuth`
+doesn't make (an assertion, a vendor's own) is a form the adapter sends to the token endpoint, an origin of its own, so a
+provider of its own, with the timeouts, retries, failures, logs and billed record every vendor call has:
 
 <!-- snippet: provider-form -->
 ```csharp
-// RFC 6749's client-credentials exchange: a form, sent to the token endpoint's origin by a typed client of its own.
+// RFC 7523's JWT bearer grant, which AddLeveeOAuth doesn't make: a form, sent to the token endpoint's origin by a typed
+// client of its own.
 [Provider("acme_auth", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class AcmeAuthApi(ProviderClient<AcmeAuthApi> auth)
 {
     // Sent again, it issues another token and changes nothing else at Acme.
     [ProviderAction("token", Acts.Reads)]
-    public Task<Result<AcmeToken>> TokenAsync(AcmeClient client, CancellationToken ct) =>
-        auth.SendAsync(ProviderRequest.PostForm("oauth/token", new AcmeTokenRequest("client_credentials", client.Id, client.Secret)), reply => reply.Status switch
+    public Task<Result<AcmeToken>> TokenAsync(string assertion, CancellationToken ct) =>
+        auth.SendAsync(ProviderRequest.PostForm("oauth/token", new AcmeAssertionGrant("urn:ietf:params:oauth:grant-type:jwt-bearer", assertion)), reply => reply.Status switch
         {
             HttpStatusCode.OK => reply.Read<AcmeToken>(),
-            // A client refused is refused next time too: never transient, so no retry sends it again.
-            HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized => reply.Unexpected("Acme refused the connection's client id or secret"),
+            // An assertion refused is refused next time too: never transient, so no retry sends it again.
+            HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized => reply.Unexpected("Acme refused the assertion"),
             _ => reply.Unexpected(),
         }, ct);
 }
 
-internal sealed record AcmeTokenRequest(string GrantType, string ClientId, string ClientSecret);
+internal sealed record AcmeAssertionGrant(string GrantType, string Assertion);
 
 internal sealed record AcmeToken(string AccessToken, int ExpiresIn);
 ```
@@ -460,14 +575,13 @@ internal static void AddAcmeAuth(IServiceCollection services, IConfiguration con
 ```
 <!-- end-snippet -->
 
-The token is the adapter's to cache, and to exchange again when the vendor answers 401: the send after is a send of its
-own, and both are recorded ([why](decisions/oauth-refresh-is-two-sends.md)).
-
 Every member of a form is one value: text, a number, a boolean, an enum, a `Guid` or a date. A list, a record, or a
 member a converter writes has no field to be, and LEVEE023 refuses it, as the client does before a send
-([the rule](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)). A form's secret (the client's)
-is a body, so it's held as an `Authorization` header is: no log, span or record of Levee's holds it
-([below](#logs-and-events)).
+([the rule](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)). A form's secret is a body, so
+it's held as an `Authorization` header is: no log, span or record of Levee's holds it ([below](#logs-and-events)). The
+token such an exchange answers is the adapter's to cache and send per call as a [`ProviderCredential`](#which-connection-it-was-made-with),
+and to exchange again when the vendor answers 401: the send after is a send of its own, and both are recorded
+([why](decisions/oauth-refresh-is-two-sends.md)).
 
 ## Logs and events
 
@@ -484,7 +598,10 @@ To see what a vendor was sent, read its own request log, by the call's id or the
 `Levee` activity source under its operation's (`acme prices.find`), tagged `levee.provider`, `levee.provider.action`,
 `levee.provider.call`, `levee.operation`, `levee.provider.attempts` and, where the request names one, `levee.provider.connection`, a failure's `levee.error.kind` and
 `levee.error.code` as the dispatcher's are, with an event per attempt (`levee.provider.attempt`). A vendor's failure is
-no bug, so the span's status stays unset ([Telemetry](telemetry.md)).
+no bug, so the span's status stays unset ([Telemetry](telemetry.md)). A provider's OAuth exchanges are spans of their own,
+`<provider>_oauth token`; a send whose token was answered 401 ends tagged `levee.provider.token_refused`, logged at
+Information, and the send after it is a span of its own; a send whose token couldn't be had is logged by its code, and
+never leaves. No token, refresh token or client secret is in a log, a span, an exception or a record of Levee's.
 
 The vendor is sent none of the trace: no `traceparent`, `tracestate` or baggage item, a caller's or the app's. .NET's
 own handler writes them into every request an `HttpClient` sends, with or without an exporter, OpenTelemetry's
@@ -570,6 +687,11 @@ prints, holds a credential. A billed action's send, outside any operation there,
 keeps in production (`generate adapter --billed` writes it so). `tests/Sample/Sample.Tests/TranslationTests.cs` is a
 test of an adapter.
 
+A provider with OAuth has a token endpoint of its own, `<provider>_oauth`, faked the same way,
+`services.AddLeveeVendorWire("acme_ledger_oauth")`. A connection's grant, kept by
+`services.AddLeveeProviderGrantsInMemory()` (`Levee.Testing`), is handed in through `ProviderGrants<TClient>` inside
+`AdapterOperation.Enter()`, as the app's consent hands it in.
+
 ## Scaffolding an adapter
 
 `dotnet levee generate adapter` writes the shape above for a port and a vendor, from the port's own signatures:
@@ -609,14 +731,21 @@ handler, which a test of the adapter alone runs in none of, so one is declared b
   setup is called only by its project's registration
   ([LEVEE118](rules.md#levee118-an-adapters-setup-is-its-registrations-to-call)).
 - **Registration:** a typed client that names no provider, two actions on one method or one name, a key header on an
-  action that isn't keyed ([startup checks](reference/startup-checks.md#vendor-calls)), a client registered twice, or
-  options out of bounds stop the app as it composes.
+  action that isn't keyed ([startup checks](reference/startup-checks.md#vendor-calls)), a client registered twice, its
+  OAuth registered twice or without an absolute token endpoint, or options out of bounds stop the app as it composes.
+- **The start:** a provider that refreshes connections' OAuth grants, with no grant store, one that isn't durable, or
+  Postgres's on an installation without its table and writers or a role that reaches the table
+  ([startup checks](reference/startup-checks.md#vendor-calls)).
 - **The send:** an action that acts, sent from anything but an External operation's handler; a keyed one without its key,
   or another with one, a per-call credential a handler rewrote ([run-time checks](reference/run-time-checks.md#vendor-calls));
   a form whose member isn't one value; a request off its provider's origin; a handler that moves it or changes its key; a billed one whose record can't commit;
-  a primary `HttpClientHandler`. Each is thrown, or answered, before anything leaves.
+  a primary `HttpClientHandler`; on an OAuth provider, a credential of the action's own, a connection named on a client's
+  own grant or none on a connection's, a connection's grant outside an operation, a handler that changes its token. Each
+  is thrown, or answered, before anything leaves.
 - **The database:** a billed send's record is added to, and its outcome set once, only through Levee's writers; the
-  runtime role reads it, held to its scope ([Postgres](postgres.md#the-runtime-role)).
+  runtime role reads it, held to its scope ([Postgres](postgres.md#the-runtime-role)). A vendor's OAuth grant is read,
+  leased and written only through Levee's writers, under the transaction's scope, and the role holds no privilege on its
+  table.
 
 `src/Shared/VendorBodies.cs` is LEVEE023's own predicate for a body, compiled into both the analyzer and the client, so
 its refusal is the rule's message rather than a startup check.
@@ -625,7 +754,9 @@ its refusal is the rule's message rather than a startup check.
 
 The vendor's contract is the typed client's: its records, its actions and their kinds, `Naming`, `KeyHeader`,
 `Billed` and `SendIdHeader`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`), the base address, the authentication
-handler, and which adapter serves the port (its setting). How the calls are sent again, failed and logged is Levee's.
+handler or `ProviderOAuthOptions` (the token endpoint, the grant, the client, its scope and skew), and which adapter serves the port (its setting). Where
+connections' grants are kept is `IProviderGrantStore`, Postgres's unless the app registers its own. How the calls are
+sent again, failed and logged, and how a token is had, kept and refreshed, is Levee's.
 
 ## Not here
 
@@ -635,12 +766,14 @@ handler, and which adapter serves the port (its setting). How the calls are sent
 - [A secret handed to a vendor before the operation commits](decisions/secret-handover-as-a-job.md): a job, which commits
   with the operation.
 - [An OAuth token refreshed and sent again as one billed send](decisions/oauth-refresh-is-two-sends.md): two sends, each
-  recorded; the token's cache and its refresh are the adapter's.
+  recorded, both Levee's ([OAuth](#oauth)).
 - [A vendor's key in its URL's path](decisions/per-call-credentials.md): built from the action's own text, which Levee
   can't hold to the wire alone.
 - [An adapter chosen per call by mode and connection](decisions/adapter-chosen-per-call.md): a router of the app's over
   `IAdapters<TPort>`.
-- Open: [a vendor's SDK that takes an `HttpClient`](decisions/vendor-sdk-that-takes-an-httpclient.md),
+- Open: [a vendor's OAuth grant encrypted where it's kept](decisions/provider-grant-encrypted-at-rest.md),
+  [a tenant's own OAuth client](decisions/tenants-own-oauth-client.md),
+  [a vendor's SDK that takes an `HttpClient`](decisions/vendor-sdk-that-takes-an-httpclient.md),
   [a vendor with no key for an action that acts, or one taking it in the body](decisions/vendor-without-a-header-idempotency-key.md),
   [an interrupted run of an External operation](decisions/interrupted-run-of-an-external-operation.md),
   [scaffolding an adapter whose actions act](decisions/scaffolding-adapters-whose-actions-act.md).

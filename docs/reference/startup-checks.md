@@ -498,10 +498,22 @@ Each is read by its key, or by the environment variable after it (… for …). 
 … billed, and …: each billed send is recorded there before it's sent, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.
 ```
 
+### Not installed
+
+```text wrap
+… by each connection's OAuth grant, kept in …, and …: each grant is read and refreshed there, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.
+```
+
 ### Overgranted
 
 ```text wrap
 … billed, and the runtime role may write … past its writers (insert, update, delete or truncate), so a send's record could be forged, changed or removed. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.
+```
+
+### Readable
+
+```text wrap
+… by each connection's OAuth grant, and the runtime role holds a privilege on … itself, so a query of the app's could read or change a token there. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to the grants' writers alone.
 ```
 
 ### Send id header is the keys
@@ -514,6 +526,18 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ```text wrap
 ….… names a send id header, …, and isn't billed: a send id is what a billed send is recorded under. Fix: declare it [ProviderAction(..., Billed = true, SendIdHeader = "…")] if the vendor bills each send, or take SendIdHeader off.
+```
+
+### Store missing
+
+```text wrap
+… by each connection's OAuth grant, and no IProviderGrantStore is registered to keep them. Fix: compose the app's database with AddLeveePostgres<TContext>(), which keeps them in Levee's schema, or register a durable store of the app's.
+```
+
+### Store undurable
+
+```text wrap
+… by each connection's OAuth grant, and the grant store, …, isn't durable: a refresh token the vendor rotated and the store then lost is a grant the vendor won't refresh again. Fix: keep grants where every node reads them and a restart keeps them: AddLeveePostgres<TContext>()'s store, or a store of the app's whose Durable is true and that passes ProviderGrantStoreConformance.CheckAsync.
 ```
 
 ## Webs

@@ -7,3 +7,31 @@ static Levee.Http.ProviderCredential.Header(string! connection, string! name, st
 static Levee.Http.ProviderCredential.Query(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!
 Levee.Http.ProviderRequest.WithCredential(Levee.Http.ProviderCredential! credential) -> Levee.Http.ProviderRequest!
 static Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeProvider<TClient, TSettings>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<TSettings!, System.Uri!>! address, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
+Levee.Http.OAuthClientAuthentication
+Levee.Http.OAuthClientAuthentication.Basic = 0 -> Levee.Http.OAuthClientAuthentication
+Levee.Http.OAuthClientAuthentication.Body = 1 -> Levee.Http.OAuthClientAuthentication
+Levee.Http.OAuthGrant
+Levee.Http.OAuthGrant.ClientCredentials = 0 -> Levee.Http.OAuthGrant
+Levee.Http.OAuthGrant.RefreshToken = 1 -> Levee.Http.OAuthGrant
+Levee.Http.ProviderGrants<TClient>
+Levee.Http.ProviderGrants<TClient>.ConnectAsync(string! connection, string! code, System.Uri! redirectUri, string? codeVerifier, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.Http.ProviderGrants<TClient>.ConnectWithRefreshTokenAsync(string! connection, string! refreshToken, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.Http.ProviderGrants<TClient>.DisconnectAsync(string! connection, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.Http.ProviderOAuthOptions
+Levee.Http.ProviderOAuthOptions.ClientAuthentication.get -> Levee.Http.OAuthClientAuthentication
+Levee.Http.ProviderOAuthOptions.ClientAuthentication.set -> void
+Levee.Http.ProviderOAuthOptions.ClientId.get -> string?
+Levee.Http.ProviderOAuthOptions.ClientId.set -> void
+Levee.Http.ProviderOAuthOptions.ClientSecret.get -> string?
+Levee.Http.ProviderOAuthOptions.ClientSecret.set -> void
+Levee.Http.ProviderOAuthOptions.ExpirySkew.get -> System.TimeSpan
+Levee.Http.ProviderOAuthOptions.ExpirySkew.set -> void
+Levee.Http.ProviderOAuthOptions.Grant.get -> Levee.Http.OAuthGrant
+Levee.Http.ProviderOAuthOptions.Grant.set -> void
+Levee.Http.ProviderOAuthOptions.ProviderOAuthOptions() -> void
+Levee.Http.ProviderOAuthOptions.Scope.get -> string?
+Levee.Http.ProviderOAuthOptions.Scope.set -> void
+Levee.Http.ProviderOAuthOptions.TokenEndpoint.get -> System.Uri?
+Levee.Http.ProviderOAuthOptions.TokenEndpoint.set -> void
+static Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeOAuth(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Action<Levee.Http.ProviderOAuthOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
+static Levee.Http.ProviderCredential.OAuth(string! connection) -> Levee.Http.ProviderCredential!

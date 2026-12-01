@@ -22,6 +22,7 @@ A transient failure may succeed if the same call is made later: jobs and `LeveeC
 | `operation.streams` | Validation | 400 | no | The operation is a subscription, sent as if it answered once: subscribe to it. |
 | `operation.unknown` | NotFound | 404 | no | No operation of that name is in the catalog, or none a client may call. |
 | `platform.unreachable` | Unavailable | 503 | yes | A client couldn't reach the platform, or what answered wasn't it (a proxy's error page): try again. |
+| `provider.not_connected` | Conflict | 409 | no | A vendor's OAuth grant for the connection isn't there: none was handed in, it was disconnected, or the vendor refused it (consent withdrawn, a refresh token revoked) and it was forgotten. Repeating it can't help: the connection is made again. |
 | `provider.rate_limited` | Unavailable | 503 | yes | A vendor's rate limit refused the call (429): try again after the error's `RetryAfter`, when it said. |
 | `provider.unavailable` | Unavailable | 503 | yes | A vendor couldn't be reached, never had the request whole (408), failed (5xx), or didn't answer in time: try again, after the error's `RetryAfter` when the vendor said. Every action of a vendor's is safe to send again, by nature or by its key. |
 | `provider.unexpected_response` | Conflict | 409 | no | A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help. |

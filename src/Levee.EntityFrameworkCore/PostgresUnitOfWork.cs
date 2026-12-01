@@ -32,6 +32,7 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IAggregateHistory, PostgresAggregateHistory<TContext>>();
         services.AddScoped<IBilledSends, PostgresBilledSends<TContext>>();
         services.TryAddSingleton<IBilledSendLedger, PostgresBilledSendLedger>();
+        services.TryAddSingleton<IProviderGrantStore, PostgresProviderGrantStore<TContext>>();
         services.ConfigureDbContext<TContext>(o => o.AddInterceptors(OutsideOperationGuard.Instance, Aggregates.Instance)
             .ReplaceService<Microsoft.EntityFrameworkCore.Storage.IExceptionDetector, LeveeExceptionDetector>());
         // The guard is on TContext alone: a second context would reach the database around every operation.
@@ -544,7 +545,8 @@ internal sealed class IsolationChecked
 }
 
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
-    IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed) : IUnitOfWorkFactory
+    IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, IEnumerable<ProviderGrantUse> grants,
+    IProviderGrantStore? grantStore = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -658,6 +660,11 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         if (await BilledSendChecks.MissingAsync(db, billed, ct) is { } unrecordable)
         {
             refusals.Add(unrecordable);
+        }
+        // Only where the grants are Levee's to keep here: a store of the app's keeps them elsewhere.
+        if (grantStore is PostgresProviderGrantStore<TContext> && await ProviderGrantChecks.MissingAsync(db, grants, ct) is { } unkept)
+        {
+            refusals.Add(unkept);
         }
         if (refusals.Count > 0)
         {

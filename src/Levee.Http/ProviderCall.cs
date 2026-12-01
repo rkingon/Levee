@@ -222,6 +222,22 @@ internal sealed partial class ProviderCall
         }
     });
 
+    /// <summary>
+    /// The vendor answered 401 to the call's OAuth token: no failure of the call's, since the token is had again and the
+    /// request sent once more, as a call of its own.
+    /// </summary>
+    public void TokenRefused() => Tell(() =>
+    {
+        Activity?.SetTag("levee.provider.attempts", Attempts);
+        Activity?.SetTag("levee.provider.token_refused", true);
+        LogTokenRefused(_log, Provider.Name, Action.Name, Id, Operation);
+    });
+
+    /// <summary>A send that never left: its OAuth token couldn't be had (the token endpoint failing, a connection with no grant).</summary>
+    public static void Untokened(ILogger log, string provider, string action, string code, string? operation) => Tell(() =>
+        LogUntokened(log, LeveeErrors.All.Contains(code) && code != LeveeErrors.ProviderNotConnected ? LogLevel.Warning : LogLevel.Information, provider, action, code,
+            operation ?? "(none)"));
+
     public void Cancelled() => Tell(() =>
     {
         Activity?.SetTag("levee.provider.attempts", Attempts);
@@ -275,6 +291,12 @@ internal sealed partial class ProviderCall
 
     [LoggerMessage(Message = "{Provider} {Action} failed with {Code} (call {Call}, operation {Operation})")]
     private static partial void LogEnded(ILogger logger, LogLevel level, string provider, string action, string code, string call, string operation);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action} was answered 401 to its OAuth token: had again and sent once more (call {Call}, operation {Operation})")]
+    private static partial void LogTokenRefused(ILogger logger, string provider, string action, string call, string operation);
+
+    [LoggerMessage(Message = "{Provider} {Action} wasn't sent: its OAuth token wasn't had ({Code}) (operation {Operation})")]
+    private static partial void LogUntokened(ILogger logger, LogLevel level, string provider, string action, string code, string operation);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Provider} {Action}'s answer isn't its {Record}: {Failure} (call {Call})")]
     private static partial void LogUnread(ILogger logger, string provider, string action, string record, string failure, string call);

@@ -3,7 +3,7 @@
     <IsPackable>true</IsPackable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
-    <Description>$(LeveeTagline) Postgres for an app's pipeline tests as production has it: Levee's schema run by the owner, the app connected as a role that owns nothing and doesn't bypass row-level security; an in-memory recorder of billed vendor sends, and a fake of a vendor's wire under its provider's own pipeline, for a test of an adapter.</Description>
+    <Description>$(LeveeTagline) Postgres for an app's pipeline tests as production has it: Levee's schema run by the owner, the app connected as a role that owns nothing and doesn't bypass row-level security; an in-memory recorder of billed vendor sends, in-memory OAuth grants, and a fake of a vendor's wire under its provider's own pipeline, for a test of an adapter; and the checks any store of OAuth grants passes.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />

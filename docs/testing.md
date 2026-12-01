@@ -198,6 +198,9 @@ A vendor action that changes the vendor's state (`Acts.ByKey`, `Acts.Idempotentl
 operation's handler, and a billed one only from an operation's, so a test of the adapter alone runs its call inside
 `AdapterOperation.Enter()` (`Levee.Testing`): what follows runs as such a handler would, and the key is held as in
 production. A billed send there is recorded by `services.AddLeveeBilledSendRecorder()`, whose `Sends` the test asserts.
+A vendor with OAuth keeps a connection's grant in `services.AddLeveeProviderGrantsInMemory()`, handed in through
+`ProviderGrants<TClient>` inside `AdapterOperation.Enter()`; its token endpoint is answered by the same fake handler. A
+store of the app's own for grants passes `ProviderGrantStoreConformance.CheckAsync(store)` in its tests.
 
 <!-- snippet: adapter-keyed-test -->
 ```csharp
