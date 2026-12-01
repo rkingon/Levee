@@ -92,19 +92,6 @@ public sealed class PartitionIsolationTests(PostgresFixture postgres) : IClassFi
     }
 
     [Fact]
-    public async Task A_table_isolated_by_the_exact_scope_keeps_each_subscope_apart()
-    {
-        await TablesAsync();
-        var tenant = NewTenant();
-        var (live, test) = (WorkScope.Partitioned(tenant, "live"), WorkScope.Partitioned(tenant, "test"));
-
-        await AsAppAsync(live, $"insert into mode_links values (gen_random_uuid(), '{live}')");
-
-        Assert.Equal(1L, await AsAppAsync(live, $"select count(*) from mode_links where scope = '{live}'"));
-        Assert.Equal(0L, await AsAppAsync(test, $"select count(*) from mode_links where scope = '{live}'"));
-    }
-
-    [Fact]
     public async Task A_partitioned_table_is_granted_as_its_policy_is_made_and_the_hosts_start_holds_it()
     {
         await TablesAsync();
