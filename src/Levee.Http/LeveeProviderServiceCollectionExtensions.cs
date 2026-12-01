@@ -29,6 +29,13 @@ public static class LeveeProviderServiceCollectionExtensions
         {
             throw new InvalidOperationException($"{typeof(TClient).Name} is registered as a typed provider client twice: register it once, in its adapter's registration.");
         }
+        NamedOnce(services, provider.Name, typeof(TClient).Name);
+        provider.Address = _ =>
+        {
+            using var made = new HttpClient();
+            configure(made);
+            return made.BaseAddress;
+        };
         services.AddSingleton(provider);
         if (ProviderActions<TClient>.Billed() is { Count: > 0 } billed)
         {
@@ -42,8 +49,9 @@ public static class LeveeProviderServiceCollectionExtensions
             // The pipeline's total timeout is the call's one deadline; the client's own (100 seconds unless set) would cut a
             // longer one short, on a clock the pipeline doesn't keep.
             http.Timeout = Timeout.InfiniteTimeSpan;
+            var tokens = s.GetKeyedService<ProviderClientCredentials>(provider.ClientName);
             return new ProviderClient<TClient>(http, provider, s.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http"), s.GetRequiredService<TimeProvider>(),
-                s.GetService<IBilledSendLedger>());
+                s.GetService<IBilledSendLedger>(), tokens);
         });
         services.TryAddTransient<TClient>();
         return services.AddHttpClient(provider.ClientName, configure).RemoveAllLoggers();
@@ -62,7 +70,66 @@ public static class LeveeProviderServiceCollectionExtensions
         where TSettings : class
     {
         ArgumentNullException.ThrowIfNull(address);
-        return services.AddLeveeProvider<TClient>(_ => { }, options)
+        var builder = services.AddLeveeProvider<TClient>(_ => { }, options)
             .ConfigureHttpClient((provider, http) => http.BaseAddress = address(provider.GetRequiredService<TSettings>()));
+        services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().Single(p => p.Client == typeof(TClient)).Address =
+            s => address(s.GetRequiredService<TSettings>());
+        return builder;
+    }
+
+    /// <summary>
+    /// The provider's calls authenticated by OAuth 2.0 client credentials (RFC 6749 §4.4), the client read from the app's
+    /// <typeparamref name="TSettings"/> record (<see cref="SettingsAttribute"/>):
+    /// <c>AddLeveeClientCredentials&lt;AcmeSettings&gt;(settings =&gt; new ClientCredentials(settings.TokenUrl, settings.ClientId,
+    /// settings.ClientSecret))</c>, the secret marked <c>[property: Secret]</c> there. Levee exchanges the token at the
+    /// client's token endpoint through a typed client of its own (its calls traced as <c>{provider}_client_credentials</c>),
+    /// sends it as a bearer token on every attempt, has it again a skew before it expires, once however many sends wait on
+    /// it, and, when the vendor answers a send 401, has it again and sends once more: two sends, each recorded where the
+    /// action is billed. No refresh token and no authorization code: the client's own grant alone. Call it on what
+    /// <c>AddLeveeProvider</c> returns, in place of an authentication handler; the client is read, and its endpoint held to
+    /// https, as the Host starts.
+    /// </summary>
+    public static IHttpClientBuilder AddLeveeClientCredentials<TSettings>(this IHttpClientBuilder builder, Func<TSettings, ClientCredentials> client,
+        Action<ClientCredentialsOptions>? configure = null)
+        where TSettings : class
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(client);
+        var provider = builder.Services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().FirstOrDefault(p => p.ClientName == builder.Name)
+            ?? throw new InvalidOperationException(
+                $"AddLeveeClientCredentials is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<<YourApi>, <YourSettings>>(...).AddLeveeClientCredentials<<YourSettings>>(...).");
+        if (builder.Services.Any(d => d.ImplementationInstance is ClientCredentialsRegistration { ClientName: var named } && named == provider.ClientName))
+        {
+            throw new InvalidOperationException($"{provider.Name}'s client credentials are registered twice. Fix: call AddLeveeClientCredentials once, where its typed client is registered.");
+        }
+        var options = new ClientCredentialsOptions();
+        configure?.Invoke(options);
+        options.Checked(provider.Name);
+        var endpoint = new ProviderRegistration(typeof(ClientCredentialsEndpoint), $"{provider.Name}_client_credentials", $"{provider.ClientName}:client_credentials",
+            provider.Options, ClientCredentialsEndpoint.Wire());
+        NamedOnce(builder.Services, endpoint.Name, $"{provider.Name}'s token endpoint");
+        ClientCredentials Client(IServiceProvider services) => client(services.GetRequiredService<TSettings>());
+        builder.Services.AddSingleton(endpoint);
+        builder.Services.AddSingleton(new ClientCredentialsRegistration(provider.ClientName, provider.Name));
+        builder.Services.AddKeyedSingleton(provider.ClientName, (s, _) => new ProviderClientCredentials(provider, options, endpoint, Client(s), s));
+        StartChecks.Add(builder.Services, ClientCredentialsAtStart.Instance);
+        builder.Services.AddHttpClient(endpoint.ClientName)
+            .ConfigureHttpClient((services, http) => http.BaseAddress = ProviderClientCredentials.OriginOf(Client(services).TokenEndpoint))
+            .RemoveAllLoggers();
+        return builder;
+    }
+
+    /// <summary>
+    /// A provider's name is one registration's: its calls are logged, traced, recorded and authenticated by it, so two of one
+    /// name would have a reader, a ledger or a token take one's for the other's.
+    /// </summary>
+    private static void NamedOnce(IServiceCollection services, string name, string registering)
+    {
+        if (services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().FirstOrDefault(p => p.Name == name) is { } taken)
+        {
+            throw new InvalidOperationException(ProviderChecks.NamedTwice.Format(registering, name, taken.Client == typeof(ClientCredentialsEndpoint) ? "a token endpoint" : taken.Client.Name));
+        }
     }
 }
+
+

@@ -486,10 +486,22 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ## Vendor calls
 
+### Endpoint cleartext
+
+```text wrap
+…'s token endpoint is …, and the client's secret is sent to it: it's an absolute https address, to the machine itself too, since the address is configuration every environment is deployed with. Fix: set the setting the ClientCredentials' token endpoint is read from to the vendor's https address, https://<your-vendor>/<your-token-path>.
+```
+
 ### Key header unkeyed
 
 ```text wrap
 ….… acts … and names a key header, …: a key is what an Acts.ByKey action is held by. Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.
+```
+
+### Named twice
+
+```text wrap
+… is registered as provider …, and … is provider … already: a provider's name is what its calls are logged, traced, recorded and authenticated by, so it's one registration's. Fix: give each its own name, [Provider("<your_provider>")], as the vendor's API it speaks for.
 ```
 
 ### Not installed
@@ -504,6 +516,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 … billed, and the runtime role may write … past its writers (insert, update, delete or truncate), so a send's record could be forged, changed or removed. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.
 ```
 
+### Resource unregistered
+
+```text wrap
+… authenticates by client credentials, and its registration makes no https base address: its token goes only to the vendor it was registered for, which a configuration after it can't name. Fix: set the provider's address where it's registered, AddLeveeProvider<<YourApi>, <YourSettings>>(settings => settings.Url), its setting https.
+```
+
 ### Send id header is the keys
 
 ```text wrap
@@ -514,6 +532,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ```text wrap
 ….… names a send id header, …, and isn't billed: a send id is what a billed send is recorded under. Fix: declare it [ProviderAction(..., Billed = true, SendIdHeader = "…")] if the vendor bills each send, or take SendIdHeader off.
+```
+
+### Unmade
+
+```text wrap
+…'s client credentials couldn't be made from its settings: …. Fix: set the token endpoint, client id and secret in the settings AddLeveeClientCredentials reads them from, new ClientCredentials(<yourSettings>.TokenUrl, <yourSettings>.ClientId, <yourSettings>.ClientSecret).
 ```
 
 ## Webs

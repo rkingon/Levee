@@ -47,6 +47,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)](#a-value-with-rules-of-its-own-an-email-address-a-postcode-a-typed-id-a-code-or-identifier-with-a-fixed-format-a-serial-number-a-registration) → `[ValueObject(typeof(string), Pattern = ...)]` in Kernel, its converter the check
 - [A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)](#a-vendor-call-that-acts-once-per-send-the-app-decides-on-a-charge-each-billing-period-a-message-each-event-that-calls-for-one) → `[ProviderAction("name", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`: each intended send its own stable key in the job's input (the subscription and its billing period, the event's id); the entity's id alone only for an action meant once per entity, ever
 - [A vendor call that's billed per request](#a-vendor-call-thats-billed-per-request) → `[ProviderAction(..., Billed = true)]`: Levee records each send before it leaves, read back with `IBilledSends`
+- [A vendor whose API takes a bearer token the app's own client id and secret are exchanged for (OAuth 2.0 client credentials)](#a-vendor-whose-api-takes-a-bearer-token-the-apps-own-client-id-and-secret-are-exchanged-for-oauth-20-client-credentials) → `AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(...))` on the provider
 - [A vendor's API over HTTP](#a-vendors-api-over-http) → a `[Provider("name")]` class taking `ProviderClient<itself>`; `dotnet levee generate adapter`
 - [A write a client may send again (a lost answer, a retry)](#a-write-a-client-may-send-again-a-lost-answer-a-retry) → its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send
 - [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
@@ -185,6 +186,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### A vendor call that's billed per request
 
 - `[ProviderAction]`: [ProviderAction(..., Billed = true)], and SendIdHeader = "..." where the vendor takes a request's id: Levee records each send before it leaves, in a transaction of its own under the operation's scope, and its outcome after, so neither a rollback nor a crash mid-send loses a charge; read them back with IBilledSends. Sent only from an operation's handler; a test of the adapter alone registers services.AddLeveeBilledSendRecorder() (Levee.Testing) and asserts its Sends. Sent again within the call only after an attempt that failed before it reached the wire; one the vendor may have answered comes back transient, for its caller to decide. No record of the app's own. ([Vendor calls: A send the vendor bills for](../providers.md#a-send-the-vendor-bills-for))
+
+### A vendor whose API takes a bearer token the app's own client id and secret are exchanged for (OAuth 2.0 client credentials)
+
+- `ClientCredentials`: A settings record with the token endpoint, client id and [property: Secret] client secret, and AddLeveeClientCredentials&lt;TSettings>(settings => new ClientCredentials(settings.TokenUrl, settings.ClientId, settings.ClientSecret)) on what AddLeveeProvider&lt;TClient, TSettings> returns: Levee exchanges the token, keeps it until a skew before it expires, has it once however many sends wait, sends it on every attempt, and sends again once on a 401. No token endpoint client, cache or authentication handler of the app's own. ([Vendor calls: OAuth 2.0 client credentials](../providers.md#oauth-20-client-credentials))
 
 ### A vendor's API over HTTP
 

@@ -8,7 +8,7 @@ namespace Levee.Http;
 /// attempt to; and the origin it's held to.
 /// </summary>
 internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin, KeyValuePair<string, string>[] headers, KeyValuePair<string, string>? key,
-    ProviderBody? body, KeyValuePair<string, string>? sendId, ProviderCredential? credential)
+    ProviderBody? body, KeyValuePair<string, string>? sendId, ProviderCredential? credential, KeyValuePair<string, string>? bearer = null)
 {
     /// <summary>The address as its action made it, its credential's query included, before any handler of the provider's.</summary>
     public Uri Target => target;
@@ -48,6 +48,10 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         if (credential is { Place: CredentialPlace.Header } header)
         {
             message.Headers.TryAddWithoutValidation(header.Name, header.Value);
+        }
+        if (bearer is { } token)
+        {
+            message.Headers.TryAddWithoutValidation(token.Key, token.Value);
         }
         return message;
     }
@@ -95,6 +99,23 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
 
     /// <summary>Where the credential goes, to name in a refusal: never its value.</summary>
     public string? CredentialName => credential?.Name;
+
+    /// <summary>Whether <paramref name="request"/> carries the client-credentials token Levee had for it, alone, where its provider authenticates by one.</summary>
+    public bool TokenHeld(HttpRequestMessage request) =>
+        bearer is not { } token
+        || (request.Headers.TryGetValues(token.Key, out var sent) && sent.ToArray() is [var only] && string.Equals(only, token.Value, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Whether <paramref name="request"/> names no <c>Host</c> but its origin's: .NET sends an explicit one as is, its TLS
+    /// server name too, and a shared ingress routes by it to whichever site it names.
+    /// </summary>
+    /// <remarks>Read as the writer sends it, raw: the parsed <c>Host</c> leaves out a second value, or one it can't parse, which still goes.</remarks>
+    public bool HostHeld(HttpRequestMessage request) =>
+        !request.Headers.NonValidated.TryGetValues("Host", out var raw)
+        || (raw.Count == 1 && raw.First() is var host
+            && (string.Equals(host, origin.Authority, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(host, $"{origin.IdnHost}:{origin.Port}", StringComparison.OrdinalIgnoreCase)
+                || (origin.IsDefaultPort && string.Equals(host, origin.IdnHost, StringComparison.OrdinalIgnoreCase))));
 
     public string Origin => origin.GetLeftPart(UriPartial.Authority);
 

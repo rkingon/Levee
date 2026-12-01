@@ -3,7 +3,8 @@
 ## 0.0.1-alpha.6.1 (unreleased)
 
 What a consumer's migration onto alpha.6 had to write by hand, each a decision in [the decisions](docs/decisions/), the
-app's settings declared as a schema and checked whole at start, and dev's fixes.
+app's settings declared as a schema and checked whole at start, a vendor's OAuth 2.0 client-credentials token made Levee's,
+and dev's fixes.
 
 **Upgrading:** an installation from alpha.6 or earlier runs `LeveeSchema.Upgrade` as the owner
 (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It adds `levee_billed_send.connection` (`text`)
@@ -63,6 +64,30 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   is read from the app's settings record as the client is first made, so a missing address stops the Host's start, not
   the first call. Its authentication takes the record too (a `DelegatingHandler` registered with `AddTransient` and
   `.AddHttpMessageHandler<T>()`).
+- **A vendor's OAuth 2.0 client-credentials token is Levee's:**
+  `AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(settings.TokenUrl, settings.ClientId,
+  settings.ClientSecret), options => ...)` on a provider's registration, in place of an authentication handler. The app's
+  client (its token endpoint, https, its id and its `[Secret]` secret) is read from the adapter's settings record and
+  checked as the Host starts; `ClientCredentialsOptions` hold the scope, how the client authenticates at the token
+  endpoint (`TokenEndpointAuthentication.Basic` or `.Body`) and `ExpirySkew`. Levee exchanges the token (RFC 6749 §4.4)
+  through a typed client of its own, `<provider>_client_credentials`, on RFC 6749's wire whatever the provider's
+  `Naming`; keeps it in the process per registration, had again a skew before it expires, by one exchange however many
+  sends wait, a caller that stops waiting failing it for none of the others, counted in elapsed time and a day at most,
+  a token answered empty or already expired handed to no one; and sends it as the request's one `Authorization`, over
+  https alone, the provider's client and its token endpoint's each held to the origin registered. A 401 the wire saw lets
+  the token go, so no other send takes it, and has another for one more send of the same bytes: two sends, each recorded
+  where the action is billed, the first tagged `levee.provider.token_refused`. A Host whose provider's registration makes
+  no https base address doesn't start. A request carrying a credential of its own is refused before anything is sent; a handler that changes the token, at the wire. No token or client secret is in a log,
+  a span or an exception, and `ClientCredentials` prints neither its secret nor its address's credentials. No refresh
+  tokens and no authorization-code or consent flow: those grants are [open](docs/decisions/oauth-authorization-code-and-refresh-token-grants.md).
+- What leaves is held directly before the transport, past every handler of the provider's and any wrapper of its
+  primary handler: its origin, by its address and by an explicit `Host` read raw, one value or none (a shared ingress
+  routes by it), its key, its
+  send id, its credential and a billed attempt's one hand-off. A wrapper that rerouted a request, or sent one attempt
+  twice, did so after Levee's checks.
+- A provider's name is one registration's: a second typed client of one name, or one named as a provider's token
+  endpoint (`<provider>_client_credentials`), stops the app as it composes, so no log, ledger or token takes one's for
+  the other's.
 
 ### Levee.Oxbow
 - A failed job's text never reaches Oxbow's span: what Levee hands Oxbow of an operation that failed is its code and
@@ -157,11 +182,14 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   key, connection and operation), its path and query as they arrived; a header or query value a handler added, changed or
   appended to (its authentication, a per-call credential) is compared with `Carries(...)`, never read, so nothing the
   wire prints holds a credential. The wire is set after every configuration of its provider's client, so an app's
-  `ConfigurePrimaryHttpMessageHandler` never displaces it. A provider no typed client names, or two do, or a wire faked
+  `ConfigurePrimaryHttpMessageHandler` never displaces it. An `Authorization` is only compared, whoever set it, and a
+  token exchange's `Body` has its client secret written `[secret]`, its field's name read as a form decodes it. A provider no typed client names, or a wire faked
   twice, is refused before anything is sent, each a run-time check of its own.
 
 ### Decisions
-- Built: [a form-encoded vendor body](docs/decisions/form-encoded-vendor-body.md),
+- Built: [a vendor's OAuth 2.0 client credentials](docs/decisions/provider-client-credentials.md), superseding the
+  adapter's token cache of [an OAuth refresh is two sends](docs/decisions/oauth-refresh-is-two-sends.md),
+  [a form-encoded vendor body](docs/decisions/form-encoded-vendor-body.md),
   [isolation by the scope's partition](docs/decisions/scope-isolated-by-partition.md),
   [the app's roles made by Levee](docs/decisions/app-roles-made-by-levee.md),
   [a credential chosen per call, its connection on the billed send](docs/decisions/per-call-credentials.md),
@@ -171,13 +199,15 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   [settings declared as a schema, and a start refused naming everything missing](docs/decisions/settings-declared-and-checked-at-start.md).
 - Held: [a client-credentials token endpoint](docs/decisions/client-credentials-token-endpoint.md), in the Host, through
   one internal operation that answers every refusal alike and in the same time;
-  [an OAuth refresh is two sends](docs/decisions/oauth-refresh-is-two-sends.md);
+  [an OAuth refresh is two sends](docs/decisions/oauth-refresh-is-two-sends.md), Levee's for client credentials;
   [an adapter chosen per call](docs/decisions/adapter-chosen-per-call.md), a router of the app's over `IAdapters<TPort>`;
   [a scope's parts as the app's own types](docs/decisions/scope-read-in-parts.md);
   [descriptions from a data dictionary](docs/decisions/vocabulary-describes-contract-members.md), each member's
   `[Description]` naming its term.
 - Open, with a consumer now: [a list's items shown taking null](docs/decisions/nullability-inside-result-collections.md),
   what the wire accepts today.
+- Open: [OAuth's authorization-code and refresh-token grants](docs/decisions/oauth-authorization-code-and-refresh-token-grants.md),
+  with what three reviews found a grant kept between nodes must hold.
 - Declined: [refusing unverified TLS to the database at start](docs/decisions/database-tls-is-the-connection-strings.md),
   the connection string's.
 

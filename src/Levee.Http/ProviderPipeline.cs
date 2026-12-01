@@ -137,17 +137,14 @@ internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pi
 }
 
 /// <summary>
-/// The last handler before the wire, where what leaves is held whatever the handlers before it did: a request leaves only
-/// for its provider's origin, so no handler can point it, and its credentials, elsewhere; and a keyed action's request only
-/// with its key as it was taken, the one value of its header, since a key a handler changed is a new act at the vendor on
-/// the attempt it changed. An answer the action will read is read whole within the attempt, so an attempt's timeout and its
-/// retry cover a body that stalls or breaks off.
+/// The provider's innermost handler: an answer the action will read is read whole within the attempt, so an attempt's
+/// timeout and its retry cover a body that stalls or breaks off.
 /// <para>
 /// The transport is held as it's first sent through, since that's the one the call goes out on, whatever a factory filter
 /// that ran after Levee's put there: a <see cref="SocketsHttpHandler"/> follows no redirect and writes no trace, an
-/// <see cref="HttpClientHandler"/>, which can't be told not to, is refused, and the trace's headers are taken off every
-/// attempt just before it, whatever a handler of the app's or a primary's own wrapper added. A transport of the app's own
-/// making (a test's fake) is sent the request without them; what it writes itself is its own.
+/// <see cref="HttpClientHandler"/>, which can't be told not to, is refused, and <see cref="TransportEdge"/> is put directly
+/// before it, past any wrapper of the primary handler, where what leaves is held. A transport of the app's own making (a
+/// test's fake) is sent the request as held; what it writes itself is its own.
 /// </para>
 /// </summary>
 internal sealed class ProviderWire : DelegatingHandler
@@ -162,39 +159,10 @@ internal sealed class ProviderWire : DelegatingHandler
         {
             HoldTransport(call);
         }
-        if (!call.Request.OnOrigin(request.RequestUri))
-        {
-            throw new InvalidOperationException(
-                $"{call.Provider.Name} {call.Action.Name} was pointed away from its provider's origin, {call.Request.Origin}, by a handler of the provider's: "
-                + "a provider's handlers authenticate its requests and never change where they go.");
-        }
-        if (!call.Request.KeyHeld(request))
-        {
-            throw new InvalidOperationException(
-                $"{call.Provider.Name} {call.Action.Name}'s idempotency key, in {call.Request.Key!.Value.Key}, was changed by a handler of the provider's before it was sent: "
-                + "the vendor would take each attempt as a new act. A provider's handlers authenticate its requests and never touch its key.");
-        }
-        if (!call.Request.SendIdHeld(request))
-        {
-            throw new InvalidOperationException(
-                $"{call.Provider.Name} {call.Action.Name}'s send id, in {call.Request.SendId!.Value.Key}, was changed by a handler of the provider's before it was sent: "
-                + "its record and the vendor's would name two sends. A provider's handlers authenticate its requests and never touch its send id.");
-        }
-        if (!call.Request.CredentialHeld(request))
-        {
-            throw new InvalidOperationException(ProviderChecks.CredentialChanged.Format(call.Provider.Name, call.Action.Name, call.Request.CredentialName));
-        }
-        // One record, one send: a handler of the app's that sends the attempt again sends a charge nothing records.
-        if (call.HandOff() > 1 && call.Action.Billed)
-        {
-            throw new InvalidOperationException(ProviderChecks.BilledHandedTwice.Format(call.Provider.Name, call.Action.Name));
-        }
         HttpResponseMessage? response = null;
-        call.Leaving();
         try
         {
             response = await base.SendAsync(request, cancellationToken);
-            call.WireAnswered(response.StatusCode);
             // Decided by its status and headers alone: a refusal's body is never read, so one that stalls or breaks off can't
             // cost the wait its headers name.
             if (!ProviderCall.AnswersItself(response.StatusCode))
@@ -203,12 +171,8 @@ internal sealed class ProviderWire : DelegatingHandler
             }
             return response;
         }
-        catch (Exception failure)
+        catch (Exception)
         {
-            if (response is null)
-            {
-                call.WireFailed(failure);
-            }
             response?.Dispose();
             throw;
         }
@@ -251,27 +215,75 @@ internal sealed class ProviderWire : DelegatingHandler
                 case HttpClientHandler:
                     throw new InvalidOperationException(ProviderChecks.PrimaryPropagates.Format(call.Provider.Name));
             }
-            edge.InnerHandler = new TraceRemoved { InnerHandler = transport };
+            edge.InnerHandler = new TransportEdge { InnerHandler = transport };
             _held = true;
         }
     }
 }
 
 /// <summary>
-/// Directly before the transport: each attempt leaves without the headers .NET's own propagator writes, whoever set them
-/// (ASP.NET Core's header propagation copying a caller's, a handler of the app's). A vendor is a third party: the trace's id
-/// would join its logs to the platform's, and baggage is whatever a caller or the app put there.
+/// Directly before the transport, after every handler of the provider's and any wrapper of its primary handler: where what
+/// leaves is held. A request leaves only for its provider's origin, by its address and by any <c>Host</c> it names (a
+/// shared ingress routes by it), so no handler can point it, and its credentials, elsewhere; with its key, its send id,
+/// its per-call credential and its client-credentials token as they were taken; and a billed attempt is handed over once.
+/// Each attempt leaves without the headers .NET's own propagator writes, whoever set them (ASP.NET Core's header
+/// propagation copying a caller's, a handler of the app's): a vendor is a third party, the trace's id would join its logs
+/// to the platform's, and baggage is whatever a caller or the app put there.
 /// </summary>
-internal sealed class TraceRemoved : DelegatingHandler
+internal sealed class TransportEdge : DelegatingHandler
 {
     private static readonly IReadOnlyCollection<string> Fields = DistributedContextPropagator.CreateDefaultPropagator().Fields;
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        var call = ProviderCall.Of(request);
+        if (!call.Request.OnOrigin(request.RequestUri) || !call.Request.HostHeld(request))
+        {
+            throw new InvalidOperationException(
+                $"{call.Provider.Name} {call.Action.Name} was pointed away from its provider's origin, {call.Request.Origin}, by a handler of the provider's: "
+                + "a provider's handlers authenticate its requests and never change where they go, by its address or its Host.");
+        }
+        if (!call.Request.KeyHeld(request))
+        {
+            throw new InvalidOperationException(
+                $"{call.Provider.Name} {call.Action.Name}'s idempotency key, in {call.Request.Key!.Value.Key}, was changed by a handler of the provider's before it was sent: "
+                + "the vendor would take each attempt as a new act. A provider's handlers authenticate its requests and never touch its key.");
+        }
+        if (!call.Request.SendIdHeld(request))
+        {
+            throw new InvalidOperationException(
+                $"{call.Provider.Name} {call.Action.Name}'s send id, in {call.Request.SendId!.Value.Key}, was changed by a handler of the provider's before it was sent: "
+                + "its record and the vendor's would name two sends. A provider's handlers authenticate its requests and never touch its send id.");
+        }
+        if (!call.Request.CredentialHeld(request))
+        {
+            throw new InvalidOperationException(ProviderChecks.CredentialChanged.Format(call.Provider.Name, call.Action.Name, call.Request.CredentialName));
+        }
+        if (!call.Request.TokenHeld(request))
+        {
+            throw new InvalidOperationException(ClientCredentialsChecks.TokenChanged.Format(call.Provider.Name, call.Action.Name));
+        }
+        // One record, one send: a handler of the app's that sends the attempt again sends a charge nothing records.
+        if (call.HandOff() > 1 && call.Action.Billed)
+        {
+            throw new InvalidOperationException(ProviderChecks.BilledHandedTwice.Format(call.Provider.Name, call.Action.Name));
+        }
         foreach (var field in Fields)
         {
             request.Headers.Remove(field);
         }
-        return base.SendAsync(request, cancellationToken);
+        call.Leaving();
+        HttpResponseMessage response;
+        try
+        {
+            response = await base.SendAsync(request, cancellationToken);
+        }
+        catch (Exception failure)
+        {
+            call.WireFailed(failure);
+            throw;
+        }
+        call.WireAnswered(response.StatusCode);
+        return response;
     }
 }

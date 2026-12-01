@@ -8,29 +8,27 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Examples.Adapters;
 
 // begin-snippet: provider-form
-// RFC 6749's client-credentials exchange: a form, sent to the token endpoint's origin by a typed client of its own.
+// RFC 7523's JWT bearer grant, which Levee doesn't make: a form, sent to the token endpoint's origin by a typed
+// client of its own.
 [Provider("acme_auth", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class AcmeAuthApi(ProviderClient<AcmeAuthApi> auth)
 {
     // Sent again, it issues another token and changes nothing else at Acme.
     [ProviderAction("token", Acts.Reads)]
-    public Task<Result<AcmeToken>> TokenAsync(AcmeClient client, CancellationToken ct) =>
-        auth.SendAsync(ProviderRequest.PostForm("oauth/token", new AcmeTokenRequest("client_credentials", client.Id, client.Secret)), reply => reply.Status switch
+    public Task<Result<AcmeToken>> TokenAsync(string assertion, CancellationToken ct) =>
+        auth.SendAsync(ProviderRequest.PostForm("oauth/token", new AcmeAssertionGrant("urn:ietf:params:oauth:grant-type:jwt-bearer", assertion)), reply => reply.Status switch
         {
             HttpStatusCode.OK => reply.Read<AcmeToken>(),
-            // A client refused is refused next time too: never transient, so no retry sends it again.
-            HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized => reply.Unexpected("Acme refused the connection's client id or secret"),
+            // An assertion refused is refused next time too: never transient, so no retry sends it again.
+            HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized => reply.Unexpected("Acme refused the assertion"),
             _ => reply.Unexpected(),
         }, ct);
 }
 
-internal sealed record AcmeTokenRequest(string GrantType, string ClientId, string ClientSecret);
+internal sealed record AcmeAssertionGrant(string GrantType, string Assertion);
 
 internal sealed record AcmeToken(string AccessToken, int ExpiresIn);
 // end-snippet
-
-/// <summary>A connection's OAuth client, as the app keeps it: its id and secret rotate together.</summary>
-internal sealed record AcmeClient(string Id, string Secret);
 
 [Provider("acme_lookups", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class AcmeLookupsApi(ProviderClient<AcmeLookupsApi> acme)

@@ -79,6 +79,16 @@ A web's settings. Each has the conventional default: a web sets none of them unl
 
 ## Levee.Http
 
+### ClientCredentialsOptions
+
+How a provider's OAuth 2.0 client-credentials tokens are asked for, as the app's code decides it: the scope, how the client authenticates at the token endpoint, and how long before a token expires it's had again.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Scope` | `string?` |  | The scope the token is asked for, space-separated, where the vendor takes one; none when unset. |
+| `Authentication` | `TokenEndpointAuthentication` | `TokenEndpointAuthentication.Basic` | How the client authenticates at the token endpoint: HTTP Basic, which RFC 6749 has every server take, unless the vendor says otherwise. |
+| `ExpirySkew` | `TimeSpan` | `TimeSpan.FromMinutes(1)` | How long before a token expires it's had again, so none is sent as it runs out: a minute, or half the token's lifetime when that's shorter. |
+
 ### ProviderOptions
 
 A provider's timeouts and retries: how a deployment tunes its calls. What the vendor's contract says is its typed client's.

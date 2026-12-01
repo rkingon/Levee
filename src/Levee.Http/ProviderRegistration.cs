@@ -8,6 +8,12 @@ namespace Levee.Http;
 /// <summary>A typed client as registered: its provider's name, the named HttpClient it sends through, its options and its wire.</summary>
 internal sealed record ProviderRegistration(Type Client, string Name, string ClientName, ProviderOptions Options, JsonSerializerOptions Wire)
 {
+    /// <summary>
+    /// The base address as its registration makes it, apart from any configuration of the named client after: what a client
+    /// that carries Levee's own credential (a client-credentials token) is held to.
+    /// </summary>
+    public Func<IServiceProvider, Uri?>? Address { get; set; }
+
     public static ProviderRegistration Of<TClient>(ProviderOptions options)
         where TClient : class
     {
@@ -28,7 +34,7 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
     /// string, an enum by number, each refused. A member the record doesn't name is skipped: a vendor adds fields without
     /// notice, and what the action needs is still held to the record, so a field renamed is a required one missing.
     /// </summary>
-    private static JsonSerializerOptions WireOf(JsonKnownNamingPolicy naming)
+    internal static JsonSerializerOptions WireOf(JsonKnownNamingPolicy naming)
     {
         var policy = naming switch
         {
@@ -67,6 +73,10 @@ internal static class ProviderChecks
     public static readonly StartupCheck KeyHeaderUnkeyed = new("Vendor calls",
         "{0}.{1} acts {2} and names a key header, {3}: a key is what an Acts.ByKey action is held by. "
         + "Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.");
+
+    public static readonly StartupCheck NamedTwice = new("Vendor calls",
+        "{0} is registered as provider {1}, and {2} is provider {1} already: a provider's name is what its calls are logged, traced, recorded and authenticated by, so it's one registration's. "
+        + "Fix: give each its own name, [Provider(\"<your_provider>\")], as the vendor's API it speaks for.");
 
     public static readonly StartupCheck SendIdHeaderUnbilled = new("Vendor calls",
         "{0}.{1} names a send id header, {2}, and isn't billed: a send id is what a billed send is recorded under. "
