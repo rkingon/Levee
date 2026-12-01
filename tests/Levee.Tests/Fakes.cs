@@ -46,6 +46,12 @@ internal sealed class Store
 
     /// <summary>Every COMMIT sent and its answer lost, as a connection broken mid-COMMIT loses it.</summary>
     public bool LoseCommits { get; set; }
+
+    /// <summary>Every COMMIT refused, as Postgres refuses a read's flushed write (effects.undeclared) or a deferred constraint.</summary>
+    public bool RefuseCommits { get; set; }
+
+    /// <summary>The database the next unit of work resolves names in, as a connection chosen per call would.</summary>
+    public string Target { get; set; } = "primary";
 }
 
 internal sealed class FakeUnitOfWorkFactory(Store store) : IUnitOfWorkFactory
@@ -70,6 +76,8 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
     private readonly List<AuditEntry> _pending = [];
 
     public WorkScope Scope => scope;
+
+    public string Target { get; } = store.Target;
 
     private IVersionedOperation? _named;
 
@@ -107,6 +115,11 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
 
     public Task CommitAsync(CancellationToken ct)
     {
+        if (store.RefuseCommits)
+        {
+            witness.TransactionEnded(TransactionOutcome.RolledBack);
+            throw new StoreRefusal(LeveeErrors.UndeclaredWrite);
+        }
         if (store.LoseCommits)
         {
             witness.TransactionEnded(TransactionOutcome.Unknown);

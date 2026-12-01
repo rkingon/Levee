@@ -920,6 +920,9 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
 
     public WorkScope Scope => scope;
 
+    // Not when the server started: a restart reads the same rows.
+    public string Target { get; } = $"{target.Address}:{target.Port}/{target.Database}/{target.Role}/{target.SearchPath}";
+
     public void Name(IVersionedOperation operation) => Aggregates.Name(db, operation);
 
     public void Expect() => Aggregates.Expect(db);

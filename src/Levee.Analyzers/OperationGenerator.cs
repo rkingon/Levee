@@ -1248,23 +1248,31 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         }
     }
 
-    private static bool IsSecret(AttributeData attribute) => attribute.AttributeClass?.ToDisplayString() == "Levee.SecretAttribute";
+    private const string SecretMark = "Levee.SecretAttribute";
+
+    private static bool IsSecret(AttributeData attribute) => attribute.AttributeClass?.ToDisplayString() == SecretMark;
+
+    /// <summary>
+    /// The path to the first member of <paramref name="type"/> marked <paramref name="mark"/> (<c>Levee.SecretAttribute</c>,
+    /// <c>Levee.PersonalAttribute</c>), as <see cref="SecretIn"/> walks it: what a cached value holds (LEVEE121).
+    /// </summary>
+    internal static string? MarkedIn(ITypeSymbol type, string mark) => SecretIn(type, Walked(), "", mark: mark);
 
     /// <summary>The path to the first [Secret] member of a contract type, at any depth and in any declared subtype, or null.</summary>
     /// <param name="whole">Inside a value its own converter writes: the wire's redaction can't see which members it writes, so
     /// every one it holds counts, by the rule <c>LeveeJson.FindSecret</c> counts them by (<c>SecretHolding</c>).</param>
-    private static string? SecretIn(ITypeSymbol type, HashSet<ITypeSymbol> walk, string path, bool whole = false)
+    private static string? SecretIn(ITypeSymbol type, HashSet<ITypeSymbol> walk, string path, bool whole = false, string mark = SecretMark)
     {
         if (!walk.Add(type) || type is not INamedTypeSymbol named)
         {
-            return type is IArrayTypeSymbol array ? SecretIn(array.ElementType, walk, path, whole) : null;
+            return type is IArrayTypeSymbol array ? SecretIn(array.ElementType, walk, path, whole, mark) : null;
         }
         whole |= named.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Levee.ValueObjectAttribute" || JsonAttribute(a, "JsonConverterAttribute"));
         // The BCL's own types hold no [Secret]; their type arguments may. A record of the app's carries a type argument only
         // through a member typed by it, which its members, substituted, already show.
         foreach (var argument in Bcl(named) || whole ? named.TypeArguments : [])
         {
-            if (SecretIn(argument, walk, path, whole) is { } inArgument)
+            if (SecretIn(argument, walk, path, whole, mark) is { } inArgument)
             {
                 return inArgument;
             }
@@ -1272,7 +1280,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         // A declared polymorphic base may arrive as any of its derived types, each on the wire as itself.
         foreach (var derived in whole ? [] : named.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "System.Text.Json.Serialization.JsonDerivedTypeAttribute"))
         {
-            if (derived.ConstructorArguments.FirstOrDefault().Value is ITypeSymbol subtype && SecretIn(subtype, walk, path) is { } inDerived)
+            if (derived.ConstructorArguments.FirstOrDefault().Value is ITypeSymbol subtype && SecretIn(subtype, walk, path, mark: mark) is { } inDerived)
             {
                 return inDerived;
             }
@@ -1282,7 +1290,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         foreach (var carried in whole ? [] : Bases(named).Concat(named.AllInterfaces).Where(t => t.ContainingNamespace?.ToDisplayString() is { } ns
             && (ns == "System.Collections.Generic" || ns.StartsWith("System.Collections.", StringComparison.Ordinal))).SelectMany(t => t.TypeArguments))
         {
-            if (SecretIn(carried, walk, path) is { } inItems)
+            if (SecretIn(carried, walk, path, mark: mark) is { } inItems)
             {
                 return inItems;
             }
@@ -1291,7 +1299,8 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         IEnumerable<INamedTypeSymbol> declaring = named.TypeKind == TypeKind.Interface ? named.AllInterfaces.Prepend(named) : Bases(named).Prepend(named);
         foreach (var t in declaring.Where(t => !Bcl(t)))
         {
-            if (Unseen(t, walk, path, whole) is { } unseen)
+            // What another assembly hides is published for a secret alone.
+            if (mark == SecretMark && Unseen(t, walk, path, whole) is { } unseen)
             {
                 return unseen;
             }
@@ -1302,11 +1311,11 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
                     continue;
                 }
                 var at = path.Length == 0 ? member.Name : $"{path}.{member.Name}";
-                if (MarkedSecret(named, member))
+                if (Marked(named, member, mark))
                 {
                     return at;
                 }
-                if (SecretIn(memberType, walk, at, whole) is { } nested)
+                if (SecretIn(memberType, walk, at, whole, mark) is { } nested)
                 {
                     return nested;
                 }
@@ -1316,10 +1325,16 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
     }
 
     /// <summary>A member of <paramref name="type"/> marked [Secret] on itself, or on the interface member it implements.</summary>
-    private static bool MarkedSecret(INamedTypeSymbol type, ISymbol member) =>
-        member.GetAttributes().Any(IsSecret) || (member is IPropertySymbol property && type.AllInterfaces
+    private static bool MarkedSecret(INamedTypeSymbol type, ISymbol member) => Marked(type, member, SecretMark);
+
+    /// <summary>A member of <paramref name="type"/> marked <paramref name="mark"/> on itself, or on the interface member it implements.</summary>
+    private static bool Marked(INamedTypeSymbol type, ISymbol member, string mark)
+    {
+        bool Is(AttributeData attribute) => attribute.AttributeClass?.ToDisplayString() == mark;
+        return member.GetAttributes().Any(Is) || (member is IPropertySymbol property && type.AllInterfaces
             .SelectMany(i => i.GetMembers().OfType<IPropertySymbol>())
-            .Any(i => i.GetAttributes().Any(IsSecret) && SymbolEqualityComparer.Default.Equals(type.FindImplementationForInterfaceMember(i), property)));
+            .Any(i => i.GetAttributes().Any(Is) && SymbolEqualityComparer.Default.Equals(type.FindImplementationForInterfaceMember(i), property)));
+    }
 
     private static HashSet<ITypeSymbol> Walked() => new(SymbolEqualityComparer.Default);
 

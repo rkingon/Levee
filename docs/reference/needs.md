@@ -44,6 +44,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A record that outlives the operation's rollback (an attempt kept when what it tried fails)](#a-record-that-outlives-the-operations-rollback-an-attempt-kept-when-what-it-tried-fails) → an internal operation a Composition class sends through the `Dispatcher`, behind an interface the handler takes
 - [A rule across several rows that concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer](#a-rule-across-several-rows-that-concurrent-changes-mustnt-break-a-team-keeps-a-lead-or-work-split-across-workers-where-a-row-lock-looks-like-the-answer) → the rule a method of the one `IAggregateRoot` whose child rows those are, whose version every change moves; one job per item through `IJobs.EnqueueAsync(..., new JobOptions(Unique: true))`, its handler checking what's persisted, not a row lock
 - [A test of the pipeline as production runs it](#a-test-of-the-pipeline-as-production-runs-it) → `LeveePostgres.StartAsync` (Levee.Testing)
+- [A value read often and changed rarely (a vendor's answer, a tenant's settings), kept between operations](#a-value-read-often-and-changed-rarely-a-vendors-answer-a-tenants-settings-kept-between-operations) → an `ICacheKey<TValue>` record, read through `ICache.GetOrCreateAsync`
 - [A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)](#a-value-with-rules-of-its-own-an-email-address-a-postcode-a-typed-id-a-code-or-identifier-with-a-fixed-format-a-serial-number-a-registration) → `[ValueObject(typeof(string), Pattern = ...)]` in Kernel, its converter the check
 - [A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)](#a-vendor-call-that-acts-once-per-send-the-app-decides-on-a-charge-each-billing-period-a-message-each-event-that-calls-for-one) → `[ProviderAction("name", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`: each intended send its own stable key in the job's input (the subscription and its billing period, the event's id); the entity's id alone only for an action meant once per entity, ever
 - [A vendor call that's billed per request](#a-vendor-call-thats-billed-per-request) → `[ProviderAction(..., Billed = true)]`: Levee records each send before it leaves, read back with `IBilledSends`
@@ -174,6 +175,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### A test of the pipeline as production runs it
 
 - `LeveePostgres`: The scaffold's PipelineFixture: the Host's own composition (WebApplicationFactory&lt;Entry>) on LeveePostgres.StartAsync, migrated as the owner and connected as the app's role, held to row-level security. Each test sends operations through the Dispatcher as a principal in a tenant of its own; an adapter is tested over a fake of its vendor's wire. ([Testing](../testing.md))
+
+### A value read often and changed rarely (a vendor's answer, a tenant's settings), kept between operations
+
+- `ICache`: A key declared as a record of what the value depends on, ICacheKey&lt;TValue> ([CacheKey(ExpirySeconds = 300)] for how long), read through ICache.GetOrCreateAsync in the handler, so its entry is the operation's scope's; a write that changes it calls ICache.Invalidate, applied once it commits. Levee.Caching's AddLeveeCaching where the app composes. Never HybridCache, IDistributedCache or IMemoryCache in Application or an Adapter. ([Caching](../caching.md))
 
 ### A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)
 

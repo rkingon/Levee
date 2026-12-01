@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using Levee.AspNetCore;
+using Levee.Caching;
 using Levee.Client;
 using Levee.Generated;
 using Levee.Web;
@@ -108,7 +109,9 @@ public sealed class DevelopmentSignInTests : IAsyncDisposable
         builder.Services.AddSingleton(new Store())
             .AddSingleton<IAccessPolicy, SignedInAccess>()
             .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
-            .AddLeveeOperations(builder.Configuration);
+            .AddLeveeOperations(builder.Configuration)
+            .AddSingleton<PriceList>()
+            .AddLeveeCaching();
         var authentication = builder.Services.AddAuthentication();
         if (signIn)
         {

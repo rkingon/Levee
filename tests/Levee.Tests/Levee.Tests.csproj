@@ -5,6 +5,7 @@
     <ProjectReference Include="../../src/Levee.Mcp/Levee.Mcp.csproj" />
     <ProjectReference Include="../../src/Levee.Client/Levee.Client.csproj" />
     <ProjectReference Include="../../src/Levee.Http/Levee.Http.csproj" />
+    <ProjectReference Include="../../src/Levee.Caching/Levee.Caching.csproj" />
     <!-- A web signing in for development, end to end against a Host (DevelopmentSignInTests). -->
     <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />

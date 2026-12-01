@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Levee.Caching;
 using Levee.Generated;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,7 +23,10 @@ public sealed class DispatcherTests
             .AddSingleton(typeof(Microsoft.Extensions.Logging.ILogger<>), typeof(NullLogger<>))
             .AddSingleton<IAccessPolicy, TestAccess>()
             .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
-            .AddLeveeOperations(configuration);
+            .AddLeveeOperations(configuration)
+            // The cache's probes take it, and every provider here is validated as it's built.
+            .AddSingleton<PriceList>()
+            .AddLeveeCaching();
         more?.Invoke(services);
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
     }
@@ -34,7 +38,7 @@ public sealed class DispatcherTests
     {
         var remember = LeveeComposition.Catalog.Find("probe.remember")!;
 
-        Assert.Equal(["auth.sign_in", "platform.reset", "probe.ambient", "probe.ambient_items", "probe.busy", "probe.cancel_self", "probe.charge", "probe.checked", "probe.child_acts_outside", "probe.child_reads", "probe.child_writes", "probe.child_writes_once", "probe.cleanup_fails", "probe.computed", "probe.count", "probe.crash", "probe.crashing_ticks", "probe.echo", "probe.empty_views", "probe.firehose", "probe.follows", "probe.forever", "probe.halting", "probe.halts", "probe.heard", "probe.hello", "probe.issue_token", "probe.leaky", "probe.lingers", "probe.maybe", "probe.maybe_said", "probe.me", "probe.mine", "probe.mine_stream", "probe.mint", "probe.now", "probe.odd", "probe.parsed_scope", "probe.pay", "probe.place", "probe.polled", "probe.priced", "probe.quiet", "probe.reach", "probe.read_once", "probe.refuse", "probe.register", "probe.released_by_its_handler", "probe.remember", "probe.running_sum", "probe.say_empty", "probe.say_required", "probe.seal", "probe.sends_from_read", "probe.sends_from_write", "probe.serial", "probe.sign_up", "probe.sneak", "probe.speak", "probe.stamp", "probe.stamp_input", "probe.strict", "probe.sum", "probe.tag", "probe.tally", "probe.ticks", "probe.unserializable", "probe.validated", "probe.visits", "probe.wait", "probe.watched", "probe.whoami", "probe.words", "probe.write_once"],
+        Assert.Equal(["auth.sign_in", "platform.reset", "probe.ambient", "probe.ambient_items", "probe.busy", "probe.cache_misuse", "probe.cache_mode_read", "probe.cache_mode_reprice", "probe.cache_nested", "probe.cache_platform_price", "probe.cache_price", "probe.cache_price_in_write", "probe.cache_quick_price", "probe.cache_quick_reprice", "probe.cache_rate", "probe.cache_reprice", "probe.cache_reprice_in", "probe.cache_shapes", "probe.cancel_self", "probe.charge", "probe.checked", "probe.child_acts_outside", "probe.child_reads", "probe.child_writes", "probe.child_writes_once", "probe.cleanup_fails", "probe.computed", "probe.count", "probe.crash", "probe.crashing_ticks", "probe.echo", "probe.empty_views", "probe.firehose", "probe.follows", "probe.forever", "probe.halting", "probe.halts", "probe.heard", "probe.hello", "probe.issue_token", "probe.leaky", "probe.lingers", "probe.maybe", "probe.maybe_said", "probe.me", "probe.mine", "probe.mine_stream", "probe.mint", "probe.now", "probe.odd", "probe.parsed_scope", "probe.pay", "probe.place", "probe.polled", "probe.priced", "probe.quiet", "probe.reach", "probe.read_once", "probe.refuse", "probe.register", "probe.released_by_its_handler", "probe.remember", "probe.running_sum", "probe.say_empty", "probe.say_required", "probe.seal", "probe.sends_from_read", "probe.sends_from_write", "probe.serial", "probe.sign_up", "probe.sneak", "probe.speak", "probe.stamp", "probe.stamp_input", "probe.strict", "probe.sum", "probe.tag", "probe.tally", "probe.ticks", "probe.unserializable", "probe.validated", "probe.visits", "probe.wait", "probe.watched", "probe.whoami", "probe.words", "probe.write_once"],
             LeveeComposition.Catalog.All.Select(o => o.Name));
         Assert.Equal((Effects.Write, Idempotency.None, "member", false, false), (remember.Effects, remember.Idempotency, remember.Access, remember.ReadOnly, remember.Platform));
         Assert.True(LeveeComposition.Catalog.Find("platform.reset")!.Platform);

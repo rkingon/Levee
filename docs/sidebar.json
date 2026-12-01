@@ -19,6 +19,7 @@
         "jobs",
         "providers",
         "subscriptions",
+        "caching",
         "clients",
         "web",
         "failures",

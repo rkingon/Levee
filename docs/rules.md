@@ -1320,6 +1320,65 @@ repository; .NET's hosts read it in Development once the project has a `UserSecr
 deployment sets it in the environment, or in the secret store its configuration reads (Azure Key Vault's provider, AWS
 Secrets Manager's): Levee reads none of them itself, and the record doesn't change with where its values come from.
 
+## LEVEE038: A cache is keyed by its scope
+
+A handler's read is held to its operation's scope by row-level security: what it reads is one tenant's. A cache keyed by a
+string alone (`HybridCache`, `IDistributedCache`, `IMemoryCache`, `System.Runtime.Caching`) holds no scope, so what the
+first tenant's handler read is answered to the next tenant whose call makes the same string: the database's isolation,
+undone above it. The string is formatted by hand at every call site, so two of them make one key two ways and a member's
+type renamed changes nothing the build sees; and an entry removed by hand before the write commits stays removed when the
+write rolls back, while one removed after can't see whether it did.
+
+So the core and its adapters (Kernel, Contracts, Domain, Application, Adapter) hold none of them, in a constructor, a
+field, a property, a local or a lambda, alone or wrapped (`Lazy<IMemoryCache>`), nor make one (`new MemoryCache(...)`), nor
+reach one through what another type holds (`holder.Cache.Set(...)`).
+They take Levee's `ICache`, whose key is a declared record, `ICacheKey<TValue>`, and whose every entry is held to the
+reading operation's database and scope, kept once the read commits; a write's invalidation is applied once its unit of
+work commits, never if it rolls back. What
+composes (Composition, a Host, a Tool) registers the cache, `services.AddLeveeCaching()`, and Infrastructure, which sees
+nothing of the application's and runs in no scope, may keep its own (a vendor's token).
+
+Wrong: a string, the same in every tenant's operation.
+
+<!-- snippet: levee038-wrong -->
+```csharp
+internal sealed class CachedPlans(IPlans plans, IMemoryCache cache) : IPlans
+{
+    // The same string in every tenant's operation: the first tenant's plan is the next one's.
+    public async Task<PlanView> FindAsync(string tenant, CancellationToken ct) =>
+        (await cache.GetOrCreateAsync("plan", _ => plans.FindAsync(tenant, ct)))!;
+
+    public Task<PlanView> ChangeAsync(string tenant, string plan, CancellationToken ct) => plans.ChangeAsync(tenant, plan, ct);
+}
+```
+<!-- end-snippet -->
+
+Right: the key declared, the entry the reading operation's scope's.
+
+<!-- snippet: cache-keys -->
+```csharp
+// The plan depends on its tenant alone, and the tenant is the scope Levee adds to every key: nothing else to name.
+internal sealed record PlanOf : ICacheKey<PlanView>;
+
+// A vendor's answer no tenant owns, so every scope shares it: declared, never the default.
+[CacheKey(Shared = true, ExpirySeconds = 3600)]
+internal sealed record MedianPriceOf(Zip3 Area) : ICacheKey<HomePrice>;
+```
+<!-- end-snippet -->
+
+<!-- snippet: cache-read -->
+```csharp
+internal sealed class GetPlanHandler(IPlans plans, ICache cache) : IOperationHandler<GetPlan, PlanView>
+{
+    // The tenant's own entry: another tenant's read of PlanOf is its own, made from its own rows.
+    public async Task<Result<PlanView>> HandleAsync(GetPlan operation, OperationContext context, CancellationToken ct) =>
+        await cache.GetOrCreateAsync(new PlanOf(), c => plans.FindAsync(operation.Tenant, c), ct);
+}
+```
+<!-- end-snippet -->
+
+[Caching](caching.md) has invalidation, a platform operation's, what may be cached and what's counted.
+
 ## LEVEE039: A setting is read from its record, never by name
 
 A setting read by name (`configuration["Acme:Key"]`, `GetValue<int>("Trials:Days")`, `GetSection("Acme").Bind(...)`,
@@ -2013,3 +2072,35 @@ one that reuses the app's composition needn't set what it never uses. A record r
 well as bound is refused, since that one would be taken unchecked: before its binding as the app composes, after it as
 the app starts. Text is bound as written;
 everything else is trimmed, and an enum is one of its names. A record is bound once: a changed value takes a restart.
+
+## LEVEE121: What's cached keeps the contract's marks
+
+A cached value is written, as the contract wire writes it, into this process's memory and into the distributed store
+(Valkey, Redis), in plain text, and answered to every read of its key until it expires. So the marks a contract carries
+hold there too:
+
+- **No `[Secret]`.** A secret is shown once, by the write that issues it ([LEVEE116](#levee116-a-read-answers-no-secret));
+  cached, it's answered to every read and kept in a store that was never meant to hold it. Cache a value without it (a
+  view holding a reference), and read the secret through its port where it's needed.
+- **`[Personal]` only with an expiry of the key's own.** Personal data cached under the cache's default expiry is kept
+  as long as a setting no one reading the key sees, in a store outside the database's retention. The key says how long,
+  `[CacheKey(ExpirySeconds = 300)]`, where whoever reads it reads it.
+
+The rule reads the value's type at any depth and in any declared subtype, as LEVEE116 does. The cache holds the same as
+each key type is first used, so a key the build didn't judge is refused there too, and on each value as it's written, so a
+member whose own type marks it (behind an interface, or `object`), which no declaration shows, is refused as well.
+
+Wrong: personal data, kept for as long as the store's default.
+
+<!-- snippet: levee121-wrong -->
+```csharp
+// Kept as long as the store's default says, in plain text, whoever reads the key.
+internal sealed record MemberOf(string Id) : ICacheKey<MemberView>;
+```
+<!-- end-snippet -->
+
+```csharp
+// Right: how long it may be kept, said on the key
+[CacheKey(ExpirySeconds = 300)]
+internal sealed record MemberOf(string Id) : ICacheKey<MemberView>;
+```

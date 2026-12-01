@@ -75,6 +75,14 @@ there to write it with.
 - `Status { get; init; } -> int?`: The vendor's status, when it answered.
 - `Subject { get; init; } -> string!`: Who that operation ran for (`Principal.Subject`).
 
+**`Levee.CacheKeyAttribute`**: How long a key's entries are kept, and who shares them. A key without it is its operation's whole scope key's alone, kept as the cache's defaults say.
+
+- `ByPartition { get; set; } -> bool`: One entry for every subscope of the operation's partition (`WorkScope.Partition`): a value read from tables isolated by partition (`EnableScopePartitionIsolation`), which a tenant's modes share, so a write in one mode drops what every mode reads. Declared, as the table is: a value read from a subscope's own rows, kept by partition, is answered to its partition's other subscopes.
+- `CacheKeyAttribute() -> void`
+- `ExpirySeconds { get; set; } -> int`: Seconds an entry is kept, in this process and in the distributed store; 0 for the cache's default. Required when the value holds `PersonalAttribute` data (LEVEE121).
+- `LocalExpirySeconds { get; set; } -> int`: Seconds this process keeps what it read of the key's (an entry, and the generations that say whether it still stands), at most `CacheKeyAttribute.ExpirySeconds`; 0 for the cache's default. An invalidation reaches the distributed store and this process, not another process's memory, so this bounds how long another process may answer what was invalidated.
+- `Shared { get; set; } -> bool`: One entry for every scope: what no tenant owns (a vendor's answer, a row every scope shares), declared, never the default. What a scope's own read made, cached under a shared key, is answered to every other scope.
+
 **`Levee.ChangeSignal`**: That something of `ChangeSignal.Kind` changed, in `ChangeSignal.Scope`: a hint to read again, never the data.
 
 - `ChangeSignal(string! Kind, string? Key, string? Scope) -> void`
@@ -187,6 +195,17 @@ there to write it with.
 **`Levee.IBilledSends`**: Every send of a billed vendor action (`[ProviderAction(..., Billed = true)]`), as Levee.Http recorded it: each one committed before anything of it left, in a transaction of its own, so neither its operation's rollback nor a crash mid-send loses it. Read in the operation's own transaction and scope, so a tenant reads only its own sends.
 
 - `ListAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!>!`: The billed sends recorded from `from` up to `to`, oldest first.
+
+**`Levee.ICache`**: The app's cache: entries keyed by a declared `ICacheKey` and held to the running operation's scope and database, read in an operation's handler, published and invalidated as operations commit. Levee.Caching serves it, with .NET's `HybridCache` as its store.
+
+- `GetOrCreateAsync<TValue>(Levee.ICacheKey<TValue>! key, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<TValue>>!>! factory, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TValue>>!`
+- `GetOrCreateAsync<TValue>(Levee.ICacheKey<TValue>! key, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<TValue>!>! factory, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<TValue>!`
+- `Invalidate(Levee.ICacheKey! key, string? inScope = null) -> void`: Removes `key`'s entry once the operation commits, and nothing if it rolls back; read again in the operation, it reads through to its factory. `inScope` names another scope's entry, from a platform operation alone (an operator's edit of a tenant's data).
+- `InvalidateAll<TKey>(string? inScope = null) -> void`
+
+**`Levee.ICacheKey`**: A key of a cached value: `ICacheKey` says which value, and this alone is what an invalidation takes.
+
+**`Levee.ICacheKey<TValue>`**: The key of a cached `TValue`: a record whose members are what the value depends on, written as the contract wire writes them, so every call site makes one key one way and a member's type renamed fails the build where it's made. Its entry is held to the scope of the operation that reads it, unless it's `CacheKeyAttribute.Shared`. What else the value depends on (the caller, when a handler filters by them) is a member of the key.
 
 **`Levee.IChangeSignals`**: Change notifications, the store's own: raised inside an operation and delivered when it commits, never if it rolls back; watched by a subscription in the scope it was opened in. A subscription that pushes what changed reads it again through the signal, so a signal carries a kind and a key, never a row. The listening connection is Levee's: an app opens none of its own (LEVEE018).
 
@@ -907,6 +926,12 @@ there to write it with.
 
 - `Basic = 0 -> Levee.Http.TokenEndpointAuthentication`: HTTP Basic, the client id and secret as its user and password (`client_secret_basic`).
 - `Body = 1 -> Levee.Http.TokenEndpointAuthentication`: The client id and secret as fields of the form (`client_secret_post`).
+
+## Levee.Caching
+
+**`Levee.Caching.LeveeCachingServiceCollectionExtensions`**
+
+- `static AddLeveeCaching(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Microsoft.Extensions.Caching.Hybrid.HybridCacheOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`: `ICache` over .NET's `HybridCache`, as its store: entries in this process's memory, and in the distributed store when one is registered (`AddStackExchangeRedisCache` for Valkey or Redis, the app's choice), each written as the contract wire writes it. `configure` sets HybridCache's own options: its default expiry, its sizes. Invalidation reaches the distributed store and this process; another process answers what it last read until its local expiry.
 
 ## Levee.Client
 

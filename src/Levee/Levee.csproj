@@ -14,6 +14,8 @@
     <InternalsVisibleTo Include="Levee.Client" />
     <!-- A vendor call is linked to the operation it's made in (the one current), and logged redacted as the audit redacts. -->
     <InternalsVisibleTo Include="Levee.Http" />
+    <!-- The cache keys an entry by the running operation's scope, writes it as the wire does, and drops what a write invalidated once it commits. -->
+    <InternalsVisibleTo Include="Levee.Caching" />
     <!-- A web's startup checks are declared as every package's are. -->
     <InternalsVisibleTo Include="Levee.Web" />
     <!-- The unit of work is Levee's to implement, not an app's: Postgres's, and the tests' fake. -->

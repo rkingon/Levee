@@ -1,0 +1,3 @@
+#nullable enable
+Levee.Caching.LeveeCachingServiceCollectionExtensions
+static Levee.Caching.LeveeCachingServiceCollectionExtensions.AddLeveeCaching(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Microsoft.Extensions.Caching.Hybrid.HybridCacheOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

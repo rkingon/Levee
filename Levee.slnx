@@ -9,6 +9,7 @@
     <Project Path="src/Levee.Web/Levee.Web.csproj" />
     <Project Path="src/Levee.Http/Levee.Http.csproj" />
     <Project Path="src/Levee.Mcp/Levee.Mcp.csproj" />
+    <Project Path="src/Levee.Caching/Levee.Caching.csproj" />
     <Project Path="src/Levee.Cli/Levee.Cli.csproj" />
     <Project Path="src/Levee.Testing/Levee.Testing.csproj" />
   </Folder>

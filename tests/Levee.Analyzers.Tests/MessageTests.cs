@@ -58,6 +58,42 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_cache_keyed_by_a_string_is_told_to_declare_its_key_and_take_ICache()
+    {
+        var fix = Fix("LEVEE038");
+
+        Assert.StartsWith("Fix: take Levee's ICache", fix, StringComparison.Ordinal);
+        Assert.Contains("internal sealed record <YourKey>(<YourKeyMembers>) : ICacheKey<<YourValue>>", fix, StringComparison.Ordinal);
+        Assert.Contains("await cache.GetOrCreateAsync(new <YourKey>(<YourKeyValues>), ct => <yourPort>.<YourRead>(ct), ct)", fix, StringComparison.Ordinal);
+        Assert.Contains("cache.Invalidate(new <YourKey>(<YourKeyValues>)), applied once that write commits", fix, StringComparison.Ordinal);
+        Assert.Contains("services.AddLeveeCaching()", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_cached_mark_is_told_what_each_mark_allows()
+    {
+        Assert.Contains("read the secret through its port where it's needed", Fix("LEVEE121", "is a [Secret]"), StringComparison.Ordinal);
+        Assert.Contains("[CacheKey(ExpirySeconds = <YourSeconds>)] on {0}", Fix("LEVEE121", "is [Personal]"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_cached_personal_values_fix_pasted_on_its_key_builds_clean()
+    {
+        const string Key = """
+            namespace App;
+            public sealed record Member(string Id, [property: Personal] string Email);
+            {0}internal sealed record MemberOf(string Id) : ICacheKey<Member>;
+            """;
+        var refused = await Compile("Application", Key.Replace("{0}", "", StringComparison.Ordinal));
+
+        var expiry = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE121")), @"(?<code>\[CacheKey\(ExpirySeconds = <YourSeconds>\)\]) on MemberOf",
+            ("<YourSeconds>", "300"));
+        var output = await Compile("Application", Key.Replace("{0}", expiry + " ", StringComparison.Ordinal));
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
     public void A_Projections_caller_and_a_Tools_composition_name_their_conventional_shapes()
     {
         var messages = Rules.Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture)).ToList();

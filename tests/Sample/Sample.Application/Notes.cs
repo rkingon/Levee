@@ -91,7 +91,14 @@ internal sealed class NoteHistoryHandler(IAggregateHistory history) : IOperation
         (await history.OfAsync(operation.Id, ct)).Select(c => new NoteChangeView(c.At, c.Subject, c.Operation)).ToList();
 }
 
-internal sealed class TranslateNoteHandler(INotes notes, ITranslations translations) : IOperationHandler<TranslateNote, TranslationView>
+/// <summary>
+/// A text as Lingo translated it into a language, which Lingo bills for each time it's asked: kept a day, in the tenant's own
+/// scope, so another tenant with the same text asks Lingo itself.
+/// </summary>
+[CacheKey(ExpirySeconds = 86_400)]
+internal sealed record TranslationOf(string Text, string Language) : ICacheKey<string>;
+
+internal sealed class TranslateNoteHandler(INotes notes, ITranslations translations, ICache cache) : IOperationHandler<TranslateNote, TranslationView>
 {
     public async Task<Result<TranslationView>> HandleAsync(TranslateNote operation, OperationContext context, CancellationToken ct)
     {
@@ -104,7 +111,9 @@ internal sealed class TranslateNoteHandler(INotes notes, ITranslations translati
         {
             return Error.NotFound("note.missing", "There's no such note.");
         }
-        return (await translations.TranslateAsync(note.Text, language.Value, ct)).Map(translated => new TranslationView(note.Id, language.Value.Code, translated.Value));
+        var translated = await cache.GetOrCreateAsync(new TranslationOf(note.Text.Value, language.Value.Code),
+            async c => (await translations.TranslateAsync(note.Text, language.Value, c)).Map(text => text.Value), ct);
+        return translated.Map(text => new TranslationView(note.Id, language.Value.Code, text));
     }
 }
 

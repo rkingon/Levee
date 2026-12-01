@@ -1,6 +1,23 @@
 #nullable enable
 Levee.BilledSend.Connection.get -> string?
 Levee.BilledSend.Connection.init -> void
+Levee.CacheKeyAttribute
+Levee.CacheKeyAttribute.ByPartition.get -> bool
+Levee.CacheKeyAttribute.ByPartition.set -> void
+Levee.CacheKeyAttribute.CacheKeyAttribute() -> void
+Levee.CacheKeyAttribute.ExpirySeconds.get -> int
+Levee.CacheKeyAttribute.ExpirySeconds.set -> void
+Levee.CacheKeyAttribute.LocalExpirySeconds.get -> int
+Levee.CacheKeyAttribute.LocalExpirySeconds.set -> void
+Levee.CacheKeyAttribute.Shared.get -> bool
+Levee.CacheKeyAttribute.Shared.set -> void
+Levee.ICache
+Levee.ICache.GetOrCreateAsync<TValue>(Levee.ICacheKey<TValue>! key, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<TValue>>!>! factory, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TValue>>!
+Levee.ICache.GetOrCreateAsync<TValue>(Levee.ICacheKey<TValue>! key, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<TValue>!>! factory, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<TValue>!
+Levee.ICache.Invalidate(Levee.ICacheKey! key, string? inScope = null) -> void
+Levee.ICache.InvalidateAll<TKey>(string? inScope = null) -> void
+Levee.ICacheKey
+Levee.ICacheKey<TValue>
 Levee.WorkScope.Partition.get -> string?
 Levee.WorkScope.Subscope.get -> string?
 static Levee.WorkScope.Partitioned(string! partition, string! subscope) -> string!

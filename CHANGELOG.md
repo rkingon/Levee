@@ -4,7 +4,7 @@
 
 What a consumer's migration onto alpha.6 had to write by hand, each a decision in [the decisions](docs/decisions/), the
 app's settings declared as a schema and checked whole at start, a vendor's OAuth 2.0 client-credentials token made Levee's,
-and dev's fixes.
+a cache held to the operation's scope and database (`Levee.Caching`), and dev's fixes.
 
 **Upgrading:** an installation from alpha.6 or earlier runs `LeveeSchema.Upgrade` as the owner
 (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It adds `levee_billed_send.connection` (`text`)
@@ -36,6 +36,18 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   `Adapter = typeof(...)` names the adapter a record is for, which is then bound and checked only where its port's
   setting names that adapter (`PortSelection.Chooses`): unset, it names none. Text is bound as written, an enum only by
   one of its names. A record registered by hand as well as bound is refused: before its binding as the app composes, after it as the app starts.
+- `ICache`, `ICacheKey<TValue>` and `[CacheKey]`: the cache an app's handlers and adapters write against, served by
+  Levee.Caching. A key is a record of what the value depends on beyond its scope; `GetOrCreateAsync` reads it in the
+  running operation's scope and database, `Invalidate` and `InvalidateAll<TKey>` move it on once the operation commits. An
+  entry is keyed by the whole scope key; `[CacheKey(ByPartition = true)]` is one entry for every subscope of its partition
+  (what tables isolated by partition hold), `[CacheKey(Shared = true)]` one for every scope; `ExpirySeconds` and
+  `LocalExpirySeconds` say how long. Outside an operation's handler, or in a subscription, the cache is refused.
+- The dispatcher runs what an operation left to follow its commit once the store confirms it, before its caller is
+  answered, and never when it rolls back or COMMIT is refused; when COMMIT's answer was lost, only what's harmless done for
+  nothing (an invalidation). One that fails is logged, never the caller's. Internal to Levee: what an app does after a
+  commit is a job.
+- `levee.cache.lookups` on Levee's meter: every read of the cache, by `levee.cache.key` (its key type, never its value)
+  and `levee.cache.result` (`hit` or `miss`).
 
 ### Levee.Http
 - `ProviderRequest.PostForm(path, record)`: a form-encoded body (`application/x-www-form-urlencoded`), an OAuth token
@@ -89,6 +101,30 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   endpoint (`<provider>_client_credentials`), stops the app as it composes, so no log, ledger or token takes one's for
   the other's.
 
+### Levee.Caching (new)
+- `AddLeveeCaching()`: Levee's `ICache`, with .NET's `HybridCache` as its store: this process's memory and the app's
+  `IDistributedCache` beneath it when one is registered (Valkey or Redis, by `AddStackExchangeRedisCache`), with
+  `HybridCacheOptions` configured through it. HybridCache's factory, stampede protection and tags aren't used: Levee runs
+  each factory and decides what's kept and where.
+- The factory runs inline, in the reading operation: its scope, transaction and services, whatever token it's sent with.
+  What a read's factory answers is kept once that read commits, never when its COMMIT is refused (a change to what it
+  loaded, which a read may not flush). Concurrent misses each run their own factory; none is answered another
+  transaction's read. A failure isn't kept, nor what a write reads.
+- An invalidation writes a new generation, for the key or for its key type in the scope, and for the platform's entries
+  beside a scope's; a read keeps what it read under the generations it read before its factory ran, so one that began
+  before a write committed keeps nothing a later read finds. It also keeps nothing when a generation it read was made from
+  shortly before its operation began.
+- An entry's key is its key type's name and a hash of its database target, scope, members (canonically, in the contract
+  language: a tuple's fields refused, a map's entries in any order one key), value's shape (its discriminators included)
+  and generations. Values are stored as the bytes the wire writes: every read is a copy of its own, and one over
+  `MaximumPayloadBytes` is answered and not kept.
+- What a value holds as it's written is held to the marks: a `[Secret]` anywhere in it, or `[Personal]` data with no
+  `ExpirySeconds` on its key, is refused, a member whose own type marks it (behind an interface, `object`) included.
+- A platform operation invalidates another scope's entry by naming it (`inScope:`); any other operation is refused, and
+  so is a shared key named in a scope.
+- Another process reads the generations it knows until its local expiry, since HybridCache has no backplane
+  ([declined](docs/decisions/cache-invalidation-across-processes.md)).
+
 ### Levee.Oxbow
 - A failed job's text never reaches Oxbow's span: what Levee hands Oxbow of an operation that failed is its code and
   trace alone, never its message, which Oxbow writes into its span's status while the span runs. An exception of Oxbow's
@@ -137,6 +173,13 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   the build at that value, its message naming the environment variable and `dotnet user-secrets` instead. An empty
   value or `null` sets nothing. `Levee`'s build gives the analyzers each `appsettings*.json` in a roled project's
   directory.
+- **LEVEE038** (new): the core and its adapters (Kernel, Contracts, Domain, Application, Adapter) hold no cache keyed by a
+  string alone, `HybridCache`, `IDistributedCache`, `IMemoryCache` or `System.Runtime.Caching`'s, in a constructor, a
+  field, a property, a local or a lambda, wrapped or not, nor make one, nor reach one through what another type holds: it
+  holds no scope, so one tenant's read is answered to the next. LEVEE008 let them through, as the caching abstractions
+  every core project may reference. The Fix is `ICache` and a declared key.
+- **LEVEE121** (new): what an `ICacheKey<TValue>` caches holds no `[Secret]`, at any depth or in any declared subtype, and
+  `[Personal]` data only with an expiry of the key's own, `[CacheKey(ExpirySeconds = 300)]`.
 
 ### Levee.Cli
 - **`dotnet levee dev` starts each watch once the one before it has built:** its watch started the app (`Waiting for
@@ -196,7 +239,9 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   [a vendor's refusal never transient](docs/decisions/vendor-refusal-is-not-transient.md),
   [no exception text on the spans Levee enlists](docs/decisions/telemetry-beyond-levees-spans.md),
   [a vendor's wire faked in `Levee.Testing`](docs/decisions/vendor-wire-faked-in-levee-testing.md),
-  [settings declared as a schema, and a start refused naming everything missing](docs/decisions/settings-declared-and-checked-at-start.md).
+  [settings declared as a schema, and a start refused naming everything missing](docs/decisions/settings-declared-and-checked-at-start.md),
+  [a cache without a tenant's read leaking through it](docs/decisions/caching-over-hybridcache.md), superseding the
+  declined [what Valkey may hold](docs/decisions/what-valkey-may-hold-is-not-levees.md).
 - Held: [a client-credentials token endpoint](docs/decisions/client-credentials-token-endpoint.md), in the Host, through
   one internal operation that answers every refusal alike and in the same time;
   [an OAuth refresh is two sends](docs/decisions/oauth-refresh-is-two-sends.md), Levee's for client credentials;
@@ -208,8 +253,10 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   what the wire accepts today.
 - Open: [OAuth's authorization-code and refresh-token grants](docs/decisions/oauth-authorization-code-and-refresh-token-grants.md),
   with what three reviews found a grant kept between nodes must hold.
+- Open: [concurrent misses of one key waiting on one read](docs/decisions/a-miss-that-waits-on-another-reads-commit.md).
 - Declined: [refusing unverified TLS to the database at start](docs/decisions/database-tls-is-the-connection-strings.md),
-  the connection string's.
+  the connection string's; [invalidating a cached entry in every process's memory](docs/decisions/cache-invalidation-across-processes.md),
+  a short local expiry.
 
 ## 0.0.1-alpha.6 (2026-11-30)
 

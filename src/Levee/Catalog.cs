@@ -329,7 +329,7 @@ public sealed class OperationCatalog
     /// own metadata, for whatever the build didn't see. Values, lists and dictionaries of them, plain positional records (every
     /// member a parameter, no other constructor, no JSON attribute, no base but the choice naming them), and a choice of them.
     /// </summary>
-    private static string? Outside(Type root, bool input, System.Reflection.Assembly? owner)
+    internal static string? Outside(Type root, bool input, System.Reflection.Assembly? owner)
     {
         const System.Reflection.BindingFlags Instance = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public
             | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly;

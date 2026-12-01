@@ -478,6 +478,26 @@ internal static partial class Telemetry
         return lag;
     }
 
+    private static Counter<long>? _cached;
+
+    /// <summary>
+    /// One read of the cache, by its key's type and what answered it: <c>hit</c>, or <c>miss</c> (its factory ran). Never by the
+    /// key's value.
+    /// </summary>
+    internal static void Cached(string key, string result, ILogger log)
+    {
+        try
+        {
+            var counter = Volatile.Read(ref _cached) ?? Interlocked.CompareExchange(ref _cached,
+                Meter.CreateCounter<long>("levee.cache.lookups", "{lookup}", "Reads of the cache, by key type and by what answered them: hit or miss."), null) ?? _cached;
+            counter!.Add(1, new KeyValuePair<string, object?>("levee.cache.key", key), new KeyValuePair<string, object?>("levee.cache.result", result));
+        }
+        catch (Exception e)
+        {
+            LogListenerFailed(log, e, "levee.cache.lookups");
+        }
+    }
+
     private static Counter<long>? _dropped;
 
     /// <summary>Observed product events the buffer had no room for: what a crash or a slow drain cost, as a metric beside the events.dropped event.</summary>

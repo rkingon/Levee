@@ -116,6 +116,34 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
             }
         }
     }
+
+    private readonly List<(Func<Task> Work, bool Unconfirmed)> _committed = [];
+
+    /// <summary>
+    /// Run by the dispatcher once the operation's transaction commits, before its caller is answered, and never if it rolls
+    /// back: what Levee does outside the database because of what the operation did (a cache entry it invalidated, or one its
+    /// read publishes), which no rollback could undo. <paramref name="unconfirmed"/>: also when COMMIT's answer was lost and it
+    /// may have committed, for what's harmless done for nothing (an invalidation), never for what may not stand (a read's value).
+    /// Never an app's: work after a commit that must happen is a job, enqueued in the transaction.
+    /// </summary>
+    internal void AfterCommit(Func<Task> work, bool unconfirmed)
+    {
+        lock (_committed)
+        {
+            _committed.Add((work, unconfirmed));
+        }
+    }
+
+    internal IReadOnlyList<(Func<Task> Work, bool Unconfirmed)> Committed
+    {
+        get
+        {
+            lock (_committed)
+            {
+                return [.. _committed];
+            }
+        }
+    }
 }
 
 public sealed class SubscriptionContext(Principal principal, OperationDescriptor descriptor, WorkScope scope) : ICallContext
@@ -441,6 +469,12 @@ internal abstract record IdempotencyClaim
 internal interface IUnitOfWork : IAsyncDisposable
 {
     WorkScope Scope { get; }
+
+    /// <summary>
+    /// Where the transaction resolves names (its server, database, role and search path), as the store answered it: two
+    /// operations in one scope against two targets read different rows, so what's kept of a read is held to both.
+    /// </summary>
+    string Target { get; }
 
     /// <summary>
     /// Names the root <paramref name="operation"/> is held to, before anything of its call reads, so every read of it is seen

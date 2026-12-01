@@ -18,6 +18,8 @@ public sealed class BriefTests
         ["Levee.IRepository<TAggregate>"] = "Levee.IAggregateRoot",
         ["Levee.AdapterAttribute"] = "Levee.PortAttribute",
         ["Levee.RefusesAttribute"] = "Levee.IAccessPolicy",
+        ["Levee.ICacheKey<TValue>"] = "Levee.ICache",
+        ["Levee.CacheKeyAttribute"] = "Levee.ICache",
     };
 
     private const string Generated = "The generator's to write on the assembly it builds; written by hand, LEVEE020 refuses it.";
@@ -27,6 +29,7 @@ public sealed class BriefTests
     {
         ["Levee.IOperation"] = "The base IOperation<TResult> and ISubscription<TItem> share, for code over any operation (a request a policy is asked about, a job's input); an app declares one of those.",
         ["Levee.IVersionedOperation"] = "The base IVersionedOperation<TId> shares, which an app implements beside it.",
+        ["Levee.ICacheKey"] = "The base every ICacheKey<TValue> shares, what an invalidation takes; an app declares the typed one.",
         ["Levee.LeveeRoleAttribute"] = Generated,
         ["Levee.LeveeRegistrationAttribute"] = Generated,
         ["Levee.LeveeHandlesAttribute"] = Generated,

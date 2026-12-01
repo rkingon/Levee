@@ -128,6 +128,9 @@ declares, or `_OTHER` (a code built at run time stays on its span, and in the lo
 one of `ErrorKind`'s. Nothing that grows with callers is ever a dimension. It's recorded while the call's span is
 current, so an exemplar can point at its trace (as sampling and exemplar collection allow).
 
+`levee.cache.lookups`, a counter, is every read of `ICache`, by `levee.cache.key` (the key's type, never its value) and
+`levee.cache.result`: `hit` or `miss` ([Caching](caching.md#counted)).
+
 ## Jobs and processes
 
 A job carries the trace that enqueued it: W3C's `traceparent`, kept in Levee's job envelope beside the operation's input,

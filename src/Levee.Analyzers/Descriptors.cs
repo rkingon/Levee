@@ -553,14 +553,26 @@ internal static class Descriptors
         "LEVEE120", "Settings are a record the app's composition binds",
         "{0} is chosen by {1}, which is a [Secret] of a settings record, and a port's refusal quotes the value its setting holds. Fix: choose its adapter by a key of its own, [Port(SelectedBy = \"<YourSection>:<YourPort>\")]");
 
+    public static readonly DiagnosticDescriptor CacheByHand = Rule(
+        "LEVEE038", "A cache is keyed by its scope",
+        "{0} holds {1}, a cache keyed by a string alone: what a handler read under one tenant's row-level security is answered to the next tenant whose call makes the same string, one key formatted at two call sites is two keys, and an entry dropped before a write commits stays dropped when it rolls back. Fix: take Levee's ICache, and declare the key as a record of what the value depends on, internal sealed record <YourKey>(<YourKeyMembers>) : ICacheKey<<YourValue>>; read it in the handler, held to the operation's scope, await cache.GetOrCreateAsync(new <YourKey>(<YourKeyValues>), ct => <yourPort>.<YourRead>(ct), ct); and invalidate it from the write that changes it, cache.Invalidate(new <YourKey>(<YourKeyValues>)), applied once that write commits; services.AddLeveeCaching() where the app composes serves it over HybridCache");
+
+    public static readonly DiagnosticDescriptor CachedSecret = Rule(
+        "LEVEE121", "What's cached keeps the contract's marks",
+        "{0} is the key of {1}, whose {2} is a [Secret], shown once: the cache answers it to every read of the key until it expires, kept in plain text in this process and in the distributed store. Fix: cache a value without the secret (a view holding a reference to it), and read the secret through its port where it's needed");
+
+    public static readonly DiagnosticDescriptor CachedPersonal = Rule(
+        "LEVEE121", "What's cached keeps the contract's marks",
+        "{0} is the key of {1}, whose {2} is [Personal], with no expiry of its own: the cache's default keeps it, in plain text in the distributed store, for as long as a setting no reader of the key sees. Fix: declare how long it may be kept, [CacheKey(ExpirySeconds = <YourSeconds>)] on {0}");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
         "LEVEE001", "LEVEE002", "LEVEE003", "LEVEE004", "LEVEE005", "LEVEE006", "LEVEE007", "LEVEE008", "LEVEE009",
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
         "LEVEE021", "LEVEE022", "LEVEE023", "LEVEE025", "LEVEE026", "LEVEE027", "LEVEE028", "LEVEE029", "LEVEE030",
-        "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034", "LEVEE035", "LEVEE036", "LEVEE037", "LEVEE039",
+        "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034", "LEVEE035", "LEVEE036", "LEVEE037", "LEVEE038", "LEVEE039",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
-        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120",
+        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121",
     ];
 }

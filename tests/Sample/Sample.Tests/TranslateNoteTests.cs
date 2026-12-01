@@ -1,5 +1,6 @@
 using System.Net;
 using Levee;
+using Levee.Caching;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Testing;
@@ -72,6 +73,7 @@ public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<
         services.AddDbContext<SampleDbContext>((s, o) => o.UseNpgsql(s.GetRequiredService<NpgsqlDataSource>()));
         services.AddLeveeOperations(configuration);
         services.AddLeveePostgres<SampleDbContext>();
+        services.AddLeveeCaching();
         services.AddSingleton<IAccessPolicy, TenantAccess>();
         _lingo = services.AddLeveeVendorWire("lingo");
         _provider = services.BuildServiceProvider();
@@ -117,5 +119,39 @@ public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<
 
         Assert.Equal("language.invalid", translated.Error!.Code);
         Assert.Empty(_lingo.Sent);
+    }
+
+    [Fact]
+    public async Task A_text_Lingo_translated_is_asked_of_Lingo_once_per_tenant()
+    {
+        var dispatcher = Dispatcher();
+        var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
+        var hank = new Member("hank", $"globex-{Guid.NewGuid():N}");
+        var first = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "Good morning"), ada, Ct)).Value;
+        var again = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "Good morning"), ada, Ct)).Value;
+        var theirs = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), hank.Tenant, "Good morning"), hank, Ct)).Value;
+        _lingo.Answers(HttpStatusCode.OK, """{"translated_text":"Bonjour","detected_source_lang":"en"}""");
+
+        await dispatcher.SendAsync(new TranslateNote(first.Id, ada.Tenant, "fr"), ada, Ct);
+        var cached = await dispatcher.SendAsync(new TranslateNote(again.Id, ada.Tenant, "fr"), ada, Ct);
+        await dispatcher.SendAsync(new TranslateNote(theirs.Id, hank.Tenant, "fr"), hank, Ct);
+
+        Assert.Equal(new TranslationView(again.Id, "fr", "Bonjour"), cached.Value);
+        Assert.Equal(2, _lingo.Sent.Count);
+    }
+
+    [Fact]
+    public async Task A_translation_Lingo_refused_is_asked_again()
+    {
+        var dispatcher = Dispatcher();
+        var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
+        var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "Hello"), ada, Ct)).Value;
+        _lingo.Answers(HttpStatusCode.UnprocessableEntity, """{"code":"unsupported_target","message":"No Klingon."}""");
+
+        await dispatcher.SendAsync(new TranslateNote(note.Id, ada.Tenant, "tl"), ada, Ct);
+        var again = await dispatcher.SendAsync(new TranslateNote(note.Id, ada.Tenant, "tl"), ada, Ct);
+
+        Assert.Equal("translation.unsupported", again.Error!.Code);
+        Assert.Equal(2, _lingo.Sent.Count);
     }
 }

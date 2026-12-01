@@ -1092,7 +1092,16 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 observed.Result = SafeRedactResult(descriptor, typed);
                 observed.Tracked = context.Tracked;
             }
-            await unit.CommitAsync(ct);
+            try
+            {
+                await unit.CommitAsync(ct);
+            }
+            catch (CommitUnconfirmedException)
+            {
+                await CommittedAsync(context, confirmed: false);
+                throw;
+            }
+            await CommittedAsync(context, confirmed: true);
             return result;
         }
         catch (Exception e) when (factory.Classify(e) is { } error)
@@ -1101,6 +1110,31 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             return error.Code == LeveeErrors.UndeclaredWrite
                 ? Error.Forbidden(error.Code, $"{descriptor.Name} tried to write, but its contract declares only reads.")
                 : error;
+        }
+    }
+
+    /// <summary>
+    /// What the operation asked to follow its commit, each in turn, before its caller is answered, so the caller's next read
+    /// sees it; with COMMIT's answer lost, only what's harmless done for nothing. Not cancelled by the caller, as the commit
+    /// isn't. One that fails is logged and the rest still run: what committed stands, and answering a failure would have its
+    /// caller send the write again.
+    /// </summary>
+    private async Task CommittedAsync(OperationContext context, bool confirmed)
+    {
+        foreach (var (work, unconfirmed) in context.Committed)
+        {
+            if (!confirmed && !unconfirmed)
+            {
+                continue;
+            }
+            try
+            {
+                await work();
+            }
+            catch (Exception e)
+            {
+                LogAfterCommitFailed(log, e, context.Descriptor.Name);
+            }
         }
     }
 
@@ -1277,6 +1311,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Recording how {Operation} ended failed in {Recorder}")]
     private static partial void LogOutcomeFailed(ILogger logger, Exception exception, string operation, string recorder);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Operation} committed, and what follows its commit (a cache entry it invalidated or published) failed: what's cached may be stale until it expires")]
+    private static partial void LogAfterCommitFailed(ILogger logger, Exception exception, string operation);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation}'s input was refused by its own type")]
     private static partial void LogInputRefused(ILogger logger, Exception exception, string operation);

@@ -31,6 +31,74 @@ A … keys … in …, so whose history to read can't be told. Fix: key each roo
 … is keyed by a … stored as …, not a uuid or an integer, so its changes aren't named in the audit and its history isn't kept. Fix: key it by a typed id in Kernel over a Guid (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))), minted by context.NewId(), and read it by that.
 ```
 
+## Caching
+
+### Cached secret
+
+```text wrap
+… caches …, whose … is a [Secret], shown once: the cache answers it to every read of the key until it expires, kept in plain text in this process and in the distributed store. Fix: cache a value without the secret (a view holding a reference to it), and read the secret through its port where it's needed.
+```
+
+### Elsewhere from scope
+
+```text wrap
+… invalidated … in the scope …, but runs in …: only a platform operation reaches another scope's entries, as only it reaches another scope's rows. Fix: invalidate in the operation's own scope, naming none; an operator's edit of a tenant's data is a Platform = true operation, which names the scope it changed (inScope: <yourScopeKey>).
+```
+
+### Expiry refused
+
+```text wrap
+…'s [CacheKey] keeps an entry … seconds in all and … in this process: neither may be below 0, and what this process keeps is at most the whole. Fix: [CacheKey(ExpirySeconds = <YourSeconds>, LocalExpirySeconds = <YourLocalSeconds>)], the local at most the whole, or either left out for the cache's default.
+```
+
+### In stream
+
+```text wrap
+… was … the cache in …, a subscription, which holds no transaction: nothing commits to publish what it read or invalidate after. Fix: cache in the handler of the operation the subscription reads through, and invalidate in the handler of the write that changes what it holds.
+```
+
+### Key of one value
+
+```text wrap
+… is the key of …, but a key names one value. Fix: declare a key of each value's own, each implementing ICacheKey<TValue> once.
+```
+
+### Key outside language
+
+```text wrap
+… is a cache key, whose members are written as the contract wire writes them, so one the wire drops (a tuple's fields) or can't read back would make two keys one: … Fix: make it a positional record of what the value depends on, each member a value, a list or a record the contract language holds.
+```
+
+### Outside handler
+
+```text wrap
+… was … the cache …, where no operation's scope holds it: an entry made there would be no tenant's, so any tenant's. Fix: read and invalidate the cache in an operation's handler, or an adapter its handler calls, which runs in the operation's scope; a check reads what it decides by through its port, uncached.
+```
+
+### Personal without expiry
+
+```text wrap
+… caches …, whose … is [Personal], with no expiry of its own: the cache's default keeps it, in plain text in the distributed store, for as long as a setting no reader of the key sees. Fix: declare how long it may be kept on the key, [CacheKey(ExpirySeconds = <YourSeconds>)] on ….
+```
+
+### Personal written without expiry
+
+```text wrap
+… cached a … that holds [Personal] data as it's written (a member's own type marks it), with no expiry of its own: the cache's default keeps it, in plain text in the distributed store, for as long as a setting no reader of the key sees. Fix: declare how long it may be kept on the key, [CacheKey(ExpirySeconds = <YourSeconds>)] on …, or cache a value whose types say what it holds.
+```
+
+### Shared by partition
+
+```text wrap
+…'s [CacheKey] is both Shared, one entry for every scope, and ByPartition, one for each partition's subscopes. Fix: Shared for what no tenant owns, ByPartition for what a tenant's modes share, and neither for a value read from a scope's own rows.
+```
+
+### Shared in scope
+
+```text wrap
+… invalidated … in the scope …, but … is Shared, one entry for every scope, which no scope names. Fix: invalidate it naming no scope.
+```
+
 ## Jobs
 
 ### Forged enqueuer

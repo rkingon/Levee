@@ -3,6 +3,7 @@ using Examples.Composition;
 using Examples.Host;
 using Levee;
 using Levee.AspNetCore;
+using Levee.Caching;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
@@ -27,6 +28,17 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOIN
 {
     telemetry.UseOtlpExporter(); // Aspire's dashboard, or the product's collector
 }
+// end-snippet
+
+// begin-snippet: cache-registration
+// ICache over HybridCache: this process's memory, and the distributed store when one is registered (Valkey, by
+// AddStackExchangeRedisCache). Another process keeps what it holds in memory until LocalCacheExpiration: invalidation reaches
+// the store and this process alone.
+builder.Services.AddLeveeCaching(o => o.DefaultEntryOptions = new()
+{
+    Expiration = TimeSpan.FromMinutes(5),
+    LocalCacheExpiration = TimeSpan.FromSeconds(30),
+});
 // end-snippet
 
 builder.Services.AddRestoreLog(); // a record that outlives its operation's rollback

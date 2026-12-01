@@ -449,6 +449,12 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 … sets …, a [Secret] of the app's settings, in a file committed with the code: whoever reads the repository has it, and every environment that deploys it shares it. Fix: leave it empty here ("" says the key exists); set it in the environment (…) or the secret store the configuration reads (Key Vault, Secrets Manager), and in Development with dotnet user-secrets set … <YourValue>
 ```
 
+## LEVEE038: A cache is keyed by its scope
+
+```text wrap
+… holds …, a cache keyed by a string alone: what a handler read under one tenant's row-level security is answered to the next tenant whose call makes the same string, one key formatted at two call sites is two keys, and an entry dropped before a write commits stays dropped when it rolls back. Fix: take Levee's ICache, and declare the key as a record of what the value depends on, internal sealed record <YourKey>(<YourKeyMembers>) : ICacheKey<<YourValue>>; read it in the handler, held to the operation's scope, await cache.GetOrCreateAsync(new <YourKey>(<YourKeyValues>), ct => <yourPort>.<YourRead>(ct), ct); and invalidate it from the write that changes it, cache.Invalidate(new <YourKey>(<YourKeyValues>)), applied once that write commits; services.AddLeveeCaching() where the app composes serves it over HybridCache
+```
+
 ## LEVEE039: A setting is read from its record, never by name
 
 ```text wrap
@@ -609,4 +615,14 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 
 ```text wrap
 … is chosen by …, which is a [Secret] of a settings record, and a port's refusal quotes the value its setting holds. Fix: choose its adapter by a key of its own, [Port(SelectedBy = "<YourSection>:<YourPort>")]
+```
+
+## LEVEE121: What's cached keeps the contract's marks
+
+```text wrap
+… is the key of …, whose … is a [Secret], shown once: the cache answers it to every read of the key until it expires, kept in plain text in this process and in the distributed store. Fix: cache a value without the secret (a view holding a reference to it), and read the secret through its port where it's needed
+```
+
+```text wrap
+… is the key of …, whose … is [Personal], with no expiry of its own: the cache's default keeps it, in plain text in the distributed store, for as long as a setting no reader of the key sees. Fix: declare how long it may be kept, [CacheKey(ExpirySeconds = <YourSeconds>)] on …
 ```

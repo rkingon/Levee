@@ -11,6 +11,7 @@
     <ProjectReference Include="../../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
     <ProjectReference Include="../../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
     <ProjectReference Include="../../../src/Levee.Mcp/Levee.Mcp.csproj" />
+    <ProjectReference Include="../../../src/Levee.Caching/Levee.Caching.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
